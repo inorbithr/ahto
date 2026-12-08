@@ -177,7 +177,32 @@ holds it, and calls the gateway at `protocol.listen` when one does.
 ```yaml
 tasks:
   path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
+  issues:
+    repos: []          # globs over host/owner/repo, as agents.dispatch.repos, such as github.com/acme/*; empty is off
+    sync_every: 5m     # how often `ahto serve` syncs linked tasks and issues; 0 turns the timer off
+    token: {env: AHTO_GITHUB_TOKEN}   # where the GitHub token is; {file: ...} or {command: [...]} also work
 ```
+
+A task can link a GitHub issue (`ahto task add --issue owner/repo#123`). The link is stored
+whatever `issues.repos` says, but the node reads or writes an issue only on a repository the
+globs match, and makes no request at all while the list is empty. A pass moves the task as the
+issue moved: an open pull request puts it in review, a merged one marks it done, closed as not
+planned drops it, a reopen reopens it. It mirrors two things back: a task a person drops closes
+the issue as not planned, with the reason as a comment, and a task set done with evidence adds
+a comment and leaves the issue open. The first read of a link only records what the issue
+looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
+
+The node holds the GitHub token and makes the calls itself. It looks for the token in this
+order: `tasks.issues.token`, a pointer to a secret (an environment variable, a file or a
+command, as `lake.git.credentials[].password` is, never the token itself); then the logins on
+the machine, found the way a fetch finds them: `lake.git.credentials`, `GH_TOKEN` and
+`GITHUB_TOKEN`, the git credential helper, and the `gh` sign-in (`gh auth login`). The last
+three only while `lake.git.local_logins` is true. Give it a fine-grained token limited to the
+repositories in `repos`, with Issues read and write (and Pull requests read for private
+repositories). Without a token the read half still works for public repositories at GitHub's
+anonymous limit, and a write answers that there is no token. The token is sent only to the
+GitHub API host, a redirect to another host is not followed, and it is never written to a log,
+an error, the call log or the task history.
 
 ## Self-review
 

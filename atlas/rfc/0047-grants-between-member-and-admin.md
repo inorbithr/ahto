@@ -564,7 +564,12 @@ What was built:
 - `proto/ahto/base/v1/options.proto`: `enum Need` with the eight values of P3 and the
   extension `needs = 51001`. Every `TaskService` rpc declares one: the reads (with
   `PlanTasks` and `Export`) `NEED_READ`, the seven writes `NEED_TASKS_WRITE`, `RemoveTask` and
-  `Import` `NEED_ADMIN` (D4). Other services declare nothing yet and keep the older rules.
+  `Import` `NEED_ADMIN` (D4). `SyncIssues` (RFC 0046, added to main while this chunk was
+  built) is `NEED_ADMIN` too: it writes to the forge with the node's credentials, and only an
+  admin could call it before. So is `CreateTaskIssue` (RFC 0046, same reason), and an
+  `AddTask` that sets `issue_create` asks `Authorize` for admin as well: filing a forge issue
+  is not part of `tasks.write` until that is decided (#1203). Other services declare nothing
+  yet and keep the older rules.
 - `proto/ahto/identity/v1/identity.proto`: `repeated string grants` on `GrantRoleRequest`,
   `CreateInviteRequest`, `Grant` and `Invite`. `role` keeps its meaning; both together give
   their union.

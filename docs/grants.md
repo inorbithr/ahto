@@ -143,6 +143,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.task.v1.TaskService.AddComment` | tasks.write | write |
 | `ahto.task.v1.TaskService.AddLink` | tasks.write | write |
 | `ahto.task.v1.TaskService.AddTask` | tasks.write | write |
+| `ahto.task.v1.TaskService.CreateTaskIssue` | network.admin | write |
 | `ahto.task.v1.TaskService.Export` | read | read |
 | `ahto.task.v1.TaskService.GetChain` | read | read |
 | `ahto.task.v1.TaskService.GetTask` | read | read |
@@ -157,5 +158,6 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.task.v1.TaskService.RemoveLink` | tasks.write | write |
 | `ahto.task.v1.TaskService.RemoveTask` | network.admin | write |
 | `ahto.task.v1.TaskService.SetState` | tasks.write | write |
+| `ahto.task.v1.TaskService.SyncIssues` | network.admin | write |
 | `ahto.task.v1.TaskService.UpdateTask` | tasks.write | write |
 | `ahto.task.v1.TaskService.WatchTasks` | read | read, stream |
