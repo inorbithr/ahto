@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/skills"
 )
@@ -952,5 +953,34 @@ func TestSetupRewritesAProxyEntryThatRunsTheOtherWay(t *testing.T) {
 				t.Errorf("the current command changed: %v\n%s", err, read())
 			}
 		})
+	}
+}
+
+// A command that answers nothing and leaves a grandchild holding the pipes must fail within
+// the timeout, not wait for the grandchild.
+func TestProveStdioMCPTimesOutWithASilentGrandchild(t *testing.T) {
+	old := proveTimeout
+	proveTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { proveTimeout = old })
+	start := time.Now()
+	err := proveStdioMCP(t.Context(), []string{"sh", "-c", "sleep 20 & wait"})
+	if err == nil || time.Since(start) > 10*time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+func TestInteractivePrefixIgnoresFlagValues(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker exec -uadmin ahto":     "docker exec -i -uadmin ahto",
+		"docker exec -eFOO=bin ahto":   "docker exec -i -eFOO=bin ahto",
+		"docker exec -u admin ahto":    "docker exec -i -u admin ahto",
+		"docker exec -w /i ahto":       "docker exec -i -w /i ahto",
+		"docker exec --user bin ahto":  "docker exec -i --user bin ahto",
+		"docker exec -iu admin ahto":   "docker exec -iu admin ahto",
+		"docker exec -u admin -i ahto": "docker exec -u admin -i ahto",
+	} {
+		if got := strings.Join(interactivePrefix(strings.Fields(in)), " "); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
 	}
 }

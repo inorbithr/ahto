@@ -637,12 +637,32 @@ func interactivePrefix(f []string) []string {
 	if len(f) < 2 || f[1] != "exec" || (filepath.Base(f[0]) != "docker" && filepath.Base(f[0]) != "podman") {
 		return f
 	}
-	for _, a := range f[2:] {
-		if a == "--interactive" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "i")) {
+	valued := map[string]bool{"--user": true, "--env": true, "--workdir": true, "--env-file": true, "--detach-keys": true}
+	for i := 2; i < len(f); i++ {
+		a := f[i]
+		switch {
+		case a == "--interactive":
 			return f
-		}
-		if !strings.HasPrefix(a, "-") {
-			break // the container name: flags end here
+		case strings.HasPrefix(a, "--"):
+			if valued[a] {
+				i++ // its value is the next word
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			// A cluster of short flags: -i anywhere before a flag that takes a value (-u, -e, -w,
+			// whose value is the rest of the word or the next one) is interactive.
+			for j := 1; j < len(a); j++ {
+				if a[j] == 'i' {
+					return f
+				}
+				if strings.IndexByte("euw", a[j]) >= 0 {
+					if j == len(a)-1 {
+						i++
+					}
+					break
+				}
+			}
+		default:
+			i = len(f) // the container name: flags end here
 		}
 	}
 	return append([]string{f[0], "exec", "-i"}, f[2:]...)
@@ -968,20 +988,24 @@ func (s *agentSetup) relaunch(have []string) bool {
 	if !s.prefixed {
 		return false
 	}
-	split := func(c []string) (head, role []string) {
-		i := slices.Index(c, "mcp-proxy")
-		if i < 0 {
-			return c, nil
-		}
-		rest := slices.Clone(c[i+1:])
-		if j := slices.Index(rest, "--url"); j >= 0 && j+1 < len(rest) {
-			rest = slices.Delete(rest, j, j+2)
-		}
-		return c[:i], rest
-	}
-	h, r := split(have)
-	wh, wr := split(s.proxy)
+	h, _, r := proxyParts(have)
+	wh, _, wr := proxyParts(s.proxy)
 	return !slices.Equal(h, wh) && slices.Equal(r, wr)
+}
+
+// proxyParts splits a proxy command (command and arguments) into what runs it (everything
+// before mcp-proxy), its --url value, and the other arguments after mcp-proxy (the role).
+func proxyParts(c []string) (head []string, url string, role []string) {
+	i := slices.Index(c, "mcp-proxy")
+	if i < 0 {
+		return c, "", nil
+	}
+	role = slices.Clone(c[i+1:])
+	if j := slices.Index(role, "--url"); j >= 0 && j+1 < len(role) {
+		url = role[j+1]
+		role = slices.Delete(role, j, j+2)
+	}
+	return c[:i], url, role
 }
 
 // proveProxy drives the exact proxy command setup will write, as an MCP client would:
@@ -1090,9 +1114,7 @@ func (s *agentSetup) proxyEntry(name string) (kind, at string, cmd []string, err
 			_ = toml.Unmarshal([]byte(t), &doc)
 			e := doc.Servers["ahto"]
 			cmd = append([]string{e.Command}, e.Args...)
-			if i := slices.Index(e.Args, "--url"); i >= 0 && i+1 < len(e.Args) {
-				at = e.Args[i+1]
-			}
+			_, at, _ = proxyParts(cmd)
 			return "proxy", at, cmd, nil
 		}
 		for _, l := range strings.Split(t, "\n") {
@@ -1114,14 +1136,12 @@ func (s *agentSetup) proxyEntry(name string) (kind, at string, cmd []string, err
 	e, _ := servers["ahto"].(map[string]any)
 	if cmdName, _ := e["command"].(string); cmdName != "" {
 		if a, _ := e["args"].([]any); slices.Contains(a, any("mcp-proxy")) {
-			if i := slices.Index(a, any("--url")); i >= 0 && i+1 < len(a) {
-				at, _ = a[i+1].(string)
-			}
 			cmd = []string{cmdName}
 			for _, x := range a {
 				str, _ := x.(string)
 				cmd = append(cmd, str)
 			}
+			_, at, _ = proxyParts(cmd)
 			return "proxy", at, cmd, nil
 		}
 		return "other", "", nil, nil
@@ -1130,15 +1150,19 @@ func (s *agentSetup) proxyEntry(name string) (kind, at string, cmd []string, err
 	return plain(u)
 }
 
+// proveTimeout is how long the handshake may take (a variable so a test can shorten it).
+var proveTimeout = 30 * time.Second
+
 // proveStdioMCP runs cmd as an MCP server on stdio and drives it as a client would: initialize,
 // the initialized notification, then tools/list. It succeeds when tools/list is answered with
 // a result, and otherwise returns what the command said on stderr.
 func proveStdioMCP(ctx context.Context, cmd []string) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, proveTimeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...) //nolint:gosec // the command setup is about to write, run as the agent would
 	var stderr bytes.Buffer
 	c.Stderr = &stderr
+	c.WaitDelay = 2 * time.Second // a grandchild that keeps the pipes open must not hold Wait past the kill
 	in, err := c.StdinPipe()
 	if err != nil {
 		return err
@@ -1154,27 +1178,44 @@ func proveStdioMCP(ctx context.Context, cmd []string) error {
 	_, _ = io.WriteString(in, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ahto-setup","version":"0"}}}`+"\n"+
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"+
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
-	sc := bufio.NewScanner(out)
-	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	for sc.Scan() {
-		var m struct {
-			ID     json.Number     `json:"id"`
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Message string `json:"message"`
-			} `json:"error"`
+	type verdict struct{ err error }
+	done := make(chan verdict, 1)
+	go func() {
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+		for sc.Scan() {
+			var m struct {
+				ID     json.Number     `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(sc.Bytes(), &m) != nil || m.ID.String() != "2" {
+				continue
+			}
+			switch {
+			case m.Error != nil:
+				done <- verdict{fmt.Errorf("tools/list: %s", m.Error.Message)}
+			case len(m.Result) == 0:
+				done <- verdict{errors.New("tools/list: no result")}
+			default:
+				done <- verdict{}
+			}
+			return
 		}
-		if json.Unmarshal(sc.Bytes(), &m) != nil || m.ID.String() != "2" {
-			continue
-		}
-		if m.Error != nil {
-			return fmt.Errorf("tools/list: %s", m.Error.Message)
-		}
-		if len(m.Result) == 0 {
-			return errors.New("tools/list: no result")
-		}
-		return nil
+		done <- verdict{errors.New("")}
+	}()
+	var v verdict
+	select {
+	case v = <-done:
+	case <-ctx.Done():
+		return errors.New("no answer to initialize and tools/list within " + proveTimeout.String())
 	}
+	if v.err == nil || v.err.Error() != "" {
+		return v.err
+	}
+	_ = c.Wait() // stdout closed: the command is gone, so stderr is complete
 	why := strings.TrimSpace(stderr.String())
 	if why == "" {
 		why = "no answer to initialize and tools/list (a prefix that runs the proxy must pass stdin, as docker exec -i does)"
