@@ -270,12 +270,18 @@ func TestDefaultToolsPlus(t *testing.T) {
 		t.Errorf("core+task: %+v", v)
 	}
 	for _, d := range []string{"core+task", "core", "all", ""} {
-		if err := (Settings{MCP: MCP{DefaultTools: d}}).Validate(); err != nil && strings.Contains(err.Error(), "default_tools") {
+		s := Settings{MCP: MCP{DefaultTools: d}}
+		s.SetDefaults()
+		if err := s.Validate(); err != nil {
 			t.Errorf("%q: %v", d, err)
 		}
 	}
-	if err := (Settings{MCP: MCP{DefaultTools: "core+"}}).Validate(); err == nil || !strings.Contains(err.Error(), "default_tools") {
-		t.Errorf("core+ is valid: %v", err)
+	for _, d := range []string{"core+", "most", "source+task", "core+full"} {
+		s := Settings{MCP: MCP{DefaultTools: d}}
+		s.SetDefaults()
+		if s.Validate() == nil {
+			t.Errorf("%q passed validation", d)
+		}
 	}
 }
 
