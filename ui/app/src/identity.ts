@@ -79,6 +79,71 @@ export const passkeysHere = () => typeof window !== "undefined" && !!window.Publ
  *  address (127.0.0.1 or [::1]), so `ahto ui`'s address needs `localhost` instead. */
 export const passkeyHost = (hostname: string) => !!hostname && !/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) && !hostname.includes(":") && !hostname.startsWith("[");
 
+/** The same page on `localhost` when it is open on a loopback IP (127.0.0.1 or [::1], which `ahto ui` may
+ *  print): same scheme, port, path, query and hash. Null for any other host, so a public name or a LAN
+ *  address is never rewritten. */
+export function localhostUrl(loc: Pick<Location, "protocol" | "hostname" | "port" | "pathname" | "search" | "hash">): string | null {
+  if (loc.hostname !== "127.0.0.1" && loc.hostname !== "[::1]" && loc.hostname !== "::1") return null;
+  return `${loc.protocol}//localhost${loc.port ? `:${loc.port}` : ""}${loc.pathname}${loc.search}${loc.hash}`;
+}
+
+// A browser cannot be asked whether it holds a passkey for this gateway (that would leak which sites a person
+// uses), so this browser remembers that one worked here: made in the account menu, or used to sign in. The
+// sign-in page leads with the passkey only then.
+const PASSKEY_KEY = "ahto.passkey";
+export function passkeyKnown(): boolean {
+  try {
+    return localStorage.getItem(PASSKEY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function rememberPasskey(): void {
+  try {
+    localStorage.setItem(PASSKEY_KEY, "1");
+  } catch {
+    // Storage is off: the page falls back to the code, which always works.
+  }
+}
+
+// The offer to make a passkey after a one-time-code sign-in is shown once: a dismissal is remembered here.
+const OFFER_KEY = "ahto.passkey.offer";
+export function passkeyOfferDismissed(): boolean {
+  try {
+    return localStorage.getItem(OFFER_KEY) === "dismissed";
+  } catch {
+    return false;
+  }
+}
+export function dismissPasskeyOffer(): void {
+  try {
+    localStorage.setItem(OFFER_KEY, "dismissed");
+  } catch {
+    // Storage is off: the notice is simply offered again next time.
+  }
+}
+
+/** Whether this page can use a passkey at all: a browser with passkeys and a host name rather than an IP. */
+export const canUsePasskey = (loc: Pick<Location, "hostname">, here = passkeysHere()) => here && passkeyHost(loc.hostname);
+
+/** What the sign-in page offers on this host. `passkey`: a passkey action is shown (a browser with passkeys, a
+ *  host name rather than an IP). `passkeyFirst`: it leads, because this browser has used one here; otherwise the
+ *  code leads and the passkey is the second choice below it, since a passkey synced from another device or a
+ *  cleared browser is not recorded here. On a loopback IP, `localhost` is the link to the same page where one can. */
+export function signInOffer(
+  loc: Parameters<typeof localhostUrl>[0],
+  here = passkeysHere(),
+  known = passkeyKnown(),
+): { passkey: boolean; passkeyFirst: boolean; localhost: string | null } {
+  const passkey = canUsePasskey(loc, here);
+  return { passkey, passkeyFirst: passkey && known, localhost: here ? localhostUrl(loc) : null };
+}
+
+/** Whether to offer a passkey after a one-time-code sign-in: on a host that can hold one, when this browser has
+ *  not made or used one here and the person has not dismissed the offer. */
+export const shouldOfferPasskey = (loc: Pick<Location, "hostname">, here = passkeysHere(), known = passkeyKnown(), dismissed = passkeyOfferDismissed()) =>
+  canUsePasskey(loc, here) && !known && !dismissed;
+
 /** Sign in, or sign in again, with a passkey this device or a phone holds. */
 export async function signInWithPasskey(): Promise<SessionAnswer> {
   const ch = await createChallenge();
@@ -87,7 +152,7 @@ export async function signInWithPasskey(): Promise<SessionAnswer> {
   })) as PublicKeyCredential | null;
   if (!got) throw new Error("No passkey was chosen.");
   const a = got.response as AuthenticatorAssertionResponse;
-  return post<SessionAnswer>("/v1/identity/signin", {
+  const answer = await post<SessionAnswer>("/v1/identity/signin", {
     nonce: ch.nonce,
     passkey: {
       credential_id: b64url(new Uint8Array(got.rawId)),
@@ -97,6 +162,8 @@ export async function signInWithPasskey(): Promise<SessionAnswer> {
       user_handle: a.userHandle ? b64(new Uint8Array(a.userHandle)) : "",
     },
   });
+  rememberPasskey();
+  return answer;
 }
 
 /** Make a passkey for the signed-in person and add it to their credentials. The gateway takes it only within
@@ -124,6 +191,7 @@ export async function addPasskey(person: Person, label: string): Promise<Credent
     nonce: ch.nonce,
     credential: { label, passkey: { client_data_json: b64(new Uint8Array(r.clientDataJSON)), attestation_object: b64(new Uint8Array(r.attestationObject)) } },
   });
+  rememberPasskey();
   return got.credential;
 }
 
@@ -240,4 +308,13 @@ export function signInError(e: unknown): string {
   if (/reauthenticate first|last five minutes/i.test(t)) return "Adding a passkey needs a recent sign-in. Sign out and in again, then add it.";
   if (/bound already/i.test(t)) return "That passkey is already added.";
   return t;
+}
+
+export const NO_PASSKEY_HINT = "This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead.";
+/** A failed passkey sign-in as a person reads it. Only a cancelled, timed-out or refused passkey request (the browser
+ *  has no passkey to offer) gets the hint that leads to the one-time code; every other failure (a gateway error, a
+ *  rejected signature, a network failure, an unsupported host) keeps its own line from signInError. */
+export function passkeySignInError(e: unknown): string {
+  if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")) return NO_PASSKEY_HINT;
+  return signInError(e);
 }

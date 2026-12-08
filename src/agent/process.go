@@ -43,7 +43,14 @@ type proc struct {
 	dir     string // empty: a new empty folder, removed after the run
 	stdin   string
 	timeout time.Duration
+	setting string // the agent's settings key, named when the timeout ends the run
 	done    func() // when not nil, called once when the run ends or fails to start
+}
+
+// timeoutError is the error of a run the agent's timeout ended. It names the setting, so a
+// slow model (a local one on a CPU) is not mistaken for a hang.
+func timeoutError(setting string, d time.Duration) error {
+	return fmt.Errorf("agent: timed out after %s: the run hit agents.%s.timeout; raise it for a slow model", d, setting)
 }
 
 const (
@@ -101,7 +108,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		text, runErr := ps.result()
 		switch {
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
-			runErr = fmt.Errorf("agent: timed out after %s", p.timeout)
+			runErr = timeoutError(p.setting, p.timeout)
 		case ctx.Err() != nil:
 			runErr = ctx.Err()
 		case scanErr != nil:

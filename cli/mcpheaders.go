@@ -41,7 +41,7 @@ func MCPHeadersCommand() *ucli.Command {
 			"With --member it signs in with the agent credential instead, a device key admitted as a member\n" +
 			"(reads only), made the first time (the owner's sign-in invites it) and kept 0600 in the data folder.\n" +
 			"--grants says which rights that credential holds: member (the default, same as --member), tasks\n" +
-			"(read and tasks.write) or a list of grant names; each has a key and a session of its own.\n" +
+			"(read and tasks.write), source (read and source.write) or a list of grant names; each has a key and a session of its own.\n" +
 			"It runs where the node's key and config are. For a gateway in a container, run it there:\n" +
 			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).",
 		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag},

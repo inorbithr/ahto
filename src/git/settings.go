@@ -22,6 +22,9 @@ type Settings struct {
 	AllowLocal bool `yaml:"allow_local"`
 	// Timeout bounds each git command. Default 1h.
 	Timeout time.Duration `yaml:"timeout"`
+	// MaxFetches bounds the `git fetch` children running at once in the process (each of a
+	// big repository holds 1 to 2 GB). Default 2.
+	MaxFetches int `yaml:"max_fetches"`
 	// SSHCommand replaces the default "ssh -o BatchMode=yes".
 	SSHCommand string `yaml:"ssh_command"`
 	// Credentials are logins for https remotes, per host and path. The password is a
@@ -62,7 +65,7 @@ const DefaultTimeout = time.Hour
 
 // SetDefaults fills the settings ahto starts from.
 func (s *Settings) SetDefaults() {
-	*s = Settings{Binary: "git", Fsck: true, AllowLocal: true, Timeout: DefaultTimeout, LocalLogins: true}
+	*s = Settings{Binary: "git", Fsck: true, AllowLocal: true, Timeout: DefaultTimeout, MaxFetches: DefaultMaxFetches, LocalLogins: true}
 }
 
 // Validate reports every invalid setting at once.
@@ -73,6 +76,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Timeout <= 0 {
 		errs = append(errs, fmt.Errorf("timeout: %s is not positive", s.Timeout))
+	}
+	if s.MaxFetches < 0 {
+		errs = append(errs, fmt.Errorf("max_fetches: %d is below 0", s.MaxFetches))
 	}
 	for i, c := range s.Credentials {
 		if c.Host == "" || strings.ContainsAny(c.Host, "/@ ") {

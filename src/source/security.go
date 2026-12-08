@@ -52,9 +52,9 @@ func (x *Security) FeedNotice(ctx context.Context) string {
 	}
 	switch fi.state {
 	case securityv1.FeedState_FEED_STATE_NEVER_SYNCED:
-		return "security: no advisory feed has ever synced, so a repository with no finding is graded unknown, not A; run `ahto security sync`"
+		return "security: no advisory feed has ever synced, so a repository with no finding has status unknown, not safe; run `ahto security sync`"
 	case securityv1.FeedState_FEED_STATE_STALE:
-		return "security: advisory feeds last synced " + fi.at.AsTime().Format("2006-01-02") + ", older than lake.security.feed_max_age, so postures with no finding are unknown; run `ahto security sync`"
+		return "security: advisory feeds last synced " + fi.at.AsTime().Format("2006-01-02") + ", older than lake.security.feed_max_age, so a repository with no finding has status unknown; run `ahto security sync`"
 	}
 	return ""
 }

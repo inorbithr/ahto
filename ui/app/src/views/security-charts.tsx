@@ -310,26 +310,27 @@ export function Scatter({ dots, onPick, height = 240 }: { dots: readonly Dot[]; 
   );
 }
 
-// ── Grade ────────────────────────────────────────────────────────────────────────────────────
+// ── Status ────────────────────────────────────────────────────────────────────────────────────
 
-/** The posture's grade letter in a tile of its level's colour, with the level's icon and words. */
-export function GradeMark({ letter, level, size = 76, caption = true }: { letter: string; level: Level; size?: number; caption?: boolean }) {
+/** The safety status in a tile of its level's colour: the level's icon and, under it, its words. No letter grade is
+ *  shown anywhere in the UI (owner, 2026-12-07); the API keeps its grade field. */
+export function StatusMark({ level, size = 76, caption = true }: { level: Level; size?: number; caption?: boolean }) {
   const Icon = LEVEL_ICON[level];
   return (
     <span className="flex shrink-0 flex-col items-center gap-1.5">
       <span
-        className={cn("flex items-center justify-center font-semibold", size < 40 ? "rounded-md" : "rounded-2xl")}
+        className={cn("flex items-center justify-center", size < 40 ? "rounded-md" : "rounded-2xl")}
         style={{
           width: size,
           height: size,
-          fontSize: size * 0.56,
           color: LEVEL_COLOR[level],
           background: `color-mix(in oklab, ${LEVEL_COLOR[level]} 12%, var(--card))`,
           boxShadow: `inset 0 0 0 1.5px color-mix(in oklab, ${LEVEL_COLOR[level]} 45%, transparent)`,
         }}
-        aria-label={letter ? `Grade ${letter}` : "Not graded"}
+        role="img"
+        aria-label={LEVEL_TEXT[level]}
       >
-        {letter || "–"}
+        <Icon style={{ width: size * 0.5, height: size * 0.5 }} />
       </span>
       {caption ? (
         <span className={cn("flex items-center gap-1 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>

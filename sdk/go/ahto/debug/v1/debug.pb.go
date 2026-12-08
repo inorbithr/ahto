@@ -3195,7 +3195,13 @@ type AgentCall struct {
 	// True when result was cut.
 	ResultCut bool `protobuf:"varint,9,opt,name=result_cut,json=resultCut,proto3" json:"result_cut,omitempty"`
 	// The size of the whole result, in bytes.
-	ResultBytes   int64 `protobuf:"varint,10,opt,name=result_bytes,json=resultBytes,proto3" json:"result_bytes,omitempty"`
+	ResultBytes int64 `protobuf:"varint,10,opt,name=result_bytes,json=resultBytes,proto3" json:"result_bytes,omitempty"`
+	// The person the call ran as, when sign-in is on; empty with sign-in off and for a call
+	// refused before it had one (RFC 0047, P7).
+	Person string `protobuf:"bytes,11,opt,name=person,proto3" json:"person,omitempty"`
+	// The grant that let the call through (network.admin, tasks.write, source.write, read,
+	// public...); empty with sign-in off and for a refused call.
+	Grant         string `protobuf:"bytes,12,opt,name=grant,proto3" json:"grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3298,6 +3304,20 @@ func (x *AgentCall) GetResultBytes() int64 {
 		return x.ResultBytes
 	}
 	return 0
+}
+
+func (x *AgentCall) GetPerson() string {
+	if x != nil {
+		return x.Person
+	}
+	return ""
+}
+
+func (x *AgentCall) GetGrant() string {
+	if x != nil {
+		return x.Grant
+	}
+	return ""
 }
 
 // ListAgentSessionsRequest is the input of ListAgentSessions.
@@ -5339,7 +5359,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"start_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x127\n" +
 	"\tlast_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\x12\x14\n" +
 	"\x05calls\x18\x06 \x01(\x05R\x05calls\x12\x16\n" +
-	"\x06errors\x18\a \x01(\x05R\x06errors\"\xb5\x02\n" +
+	"\x06errors\x18\a \x01(\x05R\x06errors\"\xe3\x02\n" +
 	"\tAgentCall\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x05R\x03seq\x12.\n" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x12\n" +
@@ -5353,7 +5373,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
 	"result_cut\x18\t \x01(\bR\tresultCut\x12!\n" +
 	"\fresult_bytes\x18\n" +
-	" \x01(\x03R\vresultBytes\"\x1a\n" +
+	" \x01(\x03R\vresultBytes\x12\x16\n" +
+	"\x06person\x18\v \x01(\tR\x06person\x12\x14\n" +
+	"\x05grant\x18\f \x01(\tR\x05grant\"\x1a\n" +
 	"\x18ListAgentSessionsRequest\"n\n" +
 	"\x19ListAgentSessionsResponse\x127\n" +
 	"\bsessions\x18\x01 \x03(\v2\x1b.ahto.debug.v1.AgentSessionR\bsessions\x12\x18\n" +

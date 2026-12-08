@@ -59,12 +59,14 @@ func NewRunner(s Settings, t Target) (*Runner, error) {
 	default:
 		return nil, fmt.Errorf("git: scheme %q is not one of %v", t.Scheme, Schemes)
 	}
+	raiseOpenFiles()
 	if s.Binary == "" {
 		s.Binary = "git"
 	}
 	if s.Timeout <= 0 {
 		s.Timeout = DefaultTimeout
 	}
+	fetchGate.setLimit(s.MaxFetches)
 	return &Runner{
 		binary:   s.Binary,
 		env:      buildEnv(os.Environ(), s, t),
