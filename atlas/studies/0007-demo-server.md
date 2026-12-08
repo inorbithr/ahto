@@ -2460,3 +2460,40 @@ Built: `git.gate`, `fetchGate`, `Settings.MaxFetches`; tests `TestFetchRunsAtMos
 Not proven: the 4 GiB total for all eight repositories. It needs the demo's lake (tens of GB,
 kernel, rust, node) and a Linux cgroup, so it cannot run in CI; the test above proves only the
 fetch bound. A measured run on a copy of the demo lake with the gate is the next step.
+
+## Index rebuild loop and "Too many open files" (2026-12-08, #1225, #1226)
+
+Asked: in one demo hour (11:29 to 12:33 UTC, build 5e2112e5, `search_memory` 1 GiB) the
+gateway logged 133 times that an index "was evicted and is built again", and one webhook
+`git fetch` failed with "Too many open files" while the service limit is 524288.
+
+Found, #1225: a build that needed room evicted the oldest indexes of other repositories
+(`indexReserver`). The evicted index was built again on its next request, and its build
+evicted the one that had just been built. With two or more indexes that do not fit together
+(nodejs/node's search index is about 1.0 GiB) each request rebuilt one: a loop. A test with
+two 600-byte indexes in 1000 bytes built 20 times in ten rounds before the change.
+
+Decided, #1225: an index the cache let go once is built again at most once and never evicts
+another index. It fits in the room that is free, else it is stored as too_big (the existing
+marker, so search falls back to git grep) and the log line says once which one. The newest
+built index stays. `search_memory` is not raised here: a lake that needs more still needs the
+setting, and the log line says so. Built: the `rebuild` argument of `Server.index` and
+`indexReserver`; test `TestIndexesThatDoNotFitAreNotBuiltInALoop` (3 builds, was 20).
+
+Found, #1226: the process that ran out of files was the git child, not the gateway. Go raises
+the soft open-files limit of its own process to the hard limit at start, and gives each child
+the soft limit it found. systemd's default is soft 1024, hard 524288: 524288 is what the
+service shows and the gateway really has, git gets 1024. A fetch into a mirror with many
+packs (`--no-auto-gc`, one pack per webhook fetch) opens more than that. The gateway held 16
+files a minute later because the failed child was gone. Source: Go's `syscall/rlimit.go`
+(`origRlimitNofile`, cleared by `syscall.Setrlimit`). A fetch in a test does not leak
+descriptors in the gateway (counted before and after five fetches).
+
+Decided, #1226: `git.NewRunner` calls `raiseOpenFiles` once, which sets the soft limit to
+min(hard, 65536) itself, so Go stops lowering it for children. No EMFILE retry: a retry
+under the same limit would fail the same way. Built: `src/git/nofile_unix.go`; tests
+`TestChildOpenFilesLimit` (a child started under a soft limit of 256 sees at least 4096; 256
+before), `TestFetchLeavesNoDescriptors`.
+
+Not proven: that the demo's failed fetch was this limit (the demo's soft limit and pack count
+at 12:19 were not recorded), and one demo hour with at most one build per index.

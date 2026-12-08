@@ -376,7 +376,7 @@ printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' 
 	slow := fakeCLI(t, `sleep 30`)
 	start := time.Now()
 	_, err = Collect(ctx, mustRun(ctx, t, newCodex(Config{Binary: slow, Sandbox: SandboxReadOnly, Timeout: 300 * time.Millisecond}, nil, true)))
-	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") {
+	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") || !strings.Contains(err.Error(), "agents.codex.timeout") {
 		t.Errorf("timeout: %v", err)
 	}
 	if d := time.Since(start); d > 3*time.Second {

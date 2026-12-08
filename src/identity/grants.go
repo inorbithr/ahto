@@ -8,6 +8,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	"github.com/inorbithr/ahto/src/internal/grants"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
@@ -15,41 +16,26 @@ import (
 )
 
 // The grants the gateway reads, one bit each of a grant's role set in the membership log
-// (RFC 0014, atlas/rfc/0047). A network's method table names them the same way. Bits 3
-// and 4 are kept for source.write and runs.dispatch, 5 to 15 for ahto's later grants,
-// and 16 to 31 for a network's own method table.
+// (RFC 0014, atlas/rfc/0047). The one table is src/internal/grants; these are its bits as
+// the log's type. 5 to 15 are kept for ahto's later grants, 16 to 31 for a network's own
+// method table.
 const (
-	RoleAdmin                  = p2p.RoleAdmin // network.admin: may call everything; the log keeps one live admin
-	RoleMember     p2p.RoleSet = 1 << 1        // read: reads, and its own sessions and credentials
-	RoleTasksWrite p2p.RoleSet = 1 << 2        // tasks.write: the writes of TaskService
+	RoleAdmin                   = p2p.RoleAdmin                   // network.admin: may call everything; the log keeps one live admin
+	RoleMember      p2p.RoleSet = p2p.RoleSet(grants.Read)        // read: reads, and its own sessions and credentials
+	RoleTasksWrite  p2p.RoleSet = p2p.RoleSet(grants.TasksWrite)  // tasks.write: the writes of TaskService
+	RoleSourceWrite p2p.RoleSet = p2p.RoleSet(grants.SourceWrite) // source.write: adding and syncing repositories, functions, feeds
 )
-
-// grant is one row of the grants table: the name the API, the refusal text and the docs
-// use, its bit in the log, and the need of an rpc it meets.
-type grant struct {
-	name string
-	bit  p2p.RoleSet
-	need optionsv1.Need
-}
-
-// grants is the one table of the grants this node serves, in the order a list of them is
-// shown. No other file spells a bit (atlas/rfc/0047, P1).
-var grants = []grant{
-	{"network.admin", RoleAdmin, optionsv1.Need_NEED_ADMIN},
-	{"read", RoleMember, optionsv1.Need_NEED_READ},
-	{"tasks.write", RoleTasksWrite, optionsv1.Need_NEED_TASKS_WRITE},
-}
 
 // grantBits is the role set the grant names name, or an InvalidArgument that lists the
 // names this node serves.
 func grantBits(names []string) (p2p.RoleSet, error) {
 	var set p2p.RoleSet
 	for _, n := range names {
-		i := slices.IndexFunc(grants, func(g grant) bool { return g.name == n })
-		if i < 0 {
+		r, ok := grants.ByName(n)
+		if !ok {
 			return 0, status.Errorf(codes.InvalidArgument, "no grant %q: the grants are %s", n, strings.Join(grantNames(^p2p.RoleSet(0)), ", "))
 		}
-		set |= grants[i].bit
+		set |= p2p.RoleSet(r.Bit)
 	}
 	return set, nil
 }
@@ -58,34 +44,32 @@ func grantBits(names []string) (p2p.RoleSet, error) {
 // know (a network's own, or a newer node's) are left out.
 func grantNames(set p2p.RoleSet) []string {
 	var out []string
-	for _, g := range grants {
-		if set&g.bit != 0 {
-			out = append(out, g.name)
+	for _, r := range grants.Table {
+		if r.Bit != 0 && set&p2p.RoleSet(r.Bit) != 0 {
+			out = append(out, r.Name)
 		}
 	}
 	return out
 }
 
-// needBit is the bit a write grant need asks for: tasks.write for NEED_TASKS_WRITE. ok is
-// false for every other need, which the older rules of Authorize decide (read, public,
-// session, admin, and none declared).
+// needBit is the bit a write grant need asks for: tasks.write for NEED_TASKS_WRITE,
+// source.write for NEED_SOURCE_WRITE. ok is false for every other need, which the older
+// rules of Authorize decide (read, public, session, admin, none declared), and for a write
+// grant this node does not serve yet (no bit), which adminNeed closes.
 func needBit(n optionsv1.Need) (p2p.RoleSet, bool) {
-	if n == optionsv1.Need_NEED_TASKS_WRITE {
-		return RoleTasksWrite, true
+	if r, ok := grants.ByNeed(n); ok && r.Write && r.Bit != 0 {
+		return p2p.RoleSet(r.Bit), true
 	}
 	return 0, false
 }
 
 // adminNeed says whether a need is met by network.admin only: NEED_ADMIN, no need declared
-// (or an option that cannot be read), and the grants this node does not serve yet
-// (source.write, runs.dispatch), so an rpc that declares one before its grant is served is
-// closed, never open.
+// (or an option that cannot be read), and a grant this node does not serve yet (a row with
+// no bit that is not public or session), so an rpc that declares one before its grant is
+// served is closed, never open.
 func adminNeed(n optionsv1.Need) bool {
-	switch n {
-	case optionsv1.Need_NEED_UNSPECIFIED, optionsv1.Need_NEED_ADMIN, optionsv1.Need_NEED_SOURCE_WRITE, optionsv1.Need_NEED_RUNS_DISPATCH:
-		return true
-	}
-	return false
+	r, ok := grants.ByNeed(n)
+	return !ok || n == optionsv1.Need_NEED_ADMIN || (r.Bit == 0 && n != optionsv1.Need_NEED_PUBLIC && n != optionsv1.Need_NEED_SESSION)
 }
 
 // errNeeds is the refusal of a signed-in caller that holds roles but not what n needs. It
@@ -123,6 +107,7 @@ type preset struct {
 var presets = []preset{
 	{"member", []string{"read"}},
 	{"tasks", []string{"read", "tasks.write"}},
+	{"source", []string{"read", "source.write"}},
 }
 
 // AgentPresets names the presets, for help text and an error that lists the valid values.

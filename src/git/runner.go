@@ -59,6 +59,7 @@ func NewRunner(s Settings, t Target) (*Runner, error) {
 	default:
 		return nil, fmt.Errorf("git: scheme %q is not one of %v", t.Scheme, Schemes)
 	}
+	raiseOpenFiles()
 	if s.Binary == "" {
 		s.Binary = "git"
 	}
