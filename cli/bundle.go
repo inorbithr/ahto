@@ -105,7 +105,7 @@ func BundleCommand() *ucli.Command {
 				Name:  "probe",
 				Usage: "check a real bucket against the multipart assumptions of publish (issue #551)",
 				Description: "Uploads two small multipart objects under objects/probe-<random>/ and prints one line per question: " +
-					"does ListParts return ChecksumSHA256, does CompleteMultipartUpload honour If-None-Match, " +
+					"does ListParts return each part's md5 ETag (resume), does CompleteMultipartUpload honour If-None-Match, " +
 					"and what a failed Complete answers. Exit status is non-zero when an answer is not yes. " +
 					"It aborts its open uploads and deletes the objects it stored; if a delete is refused it names the keys it leaves " +
 					"(about 10 MiB; the probe lifecycle rule removes them).\n\n" +

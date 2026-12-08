@@ -1,6 +1,7 @@
 // Package objstoretest is an in-memory S3 for tests of objstore and its callers. It checks
 // what a real bucket checks: the Signature V4 of every request (query string included), the
-// sha256 each request signed against its body, and the x-amz-checksum-sha256 of a part. It
+// sha256 each request signed against its body, and the Content-MD5 of a part. Like R2 it
+// refuses every x-amz-checksum-* header with 501 NotImplemented. It
 // speaks HEAD, PUT, and the multipart verbs: create, upload part, list parts, list uploads,
 // complete (with If-None-Match) and abort. No real credential is ever involved.
 package objstoretest
@@ -35,7 +36,6 @@ const (
 type part struct {
 	size int
 	etag string
-	sum  string // base64 sha256
 	data []byte
 }
 
@@ -57,8 +57,8 @@ type Fake struct {
 	fail    func(key string) bool
 	// failStatus is the status a failing PUT answers (403 unless SetFailStatus says otherwise).
 	failStatus int
-	// omitListSums leaves ChecksumSHA256 out of ListParts, as a server that does not keep them.
-	omitListSums bool
+	// opaqueETags makes a part's ETag something other than its md5, as an encrypting server does.
+	opaqueETags bool
 	// partPage and uploadPage cap one page of ListParts and ListMultipartUploads (0: the request's own).
 	partPage, uploadPage int
 	// completeCode, when set, makes Complete answer 200 with an <Error> of this code.
@@ -143,10 +143,10 @@ func (f *Fake) DenyDelete(v bool) {
 	f.mu.Unlock()
 }
 
-// OmitListChecksums leaves ChecksumSHA256 out of every ListParts answer.
-func (f *Fake) OmitListChecksums(v bool) {
+// OpaqueETags gives every part an ETag that is not its md5, so a listing cannot prove a part.
+func (f *Fake) OpaqueETags(v bool) {
 	f.mu.Lock()
-	f.omitListSums = v
+	f.opaqueETags = v
 	f.mu.Unlock()
 }
 
@@ -181,7 +181,7 @@ func (f *Fake) NewUpload(name string) string {
 func (f *Fake) SeedPartIn(id string, n int, data []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.uploads[id].parts[n] = mkPart(data)
+	f.uploads[id].parts[n] = f.mkPart(data)
 }
 
 // Obj returns a stored object.
@@ -238,20 +238,23 @@ func (f *Fake) SeedPart(key string, n int, data []byte) string {
 	defer f.mu.Unlock()
 	for id, u := range f.uploads {
 		if u.key == key {
-			u.parts[n] = mkPart(data)
+			u.parts[n] = f.mkPart(data)
 			return id
 		}
 	}
 	f.nextID++
 	id := "seed" + strconv.Itoa(f.nextID)
-	f.uploads[id] = &upload{key: key, started: f.nextID, parts: map[int]part{n: mkPart(data)}}
+	f.uploads[id] = &upload{key: key, started: f.nextID, parts: map[int]part{n: f.mkPart(data)}}
 	return id
 }
 
-func mkPart(data []byte) part {
-	s := sha256.Sum256(data)
+func (f *Fake) mkPart(data []byte) part {
 	m := md5.Sum(data) //nolint:gosec // see import
-	return part{len(data), `"` + hex.EncodeToString(m[:]) + `"`, base64.StdEncoding.EncodeToString(s[:]), data}
+	etag := `"` + hex.EncodeToString(m[:]) + `"`
+	if f.opaqueETags {
+		etag = `"opaque-` + etag[1:]
+	}
+	return part{len(data), etag, data}
 }
 
 func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -264,10 +267,17 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SignatureDoesNotMatch", http.StatusForbidden)
 		return
 	}
-	if sum := r.Header.Get("X-Amz-Checksum-Sha256"); sum != "" {
-		s := sha256.Sum256(body)
-		if sum != base64.StdEncoding.EncodeToString(s[:]) {
-			http.Error(w, "BadDigest", http.StatusBadRequest)
+	// R2 (2026-12-08): "Header 'x-amz-checksum-sha256' with value ... not implemented".
+	for h, v := range r.Header {
+		if lh := strings.ToLower(h); strings.HasPrefix(lh, "x-amz-checksum-") || lh == "x-amz-sdk-checksum-algorithm" {
+			http.Error(w, "<Error><Code>NotImplemented</Code><Message>Header '"+lh+"' with value '"+v[0]+"' not implemented</Message></Error>", http.StatusNotImplemented)
+			return
+		}
+	}
+	if sum := r.Header.Get("Content-Md5"); sum != "" {
+		m := md5.Sum(body) //nolint:gosec // see import
+		if sum != base64.StdEncoding.EncodeToString(m[:]) {
+			http.Error(w, "<Error><Code>BadDigest</Code></Error>", http.StatusBadRequest)
 			return
 		}
 	}
@@ -285,10 +295,6 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && hasUploads:
 		f.listUploads(w, q)
 	case r.Method == http.MethodPost && hasUploads:
-		if r.Header.Get("X-Amz-Checksum-Algorithm") != "SHA256" {
-			http.Error(w, "<Error><Code>InvalidRequest</Code><Message>declare x-amz-checksum-algorithm SHA256</Message></Error>", http.StatusBadRequest)
-			return
-		}
 		f.nextID++
 		id := "up" + strconv.Itoa(f.nextID)
 		f.uploads[id] = &upload{key: key, started: f.nextID, parts: map[int]part{}}
@@ -396,11 +402,11 @@ func (f *Fake) upload(w http.ResponseWriter, r *http.Request, key string, q url.
 			http.Error(w, "InvalidArgument", http.StatusBadRequest)
 			return
 		}
-		if r.Header.Get("X-Amz-Checksum-Sha256") == "" {
-			http.Error(w, "<Error><Code>InvalidRequest</Code><Message>the upload declared a checksum, send it with every part</Message></Error>", http.StatusBadRequest)
+		if r.Header.Get("Content-Md5") == "" {
+			http.Error(w, "<Error><Code>InvalidRequest</Code><Message>send Content-MD5 with every part</Message></Error>", http.StatusBadRequest)
 			return
 		}
-		p := mkPart(body)
+		p := f.mkPart(body)
 		u.parts[n] = p
 		f.calls = append(f.calls, fmt.Sprintf("part %s %d", key, n))
 		w.Header().Set("ETag", p.etag)
@@ -426,11 +432,7 @@ func (f *Fake) upload(w http.ResponseWriter, r *http.Request, key string, q url.
 		b.WriteString("<ListPartsResult>")
 		for _, n := range nums {
 			p := u.parts[n]
-			sum := ""
-			if !f.omitListSums {
-				sum = "<ChecksumSHA256>" + p.sum + "</ChecksumSHA256>"
-			}
-			fmt.Fprintf(&b, "<Part><PartNumber>%d</PartNumber><Size>%d</Size><ETag>%s</ETag>%s</Part>", n, p.size, p.etag, sum)
+			fmt.Fprintf(&b, "<Part><PartNumber>%d</PartNumber><Size>%d</Size><ETag>%s</ETag></Part>", n, p.size, p.etag)
 		}
 		fmt.Fprintf(&b, "<IsTruncated>%v</IsTruncated>", trunc)
 		if trunc {
@@ -450,9 +452,8 @@ func (f *Fake) upload(w http.ResponseWriter, r *http.Request, key string, q url.
 func (f *Fake) complete(w http.ResponseWriter, r *http.Request, key, id string, u *upload, body []byte) {
 	var c struct {
 		Parts []struct {
-			PartNumber     int    `xml:"PartNumber"`
-			ETag           string `xml:"ETag"`
-			ChecksumSHA256 string `xml:"ChecksumSHA256"`
+			PartNumber int    `xml:"PartNumber"`
+			ETag       string `xml:"ETag"`
 		} `xml:"Part"`
 	}
 	if err := xml.Unmarshal(body, &c); err != nil || len(c.Parts) == 0 {
@@ -471,7 +472,7 @@ func (f *Fake) complete(w http.ResponseWriter, r *http.Request, key, id string, 
 	var sizes []int
 	for i, p := range c.Parts {
 		have, ok := u.parts[p.PartNumber]
-		if !ok || have.etag != p.ETag || have.sum != p.ChecksumSHA256 || p.PartNumber != i+1 {
+		if !ok || have.etag != p.ETag || p.PartNumber != i+1 {
 			http.Error(w, "<Error><Code>InvalidPart</Code></Error>", http.StatusBadRequest)
 			return
 		}

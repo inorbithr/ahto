@@ -47,7 +47,7 @@ func TestBundleProbe(t *testing.T) {
 		t.Fatalf("probe: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"ListParts returns ChecksumSHA256: yes",
+		"ListParts returns each part's md5 as its ETag: yes",
 		"honours If-None-Match: *: yes",
 		"InvalidPart",
 		"probe objects removed: yes",
@@ -61,9 +61,10 @@ func TestBundleProbe(t *testing.T) {
 		t.Errorf("output holds the token or the derived secret:\n%s", out)
 	}
 
-	bucket.OmitListChecksums(true)
-	if out, err := runCLI(t, "", "bundle", "probe"); err == nil || !strings.Contains(out, "ListParts returns ChecksumSHA256: no") {
-		t.Errorf("a bucket without checksums: err=%v\n%s", err, out)
+	bucket.OpaqueETags(true)
+	// Opaque ETags only slow resume: the answer is "no" and the probe still passes.
+	if out, err := runCLI(t, "", "bundle", "probe"); err != nil || !strings.Contains(out, "md5 as its ETag: no") {
+		t.Errorf("a bucket with opaque ETags: err=%v\n%s", err, out)
 	}
 
 	t.Setenv(envPublishParentKey, "")

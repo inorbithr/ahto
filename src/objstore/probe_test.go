@@ -42,10 +42,10 @@ func TestProbeAgainstFake(t *testing.T) {
 
 func TestProbeSeesAServerThatLacksTheFeatures(t *testing.T) {
 	f, c := rig(t)
-	f.OmitListChecksums(true)
+	f.OpaqueETags(true)
 	got := answers(objstore.Probe(context.Background(), c, "objects/"))
 	if a := got[objstore.QuestionListChecksum].Answer; a != "no" {
-		t.Errorf("without checksums the answer = %s", a)
+		t.Errorf("with opaque ETags the answer = %s", a)
 	}
 }
 

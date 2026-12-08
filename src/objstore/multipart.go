@@ -3,6 +3,7 @@ package objstore
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // the S3 part ETag and Content-MD5 are md5
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -127,18 +128,16 @@ func refused(op, key string, status int, body []byte) *Error {
 }
 
 type partInfo struct {
-	Number   int
-	Size     int64
-	ETag     string
-	Checksum string // base64 sha256, as the server reports it
+	Number int
+	Size   int64
+	ETag   string
 }
 
 type listParts struct {
 	Parts []struct {
-		PartNumber     int    `xml:"PartNumber"`
-		Size           int64  `xml:"Size"`
-		ETag           string `xml:"ETag"`
-		ChecksumSHA256 string `xml:"ChecksumSHA256"`
+		PartNumber int    `xml:"PartNumber"`
+		Size       int64  `xml:"Size"`
+		ETag       string `xml:"ETag"`
 	} `xml:"Part"`
 	IsTruncated bool `xml:"IsTruncated"`
 	Next        int  `xml:"NextPartNumberMarker"`
@@ -162,7 +161,7 @@ func (c *Client) ListParts(ctx context.Context, key, uploadID string) ([]partInf
 			return nil, fmt.Errorf("objstore: ListParts %s: bad answer", key)
 		}
 		for _, p := range lp.Parts {
-			out = append(out, partInfo{p.PartNumber, p.Size, p.ETag, p.ChecksumSHA256})
+			out = append(out, partInfo{p.PartNumber, p.Size, p.ETag})
 		}
 		if !lp.IsTruncated || lp.Next <= marker {
 			return out, nil
@@ -218,7 +217,6 @@ func (c *Client) findUpload(ctx context.Context, key string) (string, error) {
 
 func (c *Client) createUpload(ctx context.Context, key string, o PutOptions) (string, error) {
 	h := http.Header{}
-	h.Set("X-Amz-Checksum-Algorithm", "SHA256")
 	if o.ContentType != "" {
 		h.Set("Content-Type", o.ContentType)
 	}
@@ -311,17 +309,15 @@ func (c *Client) putMultipart(ctx context.Context, key string, size int64, sha25
 			return fmt.Errorf("%w: %s has more than the %d bytes signed", errBadData, key, size)
 		}
 		whole.Write(chunk)
-		sum := sha256.Sum256(chunk)
-		b64 := base64.StdEncoding.EncodeToString(sum[:])
-		if p, ok := have[n]; ok && p.Size == int64(m) && p.Checksum == b64 {
-			done = append(done, partInfo{n, int64(m), p.ETag, b64})
+		if p, ok := have[n]; ok && p.Size == int64(m) && sameETag(p.ETag, chunk) {
+			done = append(done, partInfo{n, int64(m), p.ETag})
 			continue
 		}
-		etag, err := c.uploadPart(ctx, key, id, n, chunk, sum[:], b64)
+		etag, err := c.uploadPart(ctx, key, id, n, chunk)
 		if err != nil {
 			return err
 		}
-		done = append(done, partInfo{n, int64(m), etag, b64})
+		done = append(done, partInfo{n, int64(m), etag})
 		if rerr != nil {
 			break
 		}
@@ -334,12 +330,30 @@ func (c *Client) putMultipart(ctx context.Context, key string, size int64, sha25
 
 var errBadData = errors.New("objstore: the file changed after it was hashed")
 
-func (c *Client) uploadPart(ctx context.Context, key, id string, n int, chunk, sum []byte, b64 string) (string, error) {
+// partMD5 is the hex md5 of a part: what an S3 server returns as the part's ETag.
+func partMD5(chunk []byte) string {
+	m := md5.Sum(chunk) //nolint:gosec // the S3 part ETag and Content-MD5 are md5, not a security hash
+	return hex.EncodeToString(m[:])
+}
+
+// sameETag reports whether a listed ETag is the md5 of chunk. A server whose ETag is
+// something else (encrypted parts) never matches, so resume sends the part again: safe.
+func sameETag(etag string, chunk []byte) bool {
+	return strings.Trim(etag, `"`) == partMD5(chunk)
+}
+
+// uploadPart sends one part. Integrity of the part on the wire: the request is signed with
+// the part's sha256 (X-Amz-Content-Sha256, which the server checks against the body) and
+// carries Content-MD5, which the server checks too. R2 refuses x-amz-checksum-sha256 with
+// 501 NotImplemented (2026-12-08), so no per-part checksum header is sent.
+func (c *Client) uploadPart(ctx context.Context, key, id string, n int, chunk []byte) (string, error) {
+	sum := sha256.Sum256(chunk)
 	h := http.Header{}
-	h.Set("X-Amz-Checksum-Sha256", b64)
+	md := md5.Sum(chunk) //nolint:gosec // Content-MD5 is the header R2 and S3 support
+	h.Set("Content-Md5", base64.StdEncoding.EncodeToString(md[:]))
 	q := query("partNumber", strconv.Itoa(n), "uploadId", id)
 	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(chunk)), nil }
-	resp, err := c.do(ctx, "PUT", key+querySep+q, h, hex.EncodeToString(sum), open, int64(len(chunk)))
+	resp, err := c.do(ctx, "PUT", key+querySep+q, h, hex.EncodeToString(sum[:]), open, int64(len(chunk)))
 	if err != nil {
 		return "", cleanErr(err)
 	}
@@ -352,9 +366,8 @@ func (c *Client) uploadPart(ctx context.Context, key, id string, n int, chunk, s
 }
 
 type completePart struct {
-	PartNumber     int    `xml:"PartNumber"`
-	ETag           string `xml:"ETag"`
-	ChecksumSHA256 string `xml:"ChecksumSHA256"`
+	PartNumber int    `xml:"PartNumber"`
+	ETag       string `xml:"ETag"`
 }
 
 func (c *Client) complete(ctx context.Context, key, id string, parts []partInfo, o PutOptions) error {
@@ -363,7 +376,7 @@ func (c *Client) complete(ctx context.Context, key, id string, parts []partInfo,
 		Parts   []completePart `xml:"Part"`
 	}
 	for _, p := range parts {
-		body.Parts = append(body.Parts, completePart{p.Number, p.ETag, p.Checksum})
+		body.Parts = append(body.Parts, completePart{p.Number, p.ETag})
 	}
 	payload, err := xml.Marshal(body)
 	if err != nil {

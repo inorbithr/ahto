@@ -157,18 +157,18 @@ func TestMultipartIfAbsent(t *testing.T) {
 	}
 }
 
-// A part the server lists without a checksum cannot be trusted: it is sent again.
-func TestMultipartResumeResendsWhenListHasNoChecksum(t *testing.T) {
+// A part whose listed ETag is not its md5 cannot be proven: it is sent again.
+func TestMultipartResumeResendsWhenETagIsOpaque(t *testing.T) {
 	f, c := rig(t)
 	b, sum := data(11 * mib)
 	key := "objects/cc/nosum"
-	f.SeedPart(key, 1, b[:5*mib]) // right bytes, but the listing will not say so
-	f.OmitListChecksums(true)
+	f.OpaqueETags(true)
+	f.SeedPart(key, 1, b[:5*mib]) // right bytes, but the ETag will not say so
 	if err := put(c, key, b, sum, objstore.PutOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if !has(f.Calls(), "part "+key+" 1") {
-		t.Errorf("part 1 was skipped without a checksum to prove it: %v", f.Calls())
+		t.Errorf("part 1 was skipped without an md5 ETag to prove it: %v", f.Calls())
 	}
 	if got, _ := f.Obj(key); !bytes.Equal(got, b) {
 		t.Fatal("object differs")
