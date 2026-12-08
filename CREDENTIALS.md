@@ -24,8 +24,10 @@ tags ([#597](https://github.com/inorbithr/ahto/issues/597), 2026-12-03). The job
 
 The manual "ops check" (`.github/workflows/ops-check.yml`, #1227) also runs in it, by hand:
 `gh workflow run ops-check.yml --ref main`. It reads the bucket's lifecycle rules, runs `ahto bundle
-probe` and `ahto doctor` of a release against the real bucket, and proves `AHTO_TAP_TOKEN` can push to
-the tap (a scratch branch, made and deleted). Answers go to the run's step summary, never a value.
+probe` and `ahto doctor` of a release against the real bucket, and checks that `AHTO_TAP_TOKEN` has push permission on
+the tap (read only: nothing is written to the tap). The bundle probe does write: it uploads about
+20 MiB under `probe-<random>/` in the bucket, which the temporary credentials cannot always delete;
+the lifecycle rule `expire-bundle-probe-objects` removes them after a day. Answers go to the run's step summary, never a value.
 The environment's deployment rule lists only the tag `v*` (read 2026-12-08), so the owner must add the
 branch `main` to the environment's deployment rules before the first run, or GitHub refuses the job.
 
