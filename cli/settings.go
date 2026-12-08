@@ -970,7 +970,11 @@ func ServeCommand() *ucli.Command {
 			// The restart record: a clean stop (the signal that ends serve) resets it, any
 			// failure leaves it, so a loop of starts shows (issue 1148).
 			cfg, _ := config.FromContext[Settings](ctx)
-			ctx, run := beginRestarts(ctx, cfg)
+			listen := cfg.Protocol.Listen
+			if cmd.IsSet("listen") {
+				listen = cmd.String("listen")
+			}
+			ctx, run := beginRestarts(ctx, cfg, listen)
 			if run != nil {
 				defer func() {
 					if err == nil {

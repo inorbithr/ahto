@@ -37,7 +37,9 @@ aside for a moment and put back if that fails). Two fetches into the same direct
 turns: a lock file beside it (`.fetch-<name>.lock`, safe to leave) is held from the first
 request to the install. Redirects are held to the same rule as the URL: https, or http to
 this machine only. Add the directory under `lake.locations`
-for the repositories it holds. A bundle carries no git mirror, so the next crawl fetches the
+for the repositories it holds. Each mirror's `HEAD` is the tip of the default branch the last crawl read (detached), so a
+tool that runs `git rev-parse HEAD` or `git log` in a mirror gets the default branch; a crawl
+of an unchanged repository sets it in a mirror made before. A bundle carries no git mirror, so the next crawl fetches the
 full history again but reads and writes only the commits that are new.
 
 ## Looking after it

@@ -368,13 +368,16 @@ func (p *plan) late(j *job) string {
 	return ""
 }
 
+// allDoneHint is the hint of an answer over tasks when none is open.
+const allDoneHint = "No open task here: every task is done or dropped, or there are none."
+
 // miss is the miss of a job, or nil when it fits.
 func (p *plan) miss(j *job, reason string) *taskv1.Miss {
 	if reason == "" {
 		return nil
 	}
-	// A miss names its task; the plan already holds the rest.
-	m := &taskv1.Miss{Task: &taskv1.Task{Id: j.r.ID, Title: j.r.Title}, DueOn: j.r.DueOn, Reason: reason}
+	// A miss names its task with its hours; the plan already holds the rest.
+	m := &taskv1.Miss{Task: &taskv1.Task{Id: j.r.ID, Title: j.r.Title, Hours: j.r.Hours}, DueOn: j.r.DueOn, Reason: reason}
 	if j.end >= 0 {
 		m.EndsOn = p.day(j.end)
 	}
@@ -448,6 +451,9 @@ func (st *Store) PlanTasks(ctx context.Context, req *taskv1.PlanTasksRequest) (*
 	if offset == 0 {
 		resp.Misses = p.misses(false)
 	}
+	if len(p.jobs) == 0 {
+		resp.Hint = allDoneHint
+	}
 	return resp, nil
 }
 
@@ -508,6 +514,9 @@ func (st *Store) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*ta
 	}
 	resp.Tasks = paging.Slice(chain, offset, size)
 	resp.NextPageToken = paging.Next(req, offset, size, len(chain))
+	if len(jobs) == 0 {
+		resp.Hint = allDoneHint
+	}
 	return resp, nil
 }
 
@@ -522,5 +531,9 @@ func (st *Store) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*ta
 		return nil, err
 	}
 	late := p.misses(true)
-	return &taskv1.ListLateResponse{Tasks: paging.Slice(late, offset, size), NextPageToken: paging.Next(req, offset, size, len(late))}, nil
+	resp := &taskv1.ListLateResponse{Tasks: paging.Slice(late, offset, size), NextPageToken: paging.Next(req, offset, size, len(late))}
+	if len(p.jobs) == 0 {
+		resp.Hint = allDoneHint
+	}
+	return resp, nil
 }

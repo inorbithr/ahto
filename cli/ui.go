@@ -66,10 +66,17 @@ func gatewayFlag(usage string) ucli.Flag {
 func gatewayDialed(cmd *ucli.Command) bool { return cmd.IsSet("listen") }
 
 // gatewayListen is the address of the gateway a client command calls, as written:
-// --listen, else protocol.listen.
+// --listen, else a protocol.listen that is not the default, else the address the running
+// gateway on this machine recorded when it started (restartlog), else the default.
 func gatewayListen(cfg Settings, cmd *ucli.Command) string {
 	if gatewayDialed(cmd) {
 		return cmd.String("listen")
+	}
+	if cfg.Protocol.Listen != "" && cfg.Protocol.Listen != protocol.DefaultListen {
+		return cfg.Protocol.Listen
+	}
+	if rec := recordedListen(cfg); rec != "" {
+		return rec
 	}
 	return cfg.Protocol.Listen
 }

@@ -138,6 +138,28 @@ func TestHistoryBuiltins(t *testing.T) {
 					t.Errorf("introduced_by %v = %v, want %v", args, got, want)
 				}
 			}
+			// A literal pattern as a regex finds the same commits as the exact text; a
+			// pattern with a class finds the commits git log -S --pickaxe-regex does.
+			for _, args := range []map[string]string{
+				{"text": `needle\(\)`, "path": "a.go"}, {"text": `needle\(\)`}, {"text": `x := needle`},
+			} {
+				args["match"] = "regex"
+				exact := map[string]string{"text": strings.NewReplacer(`\`, "").Replace(args["text"]), "path": args["path"]}
+				if want, got := pick(exact), pick(args); !slices.Equal(got, want) || len(got) == 0 {
+					t.Errorf("introduced_by regex %v = %v, exact %v", args, got, want)
+				}
+			}
+			{
+				args := map[string]string{"text": `need[l]e\(\)`, "match": "regex"}
+				if want, got := lines("log", "--reverse", "--format=%H", "-S", args["text"], "--pickaxe-regex", "main"), pick(args); !slices.Equal(got, want) {
+					t.Errorf("introduced_by %v = %v, want %v", args, got, want)
+				}
+			}
+			for _, bad := range []string{"(", "a*", "[", strings.Repeat("a", 1001)} {
+				if _, err := runTool(t, f, "introduced_by", map[string]string{"text": bad, "match": "regex"}); err == nil || !strings.Contains(err.Error(), "introduced_by regex") {
+					t.Errorf("introduced_by regex %.20q: err = %v, want a refusal", bad, err)
+				}
+			}
 			if got := pick(map[string]string{"text": "needle()", "limit": "1"}); len(got) != 1 {
 				t.Errorf("introduced_by limit 1 = %v", got)
 			}
