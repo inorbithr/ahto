@@ -22,9 +22,13 @@ const Usage = `bench history: the History bench
   bench history run    [flags]                             run the arms, one JSON line per run
   bench history claude-code [flags]                        Claude Code arms, billing-guarded
                                                            (arms of the History bench)
-  bench history report [-in FILE] [-tasks FILE] [-json]    pass@1, pass^k, tokens, time,
+  bench history report [-in FILE] [-tasks FILE] [-json] [-mcp URL]  pass@1, pass^k, tokens, time,
                                                            dollars, paired CIs; -json writes
                                                            the ahto.bench.history/v1 document
+  bench history config [-in FILE] [-mcp URL] [-json]       the baseline every arm runs under
+                                                           (prompts, tools, limits, rates)
+  bench history diagnose [-in FILE] [-tries]               where saved runs' tokens and tool
+                                                           calls went, per arm
   bench history grade  [-lake DIR] -task ID -answer TEXT   grade one answer
 
 ahto bench run --repo picks the tasks from any repository at run time and runs them.
@@ -69,7 +73,11 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "claude-code":
 		err = cmdClaudeCode(ctx, args[1:], stdout, stderr)
 	case "report":
-		err = cmdReport(args[1:], stdout)
+		err = cmdReport(ctx, args[1:], stdout)
+	case "config":
+		err = cmdConfig(ctx, args[1:], stdout)
+	case "diagnose":
+		err = cmdDiagnose(args[1:], stdout)
 	case "grade":
 		err = cmdGrade(ctx, args[1:], stdout)
 	default:

@@ -75,6 +75,26 @@ type Task struct {
 	Max   int    `json:"max,omitempty"`  // hard co_change: commits that change more files than this do not count
 
 	With []RepoAt `json:"with,omitempty"` // cross_repo: the other repositories, each at its pin
+
+	// FoldCase (shared_people): the question says two author emails that differ only in
+	// letter case are one person, the rule the truth already applies (it lower-cases every
+	// email, truth.go). The original wording leaves it unsaid.
+	FoldCase bool `json:"fold_case,omitempty"`
+	// Supersedes is the id of an earlier task this one replaces with new wording. The old
+	// task and its runs stay in the files and in the report, marked superseded; a run
+	// of every task skips the superseded one unless it is named in -only.
+	Supersedes string `json:"supersedes,omitempty"`
+}
+
+// SupersededBy maps each superseded task id to the task that replaces it.
+func SupersededBy(ts []Task) map[string]string {
+	m := map[string]string{}
+	for _, t := range ts {
+		if t.Supersedes != "" {
+			m[t.Supersedes] = t.ID
+		}
+	}
+	return m
 }
 
 // Pins are every repository of the task, the first being Repo itself.
@@ -150,7 +170,11 @@ func (t Task) Question() string {
 		return q
 	case Cross:
 		if t.Kind == SharedPeople {
-			return fmt.Sprintf("How many people authored at least one non-merge commit in each of the repositories %s?", t.repoNames())
+			q := fmt.Sprintf("How many people authored at least one non-merge commit in each of the repositories %s?", t.repoNames())
+			if t.FoldCase {
+				q += " Count two author emails that differ only in letter case as the same person."
+			}
+			return q
 		}
 		return fmt.Sprintf("Of the people who authored at least one non-merge commit in each of the repositories %s, who authored the most non-merge commits in all of them together?", t.repoNames())
 	}
@@ -262,18 +286,19 @@ func LoadTasks(path string) ([]Task, error) {
 	return ts, nil
 }
 
-// selectTasks keeps the tasks whose id or family is in only; empty keeps all.
+// selectTasks keeps the tasks whose id or family is in only; empty keeps all. A superseded
+// task is kept only when only names its id: a new run asks the reworded question instead.
 func selectTasks(ts []Task, only []string) []Task {
-	if len(only) == 0 {
-		return ts
-	}
 	keep := map[string]bool{}
 	for _, o := range only {
 		keep[o] = true
 	}
+	old := SupersededBy(ts)
 	var out []Task
 	for _, t := range ts {
-		if keep[t.ID] || keep[t.Family] {
+		switch {
+		case old[t.ID] != "" && !keep[t.ID]:
+		case len(only) == 0 || keep[t.ID] || keep[t.Family]:
 			out = append(out, t)
 		}
 	}
