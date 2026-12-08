@@ -135,11 +135,11 @@ bucket. The owner applies it once, with a token that has the `Workers R2 Storage
 permission (never the publisher's token), from the repository root:
 
 ```sh
-npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
+npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json --jurisdiction eu
 ```
 
 `set` replaces all lifecycle rules of the bucket. If the bucket has others, run
-`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file.
+`npx wrangler r2 bucket lifecycle list <bucket> --jurisdiction eu` first and add them to the file.
 
 Without npx, the file is the body of the Cloudflare API call. The token and the account id
 come from the environment and are never printed:
@@ -153,6 +153,7 @@ curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Typ
 The file also holds a second rule, `expire-bundle-probe-objects`: it deletes keys under
 `objects/probe-` one day after they are written. `ahto bundle probe` leaves those keys, because
 the temporary publish credentials cannot delete. Applying the file once covers both rules.
+The release's probe step leaves the same keys, and `expire-bundle-probe-objects` expires them after one day.
 
 It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
 with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
