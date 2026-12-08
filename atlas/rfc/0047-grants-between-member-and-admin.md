@@ -1037,7 +1037,6 @@ Built: `src/internal/redirect` (`TestPolicy`, `TestClientStopsAtAnotherHost`), c
 git, forge, bundle, decide, depwatch; tests `TestActionsRefuseAnotherHost`,
 `TestApplyActionsRefuseAnotherHost` (fail before: git ran and followed the move),
 `TestProvidersFollowNoRedirect`; `TestTools` no longer reaches github.com.
-||||||| 2cbfdcae
 
 ## 2026-12-08: Phone sign-in through an invite-link QR (issue #1265)
 
