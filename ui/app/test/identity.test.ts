@@ -12,6 +12,9 @@ import {
   codeFromHash,
   codeInput,
   identityState,
+  inviteFromHash,
+  joinPersonId,
+  joinWithInvite,
   leaseText,
   localhostUrl,
   canUsePasskey,
@@ -227,4 +230,85 @@ test("a passkey is offered once after a code sign-in, only where one can be made
   assert.equal(passkeyOfferDismissed(), false);
   assert.doesNotThrow(dismissPasskeyOffer);
   delete g.localStorage;
+});
+
+// ── Joining from an invite link (RFC 0014, simplified sign-in; issue 1280) ───────────────────────────────
+
+const TOKEN = "A".repeat(43);
+
+test("inviteFromHash reads only #invite= with a 43-character base64url token, and nothing else", () => {
+  assert.equal(inviteFromHash(`#invite=${TOKEN}`), TOKEN);
+  assert.equal(inviteFromHash(`#invite=${"a-_Z9".repeat(8)}abc`), "a-_Z9".repeat(8) + "abc");
+  assert.equal(inviteFromHash(`#invite=${TOKEN}x`), null, "too long");
+  assert.equal(inviteFromHash(`#invite=${"A".repeat(42)}`), null, "too short");
+  assert.equal(inviteFromHash(`#invite=${"A".repeat(42)}+`), null, "not base64url");
+  assert.equal(inviteFromHash("#ABCD2345"), null, "a one-time code is not an invite");
+  assert.equal(codeFromHash(`#invite=${TOKEN}`), null, "and an invite is not a code");
+  assert.equal(inviteFromHash(""), null);
+});
+
+test("joinPersonId is the hex of the first 16 bytes of SHA-256('ahto/person/v1\\n' + nonce), as joinID in Go", async () => {
+  // The vector is node's own SHA-256 of the same bytes, not the code under test.
+  assert.equal(await joinPersonId(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])), "7448f0ad77230631cecda3ba63632815");
+});
+
+test("joinWithInvite: challenge, one passkey whose user handle is the join id, then AcceptInvite with the token and that nonce", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const store = new Map<string, string>();
+  const nonce = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  const nonceB64 = b64(nonce);
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  let created: { publicKey: { challenge: Uint8Array; user: { id: Uint8Array }; rp: { id: string } } } | undefined;
+  g.location = { hostname: "gw.example.com" };
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      credentials: {
+        create: async (o: typeof created) => {
+          created = o;
+          const bytes = new Uint8Array([9, 9]).buffer;
+          return { response: { clientDataJSON: bytes, attestationObject: bytes } };
+        },
+      },
+    },
+  });
+  g.fetch = async (url: string, init?: RequestInit) => {
+    const path = String(url);
+    sent.push({ path, body: init?.body ? JSON.parse(String(init.body)) : {} });
+    const json = path.endsWith("/signin/challenge")
+      ? { nonce: nonceB64, rp_id: "gw.example.com", attestation_required: false }
+      : { session: { id: "s", person_id: "7448f0ad77230631cecda3ba63632815" }, person: { id: "7448f0ad77230631cecda3ba63632815" } };
+    return new Response(JSON.stringify(json), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const answer = await joinWithInvite(TOKEN, "Safari on iOS");
+    assert.deepEqual(sent.map((c) => c.path), ["/api/v1/identity/signin/challenge", "/api/v1/identity/invites/accept"]);
+    assert.equal(new TextDecoder().decode(created!.publicKey.user.id), "7448f0ad77230631cecda3ba63632815", "user.id names the person the join creates");
+    assert.deepEqual([...created!.publicKey.challenge], [...nonce], "the challenge is the nonce");
+    assert.equal(created!.publicKey.rp.id, "gw.example.com", "origin-bound: the relying party is the page's host");
+    const accept = sent[1].body as { token: string; nonce: string; display_name: string; credential: { label: string; passkey: Record<string, string> } };
+    assert.equal(accept.token, TOKEN);
+    assert.equal(accept.nonce, nonceB64);
+    assert.equal(accept.credential.label, "Safari on iOS");
+    assert.deepEqual(Object.keys(accept.credential.passkey).sort(), ["attestation_object", "client_data_json"]);
+    assert.equal(answer.person?.id, "7448f0ad77230631cecda3ba63632815");
+    assert.equal(store.get("ahto.passkey"), "1", "the passkey flag is set: this browser leads with the passkey next time");
+  } finally {
+    for (const k of ["location", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});
+
+test("an expired, used or revoked invite, and a lapsed challenge, each get their own line", () => {
+  const gw = (m: string) => new ApiError(m, 401, "unauthenticated");
+  assert.match(signInError(gw("the invite is not valid: unknown, used, revoked or expired")), /invite link has expired or was already used/);
+  assert.match(signInError(new ApiError("the log refused the join: the invite was used meanwhile, or the key is a credential already", 400, "failed_precondition")), /used meanwhile/);
+  assert.match(signInError(gw("the challenge has expired")), /took too long/);
+  assert.match(signInError(new DOMException("x", "NotAllowedError")), /cancelled or timed out/, "a cancelled Face ID is its own line");
 });

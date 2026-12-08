@@ -451,6 +451,94 @@ test("a cancelled passkey shows the hint and a gateway error its own text, both 
   }
 });
 
+type SessionAnswerLike = { person: { id: string } | null };
+test("an invite link: the token is read and stripped from the address, the page is one Create passkey, and a refused invite shows its own line", async () => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, history: g.history, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  const replaced: unknown[][] = [];
+  const loc = { protocol: "https:", hostname: "gw.example.com", port: "", pathname: "/", search: "", hash: "" };
+  g.location = loc;
+  g.history = { state: null, replaceState: (...a: unknown[]) => void replaced.push(a) };
+  const win = new EventTarget();
+  Object.assign(win, { PublicKeyCredential: class {} });
+  g.window = win;
+  g.localStorage = { getItem: () => null, setItem: () => undefined };
+  const bytes = new Uint8Array([7, 7]).buffer;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { userAgent: "x", credentials: { create: async () => ({ response: { clientDataJSON: bytes, attestationObject: bytes } }) } },
+  });
+  const calls: string[] = [];
+  let acceptStatus = 401;
+  g.fetch = (async (u: unknown) => {
+    const path = String(u).replace(/^.*\/v1\//, "/");
+    calls.push(path);
+    const body = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+    if (path === "/base/info") return body({ public: false });
+    if (path === "/identity/session") return body({ message: "sign in first" }, 401);
+    if (path === "/identity/signin/challenge") return body({ nonce: "AQIDBAUGBwg=", rp_id: "gw.example.com", attestation_required: false });
+    return acceptStatus === 200
+      ? body({ session: { id: "s", person_id: "p", needs_reauth: false }, person: { id: "p", display_name: "" } })
+      : body({ message: "the invite is not valid: unknown, used, revoked or expired" }, 401);
+  }) as typeof fetch;
+  type El = { type: unknown; props: { children?: unknown; onClick?: () => void; disabled?: boolean } };
+  const find = (n: unknown, pick: (e: El) => boolean, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => find(c, pick, out));
+    else if (n && typeof n === "object") {
+      const e = n as El;
+      if (pick(e)) out.push(e);
+      find(e.props.children, pick, out);
+    }
+    return out;
+  };
+  const textOf = (k: unknown): string => (Array.isArray(k) ? k.map(textOf).join("") : typeof k === "string" ? k : k && typeof k === "object" ? textOf((k as El).props.children) : "");
+  const h = mount(gate.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "app" });
+  try {
+    await settle(20);
+    assert.equal((h.out as El).type && ((h.out as El).type as { name?: string }).name, "SignInPage", "no invite: the usual sign-in page");
+    // The link opens in this tab: only the hash changes.
+    loc.hash = `#invite=${token}`;
+    win.dispatchEvent(new Event("hashchange"));
+    await settle(20);
+    assert.deepEqual(replaced.at(-1)?.slice(1), ["", "/"], "the token is gone from the address at once, with no hash left");
+    assert.ok(!JSON.stringify(replaced).includes(token), "and is in no history entry");
+    const held = h.out as El & { props: { token?: string } };
+    assert.equal((held.type as { name?: string }).name, "InvitePage", "the gate shows the invite page, not the sign-in page");
+    assert.equal(held.props.token, token, "with the token held in memory");
+    // The page itself: one action and a way out, no code or name field.
+    const joined: SessionAnswerLike[] = [];
+    const ip = mount(gate.InvitePage as unknown as (p: { token: string; onIn: (a: SessionAnswerLike) => void; onOther: () => void }) => unknown, { token, onIn: (a) => joined.push(a), onOther: () => undefined });
+    const page = ip.out as El;
+    const buttons = find(page, (e) => e.type === "button").map((e) => textOf(e.props.children));
+    assert.deepEqual(buttons, ["Create passkey", "Sign in another way"], "one action, and a way out");
+    assert.equal(find(page, (e) => e.type === "form" || e.type === "input").length, 0, "no code field, no name field");
+    // An expired or used invite: its own line, not the code hint.
+    find(ip.out, (e) => e.type === "button" && textOf(e.props.children) === "Create passkey")[0].props.onClick?.();
+    await settle(20);
+    const alert = find(ip.out, (e) => e.type === "p" && textOf(e.props.children).startsWith("This invite link has expired"));
+    assert.equal(alert.length, 1, "the expired or used invite says so");
+    assert.ok(!textOf(ip.out).includes("one-time code"), "no one-time-code wording");
+    assert.equal(joined.length, 0);
+    assert.deepEqual(calls.filter((c) => c.startsWith("/identity/") && c !== "/identity/session"), ["/identity/signin/challenge", "/identity/invites/accept"]);
+    // A good invite: the page hands the signed-in answer to the gate, as a passkey sign-in (so no second offer).
+    acceptStatus = 200;
+    find(ip.out, (e) => e.type === "button" && textOf(e.props.children) === "Create passkey")[0].props.onClick?.();
+    await settle(20);
+    assert.equal(joined.length, 1, "one passkey, then signed in");
+    ip.unmount();
+  } finally {
+    h.unmount();
+    for (const k of ["location", "history", "window", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});
+
 test("a read the gateway never answers is timed out, tried again, and ends in ReadTimedOut; a write is not timed", async () => {
   const waits = fast();
   let calls = 0;

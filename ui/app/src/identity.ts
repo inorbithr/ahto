@@ -166,15 +166,14 @@ export async function signInWithPasskey(): Promise<SessionAnswer> {
   return answer;
 }
 
-/** Make a passkey for the signed-in person and add it to their credentials. The gateway takes it only within
- *  five minutes of a sign-in. */
-export async function addPasskey(person: Person, label: string): Promise<Credential> {
-  const ch = await createChallenge();
+/** One passkey registration over the challenge `ch`, for the user handle `userId` (the person's id as UTF-8): the
+ *  one place a passkey is created, for `addPasskey` and `joinWithInvite`. */
+async function registerPasskey(ch: Challenge, userId: string, displayName: string): Promise<{ client_data_json: string; attestation_object: string }> {
   const made = (await navigator.credentials.create({
     publicKey: {
       challenge: bytesOf(ch.nonce),
       rp: { id: rpOf(ch), name: "ahto" },
-      user: { id: new TextEncoder().encode(person.id), name: person.id, displayName: personName(person) },
+      user: { id: new TextEncoder().encode(userId), name: userId, displayName },
       pubKeyCredParams: [
         { type: "public-key", alg: -7 },
         { type: "public-key", alg: -8 },
@@ -187,12 +186,40 @@ export async function addPasskey(person: Person, label: string): Promise<Credent
   })) as PublicKeyCredential | null;
   if (!made) throw new Error("No passkey was made.");
   const r = made.response as AuthenticatorAttestationResponse;
-  const got = await post<{ credential: Credential }>("/v1/identity/credentials", {
-    nonce: ch.nonce,
-    credential: { label, passkey: { client_data_json: b64(new Uint8Array(r.clientDataJSON)), attestation_object: b64(new Uint8Array(r.attestationObject)) } },
-  });
+  return { client_data_json: b64(new Uint8Array(r.clientDataJSON)), attestation_object: b64(new Uint8Array(r.attestationObject)) };
+}
+
+/** Make a passkey for the signed-in person and add it to their credentials. The gateway takes it only within
+ *  five minutes of a sign-in. */
+export async function addPasskey(person: Person, label: string): Promise<Credential> {
+  const ch = await createChallenge();
+  const passkey = await registerPasskey(ch, person.id, personName(person));
+  const got = await post<{ credential: Credential }>("/v1/identity/credentials", { nonce: ch.nonce, credential: { label, passkey } });
   rememberPasskey();
   return got.credential;
+}
+
+/** The person id a join over this challenge creates: the lowercase hex of the first 16 bytes of
+ *  SHA-256("ahto/person/v1\n" + nonce), the nonce as raw bytes (`joinID`, src/identity/invites.go). The passkey's
+ *  user handle is these characters as UTF-8, so the passkey names the person before they exist. */
+export async function joinPersonId(nonce: Uint8Array<ArrayBuffer>, digest = (b: Uint8Array<ArrayBuffer>) => crypto.subtle.digest("SHA-256", b)): Promise<string> {
+  const prefix = new TextEncoder().encode("ahto/person/v1\n");
+  const msg = new Uint8Array(prefix.length + nonce.length);
+  msg.set(prefix);
+  msg.set(nonce, prefix.length);
+  return [...new Uint8Array(await digest(msg)).slice(0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Join the network from an invite link with a new passkey (RFC 0014, simplified sign-in): a challenge, a passkey
+ *  whose user handle is the id the join will give the person, then AcceptInvite, which spends the invite and
+ *  signs the person in. No name is asked for: the log keeps none (src/identity/invites.go). */
+export async function joinWithInvite(token: string, label: string): Promise<SessionAnswer> {
+  const ch = await createChallenge();
+  const id = await joinPersonId(bytesOf(ch.nonce));
+  const passkey = await registerPasskey(ch, id, label);
+  const answer = await post<SessionAnswer>("/v1/identity/invites/accept", { token, nonce: ch.nonce, display_name: "", credential: { label, passkey } });
+  rememberPasskey();
+  return answer;
 }
 
 const rpOf = (ch: Challenge) => ch.rp_id || location.hostname;
@@ -220,6 +247,12 @@ export function bytesOf(s: string): Uint8Array<ArrayBuffer> {
 export function codeFromHash(hash: string): string | null {
   const m = /^#([A-Za-z2-7]{8})$/.exec(hash.trim());
   return m ? m[1].toUpperCase() : null;
+}
+/** The invite token in the address `ahto ui --phone` prints a QR of (`https://host/#invite=TOKEN`): 32 random bytes as
+ *  unpadded base64url, 43 characters. Anything else is not read as an invite. */
+export function inviteFromHash(hash: string): string | null {
+  const m = /^#invite=([A-Za-z0-9_-]{43})$/.exec(hash.trim());
+  return m ? m[1] : null;
 }
 /** What a person types into the code field: spaces and dashes dropped, upper case, at most eight. */
 export const codeInput = (s: string) =>
@@ -306,6 +339,9 @@ export function signInError(e: unknown): string {
   const t = serverText(e);
   if (/one-time code is not valid/i.test(t)) return "That code is not valid. Codes work once and for a few minutes: run ahto ui for a new one.";
   if (/reauthenticate first|last five minutes/i.test(t)) return "Adding a passkey needs a recent sign-in. Sign out and in again, then add it.";
+  if (/invite is not valid/i.test(t)) return "This invite link has expired or was already used. Ask for a new one.";
+  if (/challenge has expired/i.test(t)) return "The request took too long. Try again.";
+  if (/used meanwhile/i.test(t)) return "This invite was used meanwhile. Ask for a new one.";
   if (/bound already/i.test(t)) return "That passkey is already added.";
   return t;
 }
