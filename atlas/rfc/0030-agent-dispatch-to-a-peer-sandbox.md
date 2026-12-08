@@ -1295,3 +1295,26 @@ both ways; path and query as the upstream sees them), `TestNoCredentialRouteIsHT
 `TestSandboxedMCPRoute` (off by default; on, pinned to the run's repository). Also folded the
 chunk 1 review nits: `docs/mcp.md` has one pin paragraph, and `function_call` on a pinned
 view is refused with "can read every repository" (`pinRefusal`).
+
+Built (2026-12-09, chunk 3): the per-run credential, still off by default (the flag that sets
+`mcpBase` and `mcpCred` is chunk 4). `runCredential` (`cli/mcpheaders.go`) is the
+`agent.RunCredential`: it admits a new device key through `admitAgentKey` (the invite can only
+carry network-wide read), then as the owner takes network-wide read back (`RevokeRole`) and
+grants read on the one repository's identity key (`GrantRole` with a resource glob), before the
+session is handed on. The key lives in a throwaway folder; `revoke` ends the person it made
+(`Revoke`) and removes the folder. It never touches the node key, any existing agent key,
+session or token. With identity off, or no node key, it makes none (session `""`, the pin is
+the only protection). `sandboxRun.run` calls it before the route is built and revokes with a
+context that outlives the run, so a failed run revokes too; the session is on the scrub list
+beside the two tokens. `egress.Route` got `Send` (the header the upstream gets the credential
+in, `ahto-session`, while the guest sends its token in `Authorization`; the guest's own copy of
+it is dropped) and `Path` (exact: only `/mcp`, so `/ahto/mcpx` and `/ahto/mcp/` are refused,
+the chunk 2 review nit). The route has `Value` set when there is a credential, `NoCredential`
+otherwise. `authorize.go` is unchanged. Folded: `identity.Service.Resolve` is now set from
+`opts.ResolveRepo`, one hook in `cli/settings.go`. Tests: `TestRunCredential` (only the scoped
+read, a different one per run, revoked on its own, owner session untouched, unknown repository
+refused), `TestRunCredentialIdentityOff`, `TestSandboxedMCPCredentialRoute` (the route sends it,
+the guest's session and Authorization are dropped, exact path), `TestSandboxedMCPCredentialLife`
+(revoked on success and on a failed run, never given to the guest, none with MCP off).
+Residual: an error text built outside `run` is scrubbed by the caller's copy of the run, which
+has no tokens; none of the errors made here carry the session.

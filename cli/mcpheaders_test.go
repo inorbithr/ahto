@@ -390,3 +390,89 @@ func TestMCPHeadersWithoutAKeyNamesTheFix(t *testing.T) {
 		}
 	})
 }
+
+// The run's credential (RFC 0030, issue 1253, chunk 3): a new member that holds read on the
+// one repository and nothing network-wide, a different one per run, ended by its revoke, and
+// none with identity off. The node's own key and session are not touched.
+func TestRunCredential(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		resolve := func(repo string) (string, bool) { return "example.com/" + repo, repo == "acme/app" }
+		mint := runCredential(cfg, dial(t, addr), addr, resolve)
+		owner, err := localSession(ctx, cfg, dial(t, addr), addr)
+		if err != nil || owner == "" {
+			t.Fatalf("owner: %q %v", owner, err)
+		}
+		ic := identityv1.NewIdentityServiceClient(dial(t, addr))
+		with := func(s string) context.Context {
+			return metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s)
+		}
+
+		s1, revoke1, err := mint(ctx, "acme/app")
+		if err != nil || s1 == "" {
+			t.Fatalf("credential: %q %v", s1, err)
+		}
+		got, err := ic.GetSession(with(s1), &identityv1.GetSessionRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var res []string
+		for _, g := range got.GetPerson().GetGrants() {
+			res = append(res, g.GetResource()+"|"+strings.Join(g.GetGrants(), ","))
+		}
+		if len(res) != 1 || res[0] != "example.com/acme/app|read" {
+			t.Fatalf("the credential holds %v, want read on example.com/acme/app only", res)
+		}
+		if _, err := ic.CreateInvite(with(s1), &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER}); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("the credential invited: %v", err)
+		}
+		if _, err := ic.GetSession(with(owner), &identityv1.GetSessionRequest{}); err != nil {
+			t.Fatalf("the owner's session was touched: %v", err)
+		}
+
+		s2, revoke2, err := mint(ctx, "acme/app")
+		if err != nil || s2 == "" || s2 == s1 {
+			t.Fatalf("second run: %q %v, first %q", s2, err, s1)
+		}
+
+		revoke1(ctx)
+		if _, err := ic.GetSession(with(s1), &identityv1.GetSessionRequest{}); err == nil {
+			t.Fatal("the first credential still works after its revoke")
+		}
+		if _, err := ic.GetSession(with(s2), &identityv1.GetSessionRequest{}); err != nil {
+			t.Fatalf("revoking one run ended the other: %v", err)
+		}
+		revoke2(ctx)
+		if _, err := ic.GetSession(with(s2), &identityv1.GetSessionRequest{}); err == nil {
+			t.Fatal("the second credential still works after its revoke")
+		}
+		if _, err := ic.GetSession(with(owner), &identityv1.GetSessionRequest{}); err != nil {
+			t.Fatalf("the owner's session ended: %v", err)
+		}
+
+		// A repository the gateway does not know gets no credential (and leaves none behind).
+		if s, _, err := mint(ctx, "other/repo"); err == nil || s != "" {
+			t.Fatalf("unknown repository: %q %v", s, err)
+		}
+	})
+}
+
+// With identity off no credential is made: the pin is the only protection.
+func TestRunCredentialIdentityOff(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	off := stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}
+	mint := runCredential(Settings{}, off, "127.0.0.1:1", func(string) (string, bool) { return "k", true })
+	s, revoke, err := mint(t.Context(), "r")
+	if err != nil || s != "" {
+		t.Fatalf("identity off: %q %v", s, err)
+	}
+	revoke(t.Context())
+}

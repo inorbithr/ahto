@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -274,4 +275,83 @@ func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 		return "", fmt.Errorf("could not admit the agent credential: %w", plain(err))
 	}
 	return identity.SignIn(ctx, cc, k, "", self)
+}
+
+// runCredential is the agent.RunCredential for a gateway at addr: a new credential for one
+// sandboxed run, admitted through admitAgentKey, that holds read on the one repository whose
+// identity key is key and nothing network-wide (RFC 0030, issue 1253, chunk 3). Its device
+// key lives in a folder of its own, removed again by revoke, which ends the person it made.
+// It never replaces, rotates or touches an existing key, session or token. With identity
+// off, or no node key here, it makes none: session "" and a revoke that does nothing.
+func runCredential(cfg Settings, cc grpc.ClientConnInterface, addr string, resolve func(repo string) (key string, ok bool)) func(ctx context.Context, repo string) (string, func(context.Context), error) {
+	nop := func(context.Context) {}
+	return func(ctx context.Context, repo string) (string, func(context.Context), error) {
+		if !protocol.LoopbackAddr(addr) {
+			return "", nop, nil
+		}
+		_, self, err := nodeKey(cfg)
+		if err != nil {
+			return "", nop, nil //nolint:nilerr // no network key: identity cannot be on for this node
+		}
+		key, ok := resolve(repo)
+		if !ok {
+			return "", nop, fmt.Errorf("the gateway does not know the repository %s", repo)
+		}
+		dir, err := os.MkdirTemp("", "ahto-run-credential-*")
+		if err != nil {
+			return "", nop, err
+		}
+		keyPath := filepath.Join(dir, "key")
+		read, _ := identity.ParseAgentGrants("member")
+		session, err := admitAgentKey(ctx, cfg, cc, addr, keyPath, self, read)
+		if err != nil || session == "" {
+			_ = os.RemoveAll(dir)
+			return "", nop, err
+		}
+		ic := identityv1.NewIdentityServiceClient(cc)
+		person := ""
+		revoke := func(ctx context.Context) {
+			defer func() { _ = os.RemoveAll(dir) }()
+			if person == "" {
+				return
+			}
+			owner, err := localSession(ctx, cfg, cc, addr)
+			if err != nil || owner == "" {
+				return
+			}
+			_, _ = ic.Revoke(metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner),
+				&identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_PersonId{PersonId: person}, Reason: "a sandboxed run ended"})
+		}
+		// The key joined with network-wide read, the only grant an invite can carry: take that
+		// back and grant read on the one repository, before the session is handed on.
+		s, err := ic.GetSession(metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.GetSessionRequest{})
+		if err == nil {
+			person = s.GetPerson().GetId()
+			err = scopeRead(ctx, cfg, cc, addr, person, key)
+		}
+		if err != nil {
+			revoke(context.WithoutCancel(ctx))
+			return "", nop, fmt.Errorf("could not scope the run's credential: %w", plain(err))
+		}
+		return session, revoke, nil
+	}
+}
+
+// scopeRead takes network-wide read from person and gives read on the repositories whose
+// identity key matches key, as the owner.
+func scopeRead(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, person, key string) error {
+	if person == "" {
+		return fmt.Errorf("the gateway named no person for the credential")
+	}
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return cmp.Or(err, errNoSignIn(addr))
+	}
+	ctx = metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner)
+	ic := identityv1.NewIdentityServiceClient(cc)
+	if _, err := ic.RevokeRole(ctx, &identityv1.RevokeRoleRequest{PrincipalId: person, Grants: []string{"read"}}); err != nil {
+		return err
+	}
+	_, err = ic.GrantRole(ctx, &identityv1.GrantRoleRequest{PrincipalId: person, Role: identityv1.Role_ROLE_MEMBER, Resource: key})
+	return err
 }

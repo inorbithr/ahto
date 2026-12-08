@@ -9,6 +9,7 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,12 @@ type Route struct {
 	// Prefix, when set, is the only request path the route forwards ("/v1/"). Any
 	// other path is refused with 403.
 	Prefix string
+	// Path, when set, is the only request path the route forwards, exactly: "/mcp" does not
+	// pass "/mcpx" or "/mcp/". Prefix and Path may both be set.
+	Path string
+	// Send, when set, is the header the upstream gets the credential in, where Header is the
+	// header the client sends its token in. The client's own Send header is always dropped.
+	Send string
 	// Transport sends the requests upstream. Nil means a transport of the route's own,
 	// like http.DefaultTransport.
 	Transport http.RoundTripper
@@ -81,6 +88,7 @@ type Handler struct {
 	want   string // the token as the client sends it
 	token  string // never logged
 	prefix string
+	path   string
 	proxy  *httputil.ReverseProxy
 	log    zerolog.Logger
 	stop   func()
@@ -101,7 +109,7 @@ func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 		return nil, errors.New("egress: NoCredential is only for an http upstream on a loopback host")
 	}
 	rt, stop := transport(r.Transport)
-	h := &Handler{header: r.Header, token: newToken(), prefix: r.Prefix, stop: stop,
+	h := &Handler{header: r.Header, token: newToken(), prefix: r.Prefix, path: r.Path, stop: stop,
 		log: zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()}
 	h.want = h.token
 	if http.CanonicalHeaderKey(r.Header) == "Authorization" {
@@ -112,8 +120,10 @@ func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 			out.Del(k)
 		}
 		out.Del(r.Header)
+		send := cmp.Or(r.Send, r.Header)
+		out.Del(send) // the client's own copy of the header the credential goes in
 		if !r.NoCredential {
-			out.Set(r.Header, r.Value)
+			out.Set(send, r.Value)
 		}
 	})
 	return h, nil
@@ -172,7 +182,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "egress: missing or wrong client token", http.StatusUnauthorized)
 		return
 	}
-	if !allowed(req.URL.Path, h.prefix) {
+	if !allowed(req.URL.Path, h.prefix) || (h.path != "" && req.URL.Path != h.path) {
 		h.log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: path refused")
 		http.Error(w, "egress: path not allowed", http.StatusForbidden)
 		return
