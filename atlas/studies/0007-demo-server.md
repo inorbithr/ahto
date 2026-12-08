@@ -2400,3 +2400,37 @@ Not proven: the demo's own lake (kernel, rust) with the kernel's 340 MB stream; 
 that lands exactly as the timer fires only waits for the lock and reopens (covered by the
 race test, not by a live gateway).
 
+||||||| 74eb78f7
+
+## Spill on a tmpfs (2026-12-08, #1209)
+
+Asked: stop the public demo from being OOM-killed at its 10 GiB cgroup limit, whose kill was
+measured to hold 3.8 to 4.6 GiB of shmem.
+
+Found (measurement of 2026-12-08): at each kill the cgroup held 3.8 to 4.6 GiB of shmem, and
+it was DuckDB's spill files, `duckdb_temp_*_storage_*.tmp`, which grew to 1.7 GiB within 30
+seconds of the start. The service runs with systemd `PrivateTmp=yes`, so `/tmp` is a tmpfs,
+and `openViews` made its spill folder with `os.MkdirTemp("", "ahto-spill-")` when no folder was
+given. On a tmpfs with no swap, spill is memory charged to the cgroup: it does the opposite
+of spilling.
+
+Decided: the smallest change that reuses what exists. An engine with no spill folder given
+spills into `spill-<pid>-XXXX` under the lake's `tmp/` (`lake.TmpDir`, the folder recovery
+already empties on a write open), else under the system temporary folder as before. A
+spill folder given (the storage stage's) still wins. The pid is in the name because a crawl
+and the gateway can share a lake: a start removes the folders of a pid that is gone, or of
+its own pid from before it started, and never another running process's. On Linux one
+warning is logged when the spill folder is on a tmpfs (statfs type `TMPFS_MAGIC`).
+
+Built: `query.spillFolder`, `cleanStaleSpill`, `warnTmpfs`; tests `TestSpillDefaultsToLakeTmp`,
+`TestSpillExplicitFolderWins`, `TestCleanStaleSpillRemovesOnlyItsOwn`. `max_temp_directory_size`
+is not set: `lake.Limits` has no field that fits.
+
+Found on the first demo try (2026-12-08): lake recovery empties `tmp/` on every write open, so
+the gateway's own write open deleted its live spill and every search index build failed with
+"Cannot open file ... duckdb_temp_*.tmp: No such file or directory". Recovery now keeps the
+`spill-<pid>-*` folders of a pid that runs (`lake.SpillOwner`, `lake.PidAlive`, the one liveness
+check for both callers); a dead pid's folder still goes. Tests: `TestWriteOpenKeepsLiveSpillFolders`,
+`TestSpillSurvivesWriteOpen`.
+
+Not proven: the demo's memory after this change (its spill now uses the disk of the lake).

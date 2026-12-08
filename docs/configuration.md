@@ -100,6 +100,11 @@ lake:
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
 
+What does not fit in `query_memory` spills to disk, into a `spill-<pid>-*` folder under the
+lake's `tmp/` (removed when the engine closes, and by the next start if the process was
+killed), not the system temporary folder, which can be a tmpfs where spill counts as memory;
+ahto warns once when the spill folder is on a tmpfs.
+
 A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction,
 gc) opens its DuckDB engine next to the one that answers queries, one at a time, with
 `stage_memory`, by default half of `query_memory`. The two limits together are held to half

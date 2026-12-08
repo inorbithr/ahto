@@ -506,9 +506,14 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 	}
 	out.Ecosystems = countFacets(byEco)
 	out.Total = int64(len(match))
+	for _, p := range match {
+		if p.Aside != "" {
+			out.Aside++
+		}
+	}
 	for _, p := range paging.Slice(match, offset, size) {
 		m := &securityv1.Dependency{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, Direct: p.Direct,
-			Paths: p.Paths, Findings: p.Findings, Kev: p.KEV}
+			Paths: p.Paths, Findings: p.Findings, Kev: p.KEV, Aside: p.Aside}
 		if p.Worst != "" {
 			m.MaxSeverity = severityEnum(p.Worst)
 		}
