@@ -8,9 +8,8 @@
 # Three checks, each its own step and its own section of the step summary; a failed one does
 # not hide the others. Values are never printed: the secrets are in the env of the step that
 # needs them, and the answers shown are rule names, prefixes, ages and HTTP statuses.
-#   1. the lifecycle rules of the R2 bucket ahto-lake (EU jurisdiction), read through the
-#      Cloudflare API with the publish token; the same read `ahto doctor` does for its
-#      multipart-abort line (src/objstore/lifecycle.go), here listed rule by rule;
+#   1. the lifecycle rules of the R2 bucket ahto-lake (EU jurisdiction): not read here, the step
+#      says "not checked with the publisher token" (the publish token may not read bucket settings);
 #   2. `ahto bundle probe` and `ahto doctor` of a released binary against the real bucket;
 #      With -f build=true the binary is built from the checked-out ref (scripts/build.sh, as the
 #      release build job does) instead of installed from a release, so a fix can be proven before
@@ -59,6 +58,11 @@ jobs:
       contents: read
     timeout-minutes: 15
     env:
+      # Not secrets: the bucket and its jurisdiction, once for the job. The R2 secrets stay in the env of
+      # gate-r2 and probe only: with -f build=true the job compiles the checked-out ref (build.sh,
+      # mise, go), and a job-level block would hand them to that code and to the third-party actions.
+      AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+      AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
       AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
       TAP_REPO: inorbithr/homebrew-tap
     steps:
@@ -68,8 +72,6 @@ jobs:
       # Presence only: the values are tested for emptiness and never printed (scripts/gate.sh).
       - id: gate-r2
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
           AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
@@ -86,45 +88,20 @@ jobs:
           AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
         run: scripts/gate.sh "tap token check" AHTO_TAP_TOKEN
 
-      # 1. The lifecycle rules. The call is GET /accounts/{account}/r2/buckets/{bucket}/lifecycle
-      # with the cf-r2-jurisdiction header, as src/objstore/lifecycle.go makes it. The token goes
-      # in a header file, not on the command line. A 403 here means the token lacks the
-      # permission to read bucket settings (CREDENTIALS.md); the status is the answer.
+      # 1. The lifecycle rules are not read here. The read needs Workers R2 Storage Write, which the
+      # publish token is not meant to hold (CREDENTIALS.md: the bucket admin token is never the
+      # publisher's), so it answered HTTP 403. The step says so in the summary and reads no secret;
+      # `ahto doctor` below prints the multipart-abort line when its token may read, and the
+      # owner's wrangler lists the rules (CREDENTIALS.md).
       - id: lifecycle
-        if: ${{ !cancelled() && steps.gate-r2.outputs.run == 'true' }}
-        timeout-minutes: 3
-        env:
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
         run: |
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          umask 077
-          printf 'Authorization: Bearer %s\n' "$AHTO_PUBLISH_R2_API_TOKEN" >"$work/header"
-          code="$(curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' -H "@$work/header" \
-            -H "cf-r2-jurisdiction: $AHTO_PUBLISH_R2_JURISDICTION" \
-            "https://api.cloudflare.com/client/v4/accounts/$AHTO_PUBLISH_R2_ACCOUNT_ID/r2/buckets/$AHTO_PUBLISH_S3_BUCKET/lifecycle" || echo 000)"
           {
             echo "### R2 lifecycle rules (bucket $AHTO_PUBLISH_S3_BUCKET, jurisdiction $AHTO_PUBLISH_R2_JURISDICTION)"
             echo
-            echo "HTTP status: $code"
-            echo
+            echo "not checked with the publisher token (it may not read bucket settings; see CREDENTIALS.md)"
           } >>"$GITHUB_STEP_SUMMARY"
-          if [ "$code" != 200 ]; then
-            # Cloudflare's error codes and messages carry no credential.
-            { echo '```'; jq -r '.errors[]? | "\(.code): \(.message)"' "$work/body" 2>/dev/null || true; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
-            echo "::error::lifecycle read answered HTTP $code: the token may lack the permission to read bucket settings, or the jurisdiction or names are wrong"
-            exit 1
-          fi
-          {
-            echo '| rule | enabled | prefix | action | days |'
-            echo '|---|---|---|---|---|'
-            jq -r '.result.rules[]? | "| \(.id) | \(.enabled) | `\(.conditions.prefix // "")` | \(if .abortMultipartUploadsTransition then "abort incomplete multipart" elif .deleteObjectsTransition then "delete objects" elif .storageClassTransitions then "change storage class" else "other" end) | \(((.abortMultipartUploadsTransition // .deleteObjectsTransition // {}).condition.maxAge // 0) / 86400 | ceil) |"' "$work/body"
-          } >>"$GITHUB_STEP_SUMMARY"
-          n="$(jq '.result.rules | length' "$work/body")"
-          echo "lifecycle read: HTTP 200, $n rule(s); see the step summary"
-          test "$n" -gt 0 || { echo "::warning::the bucket has no lifecycle rule (scripts/r2-lifecycle.json lists the wanted ones)"; }
 
       # 2. The probe and the doctor, on a released binary, as the bundle job runs them: same R2
       # settings, no key file. Both answers go to the summary; the step exits non-zero when
@@ -157,8 +134,6 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         timeout-minutes: 5
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
           AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
