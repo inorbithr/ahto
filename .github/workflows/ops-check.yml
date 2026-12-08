@@ -1,0 +1,186 @@
+# A manual "ops check" (#1227, item 3 of #1216): the one-off checks of the release credentials,
+# run where the secrets live (the `release` environment), so none of them needs a person's
+# terminal. Nothing here publishes, writes a bucket object that stays, or changes a setting.
+#   gh workflow run ops-check.yml --ref main            (optional: -f version=v0.2.0)
+# Three checks, each its own step and its own section of the step summary; a failed one does
+# not hide the others. Values are never printed: the secrets are in the env of the step that
+# needs them, and the answers shown are rule names, prefixes, ages and HTTP statuses.
+#   1. the lifecycle rules of the R2 bucket ahto-lake (EU jurisdiction), read through the
+#      Cloudflare API with the publish token; the same read `ahto doctor` does for its
+#      multipart-abort line (src/objstore/lifecycle.go), here listed rule by rule;
+#   2. `ahto bundle probe` and `ahto doctor` of a released binary against the real bucket;
+#   3. whether AHTO_TAP_TOKEN can push to inorbithr/homebrew-tap: it makes and deletes a
+#      scratch branch (Contents write) and lists pull requests (Pull requests read).
+# The `release` environment only lets the tags v* and the branches named in its deployment
+# rules in (#597): `main` must be one of them for this run to start (CREDENTIALS.md).
+name: ops-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "the release whose ahto binary runs the probe and doctor, for example v0.2.0; empty is the newest"
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ops-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: ops check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
+      TAP_REPO: inorbithr/homebrew-tap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Presence only: the values are tested for emptiness and never printed (scripts/gate.sh).
+      - id: gate-r2
+        env:
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+        run: |
+          scripts/gate.sh "R2 checks" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID
+      - id: gate-tap
+        env:
+          AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+        run: scripts/gate.sh "tap token check" AHTO_TAP_TOKEN
+
+      # 1. The lifecycle rules. The call is GET /accounts/{account}/r2/buckets/{bucket}/lifecycle
+      # with the cf-r2-jurisdiction header, as src/objstore/lifecycle.go makes it. The token goes
+      # in a header file, not on the command line. A 403 here means the token lacks the
+      # permission to read bucket settings (CREDENTIALS.md); the status is the answer.
+      - id: lifecycle
+        if: ${{ !cancelled() && steps.gate-r2.outputs.run == 'true' }}
+        timeout-minutes: 3
+        env:
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          umask 077
+          printf 'Authorization: Bearer %s\n' "$AHTO_PUBLISH_R2_API_TOKEN" >"$work/header"
+          code="$(curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' -H "@$work/header" \
+            -H "cf-r2-jurisdiction: $AHTO_PUBLISH_R2_JURISDICTION" \
+            "https://api.cloudflare.com/client/v4/accounts/$AHTO_PUBLISH_R2_ACCOUNT_ID/r2/buckets/$AHTO_PUBLISH_S3_BUCKET/lifecycle" || echo 000)"
+          {
+            echo "### R2 lifecycle rules (bucket $AHTO_PUBLISH_S3_BUCKET, jurisdiction $AHTO_PUBLISH_R2_JURISDICTION)"
+            echo
+            echo "HTTP status: $code"
+            echo
+          } >>"$GITHUB_STEP_SUMMARY"
+          if [ "$code" != 200 ]; then
+            # Cloudflare's error codes and messages carry no credential.
+            { echo '```'; jq -r '.errors[]? | "\(.code): \(.message)"' "$work/body" 2>/dev/null || true; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+            echo "::error::lifecycle read answered HTTP $code: the token may lack the permission to read bucket settings, or the jurisdiction or names are wrong"
+            exit 1
+          fi
+          {
+            echo '| rule | enabled | prefix | action | days |'
+            echo '|---|---|---|---|---|'
+            jq -r '.result.rules[]? | "| \(.id) | \(.enabled) | `\(.conditions.prefix // "")` | \(if .abortMultipartUploadsTransition then "abort incomplete multipart" elif .deleteObjectsTransition then "delete objects" elif .storageClassTransitions then "change storage class" else "other" end) | \(((.abortMultipartUploadsTransition // .deleteObjectsTransition // {}).condition.maxAge // 0) / 86400 | ceil) |"' "$work/body"
+          } >>"$GITHUB_STEP_SUMMARY"
+          n="$(jq '.result.rules | length' "$work/body")"
+          echo "lifecycle read: HTTP 200, $n rule(s); see the step summary"
+          test "$n" -gt 0 || { echo "::warning::the bucket has no lifecycle rule (scripts/r2-lifecycle.json lists the wanted ones)"; }
+
+      # 2. The probe and the doctor, on a released binary, as the bundle job runs them: same R2
+      # settings, no key file. Both answers go to the summary; the step exits non-zero when
+      # either does, so its mark is honest.
+      - id: install
+        if: ${{ !cancelled() && steps.gate-r2.outputs.run == 'true' }}
+        timeout-minutes: 5
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sh scripts/get.sh ${VERSION:+--version "$VERSION"} --bin-dir "$RUNNER_TEMP/bin" --no-doctor
+          "$RUNNER_TEMP/bin/ahto" --version
+      - id: probe
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
+          ahto="$RUNNER_TEMP/bin/ahto"
+          bad=0
+          for cmd in "bundle probe" "doctor"; do
+            out="$RUNNER_TEMP/ops-${cmd// /-}.txt"
+            rc=0
+            # shellcheck disable=SC2086
+            "$ahto" $cmd >"$out" 2>&1 || rc=$?
+            {
+              echo "### ahto $cmd (release $("$ahto" --version))"
+              echo
+              echo '```'
+              cat "$out"
+              echo '```'
+              echo
+              echo "Exit code: $rc"
+            } >>"$GITHUB_STEP_SUMMARY"
+            if [ "$rc" -ne 0 ]; then
+              echo "::warning::ahto $cmd exited $rc; see the step summary"
+              bad=1
+            fi
+          done
+          exit "$bad"
+
+      # 3. The tap token. A scratch branch is made on the tap's main and deleted again (Contents
+      # write, the same API calls scripts/tap.sh makes), and the pull request list is read
+      # (Pull requests read). The branch is deleted even when a later call fails. The token's
+      # own answers (HTTP status lines, never the token) are the output.
+      - id: tap
+        if: ${{ !cancelled() && steps.gate-tap.outputs.run == 'true' }}
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          branch="ops-check-$RUN_ID"
+          err="$(mktemp)"
+          created=0
+          cleanup() {
+            if [ "$created" = 1 ]; then gh api -X DELETE "repos/$TAP_REPO/git/refs/heads/$branch" >/dev/null 2>&1 || echo "::warning::could not delete the scratch branch $branch on $TAP_REPO"; fi
+            rm -f "$err"
+          }
+          trap cleanup EXIT
+          fail() {
+            echo "::error::tap token check: $1 failed: $(tr '\n' ' ' <"$err")"
+            echo "- FAILED: $1 ($(grep -o -E 'HTTP [0-9]+' "$err" | head -1))" >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          {
+            echo "### Tap token check ($TAP_REPO)"
+            echo
+          } >>"$GITHUB_STEP_SUMMARY"
+          base="$(gh api "repos/$TAP_REPO/git/ref/heads/main" --jq .object.sha 2>"$err")" || fail "read main"
+          echo "- ok: read main of the tap" >>"$GITHUB_STEP_SUMMARY"
+          gh pr list --repo "$TAP_REPO" --state all --limit 1 --json number >/dev/null 2>"$err" || fail "list pull requests"
+          echo "- ok: list pull requests (Pull requests read)" >>"$GITHUB_STEP_SUMMARY"
+          gh api -X POST "repos/$TAP_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$base" >/dev/null 2>"$err" || fail "create the scratch branch"
+          created=1
+          echo "- ok: create the scratch branch (Contents write)" >>"$GITHUB_STEP_SUMMARY"
+          gh api -X DELETE "repos/$TAP_REPO/git/refs/heads/$branch" >/dev/null 2>"$err" || fail "delete the scratch branch"
+          created=0
+          echo "- ok: delete the scratch branch" >>"$GITHUB_STEP_SUMMARY"
