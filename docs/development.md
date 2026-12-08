@@ -103,11 +103,13 @@ image built from `main` every night. It needs Docker, so run it on a Linux machi
 
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
-It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and these
-repository secrets:
-`AHTO_PUBLISH_R2_API_TOKEN` (a Cloudflare API token with Object Read & Write),
-`AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` (the R2 access key the one-hour
-credentials derive from) and `AHTO_PUBLISH_KEY` (the signing key file as base64, one line). Without them the job logs that it skipped and ends green.
+It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and
+the secrets `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`,
+`AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY` in the `release` environment. Without
+them the job logs that it skipped and ends green. `CREDENTIALS.md` in the repository root
+is the one inventory: what each secret and variable is, where it lives, what it may do, when it
+was last set and how to rotate it. A secret cannot be read back, so run checks that need one in
+the workflow that holds it.
 
 The signing key file is binary, so the secret holds it as base64. To make the pair: run
 `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
@@ -127,11 +129,13 @@ bucket. The owner applies it once, with a token that has the `Workers R2 Storage
 permission (never the publisher's token), from the repository root:
 
 ```sh
-npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
+npx wrangler r2 bucket lifecycle set <bucket> --jurisdiction eu --file scripts/r2-lifecycle.json
 ```
 
-`set` replaces all lifecycle rules of the bucket. If the bucket has others, run
-`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file.
+The bucket `ahto-lake` is in the EU jurisdiction, so every wrangler command for it needs
+`--jurisdiction eu` (drop the flag for a bucket in the default jurisdiction). `set` replaces all
+lifecycle rules of the bucket. If the bucket has others, run
+`npx wrangler r2 bucket lifecycle list <bucket> --jurisdiction eu` first and add them to the file.
 
 Without npx, the file is the body of the Cloudflare API call. The token and the account id
 come from the environment and are never printed:
