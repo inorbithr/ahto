@@ -3,8 +3,9 @@
 # block with the exit code (the bundle probe of release.yml and the probe and doctor of
 # ops-check.yml share it). Usage: scripts/step-report.sh <title> <ahto binary> <ahto args>...
 # The summary is public to anyone who can read the run, and secret masking is not reliable
-# there, so the Cloudflare account id and the endpoint host (AHTO_PUBLISH_R2_ACCOUNT_ID,
-# AHTO_PUBLISH_S3_ENDPOINT, when set) are replaced by "***" before anything is written. A
+# there, so the Cloudflare account id, the endpoint and its host, the API token and the parent key id
+# (AHTO_PUBLISH_R2_ACCOUNT_ID, AHTO_PUBLISH_S3_ENDPOINT, AHTO_PUBLISH_R2_API_TOKEN,
+# AHTO_PUBLISH_R2_PARENT_KEY_ID, when set) are replaced by "***" before anything is written. A
 # non-zero exit warns and is returned, so the step's mark is honest.
 set -uo pipefail
 title="${1:?usage: step-report.sh <title> <ahto binary> <ahto args>...}"
@@ -18,12 +19,13 @@ rc=0
 host="${AHTO_PUBLISH_S3_ENDPOINT:-}"
 host="${host#*://}"
 host="${host%%/*}"
-for v in "${AHTO_PUBLISH_S3_ENDPOINT:-}" "$host" "${AHTO_PUBLISH_R2_ACCOUNT_ID:-}"; do
-	if [ -n "$v" ]; then
-		esc="$(printf '%s' "$v" | sed 's/[][\.*^$/|]/\\&/g')"
-		sed -i.bak "s|$esc|***|g" "$out" && rm -f "$out.bak"
-	fi
+# Masked in bash, never with sed or any command whose arguments would show a value in ps.
+content="$(cat "$out")"
+for v in "${AHTO_PUBLISH_S3_ENDPOINT:-}" "$host" "${AHTO_PUBLISH_R2_ACCOUNT_ID:-}" \
+	"${AHTO_PUBLISH_R2_API_TOKEN:-}" "${AHTO_PUBLISH_R2_PARENT_KEY_ID:-}"; do
+	if [ -n "$v" ]; then content="${content//"$v"/***}"; fi
 done
+printf '%s\n' "$content" >"$out"
 {
 	echo "### $title"
 	echo
