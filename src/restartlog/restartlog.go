@@ -238,7 +238,7 @@ func (r *Run) Beat() {
 }
 
 // Abandon ends the beat and leaves the record as a killed process would: no clean stop.
-// A test uses it for the kill; a program never needs it.
+// A test uses it for the kill; serve uses it when it returns with no signal (issue 1334).
 func (r *Run) Abandon() {
 	close(r.done)
 	r.wg.Wait()
@@ -255,20 +255,28 @@ func (r *Run) Stop() error {
 	return r.write()
 }
 
+// Cause is the likely cause of the unclean end of the last run, from what the record kept
+// of its cgroup: an out-of-memory kill the kernel counted, a run last seen at its memory
+// limit, no container limit at all, or, when none of those shows, the plain fact that
+// nothing in the record explains it (the process was killed from outside or it crashed).
+func (r Report) Cause() string {
+	switch {
+	case r.OOMRose:
+		return fmt.Sprintf("the cgroup counted %d out-of-memory kills (it was %d), the container's memory limit is %s: raise --memory or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT",
+			r.Cgroup.OOMKill, r.Last.OOMKill, perf.ByteSize(r.Cgroup.Limit))
+	case r.Cgroup.Limit > 0 && r.Last.Limit > 0 && r.Last.Current*10 >= r.Last.Limit*9:
+		return fmt.Sprintf("the last run held %s of its %s memory limit when it was last seen, so the kernel most likely killed it for memory: raise --memory or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT",
+			perf.ByteSize(r.Last.Current), perf.ByteSize(r.Last.Limit))
+	case r.Cgroup.Limit == 0 && r.Linux:
+		return "this process has no container memory limit, so a memory kill is the whole machine's: set --memory on the container and lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT"
+	}
+	return fmt.Sprintf("no out-of-memory kill was counted and the last run held %s of its memory limit, so the cgroup did not kill it: it ended without a signal or a log line the process could write (SIGKILL from outside, a host or runtime stop, or a fatal runtime error; read the container's exit code with docker inspect before the next restart)",
+		perf.ByteSize(r.Last.Current))
+}
+
 // Message is the one line to log at ERR when the report is a loop: how often, how long the
 // last run lived and the likely cause.
 func (r Report) Message() string {
-	m := fmt.Sprintf("startup: restarted %d times in %d minutes without a clean stop; last run lived %d s",
-		r.Recent+1, int(r.Window.Minutes()), int(r.Lived.Seconds()))
-	switch {
-	case r.OOMRose:
-		m += fmt.Sprintf("; the cgroup counted %d out-of-memory kills (it was %d), the container's memory limit is %s: raise --memory or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT",
-			r.Cgroup.OOMKill, r.Last.OOMKill, perf.ByteSize(r.Cgroup.Limit))
-	case r.Cgroup.Limit > 0 && r.Last.Limit > 0 && r.Last.Current*10 >= r.Last.Limit*9:
-		m += fmt.Sprintf("; the last run held %s of its %s memory limit when it was last seen, so the kernel most likely killed it for memory: raise --memory or lower lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT",
-			perf.ByteSize(r.Last.Current), perf.ByteSize(r.Last.Limit))
-	case r.Cgroup.Limit == 0 && r.Linux:
-		m += "; this process has no container memory limit, so a memory kill is the whole machine's: set --memory on the container and lake.limits.query_memory (AHTO_LAKE_LIMITS_QUERY_MEMORY), lake.limits.search_memory (AHTO_LAKE_LIMITS_SEARCH_MEMORY) and GOMEMLIMIT"
-	}
-	return m
+	return fmt.Sprintf("startup: restarted %d times in %d minutes without a clean stop; last run lived %d s; %s",
+		r.Recent+1, int(r.Window.Minutes()), int(r.Lived.Seconds()), r.Cause())
 }

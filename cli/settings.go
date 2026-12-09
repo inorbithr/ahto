@@ -1011,8 +1011,16 @@ func ServeCommand() *ucli.Command {
 			ctx, run := beginRestarts(ctx, cfg, listen)
 			if run != nil {
 				defer func() {
-					if err == nil {
-						_ = run.Stop()
+					switch {
+					case err != nil:
+					case ctx.Err() == nil:
+						// A return nobody asked for: leave the record unclean so the next start says so.
+						log.Warn().Msg("serve: returned with no error and no signal; not recorded as a clean stop")
+						run.Abandon()
+					default:
+						if e := run.Stop(); e != nil {
+							log.Warn().Err(e).Msg("serve: cannot record the clean stop")
+						}
 					}
 				}()
 			}

@@ -2237,6 +2237,30 @@ Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` l
 
 Asked: a command run beside a gateway started with `serve --listen <other port>` (a `docker exec`, no `protocol.listen` in settings) dialed 127.0.0.1:8080 and failed, and `task` reported its store as locked first. Found: `gatewayListen` read only `--listen` and `protocol.listen`, and settings loading fills `protocol.listen` with the default, so a recorded address can only win over the default value. Decided: the restart record also keeps the listen address of the running gateway (cleared by a clean stop); the order is flag, a `protocol.listen` that is not the default, the recorded address, the default. A dial failure says in one line that `--listen` or `AHTO_PROTOCOL_LISTEN` names another address (one helper, `dialFailed`, for the three places that said "did not answer"). A killed gateway leaves its address; a client then gets that one-line failure.
 
+### Every way the gateway ends leaves one log line (2026-12-09, #1334)
+
+Asked: the owner's local Docker gateway ended at 01:35:52 UTC with, as reported, exit 0 and no
+clean stop; its log ended at 01:35:46 with no shutdown line. Found (read-only, `docker inspect`
+and `docker logs`, 2026-12-09): the image runs `ahto serve` as PID 1 (`ENTRYPOINT ["ahto"]`, no
+init), restart policy `unless-stopped`, memory limit 4.5 GiB, a healthcheck that only reports
+(it never kills). The restart count is 1; the exit code of that run was overwritten by the
+restart, so the "exit 0" cannot be checked now. The next start logged only "the last run ended
+with no clean stop" with no cause: the cause text existed only for a loop of 3 restarts. The code
+has no exit-0 path in the gateway besides a return from `serve` after a signal (which records
+a clean stop); `os.Exit(0)` is the idle query worker, a child started with the single argument
+`WorkerArg`, with `Pdeathsig` so the kernel kills it with the parent, never
+the other way. The cause of this one end is not proven: the log gives no OOM counter, no
+signal, no panic. Decided: log the end instead of guessing. `cli.SignalContext` logs the signal
+that stops the process and keeps it as the context cause; `cli.Ended` logs one line with the exit
+code and signal for `serve` (and a locked lake or an error); a panic of the main goroutine logs
+with its stack and exits 2; `serve` that returns with no error and no signal is logged at WRN
+and left unclean in the restart record; a failure to write the clean stop is logged;
+`restartlog.Report.Cause` is now logged at every unclean start, not only in a loop, and says
+when the cgroup did not do it. Built: `cli/ended.go`, `entrypoint/main.go`, `cli/settings.go`,
+`src/restartlog`; tests for the signal path (`TestSignalEndsWithCause`), the end lines, the
+cause without OOM and `TestGatewayIsNeverTheWorker`. A SIGKILL or a Go fatal runtime error
+cannot be logged by the process; the cause line at the next start names that case.
+
 ## A member in Kubernetes known only by its pod address (2026-12-07, #1131)
 
 Asked: issue #1131. Found on a two-member network (a Docker node on a laptop and a pod): the
