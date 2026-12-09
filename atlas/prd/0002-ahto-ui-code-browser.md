@@ -5745,6 +5745,68 @@ ignores browser preferences, hidden rows, labels); `tsc --noEmit`; `node --test 
 0 fail; screenshots in light, dark and 390 px against the public demo's API (visitor) and a browser-only GetInfo mock with
 public false (admin). **Not proven:** a live private gateway; any edit (PR 3).
 
+### Chunk 112: Settings edits, resets, waits for a restart and has one control set (2026-12-09)
+
+**Asked:** the third and last small PR for the new Settings screen (study 0060, issue 1254): editing for an admin, reset to
+default, live versus restart, and one control set. Based on #1305 (chunk 111); lands after #1304 and #1305.
+
+**Found:** the write exists: `UpdateSettings` (`POST /v1/settings`, `NEED_ADMIN`, RFC 0011), already used by the Agents pane
+(`saveSettings`). It takes `values` (YAML text by key) and `unset`, checks them together, and answers every setting plus the
+keys `applied` and the keys that wait (`restart`). There is no restart RPC in `proto/` (only `restart_required` flags on the
+p2p messages), so the page cannot restart the gateway. The mock's "Restart gateway" button is therefore a sentence. The
+Agents pane's `ChoiceRow`, `TextRow` and `SecretRow` were a second control set for the same rows that the generic rows
+showed again below the cards.
+
+**Decided:**
+- A row has a control only when the visitor may change it: the page's say (`readOnlyReason` empty: not public, not open to
+  remote callers, the gateway is writable, `UpdateSettings` not in `denied_rpcs`) and the row's own say (`editable`, no
+  `locked_reason`, not a map). Anything else shows its value as plain text, a locked row also its reason.
+- The control follows the type: switch (default true or false), choice (`env`, `log.level`, `log.format`, and each agent's
+  sign-in, protocol and sandbox), number, list (comma separated) and text; a secret is write only and shows its fingerprint.
+- Live rows apply at once (`applied`); a restart row is saved, tagged "waits for restart" and counted in one banner that
+  says how to restart. A save's answer replaces the page's copy of the list: no second read.
+- Reset to default: a value in the saved file is taken out (`unset`); one a config file holds is saved as the default;
+  a secret has no reset. Nothing is offered where the row may not change.
+- Agents: the cards use the same `SettingControl`, `Add`, `Remove` and `Test` stay. The generic rows leave out the keys the
+  cards edit while the pane is open (still found by search), so no field shows twice. Hand-written labels for the limit keys.
+
+**Built:** `src/views/setting-controls.tsx` (`SettingControl`, `ResetButton`, `ReadValue`, the edit context), the rules in
+`src/settings-data.ts` (`controlOf`, `optionsOf`, `canEdit`, `writeOf`, `resetOf`, `waiting`, `inCards`), `views/settings.tsx`
+(one save, banner, status line), `views/agents-pane.tsx` (folded), `RPC.updateSettings`.
+
+**Proven:** `test/settings-edit.test.ts` (10 tests) and `tsc --noEmit`; screenshots against the demo's API with browser-only
+overrides for an admin and a stubbed write that echoes back. **Not proven:** a write to a live private gateway.
+
+### Chunk 113: Settings follow-ups: Remove asks and respects locks, the cards and the rows agree on what shows and what is locked (2026-12-09)
+
+**Asked:** three follow-ups found in review of chunk 112 (#1308): the agent card's Remove (#1316, p1), `inCards` hiding keys
+the card does not show (#1315) and `lockOf` reading `editable` only (#1317).
+
+**Found:** Remove unset the agent's whole prefix, the stored key included, behind `window.confirm`, and checked only
+`fields.enabled`. `inCards` was a fixed list of field names (`CARD_FIELDS`), so `protocol` on claude, codex and grok, `api_key`
+under subscription sign-in and `auth` on API agents were hidden from the generic rows and shown by no card. The pane had its own
+`lockOf` (page reason, else `editable`) while the controls used `canEdit` (page `on`, `editable`, `locked_reason`): two locks.
+The lake's Remove already asks in the page (`role="alertdialog"`, "Keep it" / "Remove"); that is the pattern reused.
+
+**Decided:**
+- One lock, `lockOf(row, gate)` in `agents-settings.ts`: the page's reason (public, remote, "asking"), the list's `writable` and
+  `read_only_reason`, `UpdateSettings` in `denied_rpcs` (`RPC.updateSettings`), then the row's `locked_reason` (the gateway's own
+  words), then `editable` ("Set elsewhere"). `canEdit`, `resetOf`, the cards and the generic rows all call it; `Edit` carries the gate.
+- `cardFields(entry)` is the list of fields a card shows and the card renders from it; `inCards(key, entries)` hides a key from the
+  generic rows only if its entry's `cardFields` has it. No card, no hiding. Custom APIs and MCP servers follow the same rule.
+- Remove asks in the page, says "Its stored API key is removed too" (headers and environment values for a server) when one is
+  stored, and is refused as a whole, with each locked field and its reason, when the page or any field of the entry is locked.
+  Chosen over removing only the unlocked fields: Remove unsets one prefix, a part-removed entry (a key left behind an agent with no
+  URL) is harder to read than the lock, and the person can lift the lock and remove it. The MCP server Remove uses the same component.
+
+**Built:** `src/agents-settings.ts` (`Gate`, `pageLock`, `rowLock`, `lockOf`, `cardFields`, `usesKeyOf`, `baseUrlOf`, `inCards`, `removePlan`),
+`settings-data.ts` (`canEdit` and `resetOf` take the gate; `CARD_FIELDS` and the old `inCards` gone), `views/agents-pane.tsx`
+(`RemoveEntry`), `views/setting-controls.tsx`, `views/settings.tsx`.
+
+**Proven:** `test/settings-edit.test.ts` (inCards against `cardFields` for every built-in and auth mode, every lock signal, Remove's ask,
+key note and locked fields), `tsc --noEmit`, screenshots against the demo's API with browser-only overrides. **Not proven:** a Remove
+against a live private gateway.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6161,3 +6223,5 @@ public false (admin). **Not proven:** a live private gateway; any edit (PR 3).
 - 2026-12-08: Settings inventory (issue 1254, study 0060): the page's 54 hand-written rows, 41 of which name no real key, against the 205 keys of `GET /v1/settings`; every pane, browser-only preference, public-server difference and wrong label listed, and nine panes proposed for approval. Nothing built; the chunks follow the approval, Appearance first.
 - 2026-12-08: chunk 110: Settings opens on Appearance; code theme, font size, line height, wrap and line numbers are browser preferences the file view uses (see chunk 110, study 0060).
 - 2026-12-08: chunk 111: Settings has nine panes built from every `GET /v1/settings` key by prefix, one row component, a search over label, key, variable and help, and a "Changed from default" filter (see chunk 111, study 0060).
+- 2026-12-09: chunk 112: Settings edits through `UpdateSettings` for an admin, resets to default, lists restart changes in one banner (the gateway has no restart call) and the Agents pane shares the one control set (see chunk 112, study 0060).
+- 2026-12-09: chunk 113: Settings follow-ups #1315, #1316, #1317: Remove asks and refuses on any locked field, the generic rows hide only what a card shows, one `lockOf` reads every signal.

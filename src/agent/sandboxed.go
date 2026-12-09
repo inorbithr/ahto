@@ -304,6 +304,13 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"ANTHROPIC_BASE_URL=http://" + wire.ProxyAddr, r.cred.env(r.token)}
+	if r.mcpToken != "" {
+		// ahto's MCP at the gate's /ahto/mcp with the route's token: the one server the
+		// guest has (--strict-mcp-config is in args). The ahto session stays on the host.
+		argv = append(argv, "--mcp-config", claudeMCP(map[string]MCPServer{"ahto": {
+			URL: "http://" + wire.ProxyAddr + mcpPrefix + "mcp", Headers: map[string]string{"Authorization": "Bearer " + r.mcpToken},
+		}}))
+	}
 	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}, noCost: !r.agent.anthropicAPI()}, scrub: r.scrub}
 	pr, pw := io.Pipe()
 	fed := make(chan error, 1)

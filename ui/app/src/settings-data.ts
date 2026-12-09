@@ -6,7 +6,7 @@
 // (from the key's prefix, `paneOfKey`), a label and a help line. Every key the gateway lists has exactly one row in
 // exactly one pane (2026-12-08, study 0060, PRD 0002); the page keeps no key of its own, so the file view holds no
 // key the gateway does not have.
-import { type Setting, type SettingsList, unquote } from "./agents-settings.ts";
+import { type Gate, type Setting, type SettingsList, authsOf, lockOf, unquote, yamlText } from "./agents-settings.ts";
 
 export type PaneId = "interface" | "lake" | "memory" | "agents" | "tasks" | "security" | "network" | "server" | "about";
 /** A pane of the nav, in the order study 0060 proposes (approved 2026-12-08). */
@@ -173,6 +173,12 @@ const LABELS: Record<string, string> = {
   "agents.enabled": "Agents", "agents.default": "Default agent", "agents.custom": "Custom APIs", "agents.mcp.servers": "MCP servers",
   "tasks.path": "Task database", "tasks.issues.repos": "Repositories that file issues", "tasks.issues.sync_every": "Issue sync interval",
   "self_review.nightly": "Nightly self-review", "self_review.repo": "Self-review repository",
+  "p2p.limits.max_peers": "Most peers", "protocol.limits.requests.per_second": "Requests per second", "protocol.limits.requests.burst": "Request burst",
+  "protocol.limits.requests.off": "Request limit off", "protocol.limits.calls.per_second": "Calls per second", "protocol.limits.calls.burst": "Call burst",
+  "protocol.limits.calls.off": "Call limit off", "protocol.limits.global.per_second": "All callers per second", "protocol.limits.global.burst": "All callers burst",
+  "protocol.limits.global.off": "Global limit off", "protocol.limits.idempotency.ttl": "Idempotency window", "protocol.limits.idempotency.max_bytes": "Idempotency memory",
+  "lake.limits.query_time": "Query time", "lake.limits.query_running": "Queries at once", "lake.limits.query_wait": "Query wait",
+  "debug.ingest.alert_401_per_minute": "Alert after 401s per minute", "debug.ingest.token_env": "Ingest token variable",
   "debug.retention_days": "Debug retention", "debug.path": "Debug database", "runs.keep": "Keep runs for", "runs.lease": "Run lease",
   "runs.expire_every": "Expire check every", "runs.path": "Runs database", "p2p.enabled": "Peer-to-peer", "p2p.dir": "Node directory", "p2p.mode": "Node mode",
 };
@@ -324,4 +330,113 @@ export function yamlOf(list: Setting[], hide: string[] = []): string {
   };
   walk(root, 0);
   return `${out.join("\n")}\n`;
+}
+
+// ------------------------------------------------------------------ editing (PR 3, issue 1254)
+
+/** The one write the gateway offers: UpdateSettings, POST /v1/settings (RFC 0011). The gateway has no restart RPC, so a
+ *  change that waits for a restart is applied by the person: the banner says how. */
+export const RESTART_HOW = "Stop the gateway and start `ahto serve` again (or restart its container or service). The gateway has no restart call.";
+
+/** The values of the choices (the enum PR 2 dropped), as [value, label]; null for a key that is not a choice. The agents' own
+ *  fields (sign-in, protocol, sandbox) are choices too, on every agent. */
+const LEVELS = ["trace", "debug", "info", "warn", "error", "fatal", "panic", "disabled"];
+const plain = (v: string[]): [string, string][] => v.map((x) => [x, x]);
+const CHOICES: Record<string, [string, string][]> = {
+  env: plain(["development", "test", "staging", "production"]),
+  "log.level": plain(LEVELS),
+  "log.format": plain(["console", "json"]),
+};
+const AGENT_CHOICES: Record<string, [string, string][]> = {
+  auth: [["subscription", "Subscription"], ["api_key", "API key"], ["none", "None"]],
+  protocol: [["anthropic", "Anthropic (preferred)"], ["openai", "OpenAI-compatible"]],
+  sandbox: [["read_only", "Read only"], ["workspace_write", "Can edit the workspace"]],
+};
+export function optionsOf(key: string): [string, string][] | null {
+  if (CHOICES[key]) return CHOICES[key];
+  const m = /^agents\.(custom\.)?([^.]+)\.(auth|protocol|sandbox)$/.exec(key);
+  if (!m) return null;
+  // The sign-in an agent takes depends on the agent (agents-settings.ts authsOf).
+  if (m[3] === "auth") return AGENT_CHOICES.auth.filter(([v]) => authsOf(m[2], !!m[1]).includes(v));
+  return AGENT_CHOICES[m[3]];
+}
+
+export type ControlKind = "switch" | "number" | "text" | "list" | "choice" | "secret";
+const NUMBER = /^-?\d+(\.\d+)?$/;
+/** The value as the files give it now (a saved change that waits shows here, not in `value`). */
+export const currentOf = (s: Setting): string => (s.pending && s.next_value != null ? s.next_value : s.value);
+/** The control a row's type calls for. A map has none: it is changed one entry at a time, or in the file. */
+export function controlOf(s: Setting): ControlKind | null {
+  if (s.kind === "map") return null;
+  if (s.secret) return "secret";
+  if (s.default_value === "true" || s.default_value === "false") return "switch";
+  if (optionsOf(s.key)) return "choice";
+  if (s.kind === "list") return "list";
+  const d = unquote(s.default_value);
+  return NUMBER.test(d) && (!unquote(currentOf(s)) || NUMBER.test(unquote(currentOf(s)))) ? "number" : "text";
+}
+
+/** What may change here: no lock (`lockOf`: the page's say, then the row's `editable` and `locked_reason`) and a type that has a
+ *  control (a map has none). */
+export const canEdit = (s: Setting, g: Gate): boolean => !lockOf(s, g) && controlOf(s) !== null;
+
+/** A list as one line of text: comma separated. */
+export const listText = (yaml: string): string => {
+  const raw = (yaml ?? "").trim();
+  if (!raw.startsWith("[")) return unquote(raw);
+  return raw.slice(1, -1).split(",").map((x) => unquote(x.replace(/\s+/g, " ").trim())).filter(Boolean).join(", ");
+};
+/** A comma separated line as a YAML list (JSON is YAML). */
+export const listYaml = (text: string): string => JSON.stringify(text.split(",").map((x) => x.trim()).filter(Boolean));
+
+/** What a control shows as its text. A secret shows only its fingerprint, or that it is not set: never anything else. */
+export function editText(s: Setting): string {
+  const v = currentOf(s);
+  if (s.secret) return v.startsWith("sha256:") ? v : "";
+  return s.kind === "list" ? listText(v) : unquote(v);
+}
+
+/** The YAML to save for text typed into a row, or an error. A switch is "true" or "false". */
+export function writeOf(s: Setting, text: string): { yaml: string } | { error: string } {
+  const t = text.trim();
+  switch (controlOf(s)) {
+    case "switch":
+      return { yaml: t === "true" ? "true" : "false" };
+    case "number":
+      return NUMBER.test(t) ? { yaml: t } : { error: "A number, such as 20." };
+    case "list":
+      return { yaml: listYaml(text) };
+    case "secret":
+      return t ? { yaml: yamlText(t) } : { error: "Paste the new value." };
+    case "choice": {
+      const ok = optionsOf(s.key)?.some(([v]) => v === t);
+      return ok ? { yaml: yamlText(t) } : { error: "Pick one of the choices." };
+    }
+    default:
+      return { yaml: yamlText(t) };
+  }
+}
+
+/** What Reset to default sends, or null where there is nothing to reset: a row that is not changed or may not change, and a
+ *  secret (its default is a fingerprint). A value the saved file holds is taken out of it; one a config file holds is
+ *  saved as the default. */
+export function resetOf(s: Setting, g: Gate): { values: Record<string, string>; unset: string[] } | null {
+  if (!canEdit(s, g) || s.secret || !known(s) || s.source === "default") return null;
+  if (s.source === "saved") return { values: {}, unset: [s.key] };
+  return { values: { [s.key]: s.default_value }, unset: [] };
+}
+
+/** The rows whose saved change waits for a restart: the banner's count and its first labels. */
+export const waiting = (rows: SettingRow[]): SettingRow[] => rows.filter((s) => s.pending && !s.hidden);
+export function waitingText(rows: SettingRow[]): string {
+  const w = waiting(rows);
+  if (!w.length) return "";
+  const names = w.slice(0, 3).map((s) => s.label).join(", ");
+  return `${w.length} ${w.length === 1 ? "change waits" : "changes wait"} for a restart: ${names}${w.length > 3 ? ` and ${w.length - 3} more` : ""}.`;
+}
+
+/** What a save said, in a line: the gateway names the keys applied now and the keys that wait. */
+export function savedText(applied: string[], restart: string[]): string {
+  const bits = [applied.length ? `${applied.length} applied now` : "", restart.length ? `${restart.length} waits for a restart` : ""].filter(Boolean);
+  return `Saved: ${bits.join(", ") || "nothing changed"}.`;
 }

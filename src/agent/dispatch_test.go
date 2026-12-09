@@ -1532,3 +1532,111 @@ func TestSandboxedMCPCredentialLife(t *testing.T) {
 		t.Errorf("mcp off: error %v, credentials made %d", err, len(made)-n)
 	}
 }
+
+// ahto's MCP in the sandbox needs both sides (RFC 0030, issue 1253, chunk 4): the run's mcp
+// flag asks and the peer's agents.claude.sandbox_mcp allows. Neither or the peer alone: no
+// MCP, no error. The run alone: refused FAILED_PRECONDITION naming the peer setting. Off, the run is exactly as before: the
+// gate has the model route alone, no credential is made and the guest has no MCP config.
+// On, the gate has the /ahto/ route, the credential is made for the run's repository (none
+// with identity off: the pin alone), and the guest's config names /ahto/mcp with the route's
+// token and never the session.
+func TestDispatchMCPOptIn(t *testing.T) {
+	gw := httptest.NewServer(http.NotFoundHandler())
+	defer gw.Close()
+	for _, c := range []struct {
+		name     string
+		setting  bool
+		flag     bool
+		identity bool
+		noBase   bool
+		on       bool
+		refused  bool
+		peerOff  bool
+	}{
+		{name: "off by default"},
+		{name: "off with identity", identity: true},
+		{name: "peer only", setting: true, identity: true},
+		{name: "run only", flag: true, identity: true, refused: true, peerOff: true},
+		{name: "both, identity on", flag: true, setting: true, identity: true, on: true},
+		{name: "both, identity off", flag: true, setting: true, on: true},
+		{name: "both, no gateway address", flag: true, setting: true, noBase: true, refused: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := peerSettings()
+			s.Claude.SandboxMCP = c.setting
+			box := &fakeBox{}
+			srv, _ := newPeer(t, s, box)
+			var made, revoked []string
+			srv.dispatch.MCPBase = gw.URL
+			if c.noBase {
+				srv.dispatch.MCPBase = ""
+			}
+			srv.dispatch.MCPCredential = func(_ context.Context, repo string) (string, func(context.Context), error) {
+				made = append(made, repo)
+				if !c.identity {
+					return "", func(context.Context) {}, nil
+				}
+				return "run-session-secret", func(context.Context) { revoked = append(revoked, repo) }, nil
+			}
+			stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(func(r *agentv1.RunRequest) { r.Mcp = c.flag }))
+			if err == nil {
+				_, err = drain[*agentv1.DispatchResponse](stream)
+			}
+			if c.refused {
+				if code(err) != codes.FailedPrecondition || box.spec.Egress != nil || len(made) != 0 {
+					t.Fatalf("error %v, sandbox made %v", err, box.spec.Egress != nil)
+				}
+				if c.peerOff && !strings.Contains(err.Error(), "agents.claude.sandbox_mcp is off") {
+					t.Errorf("error %v does not name the peer setting", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, modelOnly := box.spec.Egress.Route.(*egress.Handler)
+			argv := fmt.Sprint(box.execs)
+			if !c.on {
+				if !modelOnly || len(made) != 0 || strings.Contains(argv, "--mcp-config") || strings.Contains(argv, "/ahto/") {
+					t.Errorf("off: model-only route %v, credentials %v, guest argv %s", modelOnly, made, argv)
+				}
+				return
+			}
+			if modelOnly {
+				t.Error("on: the gate has no /ahto/ route")
+			}
+			if !slices.Equal(made, []string{testRepo}) || (c.identity && !slices.Equal(revoked, made)) {
+				t.Errorf("credentials made %v, revoked %v, want the run's repository once, revoked", made, revoked)
+			}
+			if !strings.Contains(argv, "--strict-mcp-config") || !strings.Contains(argv, "--mcp-config") ||
+				!strings.Contains(argv, "http://"+wire.ProxyAddr+"/ahto/mcp") || !strings.Contains(argv, "Bearer ") {
+				t.Errorf("the guest's config does not name the route: %s", argv)
+			}
+			if strings.Contains(fmt.Sprintf("%+v %+v %q", box.spec, box.execs, box.in), "run-session-secret") {
+				t.Error("the guest was given the ahto session")
+			}
+		})
+	}
+	// The flag is for a run on a peer: a local run refuses it.
+	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
+	if _, _, err := srv.start(context.Background(), &agentv1.RunRequest{Name: Claude, Prompt: "x", Mcp: true}, JobRun); code(err) != codes.InvalidArgument {
+		t.Errorf("a local run with mcp: %v, want INVALID_ARGUMENT", err)
+	}
+}
+
+// agents.<name>.sandbox_mcp is claude's only, and off by default.
+func TestSandboxMCPSetting(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	if s.Claude.SandboxMCP {
+		t.Error("sandbox_mcp is on by default")
+	}
+	s.Claude.SandboxMCP = true
+	if err := s.Validate(); err != nil && strings.Contains(err.Error(), "sandbox_mcp") {
+		t.Errorf("claude: %v", err)
+	}
+	s.Codex.SandboxMCP = true
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "codex.sandbox_mcp") {
+		t.Errorf("codex: %v, want sandbox_mcp refused", err)
+	}
+}
