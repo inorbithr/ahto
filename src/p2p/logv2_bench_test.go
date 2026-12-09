@@ -26,7 +26,7 @@ func v2File(tb testing.TB, n int) *fixtureV2 {
 	}
 	caKey, _ := KeyV2(ca)
 	var probe peer.ID
-	l := NewLogV2("acme", nil, testMethods)
+	l := NewLogV2("acme", nil)
 	now := uint64(time.Now().Unix())
 	put := func(d Draft) []byte {
 		d.Time = now
@@ -131,7 +131,7 @@ func BenchmarkParseVerifyMLDSA(b *testing.B) {
 
 func benchAuthorizeV2(b *testing.B, n int) {
 	f := cachedV2(b, n)
-	l, err := LoadLogV2(f.path, "acme", nil, testMethods)
+	l, err := LoadLogV2(f.path, "acme", nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func BenchmarkAppendV2_100k(b *testing.B) {
 	var raws [][]byte
 	refill := func() {
 		var err error
-		if l, err = LoadLogV2(f.path, "acme", nil, testMethods); err != nil {
+		if l, err = LoadLogV2(f.path, "acme", nil); err != nil {
 			b.Fatal(err)
 		}
 		raws = raws[:0]
@@ -189,7 +189,7 @@ func BenchmarkAppendV2_100k(b *testing.B) {
 
 // BenchmarkEncodeV2_100k is the authority's FSM snapshot of a log of 100,000 entries.
 func BenchmarkEncodeV2_100k(b *testing.B) {
-	l, err := LoadLogV2(cachedV2(b, 100_000).path, "acme", nil, testMethods)
+	l, err := LoadLogV2(cachedV2(b, 100_000).path, "acme", nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func benchLoadV2(b *testing.B, n int) {
 	f := cachedV2(b, n)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := LoadLogV2(f.path, "acme", nil, testMethods); err != nil {
+		if _, err := LoadLogV2(f.path, "acme", nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -257,7 +257,7 @@ func BenchmarkLoadV1_100k(b *testing.B) { benchLoadV1(b, 100_000) }
 // every signature is checked again, with trust=marked the node's verified marker covers the
 // whole log (RFC 0014). Compare the two with benchstat -col /trust.
 func benchRestoreV2(b *testing.B, n int) {
-	l, err := LoadLogV2(cachedV2(b, n).path, "acme", nil, testMethods)
+	l, err := LoadLogV2(cachedV2(b, n).path, "acme", nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func benchRestoreV2(b *testing.B, n int) {
 			marked := mode != "full"
 			b.Run("trust="+mode+"/store="+store, func(b *testing.B) {
 				restore := func(snap []byte) *LogV2 {
-					r := NewLogV2("acme", nil, testMethods)
+					r := NewLogV2("acme", nil)
 					if store == "file" {
 						if err := r.Spill(filepath.Join(b.TempDir(), "entries")); err != nil {
 							b.Fatal(err)

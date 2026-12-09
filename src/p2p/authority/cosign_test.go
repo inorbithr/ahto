@@ -127,7 +127,7 @@ func TestLeaderRenews(t *testing.T) {
 	}
 
 	// The outside guardian listens with a copy of the log, since no log reaches a non-voter.
-	out.log = p2p.NewLogV2("acme", nil, methods)
+	out.log = p2p.NewLogV2("acme", nil)
 	if err := out.log.Restore(a.log.Encode()); err != nil {
 		t.Fatal(err)
 	}

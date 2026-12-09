@@ -44,7 +44,7 @@ func frames(raws [][]byte) []byte {
 func TestLoadBlocks(t *testing.T) {
 	f := v2File(t, 4*loadBlock+40)
 	raws := loadFrames(t, f)
-	good, err := LoadLogV2(f.path, "acme", nil, testMethods)
+	good, err := LoadLogV2(f.path, "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestLoadBlocks(t *testing.T) {
 	sig := append([]byte(nil), raws[forged]...)
 	sig[len(sig)-1] ^= 1
 	bad[forged] = sig
-	l := NewLogV2("acme", nil, testMethods)
+	l := NewLogV2("acme", nil)
 	if err := l.Restore(frames(raws[:5])); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestLoadBlocks(t *testing.T) {
 // real key loads.
 func TestLoadKeyChecked(t *testing.T) {
 	f := v2File(t, loadBlock+3)
-	good, err := LoadLogV2(f.path, "acme", nil, testMethods)
+	good, err := LoadLogV2(f.path, "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestLoadKeyChecked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = NewLogV2("acme", nil, testMethods).Restore(frames(append(raws[:len(raws):len(raws)], raw)))
+		err = NewLogV2("acme", nil).Restore(frames(append(raws[:len(raws):len(raws)], raw)))
 		if name == "real" && err != nil {
 			t.Fatalf("a real key: %v", err)
 		}
@@ -115,7 +115,7 @@ func TestLoadKeyChecked(t *testing.T) {
 func TestRestoreTrust(t *testing.T) {
 	f := v2File(t, 2*loadBlock+20)
 	raws := loadFrames(t, f)
-	full, err := LoadLogV2(f.path, "acme", nil, testMethods)
+	full, err := LoadLogV2(f.path, "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestRestoreTrust(t *testing.T) {
 	trust := &Trust{N: uint64(n), Head: hash256(raws[n-1])}
 	restore := func(t *testing.T, tr *Trust, raws [][]byte) (*LogV2, error) {
 		t.Helper()
-		l := NewLogV2("acme", nil, testMethods)
+		l := NewLogV2("acme", nil)
 		l.TrustNext(tr)
 		return l, l.Restore(frames(raws))
 	}
