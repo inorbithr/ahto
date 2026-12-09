@@ -73,6 +73,7 @@ lake:
     max_tree_entries: 1000000    # a larger tree fails the crawl
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
     stage_memory: ""             # DuckDB's memory limit for a stage's engine (parse, derive, compaction); empty is half of query_memory
+    spill_max: ""                # the most disk one engine may spill (max_temp_directory_size); empty is the lesser of 4GB and a quarter of the free disk, "0" is DuckDB's own
     query_threads: 0             # DuckDB threads per engine; 0 derives it: one per CPU, fewer when the engine's memory holds fewer (256 MiB each)
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
@@ -105,6 +106,12 @@ What does not fit in `query_memory` spills to disk, into a `spill-<pid>-*` folde
 lake's `tmp/` (removed when the engine closes, and by the next start if the process was
 killed), not the system temporary folder, which can be a tmpfs where spill counts as memory;
 ahto warns once when the spill folder is on a tmpfs.
+
+`spill_max` caps that spill for each engine (DuckDB's `max_temp_directory_size`). Empty is the
+lesser of 4GB and a quarter of the disk's free space when the engine opens: a quarter because
+a gateway engine and a stage engine can spill at once and the lake needs room too. A spill past
+the cap fails the step with an Out of Memory error; a compaction then cuts the range in two and
+sorts each half alone. `0` leaves DuckDB's own cap, 90% of the free space.
 
 A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction,
 gc) opens its DuckDB engine next to the one that answers queries, one at a time, with

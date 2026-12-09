@@ -69,6 +69,9 @@ type Settings struct {
 	// TempDirectory is where DuckDB spills what does not fit in memory; empty leaves it
 	// to DuckDB (next to the file, or ".tmp" for a database in memory).
 	TempDirectory string `yaml:"temp_directory"`
+	// MaxTempDirectorySize caps what DuckDB spills into TempDirectory, such as "4GB"; empty
+	// leaves DuckDB's default (90% of the free space).
+	MaxTempDirectorySize string `yaml:"max_temp_directory_size"`
 	// Options are other DuckDB configuration options, by name.
 	Options map[string]string `yaml:"options,omitempty"`
 	// Extensions are loaded when the database opens, in order.
@@ -137,6 +140,9 @@ func (s Settings) DSN() string {
 	}
 	if s.TempDirectory != "" {
 		q.Set("temp_directory", s.TempDirectory)
+	}
+	if s.MaxTempDirectorySize != "" {
+		q.Set("max_temp_directory_size", s.MaxTempDirectorySize)
 	}
 	return s.Path + "?" + q.Encode()
 }
