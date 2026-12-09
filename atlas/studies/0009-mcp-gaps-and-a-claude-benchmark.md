@@ -2996,7 +2996,7 @@ exact command line are written into this study when the run starts.
 | Wall time | 26 h expected, hard stop at 30 h | see below |
 | New disk | 6 GB for the job's folder; stop at 6 GB | lake 1 GB, image build 3 GB peak (+0.7 GB kept), run copies and caches 1 GB, records 0.5 GB |
 | Free-space floor | stop under 50 GB free on the volume | the job's folder is on `/mnt/build` (395 GB free on 2026-12-08), not `/` |
-| Memory | 48 GB peak, 4 GiB of it the gateway | Qwen4 server 21 to 40 GB resident (round 1), one microVM 2 GiB, the scratch gateway in a 4 GiB scope with `query_memory 2GB`, `search_memory 512MiB`, the bench and the tests about 1 GB |
+| Memory | 77 GB peak (the 120b block), 4 GiB of it the gateway | see "Where the memory peak comes from" |
 | New model downloads | 0 GB | all four models are already on the host |
 
 Wall time. Round 1 medians on the easy task were 32 s (gpt-oss-20b), 111 s (120b) and 75 s
@@ -3023,6 +3023,47 @@ the second line):
 5. After a stop or at the end the job deletes its folder, the scratch image copies and the Go
    build cache it made, and stops every process it started (kill and wait in the same script).
    It never touches `~/.local/bin/ahto`, the running demo, or `mise install` in the checkout.
+
+
+**Where the memory peak comes from.** Models run one at a time, so the peak is the largest block
+plus the parts every block has. Figures are from round 1 of the issue (2026-12-08, measured
+there, not re-read today; no ssh), at the 64K context round 1 used. The KV cache at that
+context was not measured on its own and is inside the resident figures; no model architecture
+was read, so it is not computed here.
+
+| Block | Weights and KV, resident | Source |
+|---|---:|---|
+| gpt-oss-120b (`llama-deep`) | 70 GB | "llama-deep alone has 70 GB resident" |
+| Qwen4-35B-A3B | 40 GB (CPU-only; 21 to 37 GB with GPU offload) | round 1 table |
+| qwen3-coder:30b (Ollama) | about 20 GB (18 GB file; resident not measured) | assumption |
+| gpt-oss-20b (`llama-fast`) | under 14 GB (resident not recorded; GPU 12.1 GB) | assumption |
+
+Peak = 70 (120b) + 2.1 (one microVM, 2048 MiB plus the jail's 128 MiB) + 4 (scratch gateway scope)
++ 1 (bench, `go test`, uv) = **77 GB**; the Qwen4 block is 47 GB. The earlier 48 GB figure was the
+Qwen4 block only and is replaced. If `llama-qwen4` stays loaded (owner, E of the round 2 text)
+while another block runs, add 21 to 40 GB: 98 to 117 GB. The plan therefore stops
+`llama-qwen4` for the 120b block, or does not run that block while it is up.
+
+**What it competes with** (read from `deploy/ansible` defaults and Study 0007; the running
+processes were not inspected):
+
+- the demo's `ahto.service`: `ahto_memory_max` 10G, `ahto_query_memory` 4GB, `ahto_cpu_weight`
+  50; the scratch gateway must not take its CPU, so the runner is started under a lower weight;
+- the demo's timers, each with its own cap: `ahto-advisories` every 6 h (3G), `ahto-speed`
+  03:30 UTC (5G), `ahto-bundle` 04:30 (3G), `ahto-bench` 04:30 (3G, off by default),
+  `ahto-self-review` 05:30 and `ahto-apt-probe` 06:00 (both off); worst overlap 10 + 5 + 3 + 3
+  = 21 GB;
+- on 2026-12-08 the box showed 110 GB used of 247 GB, 140 GB available, swap full, with
+  `llama-deep` (70 GB) and a Linux crawl (3.7 GB) running; `llama-embed` stays up and the
+  InOrbit model service tiers (fast, deep) have no model while their containers are stopped;
+- the one 16 GB GPU, which a block needs alone, and 8 physical CPU threads to leave free.
+
+Peak 77 GB plus the demo's 21 GB is 98 GB against 140 GB available with `llama-deep` running
+(more with it stopped), so it fits; the unknown is the other tenants, so the runner also stops
+when `MemAvailable` falls under 30 GB.
+
+**Order of events.** The run waits on #1347 (the dispatch path and the mirror cut). No ask is
+filed before it is merged, and the smoke run is part of that ask.
 
 ### Not decided here, needs the owner or an approved ask
 
