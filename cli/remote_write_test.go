@@ -152,7 +152,7 @@ func serveWritesGateway(t *testing.T, env map[string]string, remote bool, check 
 	}
 	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
 	runGateway(t, nil, "", func(g *protocol.Gateway) {
-		h := http.Handler(g.Router())
+		h := g.Router()
 		if remote {
 			h = remoteOnly(h)
 		}
