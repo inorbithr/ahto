@@ -2446,7 +2446,10 @@ warning is logged when the spill folder is on a tmpfs (statfs type `TMPFS_MAGIC`
 
 Built: `query.spillFolder`, `cleanStaleSpill`, `warnTmpfs`; tests `TestSpillDefaultsToLakeTmp`,
 `TestSpillExplicitFolderWins`, `TestCleanStaleSpillRemovesOnlyItsOwn`. `max_temp_directory_size`
-is not set: `lake.Limits` has no field that fits.
+was not set then: `lake.Limits` had no field that fit. Set on 2026-12-09 (#1335): `lake.limits.spill_max`,
+default the lesser of 4GB and a quarter of the free disk, for every engine with a spill folder
+(`query.spillCap`, called in `openViews`); a cap hit is Out of Memory and the compaction range cut
+(ADR 0067) retries it smaller.
 
 Found on the first demo try (2026-12-08): lake recovery empties `tmp/` on every write open, so
 the gateway's own write open deleted its live spill and every search index build failed with
@@ -2583,10 +2586,13 @@ Proven: a unit test with a forced small cap (300,000 symbols under 80 MB query m
 range estimate off) fails with the issue's error without the cut and passes with it; the
 compacted rows equal the old files' (count, sum and xor of the row hashes) and are in key
 order. A second test shows one failure line in five crawls.
-Not proven: the failing lake itself, and no peak memory was measured. The proof is the local
-gateway after it updates to a build with this fix: its crawl log should stop showing "could not
-compact the small files ... Out of Memory". The gateway's exit 0 at 01:35:52Z is not explained
-(#1334).
+Proof (2026-12-09, the owner's local gateway on ahto:737592c4): 16 minutes after the update
+the log held 0 "could not compact the small files" warnings and the container had 0 restarts.
+At 02:51:50Z it logged "compacted the small files" for parse_status 250 to 1 files, symbols 708
+to 15, imports 249 to 1 and calls 712 to 19. No line recorded a range cut then, so whether the
+split ran or the ranges fit is unknown; #1345 adds one info line per cut ("a range ran out of
+memory and is cut in two", with table, depth and a short hash of the cut value). No peak memory
+was measured. The gateway's exit 0 at 01:35:52Z is not explained (#1334).
 
 ## The 4 GiB proof redesign (2026-12-09, issue #1209)
 
@@ -2738,3 +2744,4 @@ host's other tenants on `/mnt/build`.
 
 - The script change above, on `test/demo-4gib-proof`, is a code PR after this plan is approved.
 - A new approved ask for the probe (S0, under 3 GB, minutes) and then S1 (25 GB budget, 2 h).
+- Owner's decision, 2026-12-09: do not run; the dry run is enough for now. This redesign stays a plan until a new ask.
