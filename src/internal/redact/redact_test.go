@@ -74,3 +74,14 @@ func TestValuesBare(t *testing.T) {
 		t.Errorf("reach %d", n)
 	}
 }
+
+func TestValuesAny(t *testing.T) {
+	in := "k=ab q=a%2Bb x=ok"
+	if got := Values(in, []string{"ab", "a+b"}); got != in {
+		t.Errorf("Values masked a value under MinSecret: %q", got)
+	}
+	got := ValuesAny(in, []string{"ab", "a+b", ""})
+	if want := "k=[secret] q=[secret] x=ok"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // taskRpc is a TaskService rpc as the gateway would serve it: a read with its GET route,
@@ -698,7 +699,54 @@ func TestScopedUpdateTaskRepositoryID(t *testing.T) {
 	if _, err := f.svc.Authorize(scoped, taskRpc(t, "UpdateTask"), req); err != nil {
 		t.Fatal(err)
 	}
-	if got := nestedField(req, "task", "repository_id"); got != "2" {
+	if got := field(req, "task", "repository_id"); got != "2" {
 		t.Errorf("task.repository_id is %q after the check, want the resolved id 2", got)
+	}
+}
+
+// fieldAt walks a proto path and fails closed on anything that is not a singular field behind
+// set singular messages (issue #1343).
+func TestFieldAt(t *testing.T) {
+	req := &taskv1.UpdateTaskRequest{
+		Id:   "t1",
+		Task: &taskv1.Task{RepositoryId: "r1", Labels: []string{"a"}, Issue: &taskv1.IssueRef{Repo: "acme/api"}},
+	}
+	for _, tc := range []struct {
+		name string
+		req  proto.Message
+		path []protoreflect.Name
+		want string // "" with ok false is a nil descriptor
+		ok   bool
+	}{
+		{"top level", req, []protoreflect.Name{"id"}, "t1", true},
+		{"one deep", req, []protoreflect.Name{"task", "repository_id"}, "r1", true},
+		{"two deep", req, []protoreflect.Name{"task", "issue", "repo"}, "acme/api", true},
+		{"nil request", nil, []protoreflect.Name{"id"}, "", false},
+		{"empty path", req, nil, "", false},
+		{"missing field", req, []protoreflect.Name{"nope"}, "", false},
+		{"missing nested field", req, []protoreflect.Name{"task", "nope"}, "", false},
+		{"message not set", &taskv1.UpdateTaskRequest{}, []protoreflect.Name{"task", "repository_id"}, "", false},
+		{"inner message not set", &taskv1.UpdateTaskRequest{Task: &taskv1.Task{}}, []protoreflect.Name{"task", "issue", "repo"}, "", false},
+		{"step through a string", req, []protoreflect.Name{"id", "x"}, "", false},
+		{"list field", req, []protoreflect.Name{"task", "labels"}, "", false},
+		{"step through a list", &taskv1.ListTasksResponse{Tasks: []*taskv1.Task{{Id: "x"}}}, []protoreflect.Name{"tasks", "id"}, "", false},
+		{"map field", &structpb.Struct{Fields: map[string]*structpb.Value{"a": structpb.NewStringValue("b")}}, []protoreflect.Name{"fields"}, "", false},
+		{"step through a map", &structpb.Struct{Fields: map[string]*structpb.Value{"a": structpb.NewStringValue("b")}}, []protoreflect.Name{"fields", "a"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, fd := fieldAt(tc.req, tc.path...)
+			if (fd != nil) != tc.ok {
+				t.Fatalf("descriptor %v, want ok=%v", fd, tc.ok)
+			}
+			if tc.ok && v.String() != tc.want {
+				t.Errorf("value %q, want %q", v.String(), tc.want)
+			}
+			if got := field(tc.req, tc.path...); got != tc.want {
+				t.Errorf("field = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if nestedMsg(req, "task") == nil || nestedMsg(req, "id") != nil || nestedMsg(&taskv1.UpdateTaskRequest{}, "task") != nil {
+		t.Error("nestedMsg must give the set message and nil for a string or an unset message")
 	}
 }

@@ -207,7 +207,7 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 	// A scoped caller may not clear a task's repository: UpdateTask naming repository_id in
 	// its mask with an empty one would move the task out of every scope. PermissionDenied
 	// (the caller lacks the right for this write), so only a network-wide writer may.
-	if maskNames(req, "repository_id") && nestedField(req, "task", "repository_id") == "" {
+	if maskNames(req, "repository_id") && field(req, "task", "repository_id") == "" {
 		return 0
 	}
 	var repos []string
@@ -220,7 +220,7 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 			repos = append(repos, r)
 		}
 	}
-	for _, v := range []string{field(req, "repository_id"), nestedField(req, "task", "repository_id")} {
+	for _, v := range []string{field(req, "repository_id"), field(req, "task", "repository_id")} {
 		if v != "" {
 			repos = append(repos, v)
 		}
@@ -228,7 +228,7 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 	// The issue a task is linked to is acted on with the node's credentials (the issue sync
 	// comments on it and closes it), so its repository must be in scope too. One that does not
 	// resolve fails closed in the loop below.
-	for _, r := range []string{nestedField(req, "issue", "repo"), nested2Field(req, "task", "issue", "repo")} {
+	for _, r := range []string{field(req, "issue", "repo"), field(req, "task", "issue", "repo")} {
 		if r != "" {
 			repos = append(repos, r)
 		}
@@ -432,44 +432,38 @@ func (s *Service) yours(person string, name protoreflect.Name, req proto.Message
 	return n == nil || n.person == person
 }
 
-// field is a string field of req by name, "" when it has none.
-func field(req proto.Message, name protoreflect.Name) string {
-	if req == nil {
-		return ""
+// fieldAt is the value and descriptor of the field at path in req: every name but the last is
+// a singular message field that is set, the last is any singular field. It fails closed, a nil
+// descriptor, for a nil req, an empty path, a missing field, a list, a map, a message that is
+// not set and a step through a field that is not a message.
+func fieldAt(req proto.Message, path ...protoreflect.Name) (protoreflect.Value, protoreflect.FieldDescriptor) {
+	if req == nil || len(path) == 0 {
+		return protoreflect.Value{}, nil
 	}
 	m := req.ProtoReflect()
-	fd := m.Descriptor().Fields().ByName(name)
-	if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {
-		return ""
+	for i, name := range path {
+		fd := m.Descriptor().Fields().ByName(name)
+		if fd == nil || fd.IsList() || fd.IsMap() {
+			return protoreflect.Value{}, nil
+		}
+		if i == len(path)-1 {
+			return m.Get(fd), fd
+		}
+		if fd.Kind() != protoreflect.MessageKind || !m.Has(fd) {
+			return protoreflect.Value{}, nil
+		}
+		m = m.Get(fd).Message()
 	}
-	return m.Get(fd).String()
+	return protoreflect.Value{}, nil
 }
 
-// nestedField is the string field name of the message field msg of req, "" when there is none.
-func nestedField(req proto.Message, msg, name protoreflect.Name) string {
-	if req == nil {
-		return ""
+// field is the string field at path in req (one name, or message fields leading to it), ""
+// when there is none.
+func field(req proto.Message, path ...protoreflect.Name) string {
+	if v, fd := fieldAt(req, path...); fd != nil && fd.Kind() == protoreflect.StringKind {
+		return v.String()
 	}
-	m := req.ProtoReflect()
-	fd := m.Descriptor().Fields().ByName(msg)
-	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
-		return ""
-	}
-	return field(m.Get(fd).Message().Interface(), name)
-}
-
-// nested2Field is the string field name of the message field inner of the message field outer
-// of req, "" when there is none.
-func nested2Field(req proto.Message, outer, inner, name protoreflect.Name) string {
-	if req == nil {
-		return ""
-	}
-	m := req.ProtoReflect()
-	fd := m.Descriptor().Fields().ByName(outer)
-	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
-		return ""
-	}
-	return nestedField(m.Get(fd).Message().Interface(), inner, name)
+	return ""
 }
 
 // flag is a bool field of req by name, false when it has none.
@@ -484,16 +478,14 @@ func flag(req proto.Message, name protoreflect.Name) bool {
 
 // maskNames says whether the update_mask of req names path.
 func maskNames(req proto.Message, path string) bool {
-	m := req.ProtoReflect()
-	fd := m.Descriptor().Fields().ByName("update_mask")
-	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
+	mm := nestedMsg(req, "update_mask")
+	if mm == nil {
 		return false
 	}
-	mask, ok := m.Get(fd).Message().Interface().(*fieldmaskpb.FieldMask)
+	mask, ok := mm.(*fieldmaskpb.FieldMask)
 	if !ok {
-		var b []byte
-		var err error
-		if b, err = proto.Marshal(m.Get(fd).Message().Interface()); err != nil {
+		b, err := proto.Marshal(mm)
+		if err != nil {
 			return false
 		}
 		mask = &fieldmaskpb.FieldMask{}
@@ -506,12 +498,11 @@ func maskNames(req proto.Message, path string) bool {
 
 // nestedMsg is the message field name of req, nil when there is none.
 func nestedMsg(req proto.Message, name protoreflect.Name) proto.Message {
-	m := req.ProtoReflect()
-	fd := m.Descriptor().Fields().ByName(name)
-	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
+	v, fd := fieldAt(req, name)
+	if fd == nil || fd.Kind() != protoreflect.MessageKind || !req.ProtoReflect().Has(fd) {
 		return nil
 	}
-	return m.Get(fd).Message().Interface()
+	return v.Message().Interface()
 }
 
 // pinRepository sets the repository field name of req, when it names one that resolves, to
