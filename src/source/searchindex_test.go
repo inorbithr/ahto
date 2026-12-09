@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
@@ -948,11 +949,13 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 	gittest.Git(t, w, "commit", "-q", "-m", "many symbols")
 	gittest.Git(t, w, "tag", "v1")
 	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	var last *Server
 	build := func(memory, spill string) (*query.SearchIndex, error) {
 		s := parsedLake(t, w)
 		s.Limits.QueryMemory = memory
 		s.Limits.SpillMax = spill
 		f := serveSettings(t, w, s)
+		last = f.srv
 		f.srv.warming.Store(false)
 		st, release, err := f.srv.acquire(t.Context())
 		if err != nil {
@@ -967,7 +970,26 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 	if x, err := build("4MB", "1KB"); x != nil || err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
 		t.Fatalf("under a 1KB spill cap: index %v, err %v, want an error naming max_temp_directory_size", x != nil, err)
 	}
+	// The failure is on the record GetInfo and /healthz?verbose report: the spill cap as the
+	// outcome, a count, and no error text (#1418).
+	record := func() *basev1.BuildHealth {
+		for _, b := range last.BuildLog().Builds() {
+			if b.GetKind() == "search_index" {
+				return b
+			}
+		}
+		return nil
+	}
+	if b := record(); b == nil || b.GetLastOutcome() != "spill_cap" || b.GetFailuresSinceStart() != 1 || b.GetConsecutiveFailures() != 1 || b.GetName() != "repo" {
+		t.Fatalf("build record after a spill cap failure: %v", b)
+	}
+	if total, hour := last.BuildLog().SpillCapHits(); total != 1 || hour != 1 {
+		t.Errorf("spill cap hits = %d, %d, want 1, 1", total, hour)
+	}
 	if x, err := build("", ""); err != nil || x == nil {
 		t.Fatalf("under the default cap: index %v, err %v", x != nil, err)
+	}
+	if b := record(); b == nil || b.GetLastOutcome() != "ok" || b.GetFailuresSinceStart() != 0 {
+		t.Errorf("build record after a success: %v", b)
 	}
 }

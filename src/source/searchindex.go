@@ -55,11 +55,19 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 	}
 	stamp, err := st.searchStamp(ctx, r, commit)
 	if err != nil {
+		// The stamp is a query on the engine: it hits the spill cap as the build does, and
+		// the search then falls back to SQL with no index (#1410), so it is a failed build too.
+		if ctx.Err() == nil {
+			s.builds.Record("search_index", r.Row.DisplayName, err)
+		}
 		return nil, err
 	}
 	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
 		start := time.Now()
 		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"), s.indexReserver(r.Row.RepoID, "searchindex", rebuild))
+		if ctx.Err() == nil {
+			s.builds.Record("search_index", r.Row.DisplayName, err)
+		}
 		if err != nil {
 			// A build the process stopped (a command that ends) is not a failure to report.
 			if ctx.Err() == nil {

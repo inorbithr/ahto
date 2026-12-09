@@ -249,6 +249,8 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Parsed:          parsedLanguages(),
 		RestartsRecent:  restartsFrom(ctx).Recent,
 		LastUncleanStop: restartsFrom(ctx).LastUncleanText(),
+		Builds:          src.BuildLog().Builds,
+		SpillHits:       src.BuildLog().SpillCapHits,
 		Surfaces:        append(src.Surfaces(), fns.Surfaces()...),
 		Binary:          src.Binaries(),
 		UI:              webApp(cmd),

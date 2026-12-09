@@ -511,6 +511,9 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
 		start := time.Now()
 		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex", rebuild))
+		if ctx.Err() == nil {
+			s.builds.Record("code_index", r.Row.DisplayName, err)
+		}
 		if err != nil {
 			// The git error names the mirror's directory: the log has it, the client not.
 			if ctx.Err() == nil { // a build the process stopped is not a failure to report

@@ -2832,3 +2832,41 @@ reproduce the failure at a 1 KB cap and show the clean error.
 Not proven: the demo's numbers after this change (the largest repositories were not crawled on
 the Mac), and how much a single index build needs there; that is for the demo log after the
 deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises it per host.
+
+## Failed index builds visible over HTTP, and a probe (2026-12-09, #1418)
+
+- **Asked.** #1410 (a spill cap too small, from #1345) failed 155 search-index builds in two
+  hours on 2026-12-09 and only a person who saw an error in the UI found it. Make a failed
+  build, a failed warm-up and a spill cap hit visible through `GetInfo` and `/healthz?verbose`
+  with nothing private in them, and add alert rules and a probe (#1418).
+- **Found.** The failure was only a Warn log (`src/source/searchindex.go`, `codeindex.go`,
+  `posture.go`, `source.go`); no counter or last-result state existed, and search falls back to
+  SQL so answers stayed correct. The failing step in the test of #1410 is the index stamp (a
+  query on the engine), not only the build, so both count. `/healthz?verbose` already carried the
+  restart record (`restarts_recent`, `last_unclean_stop`), `GetInfo` the same two fields; the
+  repository keeps its monitors as systemd timers with `ahto-failed@` (`apt-probe`,
+  `bench-fresh`), not as a monitoring service or a workflow.
+- **Decided.** One small package, `src/buildhealth`, records per kind and repository: failures
+  since start, in a row, last ok, last failure and the outcome (`ok`, `spill_cap`, `memory`,
+  `other`), plus the spill cap hit times for the last hour. It is bounded (512 entries, 256
+  hit times) and keeps no error text, so public mode shows exactly the same. The outcome is
+  classified from the error's own text (`max_temp_directory_size`, `Out of Memory`), the way
+  `query.isOutOfMemory` does. The probe is `scripts/health-probe.sh`, a stateless curl and jq
+  script (the start-time history is the one optional file), run by a new
+  `ahto-health-probe.timer` through the role's existing `ahto-failed@` alert, in step with
+  `apt-probe`; an outside monitor can run the same script. Not added: a scheduled GitHub
+  workflow (a `.github/` change needs a workflow audit, so it stays a proposal in the issue) and
+  the issue comment's `/healthz?index` 503 mode, which the script makes unnecessary.
+- **Built.** `src/buildhealth`; `GetInfo` fields `builds`, `spill_cap_hits`,
+  `spill_cap_hits_last_hour` (proto, SDKs regenerated); `/healthz?verbose` fields
+  `index_builds`, `spill_cap_hits_since_start`, `spill_cap_hits_last_hour`; record sites at the
+  search and code index builds, the search-index stamp, the search-index warm-up and the heads,
+  chain, head_reach, rust, head files, head uses and authors warm-ups. Tests:
+  `TestSearchIndexUnderTinySpillCapSurfacesTheError` (the count and `spill_cap` read back, then
+  `ok` after a success), `TestHealthzVerboseBuildRecord` (public and not: no error text, no
+  path), `src/buildhealth` unit tests, `scripts/health-probe-test.sh` (every rule).
+- **Not proven.** The probe on the live demo, and the warm-up kinds against a real failure (only
+  the search index is proven by a test); the per-kind warm-ups keep one entry for all repositories.
+  Add the probe to the per-deploy list: after a deploy `scripts/health-probe.sh` against the
+  public URL must say `ok`.
+

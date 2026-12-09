@@ -62,6 +62,10 @@ type Options struct {
 	// report (internal/restartlog).
 	RestartsRecent  int
 	LastUncleanStop string
+	// Builds and SpillHits are the build record GetInfo and /healthz?verbose report
+	// (buildhealth.Log.Builds and SpillCapHits). Nil reports none.
+	Builds    func() []*basev1.BuildHealth
+	SpillHits func() (total, lastHour int)
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -217,6 +221,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
+			Builds: opts.Builds, SpillHits: opts.SpillHits,
 		},
 		Files: files,
 	}}, opts.Local...)

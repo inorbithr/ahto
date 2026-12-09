@@ -58,6 +58,10 @@ type Service struct {
 	// run was last seen alive (RFC 3339).
 	RestartsRecent  int
 	LastUncleanStop string
+	// Builds is the record of background builds and warm-ups, and SpillHits the spill cap
+	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
+	Builds    func() []*basev1.BuildHealth
+	SpillHits func() (total, lastHour int)
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Authority is the network authority WatchStatus reports (identity.Service.AuthorityStatus).
@@ -121,6 +125,13 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	}
 	if s.Grants != nil {
 		out.Grants = s.Grants(ctx)
+	}
+	if s.Builds != nil {
+		out.Builds = s.Builds()
+	}
+	if s.SpillHits != nil {
+		total, hour := s.SpillHits()
+		out.SpillCapHits, out.SpillCapHitsLastHour = int32(total), int32(hour) //nolint:gosec // bounded record
 	}
 	return out, nil
 }

@@ -100,20 +100,44 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 	})
 }
 
-// healthz answers {"status":"ok"}; with ?verbose it adds the start time and the restart
-// record, so a restart loop shows in a plain curl.
+// healthz answers {"status":"ok"}; with ?verbose it adds the start time, the restart
+// record and the build record (index builds, warm-ups, spill cap hits), so a restart loop shows in a plain curl.
 func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 	if !r.URL.Query().Has("verbose") {
 		WriteJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
 		return
 	}
+	// The build record is public-safe by construction (buildhealth): kinds, display names,
+	// counts, times and an outcome, never an error text, so it is the same on a public gateway.
+	type build struct {
+		Kind                string `json:"kind"`
+		Name                string `json:"name,omitempty"`
+		FailuresSinceStart  int32  `json:"failures_since_start"`
+		ConsecutiveFailures int32  `json:"consecutive_failures"`
+		LastOK              string `json:"last_ok"`
+		LastFailure         string `json:"last_failure"`
+		LastOutcome         string `json:"last_outcome"`
+	}
+	builds := []build{}
+	if g.opts.Builds != nil {
+		for _, b := range g.opts.Builds() {
+			builds = append(builds, build{b.GetKind(), b.GetName(), b.GetFailuresSinceStart(), b.GetConsecutiveFailures(), b.GetLastOk(), b.GetLastFailure(), b.GetLastOutcome()})
+		}
+	}
+	var spill, spillHour int
+	if g.opts.SpillHits != nil {
+		spill, spillHour = g.opts.SpillHits()
+	}
 	body, err := json.Marshal(struct {
-		Status          string `json:"status"`
-		Version         string `json:"version"`
-		StartedAt       string `json:"started_at"`
-		RestartsRecent  int    `json:"restarts_recent"`
-		LastUncleanStop string `json:"last_unclean_stop"`
-	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop})
+		Status                 string  `json:"status"`
+		Version                string  `json:"version"`
+		StartedAt              string  `json:"started_at"`
+		RestartsRecent         int     `json:"restarts_recent"`
+		LastUncleanStop        string  `json:"last_unclean_stop"`
+		IndexBuilds            []build `json:"index_builds"`
+		SpillCapHitsSinceStart int     `json:"spill_cap_hits_since_start"`
+		SpillCapHitsLastHour   int     `json:"spill_cap_hits_last_hour"`
+	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop, builds, spill, spillHour})
 	if err != nil {
 		writeProblem(w, FromError(err))
 		return

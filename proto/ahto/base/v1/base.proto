@@ -144,6 +144,34 @@ message GetInfoResponse {
   // call with no session and when the gateway serves no identity. It is per caller:
   // denied_rpcs stays the operator's list.
   repeated string grants = 19;
+  // The record of background builds since start: one entry per kind of build or warm-up
+  // that has run, and one per repository for the search and code indexes. Public-safe: a
+  // kind, a repository's display name, counts, times and an outcome, never an error text.
+  // Empty until a build has run.
+  repeated BuildHealth builds = 20;
+  // How many index builds or warm-ups hit the spill cap (lake.limits.spill_max) since start,
+  // and how many of those in the last hour.
+  int32 spill_cap_hits = 21;
+  int32 spill_cap_hits_last_hour = 22;
+}
+
+// BuildHealth is what one kind of background build (a search index, a code index, a
+// warm-up) has done since the process started. It carries no error text, path or size.
+message BuildHealth {
+  // The kind: "search_index", "code_index", "warm_heads", "warm_chain", "warm_head_reach",
+  // "warm_rust", "warm_head_files", "warm_head_uses", "warm_authors", "warm_search_indexes".
+  string kind = 1;
+  // The repository's display name for an index; empty for a warm-up of every repository.
+  string name = 2;
+  // Failures since start, and in a row since the last success.
+  int32 failures_since_start = 3;
+  int32 consecutive_failures = 4;
+  // RFC 3339 in UTC; empty when it never happened.
+  string last_ok = 5;
+  string last_failure = 6;
+  // The outcome of the last run: "ok", "spill_cap" (the spill cap), "memory" (out of
+  // memory) or "other".
+  string last_outcome = 7;
 }
 
 // ParsedLanguage is one language the build parses.

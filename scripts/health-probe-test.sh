@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# health-probe-test.sh proves scripts/health-probe.sh (#1418) against a fake gateway on a free
+# loopback port (python3, curl and jq): the healthy case, an older gateway with none of the new
+# fields, and every alert rule. Run by the health:probe:test entry of ci/checks.json. The
+# server and the temp dir are gone when it ends.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+command -v python3 >/dev/null && command -v jq >/dev/null && command -v curl >/dev/null || {
+	[[ -n ${CI:-} ]] && { echo "health-probe-test: FAIL: python3, curl or jq missing in CI" >&2; exit 1; }
+	echo "health-probe-test: python3, curl or jq missing, skipped"; exit 0
+}
+w=$(mktemp -d); chmod 700 "$w"
+srv=
+cleanup() { [[ -n $srv ]] && { kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null; }; rm -rf "$w"; }
+trap cleanup EXIT
+cat >"$w/srv.py" <<'P'
+import http.server, os, sys
+d = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.lstrip("/").split("?")[0]
+        verbose = "verbose" in self.path
+        code = 200
+        f = os.path.join(d, name + (".verbose" if verbose else ""))
+        try:
+            code = int(open(os.path.join(d, name + ".status")).read())
+        except OSError:
+            pass
+        body = open(f, "rb").read() if os.path.exists(f) else b"{}"
+        self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(d, "port"), "w").write(str(s.server_port))
+s.serve_forever()
+P
+mkdir "$w/d"
+python3 "$w/srv.py" "$w/d" & srv=$!
+for _ in $(seq 1 50); do [[ -s $w/d/port ]] && break; sleep 0.1; done
+[[ -s $w/d/port ]] || { echo "health-probe-test: FAIL: fake gateway did not start" >&2; exit 1; }
+url=http://127.0.0.1:$(cat "$w/d/port")
+export AHTO_PROBE_RECHECK=0
+
+ago() { date -u -d "$1 minutes ago" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-"$1"M +%Y-%m-%dT%H:%M:%SZ; }
+# verbose <json of the verbose body fields after started_at>
+verbose() { printf '{"status":"ok","version":"t","started_at":"%s","restarts_recent":%s,"last_unclean_stop":""%s}' "${STARTED:-2026-12-09T10:00:00Z}" "${RESTARTS:-0}" "$1" >"$w/d/healthz.verbose"; }
+build() { # kind name failures consecutive last_ok last_failure outcome
+	printf '{"kind":"%s","name":"%s","failures_since_start":%s,"consecutive_failures":%s,"last_ok":"%s","last_failure":"%s","last_outcome":"%s"}' "$@"
+}
+rm -f "$w/d/readyz.status"
+fails=0
+# expect <name> <exit code> <text the stderr must hold> [state file]
+expect() {
+	local out rc
+	out=$(AHTO_PROBE_STATE=${4:-} scripts/health-probe.sh "$url" 2>&1); rc=$?
+	if [[ $rc -ne $2 ]] || ! grep -qF -- "$3" <<<"$out"; then
+		echo "health-probe-test: FAIL $1: exit $rc, output: $out" >&2; fails=$((fails + 1))
+	else
+		echo "health-probe-test: ok $1"
+	fi
+}
+echo '{"status":"ok"}' >"$w/d/healthz"
+verbose ''
+expect "an older gateway with no build record" 0 "health-probe: ok"
+verbose ",\"index_builds\":[$(build search_index demo 0 0 "$(ago 1)" "" ok)],\"spill_cap_hits_since_start\":0,\"spill_cap_hits_last_hour\":0"
+expect "healthy" 0 "health-probe: ok"
+verbose ",\"index_builds\":[$(build search_index demo 2 2 "$(ago 1)" "$(ago 0)" spill_cap)],\"spill_cap_hits_since_start\":2,\"spill_cap_hits_last_hour\":2"
+expect "2 failures in a row" 1 "search_index demo (2 in a row, spill_cap)"
+verbose ",\"index_builds\":[$(build warm_rust '' 1 1 "" "$(ago 0)" other)]"
+expect "failed, never worked" 1 "warm_rust (1 in a row, other)"
+verbose ",\"index_builds\":[$(build search_index demo 1 1 "$(ago 30)" "$(ago 0)" memory)]"
+expect "failed, no success for 30 minutes" 1 "search_index demo (1 in a row, memory)"
+verbose ",\"index_builds\":[$(build search_index demo 1 1 "$(ago 2)" "$(ago 0)" memory)]"
+expect "one failure a minute after a success is not yet an alert" 0 "health-probe: ok"
+verbose ",\"index_builds\":[],\"spill_cap_hits_since_start\":3,\"spill_cap_hits_last_hour\":3"
+expect "3 spill cap hits in an hour" 1 "spill cap was hit 3 times"
+verbose ",\"index_builds\":[$(build search_index demo 1 1 "$(ago 2)" "$(ago 0)" spill_cap)],\"spill_cap_hits_since_start\":1,\"spill_cap_hits_last_hour\":1"
+expect "1 spill cap hit with a failing build" 1 "1 build(s) are failing"
+verbose ",\"index_builds\":[$(build search_index demo 1 0 "$(ago 0)" "$(ago 5)" ok)],\"spill_cap_hits_since_start\":1,\"spill_cap_hits_last_hour\":1"
+expect "1 spill cap hit, the build works again" 0 "health-probe: ok"
+RESTARTS=3 verbose ''
+expect "a restart loop warns" 0 "warning: restarts_recent is 3"
+verbose ''
+for t in 2026-12-09T10:00:00Z 2026-12-09T10:20:00Z 2026-12-09T10:40:00Z; do STARTED=$t verbose ''; expect "start $t" 0 "health-probe: ok" "$w/state"; done
+STARTED=2026-12-09T10:50:00Z verbose ''
+expect "the start time changed twice in an hour warns" 0 "the start time changed" "$w/state"
+echo 503 >"$w/d/readyz.status"
+expect "/readyz down twice" 1 "/readyz answered 503 twice"
+rm -f "$w/d/readyz.status"; echo 500 >"$w/d/healthz.status"
+expect "/healthz down twice" 1 "/healthz answered 500 twice"
+((fails == 0)) || { echo "health-probe-test: $fails failed" >&2; exit 1; }
+echo "health-probe-test: all passed"

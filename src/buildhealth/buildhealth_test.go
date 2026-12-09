@@ -1,0 +1,61 @@
+package buildhealth
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+)
+
+func TestRecordCountsAndClassifies(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	l := &Log{Now: func() time.Time { return now }}
+	spill := errors.New("Out of Memory Error: failed to offload data block of /var/secret/path: max_temp_directory_size 1.0 KiB")
+	l.Record("search_index", "repo-a", spill)
+	l.Record("search_index", "repo-a", spill)
+	l.Record("search_index", "repo-b", nil)
+	l.Record("warm_rust", "", errors.New("boom"))
+	l.Record("warm_heads", "", errors.New("Out of Memory Error: x"))
+
+	got := map[string]string{}
+	for _, b := range l.Builds() {
+		got[b.GetKind()+"/"+b.GetName()] = fmt.Sprintf("%d/%d/%s", b.GetFailuresSinceStart(), b.GetConsecutiveFailures(), b.GetLastOutcome())
+	}
+	want := map[string]string{
+		"search_index/repo-a": "2/2/spill_cap", "search_index/repo-b": "0/0/ok",
+		"warm_rust/": "1/1/other", "warm_heads/": "1/1/memory",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	l.Record("search_index", "repo-a", nil)
+	for _, b := range l.Builds() {
+		if b.GetName() == "repo-a" && (b.GetConsecutiveFailures() != 0 || b.GetFailuresSinceStart() != 2 || b.GetLastOk() == "" || b.GetLastFailure() == "") {
+			t.Errorf("after a success: %+v", b)
+		}
+	}
+	if total, hour := l.SpillCapHits(); total != 2 || hour != 2 {
+		t.Errorf("spill hits = %d, %d, want 2, 2", total, hour)
+	}
+	now = now.Add(2 * time.Hour)
+	if total, hour := l.SpillCapHits(); total != 2 || hour != 0 {
+		t.Errorf("two hours later: %d, %d, want 2, 0", total, hour)
+	}
+}
+
+func TestRecordIsBounded(t *testing.T) {
+	var l Log
+	for i := range MaxEntries + 50 {
+		l.Record("search_index", fmt.Sprint(i), errors.New("x"))
+	}
+	if n := len(l.Builds()); n != MaxEntries {
+		t.Errorf("%d entries, want %d", n, MaxEntries)
+	}
+	var nilLog *Log
+	nilLog.Record("a", "b", errors.New("x")) // records nothing, never panics
+	if nilLog.Builds() != nil {
+		t.Error("a nil log has builds")
+	}
+}

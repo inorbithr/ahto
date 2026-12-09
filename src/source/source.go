@@ -31,6 +31,7 @@ import (
 	"github.com/inorbithr/ahto/sdk/go"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/git"
@@ -105,6 +106,7 @@ type Server struct {
 	// bounded by lake.limits.search_memory; nil when that is 0. codeIndexLimit is the
 	// most text one index takes.
 	codeIndexes    *lru
+	builds         buildhealth.Log // failed builds and warm-ups, public-safe (#1418)
 	slotMu         sync.Mutex
 	slots          map[string]string // the key each slot of codeIndexes holds (index)
 	codeIndexLimit int64
@@ -204,6 +206,21 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	return srv, nil
 }
+
+// recordWarm notes the end of one warm-up of kind in the build record and says whether it
+// failed for a reason to log: a warm-up that ended because the state went away (ctx) is
+// neither recorded nor logged.
+func (s *Server) recordWarm(ctx context.Context, kind string, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	s.builds.Record(kind, "", err)
+	return err != nil
+}
+
+// BuildLog is the record of this server's index builds and warm-ups (buildhealth), which
+// GetInfo and /healthz?verbose report.
+func (s *Server) BuildLog() *buildhealth.Log { return &s.builds }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
 // `ahto serve` turns it on unless the gateway accepts remote clients.
@@ -477,11 +494,11 @@ func (s *Server) warmHeads(st *state) {
 	// head_reach.
 	start := time.Now()
 	repos := st.reposOf()
-	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
+	if err := st.engine.ResolveHeads(ctx, repos); s.recordWarm(ctx, "warm_heads", err) {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
 	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
-		if err := r.WarmChain(ctx); err != nil && ctx.Err() == nil {
+		if err := r.WarmChain(ctx); s.recordWarm(ctx, "warm_chain", err) {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
 		}
 		return nil
@@ -502,7 +519,7 @@ func (s *Server) warmHeads(st *state) {
 	start = time.Now()
 	// A repository whose walk fails leaves only its own rows to the first query; the
 	// others and the Rust rows are still warmed.
-	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
+	if err := st.engine.WarmHeads(ctx); s.recordWarm(ctx, "warm_head_reach", err) {
 		s.logger.Warn().Err(err).Msg("source: head_reach warm-up")
 	}
 	if ctx.Err() != nil {
@@ -512,7 +529,7 @@ func (s *Server) warmHeads(st *state) {
 	// The Rust rows of each head tree last, so head_reach is not delayed: a query that comes
 	// first derives the same rows itself and this finds them (query.WarmRust).
 	start = time.Now()
-	if err := st.engine.WarmRust(ctx, repos); err != nil && ctx.Err() == nil {
+	if err := st.engine.WarmRust(ctx, repos); s.recordWarm(ctx, "warm_rust", err) {
 		s.logger.Warn().Err(err).Msg("source: rust warm-up")
 		return
 	}
@@ -535,7 +552,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 		defer close(warmed)
 		s.warmAuthors(ctx, repos, authorWarmers(), s.heavily((*query.Repo).WarmAuthors))
 	}()
-	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
+	if err := s.buildHeadIndex(ctx, st, repos); s.recordWarm(ctx, "warm_head_files", err) {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
 	// The head files are ready: a read waiting on them goes on now, not after the author
@@ -552,7 +569,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	// references (#1174).
 	_ = s.withHeavy(ctx, func() error {
 		start := time.Now()
-		if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
+		if err := st.engine.IndexHeadUses(ctx, repos); s.recordWarm(ctx, "warm_head_uses", err) {
 			s.logger.Warn().Err(err).Msg("source: head uses warm-up")
 		}
 		s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
@@ -952,7 +969,7 @@ func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int
 	g.SetLimit(limit)
 	for _, r := range repos {
 		g.Go(func() error {
-			if err := warm(r, ctx); err != nil && ctx.Err() == nil {
+			if err := warm(r, ctx); s.recordWarm(ctx, "warm_authors", err) {
 				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
 			}
 			return nil
