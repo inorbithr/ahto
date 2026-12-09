@@ -2,6 +2,7 @@ package safego
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -56,13 +57,13 @@ func TestGoEndsProcessWithExit2(t *testing.T) {
 		Go("child worker", func() { panic("kaput") })
 		select {}
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestGoEndsProcessWithExit2$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestGoEndsProcessWithExit2$")
 	cmd.Env = append(os.Environ(), "SAFEGO_CHILD=1")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	ee, ok := err.(*exec.ExitError)
-	if !ok || ee.ExitCode() != 2 {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 {
 		t.Fatalf("want exit 2, got %v", err)
 	}
 	s := stderr.String()
