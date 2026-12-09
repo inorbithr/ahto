@@ -52,7 +52,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
 | `DataOut` | 3 kept (4 invariants, 2 properties), 1 window (`DataOut.unnamed`), a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
 | `LogV2` | 3 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
-| `Grants` | 1 kept (8 invariants), 8 windows (7 show a rule's removal, 1 is open), under 15 seconds | Grants between member and admin: what a credential may call from the grants the log gives it, on a node built with grants and on an old one (RFC 0047). |
+| `Grants` | 1 kept (9 invariants), 9 windows (each shows a rule's removal), under 30 seconds | Grants between member and admin: what a credential may call from the grants the log gives it, on a node built with grants and on an old one (RFC 0047). |
 
 ## Reading a trace
 
@@ -179,7 +179,8 @@ shows:
 | `OldNodeNeverMore` | A node built before `tasks.write` allows at most what a new node allows on the same log: it fails closed. | Kept; `Grants.oldnode` reads any bit as a reader |
 | `GrantIsByHash` | An ungrant takes back the grant it names and leaves the others. | Kept; `Grants.byprincipal` ungrants every grant of the principal |
 | `ReplayInert` | An entry offered again at another index adds no grant, also after its ungrant. | Kept; `Grants.replay` drops the chain check |
-| `JoinBitsRevocable` | A bit an invite gave can be taken back without revoking the person. `RevokeRole` finds grants only; the ungrant of a join (RFC 0047, P2) closes it and needs reader 6. | Window, `Grants.joinungrant` |
+| `JoinBitsRevocable` | A bit an invite gave can be taken back without revoking the person: an ungrant may name the join (RFC 0047, P2; reader 6), and `RevokeRole` takes a person and a grant name and ungrants every source of it. | Kept; `Grants.joinungrant` drops the ungrant of a join |
+| `NoEscalation` (expiry) | A grant with a ttl counts only until its end; admin never expires (reader 7). | Kept; `Grants.expiry` ignores the end and expects `NoEscalation` violated |
 
 The model has one node whose view lags the log: nodes do not talk to each other in it and
 every property is per node.

@@ -69,7 +69,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	for i, id := range boot {
 		voters[i] = raft.Server{ID: raft.ServerID(id.String()), Address: raft.ServerAddress(id.String())}
 	}
-	log := p2p.NewLogV2(n.ID, ca, nil)
+	log := p2p.NewLogV2(n.ID, ca)
 	nd.Follow(log) // the gater lets in whom this log admits, and drops whom it revokes
 	ly, err := authority.Listen(nd.Host(), n.ID, log, boot...)
 	if err != nil {
@@ -142,7 +142,7 @@ func caHolder(s p2p.Settings, n p2p.Network) (ed25519.PrivateKey, error) {
 // is this node's guardian, with the root of its locks to close, when the founding names its
 // key nk as one: the guardian that signed the first certificate signs its renewals.
 func founding(s p2p.Settings, n p2p.Network, ca []byte, nk ed25519.PrivateKey, g *authority.Group) (*authority.Guardian, *os.Root, error) {
-	f, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca, nil)
+	f, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca)
 	if err != nil || f.Len() == 0 {
 		return nil, nil, err
 	}

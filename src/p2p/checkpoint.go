@@ -22,7 +22,7 @@ import (
 
 const (
 	checkpointTag     = "ahCP"
-	checkpointVersion = 2
+	checkpointVersion = 3
 	checkpointHdr     = len(checkpointTag) + 1 + 8 + 32 + sha256.Size
 )
 
@@ -204,6 +204,7 @@ func (s *state) encode() []byte {
 			w.h(g.h)
 			w.s(g.glob)
 			w.u(uint64(g.roles))
+			w.u(g.exp)
 		}
 		w.u(p.exp)
 	}
@@ -359,7 +360,8 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		if n := r.n(); n > 0 {
 			p.grants = grants.take(n)
 			for j := range p.grants {
-				p.grants[j] = roleGrant{h: r.h(), glob: r.s(), roles: RoleSet(r.u())}
+				p.grants[j] = roleGrant{h: r.h(), glob: r.s(), roles: RoleSet(r.u()), exp: r.u()}
+				p.timed = p.timed || p.grants[j].exp != 0
 			}
 		}
 		p.exp = r.u()

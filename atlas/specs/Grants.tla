@@ -33,6 +33,9 @@
 (*     appends. Grants are the three this node serves: admin, read, tasks. *)
 (*     Nodes do not talk to each other here and every property is per     *)
 (*     node, so the cfgs use one node whose view lags the log.             *)
+(*   - A grant may carry an end (exp, 0 = none; src/p2p/snapshot.go, reader  *)
+(*     7): the row counts while the clock (now) is before it. An admin      *)
+(*     grant never has one. ExpiryCheck FALSE is a node that ignores it.    *)
 (*   - Old is a node built before tasks.write: it knows bits admin and     *)
 (*     read only.                                                          *)
 (***************************************************************************)
@@ -50,7 +53,9 @@ CONSTANTS
     ChainCheck,  \* apply refuses an entry at another index than the one it signed
     SignCheck,   \* apply refuses a grant not signed by the CA or a delegate
     LastAdmin,   \* the log refuses an ungrant or revoke that leaves no admin
-    UngrantJoin  \* an ungrant may name a join (atlas/rfc/0047, P2; not built yet)
+    UngrantJoin, \* an ungrant may name a join (atlas/rfc/0047, P2; reader 6, p2p.UngrantJoinReader)
+    ExpiryCheck, \* a grant with a ttl counts only until its end (reader 7, p2p.ExpiringGrantsReader)
+    MaxTime      \* the clock runs 0..MaxTime
 
 Grants == {"admin", "read", "tasks"}
 Needs == Grants
@@ -58,13 +63,13 @@ Needs == Grants
 GrantSets == {{"admin"}, {"read"}, {"tasks"}, {"read", "tasks"}}
 
 Entry == [kind : {"grant", "join", "ungrant", "revoke"}, id : 1..MaxLen,
-          subj : Creds, bits : SUBSET Grants, ref : 0..MaxLen,
+          subj : Creds, bits : SUBSET Grants, exp : 0..MaxTime, ref : 0..MaxLen,
           signer : {"ca", "x"}, at : 1..MaxLen]
 
-VARIABLES log, seen
-vars == <<log, seen>>
+VARIABLES log, seen, now
+vars == <<log, seen, now>>
 
-Genesis == [kind |-> "grant", id |-> 1, subj |-> Admin0, bits |-> {"admin"}, ref |-> 0, signer |-> "ca", at |-> 1]
+Genesis == [kind |-> "grant", id |-> 1, subj |-> Admin0, bits |-> {"admin"}, exp |-> 0, ref |-> 0, signer |-> "ca", at |-> 1]
 
 (***************************************************************************)
 (* What a node holds after applying its view: the fold of apply.           *)
@@ -81,7 +86,7 @@ Fold(s, k, c) ==
              e == s[k]
          IN IF ~Applies(s, k) \/ e.subj # c THEN h
             ELSE CASE e.kind \in {"grant", "join"} ->
-                        [h EXCEPT !.rows = @ \cup {[id |-> e.id, bits |-> e.bits, kind |-> e.kind]}]
+                        [h EXCEPT !.rows = @ \cup {[id |-> e.id, bits |-> e.bits, kind |-> e.kind, exp |-> e.exp]}]
                    [] e.kind = "ungrant" /\ ByHash ->
                         [h EXCEPT !.rows = {r \in @ : r.id # e.ref}]
                    [] e.kind = "ungrant" ->
@@ -92,7 +97,9 @@ Fold(s, k, c) ==
 
 View(n) == SubSeq(log, 1, seen[n])
 State(s, c) == Fold(s, Len(s), c)
-BitsIn(s, c) == UNION {r.bits : r \in State(s, c).rows}
+\* A row with an end counts while the clock is before it; an admin row never has one.
+Live(r) == ~ExpiryCheck \/ r.exp = 0 \/ r.exp > now
+BitsIn(s, c) == UNION {r.bits : r \in {q \in State(s, c).rows : Live(q)}}
 Bits(n, c) == BitsIn(View(n), c)
 Revoked(n, c) == State(View(n), c).revoked
 
@@ -128,18 +135,19 @@ KeepsAdmin(e) ==
 
 Grant(c, G) ==
     /\ Room
-    /\ Write([kind |-> "grant", id |-> Next1, subj |-> c, bits |-> G, ref |-> 0, signer |-> "ca", at |-> Next1])
+    /\ Write([kind |-> "grant", id |-> Next1, subj |-> c, bits |-> G, exp |-> 0, ref |-> 0, signer |-> "ca", at |-> Next1])
     /\ UNCHANGED seen
 
 Join(c, G) ==
     /\ Room
-    /\ Write([kind |-> "join", id |-> Next1, subj |-> c, bits |-> G, ref |-> 0, signer |-> "ca", at |-> Next1])
+    /\ Write([kind |-> "join", id |-> Next1, subj |-> c, bits |-> G, exp |-> 0, ref |-> 0, signer |-> "ca", at |-> Next1])
     /\ UNCHANGED seen
 
-\* RevokeRole names one grant by its hash; the service finds only grants unless the
-\* ungrant of a join is built.
+\* RevokeRole names one entry by its hash, a grant or a join (UngrantJoin). The code gates
+\* the join case by KindMinReader 6: a node that does not know the rule is fenced, which
+\* the model's Old reader covers as an ungrant it ignores, never as more rights.
 Ungrant(k) ==
-    LET e == [kind |-> "ungrant", id |-> Next1, subj |-> log[k].subj, bits |-> {}, ref |-> log[k].id, signer |-> "ca", at |-> Next1]
+    LET e == [kind |-> "ungrant", id |-> Next1, subj |-> log[k].subj, bits |-> {}, exp |-> 0, ref |-> log[k].id, signer |-> "ca", at |-> Next1]
     IN /\ Room
        /\ Applies(log, k)
        /\ \/ log[k].kind = "grant"
@@ -150,16 +158,23 @@ Ungrant(k) ==
        /\ UNCHANGED seen
 
 Revoke(c) ==
-    LET e == [kind |-> "revoke", id |-> Next1, subj |-> c, bits |-> {}, ref |-> 0, signer |-> "ca", at |-> Next1]
+    LET e == [kind |-> "revoke", id |-> Next1, subj |-> c, bits |-> {}, exp |-> 0, ref |-> 0, signer |-> "ca", at |-> Next1]
     IN /\ Room
        /\ ~State(log, c).revoked
        /\ LastAdmin => KeepsAdmin(e)
        /\ Write(e)
        /\ UNCHANGED seen
 
+\* A grant of non-admin bits with a ttl: it ends when the clock reaches exp (RFC 0047, P8).
+GrantTtl(c, G, x) ==
+    /\ Room
+    /\ "admin" \notin G
+    /\ Write([kind |-> "grant", id |-> Next1, subj |-> c, bits |-> G, exp |-> x, ref |-> 0, signer |-> "ca", at |-> Next1])
+    /\ UNCHANGED seen
+
 Forge(c, G) ==
     /\ Room
-    /\ Write([kind |-> "grant", id |-> Next1, subj |-> c, bits |-> G, ref |-> 0, signer |-> "x", at |-> Next1])
+    /\ Write([kind |-> "grant", id |-> Next1, subj |-> c, bits |-> G, exp |-> 0, ref |-> 0, signer |-> "x", at |-> Next1])
     /\ UNCHANGED seen
 
 Replay(k) ==
@@ -175,13 +190,19 @@ Sync(n) ==
 Init ==
     /\ log = <<Genesis>>
     /\ seen = [n \in Nodes |-> 1]
+    /\ now = 0
+
+Tick == now < MaxTime /\ now' = now + 1 /\ UNCHANGED <<log, seen>>
 
 Next ==
-    \/ \E c \in Creds, G \in GrantSets : Grant(c, G) \/ Join(c, G)
-    \/ \E c \in Creds \ {Admin0}, G \in {{"admin"}, {"tasks"}} : Forge(c, G)
-    \/ \E k \in 1..Len(log) : Ungrant(k) \/ Replay(k)
-    \/ \E c \in Creds : Revoke(c)
-    \/ \E n \in Nodes : Sync(n)
+    \/ Tick
+    \/ /\ UNCHANGED now
+       /\ \/ \E c \in Creds, G \in GrantSets : Grant(c, G) \/ Join(c, G)
+          \/ \E c \in Creds, G \in GrantSets, x \in 1..MaxTime : GrantTtl(c, G, x)
+          \/ \E c \in Creds \ {Admin0}, G \in {{"admin"}, {"tasks"}} : Forge(c, G)
+          \/ \E k \in 1..Len(log) : Ungrant(k) \/ Replay(k)
+          \/ \E c \in Creds : Revoke(c)
+          \/ \E n \in Nodes : Sync(n)
 
 Spec == Init /\ [][Next]_vars
 
@@ -192,6 +213,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ Len(log) <= MaxLen
     /\ \A i \in 1..Len(log) : log[i] \in Entry
+    /\ now \in 0..MaxTime
     /\ seen \in [Nodes -> 1..MaxLen]
     /\ \A n \in Nodes : seen[n] <= Len(log)
 
@@ -202,7 +224,7 @@ Earned(n, c, g) ==
     /\ \E k \in 1..seen[n] :
         LET e == log[k] IN
         /\ e.kind \in {"grant", "join"} /\ e.subj = c /\ g \in e.bits
-        /\ e.signer = "ca" /\ e.at = k
+        /\ e.signer = "ca" /\ e.at = k /\ (e.exp = 0 \/ e.exp > now)
         /\ ~\E j \in (k + 1)..seen[n] :
                log[j].kind = "ungrant" /\ log[j].ref = e.id /\ log[j].signer = "ca" /\ log[j].at = j
 
@@ -241,8 +263,9 @@ ReplayInert ==
     \A n \in Nodes, c \in Creds, g \in Grants :
         g \in Bits(n, c) /\ ~Revoked(n, c) => Earned(n, c, g)
 
-\* Window: a bit a join gave can be taken back without revoking the person. The code finds
-\* grants only (RevokeRole); the ungrant of a join waits for reader 6 (atlas/rfc/0047, P2, D2).
+\* 8. A bit a join gave can be taken back without revoking the person: the ungrant of a
+\* join is enabled for every join that still holds roles (RevokeRole, reader 6;
+\* atlas/rfc/0047, P2, D2). Grants.joinungrant drops it and expects this violated.
 JoinBitsRevocable ==
     \A k \in 1..Len(log) :
         (log[k].kind = "join" /\ Applies(log, k) /\ Room /\ "admin" \notin log[k].bits

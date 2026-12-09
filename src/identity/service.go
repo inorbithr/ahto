@@ -84,6 +84,10 @@ type Service struct {
 	// Authorize matches a scoped role's glob on the key and then sets the field to the id. Nil, or a repo it cannot resolve to exactly one
 	// repository, leaves every scoped role out: it fails closed.
 	Resolve func(repo string) (id, key string, ok bool)
+	// TaskRepo is the repository id of a task, "" for none, false when there is no such task
+	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
+	// repositories its glob matches; without it no scoped task grant holds (closed).
+	TaskRepo func(taskID string) (repo string, ok bool)
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string

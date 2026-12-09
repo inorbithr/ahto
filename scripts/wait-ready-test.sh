@@ -3,6 +3,7 @@
 # listener that answers /readyz with 503 for its first N seconds, then 200) and a fake ahto that
 # prints the settings: ready after a delay, a wildcard listen address, a gateway that never gets
 # ready, nothing listening, a config without protocol.listen, and the --config argument.
+# Also pins the default wait (120 s + margin) to the gateway's --warm-wait default.
 # Needs python3 and curl; takes about 10 s. Run by `mise run deploy:wait:test`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -76,6 +77,12 @@ run || fail "a wildcard listen address failed"
 [[ $(cat "$tmp/args") == "--log-level error config" ]] || fail "ahto got arguments with no config: $(cat "$tmp/args")"
 fake_ahto ":$port"
 run || fail "an empty listen host failed"
+
+# The default wait covers the gateway's 120 s start wait plus a margin: the script names both
+# numbers, and READY_TIMEOUT still overrides the sum.
+grep -q '^WARM_WAIT=120$' scripts/wait-ready.sh || fail "WARM_WAIT is not the gateway's 120 s"
+grep -Eq '^timeout=\$\{READY_TIMEOUT:-\$\(\(WARM_WAIT \+ MARGIN\)\)\}$' scripts/wait-ready.sh || fail "the default is not WARM_WAIT + MARGIN"
+grep -q '2 \* time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT")' cli/settings.go || fail "cli/settings.go --warm-wait is no longer 2m: update WARM_WAIT"
 
 # Never ready: fails after the timeout with the last answer.
 fake_gateway never

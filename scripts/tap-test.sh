@@ -10,6 +10,7 @@ mkdir "$t/bin"
 cat >"$t/bin/gh" <<'STUB'
 #!/bin/sh
 echo "$*" >>"$STUB_LOG"
+case "$*" in *"pr create"*) for a in "$@"; do [ "$prev" = --body-file ] && cp "$a" "$STUB_BODY"; prev="$a"; done ;; esac
 if [ "${STUB_MODE:-ok}" = deny ]; then echo "gh: Resource not accessible by personal access token (HTTP 403)" >&2; exit 1; fi
 case "$*" in
 *"git/ref/heads/main"*) echo 0123456789abcdef ;;
@@ -25,7 +26,7 @@ sums="$t/SHA256SUMS"
 for target in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
   echo "0000000000000000000000000000000000000000000000000000000000000000  $asset_prefix-$target$archive_ext" >>"$sums"
 done
-export PATH="$t/bin:$PATH" STUB_LOG="$t/calls" GH_TOKEN=secret-token-value
+export PATH="$t/bin:$PATH" STUB_LOG="$t/calls" STUB_BODY="$t/body" GH_TOKEN=secret-token-value
 : >"$t/calls"
 tap="$here/tap.sh"
 
@@ -39,4 +40,6 @@ if grep -q 'secret-token-value' "$t/out" "$t/err"; then echo "FAIL: a value was 
 STUB_MODE=ok "$tap" v0.1.9 "$sums" >"$t/out" 2>"$t/err" || { cat "$t/err" >&2; echo "FAIL: a working tap failed" >&2; exit 1; }
 grep -q 'proposed ahto v0.1.9' "$t/out" || { echo "FAIL: no success line" >&2; exit 1; }
 grep -q 'pr create' "$t/calls" || { echo "FAIL: no pull request opened" >&2; exit 1; }
+grep -q '^Docs in inorbithr/ahto: PRD: .*RFC .*ADR: ' "$t/body" || { echo "FAIL: the PR body lacks the Docs line" >&2; exit 1; }
+grep -q '^Monitors: none (' "$t/body" || { echo "FAIL: the PR body lacks the Monitors line" >&2; exit 1; }
 echo "tap-test.sh: ok"

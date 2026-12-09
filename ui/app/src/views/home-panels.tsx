@@ -17,7 +17,7 @@ import { addedMs, isBuiltin, listFunctions } from "../functions.ts";
 import type { Board, View } from "../home-layout.ts";
 import { hostOf, hotSpotsOf, lakeMonths, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
 import { go as goTo, plainClick } from "../nav.ts";
-import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
+import { ReadOnly, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
 import { homeRepos, usePins } from "../pins.ts";
@@ -40,7 +40,7 @@ import {
 import { getPosture, postureAddress } from "../source.ts";
 import { intervalText, untilText } from "../sync.ts";
 import { closed, listTree, STATES, stateKey } from "../tasks.ts";
-import { AgentMark, useAgents } from "./agent-picker.tsx";
+import { AgentMark, useAgentAvailability } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
@@ -140,13 +140,15 @@ function useDebugOn() {
   return !!info && !debugOff(info);
 }
 
-const useRuns = () => useLoad((s) => abortable(cached("home:runs", () => listRuns({ page_size: 20 })), s), "home:runs");
+/** The agent runs are the Debugger's: read only where it is on (not before GetInfo, not on a public server). */
+const useRuns = (on: boolean) => useLoad((s) => (on ? abortable(cached("home:runs", () => listRuns({ page_size: 20 })), s) : Promise.resolve(null)), `home:runs:${on}`);
 
 function useCrashes(on: boolean) {
   return useLoad((s) => (on ? abortable(cached("home:crashes", () => listCrashes({ page_size: 20 })), s) : Promise.resolve(null)), `home:crashes:${on}`);
 }
 
-const useTasks = () => useLoad((s) => abortable(cached("home:tasks", () => listTree("", 2)), s), "home:tasks");
+/** The tasks, read once GetInfo says the server is not public (a public server refuses them). */
+const useTasks = (on: boolean) => useLoad((s) => (on ? abortable(cached("home:tasks", () => listTree("", 2)), s) : Promise.resolve(null)), `home:tasks:${on}`);
 const useFunctions = () => useLoad((s) => abortable(cached("home:functions", () => listFunctions()), s), "home:functions");
 
 function useFeeds() {
@@ -416,12 +418,15 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
 
 function PRuns() {
   const now = useNow();
-  const r = useRuns();
   const debug = useDebugOn();
+  const known = !!useNotifications().gateway.data?.info;
+  const r = useRuns(debug);
   const runs = r.data?.runs ?? [];
   return (
     <Panel title="Agent runs" description={runs.length ? `the latest ${runs.length}` : undefined} aside={debug ? <More href={debuggerAt("runs")}>Debugger</More> : null} pad>
-      {r.error ? (
+      {known && !debug ? (
+        <Quiet>The Debugger is off on this gateway, so its agent runs are not shown here.</Quiet>
+      ) : r.error ? (
         <Quiet>Could not read the agent runs. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the runs…</Quiet>
@@ -465,9 +470,10 @@ function PRuns() {
 }
 
 function PAgents() {
-  const list = useAgents();
+  const { list, ready: readyAgents } = useAgentAvailability();
+  const pub = usePublic();
   const agents = list.data?.agents ?? [];
-  const ready = agents.filter((a) => stateOf(a).ready).length;
+  const ready = readyAgents.length;
   return (
     <Panel
       title="Agents"
@@ -479,7 +485,9 @@ function PAgents() {
       }
       pad
     >
-      {list.error ? (
+      {pub ? (
+        <Quiet>Agents are off on this public server.</Quiet>
+      ) : list.error ? (
         <Quiet>Could not read the agents. Reload the page to try again.</Quiet>
       ) : !list.data ? (
         <Quiet>Reading the agents…</Quiet>
@@ -692,12 +700,15 @@ function PSources({ repos }: { repos: RepoLake[] }) {
 }
 
 function PTasks() {
-  const r = useTasks();
+  const pub = usePublic();
+  const r = useTasks(pub === false);
   const tasks = r.data ?? [];
   const open = tasks.filter((t) => !closed(t.state)).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return (
     <Panel title="Tasks" description={r.data ? `${num(open.length)} open of ${num(tasks.length)}` : undefined} aside={<More href="#/tasks">Tasks</More>} pad>
-      {r.error ? (
+      {pub ? (
+        <Quiet>Tasks are off on this public server.</Quiet>
+      ) : r.error ? (
         <Quiet>Could not read the tasks. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the tasks…</Quiet>
@@ -819,7 +830,7 @@ function PSync({ repos }: { repos: RepoLake[] }) {
 }
 
 function Ask({ repos }: { repos: RepoLake[] }) {
-  return <LakeSearch lake={repos} ask />;
+  return <LakeSearch lake={repos} />;
 }
 
 // ── The boxes and the boards ────────────────────────────────────────────────────────────────────────────

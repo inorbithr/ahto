@@ -80,6 +80,13 @@ func TestLiveHost(t *testing.T) {
 		}
 	}
 	log := &syncBuf{}
+	// A failed create names only an error id; the cause is in the host's log (#1310).
+	// Registered first, so it runs after the host has stopped and shows all of it.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("sandbox host log:\n%s", log.String())
+		}
+	})
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(zerolog.New(log).WithContext(context.Background())) }()
 	served := false

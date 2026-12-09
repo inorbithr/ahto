@@ -347,7 +347,8 @@ pub struct Person {
 /// A role held by a person or a workload.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Grant {
-    /// The hash of the grant entry; RevokeRole takes it.
+    /// The hash of the grant entry, or of the join entry for the roles an invite gave;
+    /// RevokeRole takes it.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
     /// A person or a workload id.
@@ -364,6 +365,9 @@ pub struct Grant {
     /// grant it gives, so a grant of tasks.write alone shows here and not in role.
     #[prost(string, repeated, tag="5")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// When the grant stops giving its roles; unset for a grant that lasts.
+    #[prost(message, optional, tag="6")]
+    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// ListPersonsRequest is the input of ListPersons.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -762,6 +766,12 @@ pub struct GrantRoleRequest {
     /// gives role and these together. A write grant does not imply read: name both.
     #[prost(string, repeated, tag="4")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How long the grant lasts from now; 0 or unset for ever. At most 365 days, and never with
+    /// network.admin. The first grant with a ttl writes the minimum reader 7 to the log, which
+    /// stops nodes older than that from authorizing (atlas/rfc/0047, D9). The grant stops
+    /// giving its roles at its end, on every node that has the entry; the entry stays in the log.
+    #[prost(message, optional, tag="5")]
+    pub ttl: ::core::option::Option<::prost_types::Duration>,
 }
 /// GrantRoleResponse is the output of GrantRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -773,13 +783,23 @@ pub struct GrantRoleResponse {
 /// RevokeRoleRequest is the input of RevokeRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RevokeRoleRequest {
-    /// The grant's id.
+    /// One entry by its id, as a Grant lists it. Give this or principal_id with grants.
     #[prost(string, tag="1")]
     pub grant_id: ::prost::alloc::string::String,
+    /// A person or a workload id, with grants: take back each of those grants from every entry
+    /// that gives it, wherever it came from.
+    #[prost(string, tag="2")]
+    pub principal_id: ::prost::alloc::string::String,
+    /// The grants to take back by name (read, tasks.write, ...), with principal_id.
+    #[prost(string, repeated, tag="3")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
-/// RevokeRoleResponse is the output of RevokeRole. It has no fields.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+/// RevokeRoleResponse is the output of RevokeRole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RevokeRoleResponse {
+    /// The ids of the entries taken back, in the order they were.
+    #[prost(string, repeated, tag="1")]
+    pub grant_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// RevokeRequest is the input of Revoke. Name one target.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

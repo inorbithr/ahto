@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +27,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/tail"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
@@ -70,6 +73,41 @@ type sandboxRun struct {
 	// hosts are the hosts the run named beside the model host.
 	hosts []string
 	task  Task
+	// mcpBase, when set, is the gateway's own loopback base URL ("http://127.0.0.1:8088"):
+	// the run then also reaches ahto's MCP at /ahto/mcp in the guest, pinned to repo, over
+	// a route with its own token (RFC 0030, issue 1253). Empty, the default, means off.
+	mcpBase  string
+	mcpToken string // that route's per-run token, set by run
+	// mcpCred, when set with mcpBase, makes the run's ahto credential (chunk 3): a new
+	// session that reads only repo, revoked when the run ends. It answers "" with identity
+	// off, and then the pin is the only protection.
+	mcpCred RunCredential
+	mcpSess string // the credential's session, set by run; scrubbed from events like the tokens
+}
+
+// RunCredential makes a credential for one run's reads of repo at the gateway: the session
+// to send, and a revoke to call when the run ends, with a context that outlives the run.
+// The read grant ends by itself after ttl (RunCredentialTTL), so a revoke that never comes,
+// a gateway killed with the run, leaves nothing readable. session is "" when identity is
+// off, and revoke is then a no-op. It is a new secret each call and touches no existing key,
+// token or secret.
+type RunCredential func(ctx context.Context, repo string, ttl time.Duration) (session string, revoke func(context.Context), err error)
+
+// runCredentialMargin is the slack the run credential's grant keeps over the run's own time
+// limit: the clocks of two nodes, the time the revoke takes. The sweep and the revoke end
+// the credential earlier whenever the run ends; this is only the backstop.
+const runCredentialMargin = 5 * time.Minute
+
+// RunCredentialTTL is how long the read grant of a run's credential lasts: the run's own
+// time limit (the agent's timeout, DefaultTimeout when unset) plus the two steps around the
+// run that each get up to setupTimeout (unpacking the tree before, collecting the diff
+// after), plus runCredentialMargin. With the default timeout of 10 minutes it is 25 minutes
+// (RFC 0030, issue 1309). The credential is made before the unpack, so the whole run fits.
+func RunCredentialTTL(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	return timeout + 2*setupTimeout + runCredentialMargin
 }
 
 // sandboxed runs r and streams its events: the agent's own, then an EventPatch with what
@@ -87,7 +125,7 @@ func sandboxed(ctx context.Context, r sandboxRun) <-chan Event {
 	return em.ch
 }
 
-func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) {
+func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) {
 	maxCopy := r.prov.Capabilities().MaxCopy
 	if maxCopy <= 0 {
 		maxCopy = wire.MaxCopy
@@ -108,6 +146,24 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 	}
 	defer route.Close() // after Destroy below: no request is left
 	r.token = route.Token()
+	var gateRoute http.Handler = route
+	if r.mcpBase != "" {
+		if r.mcpCred != nil {
+			sess, revoke, err := r.mcpCred(ctx, r.repo, RunCredentialTTL(r.agent.cfg.Timeout))
+			if err != nil {
+				return "", nil, fmt.Errorf("the run's ahto credential: %w", err)
+			}
+			defer func() { revoke(context.WithoutCancel(ctx)) }() // also when the run fails or is cancelled
+			r.mcpSess = sess
+		}
+		mcp, err := r.mcpRoute(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		defer mcp.Close()
+		r.mcpToken = mcp.Token()
+		gateRoute = egress.Mux(route, mcpPrefix, mcp)
+	}
 
 	var (
 		mu               sync.Mutex
@@ -124,7 +180,7 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 	}
 	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
 		Hosts: slices.Concat(listed, r.hosts),
-		Route: route,
+		Route: gateRoute,
 		Report: func(host string, _ uint16, allowed bool) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -248,6 +304,13 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"ANTHROPIC_BASE_URL=http://" + wire.ProxyAddr, r.cred.env(r.token)}
+	if r.mcpToken != "" {
+		// ahto's MCP at the gate's /ahto/mcp with the route's token: the one server the
+		// guest has (--strict-mcp-config is in args). The ahto session stays on the host.
+		argv = append(argv, "--mcp-config", claudeMCP(map[string]MCPServer{"ahto": {
+			URL: "http://" + wire.ProxyAddr + mcpPrefix + "mcp", Headers: map[string]string{"Authorization": "Bearer " + r.mcpToken},
+		}}))
+	}
 	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}, noCost: !r.agent.anthropicAPI()}, scrub: r.scrub}
 	pr, pw := io.Pipe()
 	fed := make(chan error, 1)
@@ -259,6 +322,7 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 		fed <- err
 	}()
 	errTail := &tail.Buffer{Max: stderrTail}
+	started := time.Now()
 	code, execErr := sb.Exec(ctx, sandbox.ExecRequest{
 		Argv: argv, Env: env, UID: sandbox.GuestUser, GID: sandbox.GuestUser, Timeout: r.agent.cfg.Timeout,
 	}, func(e sandbox.Event) {
@@ -281,6 +345,11 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 		runErr = fmt.Errorf("agent: reading output: %w", scanErr)
 	case runErr != nil && !errors.Is(runErr, errNoResult):
 		// The CLI reported its own error.
+	case code == wire.ExitKilled && r.agent.cfg.Timeout > 0 && time.Since(started) >= r.agent.cfg.Timeout:
+		// The guest killed the command (SIGKILL) at its timeout. The host clock started
+		// before the guest's, so the elapsed time alone is not proof: a plain failure ending
+		// just before the limit has another exit code.
+		runErr = timeoutError(settingKey(r.agent.name, r.agent.kind), r.agent.cfg.Timeout)
 	case code != 0:
 		runErr = fmt.Errorf("agent: claude exited with %d%s", code, errTail.Suffix())
 	}
@@ -316,6 +385,12 @@ func (r sandboxRun) exec(ctx context.Context, sb sandbox.Sandbox, argv, env []st
 
 // scrub takes the credential, and any secret secscan knows, out of text.
 func (r sandboxRun) scrub(text string) string {
+	if v := r.mcpSess; v != "" {
+		text = strings.ReplaceAll(text, v, secscan.Mask)
+	}
+	if v := r.mcpToken; v != "" {
+		text = strings.ReplaceAll(text, v, secscan.Mask)
+	}
 	if v := r.cred.value; v != "" {
 		text = strings.ReplaceAll(text, v, secscan.Mask)
 	}
@@ -509,4 +584,24 @@ func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
 		return nil, fmt.Errorf("git archive: %w%s", err, errTail.Suffix())
 	}
 	return out.Bytes(), nil
+}
+
+// mcpPrefix is where the guest finds ahto's MCP on the gate: http://127.0.0.1:3128/ahto/mcp.
+const mcpPrefix = "/ahto/"
+
+// mcpRoute is the route to the gateway's /mcp, read-only on the run's one repository
+// (?tools=core&repo=&pin=1, chunk 1). Its token is its own, not the model route's. The
+// ahto session the host sets on the way out is the per-run credential (chunk 3, mcpSess);
+// with identity off there is none and the route adds none. Only the path /mcp is forwarded.
+func (r sandboxRun) mcpRoute(ctx context.Context) (*egress.Handler, error) {
+	q := url.Values{"tools": {"core"}, "repo": {r.repo}, "pin": {"1"}}
+	route := egress.Route{
+		Upstream: strings.TrimSuffix(r.mcpBase, "/") + "?" + q.Encode(), Header: "Authorization", Path: "/mcp",
+		Send: protocol.SessionHeader, Value: r.mcpSess, NoCredential: r.mcpSess == "",
+	}
+	h, err := egress.NewHandler(ctx, route)
+	if err != nil {
+		return nil, fmt.Errorf("the MCP route: %w", err)
+	}
+	return h, nil
 }

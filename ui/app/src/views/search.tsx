@@ -12,13 +12,14 @@ import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar, KeyHint, Seg, useDebounced } from "../parts.tsx";
+import { Avatar, KeyHint, Seg, useDebounced, useHashQuery } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useRepos } from "./code.tsx";
 import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
-import { AgentAsk } from "./agent-picker.tsx";
+import { AgentAsk, useAgentAvailability } from "./agent-picker.tsx";
+import { type AskMode, askUsed, modeOf, readMode, writeMode } from "../agents.ts";
 import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
@@ -363,8 +364,22 @@ const FIELD = "bg-background focus-within:border-foreground/40 focus-within:ring
 /** Home's search box: plain words find files, people and repositories and become questions; the SQL side runs a
  *  SELECT in Query; with `ask`, a third side asks a coding agent (Home's ask bar). Results open under the field;
  *  the questions to try sit below it. */
-export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; className?: string; ask?: boolean }) {
-  const [mode, setMode] = useState<"search" | "sql" | "agent">("search");
+export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: string }) {
+  const { canAsk } = useAgentAvailability();
+  // Until a person focuses or types in the card, the sides follow what is known; after that the answer of that
+  // moment is kept, so the card never swaps sides under their hands.
+  const [frozen, setFrozen] = useState<boolean>();
+  const askNow = askUsed(frozen, canAsk);
+  const { params, set } = useHashQuery();
+  // The address (`?mode=` in the hash, so Back and Forward step through the sides), then the last used side, then
+  // Agent when it can be asked. null while that is still being read: the card draws its frame and no side.
+  const mode = modeOf(askNow, params.get("mode") ?? "", readMode());
+  const ask = askNow === true;
+  const setMode = (m: AskMode) => {
+    writeMode(m);
+    set({ mode: m }, true);
+  };
+  const [seed, setSeed] = useState({ text: "", n: 0 });
   const [text, setText] = useState("");
   const [sql, setSql] = useState("");
   const [open, setOpen] = useState(false);
@@ -379,22 +394,24 @@ export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; classNa
     if (mode === "sql" && sql.trim()) location.hash = sqlHref(repo, sql.trim()).replace(/^#/, "");
   };
   return (
-    <form onSubmit={run} className={cn("bg-card flex flex-col gap-3 rounded-xl border px-[18px] py-4", className)} role="search">
+    <form onSubmit={run} onFocusCapture={() => frozen === undefined && setFrozen(canAsk ?? false)} className={cn("bg-card flex flex-col gap-3 rounded-xl border px-[18px] py-4", className)} role="search">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[14px] font-semibold">{mode === "search" ? "Search the lake" : mode === "sql" ? "Ask the lake in SQL" : "Ask a coding agent"}</span>
-        <Seg
+        <span className="text-[14px] font-semibold">{mode === null ? "Ask the lake" : mode === "search" ? "Search the lake" : mode === "sql" ? "Ask the lake in SQL" : "Ask a coding agent"}</span>
+        {mode === null ? null : <Seg
           value={mode}
           onChange={setMode}
           label="How to ask"
           options={[
+            ...(ask ? [["agent", "Agent"] as [AskMode, string]] : []),
             ["search", "Search"],
             ["sql", "SQL"],
-            ...(ask ? [["agent", "Agent"] as ["agent", string]] : []),
           ]}
-        />
+        />}
       </div>
-      {mode === "agent" ? (
-        <AgentAsk />
+      {mode === null ? (
+        <div className={cn(FIELD, "opacity-60")} aria-busy="true" aria-label="Loading" />
+      ) : mode === "agent" ? (
+        <AgentAsk seed={seed} />
       ) : mode === "search" ? (
         <div className="relative">
           <label className={FIELD}>
@@ -451,21 +468,25 @@ export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; classNa
           <KeyHint combo="↩" />
         </label>
       )}
-      {mode === "agent" ? null : (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "search" ? "Try asking" : "Start from a question"}</span>
-        {suggestions(ctx).map((x) => (
-          <a key={x.key} href={sqlHref(repo, x.sql)} title={x.label} className={cn(CHIP, "max-w-full min-w-0")}>
-            <span className="truncate">{x.label}</span>
-          </a>
-        ))}
+      <div className={cn("flex flex-wrap items-center gap-2", mode === null && "invisible")} aria-hidden={mode === null}>
+        <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "sql" ? "Start from a question" : "Try asking"}</span>
+        {suggestions(ctx).map((x) =>
+          mode === "agent" ? (
+            <button key={x.key} type="button" title={x.label} onClick={() => setSeed((s) => ({ text: x.label, n: s.n + 1 }))} className={cn(CHIP, "max-w-full min-w-0")}>
+              <span className="truncate">{x.label}</span>
+            </button>
+          ) : (
+            <a key={x.key} href={sqlHref(repo, x.sql)} title={x.label} className={cn(CHIP, "max-w-full min-w-0")}>
+              <span className="truncate">{x.label}</span>
+            </a>
+          ),
+        )}
         {mode === "sql" ? (
           <a href={formatCode({ view: "query", repo, ref: "", path: "" })} className="text-muted-foreground hover:text-foreground ml-auto text-[12px]">
             The tables, in Query
           </a>
         ) : null}
       </div>
-      )}
     </form>
   );
 }

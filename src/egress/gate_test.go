@@ -748,3 +748,68 @@ func TestGateWithOnlyARoute(t *testing.T) {
 		t.Errorf("route status %d", resp.StatusCode)
 	}
 }
+
+// A gate's Route can be a Mux of two handlers: the model route as before, and a second
+// route under /ahto/ with its own token. A token for one fails on the other, the second
+// sees the path without the prefix and without the client's query, and it adds no
+// credential of its own (NoCredential).
+func TestGateMuxTwoRoutes(t *testing.T) {
+	var seen struct{ path, query, auth, apiHeader string }
+	local := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen.path, seen.query, seen.auth, seen.apiHeader = r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), r.Header.Get("X-Api-Key")
+	}))
+	t.Cleanup(local.Close)
+	up := upstream(t, nil)
+	model, err := NewHandler(t.Context(), Route{Upstream: up.URL + "/base", Header: "x-api-key", Value: "real-key", Prefix: "/v1/", Transport: up.Client().Transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(model.Close)
+	mcp, err := NewHandler(t.Context(), Route{Upstream: local.URL + "?tools=core&repo=r&pin=1", Header: "Authorization", Prefix: "/mcp", NoCredential: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mcp.Close)
+	r := startGate(t, context.Background(), Gate{Route: Mux(model, "/ahto/", mcp)}, nil)
+	do := func(path, hdr, val string) int {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, r.gate.URL()+path, strings.NewReader("{}"))
+		req.Header.Set(hdr, val)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := do("/v1/messages", "X-Api-Key", model.Token()); c != 200 {
+		t.Errorf("model route with its token: %d", c)
+	}
+	// A token for one route fails on the other, both ways.
+	if c := do("/ahto/mcp", "Authorization", "Bearer "+model.Token()); c != http.StatusUnauthorized {
+		t.Errorf("model token on the MCP route: %d", c)
+	}
+	if c := do("/v1/messages", "X-Api-Key", mcp.Token()); c != http.StatusUnauthorized {
+		t.Errorf("MCP token on the model route: %d", c)
+	}
+	if mcp.Sent() != 0 {
+		t.Fatal("a wrong token reached the MCP upstream")
+	}
+	if c := do("/ahto/mcp?repo=other&pin=0", "Authorization", "Bearer "+mcp.Token()); c != 200 {
+		t.Fatalf("MCP route with its token: %d", c)
+	}
+	if seen.path != "/mcp" || seen.query != "tools=core&repo=r&pin=1" || seen.auth != "" || seen.apiHeader != "" {
+		t.Errorf("upstream saw path %q query %q auth %q header %q", seen.path, seen.query, seen.auth, seen.apiHeader)
+	}
+	if c := do("/ahto/other", "Authorization", "Bearer "+mcp.Token()); c != http.StatusForbidden {
+		t.Errorf("path outside /mcp: %d", c)
+	}
+}
+
+func TestNoCredentialRouteIsHTTPOnly(t *testing.T) {
+	if _, err := NewHandler(t.Context(), Route{Upstream: "https://127.0.0.1:1", Header: "Authorization", NoCredential: true}); err == nil {
+		t.Error("NoCredential over https")
+	}
+	if _, err := NewHandler(t.Context(), Route{Upstream: "http://127.0.0.1:1", Header: "Authorization", Value: "x", NoCredential: true}); err == nil {
+		t.Error("NoCredential with a value")
+	}
+}

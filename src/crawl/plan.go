@@ -41,6 +41,14 @@ type Input struct {
 	runner *git.Runner
 }
 
+// WithIdentity is in filed under n, another repository's normalized URL, while git still
+// fetches from in's own: a copy of a repository, such as a cut of its history, kept as the
+// repository the URL names (the bench's cut lake, issue 1347).
+func (in Input) WithIdentity(n git.Normalized) Input {
+	in.Remote.IdentityKey, in.Remote.Scheme, in.Remote.Host, in.Remote.Path = n.IdentityKey, n.Scheme, n.Host, n.Path
+	return in
+}
+
 // ResolveInputs checks and normalizes every argument before any git call: a crawl with
 // one bad argument runs nothing. It reports every bad argument at once.
 func ResolveInputs(s lake.Settings, args []string) ([]Input, error) {
@@ -115,13 +123,20 @@ func Discover(ctx context.Context, s lake.Settings, in Input, sel Selection) (Pl
 	}
 	r := in.runner
 	var err error
+	if s.Git.NoRedirects {
+		// A fetch a remote caller started reaches the host it names: a redirect within the
+		// host is followed here, one to another host stops the crawl (issue #1239).
+		if p.Remote.FetchURL, err = git.SameHostURL(ctx, in.Remote.FetchURL); err != nil {
+			return p, fmt.Errorf("crawl: %q: %w", in.Arg, err)
+		}
+	}
 	if p.Git, err = r.RequireVersion(ctx); err != nil {
 		return p, err
 	}
 	if level, msg := git.CheckVersion(p.Git); level == git.CheckWarn {
 		p.Warning = msg
 	}
-	if p.Advertised, err = r.LsRemote(ctx, in.Remote.FetchURL, sel.Patterns()); err != nil {
+	if p.Advertised, err = r.LsRemote(ctx, p.Remote.FetchURL, sel.Patterns()); err != nil {
 		if in.Remote.Scheme == "file" {
 			log.Debug().Err(err).Msg("git ls-remote of a local path failed")
 			return p, fmt.Errorf("crawl: %q is not a git repository git can read (exit %d; --log-level debug shows git's message)", in.Arg, git.ExitCode(err))

@@ -756,7 +756,7 @@ Decided 2026-12-08: A for the new bits: no fence, old nodes fail closed. The ung
 
 ### D3. Do write grants honour a repository scope?
 
-Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue.
+Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue. Superseded the same day by issue #1191 (see the last section): B is built, without new request fields.
 
 - A. Network-wide only for `tasks.write`; `source.write` already scopes by glob where the
   request has `repo`.
@@ -817,7 +817,7 @@ Decided 2026-12-08: A. One need per rpc; an rpc that would need two grants is `n
 
 ### D9. Grants with an expiry?
 
-Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue.
+Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue. Superseded the same day by issue #1191: B is built as reader 7 (see the last section).
 
 - A. Not now. Revoke by `RevokeRole` or `Revoke`.
 - B. An `expires` on `KindGrant` (the field exists in every entry), enforced in `Snapshot`.
@@ -861,3 +861,348 @@ every view, once, in the view's form; a reader, an anonymous caller and an admin
 get nothing added; the call is still decided by Authorize. Built: `identity.Service.Holds`
 (sharing `heldBy` with `Hide`), `protocol.shapeList`; the list syntax that reaches a whole
 group is in ADR 0059 (2026-12-08).
+
+## 2026-12-08: the ungrant of a join, reader 6 (issue #1190)
+
+Asked: let `KindUngrant` name a join so the roles an invite gave can be revoked; `RevokeRole`
+takes a person and a grant name and writes one ungrant per source of the bit; gate it with
+`KindMinReader 6` and a `VerifyVersion` bump; turn the `Grants.joinungrant` window into a kept
+property.
+
+Found (main `496fa8cb`, 2026-12-08):
+
+- `apply` of `KindUngrant` already took a join's hash. A join stores its invite's roles as a
+  `roleGrant` under the admission's hash (`snapshot.go`, `KindJoin`), and the ungrant looks the
+  hash up in the principal's grants, so the entry was valid; nothing wrote one, because
+  `RevokeRole` searched `KindGrant` entries only. The "new rule in apply" of P2 is therefore the
+  gate, not the acceptance. The index behind `ListPersons` (`netIndex.track`) already lists the
+  join as a grant with the join's hash, so the id to revoke is already shown.
+- A join and its person share one hash (`principal.adm`), so the join's grant is told from a
+  plain grant by `g.h == p.adm`, with no new field and no checkpoint change (the checkpoint
+  stores each grant's hash, glob and roles).
+
+Decided: `apply` refuses an ungrant whose grant is the person's join until the log's
+`KindMinReader` is 6 (`p2p.UngrantJoinReader`); `ReaderVersion` is 6 and `VerifyVersion` is 4. A
+node that reads 5 is fenced by the `KindMinReader 6` entry and authorizes nothing, never more
+(D2: written only when the first ungrant of a join is made, not before). `RevokeRole` takes
+either `grant_id` (a grant or a join) or `principal_id` with grant names, never both or
+neither. By name it ungrants every entry of the person that gives one of the grants, scoped
+ones too, and first grants again, on the same glob, what else the entry gave (so revoking
+`tasks.write` from an invite that gave `read` and `tasks.write` leaves `read`); if the ungrant is
+then refused (the last admin) nothing was lost. The response lists the ids taken back. A
+workload is not a person in the index, so it is not revoked by name (NotFound).
+
+Built: `p2p.UngrantJoinReader`, the gate in `apply`; `RevokeRole` and `netIndex.sources`;
+proto `RevokeRoleRequest.principal_id` and `grants`, `RevokeRoleResponse.grant_ids`;
+`TestUngrantOfAJoin` (before and after the fence, an old node fenced, a plain ungrant needs no
+reader) and `TestRevokeRoleOfAJoin` (by name, two sources of one bit, by the join's id, the last
+admin, the refusals); `Grants.cfg` now has `UngrantJoin = TRUE` and checks `JoinBitsRevocable`,
+and `Grants.joinungrant` drops the ungrant of a join and expects it broken, so the window is a
+kept property.
+
+## 2026-12-08: `source.write` served (issue #1188), and the follow-ups of the #1197 and #1199 gate
+
+Asked: serve `source.write` (bit 3) for `AddRepository`, `SyncRepository`, `SetSyncSchedule`,
+function `Add`, and the security and dependency syncs, keep the local-folder and redirect
+guards under it with a test each, and add a `source` preset. From the gate of #1197 and #1199:
+(a) a test that an rpc with no `needs` option is refused for everyone but admin; (b) show the
+call log's `Person` and `Grant` in the API; (c) make `NeedName`, `needBit` and `adminNeed` read
+one table.
+
+Found (main `496fa8cb`, 2026-12-08):
+
+- The five rpcs already declared `NEED_SOURCE_WRITE` (chunk 3) and were decided as admin only
+  because `needBit` knew `tasks.write` alone. Serving the grant is the table row plus the bit.
+- `NeedName` (`src/protocol/mcp.go`) and `needBit` and `adminNeed` (`src/identity/grants.go`)
+  each re-spelled the same grants, beside the `grants` slice: three places for one fact. The
+  table cannot live in `identity` (it imports `protocol`) nor in `p2p` (it depends on
+  `protocol`), so it is a leaf, `src/internal/grants`: name, bit, need, write or not.
+- The local-folder guard exists and is tested at both entries (`syncer` for `AddRepository`,
+  `function` for `Add` and `Test`: a folder is `PermissionDenied` without
+  `protocol.allow_remote` being off). The redirect guard the RFC listed under "What
+  source.write reaches" did not exist for a function's fetch: the default client followed a
+  redirect to any host. A git URL given to `AddRepository` also follows git's own first
+  redirect (`NoRedirects` is set only for fetches made for another peer); that is a follow-up.
+- `AgentCall` in `debug.proto` did not carry `Person` and `Grant`, which `LoggedCall` has
+  held since #1199.
+
+Decided: the table has a row for every need; a row with no bit (`runs.dispatch` until #1189)
+is declared and not served, so an rpc that declares it is `network.admin` only, as before. A
+scoped `source.write` grant holds only for a call whose request has a `repo` field
+(`SyncRepository`, `SetSyncSchedule`); `AddRepository`, the function add and the syncs name no
+repository, so a scoped holder is refused there (closed, as for `tasks.write` in D3). A
+function's fetch refuses a redirect to another host or scheme: a change for admins too, and
+for a CDN that redirects release assets, whose final address the caller then gives. The
+person and the grant of a call are shown to whoever may read the agent session log, which is
+`network.admin` (`ListAgentSessions`, `GetAgentSession`).
+
+Built: `src/internal/grants`; `RoleSourceWrite`; the `source` preset (`--agent-role source`,
+`--grants source`, key `agent-key-source`); the redirect guard in `function.download`;
+`AgentCall.person` and `AgentCall.grant`; `TestSourceWriteGrant` (rows per credential and rpc,
+the scoped grant, the journal, `Hide` and `Holds`), `TestSourceWriteByName`,
+`TestRpcWithoutANeedIsAdminOnly` (no option, `NEED_UNSPECIFIED` and an unknown value, in public
+mode too), the redirect rows in `TestFetch`, `TestEveryRpcAuthorize` over a source writer. The
+before and after of `Authorize` over every rpc is in the pull request.
+
+## 2026-12-08: `runs.dispatch` and the caller's own runs (issue #1189)
+
+Asked: serve `runs.dispatch` (bit 4) on `AgentService` and on `FunctionService.Call` (read for a
+built-in), with `GetRun`, `ListRuns` and `WatchRuns` limited to the caller's own runs for a
+non-admin. No preset gives it (D4).
+
+Found (stacked on #1188, main `496fa8cb`, 2026-12-08):
+
+- Every `AgentService` rpc declared `NEED_RUNS_DISPATCH` since chunk 3 and was admin only because
+  the bit had no row. The run row already keeps who started it (`runs.started_by`, filled from the
+  gateway's person in `agent.begin`); nothing read it back for `ListRuns`, `GetRun` or
+  `ListRunEvents`, which returned every run to whoever could call them.
+- There is no `AgentService.WatchRuns`. `FunctionService.WatchRuns` streams the runs of one
+  wasm function, with a `read` need, and the function run table keeps no starter; it is not the
+  agent run table and is left as it is. The own-runs rule covers the three agent reads.
+- `Standing` (the answer the run built-ins use) refused a credential with no `read`, and
+  `Recheck` is the long-call check for `AgentService.Dispatch` only.
+- `Authorize` journaled `call.write` for any call whose need is a write grant, which would
+  have made `ListRuns` (a read that declares `runs.dispatch`) a write in the journal.
+
+Decided: `Dispatch`, the call a peer's gateway makes with the node's key, moves from
+`NEED_RUNS_DISPATCH` to `NEED_ADMIN`: it is admin only today and its own comment says so, and
+a holder of the grant starts a run through `Run` or `Ask`, which reach a peer with the node's key
+when `on` is set. So no rpc widens beyond what the owner listed for a holder, and `Recheck`
+stays admin only. A non-admin reads the runs whose `started_by` is its own person; another
+person's run and a run that records no starter are `NOT_FOUND` to it (no tell that the run
+exists), and an admin reads all. A caller whose standing cannot be read gets that error, never
+every run. The grant is network-wide: `GrantRole` refuses a glob with it, as with `tasks.write`.
+`Standing` also lets a `runs.dispatch` holder through. `call.write` is noted only for a call
+that is not read-only.
+
+Built: the row's bit; `runs.Filter.StartedBy`; `agent.Server.SetStanding` (wired in `cli` to
+`identity.Service.Standing`), `ownerOnly` and `readable` in `src/agent/runs.go`;
+`TestRunsDispatchGrant` (every agent rpc per credential, function call per credential and
+function, the journal, `Hide` and `Holds`, `Standing`, `Recheck`), `TestRunsReadOnlyOwn`,
+`TestEveryRpcAuthorize` over a runs holder. The before and after table is in the pull request.
+
+## 2026-12-08: a crawl follows no redirect to another host (issue 1239)
+
+Asked: `AddRepository` takes any git URL, and git's default (`http.followRedirects=initial`)
+follows a redirect on the first request, so a holder of `source.write` could aim a crawl at a
+host it did not name. Wanted: no redirect to another host for `AddRepository` and
+`SyncRepository`, a same-host redirect (http to https on one forge) kept working, and a
+decision on admins.
+
+Found (main `496fa8cb`): `git.Settings.NoRedirects` existed and was set only for the fetch made
+for another peer (`src/agent/sandboxed.go`). `function.download` (issue 1188) refuses a redirect
+to another host or scheme with a `CheckRedirect` rule. git cannot tell the two cases apart:
+`http.followRedirects` is `true`, `initial` or `false`, so `false` would also break
+http to https on the same host. Both server paths (Add, and Sync through `Again`) end in
+`crawl.Discover` with the lake's settings.
+
+Decided: the server's syncer always sets `Git.NoRedirects`, and `Discover` then asks first with
+one request for the refs advertisement (`git.SameHostURL`), following redirects on the same
+host only and never from https to http. It fetches from the address that answers; a redirect
+to another host stops the job with "give the final address". Admins are covered too: the
+syncer does not see who asked, a scheduled sync has no caller at all, and an admin who
+meets the refusal only needs the final address. The local `ahto crawl` command does not go
+through the syncer and keeps git's default. The probe sends no login and sits before the
+git call, so a redirect cannot carry a token anywhere.
+
+Built: `src/git/redirect.go`, a line in `Discover` (`src/crawl/plan.go`) and in `syncer.New`;
+tests `TestSameHostURL` and `TestAddRedirects` (Add and Sync, with a real `git http-backend`).
+
+### One redirect policy for every server fetch (issue 1258, 2026-12-08)
+
+Asked: the redirect rule was written four times (`src/git/redirect.go`, `pinned` in
+`src/forge/forge.go`, the scheme check in `src/bundle/fetch.go`, `noRedirect` in
+`src/decide/wire.go`), and the dependency watcher's `git ls-remote` (`src/depwatch/tools.go`,
+`src/depwatch/apply.go`) followed any redirect. The package and registry URLs it reads are
+not chosen by the caller of AddRepository, but the server fetches them, so the same rule holds.
+
+Found (main `2cbfdcae`): the git rule was the strictest that still allows a same-host move
+(same host, http to https, 10 hops). forge checked host only and allowed https to http; bundle
+checked the scheme only and any host; decide followed none. A same-host https to http downgrade
+was reported as "redirects to another host".
+
+Decided: one `src/internal/redirect` package (no dependencies, so any package may import it)
+with a `Policy`. The zero value is the git rule. Options keep each caller's own need:
+`None` (decide: the key stays where it was sent), `AnyHost` plus a `Scheme` hook (bundle: a
+bucket may sit behind a CDN, https or this machine only). forge and `git.SameHostURL` use the
+zero value; the downgrade is now its own error and wording. depwatch asks `git.SameHostURL`
+first and runs `git -c http.followRedirects=false ls-remote`, the way the crawl does.
+forge now also refuses https to http on the same host (it carries a token).
+
+Not done: the probe still uses Go's default transport, not git's CA, proxy or TLS settings
+(item 4 of the issue). A same-host redirect on a forge with an internal CA stops working
+because git then refuses the redirect; nothing is bypassed. Left as a follow-up issue.
+
+Built: `src/internal/redirect` (`TestPolicy`, `TestClientStopsAtAnotherHost`), callers in
+git, forge, bundle, decide, depwatch; tests `TestActionsRefuseAnotherHost`,
+`TestApplyActionsRefuseAnotherHost` (fail before: git ran and followed the move),
+`TestProvidersFollowNoRedirect`; `TestTools` no longer reaches github.com.
+
+### The probe reaches the forge like git does, and the fifth check folds in (issue 1283, 2026-12-08)
+
+Asked: `git.SameHostURL` probed with Go's default transport, so a forge that git reaches
+through a CA or a proxy could fail the probe and lose the same-host redirect. Also fold in the
+fifth redirect check, `function.download` (its own `CheckRedirect` and `errRedirectedAway`).
+
+Found (main `f060997e`): the git child runs with `GIT_CONFIG_GLOBAL=/dev/null` and
+`GIT_CONFIG_SYSTEM=/dev/null` and an environment cut to `childenv.Base`: the proxy variables
+(a proxy with a login dropped), `SSL_CERT_FILE` and `SSL_CERT_DIR`. So `http.sslCAInfo`,
+`http.proxy` and `http.sslVerify` are not read by the fetch at all. Go's default transport
+differed from the child in two ways: it kept a proxy with a login, and it ignored `ALL_PROXY`,
+which curl reads.
+
+Decided: the narrower option. The probe uses what the child uses, no more: `probeClient`
+builds its transport from `childenv.Build(env, childenv.Base)`: proxy from `HTTPS_PROXY`,
+`HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (x/net `httpproxy`, now a direct module), and the
+system roots plus the PEM files of `SSL_CERT_FILE` and `SSL_CERT_DIR`. Reading git config
+would let the probe trust or reach more than the fetch, which would then fail on the address
+the probe chose, and `http.sslVerify=false` would switch off a check; TLS verification stays
+on. The fifth check now uses `redirect.Policy`: the zero rule (same host, 10 hops) and a
+`Scheme` hook that requires the scheme to equal the address given, as before; a client's own
+`CheckRedirect` still runs after it. `errRedirectedAway` is `redirect.ErrCrossHost`.
+
+Built: `src/git/redirect.go` (`probeClient`, `extraRoots`), `src/function/service.go`; tests
+`TestProbeClientFollowsTheChildEnvironment` (CA by `SSL_CERT_FILE`, git-only TLS variables
+ignored, proxy rows), and a redirect-loop row in `TestFetch` (10 hops kept). Packages
+changed: src/git, src/function (source fetch code), go.mod (x/net direct).
+
+## 2026-12-08: Phone sign-in through an invite-link QR (issue #1265)
+
+Asked: a person signs in on a phone by scanning a QR of an invite link, then registers a
+passkey on an https origin. The loopback-only rule for one-time codes does not change (a
+plain-http LAN would expose the code and the session, and a remote client could burn a live
+code). This section holds the plan, then what was built.
+
+### Plan: what exists, what is missing
+
+Found (main `2cbfdcae`, 2026-12-08):
+
+- Exists, server: `CreateInvite` (admin) and `AcceptInvite` (no session) in
+  `src/identity/invites.go`; `AcceptInvite` takes a passkey registration over a challenge and
+  signs the new person in; `relyingParty` (`src/identity/webauthn.go`) takes the caller's
+  origin as the relying party only if it is loopback or in `protocol.origins`. The guard
+  (`authorize.go`) already opens `CreateSignInChallenge`, `AcceptInvite` and `VerifySignIn` to
+  remote callers and refuses `CreateOneTimeCode` and a one-time-code `VerifySignIn` to them
+  (`authorize_test.go`, rows "remote code mint" and "remote code redeem"). So the server side
+  needs no change, and `authorize.go` is untouched.
+- Exists, CLI: `gatewayBase`, `ownerSession` and `callProto` (`cli/ui.go`) make the owner's
+  session over loopback; `cli/mcpheaders.go` `admitAgentKey` already makes an invite through
+  `CreateInvite` the same way (the one use of it in the CLI; no duplicate to fold).
+- Missing: no QR printer anywhere in the repo (grep `qr`: none), no command that prints an
+  invite link, and the page that reads the link (UI).
+
+Smallest change: `ahto ui --phone` in `cli/ui_phone.go`. One QR printer (`printQR`), on
+`rsc.io/qr` v0.2.0 (latest on the proxy; a 2018 tag, 600 lines, no dependencies; the other
+choices, `skip2/go-qrcode` unmaintained since 2020 and `qrterminal` pulling terminal
+packages, were not taken).
+
+### Decided
+
+- Opt in with `--phone`, not on every `ahto ui`: each invite is a membership log entry, and
+  most runs of `ahto ui` are for the local browser.
+- The origin is `--url` or the first https origin of `protocol.origins`; `--url` must be
+  listed there, since the gateway refuses a passkey from any other origin. No https origin
+  listed: refuse with the fix.
+- Terminal only, as the issue says: the link holds a bearer token, so it is not written to a
+  pipe or a log; the command refuses before it makes an invite.
+- The invite is a member's, valid ten minutes. An admin phone is not offered here: use
+  `ahto ui` on the machine, then add the phone's passkey from the signed-in page.
+- The token sits in the URL fragment (`<origin>/#invite=<token>`), as the one-time code does
+  (`/#<code>`), so no proxy or access log sees it.
+
+### Built
+
+- `cli/ui_phone.go`: `phoneOrigin`, `phoneLink`, `printQR` (half blocks, quiet zone of 4),
+  `uiPhone`; the flag in `cli/ui.go`. Tests: `TestPhoneOrigin`, `TestPrintQR`,
+  `TestUIPhoneNeedsTerminalAndOrigin` (`cli/ui_phone_test.go`).
+- `src/identity/phone_test.go` `TestPhoneJoinsRemotely`: a non-loopback caller is refused the
+  one-time code (mint and redeem), may start a challenge and accept an invite, joins with a
+  passkey at the https origin as a member and signs in with it; an unlisted origin gets no
+  passkey sign-in.
+- `docs/identity.md` (Sign in), RFC 0014 (phone line moved from planned to built).
+
+### Not built
+
+- The page that reads `#invite=<token>`, accepts the invite with a passkey and shows the
+  signed-in page: UI, follow-up issue. It calls `POST /v1/identity/signin/challenge`, then
+  `POST /v1/identity/invites/accept` with `{token, nonce, display_name, credential}`.
+- The proof on a scratch gateway behind an https origin with a phone-width screenshot: it
+  needs that page.
+
+## 2026-12-08: repository-scoped task grants, grant expiry, no method table (issue #1191)
+
+Asked: let `tasks.write` be given on a repository; let a grant end by itself; drop
+`LogV2.methods`, the second method table the grants made redundant.
+
+Found (stacked on #1190, main `496fa8cb`):
+
+- `GrantRole` refused `resource` with `tasks.write`, on the premise that a task request names no
+  repository. Tasks do carry a `repository_id`, and `task.Service` can answer which repository a
+  task belongs to, so no request field has to change.
+- `KindGrant` entries already carry an `expires` field that `apply` ignored.
+- `LogV2.methods` (a method-name to roles table) was kept only by `NewLogV2`/`LoadLogV2` and the
+  test-only authority paths; `identity.Authorize` reads the one table in `src/internal/grants`
+  and the protos. A second table is a place for the two to disagree.
+
+Decided:
+
+- D3 is B, by lookup: for a scoped `tasks.write` grant, `Authorize` reads the repositories of
+  the tasks the request names (`id`, `task_id`, `from_id`, `to_id`, `parent_id`) through the
+  `Service.TaskRepo` hook, plus the `repository_id` the write sets, resolves each to its identity
+  key and asks that every one match a scoped grant's glob. A task with no repository, an unknown
+  task, an unresolved repository or a write that names none gets nothing from a scoped grant, so
+  scope only ever narrows: a network-wide grant behaves as before and an rpc's need did not change.
+  The repository is read from the task, never from what the caller says.
+- D9 is B, as reader 7: `expiryReader`, `VerifyVersion` 5, checkpoint format 3 (each grant row
+  stores its end). Before reader 7 `apply` ignores the field as it always did, so old logs replay
+  alike. `GrantRole` takes `ttl` (up to 365 days, never with `network.admin`: the last-admin rule
+  must not depend on a clock) and writes `KindMinReader 7` once before the first expiring grant,
+  which fences an older node (it authorizes nothing, never more). The end is checked where the
+  grants are read, with the service's `clock`, so a call after the end is refused without a new
+  log entry; `ListPersons` and `GrantRole` show `expires_at`.
+- `LogV2.methods` is removed. `NewLogV2` and `LoadLogV2` lose the argument; tests that exercised
+  the authority path use a test-only table in `authorize_test.go`.
+
+Built: the above plus `TestGrantExpiry` (before and after the end, a pre-reader-7 log, a
+checkpoint round trip), `TestGrantWithATtl`, `TestTasksWriteScopedToARepository` (in scope, out of
+scope, a move across repositories, a task with no repository, a network-wide grant). The spec
+`Grants.tla` gains a clock, an `exp` on entries and `ExpiryCheck`; `Grants.expiry` ignores the
+end and expects `NoEscalation` violated, while `Grants.cfg` keeps all nine invariants.
+
+### Review holds on the scoped task grant and the expiry (issue #1191, 2026-12-09)
+
+Asked: fix the security review holds on the PR for #1191.
+
+Found (read from the code at head 494278d6):
+
+- A scoped `tasks.write` checked the task repositories and `repository_id` but not the `issue` link
+  (`AddTaskRequest.issue`, UpdateTask's mask `issue`). The issue sync comments on and closes a linked
+  issue with the node's credentials, so a grant on repository A could get an issue of repository B
+  commented on and closed.
+- `RevokeRole`'s keep re-grant wrote a grant with no `Expires`, and `ungrantBits` ignored a grant's end:
+  a partial revoke made a timed grant permanent, and brought an ended one back.
+- `AddTask`'s `repository_id` was stored as the caller wrote it, so an alias that later pointed
+  elsewhere could move the task's scope.
+
+Decided: close both sides of the link. The authorization requires the issue's repository (resolved,
+fail closed) to match the grant like the task's repository does; the sync independently refuses to act
+on an issue whose repository differs from the task's, so a task made before the scope check or by a
+network-wide writer cannot be used to reach another repository either. A task with no repository is
+left to network-wide writers, as before. The re-grant carries the entry's own end; an ended grant is
+not a source of a revoke at all. A scoped `AddTask` is served with `repository_id` pinned to the
+resolved id, as `repo` is.
+
+Built: `scopedForTask` (issue repo), `IssueSync.crossRepo` (skip with a logged reason, counted as
+skipped, no request), `revokeStep.exp` and the ended-grant skip in `ungrantBits`, the pin. Tests:
+`TestTasksWriteScopedToARepository` (issue rows), `TestScopedAddTaskPinsRepositoryID`,
+`TestRevokeRoleKeepsTheExpiry`, `TestAuthorizeRefusedAfterGrantExpires`,
+`TestSyncNeverTouchesAnIssueOfAnotherRepository`.
+
+### UpdateTask cannot clear or move a scoped task's repository (issue #1326, 2026-12-09)
+
+Found in the confirm review of #1249: a scoped `tasks.write` caller could clear a task's repository
+(UpdateTask, mask `repository_id`, empty value), and UpdateTask's `task.repository_id` was checked but
+not pinned to the resolved id as AddTask's is. Decided: for a scoped caller `scopedForTask` gives
+nothing (PermissionDenied) when the mask names `repository_id` with an empty one, so only a
+network-wide writer may clear; a non-empty one is pinned to the resolved id by the same helper as
+AddTask's (`pinRepository`). Tests: `TestScopedUpdateTaskRepositoryID`.

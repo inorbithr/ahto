@@ -202,8 +202,15 @@ service IdentityService {
       body: "*"
     };
   }
-  // Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an
-  // unknown grant; FAILED_PRECONDITION when it would leave the network with no admin.
+  // Takes back roles. Name one grant by its id (a grant, or the join that admitted the
+  // person with an invite's roles), or a person and the grants by name: every entry that
+  // gives the person one of those grants is taken back, and the other roles the entry gave
+  // are granted again, so a bit cannot stay in a source the caller did not know about.
+  // Returns the ids taken back. Admins only. The first ungrant of a join writes the
+  // minimum reader 6 to the log, which stops nodes older than that from authorizing
+  // (atlas/rfc/0047, P2). INVALID_ARGUMENT for both or neither form; NOT_FOUND for an
+  // unknown grant or a person who holds none of the grants named; FAILED_PRECONDITION when
+  // it would leave the network with no admin.
   rpc RevokeRole(RevokeRoleRequest) returns (RevokeRoleResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
@@ -617,7 +624,8 @@ message Person {
 
 // A role held by a person or a workload.
 message Grant {
-  // The hash of the grant entry; RevokeRole takes it.
+  // The hash of the grant entry, or of the join entry for the roles an invite gave;
+  // RevokeRole takes it.
   string id = 1;
   // A person or a workload id.
   string principal_id = 2;
@@ -629,6 +637,8 @@ message Grant {
   // role says ROLE_ADMIN or ROLE_MEMBER for the same grant; this field names every
   // grant it gives, so a grant of tasks.write alone shows here and not in role.
   repeated string grants = 5;
+  // When the grant stops giving its roles; unset for a grant that lasts.
+  google.protobuf.Timestamp expires_at = 6;
 }
 
 // ListPersonsRequest is the input of ListPersons.
@@ -917,6 +927,11 @@ message GrantRoleRequest {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The grant
   // gives role and these together. A write grant does not imply read: name both.
   repeated string grants = 4;
+  // How long the grant lasts from now; 0 or unset for ever. At most 365 days, and never with
+  // network.admin. The first grant with a ttl writes the minimum reader 7 to the log, which
+  // stops nodes older than that from authorizing (atlas/rfc/0047, D9). The grant stops
+  // giving its roles at its end, on every node that has the entry; the entry stays in the log.
+  google.protobuf.Duration ttl = 5;
 }
 
 // GrantRoleResponse is the output of GrantRole.
@@ -927,12 +942,20 @@ message GrantRoleResponse {
 
 // RevokeRoleRequest is the input of RevokeRole.
 message RevokeRoleRequest {
-  // The grant's id.
+  // One entry by its id, as a Grant lists it. Give this or principal_id with grants.
   string grant_id = 1;
+  // A person or a workload id, with grants: take back each of those grants from every entry
+  // that gives it, wherever it came from.
+  string principal_id = 2;
+  // The grants to take back by name (read, tasks.write, ...), with principal_id.
+  repeated string grants = 3;
 }
 
-// RevokeRoleResponse is the output of RevokeRole. It has no fields.
-message RevokeRoleResponse {}
+// RevokeRoleResponse is the output of RevokeRole.
+message RevokeRoleResponse {
+  // The ids of the entries taken back, in the order they were.
+  repeated string grant_ids = 1;
+}
 
 // RevokeRequest is the input of Revoke. Name one target.
 message RevokeRequest {

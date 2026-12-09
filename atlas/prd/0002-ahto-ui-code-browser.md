@@ -5538,6 +5538,16 @@ full outline button with the key icon below the form; the flag only decides whic
 hides it. `canUsePasskey(loc)` folds `passkeysHere() && passkeyHost(...)` and is used by `signInOffer` and the account
 menu. WebAuthn conditional mediation was not added: the sign-in call is an explicit challenge with no username field to attach it to.
 
+**Dead end fixed (issue 1251, 2026-12-08):** the passkey button is offered without a known passkey, so a browser could
+hand off to a phone that holds none and the page said nothing. A failed or cancelled passkey sign-in now shows one line
+("This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead."; a host or browser that
+cannot do passkeys keeps its own exact line), opens the code form and focuses it (`passkeySignInError`). After a code
+sign-in on a host where `canUsePasskey` holds and neither `ahto.passkey` nor the dismissal flag (`ahto.passkey.offer`) is
+set, a small notice offers a passkey once: it says it is saved for the host name shown and reaches other devices only
+through the password manager's sync. "Add a passkey" in it runs the account menu's action (`addPasskeyHere`, one
+`addPasskey` call, no second create flow), which sets `ahto.passkey`; "Not now" remembers the dismissal. The account
+menu keeps "Add a passkey". No protection changes. Proven by `test/identity.test.ts` and `test/outage.test.ts`; not run live.
+
 **Built:** `localhostUrl`, `canUsePasskey`, `passkeyKnown`, `rememberPasskey` and `signInOffer` in `identity.ts`; `SignInPage` uses them;
 the account menu remembers a passkey it lists.
 
@@ -5547,6 +5557,285 @@ no passkey known, a LAN IP and a name with one known). `tsc --noEmit` is clean. 
 
 **Follow-ups:** RFC items 3 and 4 are not here: the invite-accept screen as a single "Create passkey" (which will set the
 flag for a first passkey), and the returning-user one-primary-action flow; then `ahto ui` opening signed in with a QR.
+
+### Chunk 107: no grade wording, and no calls a public server refuses (2026-12-08)
+
+**Asked:** a live check of the public demo (main at `bb784e30`) found two small problems. (1) The Security Overview still
+said, for example, "130 graded findings, the worst critical; 57 dangerous calls listed, not graded." The rule is no
+letter grades and no grade wording in the UI: the status is "Needs attention" or all clear, and the proto comments now
+say "counted". (2) Every page load logged a 404 on `/v1/identity/session`, and Home and some docs pages logged 403s on
+`/v1/tasks?depth=0&page_size=1000`, `/v1/agents` and `/v1/agents/runs?page_size=20`.
+
+**Found** (read of the code and a headless-browser run against the demo, 2026-12-08):
+- The sentence is not written by the UI: it is the posture's `grade_reason`, built in `src/query/analysis.go`
+  (`Analysis.Grade`) and shown as is on the Overview and in the findings check. The words had to change at the source;
+  the CLI (`cli/security.go`) said it in two more places.
+- Other "graded" strings in `ui/app/src`: one user-facing line in the findings list ("...so they are not counted or
+  graded"); the rest are code comments and the names `GRADED_KINDS`, `gradedQuery`, `graded` (kept: they are not shown).
+  `docs/*.md` and `README.md` had one use, in `docs/security.md`. Words in the RFC and study history are left as written.
+- The four calls: `IdentityGate` (above the notifications provider) read the session first; Home's runs, tasks and agents
+  panels and the ask bar's `useAgents` read their lists as soon as they mounted. The Tasks page and rail already waited
+  for GetInfo and hid themselves when `public` was set; the Debugger reads already used `debugOff(info)`.
+- GetInfo has `public` and `denied_rpcs` and no identity field, and `denied_rpcs` does not name identity when it is off on
+  a private server, so the 404 there cannot be predicted: it stays, and `identityState` already reads it as "off".
+- Duplicates: no second public hook existed, only `info?.public` read in place in `app.tsx`. The panels that asked
+  "Is the Debugger on?" already share `useDebugOn`; the runs now use it too.
+
+**Decided:**
+- Wording: "counted" everywhere ("130 findings counted, the worst critical; 57 dangerous calls listed, not counted"; "no
+  finding counted among N packages"; "accepted but a fix is known, counted again"; the CLI's "[... not counted]").
+- One way to ask: `usePublic()` in `notifications.tsx` reads `GetInfo.public` from the one gateway read and is `null`
+  until it has answered (ADR 0005). A view reads nothing a public server refuses and nothing before GetInfo is back.
+- The sign-in gate sits above the provider, so it asks `getInfo()` once itself before its first session read and treats a
+  public server as identity off. A failed GetInfo is not asked again (a 401 would fire the sign-in event and loop the
+  check); the session read then goes on as before.
+- On a public server the panels say so ("Agents are off on this public server.", "Tasks are off on this public
+  server.", "The Debugger is off on this gateway, so its agent runs are not shown here.") instead of reading "Reading...".
+
+**Built:** `usePublic`; `useAgents`, Home's `useRuns(on)` and `useTasks(on)` read only when it is allowed; `AgentAsk` says
+agents are off; `IdentityGate` reads GetInfo first; the reason strings in `Analysis.Grade` and `cli/security.go`;
+`docs/security.md`; the findings-list line.
+
+**Proven:** `test/outage.test.ts` (a public GetInfo asks for nothing but GetInfo, and the page is let through; the
+existing gate test now expects GetInfo then the session), `src/query` and `cli` security tests for the new strings,
+`tsc --noEmit` and `node --test test/*.test.ts`. Live, read-only, with Vite proxying to the public demo: before, Home
+logged four errors and a docs page three; after, Home, a docs page and the linux Security overview log none.
+
+**Not proven live:** the demo's gateway is the old build, so it still sends the old reason text until the next deploy;
+the new sentence is proven by the Go tests only.
+
+**Review fix (2026-12-08):** no letter grade is shown anywhere. `ahto security posture` prints `status  Needs attention:
+<reason>` or `status  Looks safe: <reason>` (`postureStatus` in `cli/security.go`, the UI's `LEVEL_TEXT` and
+`findingsCheck` mapping: A and B Looks safe, C to F Needs attention, "unknown" Not checked yet); its usage text, the
+feed warning in `src/source/security.go` ("status unknown, not safe") and the VEX comment say status or count. JSON keys
+and proto names (`grade`, `grade_reason`, `not_graded`) are API and stay. Home's `useRuns` is gated on `!debugOff(info)`
+on purpose: runs come from the Debugger, so a private server with it off shows no runs. Left: code comments and
+identifiers that say "graded", the bench's own `grade` command (grades a benchmark answer, not security).
+
+### Chunk 108: Agent first on Home's search card, with no tab jump (2026-12-08)
+
+**Asked:** (#1256) when an agent can be asked, Home's search card offers Agent as the first tab and opens on it. Review
+hold on the first build: the card drew Search and then swapped to Agent once the agent list and GetInfo had answered, so
+a person who had started typing lost focus and text, and a saved "agent" choice flickered the same way.
+
+**Found** (read of the code, 2026-12-08): `useCanAsk` was true until its two reads resolved (`useAllowed` is true until
+GetInfo answers); `?mode=` was read from `location.search` although the app routes by hash and nothing wrote it; a third
+copy of "is an agent ready and allowed" sat next to `AgentAsk`'s own check and the Agents panel's ready count; the branch
+predated #1255, which gates `useAgents` by `usePublic()`.
+
+**Decided:**
+- One helper, `useAgentAvailability` (agent-picker.tsx) over the pure `availabilityOf` (agents.ts), returns `ready`,
+  `allowed`, `canAsk` (null while GetInfo or the list is unread), `why` and `off`. The search card, `AgentAsk` (its "why
+  it is off" line) and the Agents panel's "N of M ready" all read it; `useCanAsk` is gone.
+- `modeOf` returns null while the default is unknown. The card then draws its frame, a neutral field and no tabs, never a
+  wrong tab. A side that needs no agent (address or last used says SQL or Search) shows at once.
+- Once the person focuses or types in the card, the answer of that moment is kept (`askUsed`), so availability changes
+  never swap sides under their hands; Back and Forward still change the side.
+- The side is in the hash query (`useHashQuery().set({mode}, push)`, like the other tabs). Order kept: address, then last
+  used (`ahto.search.mode`), then default.
+- The branch merges main (#1255), so the public demo makes no refused agent calls.
+
+**Built:** `availabilityOf`, `askUsed`, null-aware `modeOf` in `src/agents.ts`; `useAgentAvailability`; `LakeSearch` and
+`PAgents` on it.
+
+**Proven:** `test/search-mode.test.ts` (loading gives no default; no swap after focus; the address wins; the helper's
+null, ready, denied and public cases), `tsc --noEmit`, `node --test test/*.test.ts` (603 tests, 602 pass, 1 skipped, 0
+fail). Not run live: no gateway was started for this change.
+
+### Chunk 109: Settings shows only real keys, and a public server hides its listen address (2026-12-08)
+
+**Asked:** two bugs from study 0060: the Config file YAML names keys the gateway does not have (issue #1289), and a
+public server's Settings shows `127.0.0.1:8080` tagged default as its listen address (issue #1290). Not the nine-pane
+restructure: the layout stays.
+
+**Found** (study 0060, and a read of the demo's `GET /v1/settings`, 2026-12-08): 41 of the 54 hand-written rows named no
+gateway key (`adapters.<kind>.*`, `protocol.surfaces.<name>.enabled`, `protocol.tls`, the per-backend timeout). The page had
+two models of a setting, its own `SettingRow` (value, default, `live`, `used_by`, `change`) and the API's `Setting`. "Kept
+in" read `adapters.duckdb.path`, but the lake's directory is `lake.dir`. `GetInfo.listen` is empty on a public server
+(ADR 0005) and the page could not tell hidden from default.
+
+**Decided:**
+- One model: the API's `Setting`. A `SettingRow` is that row plus the pane, label and help (a `META` table of 14 real
+  keys). Value, default, source, apply, `locked_reason` and the variable come from the API; `used_by`, `change`, `live`,
+  `tags`, `envVar()` and `logDefaults()` are gone.
+- The Config file YAML is built from every row `GET /v1/settings` lists (the keys `ahto config` prints; the gateway has no
+  other endpoint for it), nested, with "# default" where nothing set it. Secrets are left out.
+- The 41 phantom rows are dropped. The live "Surfaces on" row stays for the surfaces; `lake.dir` replaces "Kept in".
+- On a public server (`usePublic()`) the listen address and the lake directory read "hidden on a public server", carry no
+  default, and are left out of the YAML.
+- Follow-up (2026-12-08, issue #1292): the gateway marks every hidden row with value `""` and `locked_reason` "hidden on a
+  public server" (about 20 rows: paths, `*_file` keys, token sources, listens). The page hides on that mark, one constant
+  `HIDDEN`, in `rowsFor` and `yamlOf`. The client list `HIDDEN_ON_PUBLIC` stays only as a fallback for an older gateway.
+  While `usePublic()` is null the listen, dir and path rows show no value and stay out of the YAML.
+
+**Built:** `src/settings-data.ts` (model, `rowsFor(list, pub)`, `yamlOf(list, hide)`, `valueText`), `views/settings.tsx`
+(loads `listSettings`, Info panel says source, live or restart, locked reason).
+
+**Proven:** `test/settings.test.ts` (every row and every YAML key is an API key; a public list shows the hidden address),
+`tsc --noEmit`, `node --test test/*.test.ts` (608 tests, 607 pass, 1 skipped, 0 fail; with the marked-row and public-unknown tests), screenshots of Settings before and
+after against the public demo's API (read only). Not run: a local writable gateway.
+
+### Chunk 110: Settings starts with Appearance, and the file view reads the reader's code settings (2026-12-08)
+
+**Asked:** the first of three small PRs for the new Settings screen (study 0060, approved mock): the Appearance pane, first
+in the order, with Theme, Syntax highlighting (a code theme with a live preview), Code font size, line height, Wrap long
+lines, Line numbers and Developer mode. Not the other panes, the search or editing (PRs 2 and 3).
+
+**Found:** the pane already existed as "Appearance" (id `interface`) with the theme and Reset, third in the order; Developer
+mode was a pane of its own whose switch is parked on (`SIMPLE_MODE`). Browser preferences are one localStorage key each
+(`ahto.theme` in theme.ts, `ahto.devmode` in devmode.ts), through `local.ts`. The file view had a fixed 13px / 19px
+`<pre>` and a `ROW = 19` constant its spacers depend on; the highlighter (`code-highlight.ts`) draws tokens in fixed tone
+variables, shared by the file view, the diff, the Debugger and the canvas. There was no wrap or line-number setting for
+the file view (only the split diff always wrapped).
+
+**Decided:**
+- Browser-only values stay out of the settings model: one new key, `ahto.code` (JSON: theme, size, leading, wrap,
+  numbers) in `src/code-prefs.ts`, over `local.ts`. Theme and Developer mode keep their own keys and modules; Appearance
+  only shows them. Defaults are never written, so "Changed from default" (gateway rows only) and Reset are unaffected.
+- A code theme is a block of `--code-<tag>` variables on `<html data-code>` (light and dark apart). `TAG_COLORS` became
+  `var(--code-<tag>, <ahto colour>)`, so "ahto" is the old colours, one renderer serves every view, and a page-theme
+  change repaints without a re-render. Themes: ahto, GitHub, Solarized, High contrast (7:1 checked in a test).
+- Row height is `round(size * leading)` (default 13px, 1.5: 20px, was 19px); the file view's spacers use it.
+- Wrap applies to files drawn whole (3,000 lines or fewer; virtual rows need one height) and to the diff. Line numbers off
+  hides the number link, so a line is then picked from the address. The diff keeps its numbers.
+- The "Developer mode" pane is folded into Appearance (the old `pane=mode` link lands there): one switch, not two.
+- The preview uses `codeLines` and `Pieces`, the file view's renderer, with the same size, height, wrap and numbers.
+
+**Built:** `src/code-prefs.ts`, `src/code-highlight.ts` (TAG_COLORS), `src/views/code-file.tsx`, `src/views/settings.tsx`
+(Appearance, `CodePreview`, `Stepper`, `LiveRow stack`), `src/settings-data.ts` (pane order, search words).
+
+**Proven:** `test/code-prefs.test.ts` (7 tests: the store, clamping, defaults not kept, no storage, row height, every theme
+paints every token in both modes, contrast), `test/settings.test.ts` (Appearance first, search words); `tsc --noEmit`;
+`node --test test/*.test.ts` 616 tests, 615 pass, 1 skipped, 0 fail; screenshots of Appearance and a file in light, dark
+and at 390 px, visitor (public demo's API, read only) and admin (a Vite-only GetInfo mock with public false).
+**Not proven:** a live gateway; wrap on a file over 3,000 lines (not offered); the admin view against a real private gateway.
+
+### Chunk 111: Settings has nine panes built from every key, a search and "Changed from default" (2026-12-08)
+
+**Asked:** the second of three small PRs for the new Settings screen (study 0060, approved mock): the pane shell, the search
+and the "Changed from default" filter, read only (editing is PR 3). Based on #1304 (chunk 110); lands after it.
+
+**Found:** the page listed 14 hand-written keys (`META`) of the 205 `GET /v1/settings` lists, in eight panes named for an
+audience; every other key had no row. Two row components did the same job (`LiveRow` for panels, `Row` for settings). The
+amber dot compared the value with the default, not the source.
+
+**Decided (approved defaults, 2026-12-08):**
+- Nine panes in order: Appearance, Lake and repositories, Memory and limits, Agents and MCP, Tasks decisions and runs,
+  Security, Network and sign-in, Server, Config file and About. A key's pane comes from its prefix (`paneOfKey`); what no
+  rule names is the Server's, so no key can be lost. Old `pane=` ids (gateway, backends, general, developer, mode) still land.
+- Security (default 1) holds `lake.security.*` and the access and secret keys: `protocol.write_token`, `origins`,
+  `allow_remote`, `local_roots`, the TLS keys, `lake.git.credentials`, `ssh_command`, `allow_http`, `allow_local`,
+  `local_logins`, `lake.webhook.secret_file` and `tasks.issues.token.*` (17 keys). Memory and limits holds `lake.limits.*`,
+  `lake.parse.workers` and `min_free_bytes`.
+- A row (one component, `Row`, for panels and settings alike): label made from the key (acronyms fixed; the 14 keys #1291
+  left keep their hand-written help), the source (default or where it was set), live or restart from `apply`, a locked mark
+  with `locked_reason`, a secret mark, and the key and variable in Developer mode. A row whose `locked_reason` is the
+  `HIDDEN` constant reads "hidden on a public server" (default 2).
+- Search matches label, key, variable and help across every pane. "Changed from default" (default 4) is
+  `source != default` over gateway rows only, skipping hidden rows; browser preferences are never rows, so never counted.
+- Agents and MCP keeps the existing agents editor (it writes) above the read-only rows of every `agents.*` and
+  `protocol.mcp.*` key; the two overlap for the fields the editor shows until PR 3 folds them.
+- Config file and About: the YAML view from #1291, then About (version, update check refused on a public server, health).
+
+**Built:** `src/settings-data.ts` (panes, `paneOfKey`, `groupOfKey`, `labelOf`, `rowsFor` over all keys, `changed`),
+`src/views/settings.tsx` (shell, search, filter, one `Row`, `SettingLine`), `test/fixtures/settings-keys.json` (the 205 demo keys).
+
+**Proven:** `test/settings.test.ts` (20 tests: every key in exactly one pane, the Security mapping, search, the changed count
+ignores browser preferences, hidden rows, labels); `tsc --noEmit`; `node --test test/*.test.ts` 625 tests, 624 pass, 1 skipped,
+0 fail; screenshots in light, dark and 390 px against the public demo's API (visitor) and a browser-only GetInfo mock with
+public false (admin). **Not proven:** a live private gateway; any edit (PR 3).
+
+### Chunk 112: Settings edits, resets, waits for a restart and has one control set (2026-12-09)
+
+**Asked:** the third and last small PR for the new Settings screen (study 0060, issue 1254): editing for an admin, reset to
+default, live versus restart, and one control set. Based on #1305 (chunk 111); lands after #1304 and #1305.
+
+**Found:** the write exists: `UpdateSettings` (`POST /v1/settings`, `NEED_ADMIN`, RFC 0011), already used by the Agents pane
+(`saveSettings`). It takes `values` (YAML text by key) and `unset`, checks them together, and answers every setting plus the
+keys `applied` and the keys that wait (`restart`). There is no restart RPC in `proto/` (only `restart_required` flags on the
+p2p messages), so the page cannot restart the gateway. The mock's "Restart gateway" button is therefore a sentence. The
+Agents pane's `ChoiceRow`, `TextRow` and `SecretRow` were a second control set for the same rows that the generic rows
+showed again below the cards.
+
+**Decided:**
+- A row has a control only when the visitor may change it: the page's say (`readOnlyReason` empty: not public, not open to
+  remote callers, the gateway is writable, `UpdateSettings` not in `denied_rpcs`) and the row's own say (`editable`, no
+  `locked_reason`, not a map). Anything else shows its value as plain text, a locked row also its reason.
+- The control follows the type: switch (default true or false), choice (`env`, `log.level`, `log.format`, and each agent's
+  sign-in, protocol and sandbox), number, list (comma separated) and text; a secret is write only and shows its fingerprint.
+- Live rows apply at once (`applied`); a restart row is saved, tagged "waits for restart" and counted in one banner that
+  says how to restart. A save's answer replaces the page's copy of the list: no second read.
+- Reset to default: a value in the saved file is taken out (`unset`); one a config file holds is saved as the default;
+  a secret has no reset. Nothing is offered where the row may not change.
+- Agents: the cards use the same `SettingControl`, `Add`, `Remove` and `Test` stay. The generic rows leave out the keys the
+  cards edit while the pane is open (still found by search), so no field shows twice. Hand-written labels for the limit keys.
+
+**Built:** `src/views/setting-controls.tsx` (`SettingControl`, `ResetButton`, `ReadValue`, the edit context), the rules in
+`src/settings-data.ts` (`controlOf`, `optionsOf`, `canEdit`, `writeOf`, `resetOf`, `waiting`, `inCards`), `views/settings.tsx`
+(one save, banner, status line), `views/agents-pane.tsx` (folded), `RPC.updateSettings`.
+
+**Proven:** `test/settings-edit.test.ts` (10 tests) and `tsc --noEmit`; screenshots against the demo's API with browser-only
+overrides for an admin and a stubbed write that echoes back. **Not proven:** a write to a live private gateway.
+
+### Chunk 113: Settings follow-ups: Remove asks and respects locks, the cards and the rows agree on what shows and what is locked (2026-12-09)
+
+**Asked:** three follow-ups found in review of chunk 112 (#1308): the agent card's Remove (#1316, p1), `inCards` hiding keys
+the card does not show (#1315) and `lockOf` reading `editable` only (#1317).
+
+**Found:** Remove unset the agent's whole prefix, the stored key included, behind `window.confirm`, and checked only
+`fields.enabled`. `inCards` was a fixed list of field names (`CARD_FIELDS`), so `protocol` on claude, codex and grok, `api_key`
+under subscription sign-in and `auth` on API agents were hidden from the generic rows and shown by no card. The pane had its own
+`lockOf` (page reason, else `editable`) while the controls used `canEdit` (page `on`, `editable`, `locked_reason`): two locks.
+The lake's Remove already asks in the page (`role="alertdialog"`, "Keep it" / "Remove"); that is the pattern reused.
+
+**Decided:**
+- One lock, `lockOf(row, gate)` in `agents-settings.ts`: the page's reason (public, remote, "asking"), the list's `writable` and
+  `read_only_reason`, `UpdateSettings` in `denied_rpcs` (`RPC.updateSettings`), then the row's `locked_reason` (the gateway's own
+  words), then `editable` ("Set elsewhere"). `canEdit`, `resetOf`, the cards and the generic rows all call it; `Edit` carries the gate.
+- `cardFields(entry)` is the list of fields a card shows and the card renders from it; `inCards(key, entries)` hides a key from the
+  generic rows only if its entry's `cardFields` has it. No card, no hiding. Custom APIs and MCP servers follow the same rule.
+- Remove asks in the page, says "Its stored API key is removed too" (headers and environment values for a server) when one is
+  stored, and is refused as a whole, with each locked field and its reason, when the page or any field of the entry is locked.
+  Chosen over removing only the unlocked fields: Remove unsets one prefix, a part-removed entry (a key left behind an agent with no
+  URL) is harder to read than the lock, and the person can lift the lock and remove it. The MCP server Remove uses the same component.
+
+**Built:** `src/agents-settings.ts` (`Gate`, `pageLock`, `rowLock`, `lockOf`, `cardFields`, `usesKeyOf`, `baseUrlOf`, `inCards`, `removePlan`),
+`settings-data.ts` (`canEdit` and `resetOf` take the gate; `CARD_FIELDS` and the old `inCards` gone), `views/agents-pane.tsx`
+(`RemoveEntry`), `views/setting-controls.tsx`, `views/settings.tsx`.
+
+**Proven:** `test/settings-edit.test.ts` (inCards against `cardFields` for every built-in and auth mode, every lock signal, Remove's ask,
+key note and locked fields), `tsc --noEmit`, screenshots against the demo's API with browser-only overrides. **Not proven:** a Remove
+against a live private gateway.
+
+
+### Chunk 114: the custom agent and MCP server flow of Settings, proven end to end (2026-12-09)
+
+**Asked:** issue #1311: add a custom agent, restart, see it listed and ready, press Test, remove it and see the entry and its key leave the
+saved file; add an MCP server with a header secret, check the gateway connects and the secret never comes back; remove it. Fix what
+breaks and add automated tests (study 0060, RFC 0011, ADR 0005).
+
+**Found:**
+- Every step passes on main at 71e15796 from the Settings screen: headless Chrome against `ahto serve` built from the branch (identity
+  off, the write token forwarded by Vite), an OpenAI-compatible stub for the agent and a streamable-HTTP MCP stub that wants a bearer
+  header. Test is the existing Ask (`POST /v1/agents/{name}/ask`, one turn); the stub saw the saved key as `Authorization: Bearer`.
+  The gateway opens MCP servers only when a chat agent runs (`openTools` in `src/agent/mcp.go`), so the MCP connection is proven by
+  pressing Test on the custom agent: the stub logged `server/discover`, `initialize`, `notifications/initialized` and `tools/list` with
+  the header, and the chat request carried the server's tool. The loopback base URL needs no setting: the openai protocol takes any
+  http(s) URL.
+- Bug: after adding an agent the page said "Saved: 5 waits for a restart" and the banner "12 changes wait for a restart: ... and 9
+  more". `entryList` marked every field of a new entry pending, among them the defaults it gets (`ask_model`, `auth`, `binary`,
+  `models`, `sandbox`, `timeout`). The fix: a field of an entry that has no running value and is not in the saved file is not pending
+  (src/settings/settings.go); the banner now counts the entry's parent row and the five saved fields.
+- Not a bug, worth knowing: a custom agent saved without `enabled: true` is listed "disabled in the settings"; the page's Add sends it.
+  The MCP card says "On" with no connection check; nothing in the API tests a server without running an agent.
+
+**Decided:** fix the pending flag on the server (one place, the UI only counts it); test the flow on the real gateway wiring
+(`cli/settings_agents_e2e_test.go`, reusing `serveSettings`, `loopback` and `decode`) with httptest stubs instead of
+a second settings fixture. Not added: a Test button on MCP servers (follow-up).
+
+**Built:** `TestSettingsCustomAgentAndMCPEndToEnd`, the one test (an earlier round-trip test and a second end-to-end test were folded into it: add, read back masked, only the 5 saved fields wait, not listed before a restart, restart, ready, ask reaches the stubs with the key and
+header, a failing ask is 409, unset, file empty, restart, gone, no secret in an answer, error or log) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
+are in the pull request; `go test ./cli ./src/settings`, `tsc --noEmit` and `node --test` (637 tests, 636 pass, 1 skipped).
 
 ## Status log
 
@@ -5958,4 +6247,12 @@ flag for a first passkey), and the returning-user one-primary-action flow; then 
 - 2026-12-07: chunk 102: a failed Security read says so, unchanged feeds are not failed, Findings sort says Oldest (see chunk 102, study 0057).
 - 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
+- 2026-12-08: chunk 108: Agent first on Home's search card; no tab jump while the agent list loads, the side is in the hash, one agent-availability helper.
 - 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).
+- 2026-12-08: #1202: `docs/images/{light,dark}-go-security.webp` retaken from a build of main (4ffeba84) on golang/go (snapshot eede2098, HEAD 4b65d10, advisory feeds synced the same day): the Security Overview in light and dark, 1600x1000, no letter, "Looks safe on every check that ran". There is no screenshot script: a gateway on a scratch data dir and loopback port (query memory 2GB, search memory 512MiB), headless Chrome driven over CDP with the scheme set by `prefers-color-scheme`, and Chrome's own WebP encoder (quality 82). Replaces the "(to retake)" note above.
+- 2026-12-08: Settings inventory (issue 1254, study 0060): the page's 54 hand-written rows, 41 of which name no real key, against the 205 keys of `GET /v1/settings`; every pane, browser-only preference, public-server difference and wrong label listed, and nine panes proposed for approval. Nothing built; the chunks follow the approval, Appearance first.
+- 2026-12-08: chunk 110: Settings opens on Appearance; code theme, font size, line height, wrap and line numbers are browser preferences the file view uses (see chunk 110, study 0060).
+- 2026-12-08: chunk 111: Settings has nine panes built from every `GET /v1/settings` key by prefix, one row component, a search over label, key, variable and help, and a "Changed from default" filter (see chunk 111, study 0060).
+- 2026-12-09: chunk 112: Settings edits through `UpdateSettings` for an admin, resets to default, lists restart changes in one banner (the gateway has no restart call) and the Agents pane shares the one control set (see chunk 112, study 0060).
+- 2026-12-09: chunk 113: Settings follow-ups #1315, #1316, #1317: Remove asks and refuses on any locked field, the generic rows hide only what a card shows, one `lockOf` reads every signal.
+- 2026-12-09: chunk 114 (#1311): the custom agent and MCP server flow of Settings run end to end against a scratch gateway (add, restart, Test, remove, for both); one bug fixed (a new entry listed its defaults as changes waiting for a restart); a Go round-trip test of the same flow.

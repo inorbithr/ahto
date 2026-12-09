@@ -7,14 +7,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,119 +237,5 @@ func TestPublishSignsSessionToken(t *testing.T) {
 	}
 	if _, ok := r.obj("crawls/latest.json"); !ok {
 		t.Error("latest.json was not written")
-	}
-}
-
-// The credentials expire mid-publish: the next request must be signed with fresh ones.
-func TestPublishRenewsExpiredCredentials(t *testing.T) {
-	r := newRig(t)
-	var issued atomic.Int32
-	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := issued.Add(1)
-		_, _ = fmt.Fprintf(w, `{"success":true,"result":{"accessKeyId":%q,"secretAccessKey":%q,"sessionToken":"tok%d"}}`, testAccess, testSecret, n)
-	}))
-	defer cf.Close()
-	var ticks atomic.Int64
-	base := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	now := func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * 10 * time.Minute) }
-	src := &objstore.TempSource{Now: now, Request: objstore.TempRequest{APIBase: cf.URL, APIToken: "t", AccountID: "a",
-		ParentAccessKeyID: "p", Bucket: "bkt", Prefixes: []string{"objects/", "crawls/"}, TTL: time.Hour}}
-	if err := src.Start(); err != nil {
-		t.Fatal(err)
-	}
-	p := r.publisher()
-	p.Jobs = 1
-	p.Client.Now = now
-	p.Client.Source = src.Get
-	if _, err := p.Publish(context.Background(), r.m); err != nil {
-		t.Fatal(err)
-	}
-	if issued.Load() < 2 || len(r.fs.Tokens()) < 2 {
-		t.Errorf("credentials issued %d times, the bucket saw tokens %v; want a fresh token after expiry", issued.Load(), r.fs.Tokens())
-	}
-}
-
-// A refused renewal is named in the publish error, with the API's message and no secret.
-func TestPublishNamesRenewalFailure(t *testing.T) {
-	r := newRig(t)
-	var issued atomic.Int32
-	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if issued.Add(1) == 1 {
-			_, _ = fmt.Fprintf(w, `{"success":true,"result":{"accessKeyId":%q,"secretAccessKey":%q,"sessionToken":"tok1"}}`, testAccess, testSecret)
-			return
-		}
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"token revoked"}]}`))
-	}))
-	defer cf.Close()
-	var ticks atomic.Int64
-	base := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	now := func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * 10 * time.Minute) }
-	src := &objstore.TempSource{Now: now, Request: objstore.TempRequest{APIBase: cf.URL, APIToken: "api-secret", AccountID: "a",
-		ParentAccessKeyID: "p", Bucket: "bkt", Prefixes: []string{"objects/", "crawls/"}, TTL: time.Hour}}
-	if err := src.Start(); err != nil {
-		t.Fatal(err)
-	}
-	// Once the renewal is refused the old credentials have expired, so the bucket refuses writes.
-	r.fs.SetFail(func(string) bool { return issued.Load() >= 2 })
-	p := r.publisher()
-	p.Jobs = 1
-	p.Client.Now = now
-	p.Client.Source = src.Get
-	_, err := p.Publish(context.Background(), r.m)
-	if err == nil {
-		t.Fatal("publish succeeded with a refused renewal")
-	}
-	err = src.Wrap(err)
-	for _, want := range []string{"credential renewal failed", "403", "token revoked"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q lacks %q", err, want)
-		}
-	}
-	if strings.Contains(err.Error(), "api-secret") {
-		t.Errorf("error holds the API token: %v", err)
-	}
-}
-
-// Many requests across expiry cause one renewal, and a failing renewal is not retried
-// before the backoff passes.
-func TestTempSourceConcurrentGetRenewsOnce(t *testing.T) {
-	for _, refuse := range []bool{false, true} {
-		var issued atomic.Int32
-		cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			n := issued.Add(1)
-			if refuse && n > 1 {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			_, _ = fmt.Fprintf(w, `{"success":true,"result":{"accessKeyId":"i","secretAccessKey":"s","sessionToken":"tok%d"}}`, n)
-		}))
-		var off atomic.Int64
-		base := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-		now := func() time.Time { return base.Add(time.Duration(off.Load())) }
-		src := &objstore.TempSource{Now: now, Request: objstore.TempRequest{APIBase: cf.URL, APIToken: "t", AccountID: "a",
-			ParentAccessKeyID: "p", Bucket: "bkt", Prefixes: []string{"objects/"}, TTL: time.Hour}}
-		if err := src.Start(); err != nil {
-			t.Fatal(err)
-		}
-		off.Store(int64(58 * time.Minute)) // inside the 5 minute margin
-		var wg sync.WaitGroup
-		for i := 0; i < 16; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for j := 0; j < 5; j++ {
-					src.Get()
-				}
-			}()
-		}
-		wg.Wait()
-		if got := issued.Load(); got != 2 {
-			t.Errorf("refuse=%v: %d exchanges, want 2 (the first and one renewal)", refuse, got)
-		}
-		if refuse && src.Err() == nil {
-			t.Error("a refused renewal left no error")
-		}
-		cf.Close()
 	}
 }

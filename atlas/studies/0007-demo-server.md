@@ -2237,6 +2237,30 @@ Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` l
 
 Asked: a command run beside a gateway started with `serve --listen <other port>` (a `docker exec`, no `protocol.listen` in settings) dialed 127.0.0.1:8080 and failed, and `task` reported its store as locked first. Found: `gatewayListen` read only `--listen` and `protocol.listen`, and settings loading fills `protocol.listen` with the default, so a recorded address can only win over the default value. Decided: the restart record also keeps the listen address of the running gateway (cleared by a clean stop); the order is flag, a `protocol.listen` that is not the default, the recorded address, the default. A dial failure says in one line that `--listen` or `AHTO_PROTOCOL_LISTEN` names another address (one helper, `dialFailed`, for the three places that said "did not answer"). A killed gateway leaves its address; a client then gets that one-line failure.
 
+### Every way the gateway ends leaves one log line (2026-12-09, #1334)
+
+Asked: the owner's local Docker gateway ended at 01:35:52 UTC with, as reported, exit 0 and no
+clean stop; its log ended at 01:35:46 with no shutdown line. Found (read-only, `docker inspect`
+and `docker logs`, 2026-12-09): the image runs `ahto serve` as PID 1 (`ENTRYPOINT ["ahto"]`, no
+init), restart policy `unless-stopped`, memory limit 4.5 GiB, a healthcheck that only reports
+(it never kills). The restart count is 1; the exit code of that run was overwritten by the
+restart, so the "exit 0" cannot be checked now. The next start logged only "the last run ended
+with no clean stop" with no cause: the cause text existed only for a loop of 3 restarts. The code
+has no exit-0 path in the gateway besides a return from `serve` after a signal (which records
+a clean stop); `os.Exit(0)` is the idle query worker, a child started with the single argument
+`WorkerArg`, with `Pdeathsig` so the kernel kills it with the parent, never
+the other way. The cause of this one end is not proven: the log gives no OOM counter, no
+signal, no panic. Decided: log the end instead of guessing. `cli.SignalContext` logs the signal
+that stops the process and keeps it as the context cause; `cli.Ended` logs one line with the exit
+code and signal for `serve` (and a locked lake or an error); a panic of the main goroutine logs
+with its stack and exits 2; `serve` that returns with no error and no signal is logged at WRN
+and left unclean in the restart record; a failure to write the clean stop is logged;
+`restartlog.Report.Cause` is now logged at every unclean start, not only in a loop, and says
+when the cgroup did not do it. Built: `cli/ended.go`, `entrypoint/main.go`, `cli/settings.go`,
+`src/restartlog`; tests for the signal path (`TestSignalEndsWithCause`), the end lines, the
+cause without OOM and `TestGatewayIsNeverTheWorker`. A SIGKILL or a Go fatal runtime error
+cannot be logged by the process; the cause line at the next start names that case.
+
 ## A member in Kubernetes known only by its pod address (2026-12-07, #1131)
 
 Asked: issue #1131. Found on a two-member network (a Docker node on a laptop and a pod): the
@@ -2432,3 +2456,134 @@ check for both callers); a dead pid's folder still goes. Tests: `TestWriteOpenKe
 `TestSpillSurvivesWriteOpen`.
 
 Not proven: the demo's memory after this change (its spill now uses the disk of the lake).
+
+## Startup memory under 4 GiB: git fetches (2026-12-08, #1209)
+
+Asked: the eight demo repositories start and run under 4 GiB, proven by a test. The big
+repositories stay (owner constraint, 2026-12-08).
+
+Found: the profile of 2026-12-08 saw 8 to 9 `git fetch` children together at every start,
+1.3 to 1.7 GB resident, and about 4.5 GB of the gateway's anonymous memory outside the Go
+heap. In the code, the syncer runs its jobs one at a time (one consumer of `Syncer.queue`),
+`ahto crawl` crawls its inputs one after the other, and the only callers of `git.Runner.Fetch`
+are the crawl and an agent dispatch. So the code does not explain eight fetches at once; the
+sampler may have counted fetches of several processes (a crawl next to the gateway) or of a
+different start. Not found, so not claimed. The spill item of the issue was already done by
+#1211 (lake `tmp/`, above).
+
+Decided: bound the children where they are made, so no caller can exceed it: one process-wide
+gate in `src/git` (`fetchgate.go`) that every `Runner.Fetch` takes a slot of, size
+`lake.git.max_fetches`, default 2 (`git.DefaultMaxFetches`). No second limiter was added in the
+syncer: it is already serial. The 4.5 GB outside the Go heap (DuckDB and its stage engines) is
+bounded by `query_memory` and `search_memory`, which the demo already sets; nothing new there.
+
+Built: `git.gate`, `fetchGate`, `Settings.MaxFetches`; tests `TestFetchRunsAtMostMaxFetchesAtOnce`
+(eight fetches with a counting fake git: peak 2 by default, 1 and 3 when set) and
+`TestFetchWaitEndsWithContext`.
+
+Not proven: the 4 GiB total for all eight repositories. It needs the demo's lake (tens of GB,
+kernel, rust, node) and a Linux cgroup, so it cannot run in CI; the test above proves only the
+fetch bound. A measured run on a copy of the demo lake with the gate is the next step.
+
+## Index rebuild loop and "Too many open files" (2026-12-08, #1225, #1226)
+
+Asked: in one demo hour (11:29 to 12:33 UTC, build 5e2112e5, `search_memory` 1 GiB) the
+gateway logged 133 times that an index "was evicted and is built again", and one webhook
+`git fetch` failed with "Too many open files" while the service limit is 524288.
+
+Found, #1225: a build that needed room evicted the oldest indexes of other repositories
+(`indexReserver`). The evicted index was built again on its next request, and its build
+evicted the one that had just been built. With two or more indexes that do not fit together
+(nodejs/node's search index is about 1.0 GiB) each request rebuilt one: a loop. A test with
+two 600-byte indexes in 1000 bytes built 20 times in ten rounds before the change.
+
+Decided, #1225: an index the cache let go once is built again at most once and never evicts
+another index. It fits in the room that is free, else it is stored as too_big (the existing
+marker, so search falls back to git grep) and the log line says once which one. The newest
+built index stays. `search_memory` is not raised here: a lake that needs more still needs the
+setting, and the log line says so. Built: the `rebuild` argument of `Server.index` and
+`indexReserver`; test `TestIndexesThatDoNotFitAreNotBuiltInALoop` (3 builds, was 20).
+
+Found, #1226: the process that ran out of files was the git child, not the gateway. Go raises
+the soft open-files limit of its own process to the hard limit at start, and gives each child
+the soft limit it found. systemd's default is soft 1024, hard 524288: 524288 is what the
+service shows and the gateway really has, git gets 1024. A fetch into a mirror with many
+packs (`--no-auto-gc`, one pack per webhook fetch) opens more than that. The gateway held 16
+files a minute later because the failed child was gone. Source: Go's `syscall/rlimit.go`
+(`origRlimitNofile`, cleared by `syscall.Setrlimit`). A fetch in a test does not leak
+descriptors in the gateway (counted before and after five fetches).
+
+Decided, #1226: `git.NewRunner` calls `raiseOpenFiles` once, which sets the soft limit to
+min(hard, 65536) itself, so Go stops lowering it for children. No EMFILE retry: a retry
+under the same limit would fail the same way. Built: `src/git/nofile_unix.go`; tests
+`TestChildOpenFilesLimit` (a child started under a soft limit of 256 sees at least 4096; 256
+before), `TestFetchLeavesNoDescriptors`.
+
+Not proven: that the demo's failed fetch was this limit (the demo's soft limit and pack count
+at 12:19 were not recorded), and one demo hour with at most one build per index.
+
+## The deploy's ready wait covers the gateway's start wait (2026-12-08, #1274)
+
+Asked: the demo deploys of 2026-12-08 reported "not ready" after 60 s while the gateway came up a
+minute later; the wait should cover the gateway's own start wait with a margin.
+
+Found: the gateway keeps its port closed until the heads of every repository are loaded, for at
+most `ahto serve --warm-wait`, default 2 min (`cli/settings.go`, ADR 0060). It is a flag and
+`AHTO_WARM_WAIT`, not a setting: `ahto config` does not print it, so the script cannot read it.
+`ahto serve -b` already waits that plus 30 s (`cli/serve_background.go`).
+
+Decided: `scripts/wait-ready.sh` names the start wait once (`WARM_WAIT=120`, comment pointing at
+the Go flag) and the margin (`MARGIN=30`, the same 30 s as `serve -b`); the default
+`READY_TIMEOUT` is their sum, 150 s, and `READY_TIMEOUT` still overrides. The message still says
+how long the start took. If the flag later becomes a setting in `ahto config`, read it there.
+
+Built: `wait-ready.sh`, the `deploy.sh` header (60 s became 150 s), and `wait-ready-test.sh`,
+which now fails when `WARM_WAIT`, the sum or the Go default drift apart. Not deployed; not proven
+live.
+
+### Demo deploys of main on 2026-12-08 (#1274)
+
+Four deploys, in the format of the 2026-12-07 afternoon table. For each: the UI was built from a clean `git archive` of the commit, `/readyz` answered 200 after the gateway's start wait, the demo and ahto.dev answered 200, and the public-safety check was clean. `scripts/deploy.sh` waited 60 s for `/readyz` and reported not ready every time, while the gateway came up later; this is the issue the section above fixes.
+
+| Commit | Time (UTC) | Note |
+|---|---|---|
+| bb784e30 | 2026-12-08 | deploy, as above |
+| 3c1c4919 | 2026-12-08 | deploy, as above |
+| 080e9374 | 2026-12-08 | deploy, as above |
+| 2cbfdcae | 20:00 | v0.2.1, deploy as above |
+
+The times of the first three were not given for this record.
+
+## Symbols compaction out of memory on a local gateway (2026-12-09, #1330)
+
+Asked: on the owner's local Docker gateway (container 4500m, `query_memory` 1500 MB, image at
+main 71e15796) every crawl logged `could not compact the small files: query: rewriting symbols:
+Out of Memory Error ... (715.2 MiB/715.2 MiB used)` from about 01:34Z on 2026-12-09, once a
+minute, so the small files were never compacted and piled up.
+
+Found (the container's logs and `docker inspect`, read only):
+
+- 715.2 MiB is the stage share: the maintenance engine opens with `stage_memory`, which is half
+  of `query_memory` (1500 MB / 2 = 732421 KiB), with threads cut to 2 by that memory. Its spill
+  folder was on, in the run's directory; the COPY to parquet and the sort still pin blocks that
+  cannot spill, so a range that is too big fails despite spill.
+- #1165 (RFC 0004, "Compaction sorts a big table in ranges") sizes the ranges from the table's
+  compressed bytes per row times `SortBytesPerRow` (10). Symbols compress much better than
+  path_changes (dictionary strings, delta integers), so the estimate said "fits in one sort"
+  and the one sort did not.
+- A failing compaction was tried again on every crawl, one rewrite and one log line each.
+
+Decided and built (PR #1333): a range whose COPY runs out of memory is cut in two at the
+middle of a sample of its own values and each half is sorted alone, up to 10 cuts deep, in the
+one `exportSorted` that compaction, gc, repair and the rebuilds share; no limit raised. A failed
+`CompactSmall` backs off per lake (1 minute, doubling to 1 hour); a panic in it is logged with
+its stack and `Compact` closes its engine and aborts its run first.
+
+Proven: a unit test with a forced small cap (300,000 symbols under 80 MB query memory, the
+range estimate off) fails with the issue's error without the cut and passes with it; the
+compacted rows equal the old files' (count, sum and xor of the row hashes) and are in key
+order. A second test shows one failure line in five crawls.
+Not proven: the failing lake itself, and no peak memory was measured. The proof is the local
+gateway after it updates to a build with this fix: its crawl log should stop showing "could not
+compact the small files ... Out of Memory". The gateway's exit 0 at 01:35:52Z is not explained
+(#1334).

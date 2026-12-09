@@ -33,6 +33,9 @@ type Server struct {
 	public, remote atomic.Bool
 	// runs is the run table every run is recorded in (SetRuns); nil records nothing.
 	runs *Runs
+	// standing says who the caller is and whether it holds admin (SetStanding); nil is every
+	// caller an admin, as with identity off.
+	standing func(ctx context.Context) (person string, admin bool, err error)
 	// dispatch is what runs agents on other peers and for them (SetDispatch).
 	dispatch DispatchOptions
 	// afterAccept is a test seam: Dispatch calls it after the accepted message, before the fetch.
@@ -53,6 +56,14 @@ func (s *Server) SetPublic(on bool) { s.public.Store(on) }
 // AllowRemote says whether the gateway takes clients from other machines.
 func (s *Server) AllowRemote(on bool) { s.remote.Store(on) }
 
+// SetStanding gives the server the answer to who a caller is and whether it holds admin
+// (identity.Service.Standing), so the reads of runs show a caller that is not an admin the
+// runs it started and no others (atlas/rfc/0047, "Runs"). Nil, the default, shows every
+// run, as with identity off.
+func (s *Server) SetStanding(f func(ctx context.Context) (person string, admin bool, err error)) {
+	s.standing = f
+}
+
 // Local is the service for the gateway.
 func (s *Server) Local() (protocol.Local, error) {
 	files, err := pb.Files()
@@ -64,8 +75,9 @@ func (s *Server) Local() (protocol.Local, error) {
 
 // Refuse says whether the service answers the call of ctx. A public gateway answers
 // none. One that accepts remote clients answers a person the gateway signed in only:
-// with identity on, the gateway lets an admin of the network alone call this service
-// (identity.Authorize), and with identity off there is no person, so it answers no one.
+// with identity on, the gateway lets an admin of the network or a holder of runs.dispatch
+// call this service (identity.Authorize), and with identity off there is no person, so it
+// answers no one.
 // The gateway builds the metadata a backend reads after it authorized the call; a client
 // cannot set it.
 func (s *Server) Refuse(ctx context.Context) error {
@@ -118,6 +130,7 @@ type task interface {
 	GetCommit() string
 	GetEgressHosts() []string
 	GetEditPaths() []string
+	GetMcp() bool
 }
 
 // start checks the request, makes the run's row and starts the agent, here or, with on
@@ -138,8 +151,8 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 	if req.GetOn() != "" {
 		return s.dispatchTo(ctx, req, job)
 	}
-	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 || len(req.GetEditPaths()) > 0 {
-		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit, egress_hosts and edit_paths are for a run on another peer: set on")
+	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 || len(req.GetEditPaths()) > 0 || req.GetMcp() {
+		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit, egress_hosts, edit_paths and mcp are for a run on another peer: set on")
 	}
 	if d := req.GetDir(); d != "" && !filepath.IsAbs(d) {
 		return nil, "", status.Errorf(codes.InvalidArgument, "dir %q is not an absolute path", d)

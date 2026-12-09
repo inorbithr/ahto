@@ -86,12 +86,12 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = admitReader
+const ReaderVersion = expiryReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
 // the first start after such an upgrade checks every entry again.
-const VerifyVersion = 3
+const VerifyVersion = 5
 
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3
@@ -114,6 +114,27 @@ const (
 const (
 	admitReader = 5
 	AdmitReader = admitReader
+)
+
+// ungrantJoinReader is the reader version from which apply takes an ungrant that names a
+// join: the roles an invite gave. Before it an ungrant names a grant entry only, so apply
+// refuses one that names a join until the log's KindMinReader is this high, and a node
+// that does not know the rule is fenced by that entry and authorizes nothing, never more
+// (atlas/rfc/0047, P2, D2). UngrantJoinReader is it, for the service that writes the entry.
+const (
+	ungrantJoinReader = 6
+	UngrantJoinReader = ungrantJoinReader
+)
+
+// expiryReader is the reader version from which a grant entry's expires field counts: the
+// grant stops giving its roles at that time, in the snapshot every call reads (atlas/rfc/0047,
+// D9). Before it apply ignores the field on a grant, as it always did, so an older log
+// replays alike; a node that does not know the rule would keep the grant for ever, so the
+// service writes KindMinReader at this version before its first expiring grant, which fences
+// such a node: it authorizes nothing, never more. ExpiryReader is it, for the service.
+const (
+	expiryReader = 7
+	ExpiryReader = expiryReader
 )
 
 const (

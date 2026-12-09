@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/hidden"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -62,6 +63,10 @@ type Options struct {
 	SavedFile string
 	// Public refuses every save and leaves file paths out of the answers.
 	Public bool
+	// Admin, when set, says whether the caller of ctx is an admin with sign-in on: on a
+	// public gateway an admin still sees the paths, addresses and token sources that
+	// hidden.OnPublic blanks for anyone else. Nil means no caller is.
+	Admin func(ctx context.Context) bool
 	// EnvPrefix names the variable of each key: AHTO_ makes protocol.listen
 	// AHTO_PROTOCOL_LISTEN.
 	EnvPrefix string
@@ -142,7 +147,7 @@ func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsReq
 	if err != nil {
 		return nil, s.failed(err)
 	}
-	return s.list(traced, saved), nil
+	return s.list(ctx, traced, saved), nil
 }
 
 // UpdateSettings checks every value together, writes the saved file and applies the live
@@ -235,7 +240,7 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 	if saved, err = tree(next); err != nil {
 		return nil, s.failed(err)
 	}
-	resp.Settings = s.list(after, saved)
+	resp.Settings = s.list(ctx, after, saved)
 	return resp, nil
 }
 
@@ -276,12 +281,18 @@ func (s *Server) writable(byKey map[string]config.Traced, saved map[string]any, 
 	return config.Traced{Field: config.Field{Path: strings.Split(key, "."), Type: reflect.TypeFor[any]()}}, nil
 }
 
-func (s *Server) list(traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
+func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
 	out := &settingsv1.ListSettingsResponse{ReadOnlyReason: s.readOnly()}
+	if out.ReadOnlyReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+		// Sign-in is on and the caller is not an admin: UpdateSettings is NEED_ADMIN and would
+		// answer 403, so the page must not offer a control that always fails.
+		out.ReadOnlyReason = "only an admin changes settings"
+	}
 	out.Writable = out.ReadOnlyReason == ""
 	if !s.opts.Public {
 		out.SavedFile = s.opts.SavedFile
 	}
+	hide := s.opts.Public && (s.opts.Admin == nil || !s.opts.Admin(ctx))
 	for _, t := range traced {
 		key := t.Key()
 		one := &settingsv1.Setting{
@@ -311,18 +322,31 @@ func (s *Server) list(traced []config.Traced, saved map[string]any) *settingsv1.
 		}
 		one.LockedReason = s.locked(t)
 		one.Editable = one.LockedReason == ""
+		if hide {
+			s.hide(one)
+		}
 		out.RestartNeeded = out.RestartNeeded || one.Pending
 		out.Settings = append(out.Settings, one)
 		if s.isEntries(key) {
-			out.Settings = append(out.Settings, s.entryList(t, saved)...)
+			out.Settings = append(out.Settings, s.entryList(t, saved, hide)...)
 		}
 	}
 	return out
 }
 
+// hide blanks the values of a row that hidden.OnPublic names, keeping the row and saying
+// why in locked_reason. The row's Pending flag is kept: it does not show a value.
+func (s *Server) hide(one *settingsv1.Setting) {
+	if hidden.OnPublic(one.GetKey(), one.GetValue()+" "+one.GetNextValue()+" "+one.GetDefaultValue()) == "" {
+		return
+	}
+	one.Value, one.NextValue, one.DefaultValue = "", "", ""
+	one.Editable, one.LockedReason = false, hidden.Reason
+}
+
 // entryList lists the rows of the entries of the map t (Options.Entries). Each applies
 // after a restart.
-func (s *Server) entryList(t config.Traced, saved map[string]any) []*settingsv1.Setting {
+func (s *Server) entryList(t config.Traced, saved map[string]any, hide bool) []*settingsv1.Setting {
 	var out []*settingsv1.Setting
 	for _, r := range entryRows(t) {
 		one := &settingsv1.Setting{
@@ -346,10 +370,16 @@ func (s *Server) entryList(t config.Traced, saved map[string]any) []*settingsv1.
 		}
 		next := r.text()
 		running, ok := s.running[r.key]
-		one.Pending = !ok || running != next
+		if !ok && !inTree(saved, r.key) {
+			running = next // a default the new entry gets, not a change anyone saved: nothing waits
+		}
+		one.Pending = running != next
 		one.Value, one.NextValue = s.showKey(r.key, running), s.showKey(r.key, next)
 		one.LockedReason = s.entryLocked(t, saved, r.entry, r.key)
 		one.Editable = one.LockedReason == ""
+		if hide {
+			s.hide(one)
+		}
 		out = append(out, one)
 	}
 	return out

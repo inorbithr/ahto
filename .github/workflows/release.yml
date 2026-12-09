@@ -64,8 +64,9 @@ concurrency:
 
 jobs:
   # The tag looks like vX.Y.Z (or vX.Y.Z-pre), the rehearsal's tag does not exist yet, and a
-  # release that is not a pre-release has its highlights, docs/releases/<tag>.md: what a
-  # user gains or must change, above the generated list of pull requests (docs/development.md).
+  # release has its highlights, docs/releases/<tag>.md (a pre-release may use its base
+  # version's file): what a user gains or must change, above the generated list of pull
+  # requests (docs/development.md).
   tag:
     name: tag and highlights
     runs-on: ubuntu-latest
@@ -86,11 +87,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != push ] && git ls-remote --exit-code --tags origin "refs/tags/$AHTO_VERSION" >/dev/null; then
             echo "::error::$AHTO_VERSION exists already; rehearse the next tag"; exit 1
           fi
-          case "$AHTO_VERSION" in
-            *-*) ;; # a pre-release may go without highlights
-            *) test -s "docs/releases/$AHTO_VERSION.md" || {
-                 echo "::error::docs/releases/$AHTO_VERSION.md is missing: write the release's highlights first (docs/development.md)"; exit 1; } ;;
-          esac
+          # Every tag needs highlights; a '-' tag may use its base version's file, the one the
+          # final tag will use (scripts/release-notes.sh).
+          scripts/release-notes.sh "$AHTO_VERSION" >/dev/null
           echo "tag=$AHTO_VERSION" >>"$GITHUB_OUTPUT"
 
   web-app:
@@ -346,14 +345,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # docs/releases/<tag>.md, when it exists, is the highlights: gh puts its text first
-          # and the generated notes after it. No file means generated notes only.
+          # The highlights (scripts/release-notes.sh: docs/releases/<tag>.md, or for a '-' tag
+          # its base version's file with a release-candidate line on top, built under
+          # RUNNER_TEMP): gh puts its text first and the generated notes after it. No file means
+          # generated notes only.
           notes=()
-          if [ -f "docs/releases/$TAG.md" ]; then notes=(--notes-file "docs/releases/$TAG.md"); fi
+          if file=$(scripts/release-notes.sh "$TAG" 2>/dev/null); then notes=(--notes-file "$file"); fi
           # Start the generated notes at the last published release, not the previous tag: a tag
           # whose build failed publishes no release, so its PRs would drop out of the next notes.
           prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
           if [ -n "$prev" ]; then notes+=(--notes-start-tag "$prev"); fi
+          # A tag with a '-' (v0.2.1-rc.1) is a pre-release: never GitHub's "latest", so get.sh,
+          # ahto upgrade and the next release's notes (gh release view above) keep the last stable.
+          case "$TAG" in *-*) notes+=(--prerelease --latest=false) ;; esac
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
 
@@ -662,6 +666,13 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 60
+    env:
+      # Not secrets: the bucket and its jurisdiction, once for the job. The R2 secrets stay in the env of
+      # the steps that need them: a job-level block would also reach the crawl, apt-get and the
+      # actions of this job.
+      AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+      AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+      AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -674,15 +685,12 @@ jobs:
       # Presence only: the values are tested for emptiness and never printed (scripts/gate.sh).
       - id: gate
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
           scripts/gate.sh "bundle publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
@@ -704,11 +712,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
         run: |
           . scripts/assets.txt
@@ -718,11 +722,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
@@ -793,6 +793,13 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 15
+    env:
+      # Not secrets: the bucket and its jurisdiction, once for the job. The R2 secrets stay in the env of
+      # the steps that need them: a job-level block would also reach the crawl, apt-get and the
+      # actions of this job.
+      AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+      AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+      AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -805,15 +812,12 @@ jobs:
       # Presence only: the values are tested for emptiness and never printed (scripts/gate.sh).
       - id: gate
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
         run: |
           scripts/gate.sh "apt publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -837,11 +841,7 @@ jobs:
         run: scripts/apt.sh dist/apt dist/ahto_*.deb
       - if: steps.gate.outputs.run == 'true'
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
         run: |
           . scripts/assets.txt

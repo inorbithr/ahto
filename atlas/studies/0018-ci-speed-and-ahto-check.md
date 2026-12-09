@@ -429,3 +429,51 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 **Decided.** One helper, `serveFeeds(t, ...fakeFeed)` in `src/source/findings_test.go`: it serves any number of feeds (OSV zip, KEV JSON) from one server, swaps `advisory.Feeds`, restores it on cleanup and returns the server URL. `osvZip` builds a zip body. `osvFeed` stays as a one-line wrapper so its five callers do not change.
 
 **Built.** `findings_test.go` (helpers), `security_test.go` (`TestSecurityRoutes` uses `serveFeeds`). Test-only, no query or MCP path touched, so no bench or MCP smoke.
+
+## 2026-12-08: TestMCPStructuredContent refused a SELECT 1 on main
+
+Asked: main was red (run 48160835455, f060997e) with `resource_exhausted ... lake.limits.query_memory`
+from source_run_query in TestMCPStructuredContent. The run before it (1ca41387) passed.
+Found: the test failed once in the last 40 runs (the other red run, 48153423435, was merge-markers).
+The two merged PRs in between do not touch queries. The worker cap is derived from the host's total
+memory, not its free memory (src/source/isolate.go workerCaps): query_memory (50%) divided by
+lake.limits.query_running (default 4), times 1.5 plus 1 GiB, is the RSS a worker may reach. The worker
+reads RUSAGE_SELF Maxrss, a high-water mark, so a worker started from a test binary that has run
+many parallel engines may begin near that cap (the cause is likely, not reproduced: the Mac has no Linux Maxrss).
+Decided: the test sets one worker slot for its three-file lake, so the cap is four times larger. No
+production default changed, no retry or skip.
+Built: one line of settings in src/source/mcpstructured_test.go.
+Follow-up to consider: a worker's RSS cap could count growth over the Maxrss it started with.
+
+Follow-up done in #1299, below.
+
+## A query worker's memory cap counted what it started with, 2026-12-08 (#1299)
+
+**Asked.** #1299: the worker's memory check compared its Maxrss (a high-water mark) with its cap (`workerCaps` in `src/source/isolate.go`: `query_memory / query_running * 1.5 + 1 GiB`, from the host's total memory). A worker that started high was refused even `SELECT 1` with resource_exhausted (main CI run 48160835455). PR #1298 worked around it in a test by giving it one slot.
+
+**Found.** `capWatch` in `src/source/isolate_unix.go` read `ru.Maxrss` and stopped the statement at `rss >= c.RSS`, and `end` retired the worker at half of the cap by the same number. Maxrss never falls, so whatever the worker had before the statement (its Go heap, a warm worker's earlier statements) counted against the cap of the next one. On a small host with many slots the cap is only a little over 1 GiB.
+
+**Decided.** The cap limits what a statement adds. `begin` takes a baseline of the resident memory; the watch and `end` compare the growth over it (`grown`). Where the system tells the current resident memory (Linux, `/proc/self/statm`, `currentRSS`) that is used, so memory a worker gave back is not counted twice; elsewhere (macOS) the Maxrss peak is the fallback, and its baseline is the peak at the start, so growth past the old peak is still counted. Cap semantics for runaway queries are unchanged: growth of `c.RSS` stops the statement.
+
+**Built.** `src/source/isolate_unix.go` (`usage`, `grown`, `capWatch.base`), `isolate_linux.go` and `isolate_notlinux.go` (`currentRSS`), test `isolate_rss_test.go` (`TestCapWatchCountsGrowthOverBaseline`: baseline of three times the cap, a tiny statement must not be stopped, growth past the cap must be). Failing first: with the old `isolate_unix.go` the test fails with the watch firing five times in 0.5 s. Package changed: `src/source` only (query path: bench and MCP smoke are the coordinator's gate).
+
+**Duplicates seen.** Six tests (`isolate_test.go`, `isolate_warm_test.go`) swap `workerCaps` with the same save, set, restore lines; `capCPU` in `isolate_test.go` is the one helper for the CPU-only case. Not folded here.
+
+With a per-statement baseline, total worker memory is bounded by RLIMIT_AS (1.5n + 4 GiB) and the 256-statement limit, not by retained RSS.
+
+## Tests on the shared build server (owner rule, 2026-12-09)
+
+**Asked.** On 2026-12-08 and 2026-12-09 a memory proof run (#1209) on the shared build server grew to about 204 GB against a 25 GB estimate and filled its disk to 99%, and review gates started short scratch gateways there without an approval. The owner set the rule below on 2026-12-09.
+
+**Rule.** A short scratch test may start on the build server without a new ask only when all of these hold:
+
+- at most 15 minutes;
+- at most 2 GB of disk and 4 GB of memory;
+- a loopback port only;
+- its own scratch folder;
+- a small repository;
+- killed, and its folder deleted, at the end;
+- nothing already running on the host is touched (not the installed binary, not a running gateway, no install step in a checkout);
+- the run is named on its pull request: what ran, when, and for how long.
+
+Anything longer or bigger, detached, downloading, or that installs or stops something needs an approved ask that states a disk budget, and the job enforces that budget itself (it stops when its own folder passes the budget or the host's free space falls under a floor). A passed size estimate is a stop signal, and a long job keeps a disk watch.

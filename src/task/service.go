@@ -79,6 +79,22 @@ func (s *Server) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 	return call(s, ctx, req, (*Store).ListTasks)
 }
 
+// RepositoryOf is the repository id of the task id, "" when it has none; false when the task
+// does not exist or the store is not open. The gateway's authorization matches a scoped
+// tasks.write grant's glob on this repository, so a grant on a repository holds for that
+// repository's tasks (atlas/rfc/0047, D3).
+func (s *Server) RepositoryOf(id string) (string, bool) {
+	st, err := s.store()
+	if err != nil {
+		return "", false
+	}
+	r, err := st.get(context.Background(), id)
+	if err != nil || r.Deleted {
+		return "", false
+	}
+	return r.RepositoryID, true
+}
+
 func (s *Server) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*taskv1.GetTaskResponse, error) {
 	return call(s, ctx, req, (*Store).GetTask)
 }

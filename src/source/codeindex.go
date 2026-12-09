@@ -356,7 +356,7 @@ func codeIndexKey(repo string, commit git.OID) string {
 // slow path. wait makes it wait for the build instead, as Server.warm does. The code index
 // and the search index share this cache and its byte bound (ADR 0045). slot names what key
 // replaces: one slot keeps one entry, so a stored index drops the one before it (#482).
-func (s *Server) index(ctx context.Context, st *state, key, slot, what string, wait bool, build func(context.Context) (any, error)) (any, error) {
+func (s *Server) index(ctx context.Context, st *state, key, slot, what string, wait bool, build func(ctx context.Context, rebuild bool) (any, error)) (any, error) {
 	if s.codeIndexes == nil {
 		return nil, nil
 	}
@@ -371,7 +371,7 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 		defer st.users.Done()
 		var v any
 		err := s.withHeavy(ctx, func() (err error) {
-			v, err = build(ctx)
+			v, err = build(ctx, evicted)
 			return err
 		})
 		if err != nil {
@@ -467,8 +467,10 @@ func (s *Server) heldIndexes(repo, kind string) (same int64, others []heldIndex)
 // what is known to fit. It evicts the oldest indexes of other repositories only as far as
 // the real size needs, and says false when the build does not fit even with all of them
 // gone: then the index is too_big before more memory is held. Indexes that fit together
-// with the build stay. Nil without a byte bound.
-func (s *Server) indexReserver(repo, kind string) func(int64) bool {
+// with the build stay. A rebuild (rebuild: the cache let this very index go once) evicts
+// nothing: it fits in the room that is free or the index is too_big, so two indexes that do
+// not fit together never push each other out again and again (#1225). Nil without a byte bound.
+func (s *Server) indexReserver(repo, kind string, rebuild bool) func(int64) bool {
 	if s.codeIndexes == nil || s.codeIndexBytes <= 0 {
 		return nil
 	}
@@ -483,7 +485,7 @@ func (s *Server) indexReserver(repo, kind string) func(int64) bool {
 			held += h.size
 		}
 		for _, h := range others {
-			if held+total <= s.codeIndexBytes {
+			if held+total <= s.codeIndexBytes || rebuild {
 				break
 			}
 			s.codeIndexes.del(h.key)
@@ -506,9 +508,9 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
+	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
 		start := time.Now()
-		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex"))
+		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex", rebuild))
 		if err != nil {
 			// The git error names the mirror's directory: the log has it, the client not.
 			if ctx.Err() == nil { // a build the process stopped is not a failure to report

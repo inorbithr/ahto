@@ -24,6 +24,7 @@ import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_CAPTURE
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
+import { codeBoxStyle, rowPx, useCodePrefs } from "../code-prefs.ts";
 import { changesOf, diffLines, foldRows, pairRows, type Diff, type Part, type Row } from "../diff.ts";
 import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
@@ -668,10 +669,8 @@ function Body(p: { repo: string; at: string; path: string; d: Loaded; lines?: Li
 }
 
 /** A file of up to FLAT lines draws every row, so the browser's find sees all of it; a longer one draws the rows
- *  near the screen, with spacers of ROW px a line for the rest. */
+ *  near the screen, with spacers of a row's height (rowPx) a line for the rest. */
 const FLAT = 3000;
-/** A row's height: the <pre>'s line height, which every row keeps (the Blame gutter and the notes too). */
-const ROW = 19;
 /** A chunk of a whole text is coloured with this many lines before it, so a comment or string opened just above
  *  it still reads as one. */
 const LEAD = 200;
@@ -704,6 +703,10 @@ function Code(p: {
   sites?: Set<number> | null;
 }) {
   const { repo, at, path, text, lines, on } = p;
+  // The reader's code settings (Settings › Appearance): a row's height is the <pre>'s line height, which every row keeps
+  // (the Blame gutter and the notes too). Wrapping needs rows of one height for the spacers, so only a file drawn whole wraps.
+  const cp = useCodePrefs();
+  const ROW = rowPx(cp);
   // A name in the code opens its card on hover (or a click), from explain_symbol. It reads the whole text, so a
   // windowed file has none.
   const nc = useNameCard({ repo, at, commit: p.commit, path, blob: text == null ? undefined : p.blob, text: text ?? "" });
@@ -754,6 +757,7 @@ function Code(p: {
   const sb = useSelectionBar({ repo, at, commit: p.commit, path, blob: p.blob, lines, box, probe: p.probe, probeProblem: (n) => siteProblem(p.sites, n) });
   // The rows drawn of a long file: the screen's and BAND more each side, moved by the scroll.
   const flat = total <= FLAT;
+  const wrap = cp.wrap && flat;
   const [band, setBand] = useState(() => bandOf(lines?.from ?? 1, (lines?.from ?? 1) + 60, Infinity));
   useEffect(() => {
     if (flat) return;
@@ -777,7 +781,7 @@ function Code(p: {
       sc.removeEventListener("scroll", moved);
       removeEventListener("resize", moved);
     };
-  }, [flat]);
+  }, [flat, ROW]);
   const runs = flat
     ? rowRuns([[1, total]], total)
     : rowRuns([[band.from, band.to], ...(lines ? ([[lines.from, lines.from], [lines.to, lines.to]] as [number, number][]) : [])], total);
@@ -815,6 +819,7 @@ function Code(p: {
     return (
       <div key={n} data-line={n} data-probeable={site ? "" : undefined} id={`L${n}`} className={cn("flex", sel ? "bg-accent" : "bg-background")}>
         {gutter ? <Gutter repo={repo} path={path} l={bl} /> : null}
+        {cp.numbers ? (
         <a
           href={formatCode({ view: "blob", repo, ref: at, path, lines: { from: n, to: n } })}
           onClick={pick(n)}
@@ -831,12 +836,15 @@ function Code(p: {
           {site ? <span aria-hidden className="bg-primary absolute top-1/2 right-1.5 size-1 -translate-y-1/2 rounded-full" /> : null}
           {n}
         </a>
+        ) : (
+          <span aria-hidden className={cn("sticky shrink-0 bg-inherit pl-4", gutter ? "" : "left-0")} style={{ left: gutter ? BLAME_W : undefined }} />
+        )}
         {long ? (
           <span data-code className="text-muted-foreground pr-6 font-sans text-[12.5px] whitespace-pre italic">
             This line is longer than 256 KiB. Download the file to read it.
           </span>
         ) : (
-          <span data-code className="pr-6 whitespace-pre">
+          <span data-code className={cn("pr-6", wrap ? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>
             {line ? <Pieces line={line} /> : null}
             {line?.length ? null : " "}
           </span>
@@ -868,7 +876,12 @@ function Code(p: {
           </button>
         </p>
       ) : null}
-      <pre ref={pre} className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]" {...nc.on}>
+      <pre
+        ref={pre}
+        className={cn("font-mono [--blame-w:4.75rem] sm:[--blame-w:16rem]", wrap ? "w-full" : "min-w-max")}
+        style={codeBoxStyle(cp)}
+        {...nc.on}
+      >
         {drawn}
       </pre>
       {nc.card}
@@ -1137,6 +1150,7 @@ function DiffRows(p: {
     return m;
   }, [diff]);
   const size = Math.max(a.length, b.length);
+  const cp = useCodePrefs();
   const lang = fileLang(path, p.lake);
   const ready = useLanguage(lang);
   const pa = useMemo(() => codeLines(a.join("\n"), lang), [a, lang, ready]);
@@ -1252,7 +1266,7 @@ function DiffRows(p: {
               {num(r, "b")}
               {mark(r)}
             </span>
-            {text(r, r.kind === "del" ? "a" : "b", false)}
+            {text(r, r.kind === "del" ? "a" : "b", cp.wrap)}
           </div>,
         );
         const n = noteOf(r);
@@ -1289,7 +1303,9 @@ function DiffRows(p: {
   );
   return (
     <div ref={box} className="@container py-1.5">
-      <pre className={cn("font-mono text-[13px] leading-[19px]", p.split ? "w-full" : "min-w-max")}>{out}</pre>
+      <pre className={cn("font-mono", p.split || cp.wrap ? "w-full" : "min-w-max")} style={codeBoxStyle(cp)}>
+        {out}
+      </pre>
       {shown < total ? (
         <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
           <span className="text-muted-foreground">

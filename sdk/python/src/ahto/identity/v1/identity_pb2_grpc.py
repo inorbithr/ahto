@@ -354,8 +354,15 @@ class IdentityServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def RevokeRole(self, request, context):
-        """Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an
-        unknown grant; FAILED_PRECONDITION when it would leave the network with no admin.
+        """Takes back roles. Name one grant by its id (a grant, or the join that admitted the
+        person with an invite's roles), or a person and the grants by name: every entry that
+        gives the person one of those grants is taken back, and the other roles the entry gave
+        are granted again, so a bit cannot stay in a source the caller did not know about.
+        Returns the ids taken back. Admins only. The first ungrant of a join writes the
+        minimum reader 6 to the log, which stops nodes older than that from authorizing
+        (atlas/rfc/0047, P2). INVALID_ARGUMENT for both or neither form; NOT_FOUND for an
+        unknown grant or a person who holds none of the grants named; FAILED_PRECONDITION when
+        it would leave the network with no admin.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

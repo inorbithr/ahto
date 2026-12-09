@@ -31,6 +31,10 @@ type Client struct {
 // gives it this long to say so before it stops waiting.
 const ExecGrace = 5 * time.Second
 
+// ExitKilled is the exit code the agent reports for a command it killed at its Timeout:
+// the guest sends SIGKILL, and a signalled exit is 128 plus the signal.
+const ExitKilled = 137
+
 // Ping asks the agent for its hello and checks the protocol version.
 func (c *Client) Ping(ctx context.Context) error {
 	conn, r, err := c.open(ctx, Request{Op: OpPing})

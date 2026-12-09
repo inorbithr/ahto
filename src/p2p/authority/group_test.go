@@ -35,7 +35,7 @@ func openGroup(t *testing.T, dir string, log *p2p.LogV2) *Group {
 func TestGroupOfOneRestart(t *testing.T) {
 	fr, id := frames(t)
 	dir := t.TempDir()
-	want := p2p.NewLogV2("acme", nil, methods)
+	want := p2p.NewLogV2("acme", nil)
 	g := openGroup(t, dir, want)
 	for i, f := range fr {
 		fut := g.Apply(f, time.Second)
@@ -51,7 +51,7 @@ func TestGroupOfOneRestart(t *testing.T) {
 			}
 		}
 	}
-	if !want.Authorize(id, "read") {
+	if !reads(want, id) {
 		t.Fatal("the granted node is denied")
 	}
 	if err := g.Close(); err != nil {
@@ -68,14 +68,14 @@ func TestGroupOfOneRestart(t *testing.T) {
 	}
 	_ = store.Close()
 
-	got := p2p.NewLogV2("acme", nil, methods)
+	got := p2p.NewLogV2("acme", nil)
 	g = openGroup(t, dir, got)
 	defer func() { _ = g.Close() }()
 	if err := g.Barrier(time.Second).Error(); err != nil {
 		t.Fatal(err)
 	}
 	sameLog(t, got, want)
-	if !got.Authorize(id, "read") {
+	if !reads(got, id) {
 		t.Fatal("after the restart the granted node is denied")
 	}
 }

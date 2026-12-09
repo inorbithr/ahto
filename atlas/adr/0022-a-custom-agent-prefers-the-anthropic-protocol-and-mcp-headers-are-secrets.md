@@ -42,6 +42,16 @@ Found (origin/main 0f3b329, 2026-12-01):
 - The settings API saves these secrets write-only, one map entry at a time, and only while
   `protocol.allow_remote` is off. A gateway remote clients can reach, and a public one, are
   changed in their config file.
+- 2026-12-09 (issue #1321, found by the #1311 test): a provider or tool may echo a key in
+  its own text. Every event of every agent (the ask error, text, deltas, tool input and
+  output) passes through `redact.Values` with the agent's `api_key`, its MCP header and
+  env values and, for the CLI agents, the run's proxy token. The value as is, JSON-escaped
+  or URL-encoded becomes `[secret]`; a `Bearer`, `Basic` or `Token` prefix is stripped
+  too, so the bare credential is caught. Longest secret first, so one that holds another
+  is not left half-shown. A delta is held back by the longest secret's length minus one
+  byte, so a key split across two deltas is still caught. Values under 8 characters are
+  left alone, they would mangle ordinary text. `sandboxRun.scrub` still covers the
+  sandboxed runs' own tokens.
 
 ## Consequences
 

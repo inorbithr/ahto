@@ -340,3 +340,21 @@ JSON and TOML); another role is kept, as before. Built: tests `TestInteractivePr
 `TestSetupRewritesAProxyEntryThatRunsTheOtherWay` in `cli/setup_test.go`, with a fake `docker`
 that passes stdin only when given `-i`. Not done: the Claude Code headers helper behind a
 prefix is still not driven before writing; Gemini CLI's replacement `antigravity-cli`.
+
+## 2026-12-08: Antigravity replaces Gemini CLI in setup (issue 1234)
+
+Asked and found: Gemini CLI is deprecated; Antigravity (`/Applications/Antigravity.app`,
+`com.google.antigravity` 2.39.0) puts no command on PATH and its folders do not exist until the
+first run. Its docs (antigravity.google/docs/mcp) and the installed app's text, read 2026-12-08,
+give the global MCP config as `~/.gemini/config/mcp_config.json` (top-level `mcpServers`; a stdio
+entry has `command` and `args`; a remote one uses `serverUrl`) and skills in
+`~/.gemini/config/skills/`. One user report says `env` is not passed through, so the entry keeps
+everything in `command` and `args`.
+Decided and built: a new agent `antigravity`, found by the app bundle (`hasApp`, which
+`grokBuildOnly` now shares) or an `antigravity`, `agy` or `antigravity-cli` command. With identity
+on it takes the same stdio proxy entry as Cursor through `registerProxy`, `writeProxy`,
+`proxyEntry` and `jsonAgent`, after the same MCP handshake proof; `proxyEntry` also reads
+`serverUrl`. Gemini CLI stays for those who still have it. Test: `TestSetupAntigravity`.
+Not verified live: the app has not been opened here, so the file path is from the docs, not from
+a first run; with identity off the plain entry (`serverUrl` and `headers`) is written from the
+docs' remote format and its `headers` key is unconfirmed.

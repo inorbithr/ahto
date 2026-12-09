@@ -11,8 +11,9 @@
 // servers of the agents settings as their tools.
 //
 // An agent spends the owner's subscription or key and may read the owner's disk, so a
-// public gateway (public: true) refuses every call. With identity on, the whole service
-// is for admins. A gateway that allows remote clients (protocol.allow_remote) answers
+// public gateway (public: true) refuses every call. With identity on, the service is for
+// admins and for holders of the runs.dispatch grant, who read only the runs they started
+// (atlas/rfc/0047); Dispatch is for admins alone. A gateway that allows remote clients (protocol.allow_remote) answers
 // only a person it signed in, so with identity off it answers no one. Dispatch always
 // needs a signed-in admin. Keys are never sent back.
 //
@@ -281,7 +282,12 @@ type RunRequest struct {
 	// repository's top (no absolute path, no .. part). A patch that changes any other path
 	// is refused when it is applied and listed in the run's refused_paths event. Empty
 	// declares nothing and holds the run to nothing.
-	EditPaths     []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	// With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+	// (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+	// peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+	// refused with FAILED_PRECONDITION naming the peer setting.
+	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -400,6 +406,13 @@ func (x *RunRequest) GetEditPaths() []string {
 	return nil
 }
 
+func (x *RunRequest) GetMcp() bool {
+	if x != nil {
+		return x.Mcp
+	}
+	return false
+}
+
 // RunResponse is one message of the Run stream.
 type RunResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -483,7 +496,9 @@ type AskRequest struct {
 	// With on set: hosts the sandbox may reach beside the model API. No wildcards.
 	EgressHosts []string `protobuf:"bytes,11,rep,name=egress_hosts,json=egressHosts,proto3" json:"egress_hosts,omitempty"`
 	// With on set: the paths the run says it will change; see RunRequest.edit_paths.
-	EditPaths     []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
+	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -600,6 +615,13 @@ func (x *AskRequest) GetEditPaths() []string {
 		return x.EditPaths
 	}
 	return nil
+}
+
+func (x *AskRequest) GetMcp() bool {
+	if x != nil {
+		return x.Mcp
+	}
+	return false
 }
 
 // AskResponse is the output of Ask.
@@ -1933,7 +1955,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +
-	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xbb\x02\n" +
+	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xcd\x02\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -1949,10 +1971,11 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\tR\x06commit\x12!\n" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
-	"edit_paths\x18\f \x03(\tR\teditPaths\"P\n" +
+	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\"P\n" +
 	"\vRunResponse\x12*\n" +
 	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
-	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\xbb\x02\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\xcd\x02\n" +
 	"\n" +
 	"AskRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -1968,7 +1991,8 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\tR\x06commit\x12!\n" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
-	"edit_paths\x18\f \x03(\tR\teditPaths\"\x92\x01\n" +
+	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\"\x92\x01\n" +
 	"\vAskResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12*\n" +
 	"\x05usage\x18\x02 \x01(\v2\x14.ahto.agent.v1.UsageR\x05usage\x12,\n" +
@@ -2092,7 +2116,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\bListRuns\x12\x1e.ahto.agent.v1.ListRunsRequest\x1a\x1f.ahto.agent.v1.ListRunsResponse\"\x1e\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agents/runs\x90\x02\x01\x12j\n" +
 	"\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x90\x02\x01\x12\x86\x01\n" +
 	"\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x90\x02\x01\x12q\n" +
-	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3"
+	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_ahto_agent_v1_agent_proto_rawDescOnce sync.Once

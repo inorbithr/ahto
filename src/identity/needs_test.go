@@ -2,10 +2,12 @@ package identity
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
@@ -21,15 +23,20 @@ func TestEveryRpcAuthorize(t *testing.T) {
 	type who struct {
 		name  string
 		c     *protocol.Caller
-		read  bool
-		write bool
-		admin bool
+		roles p2p.RoleSet
 	}
 	people := []who{
-		{"read", caller(t, f.session(t, f.person(t, "p1", RoleMember, ""))), true, false, false},
-		{"write only", caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, ""))), false, true, false},
-		{"read and write", caller(t, f.session(t, f.person(t, "p3", RoleMember|RoleTasksWrite, ""))), true, true, false},
-		{"admin", caller(t, f.session(t, f.person(t, "p4", RoleAdmin, ""))), true, true, true},
+		{"read", nil, RoleMember},
+		{"tasks only", nil, RoleTasksWrite},
+		{"read and tasks", nil, RoleMember | RoleTasksWrite},
+		{"source only", nil, RoleSourceWrite},
+		{"read and source", nil, RoleMember | RoleSourceWrite},
+		{"runs only", nil, RoleRunsDispatch},
+		{"read and runs", nil, RoleMember | RoleRunsDispatch},
+		{"admin", nil, RoleAdmin},
+	}
+	for i := range people {
+		people[i].c = caller(t, f.session(t, f.person(t, "p"+strconv.Itoa(i), people[i].roles, "")))
 	}
 	visitor := &protocol.Caller{Loopback: true}
 	for _, rpc := range protocol.CatalogRpcs() {
@@ -41,14 +48,21 @@ func TestEveryRpcAuthorize(t *testing.T) {
 			continue
 		}
 		for _, p := range people {
-			want := p.admin
+			// Written from the need, not from the code: admin meets all; a session need is met
+			// by any grant; read by read; tasks.write, source.write and runs.dispatch by their bits; admin only
+			// for the rest.
+			want := p.roles&RoleAdmin != 0
 			switch n {
 			case optionsv1.Need_NEED_SESSION:
 				want = true
 			case optionsv1.Need_NEED_READ:
-				want = p.read
+				want = p.roles&RoleMember != 0 || want
 			case optionsv1.Need_NEED_TASKS_WRITE:
-				want = p.write
+				want = p.roles&RoleTasksWrite != 0 || want
+			case optionsv1.Need_NEED_SOURCE_WRITE:
+				want = p.roles&RoleSourceWrite != 0 || want
+			case optionsv1.Need_NEED_RUNS_DISPATCH:
+				want = p.roles&RoleRunsDispatch != 0 || want
 			}
 			if _, err := f.svc.Authorize(p.c, rpc, nil); (err == nil) != want {
 				t.Errorf("%s needs %s: %s allowed %v (%v), want %v", full, protocol.NeedName(n), p.name, err == nil, err, want)

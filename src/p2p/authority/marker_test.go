@@ -52,7 +52,7 @@ func TestMarker(t *testing.T) {
 	last := fr[len(fr)-1]
 	fr = fr[:len(fr)-1]
 	dir := t.TempDir()
-	want := p2p.NewLogV2("acme", nil, methods)
+	want := p2p.NewLogV2("acme", nil)
 	g := openGroup(t, dir, want)
 	wantLogged(t, logs, "verified marker ignored", "none stored")
 	for _, f := range fr {
@@ -140,7 +140,7 @@ func TestMarker(t *testing.T) {
 	put(markerFile, good)
 
 	// A restart on the marker skips the checks of the entries it covers.
-	got := p2p.NewLogV2("acme", nil, methods)
+	got := p2p.NewLogV2("acme", nil)
 	g = openGroup(t, dir, got)
 	if err := g.Barrier(time.Second).Error(); err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestMarker(t *testing.T) {
 		t.Fatalf("a restart on the marker checked %d of %d entries again", int(want.Len())-got.Trusted(), want.Len())
 	}
 	wantLogged(t, logs, "verified marker used", "skipped="+strconv.FormatUint(want.Len(), 10))
-	if !got.Authorize(id, "read") {
+	if !reads(got, id) {
 		t.Fatal("after a restart on the marker the granted node is denied")
 	}
 
@@ -183,7 +183,7 @@ func TestMarker(t *testing.T) {
 	// A marker of an older verifier version: the start checks everything, and the next
 	// snapshot writes a marker of this version.
 	other.write(*tr)
-	got = p2p.NewLogV2("acme", nil, methods)
+	got = p2p.NewLogV2("acme", nil)
 	g = openGroup(t, dir, got)
 	if got.Trusted() != 0 {
 		t.Fatalf("a start on an old version's marker took %d entries on trust", got.Trusted())
@@ -217,7 +217,7 @@ func TestMarker(t *testing.T) {
 	conf := raft.DefaultConfig()
 	conf.LocalID, conf.LogOutput = "a", io.Discard
 	_, trans := raft.NewInmemTransport("a")
-	if g, err := Open(dir, conf, trans, nil, p2p.NewLogV2("acme", nil, methods)); err == nil {
+	if g, err := Open(dir, conf, trans, nil, p2p.NewLogV2("acme", nil)); err == nil {
 		_ = g.Close()
 		t.Fatal("a snapshot changed inside the marked part opened")
 	}
@@ -237,7 +237,7 @@ func TestMarker(t *testing.T) {
 		}
 	}
 	logs.Reset()
-	got = p2p.NewLogV2("acme", nil, methods)
+	got = p2p.NewLogV2("acme", nil)
 	g = openGroup(t, fresh, got)
 	wantLogged(t, logs, "verified marker ignored", "does not hold the marked log")
 	if err := got.Restore(held); err != nil || got.Trusted() != 0 {
@@ -310,7 +310,7 @@ func TestCheckpointRestart(t *testing.T) {
 	logs := logTo(t)
 	fr, id := frames(t)
 	dir := t.TempDir()
-	want := p2p.NewLogV2("acme", nil, methods)
+	want := p2p.NewLogV2("acme", nil)
 	g := openGroup(t, dir, want)
 	for _, f := range fr {
 		if err := g.Apply(f, time.Second).Error(); err != nil {
@@ -337,14 +337,14 @@ func TestCheckpointRestart(t *testing.T) {
 	start := func() (*p2p.LogV2, int) {
 		t.Helper()
 		logs.Reset()
-		got := p2p.NewLogV2("acme", nil, methods)
+		got := p2p.NewLogV2("acme", nil)
 		g := openGroup(t, dir, got)
 		if err := g.Barrier(time.Second).Error(); err != nil {
 			t.Fatal(err)
 		}
 		n := got.Started()
 		sameLog(t, got, want)
-		if !got.Authorize(id, "read") {
+		if !reads(got, id) {
 			t.Fatal("after the start the granted node is denied")
 		}
 		if err := g.Close(); err != nil {
@@ -395,7 +395,7 @@ func TestSignedCheckpointRestart(t *testing.T) {
 	caKey, _ := p2p.KeyV2(ca)
 
 	dir := t.TempDir()
-	g := openGroup(t, dir, p2p.NewLogV2("acme", caKey, methods))
+	g := openGroup(t, dir, p2p.NewLogV2("acme", caKey))
 	for _, f := range src.Since(0) {
 		if err := g.Apply(f, time.Second).Error(); err != nil {
 			t.Fatal(err)
@@ -429,7 +429,7 @@ func TestSignedCheckpointRestart(t *testing.T) {
 	start := func() int {
 		t.Helper()
 		logs.Reset()
-		got := p2p.NewLogV2("acme", caKey, methods)
+		got := p2p.NewLogV2("acme", caKey)
 		g := openGroup(t, dir, got)
 		if err := g.Barrier(time.Second).Error(); err != nil {
 			t.Fatal(err)
@@ -490,7 +490,7 @@ func TestCheckpointSchedule(t *testing.T) {
 	caKey, _ := p2p.KeyV2(ca)
 	src := founded(t, ca, guardianKeys, 3)
 	dir := t.TempDir()
-	log := p2p.NewLogV2("acme", caKey, methods)
+	log := p2p.NewLogV2("acme", caKey)
 	g := openGroup(t, dir, log)
 	defer func() { _ = g.Close() }()
 	for _, f := range src.Since(0) {
@@ -538,7 +538,7 @@ func TestOfflineCheckpointCommit(t *testing.T) {
 	_, ca, _ := ed25519.GenerateKey(rand.Reader)
 	caKey, _ := p2p.KeyV2(ca)
 	src := founded(t, ca, guardianKeys, 3)
-	log := p2p.NewLogV2("acme", caKey, methods)
+	log := p2p.NewLogV2("acme", caKey)
 	g := openGroup(t, t.TempDir(), log)
 	defer func() { _ = g.Close() }()
 	for _, f := range src.Since(0) {
@@ -573,7 +573,7 @@ func TestSnapshotCarriesSignedCheckpoint(t *testing.T) {
 	src, ca, cp := signedSource(t)
 	caKey, _ := p2p.KeyV2(ca)
 	leaderRoot := openRoot(t, t.TempDir())
-	leader := FSM{Log: p2p.NewLogV2("acme", caKey, methods), root: leaderRoot}
+	leader := FSM{Log: p2p.NewLogV2("acme", caKey), root: leaderRoot}
 	leader.Log.OnSigned(func(c p2p.Checkpoint) { writeSigned(leaderRoot, c) })
 	for _, f := range src.Since(0) {
 		if r := leader.Apply(&raft.Log{Data: f}); r != nil {
@@ -594,7 +594,7 @@ func TestSnapshotCarriesSignedCheckpoint(t *testing.T) {
 	}
 	install := func(root *os.Root) *FSM {
 		t.Helper()
-		f := &FSM{Log: p2p.NewLogV2("acme", caKey, methods), root: root}
+		f := &FSM{Log: p2p.NewLogV2("acme", caKey), root: root}
 		_, rc, err := snaps.Open(sinkID(t, snaps))
 		if err != nil {
 			t.Fatal(err)
@@ -633,7 +633,7 @@ func TestFutureEntryCannotExpireGuardianRekey(t *testing.T) {
 	_, ca, _ := ed25519.GenerateKey(rand.Reader)
 	caKey, _ := p2p.KeyV2(ca)
 	src := founded(t, ca, guardianKeys, 3)
-	log := p2p.NewLogV2("acme", caKey, methods)
+	log := p2p.NewLogV2("acme", caKey)
 	g := openGroup(t, t.TempDir(), log)
 	defer func() { _ = g.Close() }()
 	for _, f := range src.Since(0) {

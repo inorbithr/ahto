@@ -188,6 +188,50 @@ the machine's: a survivor lost its lease 9.99s after the leader died`, a fresh c
 measured, PASS (elected 1.4, 1.8, 2.5 s; leased from the new leader 5.0 s). Load runs of
 the new test are listed in the pull request.
 
+### The same retry for the fast cluster (2026-12-08, issue #1264)
+
+`TestLeaseFailover` (fast Raft timeouts, 2 s lease) failed on main CI, run 48103298295,
+with `a new leader after 1.011s, every survivor leased from it after 1.012s`, and once
+earlier the same day on a pull request. The two times 1 ms apart are a poll that was not
+scheduled for about a second and then found both conditions true. That test used the fatal
+wrapper, so it had none of the starved-run handling of the Defaults test.
+
+Reproduced on the build host (`-race`, GOMAXPROCS=2, two pinned cores with six busy loops,
+200 runs): 0 of 200 fail without load, 8 of 200 and 5 of 200 with it, all with this line.
+`failover` is now one helper for both tests: it builds a fresh cluster per try, measures
+again when the poll's longest gap exceeds `stallGap(l)` (L/16), skips after three tries,
+and still fails a run with a healthy scheduler. Test only; the 1 s election bound is
+unchanged.
+
+### The fast failover test on a fake lease clock (2026-12-09, issue #1344)
+
+`TestLeaseFailover` failed under load three times (runs 47616432626, 48103298295,
+48214800682; the third log was cancelled, so no assertion text survives). On an idle Mac it
+passed 100 of 100 before and after #1249 (reader 7, checkpoint version 3), so it is a load
+flake, not a regression. The #1264 retry covered only part of it: the bounds were still
+real time.
+
+The seam was already there: `StartLease` takes the lease clock, and the test members add
+`off` to it. Raft's own timers are real time, so Raft cannot be faked; the lease can. The
+member now has a `fake` clock (`fakeStart` plus `off`, nothing else), and `TestLeaseFailover`
+runs on it with no sleeps for timing and no retries:
+
+1. kill the leader, advance the survivors half a term: every survivor still holds its lease;
+2. wait for events only (a survivor leads, every survivor holds a grant from it that runs
+   past the old ones), checking no survivor is unleased meanwhile;
+3. advance past the end of the old grants: every survivor is still leased, from the new
+   leader.
+
+What it no longer asserts is "a new leader within L/2 of real time": that is Raft's
+election timeout, measured by `TestLeaseFailoverDefaults` (real timeouts, with the starved
+run handling above). `failover` now serves that test only. Production code is unchanged.
+
+Scope: the test checks that survivors stay leased and all hold a grant from the new leader.
+It does not prove that no two leaders hold a lease at once, or that old grants lapse before
+the new leader acts; `TestModelLeases` (`model_test.go`) checks those. `applied()` sleeps
+1 ms per turn, so a survivor that never applies does not spin on the fake clock; the wait
+is bounded by `testwait`. Still wall-clock: `TestLeaseFailoverDefaults` (follow-up filed).
+
 ### The model
 
 `TestModelLeases` runs the real `leaseHolds` on real certificates. It checks every state

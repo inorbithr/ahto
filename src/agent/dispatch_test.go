@@ -7,11 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,12 +31,14 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/wire"
 )
 
 const (
@@ -1317,5 +1321,322 @@ func TestSandboxedRunLocalModel(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSandboxedRunTimeoutNamesSetting: a command the guest killed at the agent's timeout
+// ends the run with an error that says so and names agents.claude.timeout, not an exit code.
+func TestSandboxedRunTimeoutNamesSetting(t *testing.T) {
+	s := peerSettings()
+	s.Claude.Timeout = 20 * time.Millisecond
+	a, err := NewRegistry(s, Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := &fakeBox{agent: func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
+		time.Sleep(40 * time.Millisecond)
+		return wire.ExitKilled, nil
+	}}
+	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "timed out after 20ms") || !strings.Contains(err.Error(), "agents.claude.timeout") {
+		t.Errorf("error %v, want a timeout naming agents.claude.timeout", err)
+	}
+}
+
+// TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout: a non-zero exit that is not the guest's
+// kill code is a plain failure even when the host clock is at or past the limit.
+func TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout(t *testing.T) {
+	s := peerSettings()
+	s.Claude.Timeout = 20 * time.Millisecond
+	a, err := NewRegistry(s, Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := &fakeBox{agent: func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
+		time.Sleep(40 * time.Millisecond)
+		return 1, nil
+	}}
+	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+	}))
+	if err == nil || strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "exited with 1") {
+		t.Errorf("error %v, want a plain exit 1 failure, not a timeout", err)
+	}
+}
+
+// The MCP route is off unless the run names the gateway's loopback URL: the gate then
+// serves the model route alone. When it is on, /ahto/ reaches the gateway's /mcp pinned to
+// the run's repository, whatever query the guest adds, and the model route's token fails
+// there (RFC 0030, issue 1253).
+func TestSandboxedMCPRoute(t *testing.T) {
+	var seen string
+	gw := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.URL.RequestURI() }))
+	defer gw.Close()
+	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
+	a, err := srv.reg.Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		box := &fakeBox{}
+		run := sandboxRun{prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"}}
+		if on {
+			run.mcpBase = gw.URL
+		}
+		if _, err := Collect(context.Background(), sandboxed(context.Background(), run)); err != nil {
+			t.Fatal(err)
+		}
+		if _, isModel := box.spec.Egress.Route.(*egress.Handler); isModel == on {
+			t.Errorf("mcp on=%v: the gate's route is %T", on, box.spec.Egress.Route)
+		}
+	}
+	run := sandboxRun{repo: testRepo, mcpBase: gw.URL + "/"}
+	h, err := run.mcpRoute(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/ahto/mcp?repo=other", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+h.Token())
+	rec := httptest.NewRecorder()
+	egress.Mux(http.NotFoundHandler(), mcpPrefix, h).ServeHTTP(rec, req)
+	if want := "/mcp?pin=1&repo=" + url.QueryEscape(testRepo) + "&tools=core"; rec.Code != 200 || seen != want {
+		t.Errorf("status %d, the gateway saw %q, want %q", rec.Code, seen, want)
+	}
+}
+
+// The run's ahto credential (RFC 0030, issue 1253, chunk 3): the route sends it as the
+// ahto session, drops the guest's own copy and its Authorization, and forwards only /mcp.
+// With no credential (identity off) the route adds no session.
+func TestSandboxedMCPCredentialRoute(t *testing.T) {
+	var got http.Header
+	var path string
+	gw := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got, path = r.Header.Clone(), r.URL.Path }))
+	defer gw.Close()
+	for _, sess := range []string{"", "run-session-1"} {
+		h, err := sandboxRun{repo: testRepo, mcpBase: gw.URL, mcpSess: sess}.mcpRoute(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux := egress.Mux(http.NotFoundHandler(), mcpPrefix, h)
+		do := func(p string) int {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, p, strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer "+h.Token())
+			req.Header.Set(protocol.SessionHeader, "guest-made-up")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec.Code
+		}
+		got = nil
+		if c := do("/ahto/mcp"); c != 200 || path != "/mcp" || got.Get(protocol.SessionHeader) != sess || got.Get("Authorization") != "" {
+			t.Errorf("session %q: status %d path %q, the gateway saw session %q and Authorization %q", sess, c, path, got.Get(protocol.SessionHeader), got.Get("Authorization"))
+		}
+		got = nil
+		for _, p := range []string{"/ahto/mcpx", "/ahto/mcp/", "/ahto/mcp/x"} {
+			if c := do(p); c != http.StatusForbidden || got != nil {
+				t.Errorf("%s: status %d, forwarded %v", p, c, got != nil)
+			}
+		}
+		h.Close()
+	}
+}
+
+// Each run makes its own credential, passes its repository, and revokes it when the run
+// ends: on success and on a failed run. The guest never sees the session, and the events
+// are scrubbed of it. A run with no credential function, or an identity-off one (""), still runs.
+func TestSandboxedMCPCredentialLife(t *testing.T) {
+	gw := httptest.NewServer(http.NotFoundHandler())
+	defer gw.Close()
+	a, err := NewRegistry(peerSettings(), Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made, revoked []string
+	var ttls []time.Duration
+	mint := func(_ context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
+		ttls = append(ttls, ttl)
+		s := fmt.Sprintf("secret-session-%d-for-%s", len(made), repo)
+		made = append(made, s)
+		return s, func(context.Context) { revoked = append(revoked, s) }, nil
+	}
+	for _, exit := range []int{0, 1} {
+		box := &fakeBox{}
+		if exit != 0 {
+			box.agent = func(context.Context, func(sandbox.Event)) (int, error) { return exit, nil }
+		}
+		_, err := Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+			prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+			mcpBase: gw.URL, mcpCred: mint,
+		}))
+		if (err != nil) != (exit != 0) {
+			t.Fatalf("exit %d: error %v", exit, err)
+		}
+		if err != nil && strings.Contains(err.Error(), made[len(made)-1]) {
+			t.Errorf("the error carries the credential: %v", err)
+		}
+		if strings.Contains(fmt.Sprintf("%+v %+v %q", box.spec, box.execs, box.in), made[len(made)-1]) {
+			t.Error("the guest was given the credential")
+		}
+	}
+	if len(made) != 2 || made[0] == made[1] || !slices.Equal(made, revoked) {
+		t.Errorf("made %v, revoked %v: want two different credentials, each revoked", made, revoked)
+	}
+	// The credential's grant lasts the run's time limit plus the unpack, the diff and the margin.
+	if want := ca.cfg.Timeout + 2*setupTimeout + runCredentialMargin; ttls[0] != want || ttls[0] != RunCredentialTTL(ca.cfg.Timeout) || ttls[0] <= ca.cfg.Timeout {
+		t.Errorf("the credential's ttl is %v, want %v", ttls[0], want)
+	}
+	if got := RunCredentialTTL(0); got != 25*time.Minute {
+		t.Errorf("no timeout set: ttl %v, want 25m (10m default + 2x5m setup + 5m margin)", got)
+	}
+	if !strings.HasSuffix(made[0], testRepo) {
+		t.Errorf("credential made for %q, want the run's repository %q", made[0], testRepo)
+	}
+	// A credential that cannot be made fails the run before any sandbox starts.
+	box := &fakeBox{}
+	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+		mcpBase: gw.URL, mcpCred: func(context.Context, string, time.Duration) (string, func(context.Context), error) {
+			return "", nil, errors.New("no")
+		},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "the run's ahto credential") {
+		t.Errorf("error %v", err)
+	}
+	// Off: no mcpBase, the credential function is never called.
+	n := len(made)
+	if _, err := Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: &fakeBox{}, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"}, mcpCred: mint,
+	})); err != nil || len(made) != n {
+		t.Errorf("mcp off: error %v, credentials made %d", err, len(made)-n)
+	}
+}
+
+// ahto's MCP in the sandbox needs both sides (RFC 0030, issue 1253, chunk 4): the run's mcp
+// flag asks and the peer's agents.claude.sandbox_mcp allows. Neither or the peer alone: no
+// MCP, no error. The run alone: refused FAILED_PRECONDITION naming the peer setting. Off, the run is exactly as before: the
+// gate has the model route alone, no credential is made and the guest has no MCP config.
+// On, the gate has the /ahto/ route, the credential is made for the run's repository (none
+// with identity off: the pin alone), and the guest's config names /ahto/mcp with the route's
+// token and never the session.
+func TestDispatchMCPOptIn(t *testing.T) {
+	gw := httptest.NewServer(http.NotFoundHandler())
+	defer gw.Close()
+	for _, c := range []struct {
+		name     string
+		setting  bool
+		flag     bool
+		identity bool
+		noBase   bool
+		on       bool
+		refused  bool
+		peerOff  bool
+	}{
+		{name: "off by default"},
+		{name: "off with identity", identity: true},
+		{name: "peer only", setting: true, identity: true},
+		{name: "run only", flag: true, identity: true, refused: true, peerOff: true},
+		{name: "both, identity on", flag: true, setting: true, identity: true, on: true},
+		{name: "both, identity off", flag: true, setting: true, on: true},
+		{name: "both, no gateway address", flag: true, setting: true, noBase: true, refused: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := peerSettings()
+			s.Claude.SandboxMCP = c.setting
+			box := &fakeBox{}
+			srv, _ := newPeer(t, s, box)
+			var made, revoked []string
+			srv.dispatch.MCPBase = gw.URL
+			if c.noBase {
+				srv.dispatch.MCPBase = ""
+			}
+			srv.dispatch.MCPCredential = func(_ context.Context, repo string, _ time.Duration) (string, func(context.Context), error) {
+				made = append(made, repo)
+				if !c.identity {
+					return "", func(context.Context) {}, nil
+				}
+				return "run-session-secret", func(context.Context) { revoked = append(revoked, repo) }, nil
+			}
+			stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(func(r *agentv1.RunRequest) { r.Mcp = c.flag }))
+			if err == nil {
+				_, err = drain[*agentv1.DispatchResponse](stream)
+			}
+			if c.refused {
+				if code(err) != codes.FailedPrecondition || box.spec.Egress != nil || len(made) != 0 {
+					t.Fatalf("error %v, sandbox made %v", err, box.spec.Egress != nil)
+				}
+				if c.peerOff && !strings.Contains(err.Error(), "agents.claude.sandbox_mcp is off") {
+					t.Errorf("error %v does not name the peer setting", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, modelOnly := box.spec.Egress.Route.(*egress.Handler)
+			argv := fmt.Sprint(box.execs)
+			if !c.on {
+				if !modelOnly || len(made) != 0 || strings.Contains(argv, "--mcp-config") || strings.Contains(argv, "/ahto/") {
+					t.Errorf("off: model-only route %v, credentials %v, guest argv %s", modelOnly, made, argv)
+				}
+				return
+			}
+			if modelOnly {
+				t.Error("on: the gate has no /ahto/ route")
+			}
+			if !slices.Equal(made, []string{testRepo}) || (c.identity && !slices.Equal(revoked, made)) {
+				t.Errorf("credentials made %v, revoked %v, want the run's repository once, revoked", made, revoked)
+			}
+			if !strings.Contains(argv, "--strict-mcp-config") || !strings.Contains(argv, "--mcp-config") ||
+				!strings.Contains(argv, "http://"+wire.ProxyAddr+"/ahto/mcp") || !strings.Contains(argv, "Bearer ") {
+				t.Errorf("the guest's config does not name the route: %s", argv)
+			}
+			if strings.Contains(fmt.Sprintf("%+v %+v %q", box.spec, box.execs, box.in), "run-session-secret") {
+				t.Error("the guest was given the ahto session")
+			}
+		})
+	}
+	// The flag is for a run on a peer: a local run refuses it.
+	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
+	if _, _, err := srv.start(context.Background(), &agentv1.RunRequest{Name: Claude, Prompt: "x", Mcp: true}, JobRun); code(err) != codes.InvalidArgument {
+		t.Errorf("a local run with mcp: %v, want INVALID_ARGUMENT", err)
+	}
+}
+
+// agents.<name>.sandbox_mcp is claude's only, and off by default.
+func TestSandboxMCPSetting(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	if s.Claude.SandboxMCP {
+		t.Error("sandbox_mcp is on by default")
+	}
+	s.Claude.SandboxMCP = true
+	if err := s.Validate(); err != nil && strings.Contains(err.Error(), "sandbox_mcp") {
+		t.Errorf("claude: %v", err)
+	}
+	s.Codex.SandboxMCP = true
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "codex.sandbox_mcp") {
+		t.Errorf("codex: %v, want sandbox_mcp refused", err)
 	}
 }

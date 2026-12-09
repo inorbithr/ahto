@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"io"
 	"net/http"
 	"slices"
@@ -64,7 +65,7 @@ func (a *chatAgent) Check(ctx context.Context) Status {
 	defer cancel()
 	resp, err := a.do(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
-		return Status{Reason: err.Error()}
+		return Status{Reason: redact.Values(err.Error(), a.secrets())}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var list struct {
@@ -122,6 +123,8 @@ func (a *chatAgent) noTools(ctx context.Context) string {
 	return fmt.Sprintf("model %s has no tool calling (capabilities: %s), so MCP tools would never run; use a model with the tools capability, such as %s",
 		a.cfg.Model, strings.Join(show.Capabilities, ", "), OllamaDefault)
 }
+
+func (a *chatAgent) secrets() []string { return agentSecrets(a.cfg, a.mcp) }
 
 // do sends one request to the API. A status other than 200 is an error with the API's
 // own message; the key never appears in it.
@@ -241,7 +244,7 @@ func (a *chatAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if a.cfg.Auth == AuthAPIKey && a.cfg.APIKey == "" {
 		return nil, fmt.Errorf("%w: agents.%s.api_key is empty", ErrNotReady, settingKey(a.name, a.kind))
 	}
-	em := newEmitter(ctx)
+	em := newEmitter(ctx, a.secrets()...)
 	go func() {
 		timeout := a.cfg.Timeout
 		if timeout <= 0 {
@@ -252,7 +255,7 @@ func (a *chatAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 		text, err := a.loop(runCtx, t, em)
 		switch {
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
-			err = fmt.Errorf("agent: timed out after %s", timeout)
+			err = timeoutError(settingKey(a.name, a.kind), timeout)
 		case ctx.Err() != nil:
 			err = ctx.Err()
 		}

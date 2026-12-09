@@ -165,3 +165,17 @@ func TestRecordedListen(t *testing.T) {
 		t.Errorf("record of a process that is gone: %q", got)
 	}
 }
+
+// An unclean end with no OOM and no memory pressure still gets a cause line that says the
+// cgroup did not do it (issue 1334), instead of an empty one.
+func TestCauseWithoutOOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	c := &clock{time.Date(2026, 12, 9, 1, 35, 0, 0, time.UTC)}
+	cg := sysmem.Cgroup{Limit: 4000 << 20, Current: 1000 << 20}
+	r, _ := start(t, path, c, cg)
+	r.Abandon()
+	_, rep := start(t, path, c, cg)
+	if !rep.Unclean() || !strings.Contains(rep.Cause(), "the cgroup did not kill it") {
+		t.Errorf("cause = %q", rep.Cause())
+	}
+}

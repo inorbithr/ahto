@@ -376,7 +376,7 @@ printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' 
 	slow := fakeCLI(t, `sleep 30`)
 	start := time.Now()
 	_, err = Collect(ctx, mustRun(ctx, t, newCodex(Config{Binary: slow, Sandbox: SandboxReadOnly, Timeout: 300 * time.Millisecond}, nil, true)))
-	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") {
+	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") || !strings.Contains(err.Error(), "agents.codex.timeout") {
 		t.Errorf("timeout: %v", err)
 	}
 	if d := time.Since(start); d > 3*time.Second {
@@ -484,7 +484,7 @@ case "$ANTHROPIC_BASE_URL" in http://127.0.0.1:*) ;; *) exit 5 ;; esac
 [ ${#ANTHROPIC_API_KEY} -eq 43 ] || exit 6
 curl -sf "$ANTHROPIC_BASE_URL/v1/messages" && exit 9
 body=$(curl -sf -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/v1/messages") || exit 7
-printf '{"type":"result","result":"%s %s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body" "$ANTHROPIC_API_KEY"`)
+printf '{"type":"result","result":"%s %s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body" "$(printf %s "$ANTHROPIC_API_KEY" | tr 'a-zA-Z' 'b-zaB-ZA')"`) // shifted (no rev on every host): the real token is masked in the events
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not on PATH")
 	}
@@ -537,7 +537,7 @@ case "$base" in http://127.0.0.1:*/v1) ;; *) exit 5 ;; esac
 case "$NO_PROXY" in 127.0.0.1*) ;; *) exit 8 ;; esac
 curl -sf -X POST -H "Authorization: Bearer wrong" "$base/responses" && exit 9
 body=$(curl -sf -X POST -H "Authorization: Bearer $CODEX_API_KEY" "$base/responses") || exit 7
-printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s %s"}}\n' "$base" "$body" "$CODEX_API_KEY"
+printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s %s"}}\n' "$base" "$body" "$(printf %s "$CODEX_API_KEY" | tr 'a-zA-Z' 'b-zaB-ZA')"
 echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not on PATH")
@@ -704,5 +704,39 @@ func TestClaudeInitKeySource(t *testing.T) {
 	p.line([]byte(`{"type":"result","result":"x"}`))
 	if len(got) != 2 || got[0] != "none" || got[1] != "" {
 		t.Errorf("OnInit saw %q", got)
+	}
+}
+
+// A CLI that prints the run's plain proxy token, on stdout or on stderr, shows the mask
+// in the events and the error, never the token (#1321).
+func TestCLIProxyTokenMasked(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		script string
+		fails  bool
+	}{
+		"stdout": {`printf '{"type":"result","result":"tok %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_API_KEY"`, false},
+		"stderr": {`echo "bad $ANTHROPIC_API_KEY" >&2; exit 3`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved := filepath.Join(t.TempDir(), "token")
+			cli := fakeCLI(t, `printf %s "$ANTHROPIC_API_KEY" > `+saved+"\n"+tc.script)
+			a := newClaude(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: cli, Timeout: time.Minute}, nil, true)
+			r, err := Collect(ctx, mustRun(ctx, t, a))
+			tok, _ := os.ReadFile(saved)
+			if len(tok) == 0 {
+				t.Fatal("the CLI saw no token")
+			}
+			all := r.Text
+			if err != nil {
+				all += err.Error()
+			}
+			for _, e := range r.Events {
+				all += e.Text
+			}
+			if strings.Contains(all, string(tok)) || !strings.Contains(all, "[secret]") || (err != nil) != tc.fails {
+				t.Errorf("err %v, events %q", err, all)
+			}
+		})
 	}
 }

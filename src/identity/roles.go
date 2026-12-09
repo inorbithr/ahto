@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"iter"
+	"strings"
+	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -12,6 +14,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// grantMax is the longest a grant may be given for.
+const grantMax = 365 * 24 * time.Hour
 
 var errLastAdmin = status.Error(codes.FailedPrecondition, "the network keeps at least one admin: grant admin to another person first")
 
@@ -112,48 +117,154 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	if err != nil {
 		return nil, err
 	}
-	if roles&RoleTasksWrite != 0 && req.GetResource() != "" {
-		// A task request names no repository, so a scoped task grant would allow nothing
-		// (atlas/rfc/0047, D3).
-		return nil, status.Error(codes.InvalidArgument, "tasks.write is network-wide: leave resource empty")
+	if roles&RoleRunsDispatch != 0 && req.GetResource() != "" {
+		// An agent request names no repository, so a scoped grant of it would allow nothing
+		// (atlas/rfc/0047, D3). A task request names tasks, which resolve to a repository, so
+		// tasks.write may be scoped.
+		return nil, status.Error(codes.InvalidArgument, "runs.dispatch is network-wide: leave resource empty")
 	}
-	raw, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{principal(req.GetPrincipalId()), []byte(req.GetResource())}}, cur.cred, "")
+	var expires time.Time
+	if ttl := req.GetTtl().AsDuration(); req.GetTtl() != nil && ttl != 0 {
+		if ttl < 0 || ttl > grantMax || roles&RoleAdmin != 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "a grant lasts up to %v, and network.admin does not expire", grantMax)
+		}
+		expires = s.now().Add(ttl)
+		// A node that does not read a grant's expiry would keep the grant for ever, so the log
+		// is fenced to the reader that does first, once (atlas/rfc/0047, D9).
+		if s.log.Snapshot().Rotation().MinReader < p2p.ExpiryReader {
+			if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ExpiryReader}, cur.cred, "needed by a grant with an expiry"); err != nil {
+				return nil, err
+			}
+		}
+	}
+	d := p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{principal(req.GetPrincipalId()), []byte(req.GetResource())}}
+	if !expires.IsZero() {
+		d.Expires = uint64(expires.Unix()) //nolint:gosec // a future time
+	}
+	raw, err := s.write(d, cur.cred, "")
 	if err != nil {
 		return nil, err
 	}
 	h := sha256.Sum256(raw)
-	return &identityv1.GrantRoleResponse{Grant: &identityv1.Grant{
-		Id: hex.EncodeToString(h[:]), PrincipalId: req.GetPrincipalId(), Role: rolePB(roles), Resource: req.GetResource(), Grants: grantNames(roles),
-	}}, nil
+	out := &identityv1.Grant{Id: hex.EncodeToString(h[:]), PrincipalId: req.GetPrincipalId(), Role: rolePB(roles), Resource: req.GetResource(), Grants: grantNames(roles)}
+	if !expires.IsZero() {
+		out.ExpiresAt = stamp(time.Unix(int64(d.Expires), 0)) //nolint:gosec // as above
+	}
+	return &identityv1.GrantRoleResponse{Grant: out}, nil
 }
 
-// RevokeRole takes back one grant, by the grant's id; roles another grant gives stay. Admin taken from the
-// last person who holds it is refused when the entry applies. The gateway lets only an
-// admin call it.
+// RevokeRole takes roles back, by one entry's id or by a person and the grants to take back
+// (atlas/rfc/0047, P2); roles another entry gives stay. Admin taken from the last person who
+// holds it is refused when the entry applies. The gateway lets only an admin call it.
 func (s *Service) RevokeRole(ctx context.Context, req *identityv1.RevokeRoleRequest) (*identityv1.RevokeRoleResponse, error) {
 	cur, err := s.signedIn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	d, err := s.ungrant(req.GetGrantId())
+	var steps []revokeStep
+	switch byID, byName := req.GetGrantId() != "", req.GetPrincipalId() != "" || len(req.GetGrants()) > 0; {
+	case byID == byName:
+		return nil, status.Error(codes.InvalidArgument, "name one grant by grant_id, or a person by principal_id with the grants to take back")
+	case byID:
+		st, err := s.ungrant(req.GetGrantId())
+		if err != nil {
+			return nil, err
+		}
+		steps = []revokeStep{st}
+	default:
+		if steps, err = s.ungrantBits(req.GetPrincipalId(), req.GetGrants()); err != nil {
+			return nil, err
+		}
+	}
+	// An ungrant of a join is a rule of reader 6: the log is fenced to it first, once, so a
+	// node that does not know it authorizes nothing instead of reading the entry as a grant's.
+	for _, st := range steps {
+		if st.join && s.log.Snapshot().Rotation().MinReader < p2p.UngrantJoinReader {
+			if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.UngrantJoinReader}, cur.cred, "needed by the ungrant of a join"); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	resp := &identityv1.RevokeRoleResponse{}
+	for _, st := range steps {
+		// The roles an entry gave beyond the ones taken back are granted again first, so
+		// that if the ungrant is refused (the last admin) nothing was lost.
+		if st.keep != 0 {
+			if _, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(st.keep), Expires: st.exp, F: [][]byte{st.principal, []byte(st.glob)}}, cur.cred, ""); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := s.write(st.draft, cur.cred, ""); err != nil {
+			return nil, err
+		}
+		resp.GrantIds = append(resp.GrantIds, st.id)
+	}
+	return resp, nil
+}
+
+// revokeStep is one entry to take back: the ungrant, whether it names a join, and the roles
+// of that entry that stay, to be granted again on the same glob.
+type revokeStep struct {
+	draft     p2p.Draft
+	id        string
+	join      bool
+	principal []byte
+	glob      string
+	keep      p2p.RoleSet
+	exp       uint64 // unix seconds the kept grant ends, 0 never: the re-grant carries the entry's own
+}
+
+// ungrant is the step that takes back the entry whose id is grantID: a grant entry, or the
+// join that admitted the person with an invite's roles.
+func (s *Service) ungrant(grantID string) (revokeStep, error) {
+	id, err := hex.DecodeString(grantID)
+	if err != nil || len(id) != sha256.Size {
+		return revokeStep{}, status.Error(codes.InvalidArgument, "a grant id is the hex SHA-256 of its entry")
+	}
+	g, _, ok := s.find(func(e p2p.EntryV2, h [32]byte) bool {
+		return (e.Kind == p2p.KindGrant || e.Kind == p2p.KindJoin) && h == [32]byte(id)
+	})
+	if !ok {
+		return revokeStep{}, status.Error(codes.NotFound, "no such grant")
+	}
+	who := g.F[0] // a grant names its principal first; a join names the invite, then the person
+	if g.Kind == p2p.KindJoin {
+		who = g.F[1]
+	}
+	return revokeStep{draft: p2p.Draft{Kind: p2p.KindUngrant, F: [][]byte{who, id}}, id: grantID, join: g.Kind == p2p.KindJoin}, nil
+}
+
+// ungrantBits is the steps that take the grants named from principalID: one ungrant for
+// every entry (a grant or the join) that gives it one of them, each keeping what else that
+// entry gave. NotFound when the person holds none.
+func (s *Service) ungrantBits(principalID string, names []string) ([]revokeStep, error) {
+	if principalID == "" || len(names) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "name the person and the grants to take back")
+	}
+	bits, err := grantBits(names)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.write(d, cur.cred, ""); err != nil {
-		return nil, err
-	}
-	return &identityv1.RevokeRoleResponse{}, nil
-}
-
-// ungrant is the entry that takes back the grant whose id is grantID.
-func (s *Service) ungrant(grantID string) (p2p.Draft, error) {
-	id, err := hex.DecodeString(grantID)
-	if err != nil || len(id) != sha256.Size {
-		return p2p.Draft{}, status.Error(codes.InvalidArgument, "a grant id is the hex SHA-256 of its entry")
-	}
-	g, _, ok := s.find(func(e p2p.EntryV2, h [32]byte) bool { return e.Kind == p2p.KindGrant && h == [32]byte(id) })
+	rows, adm, ok := s.audit.sources(s.log, principalID)
 	if !ok {
-		return p2p.Draft{}, status.Error(codes.NotFound, "no such grant")
+		return nil, status.Error(codes.NotFound, "no such person")
 	}
-	return p2p.Draft{Kind: p2p.KindUngrant, F: [][]byte{g.F[0], id}}, nil
+	var steps []revokeStep
+	for _, r := range rows {
+		if r.roles&bits == 0 {
+			continue
+		}
+		if r.exp != 0 && uint64(s.now().Unix()) >= r.exp { //nolint:gosec // now is after 1970
+			continue // already over: it gives nothing now, and a re-grant would bring it back
+		}
+		steps = append(steps, revokeStep{
+			draft: p2p.Draft{Kind: p2p.KindUngrant, F: [][]byte{principal(principalID), r.h[:]}},
+			id:    hex.EncodeToString(r.h[:]), join: r.h == adm, principal: principal(principalID), glob: r.glob, keep: r.roles &^ bits, exp: r.exp,
+		})
+	}
+	if len(steps) == 0 {
+		return nil, status.Errorf(codes.NotFound, "the person holds none of %s", strings.Join(names, ", "))
+	}
+	return steps, nil
 }

@@ -32,7 +32,7 @@ others are off until you set them.
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
-`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset).
+`api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
@@ -171,6 +171,19 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
 
+**ahto's MCP in the sandbox (off by default).** A dispatched run has no ahto tools unless it
+asks and the peer allows. Both are needed: the run asks with `ahto agent run --on <peer> --mcp ...`
+and the peer allows with `agents.claude.sandbox_mcp: true`. A run that asks of a peer with the
+setting off is refused with `FAILED_PRECONDITION` naming `agents.claude.sandbox_mcp`; a peer that
+allows gives MCP only to runs that ask. The run then gets one more
+route at the gate, `/ahto/mcp`, with its own per-run token; the guest's `claude` has one MCP
+server, `ahto`, at that route (`--strict-mcp-config`), read-only on the run's one repository
+(`?pin=1`, see [mcp.md](mcp.md)). With sign-in on, the peer makes a credential for the run that
+reads only that repository and revokes it when the run ends; the guest never sees it. With
+sign-in off the pin is the only protection. The peer needs its gateway on a plain http loopback
+address; otherwise a run that asks is refused with `FAILED_PRECONDITION`. Without both the flag and
+the setting nothing changes: no route, no credential, no MCP config in the guest.
+
 To serve dispatched runs from a model on the peer itself, point `claude` at it. Ollama speaks
 the Anthropic Messages API at `/v1/messages`:
 
@@ -190,6 +203,27 @@ on the peer and sends the request to the loopback address. The microVM cannot op
 that address (the gate refuses addresses that are not public), and the run's `patch` event
 names the host the route really sent to (`127.0.0.1`), not `api.anthropic.com`. With any other
 `base_url` the gate lists that host, not `api.anthropic.com`.
+
+### Try it against a local model on one machine
+
+To test a dispatched run end to end with a model on the sandbox host, use a second gateway as
+the peer and your own gateway as the caller:
+
+1. Start the model server on the sandbox host, bound to `127.0.0.1` (Ollama listens on
+   `127.0.0.1:11434`). A model that only the CPU serves is slow, see the timeout below.
+2. Start a throwaway gateway on that host with its own data directory and a free port, so it
+   never touches your real data: `XDG_DATA_HOME=$(mktemp -d) ahto serve --listen 127.0.0.1:7901 --otlp-listen off --tap-listen off`.
+   Give it the `claude` settings above (`base_url` of the model server), `agents.dispatch.accept: true`, the repository in `agents.dispatch.repos`, and the `firecracker` provider.
+3. On the caller, add that gateway as a peer with a loopback `url` and its `peer_id`, then run
+   `ahto agent run claude --on box --provider firecracker <repo> "<task>"`.
+4. Check the `patch` event: its `hosts` lists `127.0.0.1`, and `refused_hosts` is empty.
+5. Stop the throwaway gateway and delete its data directory.
+
+A run that passes `agents.claude.timeout` (10 minutes by default) ends with
+`agent: timed out after 10m0s: the run hit agents.claude.timeout; raise it for a slow model`.
+A local model on a CPU can need longer than that for a small change (about 10 tokens a second
+for a 35B mixture-of-experts model took 815 s in one trial), so set `agents.claude.timeout` to
+`30m` or more for it.
 
 On the laptop, name the peer:
 

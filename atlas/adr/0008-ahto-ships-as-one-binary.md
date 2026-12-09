@@ -906,3 +906,59 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     `:latest`), `scripts/winget.sh` and the winget job's `if` in `release.yml`.
   - That a pre-release gets no MSI or winget manifest: `scripts/winget.sh`, `release.yml`,
     `.github/workflows/windows.yml` and this ADR's review section.
+
+### v0.2.1 release candidate and decisions (2026-12-08)
+
+- **Asked.** Release v0.2.1 with an overview, proven the way v0.2.0 was, and say plainly what
+  is not in it. No earlier atlas record covered 0.2.1 (searched 2026-12-08).
+- **What ships.** main 080e9374 (#1268) is the release candidate, 136 commits after v0.2.0.
+  The overview is `docs/releases/v0.2.1.md`: the signed-in `ahto ui` and one sign-in path, the
+  `tasks.write`, `source.write` and `runs.dispatch` grants, memory and index stability, the
+  web app's restart handling and home card, Docker restart-loop reporting, and the crawl that
+  follows no redirect to another host. The lake schema is unchanged at 1, so no data migration.
+- **Decided: ship without phone sign-in.** The browser on the same machine signs in. A phone
+  through an invite link and a passkey on an https origin is next, issue #1265. The overview
+  says so.
+- **Decided: publish signs with the token's own S3 key pair.** The temporary-credentials call
+  was refused (Cloudflare error 10000; an Object Read and Write token works only with the S3
+  API), so `bundle publish`, `upload-apt` and `bundle probe` sign with the token's key id and
+  the sha256 of the token, and make no Cloudflare REST call (#1266). The cost: the one-hour,
+  nine-action credential is gone and the pair has the token's bucket permission.
+- **Decided: multipart parts use Content-MD5**, not `x-amz-checksum-sha256`, which R2 refused
+  (#1268). Neither change is user-facing; the overview has one maintainers line.
+- **Decided: the demo memory proof (4 GiB) waits until after the tag**, run on a copy, not on
+  the live demo.
+- **Proof.** ops-check run 48120465479 (built from the candidate, bundle probe, doctor and the
+  dry apt signing) is green. The usable checks are recorded on issue #1198. The rehearsal of
+  release.yml with `tag=v0.2.1` on the tagged commit is still required before the tag.
+- **Not proven.** A real tag run for 0.2.1, the tap PR, the apt and bundle upload, and the
+  demo memory proof.
+
+### ops-check proves the tap token's own write right (#1273, 2026-12-08)
+
+- **Asked.** The tap step read `permissions.push` of the tap repository. For a personal access
+  token that field is the owner's role, not the token's right, so a Contents-read fine-grained
+  token would pass and the release tap job would fail at the push.
+- **Found.** Checked 2026-12-08 against the live API with `POST /repos/{o}/{r}/git/refs`,
+  ref `refs/heads/ops-check-probe`, sha of 40 zeros. On a repo the caller may write (inorbithr/ahto,
+  admin): 422 `{"message":"Object does not exist"}`. On a repo the caller may not write
+  (cli/cli): 404 `{"message":"Not Found"}`. GitHub's reference page for create-a-reference
+  (docs.github.com/en/rest/git/refs, read 2026-12-08) lists 201, 404, 409 and 422 and does not
+  say which message goes with which; the messages above are observed, not documented. A fine-grained token
+  without Contents write is documented to be refused with 403 "Resource not accessible by
+  personal access token"; that case was not run (no such token here). The probe ref was not
+  created in either run.
+- **Decided.** The step treats only 422 with the message "Object does not exist" as proof of
+  write, 403 or 404 as no write, and any other answer (409 empty repo, 422 "Reference already
+  exists" or "Validation failed", 5xx) as no proof and a failure, so an unrelated 422 is never
+  taken as success. It prints `X-Accepted-GitHub-Permissions` when GitHub sends it. A 201 fails
+  the step loudly (the probe must never create a ref). Dropped: `permissions.push`.
+- **Built.** `.github/workflows/ops-check.yml` step `tap`; header comments; CREDENTIALS.md and
+  docs/development.md. The stale "temporary credentials" header comment is now the token's own
+  key pair (see the decision above).
+- **Not proven.** The step with the real `AHTO_TAP_TOKEN`, and the 403 answer of a read-only
+  fine-grained token. The first ops-check run after merge shows both.
+
+### The tap PR body carries the Docs and Monitors lines (2026-12-08)
+
+- **Found, decided, built.** The v0.2.1 tap PR (inorbithr/homebrew-tap#59) needed the `Docs in inorbithr/ahto` and `Monitors` lines by hand, as #55 had. `scripts/tap.sh` now writes both into the body (from a temp file) and `scripts/tap-test.sh` checks them (issue #1278).
