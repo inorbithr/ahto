@@ -55,10 +55,13 @@ type Settings struct {
 	Default string `yaml:"default"`
 	// RunAs is the user the agents' programs (claude, codex) run as, a name or a numeric
 	// uid, so they cannot read what the gateway's user owns: its keys, write token and
-	// sessions. The gateway needs CAP_SETUID, CAP_SETGID and CAP_CHOWN for it; a run it
-	// cannot start as that user fails, it never runs as the gateway's user. The user's home
-	// holds the CLI's sign-in (~/.claude). Empty runs them as the gateway's own user, as
-	// before. Unix only; AHTO_AGENTS_RUN_AS.
+	// sessions. The gateway holds no privilege for it: it starts the helper ahto-runas
+	// (src/runas), the one program with CAP_SETUID and CAP_SETGID, which switches to the
+	// one user its root-owned /etc/ahto/runas names; a run it cannot start that way fails,
+	// it never runs as the gateway's user. The user's home holds the CLI's sign-in
+	// (~/.claude) and must exist, 0700 and the user's, before the gateway starts (the image
+	// makes it). Empty runs them as the gateway's own user, as before. Linux only (the
+	// helper); AHTO_AGENTS_RUN_AS.
 	RunAs string `yaml:"run_as"`
 	// Claude runs the claude CLI.
 	Claude Config `yaml:"claude"`

@@ -55,6 +55,7 @@ type Caller struct {
 	Loopback   bool   // the socket, the Host and any Origin are this machine
 	Trusted    bool   // the socket peer is in protocol.trusted_proxies (allowWrite only)
 	TLS        bool
+	peer       string // the socket peer's address, for Options.RefuseWriteFrom
 	grpc       bool
 	w          http.ResponseWriter
 }

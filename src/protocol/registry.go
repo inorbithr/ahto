@@ -56,6 +56,12 @@ type Options struct {
 	Surfaces []Surface
 	// Public is the program's public mode, which GetInfo reports.
 	Public bool
+	// RefuseWriteFrom, when set, is asked for every write (a non-read-only rpc) whose socket
+	// peer is on this machine, with the peer's address, and a true refuses the write. It
+	// is asked before sign-in and the write token, which a local program can have or read
+	// (the gateway's own page hands out the token). `ahto serve` sets it when
+	// agents.run_as is on, to refuse the agent's user (src/internal/peeruid).
+	RefuseWriteFrom func(peer string) bool
 	// Parsed are the languages the program parses, which GetInfo reports.
 	Parsed []*basev1.ParsedLanguage
 	// RestartsRecent and LastUncleanStop are the restart record GetInfo and /healthz?verbose

@@ -32,17 +32,55 @@ others are off until you set them.
 
 ### Agents in a container
 
-The image `ahto` has no agent program. The image target `claude-release` (or `claude-source`) is
-the same image plus the vendor's `claude` program, pinned to one version and checked by SHA-256
-when the image is built, about 300 MB larger. It sets `AHTO_AGENTS_RUN_AS=agent`: `agents.run_as`
-names the user the agents' programs run as, so a run cannot read what the gateway's user owns
-(its node key, write token and sessions, all mode 0600 in 0700 folders). The gateway starts the
-program as that user, needs CAP_SETUID, CAP_SETGID and CAP_CHOWN for it (the image gives them to
-the `ahto` file), and refuses the run when it cannot; it never falls back to its own user. The
-program's home is `/data/agent`, on the data volume, owned by `agent` and mode 0700: the sign-in
-(`~/.claude/.credentials.json`) lives there and survives a container swap that keeps the volume.
-Start the container with the default capabilities (not `--cap-drop ALL`, and not
-`--security-opt no-new-privileges`, which switches the file capabilities off).
+This is an opt-in image, never the default. The image `ahto` has no agent program. The image
+target `claude-release` (or `claude-source`) is the same image plus the vendor's `claude`
+program, pinned to one version and checked by SHA-256 when the image is built, about 300 MB
+larger. It sets `AHTO_AGENTS_RUN_AS=agent`: `agents.run_as` names the user the agents' programs
+run as, so a run cannot read what the gateway's user owns (its node key, write token and
+sessions, all mode 0600 in 0700 folders).
+
+How the switch works: the gateway holds **no** capability and no setuid file. It starts the
+small helper `/usr/local/bin/ahto-runas`, which alone holds `cap_setuid,cap_setgid` (file
+capabilities; no `cap_chown`) and is `root:ahto` mode 0750, so only the gateway's group can run
+it. The helper refuses any user but the one the root-owned `/etc/ahto/runas` names, refuses uid
+0, gid 0 and the gateway's own uid and gid, clears the supplementary groups, gives up its
+capabilities, sets `no_new_privs`, sets a fixed environment (`HOME`, `USER`, `PATH`, `TMPDIR` and
+`CLAUDE_CONFIG_DIR` are its own; `XDG_*` and `LD_*` are dropped), and runs the program. It makes
+the run's folder under `/data/agent/runs/` (the working folder, `TMPDIR`, and the private MCP
+config the gateway sends it on a pipe) and removes it when the run ends; a run that is killed
+leaves its folder until the next run sweeps it. A run that cannot be started this way is
+refused; it never falls back to the gateway's user.
+
+`/data/agent`, the program's home, is made by the image as root: owned by `agent`, mode 0700. The
+sign-in (`~/.claude/.credentials.json`) lives there and survives a container swap that keeps the
+volume. On a new volume Docker copies it from the image. A volume made by another image has none,
+and the gateway never creates or chowns it: a run is refused until you make it once, as root:
+
+```sh
+docker run --rm --user root --entrypoint install -v <volume>:/data <claude image> \
+  -d -o agent -g agent -m 0700 /data/agent
+```
+
+At each run the gateway and the helper check it without following links: a symbolic link, a
+file, a folder that is not `agent`'s or one open to others is refused.
+
+**Capabilities.** File capabilities are switched off by `--security-opt no-new-privileges`, so
+this image cannot use it: the helper cannot switch and every run is refused. `--cap-drop ALL` must
+keep the two the helper needs: `--cap-drop ALL --cap-add SETUID --cap-add SETGID`. The default set
+works. The gateway process has an empty effective capability set (`CapEff` 0 in
+`/proc/<pid>/status`).
+
+**Known limit: the loopback.** The agent's program shares the container's network with the
+gateway. A gateway needs no sign-in on loopback, so the program can call the gateway's HTTP, gRPC
+and MCP routes at `127.0.0.1`, reads included, and the gateway's own page hands out the write
+token, so the write token does not stop it. One guard exists and is on when `agents.run_as` is
+set: the gateway asks the kernel which user owns the connecting socket (`/proc/net/tcp`, Linux)
+and refuses every write from the run user's uid, or from a loopback peer it cannot place. Reads
+stay open, including everything the repositories hold. That is a guard against the easy abuse,
+not isolation: the program can still read any API the gateway offers without sign-in, and it
+shares the container's network, so it can reach whatever the container can. To keep an agent away
+from the gateway's API, run it in a separate container or a microVM (`sandbox_mcp` and dispatch,
+below), which is the direction for untrusted repositories.
 
 Sign in once, inside the running container, as the `agent` user (the CLI prints a link and asks
 for the code the browser shows, so no browser is needed in the container):
@@ -58,7 +96,7 @@ Then `GET /v1/agents` shows `claude` ready. A subscription sign-in ends after a 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
 `api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
-`agents.run_as` (`AHTO_AGENTS_RUN_AS`) is one key for all agents, not one per agent: the user their programs run as, a name or a uid, never root or the gateway's own user (Unix only; empty runs them as the gateway's user).
+`agents.run_as` (`AHTO_AGENTS_RUN_AS`) is one key for all agents, not one per agent: the user their programs run as, a name or a uid, never root or the gateway's own user or group (Linux, with the helper `ahto-runas` on `PATH`; empty runs them as the gateway's user).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with

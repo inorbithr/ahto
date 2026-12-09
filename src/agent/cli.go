@@ -12,6 +12,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/runas"
 )
 
 // cliAgentBase is what the CLI drivers share: the settings, finding the binary, the
@@ -44,15 +45,16 @@ type keyRoute struct{ url, token string }
 // setRunAs is called by the registry with agents.run_as.
 func (b *cliAgentBase) setRunAs(spec string) { b.runAs = spec }
 
-// runUser resolves agents.run_as and makes its home; nil, nil when it is not set.
+// runUser resolves agents.run_as and checks its home, which the image makes; nil, nil when
+// it is not set. The gateway never makes or changes the home: it is the run user's.
 func (b *cliAgentBase) runUser() (*runUser, error) {
 	if b.runAs == "" {
 		return nil, nil
 	}
 	u, err := lookupRunUser(b.runAs)
 	if err == nil {
-		if err = u.prepareHome(); err != nil {
-			err = fmt.Errorf("agent: run_as home %s: %w", u.home, err)
+		if err = runas.CheckHome(u.home, u.uid); err != nil {
+			err = fmt.Errorf("agent: run_as: %w", err)
 		}
 	}
 	if err != nil {
@@ -156,10 +158,15 @@ func (b *cliAgentBase) startAs(ctx context.Context, t Task, args []string, env [
 		done()
 		return nil, fmt.Errorf("%w: %s is not installed", ErrNotReady, b.cfg.Binary)
 	}
+	dir := t.Dir
 	if u != nil {
-		env = u.env(env)
+		if path, args, env, err = u.command(path, args, env, dir); err != nil {
+			done()
+			return nil, err
+		}
+		dir = "" // the helper sets the working folder
 	}
-	return runProcess(ctx, proc{path: path, args: args, env: env, runAs: u, dir: t.Dir, stdin: stdin, timeout: b.cfg.Timeout, setting: settingKey(b.name, b.kind), done: done, secrets: agentSecrets(b.cfg, b.mcp, token)}, ps)
+	return runProcess(ctx, proc{path: path, args: args, env: env, runAs: u, dir: dir, stdin: stdin, timeout: b.cfg.Timeout, setting: settingKey(b.name, b.kind), done: done, secrets: agentSecrets(b.cfg, b.mcp, token)}, ps)
 }
 
 // keyProxy starts the run's credential proxy in API key mode: a Route to b.api whose

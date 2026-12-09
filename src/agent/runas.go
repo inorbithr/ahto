@@ -4,28 +4,37 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strconv"
-	"strings"
+
+	"github.com/inorbithr/ahto/src/internal/peeruid"
+	"github.com/inorbithr/ahto/src/runas"
 )
 
 // runUser is the account an agent's program runs as (agents.run_as). The program is the
 // vendor's, driven by a model that reads a stranger's repository, so it must not run as the
 // gateway's user: that user owns the node key, the write token and the sessions. A run as
-// another user cannot read what the gateway keeps 0600 in its 0700 folders. The gateway
-// needs CAP_SETUID and CAP_SETGID to start a run as that user (CAP_CHOWN too, to hand it
-// its home and the run's own files); a run that cannot be started as it never falls back
-// to the gateway's user.
+// another user cannot read what the gateway keeps 0600 in its 0700 folders.
+//
+// The gateway holds no privilege for this. It starts the helper ahto-runas (src/runas),
+// the one program with CAP_SETUID and CAP_SETGID, which only the gateway's group can run
+// and which switches to the one user its root-owned config names. A run that cannot be
+// started that way never falls back to the gateway's user.
 type runUser struct {
 	uid, gid uint32
+	name     string
 	home     string
+	// mcp is this run's private MCP config JSON, when its servers carry headers or env. It
+	// goes to the helper on a pipe and never touches the gateway's disk; privateMCPConfig
+	// sets it, and a runUser is made per run.
+	mcp string
 }
 
-// lookupRunUser resolves spec, a user name or a numeric uid. It refuses root and the
-// gateway's own user, which would be no separation at all, and a home that is not an
-// absolute path.
+// lookupRunUser resolves spec, a user name or a numeric uid, and refuses what is no
+// separation at all (checkRunUser).
 func lookupRunUser(spec string) (*runUser, error) {
 	u, err := user.Lookup(spec)
 	if err != nil {
@@ -40,56 +49,53 @@ func lookupRunUser(spec string) (*runUser, error) {
 			return nil, fmt.Errorf("agent: run_as %q: %w", spec, err)
 		}
 	}
+	return checkRunUser(spec, u, os.Geteuid(), os.Getegid())
+}
+
+// checkRunUser refuses root (uid or gid 0), the gateway's own user or group, and a home
+// that is not a clean absolute path. spec names the user in the errors.
+func checkRunUser(spec string, u *user.User, euid, egid int) (*runUser, error) {
 	uid, uerr := strconv.ParseUint(u.Uid, 10, 32)
 	gid, gerr := strconv.ParseUint(u.Gid, 10, 32)
 	switch {
 	case uerr != nil || gerr != nil:
 		return nil, fmt.Errorf("agent: run_as %q: no numeric uid and gid", spec)
-	case uid == 0:
-		return nil, fmt.Errorf("agent: run_as %q is root", spec)
-	case uid == uint64(os.Geteuid()):
-		return nil, fmt.Errorf("agent: run_as %q is the user the gateway runs as; use another one", spec)
-	case !filepath.IsAbs(u.HomeDir):
-		return nil, fmt.Errorf("agent: run_as %q has no home folder", spec)
+	case uid == 0 || gid == 0:
+		return nil, fmt.Errorf("agent: run_as %q is root (uid %d, gid %d)", spec, uid, gid)
+	case int(uid) == euid || int(gid) == egid:
+		return nil, fmt.Errorf("agent: run_as %q shares the uid or gid the gateway runs as; use another user and group", spec)
+	case !filepath.IsAbs(u.HomeDir) || filepath.Clean(u.HomeDir) != u.HomeDir:
+		return nil, fmt.Errorf("agent: run_as %q has no clean absolute home folder", spec)
 	}
-	return &runUser{uid: uint32(uid), gid: uint32(gid), home: filepath.Clean(u.HomeDir)}, nil
+	return &runUser{uid: uint32(uid), gid: uint32(gid), name: u.Username, home: u.HomeDir}, nil
 }
 
-// env is a run's environment as this user: the gateway's home and per-user folders
-// (XDG_*, which in the image point into the gateway's data) are replaced by this user's.
-func (u *runUser) env(env []string) []string {
-	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
-		k, _, _ := strings.Cut(kv, "=")
-		return k == "HOME" || k == "USER" || k == "LOGNAME" || strings.HasPrefix(k, "XDG_")
-	})
-	name := filepath.Base(u.home)
-	if n, err := user.LookupId(strconv.FormatUint(uint64(u.uid), 10)); err == nil {
-		name = n.Username
-	}
-	return append(out, "HOME="+u.home, "USER="+name, "LOGNAME="+name)
-}
-
-// chown hands path to this user.
-func (u *runUser) chown(path string) error {
-	return os.Chown(path, int(u.uid), int(u.gid))
-}
-
-// prepareHome makes the user's home (where the CLI keeps its sign-in and settings) and
-// hands it over, 0700, so only this user reads the sign-in. It is safe to repeat. A home
-// that others can read is tightened while the gateway still owns it; once it is the run
-// user's, the gateway cannot chmod it, so a loose one is refused.
-func (u *runUser) prepareHome() error {
-	if err := os.MkdirAll(u.home, 0o700); err != nil {
-		return err
-	}
-	fi, err := os.Stat(u.home)
+// command is the helper's start of the program path with args as this user, in cwd (empty:
+// a scratch folder the helper makes and removes). env loses what the helper owns.
+func (u *runUser) command(path string, args, env []string, cwd string) (helper string, hargs, henv []string, err error) {
+	helper, err = exec.LookPath(runas.Helper)
 	if err != nil {
-		return err
+		return "", nil, nil, fmt.Errorf("%w: agents.run_as needs %s on PATH (the claude image has it): %w", ErrNotReady, runas.Helper, err)
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		if err := os.Chmod(u.home, 0o700); err != nil { //nolint:gosec // G302: a folder, 0700 is the private mode
-			return fmt.Errorf("it is open to others (mode %#o) and cannot be tightened: %w", fi.Mode().Perm(), err)
-		}
+	return helper, runas.Argv(runas.Options{User: u.name, Cwd: cwd, HasMCP: u.mcp != "", Program: path, ProgramArg: args}), runas.Filter(env), nil
+}
+
+// RefuseWriteFrom is protocol.Options.RefuseWriteFrom for agents.run_as spec: it refuses a
+// write whose loopback peer belongs to the run user, or whose owner the kernel does not
+// list (it fails closed). The agent's program shares the container's loopback with the
+// gateway, which needs no sign-in there, so without this it could call the gateway's API,
+// writes included. It returns nil, no guard, when spec is empty, names no usable user (no
+// run can start then), or the system cannot say who owns a socket (not Linux).
+func RefuseWriteFrom(spec string) func(peer string) bool {
+	if spec == "" || runtime.GOOS != "linux" {
+		return nil
 	}
-	return u.chown(u.home)
+	u, err := lookupRunUser(spec)
+	if err != nil {
+		return nil
+	}
+	return func(peer string) bool {
+		uid, ok := peeruid.Of(peer)
+		return !ok || uid == u.uid
+	}
 }

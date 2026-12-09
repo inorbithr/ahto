@@ -68,19 +68,13 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		done = func() {}
 	}
 	dir, cleanup := p.dir, done
-	if dir == "" {
+	if dir == "" && p.runAs == nil { // a run as another user gets its folder from the helper
 		d, err := os.MkdirTemp("", "ahto-agent-*")
 		if err != nil {
 			done()
 			return nil, err
 		}
 		dir, cleanup = d, func() { _ = os.RemoveAll(d); done() }
-		if p.runAs != nil { // the empty folder is the CLI's working folder, so it is the CLI's
-			if err := p.runAs.chown(d); err != nil {
-				cleanup()
-				return nil, fmt.Errorf("agent: run_as: %w", err)
-			}
-		}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	if p.timeout > 0 {
@@ -90,13 +84,6 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
 	cmd.Stdin = strings.NewReader(p.stdin)
 	procgroup.Kill(cmd)
-	if p.runAs != nil {
-		if err := procgroup.RunAs(cmd, p.runAs.uid, p.runAs.gid); err != nil {
-			cancel()
-			cleanup()
-			return nil, fmt.Errorf("agent: run_as: %w", err)
-		}
-	}
 	errTail := &tail.Buffer{Max: stderrTail}
 	cmd.Stderr = errTail
 	out, err := cmd.StdoutPipe()
@@ -105,10 +92,28 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		cleanup()
 		return nil, err
 	}
+	// A run as another user hands its private MCP config to the helper on a pipe.
+	var mcpR, mcpW *os.File
+	if p.runAs != nil && p.runAs.mcp != "" {
+		var perr error
+		if mcpR, mcpW, perr = os.Pipe(); perr != nil {
+			cancel()
+			cleanup()
+			return nil, perr
+		}
+		cmd.ExtraFiles = []*os.File{mcpR} // descriptor runas.MCPFd of the helper
+	}
 	if err := cmd.Start(); err != nil {
+		if mcpR != nil {
+			_, _ = mcpR.Close(), mcpW.Close()
+		}
 		cancel()
 		cleanup()
 		return nil, fmt.Errorf("agent: starting %s: %w", p.path, err)
+	}
+	if mcpR != nil {
+		_ = mcpR.Close()
+		go func() { _, _ = io.WriteString(mcpW, p.runAs.mcp); _ = mcpW.Close() }()
 	}
 	em := newEmitter(ctx, p.secrets...)
 	go func() {

@@ -64,6 +64,9 @@ type Stream struct {
 // is on this machine (Caller.Loopback) or its socket peer is in protocol.trusted_proxies
 // (atlas/adr/0071). A configured write token still decides alone, as before.
 func (g *Gateway) allowWrite(c *Caller) error {
+	if c != nil && g.opts.RefuseWriteFrom != nil && loopback.Addr(c.peer) && g.opts.RefuseWriteFrom(c.peer) {
+		return errLocalProgram
+	}
 	if g.opts.Authorize != nil || c == nil {
 		return nil
 	}
@@ -114,6 +117,11 @@ func (g *Gateway) trustedPeer(addr string) bool {
 // errRemoteWrite is the refusal of a write on a gateway open to the network with sign-in
 // off, from a caller that is not on this machine and carries no write token.
 var errRemoteWrite = status.Error(codes.PermissionDenied, "this gateway is open to the network and sign-in is off, so it refuses writes from other machines. Fix one of: turn sign-in on, set protocol.write_token and send it in the Ahto-Write header, or make the call from the machine that runs the gateway (a proxy on that machine can be named in protocol.trusted_proxies)")
+
+// errLocalProgram is the refusal of a write from the user the agents' programs run as
+// (agents.run_as): that program shares the gateway's loopback, which needs no sign-in, so
+// it may read and use the MCP route but not write.
+var errLocalProgram = status.Error(codes.PermissionDenied, "writes are refused for the user the agents' programs run as (agents.run_as)")
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.

@@ -120,45 +120,56 @@ RUN set -eu; \
 	echo "${sum}  /claude" | sha256sum -c -; \
 	chmod 0755 /claude
 
+# The helper that switches users (agents.run_as, src/runas): a small static program, the
+# only one in the image with file capabilities. Built from the standard library only.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS runas-build
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY third_party/xid third_party/xid
+COPY src/runas src/runas
+COPY entrypoint/runas entrypoint/runas
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags "-s -w" -o /ahto-runas ./entrypoint/runas
+
 # The agent user: the claude program runs as it, never as ahto (agents.run_as, RFC 0016).
 # ahto owns the node key, the write token and the sessions in /data; this user cannot read
-# them, and its home, /data/agent, on the same volume, holds the sign-in. ahto makes the
-# home on first use (it needs CAP_CHOWN for that, and CAP_SETUID and CAP_SETGID to start
-# the program as this user: the file capabilities set below, which a container started with
-# --cap-drop or --security-opt no-new-privileges takes away, and no run then starts).
+# them, and its home, /data/agent, on the same volume, holds the sign-in.
+#   - The gateway (user ahto) holds NO capability. It starts /usr/local/bin/ahto-runas, which
+#     is root:ahto 0750 (only the gateway's group can run it) and carries the file
+#     capabilities cap_setuid,cap_setgid and nothing else (no cap_chown). It refuses any user
+#     but the one /etc/ahto/runas names, root and the gateway's own uid or gid, clears the
+#     groups, sets a fixed environment, makes and removes the run's folder under /data/agent,
+#     and runs the program as agent.
+#   - /data/agent is made here, as root, owned by agent, 0700. On a new volume Docker copies
+#     it with the owner and mode. On a volume that has none the helper refuses the run; make
+#     it once as root (docs/agents.md). The gateway never creates or chowns it.
+#   - File capabilities do not work under no-new-privileges: a container started with
+#     --security-opt no-new-privileges cannot run the helper, and every run is refused. With
+#     --cap-drop ALL add back --cap-add SETUID --cap-add SETGID, for the helper only.
 # /etc/claude-code/managed-settings.json is root-owned: the version stays the pinned one.
 FROM base AS claude-agent
 USER root
 RUN apk add --no-cache bash \
 	&& addgroup -S -g 10002 agent \
 	&& adduser -S -u 10002 -G agent -h /data/agent -s /sbin/nologin agent \
-	&& chmod 0700 /data/agent \
-	&& install -d /etc/claude-code \
+	&& install -d -o agent -g agent -m 0700 /data/agent \
+	&& install -d /etc/ahto /etc/claude-code \
+	&& printf 'agent\n' > /etc/ahto/runas \
 	&& printf '{"env":{"DISABLE_UPDATES":"1","DISABLE_AUTOUPDATER":"1"}}\n' > /etc/claude-code/managed-settings.json
 COPY --from=claude-dl /claude /usr/local/bin/claude
+COPY --from=runas-build --chown=root:ahto --chmod=0750 /ahto-runas /usr/local/bin/ahto-runas
+RUN apk add --no-cache libcap-setcap \
+	&& setcap cap_setuid,cap_setgid+ep /usr/local/bin/ahto-runas \
+	&& apk del libcap-setcap
 ENV AHTO_AGENTS_RUN_AS=agent
 
-# The ahto binary carries the capabilities, set in a stage of its own so the binary is not
-# copied into a second layer (BuildKit keeps the file capability through COPY --from).
-FROM base AS claude-cap-release
-ARG TARGETARCH
-USER root
-RUN apk add --no-cache libcap-setcap
-COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
-RUN setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
-
-FROM base AS claude-cap-source
-USER root
-RUN apk add --no-cache libcap-setcap
-COPY --from=build /src/dist/ahto /usr/local/bin/ahto
-RUN setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
-
 FROM claude-agent AS claude-release
-COPY --from=claude-cap-release /usr/local/bin/ahto /usr/local/bin/ahto
+ARG TARGETARCH
+COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
 USER ahto
 
 FROM claude-agent AS claude-source
-COPY --from=claude-cap-source /usr/local/bin/ahto /usr/local/bin/ahto
+COPY --from=build /src/dist/ahto /usr/local/bin/ahto
 USER ahto
 
 # Target source, the default and the last stage: the binary built above.

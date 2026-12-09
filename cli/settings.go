@@ -277,6 +277,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 	}
 	opts.Local = local
+	// An agent's program run as another user (agents.run_as) shares this machine's loopback;
+	// it may use the MCP route but not write through the API (atlas/studies/0065).
+	opts.RefuseWriteFrom = agent.RefuseWriteFrom(cfg.Agents.RunAs)
 	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
 		closeBack()

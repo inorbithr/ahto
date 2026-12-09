@@ -16,6 +16,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/runas"
 )
 
 // claudeAgent runs `claude -p` with stream-json output.
@@ -77,7 +78,8 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 // privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a
 // server has headers or env, which are secrets that must not show on the command line.
 // The file is removed when the run ends, through the done it returns. A run as another user
-// (u, agents.run_as) gets the file handed to it, still 0600.
+// (u, agents.run_as) writes no file here: the JSON goes to u.mcp, which the helper gets on a
+// pipe and writes, 0600, in the run's own folder, which it removes with the run.
 func privateMCPConfig(args []string, servers map[string]MCPServer, done func(), u *runUser) ([]string, func(), error) {
 	i := slices.Index(args, "--mcp-config")
 	if i < 0 || !slices.ContainsFunc(slices.Collect(maps.Values(servers)), func(s MCPServer) bool {
@@ -85,12 +87,15 @@ func privateMCPConfig(args []string, servers map[string]MCPServer, done func(), 
 	}) {
 		return args, done, nil
 	}
+	if u != nil {
+		u.mcp = args[i+1]
+		args = slices.Clone(args)
+		args[i+1] = runas.MCPConfig
+		return args, done, nil
+	}
 	f, err := os.CreateTemp("", "ahto-mcp-*.json") // mode 0600
 	if err == nil {
 		_, err = f.WriteString(args[i+1])
-		if err == nil && u != nil {
-			err = u.chown(f.Name())
-		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
