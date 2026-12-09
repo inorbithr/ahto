@@ -460,3 +460,66 @@ func TestChatToolAndSplitSecret(t *testing.T) {
 		t.Errorf("result masked %v, deltas %q", gotResult, deltas)
 	}
 }
+
+func drainEvents(e *emitter) string {
+	var out string
+	for ev := range e.ch {
+		out += ev.Kind + ":" + ev.Text + "|"
+	}
+	return out
+}
+
+// The emitter holds the end of a stream back, and sends it before the next other event
+// and at the end, on an error too; a key split across deltas, in an escaped form too,
+// never shows; keep cannot panic on short text or no secret (#1321).
+func TestEmitterHoldsDeltas(t *testing.T) {
+	ctx := context.Background()
+	key := `abc"defghijk`
+	esc := `abc\"defghijk`
+
+	e := newEmitter(ctx, key)
+	e.send(Event{Kind: EventDelta, Text: "xx" + esc[:12]})
+	e.send(Event{Kind: EventDelta, Text: esc[12:] + " end"})
+	e.send(Event{Kind: EventText, Text: "x"})
+	e.finish("done", nil, nil)
+	got := drainEvents(e)
+	if joined := strings.ReplaceAll(strings.Split(got, "|text:")[0], "|delta:", ""); joined != "delta:xx[secret] end" {
+		t.Errorf("split escaped key: %q", got)
+	}
+
+	// finish flushes what is held, on an error too.
+	for _, err := range []error{nil, errors.New("boom")} {
+		e = newEmitter(ctx, key)
+		e.send(Event{Kind: EventDelta, Text: "tail"})
+		e.finish("", err, nil)
+		if got := drainEvents(e); !strings.HasPrefix(got, "delta:tail|") {
+			t.Errorf("finish(%v) did not flush: %q", err, got)
+		}
+	}
+
+	// A non-delta event is sent after the held text.
+	e = newEmitter(ctx, key)
+	e.send(Event{Kind: EventDelta, Text: "tail"})
+	e.send(Event{Kind: EventText, Text: "x"})
+	e.finish("", nil, nil)
+	if got := drainEvents(e); !strings.HasPrefix(got, "delta:tail|text:x|") {
+		t.Errorf("flush before text: %q", got)
+	}
+
+	e = &emitter{ctx: ctx, secrets: []string{key}} // reach 0: nothing to hold, nothing to cut
+	if got := e.keep("ab"); got != "ab" || e.held != "" {
+		t.Errorf("keep without reach: %q held %q", got, e.held)
+	}
+	e = newEmitter(ctx)
+	// Short text, one byte, empty, and no secret: no panic.
+	for _, secrets := range [][]string{{key}, nil, {"short"}} {
+		e = newEmitter(ctx, secrets...)
+		for _, d := range []string{"", "a", "é", "ab"} {
+			e.send(Event{Kind: EventDelta, Text: d})
+		}
+		e.finish("", nil, nil)
+		if got := strings.ReplaceAll(strings.ReplaceAll(drainEvents(e), "|", ""), "delta:", ""); got != "aéabdone:" {
+			t.Errorf("secrets %v: %q", secrets, got)
+		}
+	}
+}

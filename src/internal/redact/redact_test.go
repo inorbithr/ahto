@@ -64,3 +64,13 @@ func TestValuesOverlap(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestValuesBare(t *testing.T) {
+	got := Values("a Bearer abcdefgh-1234 b abcdefgh-1234", []string{"Bearer abcdefgh-1234"})
+	if got != "a [secret] b [secret]" {
+		t.Errorf("got %q", got)
+	}
+	if n := Reach([]string{`a"bcdefghi`}); n != len(`a\"bcdefghi`) && n != len("a%22bcdefghi") {
+		t.Errorf("reach %d", n)
+	}
+}

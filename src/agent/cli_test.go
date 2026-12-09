@@ -706,3 +706,37 @@ func TestClaudeInitKeySource(t *testing.T) {
 		t.Errorf("OnInit saw %q", got)
 	}
 }
+
+// A CLI that prints the run's plain proxy token, on stdout or on stderr, shows the mask
+// in the events and the error, never the token (#1321).
+func TestCLIProxyTokenMasked(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		script string
+		fails  bool
+	}{
+		"stdout": {`printf '{"type":"result","result":"tok %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_API_KEY"`, false},
+		"stderr": {`echo "bad $ANTHROPIC_API_KEY" >&2; exit 3`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved := filepath.Join(t.TempDir(), "token")
+			cli := fakeCLI(t, `printf %s "$ANTHROPIC_API_KEY" > `+saved+"\n"+tc.script)
+			a := newClaude(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: cli, Timeout: time.Minute}, nil, true)
+			r, err := Collect(ctx, mustRun(ctx, t, a))
+			tok, _ := os.ReadFile(saved)
+			if len(tok) == 0 {
+				t.Fatal("the CLI saw no token")
+			}
+			all := r.Text
+			if err != nil {
+				all += err.Error()
+			}
+			for _, e := range r.Events {
+				all += e.Text
+			}
+			if strings.Contains(all, string(tok)) || !strings.Contains(all, "[secret]") || (err != nil) != tc.fails {
+				t.Errorf("err %v, events %q", err, all)
+			}
+		})
+	}
+}

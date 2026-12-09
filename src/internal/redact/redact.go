@@ -42,10 +42,7 @@ const MinSecret = 8
 // provider or server said back, with the agent's configured keys and header values.
 func Values(s string, secrets []string) string {
 	for _, v := range Longest(secrets) {
-		forms := []string{v, url.QueryEscape(v), url.PathEscape(v)}
-		if j, err := json.Marshal(v); err == nil {
-			forms = append(forms, string(j[1:len(j)-1]))
-		}
+		forms := forms(v)
 		for _, f := range forms {
 			s = strings.ReplaceAll(s, f, secscan.Mask)
 		}
@@ -77,4 +74,25 @@ func bare(v string) string {
 		}
 	}
 	return v
+}
+
+// forms are the ways a provider may echo v: as is, URL-encoded, JSON-escaped.
+func forms(v string) []string {
+	out := []string{v, url.QueryEscape(v), url.PathEscape(v)}
+	if j, err := json.Marshal(v); err == nil {
+		out = append(out, string(j[1:len(j)-1]))
+	}
+	return out
+}
+
+// Reach is the length of the longest text Values would mask for secrets: the longest
+// form of any of them. A stream held back by Reach-1 bytes cannot split one.
+func Reach(secrets []string) int {
+	n := 0
+	for _, v := range Longest(secrets) {
+		for _, f := range forms(v) {
+			n = max(n, len(f))
+		}
+	}
+	return n
 }

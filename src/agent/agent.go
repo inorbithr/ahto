@@ -225,10 +225,12 @@ type emitter struct {
 	// held is the end of the answer streamed so far, kept back until the next delta
 	// shows it is not the start of a secret split across two deltas.
 	held string
+	// reach is the longest text Values masks (redact.Reach): a delta is held back by one less.
+	reach int
 }
 
 func newEmitter(ctx context.Context, secrets ...string) *emitter {
-	return &emitter{ctx: ctx, ch: make(chan Event, 64), secrets: redact.Longest(secrets)}
+	return &emitter{ctx: ctx, ch: make(chan Event, 64), secrets: redact.Longest(secrets), reach: redact.Reach(secrets)}
 }
 
 // agentSecrets are the values an agent holds that no text it returns may carry: its key,
@@ -276,15 +278,16 @@ func (e *emitter) flush() bool {
 // keep is the part of a delta text to send now: all but the last bytes that could begin
 // a secret, held until the next delta. It cuts on a character boundary.
 func (e *emitter) keep(text string) (send string) {
-	if len(e.secrets) == 0 {
+	hold := e.reach - 1
+	if len(e.secrets) == 0 || hold < 1 {
 		return text
 	}
-	cut := len(text) - (len(e.secrets[0]) - 1)
+	cut := len(text) - hold
 	if cut <= 0 {
 		e.held = text
 		return ""
 	}
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
+	for cut > 0 && !utf8.RuneStart(text[cut]) { // cut < len(text): hold >= 1
 		cut--
 	}
 	e.held = text[cut:]
