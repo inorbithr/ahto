@@ -751,9 +751,25 @@ message Finding {
   // reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
   // <reason>" note added after a triage). Empty for a finding in the product.
   string aside = 23;
+  // For a dependency finding: every record of the flaw that names the package, with its
+  // range and whether it matched the pinned version. The flaw counts when any record
+  // matched, so the matching one may be an alias; the other ranges show a disagreement
+  // between feeds.
+  repeated FindingRecord records = 24;
   // The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
   // the text of the comment after its mark. Empty for every other finding.
   string aside_reason = 25;
+}
+
+// FindingRecord is one advisory record of a flaw and its affected range for the package.
+message FindingRecord {
+  // The advisory id, such as GO-2024-3218 or GHSA-mqr9-hjr8-2m9w.
+  string id = 1;
+  // The range as the record states it, such as "introduced 0, last_affected 0.20.0"; ranges
+  // and explicit versions are joined by "; ".
+  string range = 2;
+  // True when the range holds the pinned version: this record is why the finding exists.
+  bool matched = 3;
 }
 
 // Vex is a justified determination a repository committed about an advisory

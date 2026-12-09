@@ -561,7 +561,7 @@ class ListFindingsRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., severity_min: _Optional[_Union[Severity, str]] = ..., kev_only: _Optional[bool] = ..., fixable_only: _Optional[bool] = ..., direct_only: _Optional[bool] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., order: _Optional[_Union[FindingOrder, str]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ..., aside: _Optional[bool] = ...) -> None: ...
 
 class Finding(_message.Message):
-    __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint", "vex", "aside", "aside_reason")
+    __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint", "vex", "aside", "records", "aside_reason")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     ADVISORY_FIELD_NUMBER: _ClassVar[int]
@@ -585,6 +585,7 @@ class Finding(_message.Message):
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     VEX_FIELD_NUMBER: _ClassVar[int]
     ASIDE_FIELD_NUMBER: _ClassVar[int]
+    RECORDS_FIELD_NUMBER: _ClassVar[int]
     ASIDE_REASON_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
@@ -609,8 +610,19 @@ class Finding(_message.Message):
     fingerprint: str
     vex: Vex
     aside: str
+    records: _containers.RepeatedCompositeFieldContainer[FindingRecord]
     aside_reason: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., advisory: _Optional[_Union[Advisory, _Mapping]] = ..., also: _Optional[_Iterable[str]] = ..., ecosystem: _Optional[str] = ..., package: _Optional[str] = ..., version: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., direct: _Optional[bool] = ..., fixed_version: _Optional[str] = ..., fixed_commit: _Optional[str] = ..., rule: _Optional[str] = ..., introduced_commit: _Optional[str] = ..., fixed_commits: _Optional[_Iterable[str]] = ..., severity: _Optional[_Union[Severity, str]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., rule_id: _Optional[str] = ..., cwe: _Optional[str] = ..., title: _Optional[str] = ..., fingerprint: _Optional[str] = ..., vex: _Optional[_Union[Vex, _Mapping]] = ..., aside: _Optional[str] = ..., aside_reason: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., advisory: _Optional[_Union[Advisory, _Mapping]] = ..., also: _Optional[_Iterable[str]] = ..., ecosystem: _Optional[str] = ..., package: _Optional[str] = ..., version: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., direct: _Optional[bool] = ..., fixed_version: _Optional[str] = ..., fixed_commit: _Optional[str] = ..., rule: _Optional[str] = ..., introduced_commit: _Optional[str] = ..., fixed_commits: _Optional[_Iterable[str]] = ..., severity: _Optional[_Union[Severity, str]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., rule_id: _Optional[str] = ..., cwe: _Optional[str] = ..., title: _Optional[str] = ..., fingerprint: _Optional[str] = ..., vex: _Optional[_Union[Vex, _Mapping]] = ..., aside: _Optional[str] = ..., records: _Optional[_Iterable[_Union[FindingRecord, _Mapping]]] = ..., aside_reason: _Optional[str] = ...) -> None: ...
+
+class FindingRecord(_message.Message):
+    __slots__ = ("id", "range", "matched")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    RANGE_FIELD_NUMBER: _ClassVar[int]
+    MATCHED_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    range: str
+    matched: bool
+    def __init__(self, id: _Optional[str] = ..., range: _Optional[str] = ..., matched: _Optional[bool] = ...) -> None: ...
 
 class Vex(_message.Message):
     __slots__ = ("status", "justification", "evidence", "author", "date", "source", "lapsed")

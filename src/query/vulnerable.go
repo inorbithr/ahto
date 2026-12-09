@@ -68,7 +68,11 @@ type Finding struct {
 	Kind string `json:"kind"`
 	Advisory
 	// Also are the ids of the other advisories of the same flaw (sharing an id or alias).
-	Also      []string `json:"also,omitempty"`
+	Also []string `json:"also,omitempty"`
+	// Records are the records of a dependency finding's flaw that name the package, each
+	// with its range and whether it matched this version. The flaw counts when any matched;
+	// the page shows which one did and the others' ranges when they disagree.
+	Records   []Record `json:"records,omitempty"`
 	Ecosystem string   `json:"ecosystem"`
 	Package   string   `json:"package"`
 	Version   string   `json:"version"`
@@ -104,6 +108,14 @@ type Finding struct {
 	// AsideReason is the author's reason of a call set aside as AsideSuppressedInCode or
 	// AsideReviewed (secscan.Hit.Reason); empty for every other finding.
 	AsideReason string `json:"aside_reason,omitempty"`
+}
+
+// Record is one advisory record of a flaw: its id, its affected range for the package as
+// "introduced 0, last_affected 0.20.0", and whether the range holds the pinned version.
+type Record struct {
+	ID      string `json:"id"`
+	Range   string `json:"range"`
+	Matched bool   `json:"matched"`
 }
 
 // advisoryFacts are the advisories of ids, by id, without the withdrawn ones.
@@ -237,15 +249,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 	groups := foldAliases(facts)
 
 	// Per dependency and flaw: affected or not, and the lowest fix any advisory names.
-	type hit struct {
-		fixed string
-		ids   []string
-	}
-	type named struct {
-		id string
-		a  *affectedEntry
-	}
-	byName := map[[2]string][]named{} // ecosystem and normal name, ids in order
+	byName := map[[2]string][]namedEntry{} // ecosystem and normal name, ids in order
 	for _, id := range ids {
 		if _, ok := facts[id]; !ok {
 			continue
@@ -253,7 +257,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 		for _, ai := range sortedKeys(byAdv[id]) {
 			a := byAdv[id][ai]
 			n := [2]string{a.eco, deps.NormalName(a.eco, a.pkg)}
-			byName[n] = append(byName[n], named{id, a})
+			byName[n] = append(byName[n], namedEntry{id, a})
 		}
 	}
 	var out []Finding
@@ -265,32 +269,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 		return cmp.Or(strings.Compare(a.eco, b.eco), strings.Compare(a.name, b.name), strings.Compare(a.version, b.version))
 	})
 	for _, k := range depKeys {
-		hits := map[string]*hit{} // by group root
-		var roots []string
-		for _, n := range byName[[2]string{k.eco, deps.NormalName(k.eco, k.name)}] {
-			id, a := n.id, n.a
-			ranges := make([]deps.Range, 0, len(a.ranges))
-			for _, ri := range sortedKeys(a.ranges) {
-				ranges = append(ranges, *a.ranges[ri])
-			}
-			ok, fixed := deps.Affected(k.eco, k.version, ranges, a.versions)
-			if !ok {
-				continue
-			}
-			root := groups.root[id]
-			h := hits[root]
-			if h == nil {
-				h = &hit{}
-				hits[root] = h
-				roots = append(roots, root)
-			}
-			if !slices.Contains(h.ids, id) {
-				h.ids = append(h.ids, id)
-			}
-			if fixed != "" && (h.fixed == "" || deps.Compare(k.eco, fixed, h.fixed) < 0) {
-				h.fixed = fixed
-			}
-		}
+		roots, hits := matchRecords(k.eco, k.version, byName[[2]string{k.eco, deps.NormalName(k.eco, k.name)}], groups)
 		u := uses[k]
 		for _, root := range roots {
 			h := hits[root]
@@ -302,11 +281,82 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 					f.Also = append(f.Also, id)
 				}
 			}
+			f.Records = h.records
 			out = append(out, f)
 		}
 	}
 	slices.SortStableFunc(out, CompareRisk)
 	return out, exposures(names, byAdv, facts, groups), nil
+}
+
+// namedEntry is one advisory's affected entry for a package.
+type namedEntry struct {
+	id string
+	a  *affectedEntry
+}
+
+// groupHit is what the advisories of one flaw say of one dependency: the lowest fix any
+// of them names, the ids that matched, and every record's range.
+type groupHit struct {
+	fixed   string
+	ids     []string
+	records []Record
+}
+
+// matchRecords checks every record (advisory entry) for one dependency version and groups
+// the matching ones by flaw (alias group root). A hit on any record of a flaw counts, as the
+// OSV schema has it. The records of a hit flaw all carry their ranges, in id order, and the
+// ones that did not match say so: two feeds may disagree on a range.
+func matchRecords(eco, version string, entries []namedEntry, groups aliasGroups) (roots []string, hits map[string]*groupHit) {
+	hits = map[string]*groupHit{}
+	all := map[string][]Record{} // by group root
+	for _, n := range entries {
+		id, a := n.id, n.a
+		ranges := make([]deps.Range, 0, len(a.ranges))
+		for _, ri := range sortedKeys(a.ranges) {
+			ranges = append(ranges, *a.ranges[ri])
+		}
+		ok, fixed := deps.Affected(eco, version, ranges, a.versions)
+		root := groups.root[id]
+		all[root] = append(all[root], Record{ID: id, Range: describeRanges(ranges, a.versions), Matched: ok})
+		if !ok {
+			continue
+		}
+		h := hits[root]
+		if h == nil {
+			h = &groupHit{}
+			hits[root] = h
+			roots = append(roots, root)
+		}
+		if !slices.Contains(h.ids, id) {
+			h.ids = append(h.ids, id)
+		}
+		if fixed != "" && (h.fixed == "" || deps.Compare(eco, fixed, h.fixed) < 0) {
+			h.fixed = fixed
+		}
+	}
+	for root, h := range hits {
+		h.records = all[root]
+		slices.SortFunc(h.records, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return roots, hits
+}
+
+// describeRanges writes the events of ranges as a person reads them: "introduced 0,
+// last_affected 0.20.0", ranges and the explicit versions joined by "; ".
+func describeRanges(ranges []deps.Range, versions []string) string {
+	var parts []string
+	for _, r := range ranges {
+		evs := make([]string, 0, len(r.Events))
+		for _, e := range r.Events {
+			evs = append(evs, e.Kind+" "+e.Value)
+		}
+		parts = append(parts, strings.Join(evs, ", "))
+	}
+	if len(versions) > 0 {
+		parts = append(parts, "versions "+strings.Join(versions, ", "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // CompareRisk orders findings riskiest first: known exploited, then severity, then EPSS,

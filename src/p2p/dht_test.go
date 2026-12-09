@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ipfs/go-cid"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/routing"
@@ -313,4 +314,38 @@ func TestDialBudgetSkipsUnroutable(t *testing.T) {
 	nc.h.Peerstore().AddAddrs(b, ai.Addrs, peerstore.TempAddrTTL)
 	nc.goDialMembers()
 	testwait.Eventually(t, "c reaches b behind members it has nobody to ask about", func() bool { return connected(nc, b) })
+}
+
+// ADR 0016 and .ahto/security.vex.yaml say GO-2024-3218 (CVE-2023-26248, provider-record
+// censorship) does not apply because the DHT keeps no provider or value records. That holds
+// only while newDHT builds it with DisableProviders and DisableValues: without either, the
+// DHT would answer these calls, and this test fails.
+func TestDHTKeepsNoProviderOrValueRecords(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	s := testSettings(t, ModeServer)
+	id := keyFor(t, s)
+	admit(t, l, key, id, "server")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(s.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	nd := start(t, s, net)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := cid.Decode("bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nd.dht.Provide(ctx, c, false); !errors.Is(err, routing.ErrNotSupported) {
+		t.Errorf("Provide = %v, want routing.ErrNotSupported (DisableProviders is gone)", err)
+	}
+	if _, err := nd.dht.FindProviders(ctx, c); !errors.Is(err, routing.ErrNotSupported) {
+		t.Errorf("FindProviders = %v, want routing.ErrNotSupported (DisableProviders is gone)", err)
+	}
+	if err := nd.dht.PutValue(ctx, "/v/key", []byte("x")); !errors.Is(err, routing.ErrNotSupported) {
+		t.Errorf("PutValue = %v, want routing.ErrNotSupported (DisableValues is gone)", err)
+	}
+	if _, err := nd.dht.GetValue(ctx, "/v/key"); !errors.Is(err, routing.ErrNotSupported) {
+		t.Errorf("GetValue = %v, want routing.ErrNotSupported (DisableValues is gone)", err)
+	}
 }

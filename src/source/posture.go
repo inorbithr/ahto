@@ -632,6 +632,9 @@ func findingMsg(f *query.Finding) *securityv1.Finding {
 	if f.ID != "" {
 		m.Advisory = advisoryMsg(&f.Advisory)
 	}
+	for _, r := range f.Records {
+		m.Records = append(m.Records, &securityv1.FindingRecord{Id: r.ID, Range: r.Range, Matched: r.Matched})
+	}
 	if f.Kind == query.KindCommit && len(f.FixedCommits) > 0 {
 		m.FixedCommit = f.FixedCommits[0]
 	}

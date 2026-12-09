@@ -779,10 +779,30 @@ pub struct Finding {
     /// <reason>" note added after a triage). Empty for a finding in the product.
     #[prost(string, tag="23")]
     pub aside: ::prost::alloc::string::String,
+    /// For a dependency finding: every record of the flaw that names the package, with its
+    /// range and whether it matched the pinned version. The flaw counts when any record
+    /// matched, so the matching one may be an alias; the other ranges show a disagreement
+    /// between feeds.
+    #[prost(message, repeated, tag="24")]
+    pub records: ::prost::alloc::vec::Vec<FindingRecord>,
     /// The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
     /// the text of the comment after its mark. Empty for every other finding.
     #[prost(string, tag="25")]
     pub aside_reason: ::prost::alloc::string::String,
+}
+/// FindingRecord is one advisory record of a flaw and its affected range for the package.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FindingRecord {
+    /// The advisory id, such as GO-2024-3218 or GHSA-mqr9-hjr8-2m9w.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The range as the record states it, such as "introduced 0, last_affected 0.20.0"; ranges
+    /// and explicit versions are joined by "; ".
+    #[prost(string, tag="2")]
+    pub range: ::prost::alloc::string::String,
+    /// True when the range holds the pinned version: this record is why the finding exists.
+    #[prost(bool, tag="3")]
+    pub matched: bool,
 }
 /// Vex is a justified determination a repository committed about an advisory
 /// (.ahto/security.vex.yaml): it is shown with its evidence and never hides the finding.
