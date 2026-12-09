@@ -484,7 +484,7 @@ case "$ANTHROPIC_BASE_URL" in http://127.0.0.1:*) ;; *) exit 5 ;; esac
 [ ${#ANTHROPIC_API_KEY} -eq 43 ] || exit 6
 curl -sf "$ANTHROPIC_BASE_URL/v1/messages" && exit 9
 body=$(curl -sf -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/v1/messages") || exit 7
-printf '{"type":"result","result":"%s %s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body" "$(printf %s "$ANTHROPIC_API_KEY" | rev)"`) // reversed: the real token is masked in the events
+printf '{"type":"result","result":"%s %s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body" "$(printf %s "$ANTHROPIC_API_KEY" | tr 'a-zA-Z' 'b-zaB-ZA')"`) // shifted (no rev on every host): the real token is masked in the events
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not on PATH")
 	}
@@ -537,7 +537,7 @@ case "$base" in http://127.0.0.1:*/v1) ;; *) exit 5 ;; esac
 case "$NO_PROXY" in 127.0.0.1*) ;; *) exit 8 ;; esac
 curl -sf -X POST -H "Authorization: Bearer wrong" "$base/responses" && exit 9
 body=$(curl -sf -X POST -H "Authorization: Bearer $CODEX_API_KEY" "$base/responses") || exit 7
-printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s %s"}}\n' "$base" "$body" "$(printf %s "$CODEX_API_KEY" | rev)"
+printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s %s"}}\n' "$base" "$body" "$(printf %s "$CODEX_API_KEY" | tr 'a-zA-Z' 'b-zaB-ZA')"
 echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not on PATH")

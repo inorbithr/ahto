@@ -510,7 +510,6 @@ func TestEmitterHoldsDeltas(t *testing.T) {
 	if got := e.keep("ab"); got != "ab" || e.held != "" {
 		t.Errorf("keep without reach: %q held %q", got, e.held)
 	}
-	e = newEmitter(ctx)
 	// Short text, one byte, empty, and no secret: no panic.
 	for _, secrets := range [][]string{{key}, nil, {"short"}} {
 		e = newEmitter(ctx, secrets...)
