@@ -191,3 +191,7 @@ Cold, `files/summary` takes 10 to 18 s (10.5 s for the Linux kernel, 17.7 s for 
 ### Not proven
 
 A 30 s cold load (the issue's report; the demo showed 19 s at worst), and whether the cap of three helps or hurts a cold load on a slower link.
+
+### Scope of these numbers
+
+These numbers are from the public demo, 7 large repositories. A lake with dozens of repositories was not measured. There, reads that ran side by side now run three at a time (`REPOS_AT_ONCE = 3`), so the time to a full board may grow with the repository count. Measuring that and revisiting the cap is issue #1370.
