@@ -282,3 +282,7 @@ the test now asserts 2 s (passes `-race -count=20`). Other MCP connects (src/ben
   next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the
   name only, never an address, and answers no header value. No change to `SettingsService`.
 - 2026-12-09: the MCP Test and the agent run answer at the context bound; the SDK's 5 s cancel wait runs detached (note above, #1363).
+
+## Update 2026-12-09: UpdateSettings needs a known caller (#1372)
+
+With sign-in off, `protocol.allow_remote` on and no write token, the write gate is off, so UpdateSettings let an anonymous remote caller save settings. It now calls the same caller check as RestartGateway (`writeCaller`, `Options.Caller`): an admin with sign-in on; with sign-in off the gateway's loopback metadata or the write token. Forged `ahto-loopback`, `ahto-person` and `ahto-surface` from a remote caller do not pass. Details and proof: ADR 0069.
