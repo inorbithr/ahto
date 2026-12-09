@@ -139,8 +139,8 @@ func TestTestMCPServerTimesOut(t *testing.T) {
 	if err != nil || r.GetOk() || r.GetError() == "" || len(r.GetTools()) != 0 {
 		t.Fatalf("slow: %v %v", r, err)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("the call took %v", d)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("the call took %v: the SDK's own 5 s cancel wait must not hold the reply", d)
 	}
 	if strings.Contains(r.GetError(), "hang-secret") {
 		t.Errorf("the error leaks the header: %s", r.GetError())
