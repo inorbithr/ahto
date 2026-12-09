@@ -7,10 +7,10 @@
 // default. The file view is the same list as YAML. A public server hides its listen address and lake directory. The one pane that writes is Agents and connections (views/agents-pane.tsx,
 // RFC 0016), through the settings API (GET and POST /v1/settings, RFC 0011).
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Bot, CircleAlert, Database, FileCode, Info, Layers, Minus, Monitor, Network, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { Bot, ChevronRight, CircleAlert, Cpu, FileCode, Globe, Info, Layers, ListChecks, Lock, Minus, Monitor, Plus, Search, Server as ServerIcon, Shield, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
-import { listSettings, type Setting } from "../agents-settings.ts";
+import { labelOf as agentName, listSettings, type Setting, unquote } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
 import { READ_ONLY, RPC, serverText, useLoad } from "../api.ts";
 import { bytesText, plural } from "../format.ts";
@@ -21,7 +21,7 @@ import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
-import { ALL, EXTRA, type Pane, type PaneId, HIDDEN, type SettingRow, differs, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, valueText, yamlOf } from "../settings-data.ts";
+import { ALL, EXTRA, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, valueText, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
@@ -40,32 +40,27 @@ const KEYS = ["ahto.devmode", THEME_KEY, CODE_KEY, "ahto.workbench.inspector", T
 const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
 const ICONS: Record<PaneId, ComponentType<{ className?: string }>> = {
-  lake: Layers,
-  agents: Bot,
   interface: Monitor,
-  general: SlidersHorizontal,
-  gateway: Network,
-  backends: Database,
-  developer: FileCode,
-  about: Info,
+  lake: Layers,
+  memory: Cpu,
+  agents: Bot,
+  tasks: ListChecks,
+  security: Shield,
+  network: Globe,
+  server: ServerIcon,
+  about: FileCode,
 };
 
 const EYEBROW_NAV = "text-muted-foreground px-2.5 pt-1.5 pb-1 font-mono text-[10.5px] tracking-[0.12em] uppercase";
 
-/** The nav's groups, as the design's Settings board has them; the foot pane sits apart at the bottom. */
-const GROUPS: [Pane["group"], string][] = [
-  ["ahto", "ahto"],
-  ["dev", "For developers"],
-  ["foot", ""],
-];
-
-/** "mode" was a pane of its own until 2026-12-08; its switch is under Appearance now, so an old link still lands. */
-const paneOf = (v: string | null | undefined): PaneId | null => ALL.find((p) => p.id === (v === "mode" ? "interface" : v))?.id ?? null;
+/** A pane id from the address: one of the nine, or an old pane's id (OLD_PANES), else null. */
+const paneOf = (v: string | null | undefined): PaneId | null => (v ? ALL.find((p) => p.id === (OLD_PANES[v] ?? v))?.id ?? null : null);
 /** The pane a need belongs to, for the warn dot in the pane list. */
-const needPane = (n: Need): PaneId => (n.id.startsWith("backend:") ? "backends" : "gateway");
+const needPane = (_n: Need): PaneId => "server";
 
 export function SettingsPage({ pane }: { pane: string }) {
   const [q, setQ] = useState("");
+  const [onlyChanged, setOnlyChanged] = useState(false);
   const [open, setOpenState] = useState<PaneId>(() => paneOf(pane) ?? ALL[0].id);
   const setOpen = (id: PaneId) => {
     setOpenState(id);
@@ -101,6 +96,7 @@ export function SettingsPage({ pane }: { pane: string }) {
     const s = rows.find((x) => x.key === key);
     if (!s) return;
     setQ("");
+    setOnlyChanged(false);
     setOpen(s.pane);
     setFocus(key);
     requestAnimationFrame(() => document.getElementById(`setting-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
@@ -124,59 +120,78 @@ export function SettingsPage({ pane }: { pane: string }) {
       : []),
   ];
 
-  const paneRows = (p: Pane) => rows.filter((s) => s.pane === p.id);
-  const hits = (p: Pane) => paneRows(p).filter((s) => matchesQuery(s, p.label, q));
-  const extraHit = (p: Pane) => !!q.trim() && `${p.label} ${EXTRA[p.id] ?? ""}`.toLowerCase().includes(q.trim().toLowerCase());
   const needle = q.trim();
-  const shown = needle
+  const filtering = !!needle || onlyChanged;
+  const paneRows = (p: Pane) => rows.filter((s) => s.pane === p.id);
+  const hits = (p: Pane) => paneRows(p).filter((s) => (!needle || matchesQuery(s, needle)) && (!onlyChanged || changed(s)));
+  const extraHit = (p: Pane) => !!needle && !onlyChanged && `${p.label} ${EXTRA[p.id] ?? ""}`.toLowerCase().includes(needle.toLowerCase());
+  const shown = filtering
     ? ALL.map((p) => ({ pane: p, items: hits(p), extra: extraHit(p) })).filter((x) => x.items.length || x.extra)
     : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p), extra: true }));
   const live = rows.filter((s) => s.apply === "live").length;
+  const nChanged = changedRows(rows).length;
+  const found = shown.reduce((n, x) => n + x.items.length, 0);
 
   return (
     <div className="mx-auto w-full max-w-6xl px-6 py-6">
       <PageHead
         eyebrow="System · settings"
         title="Settings"
-        lede="Every setting in one place, searchable. Each says what it does and its default. Most are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway. Agents and connections are changed here."
+        lede="Every setting the gateway lists, in nine panes, searchable. Each says what it does, its default, and whether a change applies at once or after a restart. Most are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway. Agents and the sync schedule are changed here."
         aside={
           <span className="text-muted-foreground flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
             <Dot tone={gateway.error ? "warn" : "running"} className={cn(!gateway.error && "animate-pulse")} />
-            {gateway.error && !info ? "not answering" : `${rows.length} settings · ${live} apply live · ${info?.environment ?? "…"}`}
+            {gateway.error && !info ? "not answering" : `${rows.length} settings · ${live} apply live · ${nChanged} changed · ${info?.environment ?? "…"}`}
           </span>
         }
       />
 
       <div className="mt-5">
-        {/* Command bar: one search through every pane (Mac settings search, as a command bar). */}
-        <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 items-center gap-3 rounded-xl border px-4 shadow-sm focus-within:ring-[3px]")}>
-          <Search className="text-muted-foreground size-4 shrink-0" />
-          <input
-            ref={search}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setQ("");
-              if (e.key === "Enter" && needle) {
-                const first = shown.find((x) => x.items.length)?.items[0];
-                if (first) go(first.key);
-              }
-            }}
-            placeholder="Search settings or keys"
-            aria-label="Search settings"
-            className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
-          />
-          {q ? (
-            <>
-              <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{shown.reduce((n, x) => n + x.items.length, 0)} found · ↵ opens the first</span>
-              <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="text-muted-foreground hover:text-foreground">
-                <X className="size-4" />
-              </button>
-            </>
-          ) : (
-            <KeyHint combo="/" />
-          )}
-        </label>
+        {/* Command bar: one search through every pane (Mac settings search, as a command bar), and the filter beside it. */}
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 min-w-0 flex-1 items-center gap-3 rounded-xl border px-4 shadow-sm focus-within:ring-[3px]")}>
+            <Search className="text-muted-foreground size-4 shrink-0" />
+            <input
+              ref={search}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQ("");
+                if (e.key === "Enter" && needle) {
+                  const first = shown.find((x) => x.items.length)?.items[0];
+                  if (first) go(first.key);
+                }
+              }}
+              placeholder="Search settings and keys"
+              aria-label="Search settings"
+              className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+            />
+            {q ? (
+              <>
+                <span className="text-muted-foreground font-mono text-[11px] whitespace-nowrap tabular-nums">{found} found</span>
+                <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="text-muted-foreground hover:text-foreground">
+                  <X className="size-4" />
+                </button>
+              </>
+            ) : (
+              <KeyHint combo="/" />
+            )}
+          </label>
+          <button
+            type="button"
+            aria-pressed={onlyChanged}
+            onClick={() => setOnlyChanged(!onlyChanged)}
+            className={cn(
+              GLASS,
+              "ring-ring/50 flex h-11 shrink-0 items-center gap-2.5 rounded-xl border px-4 text-[13px] shadow-sm outline-none focus-visible:ring-2",
+              onlyChanged && "border-[var(--brand-amber)]/60 bg-[var(--brand-amber)]/10",
+            )}
+          >
+            <span className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]" />
+            Changed from default
+            <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{nChanged}</span>
+          </button>
+        </div>
 
         {gateway.error && !info && (
           <p className="text-muted-foreground mt-3 flex items-center gap-2 text-[12.5px]">
@@ -184,33 +199,32 @@ export function SettingsPage({ pane }: { pane: string }) {
           </p>
         )}
 
+        {list.data && !list.data.writable && list.data.read_only_reason && (
+          <p className="text-muted-foreground mt-3 flex items-center gap-2 text-[12.5px]">
+            <Lock className="size-4 shrink-0" /> {list.data.read_only_reason.charAt(0).toUpperCase() + list.data.read_only_reason.slice(1)}. This browser's own preferences, under Appearance, still work.
+          </p>
+        )}
+
         {needs.length > 0 && <NeedsYou compact className="mt-3" needs={needs} />}
 
         {/* Side by side from md up; on a phone the panes become one row that scrolls. */}
         <div className="mt-4 flex flex-col gap-4 md:flex-row md:items-start md:gap-5">
-          <nav aria-label="Settings panes" className={cn(GLASS, "shrink-0 rounded-xl border p-1.5 shadow-xs md:sticky md:top-2 md:w-56")}>
+          <nav aria-label="Settings panes" className={cn(GLASS, "shrink-0 rounded-xl border p-1.5 shadow-xs md:sticky md:top-2 md:w-60")}>
             <ul className="flex gap-0.5 overflow-x-auto md:flex-col">
-              {GROUPS.flatMap(([group, heading]) => [
-                group === "foot" ? (
-                  <li key="g-foot" aria-hidden className="hidden md:my-1.5 md:block md:border-t" />
-                ) : (
-                  <li key={`g-${group}`} className={cn(EYEBROW_NAV, "hidden md:block", group !== "ahto" && "md:mt-2")}>
-                    {heading}
-                  </li>
-                ),
-                ...ALL.filter((p) => p.group === group).map((p) => {
+              {ALL.map((p) => {
                 const Icon = ICONS[p.id];
                 const mine = paneRows(p);
-                const n = needle ? hits(p).length + (extraHit(p) && !mine.length ? 1 : 0) : null;
-                const active = !needle && open === p.id;
+                const n = filtering ? hits(p).length + (extraHit(p) && !mine.length ? 1 : 0) : mine.length;
+                const active = !filtering && open === p.id;
                 const flagged = needs.some((x) => needPane(x) === p.id);
-                const edited = mine.some(differs);
+                const edited = mine.some(changed);
                 return (
                   <li key={p.id} className="shrink-0">
                     <button
                       type="button"
                       onClick={() => {
                         setQ("");
+                        setOnlyChanged(false);
                         setFocus(null);
                         setOpen(p.id);
                       }}
@@ -218,14 +232,13 @@ export function SettingsPage({ pane }: { pane: string }) {
                       className={cn(
                         "ring-ring/50 flex h-8 w-full items-center gap-2.5 rounded-md border px-2.5 text-left text-[13px] whitespace-nowrap outline-none focus-visible:ring-2",
                         active ? cn(PICKED, "font-medium") : "hover:bg-muted border-transparent",
-                        n === 0 && "pointer-events-none opacity-35",
+                        filtering && n === 0 && "pointer-events-none opacity-35",
                       )}
                     >
                       <Icon className="size-4 shrink-0" />
                       <span className="flex-1 truncate">{p.label}</span>
-                      {n ? (
-                        <span className="font-mono text-[11px] tabular-nums opacity-70">{n}</span>
-                      ) : flagged ? (
+                      {n ? <span className="font-mono text-[11px] tabular-nums opacity-70">{n}</span> : null}
+                      {flagged ? (
                         <Dot tone="warn" title="Needs attention" />
                       ) : edited ? (
                         <span title="Changed from the default" className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]" />
@@ -233,23 +246,29 @@ export function SettingsPage({ pane }: { pane: string }) {
                     </button>
                   </li>
                 );
-                }),
-              ])}
+              })}
             </ul>
           </nav>
 
           <div className="min-w-0 flex-1 space-y-5">
             {shown.length ? (
-              shown.map(({ pane: p, items }) => (
-                <section key={p.id}>
-                  <PaneTitle pane={p} onOpen={needle ? () => (setQ(""), setOpen(p.id)) : undefined} />
-                  {(!needle || !items.length) && <PaneLive id={p.id} g={gateway.data} error={gateway.error} />}
-                  {items.length > 0 && <Rows items={items} focus={focus} dev={dev} />}
-                  {(!needle || !items.length) && <PaneExtra id={p.id} dev={dev} list={list.data?.settings ?? []} pub={publicState} g={gateway.data} error={gateway.error} />}
-                </section>
-              ))
+              shown.map(({ pane: p, items }) => {
+                const whole = !filtering || !items.length;
+                return (
+                  <section key={p.id} aria-label={p.label}>
+                    <PaneTitle pane={p} count={filtering ? items.length : undefined} onOpen={filtering ? () => (setQ(""), setOnlyChanged(false), setOpen(p.id)) : undefined} />
+                    {whole && <PaneLive id={p.id} g={gateway.data} error={gateway.error} />}
+                    {whole && <PaneExtra id={p.id} dev={dev} list={list.data?.settings ?? []} pub={publicState} g={gateway.data} error={gateway.error} before />}
+                    {items.length > 0 && <Rows pane={p.id} items={items} focus={focus} dev={dev} open={filtering} defaultAgent={rows.find((s) => s.key === "agents.default")?.value} />}
+                    {whole && <PaneExtra id={p.id} dev={dev} list={list.data?.settings ?? []} pub={publicState} g={gateway.data} error={gateway.error} />}
+                  </section>
+                );
+              })
             ) : (
-              <p className="text-muted-foreground py-10 text-center text-[13px]">Nothing matches “{q}”.</p>
+              <p className="text-muted-foreground py-10 text-center text-[13px]">
+                Nothing matches{needle ? ` “${q}”` : ""}
+                {onlyChanged ? " among the settings changed from the default" : ""}.
+              </p>
             )}
           </div>
         </div>
@@ -258,11 +277,11 @@ export function SettingsPage({ pane }: { pane: string }) {
   );
 }
 
-function PaneTitle({ pane, onOpen }: { pane: Pane; onOpen?: () => void }) {
+function PaneTitle({ pane, count, onOpen }: { pane: Pane; count?: number; onOpen?: () => void }) {
   const Icon = ICONS[pane.id];
   return (
     <div className="mb-2 flex items-center gap-2.5 px-1">
-      <Icon className="text-muted-foreground size-5" />
+      <Icon className="text-muted-foreground size-5 shrink-0" />
       <div className="min-w-0">
         <h2 className="text-[17px] leading-tight font-semibold tracking-[-0.01em]">
           {onOpen ? (
@@ -272,6 +291,7 @@ function PaneTitle({ pane, onOpen }: { pane: Pane; onOpen?: () => void }) {
           ) : (
             pane.label
           )}
+          {count ? <span className="text-muted-foreground ml-1.5 font-mono text-[11px] font-normal tabular-nums">{count}</span> : null}
         </h2>
         <p className="text-muted-foreground text-[12.5px]">{pane.blurb}</p>
       </div>
@@ -279,15 +299,58 @@ function PaneTitle({ pane, onOpen }: { pane: Pane; onOpen?: () => void }) {
   );
 }
 
-/** `stack`: on a phone the control goes under the text instead of beside it (a control too wide for half the row). */
-function LiveRow({ label, desc, children, stack }: { label: string; desc?: ReactNode; children?: ReactNode; stack?: boolean }) {
+/** The one row of the page, for a gateway setting and for a panel alike: a label with its marks, a help line, a line of
+ *  key and variable, the control on the right, and anything below. `stack`: on a phone the control goes under the text
+ *  instead of beside it (a control too wide for half the row). The Info button shows the key line when Developer mode
+ *  is off. */
+function Row({
+  label,
+  desc,
+  marks,
+  meta,
+  below,
+  children,
+  stack,
+  id,
+  focus,
+  dev = true,
+}: {
+  label: ReactNode;
+  desc?: ReactNode;
+  marks?: ReactNode;
+  meta?: ReactNode;
+  below?: ReactNode;
+  children?: ReactNode;
+  stack?: boolean;
+  id?: string;
+  focus?: boolean;
+  dev?: boolean;
+}) {
+  const [info, setInfo] = useState(false);
+  const shown = meta && (dev || info);
   return (
-    <li className={cn("flex gap-4 px-4 py-2.5", stack ? "flex-col items-start sm:flex-row sm:items-center" : "items-center")}>
-      <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] font-medium">{label}</div>
-        {desc ? <div className="text-muted-foreground text-[12.5px] text-pretty">{desc}</div> : null}
+    <li id={id} className={cn("px-4 py-2.5 transition-shadow", focus && "ring-ring/40 rounded-lg ring-2")}>
+      <div className={cn("flex gap-4", stack ? "flex-col items-start sm:flex-row sm:items-center" : "items-center")}>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] font-medium">
+            {label}
+            {marks}
+          </div>
+          {desc ? <div className="text-muted-foreground text-[12.5px] text-pretty">{desc}</div> : null}
+          {shown ? <div className="text-muted-foreground mt-0.5 font-mono text-[11px] [overflow-wrap:anywhere]">{meta}</div> : null}
+        </div>
+        {children != null || (meta && !dev) ? (
+          <div className={cn("flex shrink-0 items-center justify-end gap-2", stack ? "w-full sm:w-auto sm:max-w-[min(24rem,50%)]" : "max-w-[min(24rem,50%)]")}>
+            {children}
+            {meta && !dev ? (
+              <button type="button" aria-label="About this setting" aria-expanded={!!info} onClick={() => setInfo(!info)} className={cn("text-muted-foreground hover:text-foreground rounded p-1", info && "text-foreground")}>
+                <Info className="size-4" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {children != null ? <div className={cn("flex shrink-0 items-center justify-end gap-3", stack ? "sm:max-w-[min(24rem,50%)]" : "max-w-[min(24rem,50%)]")}>{children}</div> : null}
+      {below}
     </li>
   );
 }
@@ -302,40 +365,36 @@ const Value = ({ children }: { children: ReactNode }) => <span className="text-m
 
 /** Shown above a pane's rows: what the gateway says now. */
 function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: string | null }) {
-  if (id === "gateway")
-    return liveCard(
-      <>
-        <LiveRow label="Health" desc={error ? error : g ? "GET /healthz answers." : "Asking…"}>
-          {error ? <Pill tone="bad">not answering</Pill> : g ? <Pill tone="live">{g.health.status}</Pill> : <Value>…</Value>}
-        </LiveRow>
-        <LiveRow label="Surfaces on" desc="The ways in the running gateway serves.">
-          <Value>{g ? g.info.surfaces.map((s) => s.name).join(", ") || "none" : "…"}</Value>
-        </LiveRow>
-      </>,
-    );
-  if (id === "backends") {
-    const list = g?.services.backends ?? [];
-    return liveCard(
-      list.length ? (
+  if (id !== "server") return null;
+  const list = g?.services.backends ?? [];
+  return liveCard(
+    <>
+      <Row stack label="Surfaces on" desc="The ways in the running gateway serves.">
+        <Value>{g ? g.info.surfaces.map((s) => s.name).join(", ") || "none" : error ? "not answering" : "…"}</Value>
+      </Row>
+      {list.length ? (
         list.map((b) => (
-          <LiveRow key={b.name} label={b.name} desc={b.error || `${b.address || "built in"} · ${b.services.length} services`}>
+          <Row key={b.name} label={b.name} desc={b.error || `${b.address || "built in"} · ${b.services.length} services`}>
             <Pill tone={b.ready ? "live" : "bad"}>{b.ready ? "ready" : "not ready"}</Pill>
-          </LiveRow>
+          </Row>
         ))
       ) : (
-        <LiveRow label="Backends" desc={error ? "The gateway is not answering." : g ? "None configured under protocol.services." : "Asking…"} />
-      ),
-    );
-  }
-  return null;
+        <Row label="Backends" desc={error ? "The gateway is not answering." : g ? "None configured under protocol.services." : "Asking…"} />
+      )}
+    </>,
+  );
 }
 
-/** What a pane shows below its rows: this browser's settings, the file as text, what ahto is. */
-function PaneExtra({ id, dev, list, pub, g, error }: { id: PaneId; dev: boolean; list: Setting[]; pub: boolean | null; g: Gateway | null; error: string | null }) {
-  if (id === "lake") return <LakePane />;
-  if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
-  if (id === "interface") return <InterfacePane dev={dev} />;
-  if (id === "developer") return <DeveloperPane list={list} pub={pub} />;
+/** What a pane shows apart from its rows: `before` is above them (the pane's editors and panels), else below
+ *  (this browser's settings, the file as text, what ahto is). */
+function PaneExtra({ id, dev, list, pub, g, error, before }: { id: PaneId; dev: boolean; list: Setting[]; pub: boolean | null; g: Gateway | null; error: string | null; before?: boolean }) {
+  if (before) {
+    if (id === "interface") return <InterfacePane dev={dev} />;
+    if (id === "lake") return <LakePane />;
+    if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
+    if (id === "about") return <DeveloperPane list={list} pub={pub} />;
+    return null;
+  }
   if (id === "about")
     return (
       <>
@@ -343,7 +402,7 @@ function PaneExtra({ id, dev, list, pub, g, error }: { id: PaneId; dev: boolean;
         <AboutSystem g={g} error={error} />
       </>
     );
-  if (id === "backends")
+  if (id === "server")
     return (
       <p className="text-muted-foreground mt-3 px-1 text-[12.5px]">
         DuckDB's Arrow results need a gateway built with <span className="font-mono text-[12px]">-tags=duckdb_arrow</span>. Schema migrations run with{" "}
@@ -373,9 +432,9 @@ function ScheduleRow({ r }: { r: RepoLake }) {
   const interval = sync?.interval ?? 0;
   const desc = error ?? (!can ? READ_ONLY : !interval ? "Sync is off for this repository; it is read only when asked." : sync?.next ? `Next sync ${untilText(sync.next, now)}.` : "Next sync after the current one.");
   return (
-    <LiveRow label={shortName(r.repo)} desc={error ? <span className="text-destructive">{error}</span> : desc}>
+    <Row label={shortName(r.repo)} desc={error ? <span className="text-destructive">{error}</span> : desc}>
       <IntervalSelect label={`How often ${shortName(r.repo)} syncs`} value={interval} onChange={change} disabled={!can || busy || !sync} />
-    </LiveRow>
+    </Row>
   );
 }
 
@@ -387,10 +446,10 @@ function LakePane() {
     <>
       {liveCard(
         <>
-          <LiveRow label="Name" desc="What the lake is called.">
+          <Row label="Name" desc="What the lake is called.">
             <Value>Local lake</Value>
-          </LiveRow>
-          <LiveRow label="Holds" desc="Counted from the lake as it is now.">
+          </Row>
+          <Row label="Holds" desc="Counted from the lake as it is now.">
             <Value>
               {lake.error
                 ? "not answering"
@@ -398,7 +457,7 @@ function LakePane() {
                   ? `${plural(t.repos, "repository", "repositories")} · ${plural(t.changes, "change")} · ${bytesText(t.size)}`
                   : "…"}
             </Value>
-          </LiveRow>
+          </Row>
         </>,
       )}
       <Card
@@ -409,15 +468,15 @@ function LakePane() {
       >
         <ul className="divide-y border-t">
           {lake.error ? (
-            <LiveRow label="Repositories" desc="The lake is not answering." />
+            <Row label="Repositories" desc="The lake is not answering." />
           ) : !lake.data ? (
-            <LiveRow label="Repositories" desc="Reading the lake…" />
+            <Row label="Repositories" desc="Reading the lake…" />
           ) : !lake.data.length ? (
-            <LiveRow label="No repositories yet" desc="Add one to give it a schedule.">
+            <Row label="No repositories yet" desc="Add one to give it a schedule.">
               <button type="button" onClick={() => openAdd()} className={outlineButton}>
                 Add a repository
               </button>
-            </LiveRow>
+            </Row>
           ) : (
             lake.data.map((r) => <ScheduleRow key={r.repo} r={r} />)
           )}
@@ -508,14 +567,14 @@ function InterfacePane({ dev }: { dev: boolean }) {
     <>
       <Eyebrow>Theme</Eyebrow>
       {liveCard(
-        <LiveRow stack label="Theme" desc="Light, dark, or as this Mac is set.">
+        <Row stack label="Theme" desc="Light, dark, or as this Mac is set.">
           <Seg value={theme} options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]} onChange={setTheme} label="Theme" />
-        </LiveRow>,
+        </Row>,
       )}
       <Eyebrow>Code view</Eyebrow>
       {liveCard(
         <>
-          <LiveRow label="Syntax highlighting" desc="The colours of code in the file view.">
+          <Row label="Syntax highlighting" desc="The colours of code in the file view.">
             <select
               aria-label="Syntax highlighting"
               value={cp.theme}
@@ -528,24 +587,24 @@ function InterfacePane({ dev }: { dev: boolean }) {
                 </option>
               ))}
             </select>
-          </LiveRow>
-          <LiveRow label="Code font size" desc="In pixels.">
+          </Row>
+          <Row label="Code font size" desc="In pixels.">
             <Stepper value={cp.size} label="code font size" text={`${cp.size}px`} range={SIZE_RANGE} onChange={(size) => setCodePrefs({ size })} />
-          </LiveRow>
-          <LiveRow label="Code line height" desc="Space between lines.">
+          </Row>
+          <Row label="Code line height" desc="Space between lines.">
             <Stepper value={cp.leading} label="code line height" text={cp.leading.toFixed(1)} range={LEADING_RANGE} onChange={(leading) => setCodePrefs({ leading })} />
-          </LiveRow>
-          <LiveRow label="Wrap long lines" desc="Off scrolls sideways. A file of over 3,000 lines always scrolls sideways.">
+          </Row>
+          <Row label="Wrap long lines" desc="Off scrolls sideways. A file of over 3,000 lines always scrolls sideways.">
             <Switch on={cp.wrap} label="Wrap long lines" onChange={(wrap) => setCodePrefs({ wrap })} />
-          </LiveRow>
-          <LiveRow label="Line numbers" desc="Show them beside code. Without them a line is picked from the address.">
+          </Row>
+          <Row label="Line numbers" desc="Show them beside code. Without them a line is picked from the address.">
             <Switch on={cp.numbers} label="Line numbers" onChange={(numbers) => setCodePrefs({ numbers })} />
-          </LiveRow>
+          </Row>
         </>,
       )}
       <Eyebrow>Developer</Eyebrow>
       {liveCard(
-        <LiveRow
+        <Row
           label="Developer mode"
           desc={
             SIMPLE_MODE
@@ -554,7 +613,7 @@ function InterfacePane({ dev }: { dev: boolean }) {
           }
         >
           <Switch on={dev} label="Developer mode" onChange={SIMPLE_MODE ? setDevMode : undefined} />
-        </LiveRow>,
+        </Row>,
       )}
       <Eyebrow>Preview</Eyebrow>
       <Card className={cn(GLASS, "mb-3")} bodyClass="p-0">
@@ -618,93 +677,102 @@ function DeveloperPane({ list, pub }: { list: Setting[]; pub: boolean | null }) 
   );
 }
 
-// ------------------------------------------------------------------ rows (Rows, Row and Tag)
+// ------------------------------------------------------------------ rows of GET /v1/settings
 
-function Rows({ items, focus, dev }: { items: SettingRow[]; focus: string | null; dev: boolean }) {
+/** A pane's rows under their headings. Each built-in agent's keys are one fold (open while a search or the filter is on,
+ *  or for the default agent), as in the mock; every other heading is a card. */
+function Rows({ pane, items, focus, dev, open, defaultAgent }: { pane: PaneId; items: SettingRow[]; focus: string | null; dev: boolean; open: boolean; defaultAgent?: string }) {
   return (
-    <Card className={GLASS} bodyClass="p-0">
-      <ul className="divide-y">
-        {items.map((s) => (
-          <Row key={s.key} s={s} focus={focus === s.key} dev={dev} />
-        ))}
-      </ul>
-    </Card>
+    <>
+      {groupRows(pane, items).map(({ group, rows }) => {
+        const list = (
+          <ul className="divide-y">
+            {rows.map((s) => (
+              <SettingLine key={s.key} s={s} focus={focus === s.key} dev={dev} />
+            ))}
+          </ul>
+        );
+        if (group.startsWith("agent:")) {
+          const name = group.slice("agent:".length);
+          const isDefault = unquote(defaultAgent) === name;
+          return (
+            <details key={group} open={open || isDefault || rows.some((s) => s.key === focus) || undefined} className={cn(GLASS, "group mb-3 rounded-xl border shadow-xs")}>
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[13.5px] font-medium [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="text-muted-foreground size-4 transition-transform group-open:rotate-90" />
+                {agentName(name)}
+                {isDefault && <Tag className="text-muted-foreground">default</Tag>}
+                <span className="text-muted-foreground ml-auto font-mono text-[11px] font-normal tabular-nums">{rows.length}</span>
+              </summary>
+              <div className="border-t">{list}</div>
+            </details>
+          );
+        }
+        return (
+          <div key={group || "all"}>
+            {group && <Eyebrow>{group}</Eyebrow>}
+            <Card className={cn(GLASS, "mb-3")} bodyClass="p-0">
+              {list}
+            </Card>
+          </div>
+        );
+      })}
+    </>
   );
 }
 
-function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean }) {
-  const [info, setInfo] = useState(false);
-  const shown = info || dev;
-  const moved = differs(s);
+/** A gateway setting as a Row: its label with the marks the API gives (where it was set, live or restart, locked), the
+ *  value read only, and in Developer mode its key and variable. */
+function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean }) {
+  const moved = changed(s);
+  const locked = !s.hidden && !!s.locked_reason;
   return (
-    <li id={`setting-${s.key}`} className={cn("@container px-4 py-2.5 transition-shadow", focus && "ring-ring/40 rounded-lg ring-2")}>
-      <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-4">
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2">
-            <span className="text-[13.5px] font-medium">{s.label}</span>
-            {moved && (
-              <span
-                title={`Changed from the default, ${show(s.default_value)}`}
-                aria-label="Changed from the default"
-                className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]"
-              />
-            )}
-            {s.hidden ? !s.wait && <Tag className="text-muted-foreground">hidden</Tag> : known(s) && s.source === "default" && <Tag className="text-muted-foreground">default</Tag>}
-            {dev && <span className="text-muted-foreground truncate font-mono text-[11px]">{s.key}</span>}
-          </p>
-          <p className="text-muted-foreground truncate text-[12.5px]" title={s.help}>
-            {s.help}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div className={cn(s.kind !== "bool" && "min-w-0 flex-1 @xl:w-64 @xl:flex-none")}>
-            <Control s={s} />
-          </div>
-          <button
-            type="button"
-            aria-label={`About ${s.label}`}
-            aria-expanded={shown}
-            onClick={() => setInfo(!info)}
-            className={cn("text-muted-foreground hover:text-foreground rounded p-1", info && "text-foreground")}
-          >
-            <Info className="size-4" />
-          </button>
-        </div>
-      </div>
-      {shown && (
-        <div className="bg-muted/50 mt-2 rounded-md px-3 py-2 text-[12px]">
-          <p className="text-muted-foreground">{s.help}</p>
-          <p className="text-muted-foreground mt-1 font-mono text-[11px]">
-            {s.key}
-            {s.hidden ? "" : ` · default ${show(s.default_value)}`}
-            {s.options ? ` · one of ${s.options.join(", ")}` : ""}
-          </p>
-          <p className="text-muted-foreground mt-1">
-            {s.hidden
-              ? `${HIDDEN}: the gateway does not report it here.`
-              : known(s)
-                ? `As the gateway reports it (GET /v1/settings), from ${s.source}. ${s.apply === "live" ? "A change applies at once." : "A change needs a restart."}`
-                : "The gateway has not answered, so there is no value."}
-          </p>
-          <p className="text-muted-foreground mt-1">
-            {s.locked_reason ? (
-              <>Locked: {s.locked_reason}.</>
-            ) : (
+    <Row
+      id={`setting-${s.key}`}
+      focus={focus}
+      dev={dev}
+      stack={!isBool(s) || s.hidden}
+      label={s.label}
+      desc={s.help || undefined}
+      meta={
+        <>
+          {s.key}
+          {s.env ? ` · ${s.env}` : ""}
+        </>
+      }
+      marks={
+        <>
+          {s.hidden ? (
+            !s.wait && <Tag className="text-muted-foreground">hidden</Tag>
+          ) : (
+            known(s) && (
               <>
-                Change it: set <span className="font-mono text-[11px]">{s.key}</span> in the config YAML
-                {s.env && (
-                  <>
-                    {" "}
-                    or <span className="font-mono text-[11px]">{s.env}</span>
-                  </>
-                )}
-                , then {s.apply === "live" ? "it applies at once" : "restart the gateway"}.
+                <Tag title={moved ? `Set by ${s.source}. The default is ${show(s.default_value)}.` : "Nothing sets it: the default applies."} className={cn(!moved && "text-muted-foreground")}>
+                  {moved && <span aria-label="Changed from the default" className="mr-1 inline-block size-1.5 rounded-full bg-[var(--brand-amber)] align-middle" />}
+                  {s.source}
+                </Tag>
+                <Tag title={s.apply === "live" ? "A change applies at once." : "A change needs a restart."} className={s.apply === "live" ? "text-success" : "text-muted-foreground"}>
+                  {s.apply === "live" ? "live" : "restart"}
+                </Tag>
               </>
-            )}
-          </p>
-        </div>
-      )}
-    </li>
+            )
+          )}
+          {s.secret && <Tag className="text-muted-foreground">secret</Tag>}
+          {locked && (
+            <Tag title={s.locked_reason} className="text-muted-foreground">
+              <Lock className="mr-0.5 inline size-2.5 align-[-1px]" />
+              locked
+            </Tag>
+          )}
+        </>
+      }
+      below={
+        locked ? <p className="text-muted-foreground mt-1 text-[12px]">{s.locked_reason.charAt(0).toUpperCase() + s.locked_reason.slice(1)}.</p> : undefined
+      }
+    >
+      <div className={cn(!isBool(s) && "min-w-0 flex-1 sm:w-64 sm:flex-none", "w-full sm:w-auto")}>
+        <Control s={s} />
+      </div>
+    </Row>
   );
 }
 
@@ -712,17 +780,20 @@ function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean })
 function Control({ s }: { s: SettingRow }) {
   if (isBool(s) && !s.hidden) return <Switch on={s.value === "true"} label={s.label} />;
   const text = valueText(s);
+  if (s.hidden) return <span className="text-muted-foreground block py-1.5 text-right text-[12.5px] italic sm:text-left">{text}</span>;
   return (
     <input
       readOnly
       value={text}
       aria-label={s.label}
       title={text}
-      className={cn(FIELD, "font-mono text-[12.5px]", (s.hidden || s.source === "default" || !known(s)) && "text-muted-foreground")}
+      className={cn(FIELD, "font-mono text-[12.5px]", (s.hidden || s.secret || s.source === "default" || !known(s)) && "text-muted-foreground")}
     />
   );
 }
 
-const Tag = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <span className={cn("rounded border px-1 font-mono text-[10.5px] leading-4", className)}>{children}</span>
+const Tag = ({ children, className, title }: { children: ReactNode; className?: string; title?: string }) => (
+  <span title={title} className={cn("rounded border px-1 font-mono text-[10.5px] leading-4 font-normal", className)}>
+    {children}
+  </span>
 );
