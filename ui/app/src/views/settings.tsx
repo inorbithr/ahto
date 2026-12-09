@@ -10,10 +10,11 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { Bot, ChevronRight, CircleAlert, Cpu, FileCode, Globe, Info, Layers, ListChecks, Lock, Minus, Monitor, Plus, Search, Server as ServerIcon, Shield, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
-import { labelOf as agentName, listSettings, type Setting, unquote } from "../agents-settings.ts";
+import { agentsOf, inCards, labelOf as agentName, listSettings, readOnlyReason, rowLock, saveSettings, serversOf, type Setting, unquote } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
 import { READ_ONLY, RPC, serverText, useLoad } from "../api.ts";
 import { bytesText, plural } from "../format.ts";
+import { type SettingsList } from "../agents-settings.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
 import { useNow } from "../pages.tsx";
 import { setSyncSchedule } from "../source.ts";
@@ -21,7 +22,7 @@ import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
-import { ALL, EXTRA, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, valueText, yamlOf } from "../settings-data.ts";
+import { ALL, EXTRA, RESTART_HOW, savedText, waiting, waitingText, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
@@ -31,6 +32,7 @@ import { codeLines } from "../code-highlight.ts";
 import { Pieces, useLanguage } from "../code.tsx";
 import { AboutCard, AboutSystem } from "./about.tsx";
 import { AgentsPane } from "./agents-pane.tsx";
+import { type Edit, EditContext, ReadValue, ResetButton, SettingControl, useEdit } from "./setting-controls.tsx";
 import { IntervalSelect, openAdd, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
@@ -90,8 +92,41 @@ export function SettingsPage({ pane }: { pane: string }) {
   }, []);
 
   const publicState = usePublic();
-  const list = useLoad(listSettings, "settings-page");
-  const rows = useMemo(() => rowsFor(list.data ?? null, publicState), [list.data, publicState]);
+  const loaded = useLoad(listSettings, "settings-page");
+  // After a save the gateway answers with every setting; that answer replaces the page's copy (no second read).
+  const [kept, setKept] = useState<SettingsList | null>(null);
+  const data = kept ?? loaded.data ?? null;
+  const list = { ...loaded, data };
+  const rows = useMemo(() => rowsFor(data, publicState), [data, publicState]);
+  const takes = useAllowed(RPC.updateSettings);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const [version, setVersion] = useState(0);
+  const why = publicState === null ? "Asking the gateway…" : readOnlyReason(data, info) || (takes ? "" : READ_ONLY);
+  const edit: Edit = {
+    on: !why && !!data,
+    why,
+    denied: !takes,
+    busy,
+    list: data,
+    version,
+    save: async (values, unset = [], done) => {
+      setBusy(true);
+      try {
+        const r = await saveSettings(values, unset);
+        setKept(r.settings);
+        setVersion((n) => n + 1);
+        setSaid({ ok: true, text: `${done ? `${done} ` : ""}${savedText(r.applied ?? [], r.restart ?? [])}` });
+        return true;
+      } catch (e) {
+        setSaid({ ok: false, text: serverText(e) });
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+  };
+  const holding = waiting(rows);
   const go = (key: string) => {
     const s = rows.find((x) => x.key === key);
     if (!s) return;
@@ -120,6 +155,7 @@ export function SettingsPage({ pane }: { pane: string }) {
       : []),
   ];
 
+  const cards = agentsOf(rows).concat(serversOf(rows));
   const needle = q.trim();
   const filtering = !!needle || onlyChanged;
   const paneRows = (p: Pane) => rows.filter((s) => s.pane === p.id);
@@ -127,17 +163,18 @@ export function SettingsPage({ pane }: { pane: string }) {
   const extraHit = (p: Pane) => !!needle && !onlyChanged && `${p.label} ${EXTRA[p.id] ?? ""}`.toLowerCase().includes(needle.toLowerCase());
   const shown = filtering
     ? ALL.map((p) => ({ pane: p, items: hits(p), extra: extraHit(p) })).filter((x) => x.items.length || x.extra)
-    : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p), extra: true }));
+    : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p).filter((s) => !(p.id === "agents" && inCards(s.key, cards))), extra: true }));
   const live = rows.filter((s) => s.apply === "live").length;
   const nChanged = changedRows(rows).length;
   const found = shown.reduce((n, x) => n + x.items.length, 0);
 
   return (
+    <EditContext.Provider value={edit}>
     <div className="mx-auto w-full max-w-6xl px-6 py-6">
       <PageHead
         eyebrow="System · settings"
         title="Settings"
-        lede="Every setting the gateway lists, in nine panes, searchable. Each says what it does, its default, and whether a change applies at once or after a restart. Most are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway. Agents and the sync schedule are changed here."
+        lede="Every setting the gateway lists, in nine panes, searchable. Each says what it does, its default, and whether a change applies at once or after a restart. Where you may change one, it has a control; where you may not, the reason shows. Set the rest in the config YAML or an AHTO_ variable, then restart the gateway."
         aside={
           <span className="text-muted-foreground flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
             <Dot tone={gateway.error ? "warn" : "running"} className={cn(!gateway.error && "animate-pulse")} />
@@ -203,6 +240,25 @@ export function SettingsPage({ pane }: { pane: string }) {
           <p className="text-muted-foreground mt-3 flex items-center gap-2 text-[12.5px]">
             <Lock className="size-4 shrink-0" /> {list.data.read_only_reason.charAt(0).toUpperCase() + list.data.read_only_reason.slice(1)}. This browser's own preferences, under Appearance, still work.
           </p>
+        )}
+
+        {said && (
+          <p role="status" className={cn("mt-3 text-[12.5px]", said.ok ? "text-muted-foreground" : "text-destructive")}>
+            {said.text}
+          </p>
+        )}
+
+        {holding.length > 0 && (
+          <div role="status" aria-label="Waits for restart" className="mt-3 flex items-start gap-2.5 rounded-xl border border-[var(--brand-amber)]/40 bg-[var(--brand-amber)]/10 px-3.5 py-2.5 text-[12.5px]">
+            <CircleAlert className="text-warning mt-0.5 size-4 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p>
+                <span className="font-medium tabular-nums">{holding.length}</span> {holding.length === 1 ? "change waits" : "changes wait"} for a restart:{" "}
+                {waitingText(rows).split(": ")[1]}
+              </p>
+              <p className="text-muted-foreground mt-0.5">{RESTART_HOW}</p>
+            </div>
+          </div>
         )}
 
         {needs.length > 0 && <NeedsYou compact className="mt-3" needs={needs} />}
@@ -274,6 +330,7 @@ export function SettingsPage({ pane }: { pane: string }) {
         </div>
       </div>
     </div>
+    </EditContext.Provider>
   );
 }
 
@@ -391,7 +448,7 @@ function PaneExtra({ id, dev, list, pub, g, error, before }: { id: PaneId; dev: 
   if (before) {
     if (id === "interface") return <InterfacePane dev={dev} />;
     if (id === "lake") return <LakePane />;
-    if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
+    if (id === "agents") return <AgentsPane />;
     if (id === "about") return <DeveloperPane list={list} pub={pub} />;
     return null;
   }
@@ -723,8 +780,10 @@ function Rows({ pane, items, focus, dev, open, defaultAgent }: { pane: PaneId; i
 /** A gateway setting as a Row: its label with the marks the API gives (where it was set, live or restart, locked), the
  *  value read only, and in Developer mode its key and variable. */
 function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean }) {
+  const edit = useEdit();
   const moved = changed(s);
-  const locked = !s.hidden && !!s.locked_reason;
+  const lock = rowLock(s);
+  const locked = !s.hidden && !!lock;
   return (
     <Row
       id={`setting-${s.key}`}
@@ -756,9 +815,10 @@ function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: bo
               </>
             )
           )}
+          {s.pending && !s.hidden && <Tag title="Saved. It takes effect when the gateway restarts." className="border-[var(--brand-amber)]/50 text-[var(--brand-amber)]">waits for restart</Tag>}
           {s.secret && <Tag className="text-muted-foreground">secret</Tag>}
           {locked && (
-            <Tag title={s.locked_reason} className="text-muted-foreground">
+            <Tag title={lock} className="text-muted-foreground">
               <Lock className="mr-0.5 inline size-2.5 align-[-1px]" />
               locked
             </Tag>
@@ -766,29 +826,16 @@ function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: bo
         </>
       }
       below={
-        locked ? <p className="text-muted-foreground mt-1 text-[12px]">{s.locked_reason.charAt(0).toUpperCase() + s.locked_reason.slice(1)}.</p> : undefined
+        locked ? <p className="text-muted-foreground mt-1 text-[12px]">{lock.charAt(0).toUpperCase() + lock.slice(1).replace(/\.$/, "")}.</p> : undefined
       }
     >
-      <div className={cn(!isBool(s) && "min-w-0 flex-1 sm:w-64 sm:flex-none", "w-full sm:w-auto")}>
-        <Control s={s} />
+      <div className="flex w-full items-center justify-end gap-1 sm:w-auto">
+        <div className={cn(!isBool(s) && "min-w-0 flex-1 sm:w-64 sm:flex-none", isBool(s) && "ml-auto")}>
+          {s.hidden || locked ? <ReadValue s={s} hidden={s.hidden} /> : <SettingControl s={s} label={s.label} />}
+        </div>
+        {edit.on && !s.hidden && !locked ? <ResetButton s={s} label={s.label} /> : null}
       </div>
     </Row>
-  );
-}
-
-/** The value, read only, in the look of the shell's controls: a switch, or a field dimmed while it is the default. */
-function Control({ s }: { s: SettingRow }) {
-  if (isBool(s) && !s.hidden) return <Switch on={s.value === "true"} label={s.label} />;
-  const text = valueText(s);
-  if (s.hidden) return <span className="text-muted-foreground block py-1.5 text-right text-[12.5px] italic sm:text-left">{text}</span>;
-  return (
-    <input
-      readOnly
-      value={text}
-      aria-label={s.label}
-      title={text}
-      className={cn(FIELD, "font-mono text-[12.5px]", (s.hidden || s.secret || s.source === "default" || !known(s)) && "text-muted-foreground")}
-    />
   );
 }
 

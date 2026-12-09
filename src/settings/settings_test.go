@@ -419,3 +419,29 @@ func TestPublicHidesPathsAndAddresses(t *testing.T) {
 		})
 	}
 }
+
+// With sign-in on, a caller who is not an admin is told the list is read only (UpdateSettings
+// would answer 403); an admin, and a gateway with no sign-in, are told it is writable.
+func TestListIsReadOnlyForANonAdmin(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		admin    func(context.Context) bool
+		writable bool
+	}{
+		{"no sign-in", nil, true},
+		{"admin", func(context.Context) bool { return true }, true},
+		{"member", func(context.Context) bool { return false }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _ := open(t, false, nil)
+			s.opts.Admin = c.admin
+			list, err := s.ListSettings(context.Background(), &settingsv1.ListSettingsRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if list.GetWritable() != c.writable || (list.GetReadOnlyReason() == "") != c.writable {
+				t.Errorf("writable = %v, reason %q, want writable %v", list.GetWritable(), list.GetReadOnlyReason(), c.writable)
+			}
+		})
+	}
+}

@@ -283,6 +283,11 @@ func (s *Server) writable(byKey map[string]config.Traced, saved map[string]any, 
 
 func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
 	out := &settingsv1.ListSettingsResponse{ReadOnlyReason: s.readOnly()}
+	if out.ReadOnlyReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+		// Sign-in is on and the caller is not an admin: UpdateSettings is NEED_ADMIN and would
+		// answer 403, so the page must not offer a control that always fails.
+		out.ReadOnlyReason = "only an admin changes settings"
+	}
 	out.Writable = out.ReadOnlyReason == ""
 	if !s.opts.Public {
 		out.SavedFile = s.opts.SavedFile
