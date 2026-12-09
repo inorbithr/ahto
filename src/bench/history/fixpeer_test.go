@@ -46,7 +46,7 @@ func peerBench(t *testing.T, fp FixPeer, arms ...string) (*bench, Task, *history
 
 func TestFixPeerWithAhtoArmDispatchesAndGrades(t *testing.T) {
 	peer := &fakeRuns{}
-	fp := FixPeer{Peer: "box", Launch: fakeLaunch(peer), OpenLake: tempLakes(t)}
+	fp := FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}
 	b, task, plain := peerBench(t, fp, FilesGit, FilesGitAhto)
 	peer.events = []*agentv1.Event{patchEvent(t, peerDiff, task.Commit), {Kind: agent.EventDone, Text: "fixed it"}}
 	if err := b.setupFixPeer(context.Background(), []Task{task}); err != nil {
@@ -73,7 +73,7 @@ func TestFixPeerWithAhtoArmDispatchesAndGrades(t *testing.T) {
 func TestFixPeerLeakRefusesBeforeAnyPeerCall(t *testing.T) {
 	peer := &fakeRuns{}
 	lk := laketest.TempLake(t)
-	b, task, _ := peerBench(t, FixPeer{Peer: "box", Launch: fakeLaunch(peer), OpenLake: func(context.Context, string) (*lake.Lake, error) { return lk, nil }}, FilesGitAhto)
+	b, task, _ := peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: func(context.Context, string) (*lake.Lake, error) { return lk, nil }}, FilesGitAhto)
 	// The peer's lake already holds the repository in full, fix included.
 	if _, err := CutLake(context.Background(), lk, FixTask{RepoURL: repoURL(task), Source: mirrorOf(b.f.Lake, task).dir, Base: task.Fix, Fix: strings.Repeat("0", 40)}); err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestFixPeerLeakRefusesBeforeAnyPeerCall(t *testing.T) {
 
 func TestFixPeerWithoutAhtoArmStaysOnTheHost(t *testing.T) {
 	peer := &fakeRuns{}
-	b, task, plain := peerBench(t, FixPeer{Peer: "box", Launch: fakeLaunch(peer), OpenLake: tempLakes(t)}, FilesGit, FilesGitAhto)
+	b, task, plain := peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}, FilesGit, FilesGitAhto)
 	if err := b.setupFixPeer(context.Background(), []Task{task}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +111,11 @@ func TestFixPeerWithoutAhtoArmStaysOnTheHost(t *testing.T) {
 }
 
 func TestFixPeerSetupRefusals(t *testing.T) {
-	b, task, _ := peerBench(t, FixPeer{Peer: "box", Launch: fakeLaunch(&fakeRuns{}), OpenLake: tempLakes(t)}, FilesGit)
+	b, task, _ := peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: &fakeRuns{}, OpenLake: tempLakes(t)}, FilesGit)
 	if err := b.setupFixPeer(context.Background(), []Task{task}); err == nil || !strings.Contains(err.Error(), "files_git_ahto") {
 		t.Errorf("no with-ahto arm: %v", err)
 	}
-	b, task, _ = peerBench(t, FixPeer{Peer: "box", Launch: fakeLaunch(&fakeRuns{})}, FilesGitAhto)
+	b, task, _ = peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: &fakeRuns{}}, FilesGitAhto)
 	if err := b.setupFixPeer(context.Background(), []Task{task}); err == nil || !strings.Contains(err.Error(), "-peer-lake") {
 		t.Errorf("no peer lake: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestFixPeerCutPerBase(t *testing.T) {
 	t2 := Task{ID: "fix-2", Family: Fix, Repo: "acme/f", RepoID: id, Commit: base2, Date: "2020-01-02T00:00:00Z", Fix: fix2, Text: "fix g", Tests: []string{"check2.sh"}, TestCmd: "sh check2.sh"}
 	peer := &fakeRuns{}
 	abs, _ := filepath.Abs(lakeDir)
-	b := &bench{f: RunOptions{Lake: lakeDir, Arms: []string{FilesGitAhto}, Model: "m", Work: t.TempDir(), FixPeer: FixPeer{Peer: "box", Launch: fakeLaunch(peer), OpenLake: tempLakes(t)}},
+	b := &bench{f: RunOptions{Lake: lakeDir, Arms: []string{FilesGitAhto}, Model: "m", Work: t.TempDir(), FixPeer: FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}},
 		stderr: os.Stderr, clones: map[string]string{id: clone}, lakeAbs: abs}
 	gittest.Git(t, clone, "checkout", "-q", "--detach", base1)
 	if err := b.setupFixPeer(context.Background(), []Task{t1, t2}); err != nil {
@@ -184,7 +184,7 @@ func TestFixPeerRefusalsAreRowsNotFailures(t *testing.T) {
 	lakes := 0
 	run := func(t *testing.T, leak bool, peerErr error) (string, string, error) {
 		peer = &fakeRuns{err: peerErr}
-		b, task, plain := peerBench(t, FixPeer{Peer: "box", Launch: fakeLaunch(peer)}, FilesGitAhto)
+		b, task, plain := peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: peer}, FilesGitAhto)
 		b.f.FixPeer.OpenLake = func(ctx context.Context, id string) (*lake.Lake, error) {
 			l := laketest.TempLake(t)
 			if leak { // the lake already holds the repository in full, fix included
@@ -226,23 +226,17 @@ func TestFixPeerRefusalsAreRowsNotFailures(t *testing.T) {
 	})
 }
 
-// -peer is refused when there is no way to serve the per-task cut: no peer id for the scratch
-// gateway, or no folder for the cuts.
-func TestFixPeerRefusedWithoutAScratchPeer(t *testing.T) {
-	b, task, _ := peerBench(t, FixPeer{Peer: "box", Bin: "ahto", LakeDir: t.TempDir()}, FilesGitAhto)
+// Until #1355 the bench cannot see what the peer serves: -peer is refused unless the operator
+// promises that it serves the per-task cut.
+func TestFixPeerRefusedWithoutThePromise(t *testing.T) {
+	peer := &fakeRuns{}
+	b, task, _ := peerBench(t, FixPeer{Peer: "box", Client: peer, OpenLake: tempLakes(t)}, FilesGitAhto)
 	err := b.setupFixPeer(context.Background(), []Task{task})
-	if err == nil || !strings.Contains(err.Error(), "-peer-id") || b.peer != nil {
-		t.Fatalf("without a peer id: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "#1355") || b.peer != nil || len(peer.got) != 0 {
+		t.Fatalf("without the promise: %v", err)
 	}
-	b, task, _ = peerBench(t, FixPeer{Peer: "box", Bin: "ahto", PeerID: "p"}, FilesGitAhto)
-	if err := b.setupFixPeer(context.Background(), []Task{task}); err == nil || !strings.Contains(err.Error(), "-peer-lake") {
-		t.Fatalf("without a folder: %v", err)
-	}
-}
-
-// fakeLaunch is a Launch that serves peer as the scratch gateway's client and stops nothing.
-func fakeLaunch(peer RunStreamer) func(context.Context, string, Task) (*servedPeer, error) {
-	return func(context.Context, string, Task) (*servedPeer, error) {
-		return &servedPeer{client: peer, stop: func() {}}, nil
+	b.f.FixPeer.LakeServed = true
+	if err := b.setupFixPeer(context.Background(), []Task{task}); err != nil {
+		t.Errorf("with the promise: %v", err)
 	}
 }

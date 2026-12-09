@@ -144,7 +144,12 @@ func startProbeGateway(t *testing.T, bin string, env ...string) string {
 // never logs it, so the probe cannot pass against another gateway.
 func launchProbeGateway(t *testing.T, bin, addr string, env ...string) (string, error) {
 	t.Helper()
-	g, err := scratchgw.Start(t.Context(), scratchgw.Options{Bin: bin, Dir: t.TempDir(), Addr: addr, Env: env})
+	dir, err := os.MkdirTemp("", "probe-gw-") // t.TempDir's subfolders are open to others; the gateway's folder must be private
+	if err != nil {
+		return "", err
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	g, err := scratchgw.Start(t.Context(), scratchgw.Options{Bin: bin, Dir: dir, Addr: addr, Env: env})
 	if err != nil {
 		return "", err
 	}

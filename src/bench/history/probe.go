@@ -18,6 +18,14 @@ var ErrNotServed = errors.New("the gateway does not serve the task's cut lake")
 // nothing and refuses with this error rather than failing silently.
 var ErrProbeAuth = errors.New("the gateway refused the probe's unauthenticated MCP call")
 
+// ScratchMCP is the MCP endpoint of the gateway at base for one repository: the URL the
+// sandbox's /ahto/ route forwards to, with the /mcp path (agent.MCPUpstream: ?tools=core&repo=&pin=1).
+// The probe and the host arm's agent both use it, so the run reads what was probed.
+func ScratchMCP(base, repo string) string {
+	path, q, _ := strings.Cut(agent.MCPUpstream(base, repo), "?")
+	return path + "/mcp?" + q
+}
+
 // ProbeServed proves what the with-ahto run's MCP reads before the run starts. It connects
 // to the gateway at base the way the sandbox's /ahto/ route does (agent.MCPUpstream: the
 // loopback /mcp, ?tools=core&repo=&pin=1) and asks source_get_commit twice: the base must be
@@ -26,9 +34,7 @@ var ErrProbeAuth = errors.New("the gateway refused the probe's unauthenticated M
 // be reached is its own error, never a pass. base is the gateway that runs the sandbox
 // (the scratch peer's own loopback address): the run's route is built from that same address.
 func ProbeServed(ctx context.Context, base, repo, baseOID, fixOID string) error {
-	up := agent.MCPUpstream(base, repo)
-	path, q, _ := strings.Cut(up, "?")
-	endpoint := path + "/mcp?" + q
+	endpoint := ScratchMCP(base, repo)
 	has := func(oid string) (bool, error) {
 		text, isErr, err := mcpCall(ctx, endpoint, "source_get_commit", map[string]any{"repo": repo, "commit": oid})
 		if err != nil {

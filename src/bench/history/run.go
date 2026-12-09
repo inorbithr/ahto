@@ -126,16 +126,20 @@ func (r Record) key() string { return fmt.Sprintf("%s/%s/%d", r.Task, r.Arm, r.S
 // RunOptions is one bench run: where the lake and ahto's MCP are, which arms, how many
 // seeds, and the model. bench history run and ahto bench run both fill it.
 type RunOptions struct {
-	Lake     string        // the lake, whose mirrors give the clones and the truths
-	MCPURL   string        // ahto's MCP over streamable HTTP
-	Model    string        // the claude model
-	Work     string        // where the clones and the ahto_only folder go; empty is a new temp folder
-	Out      string        // the JSON lines; runs already in it are not run again
-	Arms     []string      // the arms, of Arms
-	Seeds    int           // runs per task and arm
-	MaxTurns int           // tool rounds per run
-	Parallel int           // runs at once
-	Timeout  time.Duration // per run
+	Lake   string // the lake, whose mirrors give the clones and the truths
+	MCPURL string // ahto's MCP over streamable HTTP
+	// ScratchLake, when set, runs the fix family's files_git_ahto arm on this host against a scratch
+	// gateway per run (scratch.go); ScratchBin is the ahto binary it runs, empty is this one.
+	ScratchLake string
+	ScratchBin  string
+	Model       string        // the claude model
+	Work        string        // where the clones and the ahto_only folder go; empty is a new temp folder
+	Out         string        // the JSON lines; runs already in it are not run again
+	Arms        []string      // the arms, of Arms
+	Seeds       int           // runs per task and arm
+	MaxTurns    int           // tool rounds per run
+	Parallel    int           // runs at once
+	Timeout     time.Duration // per run
 	// Claude is the claude agent's settings, such as auth and api_key; the model and the
 	// timeout above win. Zero is the defaults: the signed-in claude CLI.
 	Claude agent.Config
@@ -189,12 +193,12 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.IntVar(&o.MaxTurns, "max-turns", defaultMaxTurns, "tool rounds per run")
 	fs.DurationVar(&o.Timeout, "timeout", defaultTimeout, "per run")
 	fs.StringVar(&o.Claude.BaseURL, "base-url", "", "a model server that speaks the Anthropic Messages API, such as llama-server or Ollama, instead of the claude login; -model names its model")
-	fs.StringVar(&o.FixPeer.Peer, "peer", "", "fix tasks: run the files_git_ahto arm on this peer's sandbox with ahto's MCP (needs -peer-lake: one lake per task is cut inside it and served by a scratch gateway that is stopped after each run); files_git stays on this host")
-	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new folder: one data folder per fix task is cut inside it and served by a scratch gateway; never the -lake")
-	fs.StringVar(&o.FixPeer.Bin, "peer-bin", "", "the ahto binary the scratch gateways run (default this one)")
-	fs.StringVar(&o.FixPeer.Config, "peer-config", "", "a config file with the real peer's agents settings (sandbox_mcp on, firecracker) for the scratch gateway")
-	fs.StringVar(&o.FixPeer.PeerID, "peer-id", "", "the node id the scratch gateway answers to (`ahto p2p id` on the peer)")
-	fs.StringVar(&o.FixPeer.P2PDir, "peer-p2p", "", "a folder with the peer's node keys and membership, copied into each scratch gateway")
+	fs.StringVar(&o.FixPeer.Peer, "peer", "", "fix tasks: run the files_git_ahto arm on this peer's sandbox with ahto's MCP (needs -gateway and -peer-lake, one lake per task is cut inside it); files_git stays on this host")
+	fs.StringVar(&o.FixPeer.Gateway, "gateway", protocol.DefaultListen, "the gateway that dispatches to -peer (gRPC address)")
+	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new lake the peer's runs read, cut before each fix; never the -lake")
+	fs.BoolVar(&o.FixPeer.LakeServed, "peer-lake-served", false, "your promise that the peer serves each task's cut from -peer-lake and no other lake; -peer is refused without it (#1355)")
+	fs.StringVar(&o.ScratchLake, "scratch-lake", "", "fix tasks: a folder of your own (mode 0700) where each files_git_ahto run gets its own scratch gateway on this host, with p2p off and no node key, serving the task's cut and nothing else; its folder and process are removed after the run (RFC 0031, issue 1355)")
+	fs.StringVar(&o.ScratchBin, "scratch-bin", "", "the ahto binary the scratch gateways run (default this one)")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -323,6 +327,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if err := b.setupFixPeer(ctx, ts); err != nil {
 		return err
 	}
+	if err := b.setupScratch(ts); err != nil {
+		return err
+	}
 	if contains(f.Arms, AhtoOnly) {
 		// One folder for every ahto_only run, as each git arm has one clone per repository:
 		// the CLI's system prompt names its folder, so a new folder per run would write
@@ -350,6 +357,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		}
 		newAgent = claudeAgents(f)
 	}
+	b.newAgent = newAgent
 	if b.plain, err = newAgent(nil); err != nil {
 		return err
 	}
@@ -528,6 +536,8 @@ type bench struct {
 	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
 	guarded bool
 	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
+	// newAgent makes an agent with the MCP servers given; the scratch arm gives each run its own.
+	newAgent func(map[string]agent.MCPServer) (agent.Agent, error)
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -596,6 +606,9 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 	if t.Family == Fix {
 		if arm == FilesGitAhto && b.peer != nil {
 			return b.dispatchFix(ctx, rec, t)
+		}
+		if arm == FilesGitAhto && b.f.ScratchLake != "" {
+			return b.runFixScratch(ctx, rec, t, at)
 		}
 		return b.runFix(ctx, rec, t, at, a)
 	}

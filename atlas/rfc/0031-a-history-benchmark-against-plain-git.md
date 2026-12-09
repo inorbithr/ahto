@@ -354,7 +354,7 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
 
 Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: the repository's https URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
 
-Wired in PR 1250 (2026-12-09): `bench history run -peer <peer> -peer-lake <dir> (the first launcher flags; see issue 1355 below)` sends the
+Wired in PR 1250 (2026-12-09): `bench history run -peer <peer> -gateway <addr> -peer-lake <dir>` sends the
 `files_git_ahto` arm of the fix family through `DispatchFix`; `files_git` keeps the host `runFix`. With no
 `-peer` both arms take the host path as before. `setupFixPeer` (fix.go) opens the new peer lake (it
 refuses the bench's own lake, which holds the fixes) and calls `CutLake` once per repository, at the oldest
@@ -435,35 +435,104 @@ Built (this PR, Mac-quick tests with a fake gateway):
   that `mcpRoute` and the probe both call, so the probe cannot drift from what the sandbox reads.
   Touches `src/agent`, which every gateway links; the URL it builds is byte for byte the old one.
 
-Built (issue 1355, 2026-12-09, stacked on 1250 and then on main): the scratch-peer launcher.
+Not built, and why: the scratch-peer launcher and the removal of `-peer-lake-served` live in
+`cli/bench.go` and the fix family of PR 1250, which is still a draft and not on main. Wiring there: per
+task (or per repository batch, at the oldest base) run `CutLake` into a fresh data dir, start the scratch
+gateway (own data dir, free loopback port, memory limits as for any local serve, `agents.dispatch` and
+`agents.claude.sandbox_mcp` as the real peer), call `ProbeServed(ctx, "http://127.0.0.1:<port>", repoID,
+t.Commit, t.Fix)` before `DispatchFix`, then stop the gateway and wait and delete the dir. `-peer` then
+names the scratch gateway, and `-peer-lake-served` goes. Not proven live: a real run through a scratch
+peer (needs a Linux KVM host and the owner's model key).
 
-- `src/scratchgw` (new, one package): `Start` runs `ahto serve` as a child on a free loopback port with
-  `HOME` and `XDG_DATA_HOME` of its own, waits until the child logs that it listens on that address and
-  `/readyz` answers 200, and `Stop` kills its process group and waits. It is the helper that
-  `src/protocol/writeprobe_test.go` had inline; that test now calls it, so there is one scratch-gateway
-  starter, not two.
-- `history.startScratch` (`src/bench/history/scratchpeer.go`), per run of the with-ahto arm: copy the peer's
-  node keys (`-peer-p2p`) into the cut's data folder, write an overlay config that names the scratch gateway
-  itself as peer `-peer` (its own loopback URL and `-peer-id`) on top of `-peer-config` (the real peer's
-  agents settings), start the gateway with query memory 2GB and search memory 512MiB, run `ProbeServed` on
-  its address, dial it, return. A failed probe or dial kills and waits for the process before returning.
-- The cut of each task is built at `-peer-lake/<task id>/ahto/lake`, which is that gateway's lake. The bench
-  closes it after `CutLake` (which already refuses a lake with the fix) because DuckDB allows one process on
-  it; one run per cut at a time. `dispatchFix` launches, dispatches to the scratch gateway, and stops it with
-  a defer, so it ends on an error or panic too; the end of the bench deletes the cut folders.
-  `ErrNotServed` is a refused row; any other launch error is infra and is not recorded.
-- Removed: `-peer-lake-served` and `-gateway` (the scratch gateway is the dispatcher). New flags:
-  `-peer-bin` (default this binary), `-peer-config`, `-peer-id` (required), `-peer-p2p`.
-- `serveTools` now has the same 30 s bound as `mcpCall`. The other unbounded connect reported earlier is
-  gone: `claudecode.go` has only `mcpCall`. `serveTools` lists tools and cannot use `mcpCall`, which calls one.
+## The scratch gateway for the host arm, p2p off (issue 1355, PR 1373, 2026-12-09)
 
-Proven (Mac, no model, no sandbox): `TestScratchPeerLaunchesProbesAndTearsDown` runs the real `startScratch`
-and `scratchgw` with the test binary as the gateway: it listens on a loopback port, got the 2GB and 512MiB
-limits and the overlay naming the peer, was probed and used, and its pid is gone and the cut folder deleted
-afterwards. `TestScratchPeerRefusesAWrongCutAndStopsIt` (fix present, base absent) refuses with `ErrNotServed`,
-sends no run and leaves no process. `TestScratchPeerBadBinary` is an infra error. Refusals: no `-peer-id`, no
-`-peer-lake`.
+Asked: serve each fix task's cut to the with-ahto run from a scratch `ahto serve` started by the bench.
+A security review held the first design, which copied the peer's node keys and membership into the
+scratch gateway so that the run could be dispatched to it as a peer.
 
-Not proven live: that a real scratch gateway accepts a run dispatched to itself. That needs the peer's node
-keys and membership, `agents.dispatch.accept` and `sandbox_mcp` on, and a Linux KVM host, and has not been
-run. Self-dispatch with copied node keys is the design's assumption, not a tested fact.
+Found (code read on this branch, 2026-12-09):
+
+- Why that design needed an identity: `DispatchFix` sends `RunRequest{On: peer, Mcp: true}`. A run with
+  `On` set goes through `dispatchTo` (`src/agent/service.go:154`), which signs in at the peer with
+  `DispatchOptions.SignIn`; that is only set by `memberDispatch` from the node key (`cli/settings.go:484`),
+  and the member is nil without p2p and `authority.member`. The sandboxed run (and the `/ahto/` MCP
+  route, `agent.MCPUpstream`) starts only inside the `Dispatch` RPC, which refuses a caller with no
+  signed-in person (`src/agent/dispatch.go:352`, "turn identity on") and asks the p2p share list. A run
+  with `On` empty gets no sandbox, repository or MCP (`service.go:148-157`). So the sandbox arm cannot
+  run with p2p off, and p2p on means a node identity: default listeners on all addresses at port 4100
+  (TCP and QUIC), bootstrap dials, DHT, NAT port mapping, an authority voter (`src/p2p/settings.go`,
+  `src/p2p/node.go`). A copied key would also be two processes with one peer ID.
+- The host arm already runs claude on this host with `mcp__ahto` against an MCP URL (`config.go` arm
+  settings, `-mcp`), with no identity.
+
+Decided (owner's coordinator, 2026-12-09): no key is copied, minted or admitted; the scratch gateway has
+no identity at all. The with-ahto arm of a fix task runs on this host (`runFix`) and its agent is given
+the scratch gateway's loopback MCP URL (`ScratchMCP`, the same URL `ProbeServed` checks, from
+`agent.MCPUpstream`). `-peer` and `-peer-lake-served` stay as on main; this is a second, separate way
+(`-scratch-lake`), and the two are refused together.
+
+Built:
+
+- `src/scratchgw`: `Start` runs `ahto serve` as a child with a private folder (refuses unless mode 0700 and
+  its own), a loopback address, `--otlp-listen off`, and an environment of its own: `AHTO_P2P_ENABLED=false`,
+  `AHTO_LAKE_SECURITY_FIRST_SYNC=false` (no advisory feed fetch), `AHTO_LAKE_LIMITS_QUERY_MEMORY=2GB`,
+  `AHTO_LAKE_LIMITS_SEARCH_MEMORY=512MiB`. Before it starts, `CheckIsolated` resolves those settings the way
+  the gateway reads its environment (`config.Env`, prefix `AHTO_`) and refuses to start when p2p resolves
+  on, the feed sync resolves on, or the address is not loopback; `--config` is refused (a file could turn
+  p2p on). Errors carry the last five log lines with peer ids masked, not the log.
+- Orphans: on Linux the child gets `Pdeathsig` SIGKILL (`procgroup.DieWithParent`, so it dies with the
+  bench, also on SIGKILL of the bench; the signal is tied to the thread that started it, a Go limit);
+  elsewhere, and as a second line, the child's pid is in `scratchgw.pid` in its folder and `KillStale` kills
+  a child that is still an `ahto serve` at the next start (the bench sweeps `-scratch-lake` at start).
+  A SIGKILL of the bench on macOS therefore leaves the child, and its folder, until the next bench start
+  or a manual delete. The folder holds only the cut lake; there is no key in it.
+- `history.runFixScratch` (`src/bench/history/scratch.go`), per run: a new folder (0700) under
+  `-scratch-lake`, `CutLake` into `<folder>/ahto/lake` (a leak is a refused row), the gateway, `ProbeServed`
+  (must pass before the agent gets the URL; a failed probe is a refused row), the agent with the URL, `runFix`.
+  Deferred, so also on error and panic: stop the child and wait, then delete the folder.
+- Folded: the probe and the agent build the URL with one function (`ScratchMCP`); the scratch-gateway
+  starter is shared with `src/protocol/writeprobe_test.go` (its gateway folder is now a private one).
+  Duplicate: `runFixScratch` repeats the cut-and-close steps of `setupFixPeer` (`fix.go`), which this PR
+  does not touch; a later change can fold them.
+
+Proven (Mac, short runs, throwaway data, no keys):
+
+- `TestResolvedLimitsAndP2POff` (`src/scratchgw`): the env names are real setting keys, and read back
+  they give 2GB and 512MiB (the real defaults are not those), p2p off, no feed sync.
+- `TestCheckIsolatedRefuses`: p2p on, feed sync on, `0.0.0.0`, an empty host, a host name, `--config`, and
+  a folder open to others are each refused before any process runs.
+- `TestRealChildListensOnLoopbackOnly` (set `AHTO_SCRATCH_BIN`; run once on the Mac with a real build):
+  the child's only sockets are on 127.0.0.1 and port 4100 is not open. Not run in CI.
+- `TestKillStale`, `TestLogTailMasksPeerIDsAndKeepsFewLines`.
+- `TestScratchFixRunReadsTheLoopbackGatewayAndTearsDown` (`src/bench/history`): the agent gets a
+  `http://127.0.0.1:<port>/mcp?...pin=1&repo=<id>` URL, the gateway answers during the run and got p2p
+  off and the limits, and afterwards its pid is gone and its folder deleted;
+  `TestScratchFixRefusesAWrongCutAndStopsIt` (fix present, base absent): refused, no agent, no process, no
+  folder; `TestScratchFixBadBinary`; `TestScratchSetup` (open folder, the bench's own lake, `-peer`, and a
+  dead bench's folder).
+
+Not proven: Pdeathsig (Linux only, not run); a real `claude` run against the scratch gateway; the
+sandbox (RFC 0030) arm with a scratch gateway, which needs an identity and is the owner's decision.
+`TestProbeTimesOut` fails on origin/main too on the Mac (5.2 s, not an effect of this change).
+
+What the host arm does not isolate (from the code, 2026-12-09):
+
+- The agent is `claude` on the bench's host, as the bench's user, with `cwd` a per-run temp clone
+  (`os.MkdirTemp(Work, "fix-")`, `git clone --no-hardlinks` of the clean clone, `runFix`). The task sets
+  `Sandboxed` and `Isolated`: the CLI gets `--settings {"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":
+  true,"allowUnsandboxedCommands":false}}`, `--permission-mode default` and `--setting-sources ""`
+  (`src/agent/claude.go:107,124-126,158`). By the comment on `Task.Sandboxed` (`src/agent/agent.go:111`) that
+  confines the CLI's Bash to writes in the clone and the temp folder with no network; the enforcement is
+  the CLI's, and nothing in this repository tests it.
+- That setting is for Bash. The fix tasks also give the agent `Edit` and `Write` (`run.go`, `files`); the
+  bench sets no path rule for them (the deny list is git commands and `Read` of the lake), so what stops
+  an edit outside the clone is the CLI, not this code. The claude process itself has the bench's
+  environment, filtered (`childEnv`), including the login or `CLAUDE_CODE_OAUTH_TOKEN`.
+- The grader is not sandboxed: `gradeFix` runs `bash -c <the task's test command>` in the clone after the
+  run (`fix.go`, `exec.CommandContext(..., "bash", "-c", ...)`, no `Env`, so the whole environment of the
+  bench), as the bench's user, with network, and the code under test is what the agent edited. A task's
+  tests run agent-written code on the host. The microVM of RFC 0030 is what would confine that, and this
+  arm does not use it.
+- The scratch gateway has no identity and no sign-in on loopback; any local process of the same machine
+  can call its MCP while it runs. It holds only the cut. The run sends no write token, so a write is refused
+  (`run.go` notes `function_call` is a write on a loopback gateway without identity).
