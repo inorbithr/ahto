@@ -40,7 +40,7 @@ func TestExitMessageRuntimeOutOfMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe)
+	cmd := exec.CommandContext(t.Context(), exe)
 	cmd.Env = append(os.Environ(), "LC_AHTO_TEST_OOM=1")
 	tail := &tailBuffer{}
 	cmd.Stderr = tail
@@ -81,7 +81,7 @@ func TestTailBufferNotesOutOfMemory(t *testing.T) {
 func TestExitMessageCases(t *testing.T) {
 	failed := func(args ...string) *os.ProcessState {
 		var out bytes.Buffer
-		cmd := exec.Command("sh", args...)
+		cmd := exec.CommandContext(t.Context(), "sh", args...)
 		cmd.Stderr = &out
 		_ = cmd.Run()
 		return cmd.ProcessState

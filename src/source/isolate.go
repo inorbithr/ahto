@@ -596,7 +596,7 @@ func (p *workerProc) retryable() bool {
 		return false
 	}
 	p.close()
-	return exitMessage(p.cmd.ProcessState, p.waited, p.caps, p.tail.memory) != cpuCapMessage
+	return exitMessage(p.cmd.ProcessState, p.waited, p.caps, p.tail.sawOutOfMemory()) != cpuCapMessage
 }
 
 // startWorker takes a worker slot (waiting at most lake.limits.query_wait, else errBusy)
@@ -916,7 +916,7 @@ func (p *workerProc) settle() {
 // noAnswer is the error of a worker that ended with no answer: the kernel or a crash
 // stopped it.
 func (p *workerProc) noAnswer() error {
-	msg := exitMessage(p.cmd.ProcessState, p.waited, p.caps, p.tail.memory)
+	msg := exitMessage(p.cmd.ProcessState, p.waited, p.caps, p.tail.sawOutOfMemory())
 	p.s.logger.Warn().Str("cause", msg).Str("stderr", p.tail.String()).Msg("source: a query worker ended without an answer")
 	return grpcstatus.Error(codes.ResourceExhausted, msg)
 }
@@ -942,6 +942,9 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// sawOutOfMemory is whether a write said the process could not get memory; a nil buffer says no.
+func (t *tailBuffer) sawOutOfMemory() bool { return t != nil && t.memory }
 
 func (t *tailBuffer) String() string { return strings.TrimSpace(string(t.b)) }
 
