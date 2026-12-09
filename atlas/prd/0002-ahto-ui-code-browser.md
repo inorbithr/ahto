@@ -5907,6 +5907,16 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** the `folder` argument in `ui/app/src/sync.ts`, both callers in `ui/app/src/views/lake.tsx`, and the cases in `ui/app/test/sync.test.ts` (folder with 403, Git URL with 403 and the gateway's message, 404, 429, 400 and a plain error unchanged). **Proven:** `tsc --noEmit` and `node --test` (646 tests, 645 pass, 1 skipped). Not run against a live gateway.
 
+### Chunk 119: hostile Markdown from a repository cannot run script in the page (issue 1389, 2026-12-09)
+
+**Asked:** issue 1389: the demo crawls untrusted repositories and `markdown.tsx` inserts the rendered HTML with `dangerouslySetInnerHTML`; prove no script runs, fix what gets through.
+
+**Found:** the renderer (`markdown-render.ts`, `diagram.ts`) is itself an allowlist sanitiser and the only HTML sink; there is no Markdown or Mermaid library. Nothing got through. Full path with lines in study 0062.
+
+**Decided:** no source change and no second sanitiser (DOMPurify would duplicate the rule and change the lockfile for no gap). The hostile cases become tests. Study 0062.
+
+**Built:** `ui/app/test/markdown-hostile.test.ts` (82 tests). **Proven:** the tests on main, and headless Chrome on the dev server with the demo's API and a hostile README answered by a route override: no alert, no hook hit, no script element, no handler, no unsafe link; a control showed the hooks fire. Not run against the deployed bundle.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6329,3 +6339,4 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 - 2026-12-09: chunk 115 (#1329): the MCP server card on Settings has a Test button (initialize and tools/list through `AgentService.TestMCPServer`, shown as "N tools: a, b, c" or the error); the call tests the saved servers, not the last reload, and answers the first tool names. Proved against a scratch gateway: tools, a wrong header, a stopped server, no secret in any response or the DOM.
 - 2026-12-09: chunk 116 (#1260): Home shows its search card as soon as the repository list arrives (about 0.9 s on the demo, from 6 to 19 s), the per-repository reads fill the numbers after it and run three repositories at a time through one `mapLimit` (see chunk 116).
 - 2026-12-09: chunk 118 (#1383): a refused add or sync shows the folder text only for a folder; a Git URL refused by the write gate (#1382) shows the server's own line (see chunk 118, study 0036).
+- 2026-12-09: chunk 119 (issue 1389): hostile Markdown, 82 tests and a browser run; nothing got through, no source change (see chunk 119, study 0062).
