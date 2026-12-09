@@ -236,7 +236,7 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 		start := time.Now()
 		var err error
 		// The stats outlive this call: a cancelled caller must not keep a half read.
-		if e.stats, err = s.readStats(context.WithoutCancel(ctx), r, month); err != nil {
+		if e.stats, err = s.readStats(context.WithoutCancel(ctx), st, r, month); err != nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Msg("source: repository stats")
 			s.kept.del(key)
 			return
@@ -248,8 +248,8 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 
 // readStats reads the stats of r at its head, with monthly commits up to month. Its authors,
 // file summary and last change are the kept answers of ListAuthors, GetFileSummary and
-// ListHistory (cachedKept), so one read of a snapshot serves these calls and the stats (#1368).
-func (s *Server) readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats, error) {
+// ListHistory (keptRead), raw as main read them, so one read of a snapshot serves these calls and the stats (#1368).
+func (s *Server) readStats(ctx context.Context, st *state, r *query.Repo, month time.Time) (*repoStats, error) {
 	o, err := r.Resolve(ctx, "HEAD", "")
 	if err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func (s *Server) readStats(ctx context.Context, r *query.Repo, month time.Time) 
 		}
 	}
 	id := r.Row.RepoID
-	ar, err := s.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id})
+	ar, err := s.authors(ctx, st, r, &sourcev1.ListAuthorsRequest{Repo: id}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -308,12 +308,12 @@ func (s *Server) readStats(ctx context.Context, r *query.Repo, month time.Time) 
 			newest = max(newest, *p.Last) // owners sets Last only from plausible times
 		}
 	}
-	fs, err := s.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id})
+	fs, err := s.fileSummary(ctx, st, r, &sourcev1.GetFileSummaryRequest{Repo: id}, defaultTop)
 	if err != nil {
 		return nil, err
 	}
 	out.files, out.bytes = fs.GetFiles(), fs.GetBytes()
-	hist, err := s.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id})
+	hist, err := s.history(ctx, st, r, &sourcev1.ListHistoryRequest{Repo: id}, "", defaultLimit, false)
 	if err != nil {
 		return nil, err
 	}

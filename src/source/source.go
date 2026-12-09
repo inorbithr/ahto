@@ -533,7 +533,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	warmed := make(chan struct{})
 	go func() { // the head index must not wait for the last of them
 		defer close(warmed)
-		s.warmAuthors(ctx, repos, authorWarmers(), s.heavily(s.warmAnswers))
+		s.warmAuthors(ctx, repos, authorWarmers(), s.heavily((*query.Repo).WarmAuthors))
 	}()
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
@@ -959,28 +959,6 @@ func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int
 		})
 	}
 	_ = g.Wait()
-}
-
-// warmAnswers is WarmAuthors and then the three answers a repository's first reader asks for
-// with no arguments but the repository: its file summary, its first page of history and its
-// authors. They are the calls that took 10 to 18 s the first time on the largest demo
-// repositories (#1368); each is kept across manifests (cachedKept), so a snapshot that does not
-// change is read once, not once per start or crawl. A repository with no head has none to warm.
-func (s *Server) warmAnswers(r *query.Repo, ctx context.Context) error {
-	if err := r.WarmAuthors(ctx); err != nil {
-		return err
-	}
-	id := r.Row.RepoID
-	for _, call := range []func() error{
-		func() error { _, err := s.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id}); return err },
-		func() error { _, err := s.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id}); return err },
-		func() error { _, err := s.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id}); return err },
-	} {
-		if err := call(); err != nil && ctx.Err() == nil && status.Code(err) != codes.NotFound {
-			return err
-		}
-	}
-	return nil
 }
 
 // heavily runs warm holding the heavy slot (withHeavy), so it never runs beside a security

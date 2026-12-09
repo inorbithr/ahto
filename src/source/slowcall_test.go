@@ -34,17 +34,13 @@ func slowServer(t *testing.T, limit time.Duration) (*Server, *testwait.Buffer) {
 	return srv, buf
 }
 
-// warmMethods are the calls the warm-up and the repository stats make on their own
-// (warmAnswers, readStats), at a time no test controls; slowLines leaves them out.
-var warmMethods = map[any]bool{"GetFileSummary": true, "ListHistory": true, "ListAuthors": true}
-
 // slowLines is the "slow source call" lines of buf, decoded.
 func slowLines(t *testing.T, buf *testwait.Buffer) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, l := range strings.Split(buf.String(), "\n") {
 		var m map[string]any
-		if json.Unmarshal([]byte(l), &m) == nil && m["message"] == "slow source call" && !warmMethods[m["method"]] {
+		if json.Unmarshal([]byte(l), &m) == nil && m["message"] == "slow source call" {
 			out = append(out, m)
 		}
 	}

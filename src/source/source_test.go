@@ -939,16 +939,50 @@ func TestWarmedAfterWarmUp(t *testing.T) {
 	<-f.srv.Warmed() // Close after the close: no double close
 }
 
-// TestCachedKeptAcrossStates: under a method of its own (the warm-up fills the real ones), an answer of cachedKept is read from s.kept by a call in a state
+// coldServer is a gateway over the crawled lake of w that never Starts: it loads the state
+// on refresh and runs no warm-up, so s.kept holds only what a test reads.
+func coldServer(t *testing.T, w string) *fixtureServer {
+	t.Helper()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	srv, err := New(s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return &fixtureServer{w: w, s: s, srv: srv}
+}
+
+// onlyRepo is the one repository of the current state of f.
+func (f *fixtureServer) onlyRepo(t *testing.T) (*state, *query.Repo) {
+	t.Helper()
+	st := f.srv.peek()
+	if st == nil || len(st.reposOf()) != 1 {
+		t.Fatalf("state %v: want one repository", st)
+	}
+	return st, st.reposOf()[0]
+}
+
+// TestKeptReadAcrossStates: an answer of keptRead is read from s.kept by a call in a state
 // whose own cache is cold, and under one key for HEAD, the default and the commit's id (#1368).
-func TestCachedKeptAcrossStates(t *testing.T) {
-	f := serve(t, fixture(t))
+func TestKeptReadAcrossStates(t *testing.T) {
+	f := coldServer(t, fixture(t))
 	ctx := t.Context()
+	st, r := f.onlyRepo(t)
+	head, err := r.Head(ctx, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	ask := func(commit string) {
 		t.Helper()
-		_, err := cachedKept(ctx, f.srv, "KeptTest", "", &sourcev1.GetFileSummaryRequest{Commit: commit, Top: 10},
-			func(*state, *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
+		_, err := keptRead(ctx, f.srv, st, r, "KeptTest", &sourcev1.GetFileSummaryRequest{Commit: commit, Top: 10}, true,
+			func() (*sourcev1.GetFileSummaryResponse, error) {
 				calls++
 				return &sourcev1.GetFileSummaryResponse{Files: 7}, nil
 			})
@@ -957,21 +991,75 @@ func TestCachedKeptAcrossStates(t *testing.T) {
 		}
 	}
 	ask("")
-	st, release, err := f.srv.acquire(ctx)
-	if err != nil {
+	if err := f.srv.refresh(ctx); err != nil { // a manifest that left the snapshot as it was
 		t.Fatal(err)
 	}
-	defer release()
-	head, err := st.repos[st.reposOf()[0].Row.RepoID].Head(ctx, "commit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.cache = newLRU(cacheEntries, 0) // a new state starts with a cold cache
+	st, r = f.onlyRepo(t)
 	ask("HEAD")
-	st.cache = newLRU(cacheEntries, 0)
 	ask(string(head))
 	if calls != 1 {
 		t.Errorf("fn ran %d times, want 1", calls)
+	}
+}
+
+// TestKeptOnlyArgumentFree: only the call with no argument but the repository is kept across
+// manifests; a limit, a page size, a path or a different top is answered in the state's cache
+// alone, so a client that pages cannot push the scans out of s.kept (#1368).
+func TestKeptOnlyArgumentFree(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	_, r := f.onlyRepo(t)
+	id := r.Row.RepoID
+	kept := func() int { return f.srv.kept.c.Stats().Entries }
+	call := func(name string, fn func() error) {
+		t.Helper()
+		before := kept()
+		if err := fn(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := kept() - before; got != 0 {
+			t.Errorf("%s added %d kept answers, want 0", name, got)
+		}
+	}
+	call("ListAuthors limit", func() error {
+		_, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id, Limit: 1})
+		return err
+	})
+	call("ListAuthors path", func() error {
+		_, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id, Path: "src"})
+		return err
+	})
+	call("ListHistory page size", func() error {
+		_, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, PageSize: 3})
+		return err
+	})
+	call("ListHistory page token", func() error {
+		first, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, PageSize: 3})
+		if err != nil {
+			return err
+		}
+		_, err = f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, PageSize: 3, PageToken: first.GetNextPageToken()})
+		return err
+	})
+	call("GetFileSummary top 5", func() error {
+		_, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id, Top: 5})
+		return err
+	})
+	before := kept()
+	for name, fn := range map[string]func() error{
+		"ListAuthors": func() error { _, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id}); return err },
+		"ListHistory": func() error { _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id}); return err },
+		"GetFileSummary": func() error {
+			_, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id, Top: defaultTop})
+			return err
+		},
+	} {
+		if err := fn(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if got := kept() - before; got != 3 {
+		t.Errorf("the argument-free calls added %d kept answers, want 3", got)
 	}
 }
 
@@ -1004,30 +1092,154 @@ func TestListHistoryTokenScope(t *testing.T) {
 	}
 }
 
-// TestReadStatsUsesKeptAnswers: the stats of a repository take its file summary from the kept
-// answer of GetFileSummary, so one read serves both (#1368). A planted answer shows in the stats.
+// TestReadStatsUsesKeptAnswers: reading the stats of a repository keeps the answers of
+// ListAuthors, GetFileSummary and ListHistory, so one read of a snapshot serves the calls and
+// the stats (#1368). A fresh server that never Starts, so no warm-up runs beside the test.
 func TestReadStatsUsesKeptAnswers(t *testing.T) {
-	f := serve(t, fixture(t))
+	f := coldServer(t, fixture(t))
 	ctx := t.Context()
-	<-f.srv.Warmed()
-	f.srv.kept = newLRU(cacheEntries, 0) // nothing kept yet, so the planted answer is the one
-	st, release, err := f.srv.acquire(ctx)
+	st, r := f.onlyRepo(t)
+	got, err := f.srv.readStats(ctx, st, r, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
-	st.cache = newLRU(cacheEntries, 0) // the state's own answer would come first
-	r := st.reposOf()[0]
-	planted := &sourcev1.GetFileSummaryResponse{Files: 99, Bytes: 1234}
-	if _, err := cachedKept(ctx, f.srv, "GetFileSummary", r.Row.RepoID, &sourcev1.GetFileSummaryRequest{Repo: r.Row.RepoID, Top: defaultTop},
-		func(*state, *query.Repo) (*sourcev1.GetFileSummaryResponse, error) { return planted, nil }); err != nil {
-		t.Fatal(err)
-	}
-	got, err := f.srv.readStats(ctx, r, time.Now().UTC())
+	id := r.Row.RepoID
+	fail := func() (*sourcev1.GetFileSummaryResponse, error) { t.Fatal("the lake was read again"); return nil, nil }
+	fs, err := keptRead(ctx, f.srv, st, r, "GetFileSummary", &sourcev1.GetFileSummaryRequest{Repo: id, Top: defaultTop}, true, fail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.files != 99 || got.bytes != 1234 {
-		t.Errorf("stats files, bytes = %d, %d, want the kept answer's 99, 1234", got.files, got.bytes)
+	if fs.GetFiles() != got.files || fs.GetBytes() != got.bytes || got.files == 0 {
+		t.Errorf("kept file summary %d files, %d bytes; stats %d, %d", fs.GetFiles(), fs.GetBytes(), got.files, got.bytes)
+	}
+	if _, err := keptRead(ctx, f.srv, st, r, "ListAuthors", &sourcev1.ListAuthorsRequest{Repo: id}, true,
+		func() (*sourcev1.ListAuthorsResponse, error) { t.Fatal("the lake was read again"); return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keptRead(ctx, f.srv, st, r, "ListHistory", &sourcev1.ListHistoryRequest{Repo: id}, true,
+		func() (*sourcev1.ListHistoryResponse, error) { t.Fatal("the lake was read again"); return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// nameRepo is a repository with two authors that have no name but an email address each,
+// and a third with a name: public mode masks both addresses to one text.
+func nameRepo(t *testing.T) string {
+	t.Helper()
+	w := gittest.Init(t)
+	for i, a := range []string{"ann@example.com <ann@example.com>", "bob@example.org <bob@example.org>", "Cy Lee <cy@example.net>"} {
+		gittest.Git(t, w, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("by %d", i), "--author="+a)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	return w
+}
+
+// TestReadStatsPublicMode: the stats of a repository are what main read from the lake, in
+// public mode too: two authors whose names are addresses count as two people, since the kept
+// answers are raw and public mode hides names only on the way out (#1368, review point 1).
+// The answers of the calls follow public mode, also when it toggles on a state that holds
+// them.
+func TestReadStatsPublicMode(t *testing.T) {
+	f := coldServer(t, nameRepo(t))
+	ctx := t.Context()
+	st, r := f.onlyRepo(t)
+	id := r.Row.RepoID
+	f.srv.SetPublic(true)
+	pub, err := f.srv.readStats(ctx, st, r, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.SetPublic(false)
+	raw, err := f.srv.readStats(ctx, st, r, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.people != 3 || raw.people != 3 || pub.changes != raw.changes || !slices.Equal(pub.top, raw.top) || !slices.Equal(pub.names, raw.names) {
+		t.Errorf("public stats: %d people, top %v; plain: %d people, top %v; want 3 people and the same names", pub.people, pub.top, raw.people, raw.top)
+	}
+	names := func() (n []string) {
+		t.Helper()
+		out, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range out.GetAuthors() {
+			if a.GetEmail() != "" && f.srv.public.Load() {
+				t.Errorf("public mode answered the email %q", a.GetEmail())
+			}
+			n = append(n, a.GetName())
+		}
+		slices.Sort(n)
+		return n
+	}
+	author := func() string {
+		t.Helper()
+		out, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, PageSize: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.GetCommits()[0].GetAuthor()
+	}
+	plain, plainAuthor := names(), author()
+	f.srv.SetPublic(true)
+	hid, hidAuthor := names(), author()
+	f.srv.SetPublic(false)
+	again, againAuthor := names(), author()
+	if !slices.Contains(plain, "ann@example.com") || slices.Contains(hid, "ann@example.com") || strings.Contains(hidAuthor, "@example") || !strings.Contains(plainAuthor, "Cy Lee") {
+		t.Errorf("plain %v %q; public %v %q", plain, plainAuthor, hid, hidAuthor)
+	}
+	if !slices.Equal(again, plain) || againAuthor != plainAuthor {
+		t.Errorf("after public mode went off: %v %q, want %v %q", again, againAuthor, plain, plainAuthor)
+	}
+}
+
+// TestKeptFollowsSnapshot: a kept answer is not served once the repository has a new commit
+// (a new snapshot and head), and is when a manifest leaves both as they were (#1368).
+func TestKeptFollowsSnapshot(t *testing.T) {
+	w := nameRepo(t)
+	f := coldServer(t, w)
+	ctx := t.Context()
+	_, r := f.onlyRepo(t)
+	id := r.Row.RepoID
+	ask := func() (authors, files int64, last string) {
+		t.Helper()
+		a, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fs, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.GetTotal(), fs.GetFiles(), h.GetCommits()[0].GetSubject()
+	}
+	a0, f0, l0 := ask()
+	if a0 != 3 || f0 != 0 || l0 != "by 2" {
+		t.Fatalf("before: %d authors, %d files, last %q", a0, f0, l0)
+	}
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, fl, l := ask(); a != a0 || fl != f0 || l != l0 {
+		t.Errorf("after a manifest that changed nothing: %d, %d, %q", a, fl, l)
+	}
+	old := f.srv.peek()
+	gittest.Git(t, w, "commit", "-q", "--allow-empty", "-m", "by 3", "--author=Di Ray <di@example.net>")
+	gittest.Commit(t, w, "new.txt", "new\n", "a file")
+	crawlInto(t, f.s, w, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.srv.peek() == old {
+		t.Fatal("the crawl made no new manifest")
+	}
+	_, r = f.onlyRepo(t)
+	id = r.Row.RepoID
+	if a, fl, l := ask(); a != 5 || fl != 1 || l != "a file" {
+		t.Errorf("after a new commit: %d authors, %d files, last %q; want 5, 1, \"a file\"", a, fl, l)
 	}
 }
