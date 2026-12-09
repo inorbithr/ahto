@@ -15,6 +15,7 @@ import (
 const workerSupported = false
 
 func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
+	// ahto-scan: reviewed exe is os.Executable() (the gateway itself), the one argument is the constant WorkerArg (study 0063)
 	cmd := exec.CommandContext(ctx, exe, WorkerArg)
 	cmd.Env = env
 	return cmd

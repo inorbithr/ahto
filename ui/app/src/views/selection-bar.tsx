@@ -7,7 +7,7 @@
 // Written for ahto on 2026-11-29.
 import { Check, Crosshair, Link2 } from "lucide-react";
 import { useEffect, useMemo, useState, type MouseEvent, type RefObject } from "react";
-import { RPC, unserved, useLoad } from "../api.ts";
+import { RPC, unserved, useLoad, readError } from "../api.ts";
 import { blameLines, blameRange, blameTime } from "../blame.ts";
 import { formatCode, type Lines } from "../code-route.ts";
 import { parseCommitMessage } from "../commit-message.ts";
@@ -155,7 +155,7 @@ export function useSelectionBar(w: SelectionWhere) {
       (e: unknown) => {
         if (!live) return;
         setSpans([]);
-        setSpansErr(e instanceof Error ? e.message : String(e));
+        setSpansErr(readError(e));
       },
     );
     return () => {

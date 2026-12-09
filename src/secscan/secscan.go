@@ -361,8 +361,15 @@ func noteReason(re *regexp.Regexp, text []byte) string {
 	m := re.FindSubmatch(text)
 	r := strings.TrimSpace(string(m[1]))
 	r = strings.TrimSpace(strings.TrimSuffix(r, "*/"))
-	return strings.TrimSpace(strings.TrimSuffix(r, "-->"))
+	r = strings.TrimSpace(strings.TrimSuffix(r, "-->"))
+	if rs := []rune(r); len(rs) > maxReasonRunes {
+		r = strings.TrimSpace(string(rs[:maxReasonRunes])) + "…"
+	}
+	return r
 }
+
+// maxReasonRunes caps a set-aside reason, which feeds Finding.aside_reason: a comment can be long.
+const maxReasonRunes = 200
 
 var callRules = []callRule{
 	// Go, after gosec.

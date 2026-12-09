@@ -10,7 +10,7 @@ import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
-import { serverText, unserved } from "./api.ts";
+import { unserved, userError } from "./api.ts";
 import { createPortal } from "react-dom";
 import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
@@ -630,17 +630,16 @@ export function ErrorCard({
   );
 }
 
-/** A read that failed, the same on every page: what did not answer as the title, what to do, the gateway's
- *  own text under Details, and Try again when the read can be repeated. A route this gateway does not serve
- *  (unserved) has nothing to try again: it needs a newer ahto. */
+/** A read that failed, the same on every page: what did not answer as the title, then one line (userError: the
+ *  gateway's own line when a person can act on it, a short message when it is the gateway's trouble; the raw
+ *  text never shows, it goes to console.debug), and Try again when the read can be repeated. A route this
+ *  gateway does not serve (unserved) has nothing to try again: it needs a newer ahto. */
 export function ReadFailed({ title, error, retry, className }: { title: string; error: unknown; retry?: () => void; className?: string }) {
   const none = unserved(error);
-  const text = none
-    ? "This gateway does not serve it yet. Update ahto, then open the page again."
-    : retry
-      ? "Try again. If it keeps failing, Details has what the gateway said."
-      : "Open the page again. If it keeps failing, Details has what the gateway said.";
-  return <ErrorCard title={title} text={text} detail={serverText(error)} action={retry && !none ? "Try again" : undefined} onAction={retry} className={className} />;
+  const u = userError(error);
+  if (u.detail) console.debug("[ahto] read failed:", u.detail);
+  const text = none ? "This gateway does not serve it yet. Update ahto, then open the page again." : u.text;
+  return <ErrorCard title={title} text={text} action={retry && !none ? "Try again" : undefined} onAction={retry} className={className} />;
 }
 
 /** Avatar tones, picked by name so a person keeps theirs everywhere. */
