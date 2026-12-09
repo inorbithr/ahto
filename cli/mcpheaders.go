@@ -489,12 +489,12 @@ func sandboxMCP(cfg Settings, resolve func(string) (string, string, bool)) (stri
 	if resolve == nil || cfg.Protocol.TLS.CertFile != "" || !protocol.LoopbackAddr(addr) {
 		return "", nil
 	}
-	mint := func(ctx context.Context, repo string) (string, func(context.Context), error) {
+	mint := func(ctx context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
 		cc, err := gatewayConn(addr, "")
 		if err != nil {
 			return "", nil, err
 		}
-		session, revoke, err := runCredential(cfg, cc, addr, repoKey(resolve))(ctx, repo)
+		session, revoke, err := runCredential(cfg, cc, addr, repoKey(resolve))(ctx, repo, ttl)
 		if err != nil {
 			_ = cc.Close()
 			return "", nil, err

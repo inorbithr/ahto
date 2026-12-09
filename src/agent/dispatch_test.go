@@ -1571,7 +1571,7 @@ func TestDispatchMCPOptIn(t *testing.T) {
 			if c.noBase {
 				srv.dispatch.MCPBase = ""
 			}
-			srv.dispatch.MCPCredential = func(_ context.Context, repo string) (string, func(context.Context), error) {
+			srv.dispatch.MCPCredential = func(_ context.Context, repo string, _ time.Duration) (string, func(context.Context), error) {
 				made = append(made, repo)
 				if !c.identity {
 					return "", func(context.Context) {}, nil

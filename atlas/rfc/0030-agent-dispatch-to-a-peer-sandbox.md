@@ -1342,7 +1342,6 @@ Adding one is a log format change with a reader-version fence, a decision for th
 then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
 `newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.
 
-<<<<<<< HEAD
 Update 2026-12-09 (issue 1309, owner decision; refs 1253): the run credential lapses by itself.
 Asked: if a run's revoke never comes (gateway killed, folder deleted by hand, see the open point
 above) the scoped read person stays readable until a sweep finds it, and the folder-deleted case
@@ -1358,8 +1357,7 @@ back a moment later by the same call, and the person itself stays until the swee
 Built: `RunCredential` takes the ttl, `runCredential`/`scopeRead` pass it as `GrantRoleRequest.ttl`;
 tests `TestRunCredentialExpires` (the grant shows its end, an expired grant gives no read, the
 revoke ends it hours earlier) and the ttl row in `TestSandboxedMCPCredentialLife`.
-||||||| 7c46ddf0
-=======
+
 Decision (2026-12-09, supervisor): the opt-in is AND, not OR. MCP is on only when the run asks
 (`--mcp`, `RunRequest.mcp`, `AskRequest.mcp`) and the peer allows it (`agents.claude.sandbox_mcp`).
 Run asks, peer off: refused `FAILED_PRECONDITION` before any sandbox, "the peer does not allow
@@ -1392,4 +1390,3 @@ CLI (a `headersHelper` that signs in, per-agent file shapes), while `claudeMCP` 
 run-scoped JSON document with a static header; they share no output. `privateMCPConfig` (host
 temp file, 0600) is not used either: the guest's argv is the guest's own and the token is the
 route's, good for nothing after the run. Live check is chunk 5.
->>>>>>> origin/feat/grants-repo-expiry-1191
