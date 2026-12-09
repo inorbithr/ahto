@@ -565,6 +565,13 @@ export function asideLabel(aside: string): { label: string; hint: string } | nul
   return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}` };
 }
 
+/** The author's reason for a set-aside finding (Finding.aside_reason), shown after the chip so a set-aside finding
+ *  never reads as hiding. Whitespace is collapsed; the whole text is kept (the row wraps it, nothing is cut);
+ *  empty when the finding is not set aside or gave no reason. Plain text: the caller renders it as a React child. */
+export function asideReasonText(aside: string, reason: string): string {
+  return aside ? (reason ?? "").replace(/\s+/g, " ").trim() : "";
+}
+
 /** A link only when it is http(s): an advisory's references come from the feeds, never trusted as code. */
 export const safeUrl = (url: string): string | null => (/^https?:\/\/[^\s]+$/i.test(url.trim()) ? url.trim() : null);
 

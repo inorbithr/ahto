@@ -15,6 +15,7 @@ import {
   int,
   kindCounts,
   asideLabel,
+  asideReasonText,
   recordsNote,
   severityCounts,
   severityKey,
@@ -395,6 +396,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
   const kind = FINDING_KINDS.find((k) => k.key === f.kind);
   const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
   const tag = asideLabel(f.aside);
+  const why = asideReasonText(f.aside, f.asideReason);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>
@@ -415,8 +417,11 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
         {tag ? (
-          <span className="text-muted-foreground border-border mt-1 inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
-            {tag.label}
+          <span className="mt-1 block text-[11.5px] whitespace-normal [overflow-wrap:anywhere]">
+            <span className="text-muted-foreground border-border inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
+              {tag.label}
+            </span>
+            {why ? <span className="text-muted-foreground ml-1.5">{why}</span> : null}
           </span>
         ) : null}
       </td>

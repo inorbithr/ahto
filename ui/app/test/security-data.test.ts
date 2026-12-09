@@ -6,6 +6,7 @@ import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts"
 import {
   advisoryDots,
   asideLabel,
+  asideReasonText,
   codeCheck,
   gradedCount,
   kindCounts,
@@ -386,4 +387,14 @@ test("asideLabel names each kind of set-aside code finding, and says nothing for
   assert.equal(asideLabel("tests")?.label, "Set aside · tests");
   assert.equal(asideLabel("something_new")?.label, "Set aside · something_new");
   assert.equal(asideLabel(""), null);
+});
+
+test("asideReasonText gives the author's reason for a set-aside finding, whole, and nothing when there is none", () => {
+  assert.equal(asideReasonText("suppressed_in_code", "G204: the command is a constant"), "G204: the command is a constant");
+  assert.equal(asideReasonText("reviewed", "  sanitised\n by allowlist "), "sanitised by allowlist");
+  assert.equal(asideReasonText("reviewed", ""), "");
+  assert.equal(asideReasonText("", "a reason on a finding that is not set aside"), "");
+  const long = "the input is checked against a fixed list of names before it reaches the shell ".repeat(8).trim();
+  assert.equal(asideReasonText("suppressed_in_code", long), long);
+  assert.match(asideReasonText("suppressed_in_code", "<img src=x onerror=1>"), /^<img/);
 });
