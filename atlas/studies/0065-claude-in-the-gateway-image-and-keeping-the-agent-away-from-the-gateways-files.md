@@ -2,7 +2,7 @@
 
 - Date: 2026-12-09
 - Owner decision: put the claude program in the container and sign in to Claude inside it once, for the gateway on the owner's Mac, so local agent runs can start (part of the microVM and terminal goal)
-- Fix: this change (PR to be numbered when opened)
+- Fix: PR #1411
 
 ## What was asked
 
