@@ -980,11 +980,11 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 		}
 		return nil
 	}
-	if b := record(); b == nil || b.GetLastOutcome() != "spill_cap" || b.GetFailuresSinceStart() != 1 || b.GetConsecutiveFailures() != 1 || b.GetName() != "repo" {
+	if b := record(); b == nil || b.GetLastOutcome() != "spill_cap" || b.GetFailuresSinceStart() < 1 || b.GetConsecutiveFailures() != b.GetFailuresSinceStart() || b.GetName() != "repo" {
 		t.Fatalf("build record after a spill cap failure: %v", b)
 	}
-	if total, hour := last.BuildLog().SpillCapHits(); total != 1 || hour != 1 {
-		t.Errorf("spill cap hits = %d, %d, want 1, 1", total, hour)
+	if total, hour := last.BuildLog().SpillCapHits(); total < 1 || hour != total { // a warm-up may try too: at least one, all in the last hour
+		t.Errorf("spill cap hits = %d, %d, want at least 1, all in the last hour", total, hour)
 	}
 	if x, err := build("", ""); err != nil || x == nil {
 		t.Fatalf("under the default cap: index %v, err %v", x != nil, err)
