@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/inorbithr/ahto/src/safego"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -129,10 +130,10 @@ func (r *restarter) Request() (string, error) {
 		return r.supervisor, nil
 	}
 	log.Info().Str("supervisor", r.supervisor).Msg("restart asked for: the gateway stops, then starts again in this process")
-	go func() {
+	safego.Go("restart gateway", func() {
 		time.Sleep(restartDelay)
 		r.cancel()
-	}()
+	})
 	return r.supervisor, nil
 }
 
