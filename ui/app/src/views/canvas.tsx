@@ -137,7 +137,7 @@ import {
   type Sym,
   type View,
 } from "../code-graph.ts";
-import { getInfo, useLoad } from "../api.ts";
+import { getInfo, useLoad, readError } from "../api.ts";
 import { boardKeys, oneLine } from "../format.ts";
 import { fileLang } from "../code-highlight.ts";
 import { formatCode } from "../code-route.ts";
@@ -464,7 +464,7 @@ function CodeBoard({ here }: { here: At }) {
       if (r.truncated && limit >= ROWS) setCut(true);
       return r.rows;
     } catch (e) {
-      setFault(e instanceof Error ? e.message : String(e));
+      setFault(readError(e));
       return null;
     } finally {
       setBusy((n) => n - 1);
@@ -738,7 +738,7 @@ function CodeBoard({ here }: { here: At }) {
           const dirs = t.entries.filter((e) => e.kind === "tree").map((e) => e.path);
           items = items.concat(folderItems(files, dirs, DIG_FILES));
         } catch (e) {
-          setFault(e instanceof Error ? e.message : String(e));
+          setFault(readError(e));
         } finally {
           setBusy((n) => n - 1);
         }

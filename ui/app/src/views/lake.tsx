@@ -34,7 +34,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
+import { RPC, READ_ONLY, serverText, useLoad, readError } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -212,7 +212,7 @@ function readLake(gen: number): Promise<RepoLake[]> {
         if (rs.length && !rs.some((r) => r.error)) tookWrite("*", took);
       },
       (e: unknown) => {
-        load.end(e instanceof Error ? e.message : String(e));
+        load.end(readError(e));
         if (lakeCache?.p === p) lakeCache = null;
       },
     );

@@ -48,7 +48,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { readsSettled, useLoad } from "../api.ts";
+import { readsSettled, useLoad, readError } from "../api.ts";
 import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
 import { AhtoMark, HomeLink } from "../brand.tsx";
 import {
@@ -1019,9 +1019,7 @@ function FolderNode(props: {
   const play = usePlay();
   const entries = play ? (entriesAt(play.files, dir) ?? []) : t.data?.entries;
   if (!entries)
-    return t.error ? (
-      <div className="text-destructive px-3 py-1 text-[12px]">{t.error}</div>
-    ) : null;
+    return t.error ? <ReadFailed title="Could not read this folder" error={t.error} retry={t.reload} className="m-2 p-3" /> : null;
   const pad = { paddingLeft: 8 + depth * 12 };
   return (
     <ul
@@ -2166,7 +2164,7 @@ function TimeBar({
         );
       } catch (e) {
         if (!gone) {
-          setFailed(e instanceof Error ? e.message : String(e));
+          setFailed(readError(e));
           setPlaying(false);
         }
       }
@@ -2224,7 +2222,7 @@ function TimeBar({
         if (!away && tip) setHome(tip);
         land(s.commit, file ? baseFor(prev, s) : undefined);
       },
-      (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => setFailed(readError(e)),
     );
   };
   const clearRange = () => {
