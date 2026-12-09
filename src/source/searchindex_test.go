@@ -927,3 +927,47 @@ func TestIndexBuildsRunOneAtATime(t *testing.T) {
 		t.Fatalf("%d builds ran at once, want 1", peak.Load())
 	}
 }
+
+// TestSearchIndexUnderTinySpillCapSurfacesTheError: an index build whose engine hits its
+// spill cap (lake.limits.spill_max, #1345) is an error the caller gets (the DuckDB error naming max_temp_directory_size
+// ), never a nil index that reads as "none yet" or a silently degraded search; the
+// same build under a roomy cap succeeds (#1410).
+func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
+	w := gittest.Init(t)
+	for i := range 300 {
+		var b strings.Builder
+		fmt.Fprintf(&b, "package p%d\n\n", i)
+		for j := range 40 {
+			fmt.Fprintf(&b, "// Handler%d_%d serves request number %d of package %d.\nfunc Handler%d_%d(a, b, c int) int { return a + b + c }\n\n", i, j, j, i, i, j)
+		}
+		if err := os.WriteFile(filepath.Join(w, fmt.Sprintf("f%d.go", i)), []byte(b.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, w, "add", "-A")
+	gittest.Git(t, w, "commit", "-q", "-m", "many symbols")
+	gittest.Git(t, w, "tag", "v1")
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	build := func(memory, spill string) (*query.SearchIndex, error) {
+		s := parsedLake(t, w)
+		s.Limits.QueryMemory = memory
+		s.Limits.SpillMax = spill
+		f := serveSettings(t, w, s)
+		f.srv.warming.Store(false)
+		st, release, err := f.srv.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		var r *query.Repo
+		for _, r = range st.repos {
+		}
+		return f.srv.searchIndex(t.Context(), st, r, head, true)
+	}
+	if x, err := build("4MB", "1KB"); x != nil || err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
+		t.Fatalf("under a 1KB spill cap: index %v, err %v, want an error naming max_temp_directory_size", x != nil, err)
+	}
+	if x, err := build("", ""); err != nil || x == nil {
+		t.Fatalf("under the default cap: index %v, err %v", x != nil, err)
+	}
+}
