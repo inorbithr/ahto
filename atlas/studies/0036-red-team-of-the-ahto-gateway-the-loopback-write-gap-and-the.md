@@ -578,3 +578,32 @@ container whose base is digest-pinned). They were dismissed on the code-scanning
 non-applicable kad-dht advisory, covered by VEX / issue #572). The standing posture is unchanged
 — alerts stay visible and none is dismissed without the owner's explicit approval; this records
 the one approved exception so a sweep does not re-flag or re-ask.
+
+## Follow-up (2026-12-09): a provider echoed the configured key in its error (issue #1321)
+
+Found while proving #1311 (the end-to-end agent test, 2026-12-09): a provider whose 401 body
+echoes the API key was relayed unchanged in the ask error (`acme: 401 Unauthorized: bad key
+sk-...`). The chat agent put the provider's text straight into the error, the events and
+the run record. The rule of ADR 0022 (secrets never in an answer) held for what ahto wrote,
+not for what a provider or tool wrote back.
+
+Fixed in PR #1325. Every event of an agent passes through `redact.Values` (the existing
+`src/internal/redact` package) before it leaves the agent package. Covered:
+- Event text, the error and done events, tool input and output, and streamed deltas (the
+  end of a stream is held back by the longest form of any secret, so a key split across two
+  deltas is still caught).
+- The values: `api_key`, MCP header and env values, and the CLI agents' proxy token of the
+  run. Config has no other secret field today; a new one must be added to `agentSecrets`.
+- The forms: as is, JSON-escaped, URL-encoded, and the bare credential after a Bearer,
+  Basic or Token prefix. Longest secret first. Values under 8 bytes are left alone: they
+  would mangle ordinary text.
+
+Not covered:
+- `sandboxRun.scrub` (sandboxed runs) is still a separate scrub of the run's own tokens,
+  until #1327 folds it into `redact.Values`.
+- A key echoed base64-encoded, or only in part, is not caught.
+- The peer dispatch path has no local key, so it masks nothing of its own.
+
+The `.gitleaksignore` line for this PR names commit 08e76a09, which exists only on the
+branch of PR #1325 (a fake test value in its history); a squash merge drops that commit, so
+the line is then dead and can be removed.
