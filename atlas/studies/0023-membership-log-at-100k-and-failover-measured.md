@@ -203,6 +203,29 @@ again when the poll's longest gap exceeds `stallGap(l)` (L/16), skips after thre
 and still fails a run with a healthy scheduler. Test only; the 1 s election bound is
 unchanged.
 
+### The fast failover test on a fake lease clock (2026-12-09, issue #1344)
+
+`TestLeaseFailover` failed under load three times (runs 47616432626, 48103298295,
+48214800682; the third log was cancelled, so no assertion text survives). On an idle Mac it
+passed 100 of 100 before and after #1249 (reader 7, checkpoint version 3), so it is a load
+flake, not a regression. The #1264 retry covered only part of it: the bounds were still
+real time.
+
+The seam was already there: `StartLease` takes the lease clock, and the test members add
+`off` to it. Raft's own timers are real time, so Raft cannot be faked; the lease can. The
+member now has a `fake` clock (`fakeStart` plus `off`, nothing else), and `TestLeaseFailover`
+runs on it with no sleeps for timing and no retries:
+
+1. kill the leader, advance the survivors half a term: every survivor still holds its lease;
+2. wait for events only (a survivor leads, every survivor holds a grant from it that runs
+   past the old ones), checking no survivor is unleased meanwhile;
+3. advance past the end of the old grants: every survivor is still leased, from the new
+   leader.
+
+What it no longer asserts is "a new leader within L/2 of real time": that is Raft's
+election timeout, measured by `TestLeaseFailoverDefaults` (real timeouts, with the starved
+run handling above). `failover` now serves that test only. Production code is unchanged.
+
 ### The model
 
 `TestModelLeases` runs the real `leaseHolds` on real certificates. It checks every state
