@@ -5917,6 +5917,16 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `ui/app/test/markdown-hostile.test.ts` (82 tests). **Proven:** the tests on main, and headless Chrome on the dev server with the demo's API and a hostile README answered by a route override: no alert, no hook hit, no script element, no handler, no unsafe link; a control showed the hooks fire. Not run against the deployed bundle.
 
+### Chunk 120: one HTML escaper in the UI, not three (issue 1394, 2026-12-09)
+
+**Asked:** issue 1394: `diagram.ts` had its own `esc` that left `'` as it was, next to the one in `markdown-render.ts`.
+
+**Found:** three plain HTML escapers in `ui/app/src`: `markdown-render.ts` (escapes `'`), `diagram.ts` (did not) and `seo.ts` (did not; exported, imported nowhere). `markdown-render.ts` imports `diagram.ts`, so importing from it would be a cycle. The other `esc` names in the tree are keyboard handlers and a SQL LIKE flag, not escapers.
+
+**Decided:** one tiny module, `html-escape.ts`, with the stricter rule; all three use it.
+
+**Built:** `ui/app/src/html-escape.ts`, the three copies deleted, one test in `test/diagram.test.ts` for `'` in a diagram label. **Proven:** type check and the UI tests, including the 82 hostile-input tests. Not run against the live demo.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.

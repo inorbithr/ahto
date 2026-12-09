@@ -5,6 +5,7 @@
 // described there, and these pages point to them by @id.
 import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, GROUP_ORDER, type DocPage } from "./docs-data.ts";
 import catalog from "./api-catalog.json" with { type: "json" };
+import { esc } from "./html-escape.ts";
 import { renderMarkdown } from "./markdown-render.ts";
 import { firstLine, opSlug } from "./openapi.ts";
 
@@ -72,7 +73,6 @@ export const docHead = (page: DocPage): Head => ({ path: docUrl(page.slug), kind
 /** Every indexable page, in sitemap order: the app, the docs overview and its pages, the API explorer. */
 export const heads = (pages: DocPage[]): Head[] => [home, ...pages.map(docHead), api];
 
-export const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** schema.org JSON-LD: this site, and the page as part of it, about the product ahto.dev describes. */
 function graph(h: Head) {
