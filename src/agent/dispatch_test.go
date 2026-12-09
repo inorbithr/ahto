@@ -1474,7 +1474,9 @@ func TestSandboxedMCPCredentialLife(t *testing.T) {
 		t.Fatal(err)
 	}
 	var made, revoked []string
-	mint := func(_ context.Context, repo string) (string, func(context.Context), error) {
+	var ttls []time.Duration
+	mint := func(_ context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
+		ttls = append(ttls, ttl)
 		s := fmt.Sprintf("secret-session-%d-for-%s", len(made), repo)
 		made = append(made, s)
 		return s, func(context.Context) { revoked = append(revoked, s) }, nil
@@ -1501,6 +1503,13 @@ func TestSandboxedMCPCredentialLife(t *testing.T) {
 	if len(made) != 2 || made[0] == made[1] || !slices.Equal(made, revoked) {
 		t.Errorf("made %v, revoked %v: want two different credentials, each revoked", made, revoked)
 	}
+	// The credential's grant lasts the run's time limit plus the unpack, the diff and the margin.
+	if want := ca.cfg.Timeout + 2*setupTimeout + runCredentialMargin; ttls[0] != want || ttls[0] != RunCredentialTTL(ca.cfg.Timeout) || ttls[0] <= ca.cfg.Timeout {
+		t.Errorf("the credential's ttl is %v, want %v", ttls[0], want)
+	}
+	if got := RunCredentialTTL(0); got != 25*time.Minute {
+		t.Errorf("no timeout set: ttl %v, want 25m (10m default + 2x5m setup + 5m margin)", got)
+	}
 	if !strings.HasSuffix(made[0], testRepo) {
 		t.Errorf("credential made for %q, want the run's repository %q", made[0], testRepo)
 	}
@@ -1508,7 +1517,7 @@ func TestSandboxedMCPCredentialLife(t *testing.T) {
 	box := &fakeBox{}
 	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
 		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
-		mcpBase: gw.URL, mcpCred: func(context.Context, string) (string, func(context.Context), error) {
+		mcpBase: gw.URL, mcpCred: func(context.Context, string, time.Duration) (string, func(context.Context), error) {
 			return "", nil, errors.New("no")
 		},
 	}))
