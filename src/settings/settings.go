@@ -86,6 +86,11 @@ type Options struct {
 	// fingerprint only. Off, a secret is set in the config file or its variable. A setting
 	// that names a program to run (a key called command) is written under the same rule.
 	WriteSecrets bool
+	// Caller decides who may change the gateway: UpdateSettings calls it first and returns
+	// its error as it is (the cli builds Restart on the same function). It answers the
+	// caller's id ("" when none is known). Nil allows every caller Authorize and the write
+	// gate let through.
+	Caller func(ctx context.Context) (person string, err error)
 	// RestartBlocked says why this gateway cannot restart itself ("" when it can): not run
 	// by `ahto serve`, or a platform that cannot replace a running program. Nil means it
 	// cannot restart. Public mode and a caller that is not an admin are refused here, not
@@ -187,6 +192,11 @@ func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsReq
 func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSettingsRequest) (*settingsv1.UpdateSettingsResponse, error) {
 	if why := s.readOnly(); why != "" {
 		return nil, status.Error(codes.FailedPrecondition, why)
+	}
+	if s.opts.Caller != nil {
+		if _, err := s.opts.Caller(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if len(req.GetValues()) == 0 && len(req.GetUnset()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "settings: nothing to change")
