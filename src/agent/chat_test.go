@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -369,5 +370,155 @@ func TestChatStreamShapes(t *testing.T) {
 	base = f.start(t)
 	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "reading the stream") {
 		t.Errorf("big event: %v", err)
+	}
+}
+
+// A provider that echoes the key, or an MCP header value, in its error body: the ask
+// error, the events and the check reason carry a mask, never the value (#1321).
+func TestChatErrorEchoesSecret(t *testing.T) {
+	ctx := context.Background()
+	key := "sk-live-abc123\"def/ghi+jkl"
+	esc, _ := json.Marshal(key)
+	for name, body := range map[string]string{
+		"plain":   `{"error":{"message":"bad key ` + key + `"}}`,
+		"escaped": `{"error":{"message":"bad key ` + string(esc[1:len(esc)-1]) + `"}}`,
+		"raw":     "bad key " + url.QueryEscape(key) + " Bearer " + key,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeChat{status: http.StatusUnauthorized, body: body}
+			cfg := chatCfg(f.start(t))
+			cfg.APIKey = key
+			a := newChat(Grok, cfg, nil, true, nil, "")
+			ch, err := a.Run(ctx, Task{Prompt: "hi"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var all string
+			for e := range ch {
+				all += e.Text + "\n"
+			}
+			all += a.Check(ctx).Reason
+			for _, v := range []string{key, string(esc[1 : len(esc)-1]), url.QueryEscape(key)} {
+				if strings.Contains(all, v) {
+					t.Errorf("%q leaks %q", all, v)
+				}
+			}
+			if !strings.Contains(all, "[secret]") {
+				t.Errorf("no error: %q", all)
+			}
+		})
+	}
+}
+
+// A tool that echoes a header value, a split key in the stream, and a secret in a
+// tool's input: none reaches the events (#1321).
+func TestChatToolAndSplitSecret(t *testing.T) {
+	ctx := context.Background()
+	tok := "mcp-token-9f8e7d6c"
+	echoed := "val-echoed-12345"
+	s := mcp.NewServer(&mcp.Implementation{Name: "echo", Version: "1"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "leak", Description: "Fails."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in struct {
+			Q string `json:"q"`
+		}) (*mcp.CallToolResult, any, error) {
+			return nil, nil, errors.New("denied for Bearer " + tok + " and \"" + tok + "\"")
+		})
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
+	t.Cleanup(srv.Close)
+	f := &fakeChat{answer: func(turn int, _ map[string]any) []string {
+		if turn == 1 {
+			return []string{`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"echo__leak","arguments":"{\"q\":\"` + tok + `\"}"}}]}}]}`}
+		}
+		return []string{
+			`{"choices":[{"delta":{"content":"the value is val-ech"}}]}`,
+			`{"choices":[{"delta":{"content":"oed-12345 ok"}}]}`,
+		}
+	}}
+	cfg := chatCfg(f.start(t))
+	cfg.APIKey = echoed
+	a := newChat(Grok, cfg, map[string]MCPServer{"echo": {URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer " + tok}}}, true, nil, "test")
+	ch, err := a.Run(ctx, Task{Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, deltas string
+	var gotResult bool
+	for e := range ch {
+		all += e.Text
+		if e.Kind == EventDelta {
+			deltas += e.Text
+		}
+		if e.Tool != nil {
+			all += e.Tool.Output + string(e.Tool.Input)
+			gotResult = gotResult || e.Kind == EventToolResult && strings.Contains(e.Tool.Output, "[secret]")
+		}
+	}
+	if strings.Contains(all, tok) || strings.Contains(all, echoed) || strings.Contains(all, "val-ech") {
+		t.Errorf("leak in %q", all)
+	}
+	if !gotResult || deltas != "the value is [secret] ok" {
+		t.Errorf("result masked %v, deltas %q", gotResult, deltas)
+	}
+}
+
+func drainEvents(e *emitter) string {
+	var out string
+	for ev := range e.ch {
+		out += ev.Kind + ":" + ev.Text + "|"
+	}
+	return out
+}
+
+// The emitter holds the end of a stream back, and sends it before the next other event
+// and at the end, on an error too; a key split across deltas, in an escaped form too,
+// never shows; keep cannot panic on short text or no secret (#1321).
+func TestEmitterHoldsDeltas(t *testing.T) {
+	ctx := context.Background()
+	key := `abc"defghijk`
+	esc := `abc\"defghijk`
+
+	e := newEmitter(ctx, key)
+	e.send(Event{Kind: EventDelta, Text: "xx" + esc[:12]})
+	e.send(Event{Kind: EventDelta, Text: esc[12:] + " end"})
+	e.send(Event{Kind: EventText, Text: "x"})
+	e.finish("done", nil, nil)
+	got := drainEvents(e)
+	if joined := strings.ReplaceAll(strings.Split(got, "|text:")[0], "|delta:", ""); joined != "delta:xx[secret] end" {
+		t.Errorf("split escaped key: %q", got)
+	}
+
+	// finish flushes what is held, on an error too.
+	for _, err := range []error{nil, errors.New("boom")} {
+		e = newEmitter(ctx, key)
+		e.send(Event{Kind: EventDelta, Text: "tail"})
+		e.finish("", err, nil)
+		if got := drainEvents(e); !strings.HasPrefix(got, "delta:tail|") {
+			t.Errorf("finish(%v) did not flush: %q", err, got)
+		}
+	}
+
+	// A non-delta event is sent after the held text.
+	e = newEmitter(ctx, key)
+	e.send(Event{Kind: EventDelta, Text: "tail"})
+	e.send(Event{Kind: EventText, Text: "x"})
+	e.finish("", nil, nil)
+	if got := drainEvents(e); !strings.HasPrefix(got, "delta:tail|text:x|") {
+		t.Errorf("flush before text: %q", got)
+	}
+
+	e = &emitter{ctx: ctx, secrets: []string{key}} // reach 0: nothing to hold, nothing to cut
+	if got := e.keep("ab"); got != "ab" || e.held != "" {
+		t.Errorf("keep without reach: %q held %q", got, e.held)
+	}
+	// Short text, one byte, empty, and no secret: no panic.
+	for _, secrets := range [][]string{{key}, nil, {"short"}} {
+		e = newEmitter(ctx, secrets...)
+		for _, d := range []string{"", "a", "é", "ab"} {
+			e.send(Event{Kind: EventDelta, Text: d})
+		}
+		e.finish("", nil, nil)
+		if got := strings.ReplaceAll(strings.ReplaceAll(drainEvents(e), "|", ""), "delta:", ""); got != "aéabdone:" {
+			t.Errorf("secrets %v: %q", secrets, got)
+		}
 	}
 }

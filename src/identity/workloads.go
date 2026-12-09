@@ -46,7 +46,7 @@ func (x *netIndex) trackWorkload(e p2p.EntryV2, seq uint64, h [32]byte, owner st
 		}
 	case p2p.KindGrant:
 		if w := x.workloads[string(f0)]; w != nil {
-			w.grants = addGrant(w.grants, h, string(e.F[1]), e.Arg)
+			w.grants = addGrant(w.grants, h, string(e.F[1]), e.Arg, x.grantEnd(e))
 		}
 	case p2p.KindUngrant:
 		if w := x.workloads[string(f0)]; w != nil {

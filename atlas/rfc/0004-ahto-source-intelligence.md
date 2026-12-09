@@ -1583,6 +1583,7 @@ verified; the Phase 1 hostile-repository tests include a local target with such 
 | `lake.limits.max_path_bytes` | 4,096 | entry recorded, flagged `largePathname` |
 | `lake.limits.max_tree_entries` | 1,000,000 | crawl fails |
 | `lake.limits.query_memory` | 50% of RAM | DuckDB spills to disk where the step allows it, else the step fails; added 2026-11-24 after a derive of the Linux kernel ran a 16 GB server out of memory (study 0007) |
+| `lake.limits.spill_max` | lesser of 4GB and a quarter of free disk | a spill past it fails the step with Out of Memory (a compaction range is then cut in two, ADR 0067); added 2026-12-09, #1335 |
 | `lake.git.timeout` | 1 h per git command | command killed, crawl fails |
 
 Each git process runs in its own process group; on context cancellation ahto sends SIGTERM to
@@ -4943,3 +4944,47 @@ the number of files follows the number of ranges.
 - `TestCompactPathChangesLowDistinct` (from the gate): two, three and five distinct paths,
   NULL paths and ranges of 500 rows; path, path_raw, commit_oid and new_oid exact, in file
   order (the compaction contract; no ORDER BY on read).
+
+### Symbols compaction ran out of memory, and a failing one repeated (2026-12-09, issue 1330)
+
+Asked: on a local gateway (container 4500m, `query_memory` 1500 MB) every crawl logged
+`could not compact the small files: query: rewriting symbols: Out of Memory Error ...
+(715.2 MiB/715.2 MiB used)`, once a minute, so the small files piled up; and at 01:35:52Z
+the gateway process stopped with exit 0 and the next start logged "the last run ended with
+no clean stop".
+
+Found (the container's logs and `docker inspect`, 2026-12-09, read only):
+
+- The cap is `stageMemory`: the maintenance engine opens with half of `query_memory`
+  (1500 MB / 2 = 732421 KiB = 715.2 MiB), with its spill folder in the run's directory.
+  Spill is on; the COPY to parquet and the sort still need non-spillable blocks (row group
+  buffers, 256 KiB pins), so a range that is too big fails with "Out of Memory" despite it.
+- #1165 already cuts a table in ranges, but it picks the number of ranges from the table's
+  compressed bytes per row times `SortBytesPerRow` (10). Symbols rows compress far better
+  than path_changes rows (dictionary strings, delta ints), so the estimate said one sort
+  and the one sort did not fit. A fixed multiplier cannot be right for every table.
+- Exit 0 with no clean stop: no code path of the gateway exits 0 other than a clean return
+  from `serve`, which records a clean stop. `os.Exit(0)` exists only in the query worker
+  (a child process, when idle); there is no `log.Fatal`, and the only `recover()` of the
+  gateway code is in the function guest. The previous container's log ends at 01:35:46 with
+  no shutdown line, and Docker's event history for that minute was not kept, so the cause
+  stays unproven. It is not the compaction: an error there is returned and logged.
+
+Decided and built:
+
+- `exportSorted` keeps the estimate as the first guess and no longer trusts it: a range
+  whose COPY fails with an out of memory error is cut in two at the middle of a sample of
+  its own values and each half is sorted alone (up to 10 cuts deep), instead of failing the
+  run. The check step is not retried, as its files are already in the run. The same code
+  serves compaction, gc and the rebuilds, so every table gets it. The test
+  (`TestCompactSymbolsBiggerThanShare`) compacts 300,000 symbols under an 80 MB query
+  memory with the estimate off; without the cut it fails with the error of the issue.
+- `syncer.CompactSmall` holds a lake back after a failure: 1 minute, doubling to 1 hour,
+  reset by a success, so a table that cannot be compacted costs one log line per try and
+  not one rewrite per crawl. A panic in it is logged as an error and not raised. Test:
+  `TestCompactSmallFailureLogsOnceAndBacksOff`.
+- No memory limit was raised. A cap on the spill size (`max_temp_directory_size`) was first
+  left out because a compaction of a demo-sized lake may need many GB of spill; #1335 (2026-12-09)
+  added it as `lake.limits.spill_max`, default the lesser of 4GB and a quarter of the free disk.
+
+Not proven live: the exit 0 at 01:35:52Z. Follow-up in the issue.

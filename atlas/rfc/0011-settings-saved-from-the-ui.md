@@ -225,8 +225,40 @@ again and answered `/healthz`.
 
 Not proven live: systemd, Docker, launchd and Windows. The UI button is the UI session's.
 
+## Note: custom agent and MCP flow proven end to end (2026-12-09, issue #1311, server half)
+
+Asked: prove add, remove, restart, secrets and Test of a custom agent and an MCP server
+through the API the Settings page uses, not only the pieces.
+
+Found: `cli/settings_test.go` covered one save and one restart of an entry. Nothing
+removed an entry, asked a saved agent, or checked logs and errors for secrets.
+`RestartGateway` (#1319) was not on main, so each restart is a new gateway on the same
+saved file, as the existing serve tests do. A new entry's rows are not listed until the
+restart (pending entry), so the fingerprint is read after it.
+
+Decided: one test, `TestSettingsCustomAgentAndMCPEndToEnd` in
+`cli/settings_agents_e2e_test.go`, about 1 s, in the normal suite. A fake OpenAI-style
+chat endpoint stands in for a provider. Test on the page is `POST /v1/agents/<name>/ask`.
+
+Proved:
+
+- A custom agent saved as `agents.custom.acme.*` is listed `custom`, enabled and ready
+  after the restart, and not before it was added.
+- An ask reaches the endpoint with the saved key and returns its answer.
+- An MCP server with `headers.Authorization` shows only `sha256:` in ListSettings, in
+  the save answer, in the ask error and in the logs; the saved file keeps the value (0600).
+- Unsetting both entries removes them (and the secrets) from the saved file; after a
+  restart the agent and every row of both entries are gone.
+
+Finding for later: a provider that echoes the key in its own error body is relayed in an
+ask error; ahto does not redact provider text.
+
 ## Status log
 
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
 - 2026-12-01: map entries and write-only secrets for the agents (note above, RFC 0016).
 - 2026-12-09: RestartGateway built (note above, issue #1318).
+- 2026-12-09: custom agent and MCP flow proven end to end (note above, #1311).
+- 2026-12-09: Test on the MCP server card (#1329): `AgentService.TestMCPServer`, an admin call
+  next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the
+  name only, never an address, and answers no header value. No change to `SettingsService`.

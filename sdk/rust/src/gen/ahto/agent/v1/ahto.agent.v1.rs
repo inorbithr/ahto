@@ -31,6 +31,29 @@ pub struct Agent {
     #[prost(string, tag="9")]
     pub version: ::prost::alloc::string::String,
 }
+/// TestMCPServerRequest is the input of TestMCPServer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMcpServerRequest {
+    /// The server's name under agents.mcp.servers.
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+}
+/// TestMCPServerResponse is the output of TestMCPServer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMcpServerResponse {
+    /// True when the server answered initialize and tools/list.
+    #[prost(bool, tag="1")]
+    pub ok: bool,
+    /// How many tools the server lists; 0 when ok is false.
+    #[prost(int32, tag="2")]
+    pub tool_count: i32,
+    /// What the server or the transport gave when ok is false, headers and env values masked.
+    #[prost(string, tag="3")]
+    pub error: ::prost::alloc::string::String,
+    /// The names of the first tools the server lists, at most 8, as the server names them.
+    #[prost(string, repeated, tag="4")]
+    pub tools: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
 /// ListAgentsRequest is the input of ListAgents. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListAgentsRequest {
@@ -89,6 +112,12 @@ pub struct RunRequest {
     /// declares nothing and holds the run to nothing.
     #[prost(string, repeated, tag="12")]
     pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+    /// (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+    /// peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+    /// refused with FAILED_PRECONDITION naming the peer setting.
+    #[prost(bool, tag="13")]
+    pub mcp: bool,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -141,6 +170,9 @@ pub struct AskRequest {
     /// With on set: the paths the run says it will change; see RunRequest.edit_paths.
     #[prost(string, repeated, tag="12")]
     pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
+    #[prost(bool, tag="13")]
+    pub mcp: bool,
 }
 /// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]

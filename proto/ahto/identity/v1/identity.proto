@@ -637,6 +637,8 @@ message Grant {
   // role says ROLE_ADMIN or ROLE_MEMBER for the same grant; this field names every
   // grant it gives, so a grant of tasks.write alone shows here and not in role.
   repeated string grants = 5;
+  // When the grant stops giving its roles; unset for a grant that lasts.
+  google.protobuf.Timestamp expires_at = 6;
 }
 
 // ListPersonsRequest is the input of ListPersons.
@@ -925,6 +927,11 @@ message GrantRoleRequest {
   // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The grant
   // gives role and these together. A write grant does not imply read: name both.
   repeated string grants = 4;
+  // How long the grant lasts from now; 0 or unset for ever. At most 365 days, and never with
+  // network.admin. The first grant with a ttl writes the minimum reader 7 to the log, which
+  // stops nodes older than that from authorizing (atlas/rfc/0047, D9). The grant stops
+  // giving its roles at its end, on every node that has the entry; the entry stays in the log.
+  google.protobuf.Duration ttl = 5;
 }
 
 // GrantRoleResponse is the output of GrantRole.

@@ -30,3 +30,10 @@ The Settings page lists changes that wait for a restart but cannot restart anyth
 - An upgraded binary at the same path is picked up by the restart.
 - It is not a sandbox: an admin already can change every setting, and the restart runs the same program file with the same arguments and environment.
 - Windows keeps the manual restart.
+
+## Update 2026-12-09: the stop is a clean stop (after #1337)
+
+Merged with main's end handling (finishRun, restartlog, ADR 0068). A restart ends serve by
+cancelling the gateway's context with no signal; serve returns no error, so finishRun records
+a clean stop (`run.Stop()`) before the program is started again, and the next start reads no
+unclean end. `TestFinishRunRestartIsCleanStop` (cli/ended_test.go) pins it.

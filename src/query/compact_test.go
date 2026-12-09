@@ -1,6 +1,7 @@
 package query
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha1" //nolint:gosec // fixture object ids, not security
 	"encoding/hex"
@@ -9,10 +10,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
@@ -313,5 +318,143 @@ func TestCompactPathChangesLowDistinct(t *testing.T) {
 				t.Fatalf("paths=%d row %d: got %v, want %v %v %s %s", paths, i, got, path, raw, w.CommitOID, *w.NewOID)
 			}
 		}
+	}
+}
+
+// symbolFixture is a lake whose symbols holds rows rows in files of fileRows rows each,
+// with a long doc text per row, so the table is big to sort as rows though small as files.
+func symbolFixture(t testing.TB, s lake.Settings, rows, fileRows int) *lake.Lake {
+	t.Helper()
+	s.Parquet.MaxFileRows = int64(fileRows)
+	l := laketest.OpenWrite(t, s)
+	r, err := l.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := lake.NewTableWriter[lake.SymbolRow](l, r, lake.TableSymbols)
+	rng := rand.New(rand.NewPCG(3, 5))
+	oid := func(n int) string {
+		h := sha1.Sum([]byte(strconv.Itoa(n))) //nolint:gosec // fixture
+		return hex.EncodeToString(h[:])
+	}
+	for done := 0; done < rows; {
+		part := make([]lake.SymbolRow, 0, min(10_000, rows-done))
+		for range cap(part) {
+			i := done + len(part)
+			part = append(part, lake.SymbolRow{
+				BlobOID: oid(rng.IntN(rows / 8)), Idx: int32(i % 8), Kind: "function", Name: "F" + strconv.Itoa(i),
+				StartByte: int32(i), EndByte: int32(i + 10), Exported: true,
+				Signature: ptr("(a int) " + subjectText(rng)), Doc: ptr(subjectText(rng) + subjectText(rng)),
+			})
+		}
+		if _, err := w.Write(part...); err != nil {
+			t.Fatal(err)
+		}
+		done += len(part)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// TestCompactSymbolsBiggerThanShare compacts a symbols table whose sort does not fit the
+// stage engine's memory, with the estimate of the ranges off (as when the rows compress
+// better than SortBytesPerRow assumes): the range that runs out of memory is cut in two
+// until it fits, and the table holds the same rows in key order (#1330).
+func TestCompactSymbolsBiggerThanShare(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	s.Limits.QueryMemory = "80MB"
+	const rows = 300_000
+	l := symbolFixture(t, s, rows, 5_000)
+	old := compactRangeRows
+	compactRangeRows = 1 << 40
+	t.Cleanup(func() { compactRangeRows = old })
+	var logOut bytes.Buffer
+	oldLog := log.Logger
+	log.Logger = zerolog.New(&logOut)
+	t.Cleanup(func() { log.Logger = oldLog })
+	oldFiles := l.Current().Files(lake.TableSymbols)
+	ws, err := Compact(t.Context(), l, []string{lake.TableSymbols}, CompactMinFiles, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 1 || ws[0].RowsBefore != rows || ws[0].RowsAfter != rows || ws[0].FilesAfter >= ws[0].FilesBefore {
+		t.Fatalf("compacted: %+v", ws)
+	}
+	// Each cut logs one info line with the table, the depth and a short hash, no values.
+	cut := regexp.MustCompile(`"level":"info","table":"symbols","depth":\d+,"cut":"[0-9a-f]{8}","message":"query: a range ran out of memory and is cut in two"`)
+	if !cut.MatchString(logOut.String()) {
+		t.Errorf("no range-cut line in the log: %s", logOut.String())
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	src := readParquet(e.dir, l.Current().Files(lake.TableSymbols), true)
+	var n, bad int64
+	err = e.db.QueryRowContext(t.Context(), `SELECT count(*), count(*) FILTER (WHERE blob_oid < prev OR (blob_oid = prev AND idx < pidx)) FROM (
+SELECT blob_oid, idx, lag(blob_oid) OVER w AS prev, lag(idx) OVER w AS pidx FROM `+src+` WINDOW w AS (ORDER BY filename, file_row_number))`).Scan(&n, &bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != rows || bad != 0 {
+		t.Fatalf("after: %d rows, %d out of order; want %d, 0", n, bad, rows)
+	}
+	// Every column of every row equals the old files' (their order is checked above): the
+	// count, the sum and the xor of the hash of whole rows, filename and file_row_number apart.
+	digest := func(from string) string {
+		var sum string
+		q := `SELECT CAST(count(*) AS VARCHAR) || ':' || CAST(sum(CAST(hash(d) AS HUGEINT)) AS VARCHAR) || ':' || CAST(bit_xor(hash(d)) AS VARCHAR)
+FROM (SELECT * EXCLUDE (filename, file_row_number) FROM ` + from + `) AS d`
+		if err := e.db.QueryRowContext(t.Context(), q).Scan(&sum); err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	if got, want := digest(src), digest(readParquet(e.dir, oldFiles, true)); got != want {
+		t.Fatalf("the compacted rows differ from the old files: %s, want %s", got, want)
+	}
+}
+
+// TestCompactSpillCapCutsRange compacts the symbols table with a spill cap so small that a
+// range that spills fails with Out of Memory: the failure is the one the range cut answers
+// (atlas/adr/0067), so the table still ends with the same rows, and the engine reports the
+// cap (#1335).
+func TestCompactSpillCapCutsRange(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	s.Limits.QueryMemory = "80MB"
+	s.Limits.SpillMax = "30MB"
+	const rows = 300_000
+	l := symbolFixture(t, s, rows, 5_000)
+	old := compactRangeRows
+	compactRangeRows = 1 << 40
+	t.Cleanup(func() { compactRangeRows = old })
+	ws, err := Compact(t.Context(), l, []string{lake.TableSymbols}, CompactMinFiles, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 1 || ws[0].RowsBefore != rows || ws[0].RowsAfter != rows {
+		t.Fatalf("compacted: %+v", ws)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	var got string
+	if err := e.db.QueryRowContext(t.Context(), `SELECT current_setting('max_temp_directory_size')`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "28.6 MiB" {
+		t.Errorf("max_temp_directory_size = %q, want 28.6 MiB (30MB)", got)
 	}
 }

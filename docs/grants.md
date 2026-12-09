@@ -15,6 +15,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.agent.v1.AgentService.ListRunEvents` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.ListRuns` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.Run` | runs.dispatch | write, stream |
+| `ahto.agent.v1.AgentService.TestMCPServer` | network.admin | write |
 | `ahto.base.v1.BaseService.CheckUpdate` | read | read |
 | `ahto.base.v1.BaseService.GetInfo` | read | read |
 | `ahto.base.v1.BaseService.ListServices` | read | read |

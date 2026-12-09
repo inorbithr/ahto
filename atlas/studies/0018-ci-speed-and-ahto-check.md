@@ -460,3 +460,20 @@ Follow-up done in #1299, below.
 **Duplicates seen.** Six tests (`isolate_test.go`, `isolate_warm_test.go`) swap `workerCaps` with the same save, set, restore lines; `capCPU` in `isolate_test.go` is the one helper for the CPU-only case. Not folded here.
 
 With a per-statement baseline, total worker memory is bounded by RLIMIT_AS (1.5n + 4 GiB) and the 256-statement limit, not by retained RSS.
+
+## Tests on the shared build server (owner rule, 2026-12-09)
+
+**Asked.** On 2026-12-08 and 2026-12-09 a memory proof run (#1209) on the shared build server grew to about 204 GB against a 25 GB estimate and filled its disk to 99%, and review gates started short scratch gateways there without an approval. The owner set the rule below on 2026-12-09.
+
+**Rule.** A short scratch test may start on the build server without a new ask only when all of these hold:
+
+- at most 15 minutes;
+- at most 2 GB of disk and 4 GB of memory;
+- a loopback port only;
+- its own scratch folder;
+- a small repository;
+- killed, and its folder deleted, at the end;
+- nothing already running on the host is touched (not the installed binary, not a running gateway, no install step in a checkout);
+- the run is named on its pull request: what ran, when, and for how long.
+
+Anything longer or bigger, detached, downloading, or that installs or stops something needs an approved ask that states a disk budget, and the job enforces that budget itself (it stops when its own folder passes the budget or the host's free space falls under a floor). A passed size estimate is a stop signal, and a long job keeps a disk watch.

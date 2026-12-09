@@ -407,7 +407,10 @@ func (s *Server) entryList(t config.Traced, saved map[string]any, hide bool) []*
 		}
 		next := r.text()
 		running, ok := s.running[r.key]
-		one.Pending = !ok || running != next
+		if !ok && !inTree(saved, r.key) {
+			running = next // a default the new entry gets, not a change anyone saved: nothing waits
+		}
+		one.Pending = running != next
 		one.Value, one.NextValue = s.showKey(r.key, running), s.showKey(r.key, next)
 		one.LockedReason = s.entryLocked(t, saved, r.entry, r.key)
 		one.Editable = one.LockedReason == ""

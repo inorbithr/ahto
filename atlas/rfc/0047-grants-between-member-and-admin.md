@@ -756,7 +756,7 @@ Decided 2026-12-08: A for the new bits: no fence, old nodes fail closed. The ung
 
 ### D3. Do write grants honour a repository scope?
 
-Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue.
+Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue. Superseded the same day by issue #1191 (see the last section): B is built, without new request fields.
 
 - A. Network-wide only for `tasks.write`; `source.write` already scopes by glob where the
   request has `repo`.
@@ -817,7 +817,7 @@ Decided 2026-12-08: A. One need per rpc; an rpc that would need two grants is `n
 
 ### D9. Grants with an expiry?
 
-Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue.
+Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue. Superseded the same day by issue #1191: B is built as reader 7 (see the last section).
 
 - A. Not now. Revoke by `RevokeRole` or `Revoke`.
 - B. An `expires` on `KindGrant` (the field exists in every entry), enforced in `Snapshot`.
@@ -1128,3 +1128,81 @@ packages, were not taken).
   `POST /v1/identity/invites/accept` with `{token, nonce, display_name, credential}`.
 - The proof on a scratch gateway behind an https origin with a phone-width screenshot: it
   needs that page.
+
+## 2026-12-08: repository-scoped task grants, grant expiry, no method table (issue #1191)
+
+Asked: let `tasks.write` be given on a repository; let a grant end by itself; drop
+`LogV2.methods`, the second method table the grants made redundant.
+
+Found (stacked on #1190, main `496fa8cb`):
+
+- `GrantRole` refused `resource` with `tasks.write`, on the premise that a task request names no
+  repository. Tasks do carry a `repository_id`, and `task.Service` can answer which repository a
+  task belongs to, so no request field has to change.
+- `KindGrant` entries already carry an `expires` field that `apply` ignored.
+- `LogV2.methods` (a method-name to roles table) was kept only by `NewLogV2`/`LoadLogV2` and the
+  test-only authority paths; `identity.Authorize` reads the one table in `src/internal/grants`
+  and the protos. A second table is a place for the two to disagree.
+
+Decided:
+
+- D3 is B, by lookup: for a scoped `tasks.write` grant, `Authorize` reads the repositories of
+  the tasks the request names (`id`, `task_id`, `from_id`, `to_id`, `parent_id`) through the
+  `Service.TaskRepo` hook, plus the `repository_id` the write sets, resolves each to its identity
+  key and asks that every one match a scoped grant's glob. A task with no repository, an unknown
+  task, an unresolved repository or a write that names none gets nothing from a scoped grant, so
+  scope only ever narrows: a network-wide grant behaves as before and an rpc's need did not change.
+  The repository is read from the task, never from what the caller says.
+- D9 is B, as reader 7: `expiryReader`, `VerifyVersion` 5, checkpoint format 3 (each grant row
+  stores its end). Before reader 7 `apply` ignores the field as it always did, so old logs replay
+  alike. `GrantRole` takes `ttl` (up to 365 days, never with `network.admin`: the last-admin rule
+  must not depend on a clock) and writes `KindMinReader 7` once before the first expiring grant,
+  which fences an older node (it authorizes nothing, never more). The end is checked where the
+  grants are read, with the service's `clock`, so a call after the end is refused without a new
+  log entry; `ListPersons` and `GrantRole` show `expires_at`.
+- `LogV2.methods` is removed. `NewLogV2` and `LoadLogV2` lose the argument; tests that exercised
+  the authority path use a test-only table in `authorize_test.go`.
+
+Built: the above plus `TestGrantExpiry` (before and after the end, a pre-reader-7 log, a
+checkpoint round trip), `TestGrantWithATtl`, `TestTasksWriteScopedToARepository` (in scope, out of
+scope, a move across repositories, a task with no repository, a network-wide grant). The spec
+`Grants.tla` gains a clock, an `exp` on entries and `ExpiryCheck`; `Grants.expiry` ignores the
+end and expects `NoEscalation` violated, while `Grants.cfg` keeps all nine invariants.
+
+### Review holds on the scoped task grant and the expiry (issue #1191, 2026-12-09)
+
+Asked: fix the security review holds on the PR for #1191.
+
+Found (read from the code at head 494278d6):
+
+- A scoped `tasks.write` checked the task repositories and `repository_id` but not the `issue` link
+  (`AddTaskRequest.issue`, UpdateTask's mask `issue`). The issue sync comments on and closes a linked
+  issue with the node's credentials, so a grant on repository A could get an issue of repository B
+  commented on and closed.
+- `RevokeRole`'s keep re-grant wrote a grant with no `Expires`, and `ungrantBits` ignored a grant's end:
+  a partial revoke made a timed grant permanent, and brought an ended one back.
+- `AddTask`'s `repository_id` was stored as the caller wrote it, so an alias that later pointed
+  elsewhere could move the task's scope.
+
+Decided: close both sides of the link. The authorization requires the issue's repository (resolved,
+fail closed) to match the grant like the task's repository does; the sync independently refuses to act
+on an issue whose repository differs from the task's, so a task made before the scope check or by a
+network-wide writer cannot be used to reach another repository either. A task with no repository is
+left to network-wide writers, as before. The re-grant carries the entry's own end; an ended grant is
+not a source of a revoke at all. A scoped `AddTask` is served with `repository_id` pinned to the
+resolved id, as `repo` is.
+
+Built: `scopedForTask` (issue repo), `IssueSync.crossRepo` (skip with a logged reason, counted as
+skipped, no request), `revokeStep.exp` and the ended-grant skip in `ungrantBits`, the pin. Tests:
+`TestTasksWriteScopedToARepository` (issue rows), `TestScopedAddTaskPinsRepositoryID`,
+`TestRevokeRoleKeepsTheExpiry`, `TestAuthorizeRefusedAfterGrantExpires`,
+`TestSyncNeverTouchesAnIssueOfAnotherRepository`.
+
+### UpdateTask cannot clear or move a scoped task's repository (issue #1326, 2026-12-09)
+
+Found in the confirm review of #1249: a scoped `tasks.write` caller could clear a task's repository
+(UpdateTask, mask `repository_id`, empty value), and UpdateTask's `task.repository_id` was checked but
+not pinned to the resolved id as AddTask's is. Decided: for a scoped caller `scopedForTask` gives
+nothing (PermissionDenied) when the mask names `repository_id` with an empty one, so only a
+network-wide writer may clear; a non-empty one is pinned to the resolved id by the same helper as
+AddTask's (`pinRepository`). Tests: `TestScopedUpdateTaskRepositoryID`.

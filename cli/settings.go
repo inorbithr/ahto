@@ -19,6 +19,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
@@ -163,7 +164,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	fns.SetLocalRoots(cfg.Protocol.LocalRoots)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
-	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version})
+	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version, SavedMCP: savedMCP(ctx)})
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
@@ -184,7 +185,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net, src.ResolveRepo)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
 	if err != nil {
@@ -259,6 +260,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		m.svc.Builtin = fns.IsBuiltin
 		m.svc.Resolve = opts.ResolveRepo // a scoped role holds for the repository a call resolves to
+		m.svc.TaskRepo = ts.RepositoryOf // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 	}
@@ -434,17 +436,18 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
-func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
-	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server, resolve func(string) (string, string, bool)) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net, resolve))
 	return func() {}
 }
 
 // dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
-func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server, resolve func(string) (string, string, bool)) agent.DispatchOptions {
 	if cmd.Name != "serve" {
 		return agent.DispatchOptions{}
 	}
 	o := memberDispatch(m, net)
+	o.MCPBase, o.MCPCredential = sandboxMCP(cfg, resolve)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:
@@ -731,6 +734,34 @@ func taskOptions(cfg Settings) task.Options {
 		}
 	}
 	return o
+}
+
+// savedMCP reads agents.mcp.servers as the settings give it now, the saved file included,
+// for TestMCPServer: a server added or changed here waits for a restart to run, and the
+// test is of what it will run. Nil without a settings tracer in the context.
+func savedMCP(ctx context.Context) func(context.Context) (map[string]agent.MCPServer, error) {
+	tracer, ok := config.FromContext[Tracer](ctx)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) (map[string]agent.MCPServer, error) {
+		traced, err := tracer.Trace(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range traced {
+			if t.Key() != "agents.mcp.servers" {
+				continue
+			}
+			data, err := yaml.Marshal(t.Value)
+			if err != nil {
+				return nil, err
+			}
+			var servers map[string]agent.MCPServer
+			return servers, yaml.Unmarshal(data, &servers)
+		}
+		return nil, nil
+	}
 }
 
 // liveSettings are the keys a saved change applies to while the gateway runs. Every
@@ -1028,11 +1059,7 @@ func ServeCommand() *ucli.Command {
 			}
 			ctx, run := beginRestarts(ctx, cfg, listen)
 			if run != nil {
-				defer func() {
-					if err == nil {
-						_ = run.Stop()
-					}
-				}()
+				defer func() { finishRun(ctx, run, err, recover()) }()
 			}
 			m, net, stop, err := serveP2P(ctx)
 			if err != nil {

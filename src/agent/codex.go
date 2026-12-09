@@ -37,7 +37,7 @@ func (a *codexAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, a.args(t, proxy.url), a.env(proxy), prompt, &codexParser{}, done)
+	return a.start(ctx, t, a.args(t, proxy.url), a.env(proxy), prompt, &codexParser{}, done, proxy.token)
 }
 
 // mcpHeaderEnv names the environment variable that carries one MCP header to codex:

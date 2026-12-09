@@ -5807,6 +5807,36 @@ The lake's Remove already asks in the page (`role="alertdialog"`, "Keep it" / "R
 key note and locked fields), `tsc --noEmit`, screenshots against the demo's API with browser-only overrides. **Not proven:** a Remove
 against a live private gateway.
 
+
+### Chunk 114: the custom agent and MCP server flow of Settings, proven end to end (2026-12-09)
+
+**Asked:** issue #1311: add a custom agent, restart, see it listed and ready, press Test, remove it and see the entry and its key leave the
+saved file; add an MCP server with a header secret, check the gateway connects and the secret never comes back; remove it. Fix what
+breaks and add automated tests (study 0060, RFC 0011, ADR 0005).
+
+**Found:**
+- Every step passes on main at 71e15796 from the Settings screen: headless Chrome against `ahto serve` built from the branch (identity
+  off, the write token forwarded by Vite), an OpenAI-compatible stub for the agent and a streamable-HTTP MCP stub that wants a bearer
+  header. Test is the existing Ask (`POST /v1/agents/{name}/ask`, one turn); the stub saw the saved key as `Authorization: Bearer`.
+  The gateway opens MCP servers only when a chat agent runs (`openTools` in `src/agent/mcp.go`), so the MCP connection is proven by
+  pressing Test on the custom agent: the stub logged `server/discover`, `initialize`, `notifications/initialized` and `tools/list` with
+  the header, and the chat request carried the server's tool. The loopback base URL needs no setting: the openai protocol takes any
+  http(s) URL.
+- Bug: after adding an agent the page said "Saved: 5 waits for a restart" and the banner "12 changes wait for a restart: ... and 9
+  more". `entryList` marked every field of a new entry pending, among them the defaults it gets (`ask_model`, `auth`, `binary`,
+  `models`, `sandbox`, `timeout`). The fix: a field of an entry that has no running value and is not in the saved file is not pending
+  (src/settings/settings.go); the banner now counts the entry's parent row and the five saved fields.
+- Not a bug, worth knowing: a custom agent saved without `enabled: true` is listed "disabled in the settings"; the page's Add sends it.
+  The MCP card says "On" with no connection check; nothing in the API tests a server without running an agent.
+
+**Decided:** fix the pending flag on the server (one place, the UI only counts it); test the flow on the real gateway wiring
+(`cli/settings_agents_e2e_test.go`, reusing `serveSettings`, `loopback` and `decode`) with httptest stubs instead of
+a second settings fixture. Not added: a Test button on MCP servers (follow-up).
+
+**Built:** `TestSettingsCustomAgentAndMCPEndToEnd`, the one test (an earlier round-trip test and a second end-to-end test were folded into it: add, read back masked, only the 5 saved fields wait, not listed before a restart, restart, ready, ask reaches the stubs with the key and
+header, a failing ask is 409, unset, file empty, restart, gone, no secret in an answer, error or log) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
+are in the pull request; `go test ./cli ./src/settings`, `tsc --noEmit` and `node --test` (637 tests, 636 pass, 1 skipped).
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6225,3 +6255,5 @@ against a live private gateway.
 - 2026-12-08: chunk 111: Settings has nine panes built from every `GET /v1/settings` key by prefix, one row component, a search over label, key, variable and help, and a "Changed from default" filter (see chunk 111, study 0060).
 - 2026-12-09: chunk 112: Settings edits through `UpdateSettings` for an admin, resets to default, lists restart changes in one banner (the gateway has no restart call) and the Agents pane shares the one control set (see chunk 112, study 0060).
 - 2026-12-09: chunk 113: Settings follow-ups #1315, #1316, #1317: Remove asks and refuses on any locked field, the generic rows hide only what a card shows, one `lockOf` reads every signal.
+- 2026-12-09: chunk 114 (#1311): the custom agent and MCP server flow of Settings run end to end against a scratch gateway (add, restart, Test, remove, for both); one bug fixed (a new entry listed its defaults as changes waiting for a restart); a Go round-trip test of the same flow.
+- 2026-12-09: chunk 115 (#1329): the MCP server card on Settings has a Test button (initialize and tools/list through `AgentService.TestMCPServer`, shown as "N tools: a, b, c" or the error); the call tests the saved servers, not the last reload, and answers the first tool names. Proved against a scratch gateway: tools, a wrong header, a stopped server, no secret in any response or the DOM.

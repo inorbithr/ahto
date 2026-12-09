@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/identity"
@@ -317,9 +318,9 @@ func repoKey(resolve func(string) (string, string, bool)) func(string) (string, 
 // the person (revokeRunKey, by the key, so even a join whose answer was lost is ended). It
 // never replaces, rotates or touches an existing key, session or token. With identity off, or
 // no node key, it makes none: session "" and a revoke that does nothing.
-func runCredential(cfg Settings, cc grpc.ClientConnInterface, addr string, resolve func(repo string) (key string, ok bool)) func(ctx context.Context, repo string) (string, func(context.Context), error) {
+func runCredential(cfg Settings, cc grpc.ClientConnInterface, addr string, resolve func(repo string) (key string, ok bool)) func(ctx context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
 	nop := func(context.Context) {}
-	return func(ctx context.Context, repo string) (string, func(context.Context), error) {
+	return func(ctx context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
 		if !protocol.LoopbackAddr(addr) {
 			return "", nop, nil
 		}
@@ -348,7 +349,7 @@ func runCredential(cfg Settings, cc grpc.ClientConnInterface, addr string, resol
 		read, _ := identity.ParseAgentGrants("member")
 		session, err := admitKey(ctx, cfg, cc, addr, rc.keyPath(), self, read, true)
 		if err == nil && session != "" {
-			err = scopeRunKey(ctx, cfg, cc, addr, session, key)
+			err = scopeRunKey(ctx, cfg, cc, addr, session, key, ttl)
 		}
 		if err != nil || session == "" {
 			end(ctx) // the key may have joined before it failed: end whoever it is
@@ -391,13 +392,13 @@ func newRunKey() (*runKey, error) {
 
 // scopeRunKey is the owner's step after the join: the person behind session loses
 // network-wide read and gets read on the repository with identity key key.
-func scopeRunKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, session, key string) error {
+func scopeRunKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, session, key string, ttl time.Duration) error {
 	s, err := identityv1.NewIdentityServiceClient(cc).GetSession(
 		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.GetSessionRequest{})
 	if err != nil {
 		return fmt.Errorf("could not scope the run's credential: %w", plain(err))
 	}
-	if err := scopeRead(ctx, cfg, cc, addr, s.GetPerson().GetId(), key); err != nil {
+	if err := scopeRead(ctx, cfg, cc, addr, s.GetPerson().GetId(), key, ttl); err != nil {
 		return fmt.Errorf("could not scope the run's credential: %w", plain(err))
 	}
 	return nil
@@ -460,8 +461,9 @@ func sweepRunCredentials(ctx context.Context, cfg Settings, cc grpc.ClientConnIn
 }
 
 // scopeRead takes network-wide read from person and gives read on the repositories whose
-// identity key matches key, as the owner.
-func scopeRead(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, person, key string) error {
+// identity key matches key, as the owner. A ttl above zero ends that grant by itself (the
+// expiring grants of RFC 0047, D9); 0 gives it for good.
+func scopeRead(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, person, key string, ttl time.Duration) error {
 	if person == "" {
 		return fmt.Errorf("the gateway named no person for the credential")
 	}
@@ -474,6 +476,30 @@ func scopeRead(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, a
 	if _, err := ic.RevokeRole(ctx, &identityv1.RevokeRoleRequest{PrincipalId: person, Grants: []string{"read"}}); err != nil {
 		return err
 	}
-	_, err = ic.GrantRole(ctx, &identityv1.GrantRoleRequest{PrincipalId: person, Role: identityv1.Role_ROLE_MEMBER, Resource: key})
+	_, err = ic.GrantRole(ctx, &identityv1.GrantRoleRequest{PrincipalId: person, Role: identityv1.Role_ROLE_MEMBER, Resource: key, Ttl: durationpb.New(ttl)})
 	return err
+}
+
+// sandboxMCP is what a sandboxed run needs to be given ahto's MCP (RFC 0030, issue 1253):
+// the gateway's own loopback base URL for /mcp and the run credential for it. Both are empty
+// when this gateway is not plain http on a loopback address (a TLS gateway, or one on another
+// interface), and a run that asks for MCP is then refused. resolve is source.ResolveRepo.
+func sandboxMCP(cfg Settings, resolve func(string) (string, string, bool)) (string, agent.RunCredential) {
+	addr := gatewayAddr(cfg.Protocol.Listen)
+	if resolve == nil || cfg.Protocol.TLS.CertFile != "" || !protocol.LoopbackAddr(addr) {
+		return "", nil
+	}
+	mint := func(ctx context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
+		cc, err := gatewayConn(addr, "")
+		if err != nil {
+			return "", nil, err
+		}
+		session, revoke, err := runCredential(cfg, cc, addr, repoKey(resolve))(ctx, repo, ttl)
+		if err != nil {
+			_ = cc.Close()
+			return "", nil, err
+		}
+		return session, func(ctx context.Context) { revoke(ctx); _ = cc.Close() }, nil
+	}
+	return "http://" + addr, mint
 }

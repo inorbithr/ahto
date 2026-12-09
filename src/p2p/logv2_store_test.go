@@ -38,7 +38,7 @@ func TestSpillMatchesMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "entries")
-	sp := NewLogV2("acme", nil, testMethods)
+	sp := NewLogV2("acme", nil)
 	// Spilling a log that already holds entries moves them.
 	for _, r := range raws[:100] {
 		if _, err := sp.Append(r); err != nil {

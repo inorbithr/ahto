@@ -32,7 +32,7 @@ others are off until you set them.
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
-`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset).
+`api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
@@ -44,7 +44,7 @@ program always gets `--model`; a claude with no model is an error. `codex` is pi
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
-(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. A
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. `TestMCPServer` (admin only, refused on a public gateway) connects to one server as the settings give it now, a change saved and waiting for a restart included (Settings has a Test button on each MCP server card), runs `initialize` and `tools/list`, and answers the tool count, the first eight tool names or the error, within 10 seconds, with every header and env value masked; a redirect to another host is refused. A
 `command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
@@ -115,7 +115,7 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs
@@ -170,6 +170,19 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
   the laptop stops renewing the lease and the run ends `lost`.
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
+
+**ahto's MCP in the sandbox (off by default).** A dispatched run has no ahto tools unless it
+asks and the peer allows. Both are needed: the run asks with `ahto agent run --on <peer> --mcp ...`
+and the peer allows with `agents.claude.sandbox_mcp: true`. A run that asks of a peer with the
+setting off is refused with `FAILED_PRECONDITION` naming `agents.claude.sandbox_mcp`; a peer that
+allows gives MCP only to runs that ask. The run then gets one more
+route at the gate, `/ahto/mcp`, with its own per-run token; the guest's `claude` has one MCP
+server, `ahto`, at that route (`--strict-mcp-config`), read-only on the run's one repository
+(`?pin=1`, see [mcp.md](mcp.md)). With sign-in on, the peer makes a credential for the run that
+reads only that repository and revokes it when the run ends; the guest never sees it. With
+sign-in off the pin is the only protection. The peer needs its gateway on a plain http loopback
+address; otherwise a run that asks is refused with `FAILED_PRECONDITION`. Without both the flag and
+the setting nothing changes: no route, no credential, no MCP config in the guest.
 
 To serve dispatched runs from a model on the peer itself, point `claude` at it. Ollama speaks
 the Anthropic Messages API at `/v1/messages`:

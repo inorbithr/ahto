@@ -87,9 +87,28 @@ type sandboxRun struct {
 
 // RunCredential makes a credential for one run's reads of repo at the gateway: the session
 // to send, and a revoke to call when the run ends, with a context that outlives the run.
-// session is "" when identity is off, and revoke is then a no-op. It is a new secret each
-// call and touches no existing key, token or secret.
-type RunCredential func(ctx context.Context, repo string) (session string, revoke func(context.Context), err error)
+// The read grant ends by itself after ttl (RunCredentialTTL), so a revoke that never comes,
+// a gateway killed with the run, leaves nothing readable. session is "" when identity is
+// off, and revoke is then a no-op. It is a new secret each call and touches no existing key,
+// token or secret.
+type RunCredential func(ctx context.Context, repo string, ttl time.Duration) (session string, revoke func(context.Context), err error)
+
+// runCredentialMargin is the slack the run credential's grant keeps over the run's own time
+// limit: the clocks of two nodes, the time the revoke takes. The sweep and the revoke end
+// the credential earlier whenever the run ends; this is only the backstop.
+const runCredentialMargin = 5 * time.Minute
+
+// RunCredentialTTL is how long the read grant of a run's credential lasts: the run's own
+// time limit (the agent's timeout, DefaultTimeout when unset) plus the two steps around the
+// run that each get up to setupTimeout (unpacking the tree before, collecting the diff
+// after), plus runCredentialMargin. With the default timeout of 10 minutes it is 25 minutes
+// (RFC 0030, issue 1309). The credential is made before the unpack, so the whole run fits.
+func RunCredentialTTL(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	return timeout + 2*setupTimeout + runCredentialMargin
+}
 
 // sandboxed runs r and streams its events: the agent's own, then an EventPatch with what
 // it changed, then the end. The sandbox is destroyed before the channel closes.
@@ -130,7 +149,7 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 	var gateRoute http.Handler = route
 	if r.mcpBase != "" {
 		if r.mcpCred != nil {
-			sess, revoke, err := r.mcpCred(ctx, r.repo)
+			sess, revoke, err := r.mcpCred(ctx, r.repo, RunCredentialTTL(r.agent.cfg.Timeout))
 			if err != nil {
 				return "", nil, fmt.Errorf("the run's ahto credential: %w", err)
 			}
@@ -285,6 +304,13 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"ANTHROPIC_BASE_URL=http://" + wire.ProxyAddr, r.cred.env(r.token)}
+	if r.mcpToken != "" {
+		// ahto's MCP at the gate's /ahto/mcp with the route's token: the one server the
+		// guest has (--strict-mcp-config is in args). The ahto session stays on the host.
+		argv = append(argv, "--mcp-config", claudeMCP(map[string]MCPServer{"ahto": {
+			URL: "http://" + wire.ProxyAddr + mcpPrefix + "mcp", Headers: map[string]string{"Authorization": "Bearer " + r.mcpToken},
+		}}))
+	}
 	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}, noCost: !r.agent.anthropicAPI()}, scrub: r.scrub}
 	pr, pw := io.Pipe()
 	fed := make(chan error, 1)

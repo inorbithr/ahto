@@ -7,15 +7,15 @@ import (
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/raft"
 	"github.com/libp2p/go-libp2p/core/crypto"
+
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/p2p"
 )
-
-var methods = map[string]p2p.RoleSet{"read": 1}
 
 // guardianKeys are the 4 guardians every test network's genesis names, 3 of them to sign.
 var guardians, guardianKeys = p2ptest.Guardians(4)
@@ -24,7 +24,7 @@ var guardians, guardianKeys = p2ptest.Guardians(4)
 // sign, written by Found as a network's founding is.
 func founded(tb testing.TB, ca ed25519.PrivateKey, keys []byte, k uint64) *p2p.LogV2 {
 	tb.Helper()
-	l := p2p.NewLogV2("acme", nil, methods)
+	l := p2p.NewLogV2("acme", nil)
 	if err := Found(l, Founding{CA: ca, Guardians: keys, K: k}); err != nil {
 		tb.Fatal(err)
 	}
@@ -103,16 +103,16 @@ func sameLog(t *testing.T, got, want *p2p.LogV2) {
 
 func TestFSMApply(t *testing.T) {
 	fr, id := frames(t)
-	fsm := FSM{Log: p2p.NewLogV2("acme", nil, methods)}
+	fsm := FSM{Log: p2p.NewLogV2("acme", nil)}
 	for i, f := range fr {
-		if fsm.Log.Authorize(id, "read") {
+		if reads(fsm.Log, id) {
 			t.Fatalf("authorized before the grant, at %d", i)
 		}
 		if r := fsm.Apply(&raft.Log{Index: uint64(i + 1), Data: f}); r != nil {
 			t.Fatalf("apply %d: %v", i, r)
 		}
 	}
-	if !fsm.Log.Authorize(id, "read") {
+	if !reads(fsm.Log, id) {
 		t.Fatal("the granted node is denied")
 	}
 	if r := fsm.Apply(&raft.Log{Data: fr[1]}); r != nil {
@@ -125,7 +125,7 @@ func TestFSMApply(t *testing.T) {
 
 func TestFSMSnapshotRestore(t *testing.T) {
 	fr, id := frames(t)
-	a := FSM{Log: p2p.NewLogV2("acme", nil, methods)}
+	a := FSM{Log: p2p.NewLogV2("acme", nil)}
 	for _, f := range fr {
 		a.Apply(&raft.Log{Data: f})
 	}
@@ -143,7 +143,7 @@ func TestFSMSnapshotRestore(t *testing.T) {
 	}
 	snap.Release()
 
-	b := FSM{Log: p2p.NewLogV2("acme", nil, methods)}
+	b := FSM{Log: p2p.NewLogV2("acme", nil)}
 	b.Apply(&raft.Log{Data: fr[0]}) // a restore replaces what was there
 	_, rc, err := snaps.Open(sinkID(t, snaps))
 	if err != nil {
@@ -153,7 +153,7 @@ func TestFSMSnapshotRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameLog(t, b.Log, a.Log)
-	if !b.Log.Authorize(id, "read") {
+	if !reads(b.Log, id) {
 		t.Fatal("the restored log denies the granted node")
 	}
 	if err := b.Restore(io.NopCloser(bytes.NewReader([]byte{0, 0, 0, 3, 1}))); err == nil {
@@ -169,4 +169,11 @@ func sinkID(t *testing.T, s *Snapshots) string {
 		t.Fatalf("no snapshot: %v", err)
 	}
 	return list[0].ID
+}
+
+// reads says whether id holds the role the tests call read (bit 0) in the log's current snapshot and counts: live,
+// unexpired. The log keeps no method table; the tests ask the grant.
+func reads(l *p2p.LogV2, id peer.ID) bool {
+	g, ok := l.Snapshot().Lookup(id)
+	return ok && g.Live && g.Roles&1 != 0 && (g.Expires == 0 || time.Now().Unix() < g.Expires)
 }

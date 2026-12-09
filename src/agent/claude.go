@@ -64,7 +64,7 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done)
+	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done, proxy.token)
 }
 
 // privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a

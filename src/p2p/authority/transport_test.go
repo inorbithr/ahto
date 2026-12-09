@@ -47,6 +47,7 @@ type member struct {
 	log    *p2p.LogV2
 	le     *Lease
 	off    atomic.Int64 // added to the member's clock
+	fake   bool         // the clock is fakeStart plus off alone: time moves only when a test adds to off
 	once   sync.Once
 	voters []*member // the cluster's voters, m among them
 	real   bool      // Raft's default timeouts and LeaseTerm, not the fast test ones
@@ -54,6 +55,24 @@ type member struct {
 
 // testL is the lease term in tests.
 const testL = 2 * time.Second
+
+// fakeStart is where a fake lease clock begins.
+const fakeStart = time.Hour
+
+// clock is the member's lease clock: the boot clock moved by off, or under fake only off.
+func (m *member) clock() time.Duration {
+	if m.fake {
+		return fakeStart + time.Duration(m.off.Load())
+	}
+	return Boottime() + time.Duration(m.off.Load())
+}
+
+// advance moves the fake lease clock of every one of ms by d.
+func advance(d time.Duration, ms ...*member) {
+	for _, m := range ms {
+		m.off.Add(int64(d))
+	}
+}
 
 // kill stops the member as a crash would look to its peers.
 func (m *member) kill() {
@@ -80,6 +99,18 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 // clusterOf is cluster, with Raft's default timeouts and LeaseTerm when real.
 func clusterOf(tb testing.TB, n, voters int, real bool) (p2p.Network, []*member) {
 	tb.Helper()
+	return clusterClock(tb, n, voters, real, false)
+}
+
+// fakeCluster is cluster with a fake lease clock: it stays at fakeStart until advance.
+func fakeCluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
+	tb.Helper()
+	return clusterClock(tb, n, voters, false, true)
+}
+
+// clusterClock is clusterOf, with the lease clocks fake when fake.
+func clusterClock(tb testing.TB, n, voters int, real, fake bool) (p2p.Network, []*member) {
+	tb.Helper()
 	off := false
 	net := p2p.Network{ID: "acme", KeyFile: "acme.key"}
 	ss := make([]p2p.Settings, n)
@@ -103,7 +134,7 @@ func clusterOf(tb testing.TB, n, voters int, real bool) (p2p.Network, []*member)
 		if err != nil {
 			tb.Fatal(err)
 		}
-		ms[i] = &member{nd: nd, real: real}
+		ms[i] = &member{nd: nd, real: real, fake: fake}
 		tb.Cleanup(ms[i].kill)
 	}
 	var servers []raft.Server
@@ -132,7 +163,7 @@ func clusterOf(tb testing.TB, n, voters int, real bool) (p2p.Network, []*member)
 // bootstrapped with servers, or none for a member that joins once the leader adds it.
 func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []raft.Server) {
 	tb.Helper()
-	m.log = p2p.NewLogV2("acme", nil, methods)
+	m.log = p2p.NewLogV2("acme", nil)
 	ly, err := Listen(m.nd.Host(), network, m.log, boot...)
 	if err != nil {
 		tb.Fatal(err)
@@ -152,7 +183,7 @@ func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []r
 	if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
 		tb.Fatal(err)
 	}
-	m.le = StartLease(m.g, ly, l, func() time.Duration { return Boottime() + time.Duration(m.off.Load()) })
+	m.le = StartLease(m.g, ly, l, m.clock)
 }
 
 // leader waits for one of ms to lead and returns it.
@@ -227,7 +258,7 @@ func TestGroupOverLibp2p(t *testing.T) {
 			fr, id := frames(t)
 			_, ms := cluster(t, n, n)
 			apply(t, leader(t, ms...), fr...)
-			want := p2p.NewLogV2("acme", nil, methods)
+			want := p2p.NewLogV2("acme", nil)
 			for _, f := range fr {
 				if _, err := want.Append(f); err != nil {
 					t.Fatal(err)
@@ -235,7 +266,7 @@ func TestGroupOverLibp2p(t *testing.T) {
 			}
 			converge(t, want, ms...)
 			for _, m := range ms {
-				if !m.log.Authorize(id, "read") {
+				if !reads(m.log, id) {
 					t.Fatal("the granted node is denied")
 				}
 			}
