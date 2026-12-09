@@ -2777,3 +2777,58 @@ since 10:27:43Z: healthy after 17 s of downtime, 0 restarts, PID 1 is `/sbin/tin
 serve` with the git children under it, and its log has no panic or error line. The demo
 deploy of the same commit is not a container, so tini does not apply there; its checks after
 the deploy were clean (readyz 200, both sites 200, 0 absolute paths in settings).
+
+## The 4 GB spill cap fails index builds and warm-ups (2026-12-09, #1410)
+
+Asked: since #1345 reached the demo, the log of 2026-12-09 holds 705 warnings `failed to offload
+data block ... (3.7 GiB/3.7 GiB used) ... max_temp_directory_size` (0 the day before): 155
+`search index build failed`, 39 `rust warm-up`, 15 `search indexes not warmed`, 3
+`head_reach warm-up`, and once a Security Overview that said "ahto could not check this commit".
+The demo has `query_memory: 3GB`, no `spill_max`, and about 165 GB of free disk.
+
+Found (code and DuckDB's documentation, 2026-12-09):
+
+- The cap is not per statement. `max_temp_directory_size` is a setting of the database
+  instance, and `openViews` (`src/query/query.go`) opens one instance per engine. Every
+  statement that runs on the gateway's engine at once draws on the same budget: the index
+  builds, the head_reach and Rust warm-ups, and the queries of visitors. The heavy slot
+  (`Server.heavy`, `withHeavy`) serialises the builds and warm-ups among themselves, but it
+  does not hold back a visitor's query, and the spill of one statement counts against the next
+  until DuckDB frees its blocks.
+- What spills most: the statements that join and sort the whole history of a large repository
+  under a 3 GB memory limit: the symbols join of `buildSymbols` and `buildHistory`
+  (`src/query/searchindex.go`) and the derive and head_reach warm-ups. The demo's repositories
+  are large, so one build at 3 GB of memory needs more than the 3.7 GiB the cap allowed.
+- Why 4 GB was wrong: #1345 chose a ceiling to stop a runaway spill and took 4 GB because
+  that was easy to defend, not because anyone had measured a build. The protection that
+  matters is the share of free disk, which scales with the machine; the fixed ceiling only has
+  to be above what ordinary work needs.
+
+Decided: keep both parts, move the number. The default is the lesser of 32 GB and a quarter
+of the free disk (a fixed ceiling and a share of the disk together). On the demo's 165 GB that
+is 32 GB, eight times before; on a small disk the quarter still wins (8 GB free gives 2 GB), so
+a runaway spill cannot fill the disk, and a gateway engine and a stage engine together never
+take more than half of it. Free space unknown keeps 4 GB. A separate engine for index builds
+was not added: it would be a second budget and a second engine to open for the same statements,
+and the heavy slot and the per-engine cap already exist. `lake.limits.spill_max` still wins
+when set, and `0` still means DuckDB's own cap.
+
+Built: `lake.DefaultSpillMax` 32 GB, `DefaultSpillUnknown` 4 GB (`src/lake/settings.go`), docs and
+RFC 0004 table updated. Tests: `TestSpillLimit` (the demo's 165 GB gives 32 GB, 100 GB gives a
+quarter, 8 GB gives 2 GB), `TestSpillPastCapFailsCleanly` (`src/query`: a sort past a 20 MB cap
+fails with an error naming `max_temp_directory_size`, the same statement fits under a roomy cap),
+`TestSearchIndexUnderTinySpillCapSurfacesTheError` (`src/source`: a search index build under a
+1 KB cap returns the error to the caller, never a nil index that reads as "none yet"; the same
+build under the default cap succeeds).
+
+Before and after, on a Mac (a scratch gateway, `query_memory` 24MB to 128MB, the ahto repository:
+1220 commits, 7294 source files): at `query_memory: 24MB` with `spill_max: 1MB` the warm-up logs
+`search index build failed` and `search indexes not warmed`; the build's peak spill folder was
+about 0.4 MB, so this size spills almost nothing and the failure there is the memory limit, not
+the cap (the default cap fails the same way). At 48MB and 64MB with a 1MB cap nothing spilled and
+the build passed. So the Mac repository cannot reproduce a 3.7 GiB spill; the unit tests above
+reproduce the failure at a 1 KB cap and show the clean error.
+
+Not proven: the demo's numbers after this change (the largest repositories were not crawled on
+the Mac), and how much a single index build needs there; that is for the demo log after the
+deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises it per host.

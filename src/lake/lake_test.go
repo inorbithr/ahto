@@ -622,7 +622,9 @@ func TestSpillLimit(t *testing.T) {
 		known bool
 		want  string
 	}{
-		{"", 100 * gb, true, "3906250KiB"},   // 4GB: a quarter of the disk is more
+		{"", 1000 * gb, true, "31250000KiB"}, // 32GB ceiling: a quarter of the disk is more
+		{"", 165 * gb, true, "31250000KiB"},  // the demo's disk: the ceiling, not 4GB (#1410)
+		{"", 100 * gb, true, "24414062KiB"},  // a quarter of 100GB
 		{"", 8 * gb, true, "1953125KiB"},     // a quarter of 8GB
 		{"", 8 * gb, false, "3906250KiB"},    // free space unknown: 4GB
 		{"10GB", 8 * gb, true, "9765625KiB"}, // the setting wins
