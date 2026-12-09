@@ -13,6 +13,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // serveP2P starts the P2P node when p2p.enabled is set and reloads its peer list on
@@ -64,17 +65,17 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 	ctx, cancel := context.WithCancel(ctx)
 	for i, nd := range nodes {
 		id := cfg.P2P.Networks[i].ID
-		go func() {
+		safego.Go("p2p start "+id, func() {
 			if err := nd.Start(ctx); err != nil && ctx.Err() == nil {
 				log.Warn().Err(err).Str("network", id).Msg("p2p: started without a bootstrap peer")
 			}
-		}()
+		})
 	}
 
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	done := make(chan struct{})
-	go func() {
+	safego.Go("p2p reload on SIGHUP", func() {
 		defer close(done)
 		for {
 			select {
@@ -84,7 +85,7 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 				reloadPeers(ctx, nodes, shares, cfg.P2P.Networks)
 			}
 		}
-	}()
+	})
 	return m, p2p.NewServer(nodes, shares), func() {
 		signal.Stop(hup)
 		cancel()

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/signal"
-	"runtime/debug"
 
 	"github.com/inorbithr/ahto/src/restartlog"
 	"github.com/rs/zerolog"
@@ -73,7 +72,7 @@ func Ended(ctx context.Context, l zerolog.Logger, err error, locked bool) int {
 // LogPanic logs a panic of the main goroutine with its stack, as one line, and returns the
 // exit code 2 a Go panic has; the value is redacted and cut (restartlog.PanicText). Call it from a deferred function with recover's value.
 func LogPanic(l zerolog.Logger, v any) int {
-	l.Error().Str("panic", restartlog.PanicText(v)).Bytes("stack", debug.Stack()).Int("exit_code", 2).Msg("ahto: ended by a panic")
+	restartlog.LogPanic(l, "ahto: ended by a panic", v, nil)
 	return 2
 }
 

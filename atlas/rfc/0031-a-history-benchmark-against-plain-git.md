@@ -386,3 +386,60 @@ gateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore r
 `-peer-lake-served` is set. The flag is the operator's promise that the peer serves each task's cut from
 `-peer-lake` and no other lake; the local `NoLeak` and `NoLeakLake` checks prove only the local cut. Before
 #1355 no with-ahto run is trustworthy unless that promise is true. Test: `TestFixPeerRefusedWithoutThePromise`.
+
+## Serving the per-task lake to the with-ahto run (issue 1355, 2026-12-09)
+
+Asked: PR 1250 cuts one lake per fix task at its base commit, but a peer's gateway serves its normal
+lake, so a with-ahto run's MCP may see the upstream fix. Today `-peer` is refused unless
+`-peer-lake-served` (the operator's promise, PR 1250). Goal: the MCP of the run reads exactly the
+task's cut lake, and the bench proves it.
+
+Found (code read on origin/main da3cc8e2, 2026-12-09):
+
+- The sandbox chain (RFC 0030: pin 1295, route 1301, credential 1307, opt-in 1313) forwards the guest's
+  `/ahto/mcp` to `agent.DispatchOptions.MCPBase + /mcp?tools=core&repo=<id>&pin=1`. `MCPBase` is not a
+  setting and not a request field: `cli.sandboxMCP` derives it from the gateway's own loopback listen
+  address (and gives none for TLS or a non-loopback listener). So the gateway that runs the sandbox is,
+  by construction, the gateway whose lake the run's MCP reads. `RunRequest` has no lake field.
+- A gateway holds one lake, and DuckDB allows one process on it, so a cut has to be built before the
+  gateway that serves it starts (`CutLake` already crawls and derives into a lake it is given).
+
+Options:
+
+| | (a) scratch peer per cut | (b) `RunRequest.lake` on the peer | (c) local sandbox, no peer |
+|---|---|---|---|
+| Idea | The bench builds the cut into its own data dir, starts a second gateway there (own `XDG_DATA_HOME`, free loopback port, the peer's `agents` settings, `sandbox_mcp` on), and dispatches the with-ahto run to that gateway as the peer. | The peer keeps its lake and gains a per-run override naming a cut it holds; the `/ahto/` route's pin serves that lake. | The bench runs the agent in a local sandbox against a local scratch gateway on the cut. |
+| proto | none | `AgentService.RunRequest` gains `lake`; `mise run proto`, SDK regenerated | none |
+| src/agent | one exported helper (`MCPUpstream`, shared by the route and the probe) | route and dispatch learn a second lake; a gateway that serves two lakes at once (a new multi-lake MCP path in `src/protocol`) | a local sandbox runner in the bench (Firecracker is Linux/KVM only; the Mac cannot run it) |
+| cli, protocol | none | new peer setting for the cuts folder, a lake resolver per request | none |
+| bench | start, wait for health, probe, stop, delete the dir per cut (or per repository batch) | names the cut in the request | a second sandbox path to maintain beside `DispatchFix` |
+| Security | A caller supplies nothing. The scratch gateway is started by the operator, loopback only, under the bench's own folder; the real peer is untouched. The scratch gateway's agent keys are the peer's config copied by the operator. | A caller names a path or id the peer then opens: needs NEED_ADMIN and a check that the path is under the bench's folder, a new surface on every peer. | No peer surface. Loses what the arm measures: the RFC 0030 sandbox chain (pin, route, credential). |
+| Proof | pre-run probe through the same upstream URL the route builds, on the very address the run's route is built from | probe through the route needs a run; a direct probe says what the override serves, not that the route uses it | probe on the local gateway |
+
+Decided: (a). It changes no proto, no cli behavior and no caller-reachable surface, it keeps the arm on
+the real sandbox chain, and the proof is structural: the run's route is built from the scratch gateway's
+own listen address, and that gateway's lake holds the cut only. (b) adds a path-naming field to every
+peer and a multi-lake gateway; (c) cannot run on a Mac and stops testing the sandbox. If the owner
+prefers (b), it is an AgentService change and a security review first.
+
+Built (this PR, Mac-quick tests with a fake gateway):
+
+- `history.ProbeServed(ctx, base, repo, baseOID, fixOID)` (`src/bench/history/probe.go`): connects to the
+  gateway at `base` with the URL the route forwards to and calls `source_get_commit` for the base (must be
+  present) and the fix (must be absent). `ErrNotServed` otherwise; an unreachable gateway is a plain
+  error, never a pass. It sends no ahto session (the real run's route sends the per-run
+  credential), so it needs a scratch gateway with identity off; an identity-on gateway answers 401 or 403 and the
+  probe refuses with `ErrProbeAuth` naming that. One 30 s timeout covers a hung gateway. It shares `mcpCall`
+  (connect, call, join the text, close) with `gatewayRepos`, which folded the two MCP callers into one.
+- `agent.MCPUpstream(base, repo)` (`src/agent/sandboxed.go`): the route's upstream URL, now one function
+  that `mcpRoute` and the probe both call, so the probe cannot drift from what the sandbox reads.
+  Touches `src/agent`, which every gateway links; the URL it builds is byte for byte the old one.
+
+Not built, and why: the scratch-peer launcher and the removal of `-peer-lake-served` live in
+`cli/bench.go` and the fix family of PR 1250, which is still a draft and not on main. Wiring there: per
+task (or per repository batch, at the oldest base) run `CutLake` into a fresh data dir, start the scratch
+gateway (own data dir, free loopback port, memory limits as for any local serve, `agents.dispatch` and
+`agents.claude.sandbox_mcp` as the real peer), call `ProbeServed(ctx, "http://127.0.0.1:<port>", repoID,
+t.Commit, t.Fix)` before `DispatchFix`, then stop the gateway and wait and delete the dir. `-peer` then
+names the scratch gateway, and `-peer-lake-served` goes. Not proven live: a real run through a scratch
+peer (needs a Linux KVM host and the owner's model key).

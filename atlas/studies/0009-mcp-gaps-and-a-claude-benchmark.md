@@ -2965,10 +2965,9 @@ gate (#1301), a per-run credential read on one repository (#1307), and the opt-i
    fix task (clone URL plus commit, `--patch` out) and grades the returned patch with
    `gradeFix` on a clean copy. That is new code and is a follow-up (below); this plan does not
    write it. Until it exists, the arm can be run by hand with the CLI for a smoke test.
-2. **#1314 is open.** The credential's end by itself (ttl = run timeout + 2 x 5 min setup + 5
-   min margin, 25 min at the default timeout) is the open PR #1314. The plan sets the run
-   timeout to 20 min, so the ttl is 35 min. Check that #1314 is merged before the start; if it
-   is not, the revoke at the run's end is the only end, and the plan is unchanged.
+2. **#1314 is merged (2026-12-09 09:06 UTC).** The credential ends by itself (ttl = run timeout
+   + 2 x 5 min setup + 5 min margin, 25 min at the default timeout). The plan sets the run
+   timeout to 20 min, so the ttl is 35 min; the revoke at the run's end stays the first end.
 3. **The MCP can show the answer.** The lake of a repository holds its whole history, the fix
    commit included. The agent's `git log`-style tools through the MCP could read the upstream
    fix. The history bench only asks the model, in words, to count nothing newer than the
@@ -3118,8 +3117,9 @@ Peak 77 GB plus the demo's 21 GB is 98 GB against 140 GB available with `llama-d
 (more with it stopped), so it fits; the unknown is the other tenants, so the runner also stops
 when `MemAvailable` falls under 30 GB.
 
-**Order of events.** The run waits on #1347 (the dispatch path and the mirror cut). No ask is
-filed before it is merged, and the smoke run is part of that ask.
+**Order of events.** #1347 (the dispatch path and the mirror cut) was closed on 2026-12-09 at
+09:05 UTC; that work is in PR 1250 (`DispatchFix`, `CutLake`). The run waits on PR 1250. No ask
+is filed before it is merged, and the smoke run is part of that ask.
 
 ### Not decided here, needs the owner or an approved ask
 
