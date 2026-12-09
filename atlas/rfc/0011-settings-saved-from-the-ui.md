@@ -122,7 +122,7 @@ and its help text is too long. "Used by", "As the running gateway reports it" an
 ## Not built yet
 
 - More live keys, for example sync schedules and MCP tool titles.
-- Restarting the gateway from the UI.
+- Restarting the gateway from the UI: the call is built (2026-12-09 note below); the button is the UI session's.
 - Watching the files for changes.
 - Setting a list through a variable.
 - Editing maps from the UI, other than the two below.
@@ -145,6 +145,85 @@ RFC 0016's connections amendment needs two maps and their secrets saved from the
   while `protocol.allow_remote` is off, because remote callers have no sign-in to check.
 - Nothing else changed: one bad value still saves nothing, and a public gateway refuses
   every save. ADR 0022 records why headers are secrets.
+
+## Note: restarting the gateway from the UI (2026-12-09, issue #1318)
+
+Asked (#1318, after #1308): an admin-only call that restarts the gateway, so the restart
+banner can offer a button. It must work under the supervisors the gateway runs with, or say
+it cannot, and it is refused on a public gateway.
+
+Found (code and deploy files read 2026-12-09):
+
+- Supervisors that exist in the repository: systemd (`deploy/ansible/roles/ahto/templates/ahto.service.j2`,
+  `Restart=always`, `RestartSec=2`), Docker (`deploy/docker/compose.yaml`, `restart:
+  unless-stopped`), Kubernetes (the Helm deployment), `ahto serve --background`
+  (`cli/serve_background.go`, a pid file naming the child) and a plain foreground process.
+  No launchd plist is shipped; a user may write one with `KeepAlive`.
+- Only `Restart=always` and `unless-stopped` restart after a clean exit 0. `Restart=on-failure`,
+  launchd `KeepAlive` with `SuccessfulExit=false`, a background child and a foreground process
+  would stay down. So "exit and let the supervisor restart it" works under some units and
+  fails under others, and a restart that depends on the unit file cannot be promised.
+- `ahto serve` already stops cleanly on SIGTERM or SIGINT: `protocol.ServeListener` drains
+  the calls in flight (`Server.Shutdown`, then `Close` after `shutdownTimeout`), the deferred
+  closes shut the lake, the stores and the peer node, and the restart record is stopped clean
+  (`cli/settings.go`, `src/protocol/server.go`).
+- `UpdateSettings` writes the saved file atomically before it answers, so a restart after
+  a save loses nothing.
+
+Decided:
+
+1. **One mechanism for every supervisor: stop cleanly, then start the same program again in
+   the same process (`exec`).** The process id does not change, so systemd (Type=simple),
+   Docker (the program may be PID 1), Kubernetes, launchd and the pid file of `serve
+   --background` all keep tracking one live process and need no policy of their own. The
+   restart starts the program file at its path, so an upgraded binary is picked up. The
+   alternative, exit and rely on the supervisor, is rejected for the reason above.
+2. **The supervisor is detected, and only named.** From facts the process has: `INVOCATION_ID`
+   (systemd), `KUBERNETES_SERVICE_HOST`, `/.dockerenv` or `container` (Docker, Podman),
+   `XPC_SERVICE_NAME` other than `0` on macOS (launchd), a pid file of `serve --background`
+   naming this process, else foreground. It is in the answer and the log; it does not change
+   what happens.
+
+   Over MCP, an admin connection on a default or `tools=all` view can call
+   `settings_restart_gateway`. It is not in the core tool set and is refused on a pinned
+   (`?pin=1`) view, so a sandboxed run cannot call it. The restart re-execs the binary at the
+   same path, so an upgraded binary is picked up; it is not a sandbox.
+3. **When it cannot restart, it says so.** Refused with FAILED_PRECONDITION and a reason:
+   Windows (no `exec`; restart the service by hand), the program file is gone, a server that
+   is not `ahto serve` (bench, `--stdio`), and a public gateway. `ListSettings` carries
+   `can_restart` and `restart_blocked_reason` (a non-admin gets "only an admin restarts the
+   gateway"), so the button is shown only when it would work.
+4. **A new rpc, `SettingsService.RestartGateway`** (`POST /v1/settings/restart`, MCP tool
+   `settings_restart_gateway`), `NEED_ADMIN` as `UpdateSettings` (RFC 0047, which decided
+   settings stay admin). No change to `authorize.go`: the rpc declares its need in the proto
+   and the grants table (`docs/grants.md`) was regenerated.
+5. **The answer goes first.** The call replies `{restarting, supervisor}`, and 200 ms later
+   asks serve to stop; the HTTP server's graceful shutdown then waits for the reply and every
+   other call in flight. The exec happens after serve returned, so after the lake and stores
+   closed. If the exec fails the process exits with the error and the supervisor, if any,
+   takes over.
+6. **Repeated clicks do not loop.** The first call arms the restart; calls while it restarts
+   answer the same and restart once. A gateway within 5 seconds of its start answers
+   RESOURCE_EXHAUSTED, so a script cannot make a restart loop (each exec resets the clock).
+7. **Network restart is in scope.** The issue asks for it by name and an admin can already
+   change every setting, so no owner decision was needed. With sign-in off, the gateway
+   serves loopback callers only and the call needs the write token like any write.
+
+Built: `proto/ahto/settings/v1/settings.proto` (rpc, `can_restart`, `restart_blocked_reason`),
+`src/settings` (`RestartGateway`, `Options.Restart`, `Options.RestartBlocked`), `cli/serve_restart.go`
+with unix and windows `execSelf`, the `restartable` wrapper of `ahto serve`, and the
+regenerated `sdk/go`, `docs/grants.md` and `ui/app/src/api-catalog.json` (154 methods; the count in
+`ui/app/test/seo.test.ts` follows).
+
+Proof: `cli/serve_restart_test.go` (supervisor detection; blocked reasons; through the router:
+not run by serve, blocked platform, public gateway and a gateway that just started are
+refused, an allowed call answers before serve is asked to stop and a second call restarts
+once); `src/identity/restart_test.go` (member and tasks writer 403, no session 401, admin
+allowed); `TestEveryRpcAuthorize` and the grants doc test cover the new rpc. A real scratch
+gateway on loopback answered a restart with 200, kept its PID, logged one listening line
+again and answered `/healthz`.
+
+Not proven live: systemd, Docker, launchd and Windows. The UI button is the UI session's.
 
 ## Note: custom agent and MCP flow proven end to end (2026-12-09, issue #1311, server half)
 
@@ -197,6 +276,7 @@ the test now asserts 2 s (passes `-race -count=20`). Other MCP connects (src/ben
 
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
 - 2026-12-01: map entries and write-only secrets for the agents (note above, RFC 0016).
+- 2026-12-09: RestartGateway built (note above, issue #1318).
 - 2026-12-09: custom agent and MCP flow proven end to end (note above, #1311).
 - 2026-12-09: Test on the MCP server card (#1329): `AgentService.TestMCPServer`, an admin call
   next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the

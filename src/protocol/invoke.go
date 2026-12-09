@@ -107,7 +107,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		s.person, err = g.opts.Authorize(s.caller, rpc, req)
 	}
 	if err == nil && s.caller != nil {
-		ctx = s.caller.outgoing(ctx, s.person)
+		ctx = s.caller.outgoing(ctx, s.person, surface)
 	}
 	if err == nil {
 		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)

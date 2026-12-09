@@ -106,6 +106,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.security.v1.SecurityService.StreamFindings` | read | read, stream |
 | `ahto.security.v1.SecurityService.SyncAdvisories` | source.write | write, stream |
 | `ahto.settings.v1.SettingsService.ListSettings` | read | read |
+| `ahto.settings.v1.SettingsService.RestartGateway` | network.admin | write |
 | `ahto.settings.v1.SettingsService.UpdateSettings` | network.admin | write |
 | `ahto.source.v1.SourceService.AddRepository` | source.write | write |
 | `ahto.source.v1.SourceService.FindFiles` | read | read |

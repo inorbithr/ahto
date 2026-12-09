@@ -25,6 +25,11 @@ class SettingsServiceStub:
                 request_serializer=ahto_dot_settings_dot_v1_dot_settings__pb2.UpdateSettingsRequest.SerializeToString,
                 response_deserializer=ahto_dot_settings_dot_v1_dot_settings__pb2.UpdateSettingsResponse.FromString,
                 _registered_method=True)
+        self.RestartGateway = channel.unary_unary(
+                '/ahto.settings.v1.SettingsService/RestartGateway',
+                request_serializer=ahto_dot_settings_dot_v1_dot_settings__pb2.RestartGatewayRequest.SerializeToString,
+                response_deserializer=ahto_dot_settings_dot_v1_dot_settings__pb2.RestartGatewayResponse.FromString,
+                _registered_method=True)
 
 
 class SettingsServiceServicer:
@@ -53,6 +58,19 @@ class SettingsServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RestartGateway(self, request, context):
+        """Restarts the gateway process so saved settings that wait for a restart take effect
+        (atlas/rfc/0011). The answer is sent first. Then the gateway stops taking calls, lets
+        the calls in flight finish, closes the lake and the stores, and starts the same
+        program again in the same process, so systemd, Docker, launchd and a background
+        `ahto serve` keep tracking it. A second call while it restarts answers the same and
+        restarts once. Errors: FAILED_PRECONDITION on a public gateway, or where a restart
+        cannot be done (the message says why); RESOURCE_EXHAUSTED within seconds of the start.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_SettingsServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -65,6 +83,11 @@ def add_SettingsServiceServicer_to_server(servicer, server):
                     servicer.UpdateSettings,
                     request_deserializer=ahto_dot_settings_dot_v1_dot_settings__pb2.UpdateSettingsRequest.FromString,
                     response_serializer=ahto_dot_settings_dot_v1_dot_settings__pb2.UpdateSettingsResponse.SerializeToString,
+            ),
+            'RestartGateway': grpc.unary_unary_rpc_method_handler(
+                    servicer.RestartGateway,
+                    request_deserializer=ahto_dot_settings_dot_v1_dot_settings__pb2.RestartGatewayRequest.FromString,
+                    response_serializer=ahto_dot_settings_dot_v1_dot_settings__pb2.RestartGatewayResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -122,6 +145,33 @@ class SettingsService:
             '/ahto.settings.v1.SettingsService/UpdateSettings',
             ahto_dot_settings_dot_v1_dot_settings__pb2.UpdateSettingsRequest.SerializeToString,
             ahto_dot_settings_dot_v1_dot_settings__pb2.UpdateSettingsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RestartGateway(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.settings.v1.SettingsService/RestartGateway',
+            ahto_dot_settings_dot_v1_dot_settings__pb2.RestartGatewayRequest.SerializeToString,
+            ahto_dot_settings_dot_v1_dot_settings__pb2.RestartGatewayResponse.FromString,
             options,
             channel_credentials,
             insecure,

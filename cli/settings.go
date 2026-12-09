@@ -21,6 +21,8 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
@@ -822,8 +824,10 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			agents.Reload(ag)
 			return logger.Setup(o)
 		},
-		Entries:      []string{"agents.custom", "agents.mcp.servers"},
-		WriteSecrets: !cfg.Protocol.AllowRemote,
+		RestartBlocked: restartBlockedBy(restarterFrom(ctx)),
+		Restart:        restartBy(restarterFrom(ctx), restartCaller(standingOf(m), cfg.Protocol.WriteToken != "")),
+		Entries:        []string{"agents.custom", "agents.mcp.servers"},
+		WriteSecrets:   !cfg.Protocol.AllowRemote,
 		Locked: map[string]string{
 			"env":                   "chosen by " + EnvPrefix + "ENV or --env",
 			"public":                "set it in the config file or " + EnvPrefix + "PUBLIC: saving it here would lock these settings",
@@ -832,13 +836,69 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 	})
 }
 
+// restartBlockedBy and restartBy give the settings service the restart of the `ahto serve`
+// that built the gateway; a nil restarter (bench, mcp-tools, stdio) leaves them nil, so
+// the service says it is not run by serve.
+func restartBlockedBy(r *restarter) func() string {
+	if r == nil {
+		return nil
+	}
+	return func() string { return r.blocked }
+}
+
+// restartBy is the restart a caller asks for: allow decides first who may, then the
+// restarter's own floors. The log line names who asked and over which surface.
+func restartBy(r *restarter, allow func(ctx context.Context) (string, error)) func(context.Context) (string, error) {
+	if r == nil {
+		return nil
+	}
+	return func(ctx context.Context) (string, error) {
+		person, err := allow(ctx)
+		if err != nil {
+			return "", err
+		}
+		return r.Request(person, protocol.FromGateway(ctx, protocol.MDSurface))
+	}
+}
+
+// restartCaller decides who may restart the gateway, on top of what Authorize and the
+// write token gate decided. With sign-in on it is a person who holds admin network-wide
+// (the same Standing check adminOf uses), and it answers the person's id. With sign-in off
+// the write gate is off too when the gateway allows remote callers and sets no token
+// (resolveWriteToken gives ""), so the call must come from this machine (the gateway's own
+// loopback metadata) or the gateway must hold a write token, which allowWrite has then
+// checked on every surface. Anything else is refused: an anonymous remote caller cannot
+// restart the gateway.
+func restartCaller(standing func(context.Context) (string, bool, error), hasToken bool) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if standing != nil {
+			if person, ok := adminStanding(standing)(ctx); ok {
+				return person, nil
+			}
+			return "", status.Error(codes.PermissionDenied, "settings: only an admin restarts the gateway")
+		}
+		if hasToken || protocol.FromGateway(ctx, protocol.MDLoopback) == "1" {
+			return "", nil
+		}
+		return "", status.Error(codes.PermissionDenied, "settings: sign-in is off, so a restart must come from this machine or carry the gateway's write token")
+	}
+}
+
+// standingOf is identity's Standing, nil without sign-in.
+func standingOf(m *member) func(context.Context) (string, bool, error) {
+	if m == nil {
+		return nil
+	}
+	return m.svc.Standing
+}
+
 // adminOf says whether the caller of a context is an admin network-wide, for the settings
 // that hide server paths from anyone else; nil without sign-in.
 func adminOf(m *member) func(context.Context) bool {
 	if m == nil {
 		return nil
 	}
-	return adminFrom(m.svc.Standing)
+	return adminFrom(standingOf(m))
 }
 
 // adminFrom builds the settings admin check on identity's Standing: a signed-in person who
@@ -846,9 +906,15 @@ func adminOf(m *member) func(context.Context) bool {
 // answer for identity off (no person, admin) does not either: it would show a public
 // gateway's paths to everyone.
 func adminFrom(standing func(context.Context) (string, bool, error)) func(context.Context) bool {
-	return func(ctx context.Context) bool {
+	check := adminStanding(standing)
+	return func(ctx context.Context) bool { _, ok := check(ctx); return ok }
+}
+
+// adminStanding is adminFrom with the person's id: ok is true for a signed-in admin.
+func adminStanding(standing func(context.Context) (string, bool, error)) func(context.Context) (string, bool) {
+	return func(ctx context.Context) (string, bool) {
 		person, admin, err := standing(ctx)
-		return err == nil && admin && person != ""
+		return person, err == nil && admin && person != ""
 	}
 }
 
@@ -1007,7 +1073,7 @@ func ServeCommand() *ucli.Command {
 			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
-		Action: func(ctx context.Context, cmd *ucli.Command) (err error) {
+		Action: restartable(func(ctx context.Context, cmd *ucli.Command) (err error) {
 			if cmd.Bool("stop") {
 				return serveStop(ctx, cmd)
 			}
@@ -1064,7 +1130,7 @@ func ServeCommand() *ucli.Command {
 			waitAdmin := serveAdmin(actx, cmd, m, net)
 			defer func() { stopAdmin(); waitAdmin() }()
 			return protocol.Serve(ctx, g)
-		},
+		}),
 	}
 }
 

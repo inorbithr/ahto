@@ -22,6 +22,13 @@ pub struct ListSettingsResponse {
     /// Whether a saved value waits for a restart (some setting has pending set).
     #[prost(bool, tag="5")]
     pub restart_needed: bool,
+    /// Whether RestartGateway may restart this gateway for the caller now.
+    #[prost(bool, tag="6")]
+    pub can_restart: bool,
+    /// Why not, when can_restart is false: public mode, not an admin, a platform that cannot
+    /// replace a running program, a server that is not `ahto serve`.
+    #[prost(string, tag="7")]
+    pub restart_blocked_reason: ::prost::alloc::string::String,
 }
 /// Setting is one key of the config file.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -90,6 +97,21 @@ pub struct UpdateSettingsResponse {
     /// The keys whose change waits for a restart.
     #[prost(string, repeated, tag="3")]
     pub restart: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// RestartGatewayRequest is the input of RestartGateway. It takes no fields.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RestartGatewayRequest {
+}
+/// RestartGatewayResponse is the output of RestartGateway.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RestartGatewayResponse {
+    /// Always true: the restart has begun. The gateway answers again once it is back.
+    #[prost(bool, tag="1")]
+    pub restarting: bool,
+    /// What runs the gateway, as the gateway found out: systemd, docker, kubernetes, launchd,
+    /// background (`ahto serve --background`) or foreground.
+    #[prost(string, tag="2")]
+    pub supervisor: ::prost::alloc::string::String,
 }
 include!("ahto.settings.v1.tonic.rs");
 // @@protoc_insertion_point(module)

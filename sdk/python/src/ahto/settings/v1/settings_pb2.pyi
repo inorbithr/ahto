@@ -13,18 +13,22 @@ class ListSettingsRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class ListSettingsResponse(_message.Message):
-    __slots__ = ("settings", "writable", "read_only_reason", "saved_file", "restart_needed")
+    __slots__ = ("settings", "writable", "read_only_reason", "saved_file", "restart_needed", "can_restart", "restart_blocked_reason")
     SETTINGS_FIELD_NUMBER: _ClassVar[int]
     WRITABLE_FIELD_NUMBER: _ClassVar[int]
     READ_ONLY_REASON_FIELD_NUMBER: _ClassVar[int]
     SAVED_FILE_FIELD_NUMBER: _ClassVar[int]
     RESTART_NEEDED_FIELD_NUMBER: _ClassVar[int]
+    CAN_RESTART_FIELD_NUMBER: _ClassVar[int]
+    RESTART_BLOCKED_REASON_FIELD_NUMBER: _ClassVar[int]
     settings: _containers.RepeatedCompositeFieldContainer[Setting]
     writable: bool
     read_only_reason: str
     saved_file: str
     restart_needed: bool
-    def __init__(self, settings: _Optional[_Iterable[_Union[Setting, _Mapping]]] = ..., writable: _Optional[bool] = ..., read_only_reason: _Optional[str] = ..., saved_file: _Optional[str] = ..., restart_needed: _Optional[bool] = ...) -> None: ...
+    can_restart: bool
+    restart_blocked_reason: str
+    def __init__(self, settings: _Optional[_Iterable[_Union[Setting, _Mapping]]] = ..., writable: _Optional[bool] = ..., read_only_reason: _Optional[str] = ..., saved_file: _Optional[str] = ..., restart_needed: _Optional[bool] = ..., can_restart: _Optional[bool] = ..., restart_blocked_reason: _Optional[str] = ...) -> None: ...
 
 class Setting(_message.Message):
     __slots__ = ("key", "value", "next_value", "default_value", "source", "source_file", "env", "apply", "editable", "locked_reason", "secret", "pending", "kind")
@@ -80,3 +84,15 @@ class UpdateSettingsResponse(_message.Message):
     applied: _containers.RepeatedScalarFieldContainer[str]
     restart: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, settings: _Optional[_Union[ListSettingsResponse, _Mapping]] = ..., applied: _Optional[_Iterable[str]] = ..., restart: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class RestartGatewayRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class RestartGatewayResponse(_message.Message):
+    __slots__ = ("restarting", "supervisor")
+    RESTARTING_FIELD_NUMBER: _ClassVar[int]
+    SUPERVISOR_FIELD_NUMBER: _ClassVar[int]
+    restarting: bool
+    supervisor: str
+    def __init__(self, restarting: _Optional[bool] = ..., supervisor: _Optional[str] = ...) -> None: ...
