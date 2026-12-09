@@ -216,7 +216,9 @@ The file is an overview, not a list of pull requests (GitHub adds that list belo
 `docs/releases/v0.1.5.md`: `## Highlights`, one line with the commit count since the last
 release, the few changes that matter most as numbered items, each with what a user gains and
 its pull requests, then "Also in this release:" for the smaller ones and "Breaking change" for
-anything a user must change.
+anything a user must change. End with an `Upgrade:` line that links
+[Upgrading](getting-started.md#upgrading) (the commands per install method) and says whether the
+lake schema changed and what must be restarted.
 Editing the file after the release is published changes nothing; edit the release on GitHub
 instead. The generated notes start at the last published release, not at the previous tag, so
 the pull requests of a tag whose build failed (and so has no release) are not lost.
