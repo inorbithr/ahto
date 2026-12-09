@@ -16,9 +16,8 @@
 package safego
 
 import (
-	"runtime/debug"
-
 	"github.com/inorbithr/ahto/src/restartlog"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -38,7 +37,7 @@ func Recover(name string) {
 	if v == nil {
 		return
 	}
-	log.Error().Str("goroutine", name).Str("panic", restartlog.PanicText(v)).Bytes("stack", debug.Stack()).
-		Int("exit_code", 2).Msg("ahto: a goroutine panicked; the process ends")
+	restartlog.LogPanic(log.Logger, "ahto: a goroutine panicked; the process ends", v,
+		func(e *zerolog.Event) { e.Str("goroutine", name) })
 	panic(v)
 }

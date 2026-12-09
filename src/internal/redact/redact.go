@@ -3,6 +3,11 @@
 package redact
 
 import (
+	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
+
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/secscan"
@@ -24,4 +29,70 @@ func Text(s string, n int) string {
 func TextCut(s string, n int) (string, bool) {
 	c := git.Redact(secscan.Redact(words.Printable(words.Clip(s, 2*n))))
 	return words.Clip(c, n-len(clipped)), len(s) > 2*n || len(c) > n-len(clipped)
+}
+
+// MinSecret is the shortest configured value Values will mask. A shorter one (a
+// two-letter header, "true", "1") would mangle ordinary text; real keys and tokens are
+// longer.
+const MinSecret = 8
+
+// Values replaces every secret that is at least MinSecret long with secscan.Mask, as
+// the provider may echo it: as is, JSON-escaped, or URL-encoded. A Bearer or Basic
+// prefix is left, the value after it goes. It is the step for text that carries what a
+// provider or server said back, with the agent's configured keys and header values.
+func Values(s string, secrets []string) string {
+	for _, v := range Longest(secrets) {
+		forms := forms(v)
+		for _, f := range forms {
+			s = strings.ReplaceAll(s, f, secscan.Mask)
+		}
+	}
+	return s
+}
+
+// Longest is the secrets of at least MinSecret bytes, longest first and without
+// repeats: a secret that holds another is masked whole, not left half-shown.
+func Longest(secrets []string) []string {
+	var out []string
+	for _, v := range secrets {
+		for _, w := range []string{v, bare(v)} {
+			if len(w) >= MinSecret && !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return out
+}
+
+// bare is v without a leading Bearer, Basic or Token scheme: a provider may echo the
+// credential alone.
+func bare(v string) string {
+	for _, p := range []string{"Bearer ", "Basic ", "Token "} {
+		if len(v) > len(p) && strings.EqualFold(v[:len(p)], p) {
+			return v[len(p):]
+		}
+	}
+	return v
+}
+
+// forms are the ways a provider may echo v: as is, URL-encoded, JSON-escaped.
+func forms(v string) []string {
+	out := []string{v, url.QueryEscape(v), url.PathEscape(v)}
+	if j, err := json.Marshal(v); err == nil {
+		out = append(out, string(j[1:len(j)-1]))
+	}
+	return out
+}
+
+// Reach is the length of the longest text Values would mask for secrets: the longest
+// form of any of them. A stream held back by Reach-1 bytes cannot split one.
+func Reach(secrets []string) int {
+	n := 0
+	for _, v := range Longest(secrets) {
+		for _, f := range forms(v) {
+			n = max(n, len(f))
+		}
+	}
+	return n
 }

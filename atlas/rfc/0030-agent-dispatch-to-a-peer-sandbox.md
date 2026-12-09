@@ -1342,6 +1342,22 @@ Adding one is a log format change with a reader-version fence, a decision for th
 then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
 `newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.
 
+Update 2026-12-09 (issue 1309, owner decision; refs 1253): the run credential lapses by itself.
+Asked: if a run's revoke never comes (gateway killed, folder deleted by hand, see the open point
+above) the scoped read person stays readable until a sweep finds it, and the folder-deleted case
+never ends. Decided: no second mechanism; the scoped read grant is given with `ttl`, the expiring
+grant of RFC 0047 D9 (#1249, reader 7). The first one writes `KindMinReader 7`, once. Lifetime
+(`agent.RunCredentialTTL`) = the agent's own timeout (`Config.Timeout`, `DefaultTimeout` 10 min
+when unset) + 2 x `setupTimeout` (5 min each: the credential is made before the unpack, and the
+diff is collected after the run) + 5 min margin (`runCredentialMargin`, for clock skew between
+nodes and the revoke). Default: 10 + 10 + 5 = 25 minutes; a run with `timeout: 30m` gets 45.
+The sweep and the revoke at the run's end still end the person at once, so the ttl is only the
+backstop. Only the scoped read grant expires: the person's join (network-wide read) is taken
+back a moment later by the same call, and the person itself stays until the sweep, with no grant.
+Built: `RunCredential` takes the ttl, `runCredential`/`scopeRead` pass it as `GrantRoleRequest.ttl`;
+tests `TestRunCredentialExpires` (the grant shows its end, an expired grant gives no read, the
+revoke ends it hours earlier) and the ttl row in `TestSandboxedMCPCredentialLife`.
+
 Decision (2026-12-09, supervisor): the opt-in is AND, not OR. MCP is on only when the run asks
 (`--mcp`, `RunRequest.mcp`, `AskRequest.mcp`) and the peer allows it (`agents.claude.sandbox_mcp`).
 Run asks, peer off: refused `FAILED_PRECONDITION` before any sandbox, "the peer does not allow

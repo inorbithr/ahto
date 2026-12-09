@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
@@ -417,7 +418,7 @@ func TestRunCredential(t *testing.T) {
 			return metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s)
 		}
 
-		s1, revoke1, err := mint(ctx, "acme/app")
+		s1, revoke1, err := mint(ctx, "acme/app", time.Hour)
 		if err != nil || s1 == "" {
 			t.Fatalf("credential: %q %v", s1, err)
 		}
@@ -439,7 +440,7 @@ func TestRunCredential(t *testing.T) {
 			t.Fatalf("the owner's session was touched: %v", err)
 		}
 
-		s2, revoke2, err := mint(ctx, "acme/app")
+		s2, revoke2, err := mint(ctx, "acme/app", time.Hour)
 		if err != nil || s2 == "" || s2 == s1 {
 			t.Fatalf("second run: %q %v, first %q", s2, err, s1)
 		}
@@ -463,7 +464,7 @@ func TestRunCredential(t *testing.T) {
 			t.Fatalf("folders left after both revokes: %d", len(left))
 		}
 		// A repository the gateway does not know gets no credential (and leaves none behind).
-		if s, _, err := mint(ctx, "other/repo"); err == nil || s != "" {
+		if s, _, err := mint(ctx, "other/repo", time.Hour); err == nil || s != "" {
 			t.Fatalf("unknown repository: %q %v", s, err)
 		}
 	})
@@ -474,7 +475,7 @@ func TestRunCredentialIdentityOff(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	off := stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}
 	mint := runCredential(Settings{}, off, "127.0.0.1:1", func(string) (string, bool) { return "k", true })
-	s, revoke, err := mint(t.Context(), "r")
+	s, revoke, err := mint(t.Context(), "r", time.Hour)
 	if err != nil || s != "" {
 		t.Fatalf("identity off: %q %v", s, err)
 	}
@@ -566,7 +567,7 @@ func TestRunCredentialFailsClean(t *testing.T) {
 			if c.cancelMidAdmit {
 				fc.cancel, fc.err = cancel, context.Canceled
 			}
-			s, _, err := runCredential(cfg, fc, addr, resolve)(rctx, "acme/app")
+			s, _, err := runCredential(cfg, fc, addr, resolve)(rctx, "acme/app", time.Hour)
 			cancel()
 			if err == nil || s != "" {
 				t.Fatalf("%s: session %q, error %v", c.name, s, err)
@@ -607,7 +608,7 @@ func TestRunCredentialSweep(t *testing.T) {
 		if err != nil || member == "" {
 			t.Fatalf("member: %q %v", member, err)
 		}
-		living, _, err := mint(ctx, "acme/app")
+		living, _, err := mint(ctx, "acme/app", time.Hour)
 		if err != nil || living == "" {
 			t.Fatal(err)
 		}
@@ -626,7 +627,7 @@ func TestRunCredentialSweep(t *testing.T) {
 		if !alive(orphan) {
 			t.Fatal("the orphan was not admitted")
 		}
-		fresh, revokeFresh, err := mint(ctx, "acme/app")
+		fresh, revokeFresh, err := mint(ctx, "acme/app", time.Hour)
 		if err != nil || fresh == "" {
 			t.Fatal(err)
 		}

@@ -109,7 +109,7 @@ func TestRekeyQuorum(t *testing.T) {
 	if _, err := f.log.Add(f.admin, Draft{Kind: KindPolicy, Time: f.tick(), F: [][]byte{[]byte("enterprise"), {0}}}); err != nil {
 		t.Fatalf("a key the new CA delegated: %v", err)
 	}
-	re := NewLogV2("acme", nil, testMethods)
+	re := NewLogV2("acme", nil)
 	if err := re.Restore(f.log.Encode()); err != nil || string(re.st.ca) != string(f.key) || len(re.st.cas) != 2 {
 		t.Fatalf("replay: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestRekeyReaderGate(t *testing.T) {
 	adminKey, _ := KeyV2(f.admin)
 	f.add(t, f.next, Draft{Kind: KindDelegate, Time: f.tick(), F: [][]byte{adminKey}})
 	f.add(t, f.admin, Draft{Kind: KindPolicy, Time: f.tick(), F: [][]byte{[]byte("enterprise"), {0}}})
-	old := NewLogV2("acme", nil, testMethods)
+	old := NewLogV2("acme", nil)
 	old.pretend(3, KindAttestation)
 	err := old.load(f.log.Encode(), nil, nil)
 	if err == nil || !errors.Is(err, errCritical) {
@@ -273,7 +273,7 @@ func TestRekeyCheckpointAndPin(t *testing.T) {
 	if err != nil || string(st.ca) != string(f.key) || len(st.cas) != 2 || st.rekeyAt == 0 || st.rekey != nil {
 		t.Fatalf("a completed rekey did not round trip: %v ca %v cas %d at %d open %v", err, string(st.ca) == string(f.key), len(st.cas), st.rekeyAt, st.rekey)
 	}
-	pinned := NewLogV2("acme", caKey, testMethods)
+	pinned := NewLogV2("acme", caKey)
 	if err := pinned.Restore(f.log.Encode()); err != nil || string(pinned.st.ca) != string(f.key) {
 		t.Fatalf("a pinned log did not follow the rekey: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestRekeyUnknownCriticalNoHalt(t *testing.T) {
 		t.Fatal("KindMinReader 99 was taken")
 	}
 	f.done(t)
-	re := NewLogV2("acme", nil, testMethods)
+	re := NewLogV2("acme", nil)
 	if err := re.Restore(f.log.Encode()); err != nil || string(re.st.ca) != string(f.key) {
 		t.Fatalf("replay after the refused entries: %v", err)
 	}

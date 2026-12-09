@@ -296,6 +296,9 @@ func TestEntries(t *testing.T) {
 	if r := got["remotes.new.url"]; r.GetValue() != "" || r.GetNextValue() != "https://b.example" || !r.GetPending() || r.GetSource() != "saved" || !r.GetEditable() {
 		t.Errorf("a saved entry = %+v", r)
 	}
+	if r := got["remotes.new.command"]; r.GetKey() != "" && r.GetPending() {
+		t.Errorf("a field nobody saved waits for a restart: %+v", r) // only the four saved fields wait
+	}
 	if r := got["remotes.new.headers.Authorization"]; !r.GetSecret() || !strings.HasPrefix(r.GetNextValue(), "sha256:") || !r.GetEditable() {
 		t.Errorf("a header = %+v", r)
 	}

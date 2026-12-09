@@ -39,6 +39,8 @@ found.
   the same value. It is not swallowed: a goroutine that died half way leaves a lock held or a
   worker gone, so the process ends with exit code 2 and Go's all-goroutine trace as before.
   Stop is never reached, so the restart record stays unclean. Short goroutines are not wrapped.
+  One function builds the line for both the main goroutine and the others:
+  `restartlog.LogPanic` (`cli.LogPanic` and `safego.Recover` only add their message and the name).
 - **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
   when the cgroup did not do it (no out-of-memory kill counted, memory below the limit).
 

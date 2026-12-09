@@ -3,10 +3,13 @@ package identity
 import (
 	"context"
 	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -19,6 +22,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 // taskRpc is a TaskService rpc as the gateway would serve it: a read with its GET route,
@@ -233,7 +238,10 @@ func TestGrantByName(t *testing.T) {
 		{PrincipalId: "p2", Grants: []string{"tasks"}},
 		{PrincipalId: "p2"},
 		{Grants: []string{"read"}},
-		{PrincipalId: "p2", Grants: []string{"tasks.write"}, Resource: "github.com/acme/*"}, // network-wide (D3)
+		{PrincipalId: "p2", Grants: []string{"admin"}},
+		{PrincipalId: "p2", Grants: []string{"tasks.write"}, Ttl: durationpb.New(-time.Hour)},
+		{PrincipalId: "p2", Grants: []string{"tasks.write"}, Ttl: durationpb.New(grantMax + time.Hour)},
+		{PrincipalId: "p2", Grants: []string{"network.admin"}, Ttl: durationpb.New(time.Hour)}, // admin does not expire
 	} {
 		_, err := f.client.GrantRole(as, bad)
 		if status.Code(err) != codes.InvalidArgument {
@@ -449,4 +457,248 @@ func mustKey(t *testing.T, dev crypto.Signer) []byte {
 		t.Fatal(err)
 	}
 	return k
+}
+
+// A grant may be given for a time (atlas/rfc/0047, D9): the first one fences the log to reader 7,
+// the entry carries the end, the person listing shows it, and what the log's snapshot gives a
+// call at that time is p2p's TestGrantExpiry.
+func TestGrantWithATtl(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "p1", RoleAdmin, "")
+	agent := f.person(t, "p2", RoleMember, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	key, _ := p2p.KeyV2(agent)
+	if got := f.log.Snapshot().Rotation().MinReader; got >= p2p.ExpiryReader {
+		t.Fatalf("the log needs reader %d before any expiring grant", got)
+	}
+	g, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Grants: []string{"tasks.write"}, Ttl: durationpb.New(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := f.clock.Add(time.Hour)
+	if !g.GetGrant().GetExpiresAt().AsTime().Equal(want.Truncate(time.Second)) {
+		t.Errorf("the grant ends %v, want %v", g.GetGrant().GetExpiresAt().AsTime(), want)
+	}
+	e := f.lastEntry(t)
+	if e.Kind != p2p.KindGrant || e.Expires != uint64(want.Unix()) {
+		t.Errorf("the entry is %v ending %d, want a grant ending %d", e.Kind, e.Expires, want.Unix())
+	}
+	if got := f.log.Snapshot().Rotation().MinReader; got != p2p.ExpiryReader {
+		t.Errorf("min reader %d, want %d", got, p2p.ExpiryReader)
+	}
+	if got, _ := f.log.Snapshot().Credential(key); got.Roles != RoleMember|RoleTasksWrite {
+		t.Errorf("p2 holds %b while the grant runs", got.Roles)
+	}
+	persons, err := f.client.ListPersons(as, &identityv1.ListPersonsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown bool
+	for _, p := range persons.GetPersons() {
+		for _, gr := range p.GetGrants() {
+			if p.GetId() == "p2" && gr.GetId() == g.GetGrant().GetId() && gr.GetExpiresAt() != nil {
+				shown = true
+			}
+		}
+	}
+	if !shown {
+		t.Error("ListPersons does not show when the grant ends")
+	}
+	// A second one does not write the fence again; the entry before it is the first grant.
+	n := len(f.log.Since(0))
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Grants: []string{"tasks.write"}, Ttl: durationpb.New(time.Hour)}); err != nil || len(f.log.Since(0)) != n+1 {
+		t.Errorf("a second expiring grant wrote %d entries (%v), want 1", len(f.log.Since(0))-n, err)
+	}
+}
+
+// A tasks.write grant on a repository glob holds for the tasks of the repositories it matches,
+// read from the task itself, and for no other (atlas/rfc/0047, D3 option B). A task with no
+// repository, an unknown one and a write that names none need a network-wide grant.
+func TestTasksWriteScopedToARepository(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	repoOf := map[string]string{"t1": "1", "t2": "2", "t3": "3", "t4": ""} // github.com/acme/x, acme/api, other/secret, none
+	f.svc.TaskRepo = func(id string) (string, bool) { r, ok := repoOf[id]; return r, ok }
+	scoped := caller(t, f.session(t, f.person(t, "p1", RoleTasksWrite, "github.com/acme/*")))
+	whole := caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, "")))
+	reader := caller(t, f.session(t, f.person(t, "p3", RoleMember, "")))
+	type row struct {
+		name string
+		rpc  string
+		req  proto.Message
+		ok   bool
+	}
+	for _, r := range []row{
+		{"set state in scope", "SetState", &taskv1.SetStateRequest{Id: "t1"}, true},
+		{"set state in another scoped repository", "SetState", &taskv1.SetStateRequest{Id: "t2"}, true},
+		{"set state out of scope", "SetState", &taskv1.SetStateRequest{Id: "t3"}, false},
+		{"set state of a task with no repository", "SetState", &taskv1.SetStateRequest{Id: "t4"}, false},
+		{"set state of an unknown task", "SetState", &taskv1.SetStateRequest{Id: "nope"}, false},
+		{"comment in scope", "AddComment", &taskv1.AddCommentRequest{TaskId: "t1"}, true},
+		{"comment out of scope", "AddComment", &taskv1.AddCommentRequest{TaskId: "t3"}, false},
+		{"move in scope", "MoveTask", &taskv1.MoveTaskRequest{Id: "t1", ParentId: "t2"}, true},
+		{"move under a task out of scope", "MoveTask", &taskv1.MoveTaskRequest{Id: "t1", ParentId: "t3"}, false},
+		{"move to the root", "MoveTask", &taskv1.MoveTaskRequest{Id: "t1"}, true},
+		{"link inside", "AddLink", &taskv1.AddLinkRequest{FromId: "t1", ToId: "t2"}, true},
+		{"link to outside", "AddLink", &taskv1.AddLinkRequest{FromId: "t1", ToId: "t3"}, false},
+		{"unlink from outside", "RemoveLink", &taskv1.RemoveLinkRequest{FromId: "t3", ToId: "t1"}, false},
+		{"add in scope", "AddTask", &taskv1.AddTaskRequest{RepositoryId: "2"}, true},
+		{"add out of scope", "AddTask", &taskv1.AddTaskRequest{RepositoryId: "3"}, false},
+		{"add with no repository", "AddTask", &taskv1.AddTaskRequest{}, false},
+		{"add in scope under a parent out of scope", "AddTask", &taskv1.AddTaskRequest{RepositoryId: "1", ParentId: "t3"}, false},
+		{"update in scope", "UpdateTask", &taskv1.UpdateTaskRequest{Id: "t1"}, true},
+		{"update moving a task out of scope", "UpdateTask", &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{RepositoryId: "3"}}, false},
+		{"update moving a task in", "UpdateTask", &taskv1.UpdateTaskRequest{Id: "t3", Task: &taskv1.Task{RepositoryId: "1"}}, false},
+		{"add linked to an issue in scope", "AddTask", &taskv1.AddTaskRequest{RepositoryId: "1", Issue: &taskv1.IssueRef{Repo: "github.com/acme/api", Number: 3}}, true},
+		{"add linked to an issue out of scope", "AddTask", &taskv1.AddTaskRequest{RepositoryId: "1", Issue: &taskv1.IssueRef{Repo: "github.com/other/secret", Number: 3}}, false},
+		{"add linked to an issue that does not resolve", "AddTask", &taskv1.AddTaskRequest{RepositoryId: "1", Issue: &taskv1.IssueRef{Repo: "github.com/nobody/nothing", Number: 3}}, false},
+		{"update linking an issue in scope", "UpdateTask", &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{Issue: &taskv1.IssueRef{Repo: "github.com/acme/x", Number: 3}}}, true},
+		{"update linking an issue out of scope", "UpdateTask", &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{Issue: &taskv1.IssueRef{Repo: "github.com/other/secret", Number: 3}}}, false},
+		{"a scoped holder removes", "RemoveTask", &taskv1.RemoveTaskRequest{Id: "t1"}, false},
+	} {
+		_, err := f.svc.Authorize(scoped, taskRpc(t, r.rpc), dyn(t, r.req))
+		if (err == nil) != r.ok {
+			t.Errorf("scoped, %s: %v, want allowed %v", r.name, err, r.ok)
+		}
+		// The network-wide holder passes everything the scoped one does and what it may not;
+		// a reader passes none of them.
+		if _, err := f.svc.Authorize(whole, taskRpc(t, r.rpc), dyn(t, r.req)); (err == nil) != (r.rpc != "RemoveTask") {
+			t.Errorf("network-wide, %s: %v", r.name, err)
+		}
+		if _, err := f.svc.Authorize(reader, taskRpc(t, r.rpc), dyn(t, r.req)); err == nil {
+			t.Errorf("reader, %s: allowed", r.name)
+		}
+	}
+	// Without the task lookup no scoped task grant holds.
+	f.svc.TaskRepo = nil
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "SetState"), dyn(t, &taskv1.SetStateRequest{Id: "t1"})); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("no task lookup: %v", err)
+	}
+	// The grant is accepted with a resource, and the tool is listed for its holder.
+	f.writes()
+	admin := f.person(t, "p9", RoleAdmin, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p1", Grants: []string{"tasks.write"}, Resource: "github.com/acme/*"}); err != nil {
+		t.Errorf("a scoped tasks.write grant: %v", err)
+	}
+	if f.svc.Hide(scoped, taskRpc(t, "SetState")) || !f.svc.Holds(scoped, taskRpc(t, "SetState")) {
+		t.Error("task_set_state is hidden from, or not listed for, a scoped holder")
+	}
+}
+
+// A partial revoke of a timed grant keeps what stays for as long as the grant had left, and a
+// grant that already ended brings nothing back (review of #1249).
+func TestRevokeRoleKeepsTheExpiry(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "p1", RoleAdmin, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	f.person(t, "p2", RoleMember, "")
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Grants: []string{"tasks.write", "runs.dispatch"}, Ttl: durationpb.New(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	end := uint64(f.clock.Add(time.Hour).Unix())
+	if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: "p2", Grants: []string{"tasks.write"}}); err != nil {
+		t.Fatal(err)
+	}
+	var kept p2p.EntryV2
+	for _, raw := range f.log.Since(0) {
+		if e, _ := p2p.ParseV2(raw); e.Kind == p2p.KindGrant && e.Arg == uint64(RoleRunsDispatch) {
+			kept = e
+		}
+	}
+	if kept.Expires != end {
+		t.Errorf("the roles kept end at %d, want %d (the grant's own end)", kept.Expires, end)
+	}
+
+	// After the end: the grant gives nothing, so a revoke of one of its bits writes nothing.
+	f.person(t, "p3", RoleMember, "")
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p3", Grants: []string{"tasks.write", "runs.dispatch"}, Ttl: durationpb.New(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock = f.clock.Add(2 * time.Hour)
+	n := len(f.log.Since(0))
+	if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: "p3", Grants: []string{"tasks.write"}}); status.Code(err) != codes.NotFound {
+		t.Errorf("revoke from an ended grant: %v, want NotFound", err)
+	}
+	if got := len(f.log.Since(0)); got != n {
+		t.Errorf("an ended grant was written again: %d new entries", got-n)
+	}
+}
+
+// A call is refused once the grant it relied on ended, and served while it runs: Authorize
+// reads the log's snapshot at the time of the call.
+func TestAuthorizeRefusedAfterGrantExpires(t *testing.T) {
+	// The log's own clock is the real one, so the network is founded three hours ago.
+	f := newFixtureAt(t, time.Now().Add(-3*time.Hour).Truncate(time.Second))
+	f.writes()
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ExpiryReader, Time: uint64(f.clock.Unix())})
+	now := uint64(time.Now().Unix())
+	// person adds p with a credential and a tasks.write grant ending at exp, all entered at
+	// time at (0 is now).
+	person := func(id string, at, exp uint64) crypto.Signer {
+		_, dev, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, _ := p2p.KeyV2(dev)
+		f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, Time: at, F: [][]byte{[]byte(id), []byte(id)}})
+		f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, Time: at, F: [][]byte{[]byte(id), key, nil, nil}})
+		f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(RoleMember | RoleTasksWrite), Time: at, Expires: exp, F: [][]byte{[]byte(id), nil}})
+		return dev
+	}
+	over := caller(t, f.session(t, person("p2", uint64(f.clock.Unix())+1, now-3600)))
+	live := caller(t, f.session(t, person("p1", 0, now+3600)))
+	rpc, req := taskRpc(t, "SetState"), dyn(t, &taskv1.SetStateRequest{Id: "t1"})
+	if _, err := f.svc.Authorize(live, rpc, req); err != nil {
+		t.Errorf("a grant that runs: %v", err)
+	}
+	if _, err := f.svc.Authorize(over, rpc, req); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("a grant that ended: %v, want PermissionDenied", err)
+	}
+}
+
+// AddTask's repository_id is served as the id of the repository that was checked, so a later
+// alias change cannot move the task's scope.
+func TestScopedAddTaskPinsRepositoryID(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.TaskRepo = func(string) (string, bool) { return "", false }
+	scoped := caller(t, f.session(t, f.person(t, "p1", RoleTasksWrite, "github.com/acme/*")))
+	req := dyn(t, &taskv1.AddTaskRequest{RepositoryId: "github.com/acme/api"})
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "AddTask"), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := field(req, "repository_id"); got != "2" {
+		t.Errorf("repository_id is %q after the check, want the resolved id 2", got)
+	}
+}
+
+// A scoped caller cannot clear a task's repository with UpdateTask, and a repository it moves
+// the task to is pinned to the resolved id like AddTask's; a network-wide writer may clear
+// (issue #1326, atlas/adr/0066).
+func TestScopedUpdateTaskRepositoryID(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.TaskRepo = func(string) (string, bool) { return "1", true }
+	scoped := caller(t, f.session(t, f.person(t, "p1", RoleTasksWrite, "github.com/acme/*")))
+	whole := caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, "")))
+	mask := &fieldmaskpb.FieldMask{Paths: []string{"repository_id"}}
+	clear := func() proto.Message {
+		return dyn(t, &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{}, UpdateMask: mask})
+	}
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "UpdateTask"), clear()); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("scoped clear: %v, want PermissionDenied", err)
+	}
+	if _, err := f.svc.Authorize(whole, taskRpc(t, "UpdateTask"), clear()); err != nil {
+		t.Errorf("network-wide clear: %v, want allowed", err)
+	}
+	req := dyn(t, &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{RepositoryId: "github.com/acme/api"}, UpdateMask: mask})
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "UpdateTask"), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := nestedField(req, "task", "repository_id"); got != "2" {
+		t.Errorf("task.repository_id is %q after the check, want the resolved id 2", got)
+	}
 }

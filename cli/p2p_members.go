@@ -575,7 +575,7 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 	if err != nil {
 		return err
 	}
-	f, err := p2p.LoadLogV2(path, n.ID, p2p.TagEd25519(caKey[ed25519.SeedSize:]), nil)
+	f, err := p2p.LoadLogV2(path, n.ID, p2p.TagEd25519(caKey[ed25519.SeedSize:]))
 	if err != nil || f.Len() > 0 {
 		return err
 	}
