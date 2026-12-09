@@ -15,6 +15,10 @@ type Options struct {
 	HTTP *http.Client
 	// Getenv reads the key of a custom agent (CustomKeyEnv); nil means os.Getenv.
 	Getenv func(string) string
+	// SavedMCP, when set, reads agents.mcp.servers as the settings give it now, a saved
+	// change included, so TestMCPServer tests what a restart will run. Nil, or an error,
+	// leaves the servers of the last Reload.
+	SavedMCP func(ctx context.Context) (map[string]MCPServer, error)
 }
 
 // Registry holds the agents of the current settings. Reload swaps them all at once; a
@@ -93,8 +97,15 @@ func (r *Registry) Dispatch() Dispatch {
 	return r.dispatch
 }
 
-// MCPServer is the server of that name under agents.mcp.servers, enabled or not.
-func (r *Registry) MCPServer(name string) (MCPServer, bool) {
+// MCPServer is the server of that name under agents.mcp.servers, enabled or not: as the
+// settings give it now (Options.SavedMCP), else as the agents run it.
+func (r *Registry) MCPServer(ctx context.Context, name string) (MCPServer, bool) {
+	if r.opts.SavedMCP != nil {
+		if m, err := r.opts.SavedMCP(ctx); err == nil {
+			s, ok := m[name]
+			return s, ok
+		}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	m, ok := r.mcp[name]

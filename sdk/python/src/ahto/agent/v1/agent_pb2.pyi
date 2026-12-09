@@ -41,14 +41,16 @@ class TestMCPServerRequest(_message.Message):
     def __init__(self, name: _Optional[str] = ...) -> None: ...
 
 class TestMCPServerResponse(_message.Message):
-    __slots__ = ("ok", "tool_count", "error")
+    __slots__ = ("ok", "tool_count", "error", "tools")
     OK_FIELD_NUMBER: _ClassVar[int]
     TOOL_COUNT_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
     ok: bool
     tool_count: int
     error: str
-    def __init__(self, ok: _Optional[bool] = ..., tool_count: _Optional[int] = ..., error: _Optional[str] = ...) -> None: ...
+    tools: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, ok: _Optional[bool] = ..., tool_count: _Optional[int] = ..., error: _Optional[str] = ..., tools: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListAgentsRequest(_message.Message):
     __slots__ = ()

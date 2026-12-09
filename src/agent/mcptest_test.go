@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 
@@ -53,6 +54,7 @@ func TestTestMCPServer(t *testing.T) {
 	s.MCP.Servers = map[string]MCPServer{
 		"ok":       {URL: guard.URL, Headers: hdr},
 		"nokey":    {URL: guard.URL},
+		"wrong":    {URL: guard.URL, Headers: map[string]string{"Authorization": "Bearer wrong-value-77"}},
 		"echo":     {URL: echo.URL, Headers: hdr, Env: map[string]string{"K": "env-secret-9"}},
 		"dead":     {URL: deadURL, Headers: hdr},
 		"redirect": {URL: hop.URL, Headers: hdr},
@@ -62,18 +64,18 @@ func TestTestMCPServer(t *testing.T) {
 	c := dial(t, srv)
 
 	r, err := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "ok"})
-	if err != nil || !r.GetOk() || r.GetToolCount() != 1 || r.GetError() != "" {
+	if err != nil || !r.GetOk() || r.GetToolCount() != 1 || r.GetError() != "" || len(r.GetTools()) != 1 || r.GetTools()[0] != "add" {
 		t.Fatalf("ok: %v %v", r, err)
 	}
 	if r, err = c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "off"}); err != nil || !r.GetOk() {
 		t.Errorf("a disabled server is still testable: %v %v", r, err)
 	}
-	for _, name := range []string{"nokey", "echo", "dead", "redirect"} {
+	for _, name := range []string{"nokey", "wrong", "echo", "dead", "redirect"} {
 		r, err := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: name})
 		if err != nil || r.GetOk() || r.GetError() == "" {
 			t.Fatalf("%s: %v %v", name, r, err)
 		}
-		for _, leak := range []string{"s3cr3t", "env-secret-9", "Bearer"} {
+		for _, leak := range []string{"s3cr3t", "env-secret-9", "Bearer", "wrong-value-77"} {
 			if strings.Contains(r.GetError(), leak) {
 				t.Errorf("%s: the error leaks %q: %s", name, leak, r.GetError())
 			}
@@ -98,5 +100,31 @@ func TestTestMCPServer(t *testing.T) {
 	srv.AllowRemote(true)
 	if _, err := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "ok"}); code(err) != codes.PermissionDenied {
 		t.Errorf("remote, no person %v", err)
+	}
+}
+
+// A server that accepts the connection and never answers ends at the bound, as a failed
+// answer that names the wait and not the header, and the call does not hang.
+func TestTestMCPServerTimesOut(t *testing.T) {
+	old := mcpTestTimeout
+	mcpTestTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { mcpTestTimeout = old })
+	release := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(hang.Close)
+	t.Cleanup(func() { close(release) })
+	s := testSettings("http://127.0.0.1:1")
+	s.MCP.Servers = map[string]MCPServer{"slow": {URL: hang.URL, Headers: map[string]string{"Authorization": "Bearer hang-secret-1"}}}
+	c := dial(t, NewServer(NewRegistry(s, Options{Version: "test"})))
+	start := time.Now()
+	r, err := c.TestMCPServer(context.Background(), &agentv1.TestMCPServerRequest{Name: "slow"})
+	if err != nil || r.GetOk() || r.GetError() == "" || len(r.GetTools()) != 0 {
+		t.Fatalf("slow: %v %v", r, err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the call took %v", d)
+	}
+	if strings.Contains(r.GetError(), "hang-secret") {
+		t.Errorf("the error leaks the header: %s", r.GetError())
 	}
 }

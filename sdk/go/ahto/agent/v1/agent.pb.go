@@ -213,7 +213,9 @@ type TestMCPServerResponse struct {
 	// How many tools the server lists; 0 when ok is false.
 	ToolCount int32 `protobuf:"varint,2,opt,name=tool_count,json=toolCount,proto3" json:"tool_count,omitempty"`
 	// What the server or the transport gave when ok is false, headers and env values masked.
-	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// The names of the first tools the server lists, at most 8, as the server names them.
+	Tools         []string `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -267,6 +269,13 @@ func (x *TestMCPServerResponse) GetError() string {
 		return x.Error
 	}
 	return ""
+}
+
+func (x *TestMCPServerResponse) GetTools() []string {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
 }
 
 // ListAgentsRequest is the input of ListAgents. It takes no fields.
@@ -2063,12 +2072,13 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x06reason\x18\b \x01(\tR\x06reason\x12\x18\n" +
 	"\aversion\x18\t \x01(\tR\aversion\"/\n" +
 	"\x14TestMCPServerRequest\x12\x17\n" +
-	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\"\\\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\"r\n" +
 	"\x15TestMCPServerResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x1d\n" +
 	"\n" +
 	"tool_count\x18\x02 \x01(\x05R\ttoolCount\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\x13\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12\x14\n" +
+	"\x05tools\x18\x04 \x03(\tR\x05tools\"\x13\n" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +

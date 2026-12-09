@@ -44,7 +44,7 @@ program always gets `--model`; a claude with no model is an error. `codex` is pi
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
-(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. `TestMCPServer` (admin only, refused on a public gateway) connects to one server with its saved URL and headers, runs `initialize` and `tools/list`, and answers the tool count or the error, within 10 seconds, with every header and env value masked; a redirect to another host is refused. A
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. `TestMCPServer` (admin only, refused on a public gateway) connects to one server as the settings give it now, a change saved and waiting for a restart included (Settings has a Test button on each MCP server card), runs `initialize` and `tools/list`, and answers the tool count, the first eight tool names or the error, within 10 seconds, with every header and env value masked; a redirect to another host is refused. A
 `command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another

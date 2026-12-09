@@ -396,3 +396,12 @@ run was made, so it is unverified.
   chat agent. Secrets: every header and env value, and the words of a value (a bearer token),
   are replaced by `***` before `redact.Text`. Follow-up: switch to `redact.Values` once PR 1325
   is on main. The Test button is the UI half (issue 1329).
+- 2026-12-09 (issue 1329, UI half): the Settings MCP server card has a Test button, shown only
+  when `AgentService.TestMCPServer` is not in `denied_rpcs`, the gateway is not public and the
+  server's row is not locked (`lockOf`); it needs no chat agent. The line under it is
+  "N tools: a, b, c" or "Failed: <error>". Found live against a scratch gateway: the call read
+  the servers of the last agent reload, so a server just added said "no MCP server named", and
+  a header just replaced was not the one tested. Decided: `Options.SavedMCP` (cli `savedMCP`)
+  reads `agents.mcp.servers` through the settings tracer, so Test opens what a restart will
+  run; without it the registry's own servers are used. The response gained `tools`, the first
+  eight names, for the line.

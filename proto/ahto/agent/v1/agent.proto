@@ -155,6 +155,8 @@ message TestMCPServerResponse {
   int32 tool_count = 2;
   // What the server or the transport gave when ok is false, headers and env values masked.
   string error = 3;
+  // The names of the first tools the server lists, at most 8, as the server names them.
+  repeated string tools = 4;
 }
 
 // ListAgentsRequest is the input of ListAgents. It takes no fields.

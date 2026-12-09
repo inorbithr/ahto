@@ -179,3 +179,6 @@ ask error; ahto does not redact provider text.
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
 - 2026-12-01: map entries and write-only secrets for the agents (note above, RFC 0016).
 - 2026-12-09: custom agent and MCP flow proven end to end (note above, #1311).
+- 2026-12-09: Test on the MCP server card (#1329): `AgentService.TestMCPServer`, an admin call
+  next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the
+  name only, never an address, and answers no header value. No change to `SettingsService`.

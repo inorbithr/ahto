@@ -50,6 +50,9 @@ pub struct TestMcpServerResponse {
     /// What the server or the transport gave when ok is false, headers and env values masked.
     #[prost(string, tag="3")]
     pub error: ::prost::alloc::string::String,
+    /// The names of the first tools the server lists, at most 8, as the server names them.
+    #[prost(string, repeated, tag="4")]
+    pub tools: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ListAgentsRequest is the input of ListAgents. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

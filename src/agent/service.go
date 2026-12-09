@@ -304,7 +304,10 @@ func usagePB(u *Usage) *agentv1.Usage {
 }
 
 // mcpTestTimeout bounds TestMCPServer: connecting, initialize and tools/list.
-const mcpTestTimeout = 10 * time.Second
+var mcpTestTimeout = 10 * time.Second
+
+// mcpTestNames is how many tool names TestMCPServer answers with.
+const mcpTestNames = 8
 
 // TestMCPServer connects to one configured MCP server the way a chat agent does
 // (openTools), and counts its tools. A server that fails is an answer, not an error of
@@ -313,7 +316,7 @@ func (s *Server) TestMCPServer(ctx context.Context, req *agentv1.TestMCPServerRe
 	if err := s.Refuse(ctx); err != nil {
 		return nil, err
 	}
-	srv, ok := s.reg.MCPServer(req.GetName())
+	srv, ok := s.reg.MCPServer(ctx, req.GetName())
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "no MCP server named %q under agents.mcp.servers", req.GetName())
 	}
@@ -324,7 +327,11 @@ func (s *Server) TestMCPServer(ctx context.Context, req *agentv1.TestMCPServerRe
 		return &agentv1.TestMCPServerResponse{Error: maskMCP(err.Error(), srv)}, nil
 	}
 	defer func() { _ = tb.Close() }()
-	return &agentv1.TestMCPServerResponse{Ok: true, ToolCount: int32(len(tb.tools))}, nil //nolint:gosec // G115: a tool count
+	names := make([]string, 0, mcpTestNames)
+	for _, t := range tb.tools[:min(len(tb.tools), mcpTestNames)] {
+		names = append(names, t.remote)
+	}
+	return &agentv1.TestMCPServerResponse{Ok: true, ToolCount: int32(len(tb.tools)), Tools: names}, nil //nolint:gosec // G115: a tool count
 }
 
 // maskMCP is text with every header and env value of the server replaced by "***", the
