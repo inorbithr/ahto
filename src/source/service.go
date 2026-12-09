@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -336,7 +337,24 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	if err != nil {
 		return nil, err
 	}
-	return cached(ctx, s, "ListHistory", repo, req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
+	// The kept answer holds the raw next position: a page token carries the scope of the
+	// request that asked, which a call by another name or commit must not inherit.
+	out, err := cached(ctx, s, "ListHistory", repo, req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
+		return s.history(ctx, st, r, req, after, limit, true)
+	})
+	if err != nil || out.GetNextPageToken() == "" {
+		return out, err
+	}
+	out = proto.CloneOf(out)
+	out.NextPageToken = paging.Encode(paging.KindCommit, scope, out.GetNextPageToken())
+	return out, nil
+}
+
+// history is the ListHistory page of r after a position, as public mode shows it when public
+// is set. Its raw page (no name hidden) is the argument-free call's kept answer (keptRead),
+// which readStats reads.
+func (s *Server) history(ctx context.Context, st *state, r *query.Repo, req *sourcev1.ListHistoryRequest, after string, limit int, public bool) (*sourcev1.ListHistoryResponse, error) {
+	out, err := keptRead(ctx, s, st, r, "ListHistory", req, argless(req), func() (*sourcev1.ListHistoryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -349,19 +367,24 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if err != nil {
 			return nil, err
 		}
-		if next != "" {
-			next = paging.Encode(paging.KindCommit, scope, next)
-		}
 		lg, err := r.Logins(ctx)
 		if err != nil {
 			return nil, err
 		}
-		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
+		page := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
-			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load(), lg))
+			page.Commits = append(page.Commits, commitSummary(&commits[i], false, lg))
 		}
-		return out, nil
+		return page, nil
 	})
+	if err != nil || !public || !s.public.Load() {
+		return out, err
+	}
+	out = proto.CloneOf(out)
+	for _, c := range out.Commits {
+		c.Author, c.Subject = hidden(c.Author, true), hidden(c.Subject, true)
+	}
+	return out, nil
 }
 
 // GetCommit returns a commit and its changes against its first parent.
@@ -556,6 +579,61 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 	}
 	st.cache.add(k, out)
 	return out, nil
+}
+
+// argless is whether m asks for nothing but a repository: the call of the warm-up and of the
+// repository stats. Only that form is kept across manifests (keptRead); a path, a range, a
+// limit or a page token has as many answers as a client has arguments, and a client that
+// pages must not push the code scans and security analyses out of s.kept.
+func argless(m proto.Message) bool {
+	only := true
+	m.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		only = fd.Name() == "repo"
+		return only
+	})
+	return only
+}
+
+// keptRead is fn's answer, kept in s.kept when keep is set. A new manifest (a crawl of another
+// repository, a sync that found nothing) starts a state with a cold cache and new query
+// repositories, yet an answer that follows the repository's snapshot, the author logins files
+// and the lake alone is the same in it, as file's is (issue 348, ADR 0041). So the first call
+// after such a manifest reads it from s.kept, not from the lake again: ListHistory,
+// ListAuthors and GetFileSummary took 10 to 18 s on the largest demo repositories (#1368).
+// The kept answer is raw: public mode hides names on the way out, so one key serves both
+// modes and the stats read what main's read (no hidden name merges two people).
+func keptRead[T proto.Message](ctx context.Context, s *Server, st *state, r *query.Repo, method string, req proto.Message, keep bool, fn func() (T, error)) (T, error) {
+	if !keep {
+		return fn()
+	}
+	var zero T
+	// The key names the repository and the commit as they resolve, so a call by name, by
+	// HEAD, by branch or by the commit's id reads one answer, and so does the warm-up's.
+	same := proto.Clone(req)
+	f := same.ProtoReflect().Descriptor().Fields()
+	if fd := f.ByName("commit"); fd != nil {
+		commit, err := commitArg(ctx, r, same.ProtoReflect().Get(fd).String())
+		if err != nil {
+			return zero, err
+		}
+		same.ProtoReflect().Set(fd, protoreflect.ValueOfString(string(commit)))
+	}
+	if fd := f.ByName("repo"); fd != nil {
+		same.ProtoReflect().Set(fd, protoreflect.ValueOfString(r.Row.RepoID))
+	}
+	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(same)
+	if err != nil {
+		return zero, StatusOf(err)
+	}
+	ck := strings.Join([]string{method, st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, string(key)}, "\x00")
+	if v, ok := s.kept.get(ck); ok {
+		return v.(T), nil
+	}
+	out, err := fn()
+	if err == nil {
+		s.kept.add(ck, out)
+	}
+	return out, err
 }
 
 func treeEntry(e query.Entry, hide bool, lg query.Logins) *sourcev1.TreeEntry {

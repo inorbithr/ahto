@@ -7,6 +7,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"io/fs"
 	"maps"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -128,11 +129,12 @@ type Gateway struct {
 	settings   Settings
 	opts       Options
 	started    time.Time
-	writeToken string       // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
-	backends   []*backend   // base first, then by name; the slice never changes
-	pipe       *inproc.Pipe // the local services
-	passthru   *grpc.Server // the gRPC surface
-	broker     broker       // the MQTT surface
+	trusted    []netip.Prefix // protocol.trusted_proxies, parsed
+	writeToken string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
+	backends   []*backend     // base first, then by name; the slice never changes
+	pipe       *inproc.Pipe   // the local services
+	passthru   *grpc.Server   // the gRPC surface
+	broker     broker         // the MQTT surface
 	ctx        context.Context
 	cancel     context.CancelFunc
 
@@ -193,6 +195,10 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	}
 	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
+	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
+	for _, p := range WideTrustedProxies(g.trusted) {
+		opts.Logger.Warn().Str("entry", p.String()).Msg("protocol.trusted_proxies holds a wide public range: any machine in it may write to this gateway with sign-in off; list only the proxy or bridge address")
+	}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
 

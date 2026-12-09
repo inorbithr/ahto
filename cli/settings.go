@@ -797,6 +797,7 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		return nil, err
 	}
 	out := cmd.Root().ErrWriter
+	caller := writeCaller(standingOf(m), cfg.Protocol.WriteToken != "")
 	return settings.New(settings.Options{
 		Trace:     trace,
 		Running:   running,
@@ -824,8 +825,9 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			agents.Reload(ag)
 			return logger.Setup(o)
 		},
+		Caller:         caller,
 		RestartBlocked: restartBlockedBy(restarterFrom(ctx)),
-		Restart:        restartBy(restarterFrom(ctx), restartCaller(standingOf(m), cfg.Protocol.WriteToken != "")),
+		Restart:        restartBy(restarterFrom(ctx), caller),
 		Entries:        []string{"agents.custom", "agents.mcp.servers"},
 		WriteSecrets:   !cfg.Protocol.AllowRemote,
 		Locked: map[string]string{
@@ -861,26 +863,26 @@ func restartBy(r *restarter, allow func(ctx context.Context) (string, error)) fu
 	}
 }
 
-// restartCaller decides who may restart the gateway, on top of what Authorize and the
-// write token gate decided. With sign-in on it is a person who holds admin network-wide
-// (the same Standing check adminOf uses), and it answers the person's id. With sign-in off
-// the write gate is off too when the gateway allows remote callers and sets no token
-// (resolveWriteToken gives ""), so the call must come from this machine (the gateway's own
-// loopback metadata) or the gateway must hold a write token, which allowWrite has then
-// checked on every surface. Anything else is refused: an anonymous remote caller cannot
-// restart the gateway.
-func restartCaller(standing func(context.Context) (string, bool, error), hasToken bool) func(context.Context) (string, error) {
+// writeCaller decides who may change the gateway through the settings service (UpdateSettings
+// and RestartGateway), on top of what Authorize and the write token gate decided. With
+// sign-in on it is a person who holds admin network-wide (the same Standing check adminOf
+// uses), and it answers the person's id. With sign-in off the write gate is off too when the
+// gateway allows remote callers and sets no token (resolveWriteToken gives ""), so the call
+// must come from this machine (the gateway's own loopback metadata) or the gateway must hold
+// a write token, which allowWrite has then checked on every surface. Anything else is
+// refused: an anonymous remote caller can neither save settings nor restart the gateway.
+func writeCaller(standing func(context.Context) (string, bool, error), hasToken bool) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		if standing != nil {
 			if person, ok := adminStanding(standing)(ctx); ok {
 				return person, nil
 			}
-			return "", status.Error(codes.PermissionDenied, "settings: only an admin restarts the gateway")
+			return "", status.Error(codes.PermissionDenied, "settings: only an admin changes settings or restarts the gateway")
 		}
 		if hasToken || protocol.FromGateway(ctx, protocol.MDLoopback) == "1" {
 			return "", nil
 		}
-		return "", status.Error(codes.PermissionDenied, "settings: sign-in is off, so a restart must come from this machine or carry the gateway's write token")
+		return "", status.Error(codes.PermissionDenied, "settings: sign-in is off, so a change must come from this machine or carry the gateway's write token")
 	}
 }
 

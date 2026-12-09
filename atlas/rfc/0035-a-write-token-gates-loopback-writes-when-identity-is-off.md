@@ -102,3 +102,4 @@ Adopted. See ADR 0027. Built in this PR: the gate at `Invoke`, `WriteHeader`/`Ca
 
 - 2026-12-01: opened with `iohr atlas new`.
 - 2026-12-01: written up from study 0036's critical finding; gate built and tested.
+- 2026-12-09: ADR 0071 extends this RFC to the open question above. With protocol.allow_remote on, a bind that is not loopback and sign-in off, a write from another machine is refused unless the write token is sent, the caller is on this machine, or its socket peer is in protocol.trusted_proxies.

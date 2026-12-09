@@ -93,7 +93,9 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		g.refreshSoon()
-		ctx := WithCaller(withVisit(r.Context(), v), callerOf(w, r, local))
+		caller := callerOf(w, r, local)
+		caller.Trusted = g.trustedPeer(r.RemoteAddr)
+		ctx := WithCaller(withVisit(r.Context(), v), caller)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
