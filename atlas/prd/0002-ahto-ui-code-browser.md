@@ -5837,7 +5837,7 @@ a second settings fixture. Not added: a Test button on MCP servers (follow-up).
 header, a failing ask is 409, unset, file empty, restart, gone, no secret in an answer, error or log) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
 are in the pull request; `go test ./cli ./src/settings`, `tsc --noEmit` and `node --test` (637 tests, 636 pass, 1 skipped).
 
-### Chunk 115: the task board shows there is more, says why a column is empty and remembers its scope (2026-12-09)
+### Chunk 117: the task board shows there is more, says why a column is empty and remembers its scope (2026-12-09)
 
 **Asked:** issue #1222: the board opened on "Children", which lists the roots, so a tree with one root (22 tasks inside) looked like one
 task and five empty columns. Open on something that shows more, say why a column is empty, remember Children or Whole subtree per browser.
