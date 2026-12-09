@@ -74,6 +74,8 @@ counted and not part of the status; `posture` and the list say how many (`aside`
 (`aside=true` on the API, "In tests and examples" in the web app) lists them. One rule decides:
 `filerole.NonProduct`, and a key or certificate file (`.pem`, `.key`, `.crt`, `.p12`, `id_rsa`) is set aside too when it is under a `testdata/` or `fixtures/` folder or a test file in the same folder names it and no other file in that folder does; a key that shipped code in its folder also names stays counted. Dangerous calls and audit rules in tests are counted, not listed.
 
+A dangerous call its author set aside (`suppressed_in_code`, a reasoned linter comment, or `reviewed`, an `ahto-scan: reviewed` note) is not counted or graded either, and `findings --aside` lists it with its reason (`aside_reason`). One of severity `high` or `critical` is also in the default list, marked with its `aside` kind and `aside_reason`, because an author can lower their own count with comments; a medium or low one is only in the aside list. The posture counts and the grade do not change (ADR 0072, #1405).
+
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 

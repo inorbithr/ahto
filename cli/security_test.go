@@ -12,6 +12,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
@@ -196,5 +197,18 @@ func TestSecurityPostureStaleFeed(t *testing.T) {
 	t.Setenv("AHTO_LAKE_SECURITY_FEED_MAX_AGE", "0")
 	if g, r := grade(); g != "A" {
 		t.Fatalf("check off: grade %s: %s", g, r)
+	}
+}
+
+// A high call set aside with a reason is in the default list; its row says the kind and reason.
+func TestFindingRowShowsHighAside(t *testing.T) {
+	f := query.Finding{Kind: query.KindDangerous, Severity: "high", RuleID: "go-tls-insecure-skip-verify", Path: "a/tls.go", Line: 3, Title: "TLS checks off",
+		Aside: query.AsideSuppressedInCode, AsideReason: "a lab broker"}
+	if !(query.FindingFilter{}).Keep(&f) {
+		t.Fatal("a high call set aside is not in the default list")
+	}
+	row := findingRow(&f)
+	if got := row[len(row)-1]; !strings.Contains(got, "suppressed_in_code: a lab broker") {
+		t.Errorf("summary = %q", got)
 	}
 }
