@@ -51,6 +51,11 @@ type CodeCount struct {
 	InTests    int    `json:"in_tests,omitempty"`   // in a test file or a test region
 }
 
+// AsideSuppressed is the Finding.Aside of a dangerous call whose line carries a reasoned
+// "//nolint:gosec // why" (secscan.Hit.Suppressed): a claim of the repository's author, so
+// the call is set aside and still listed on request, never hidden.
+const AsideSuppressed = "suppressed"
+
 // counted says whether a hit in a file of role is counted rather than listed.
 func counted(h secscan.Hit, role string) bool {
 	return h.Audit || h.Kind == secscan.KindDangerous && (h.InTest || role == filerole.Test)
@@ -230,6 +235,9 @@ ORDER BY f.path`, args, func(row []any) error {
 		x.Severity = h.Severity
 		if f.role == filerole.Test {
 			x.Severity = "low"
+		}
+		if h.Suppressed {
+			x.Aside = AsideSuppressed // the author's reasoned //nolint:gosec: listed on request, not counted
 		}
 		if h.Kind == secscan.KindSecret || h.Kind == secscan.KindSensitive {
 			x.Aside = filerole.NonProduct(f.path) // a key in a fixture is not a leak of the product

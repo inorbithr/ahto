@@ -123,7 +123,7 @@ func run(name string) {
 		MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}}
 	token := rand.Int()
 }
-`, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-math-rand-secret", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify", "go-tls-insecure-skip-verify"}},
+`, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify", "go-tls-insecure-skip-verify", "go-math-rand-secret"}},
 		{"rand.go", "package x\nimport \"math/rand\"\nfunc roll() int { return rand.Intn(6) }\n", nil},
 		{"x_test.go", "package x\nimport \"crypto/md5\"\n", []string{"go-weak-hash-md5"}}, // counted as in tests, not listed
 		{"src/a.c", "int main(void) {\n  char b[8];\n  strcpy(b, argv[1]);\n  strcat(b, s);\n  sprintf(b, \"%s\", n);\n  gets(b);\n  fgets(b, 8, f);\n  system(cmd);\n  popen(cmd, \"r\");\n  /* strcpy(a, b) */\n  my_system(x);\n}\n",
@@ -360,5 +360,92 @@ func BenchmarkPublicCertOnly(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = PublicCertOnly(cert)
 		_ = PublicCertOnly(key)
+	}
+}
+
+func ruleIDs(hits []Hit) []string {
+	var ids []string
+	for _, h := range hits {
+		ids = append(ids, h.RuleID)
+	}
+	return ids
+}
+
+// The scanner does not flag its own rule table, a message or a comment: only an import.
+func TestImportRulesNeedAnImport(t *testing.T) {
+	src := "package x\n\nimport (\n\t\"fmt\"\n\tmd \"crypto/md5\" // the S3 ETag\n)\n\n" +
+		"var table = rule{keyword: \"crypto/md5\", re: regexp.MustCompile(`\"crypto/md5\"`)}\n" +
+		"var msg = \"crypto/md5\"\n// \"crypto/md5\"\n"
+	hits := Scan("x.go", []byte(src))
+	if len(hits) != 1 || hits[0].RuleID != "go-weak-hash-md5" || hits[0].Line != 5 {
+		t.Errorf("hits = %+v, want the import on line 5 only", hits)
+	}
+	if hits := Scan("y.go", []byte("package y\nimport \"crypto/sha1\"\n")); len(ruleIDs(hits)) != 1 {
+		t.Errorf("a one-line import = %+v", hits)
+	}
+}
+
+func TestMathRandNeedsASecret(t *testing.T) {
+	const imp = "package x\nimport \"math/rand/v2\"\n"
+	for _, c := range []struct {
+		body string
+		want bool
+	}{
+		{"var _ = rand.N(6)\n", false},                     // the import and a jitter
+		{"rng := rand.New(rand.NewPCG(seed, 1))\n", false}, // a seeded pick
+		{"token := rand.Int()\n", true},
+		{"rand.Read(sessionID)\n", true},
+		{"x := \"token\"; y := rand.IntN(3) // a nonce? no\n", false}, // a name in a string or a comment
+	} {
+		hits := Scan("x.go", []byte(imp+c.body))
+		if got := len(hits) == 1 && hits[0].RuleID == "go-math-rand-secret" && hits[0].Line == 3; got != c.want {
+			t.Errorf("%q: hits = %+v, want a hit %v", c.body, hits, c.want)
+		}
+	}
+	// crypto/rand is not math/rand.
+	if hits := Scan("x.go", []byte("package x\nimport \"crypto/rand\"\nfunc f() { token := rand.Int(r, m) }\n")); len(hits) != 0 {
+		t.Errorf("crypto/rand = %+v", hits)
+	}
+}
+
+// A reasoned //nolint:gosec marks the hit Suppressed; a bare one, another linter's, or one
+// on another line does not.
+func TestReasonedNolint(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want bool
+	}{
+		{"exec.Command(name) //nolint:gosec // git with arguments the bench builds", true},
+		{"exec.Command(name) //nolint:gosec,errcheck // a fixed tool", true},
+		{"exec.Command(name) //nolint:gosec -- a fixed tool", true},
+		{"exec.Command(name) //nolint:gosec", false},
+		{"exec.Command(name) //nolint:gosec //", false},
+		{"exec.Command(name) //nolint:errcheck // not gosec", false},
+		{"exec.Command(name)", false},
+	} {
+		hits := Scan("x.go", []byte("package x\nfunc f() {\n\t"+c.line+"\n}\n"))
+		if len(hits) != 1 || hits[0].Suppressed != c.want {
+			t.Errorf("%q: hits = %+v, want Suppressed %v", c.line, hits, c.want)
+		}
+	}
+}
+
+// A dotted code name in backticks in Markdown prose is not a secret (atlas/rfc/0014, line
+// 4023, found 2026-12-09); a made value is, in prose, in a code block, or in a code file.
+func TestMarkdownProseIsNotASecret(t *testing.T) {
+	const prose = "has one write token:" + " `protocol.Settings.WriteToken`, checked in `Gateway.allowWrite` on every surface\n"
+	if hits := Scan("atlas/rfc/0014.md", []byte(prose)); len(hits) != 0 {
+		t.Errorf("prose = %+v", hits)
+	}
+	tok := secscantest.Fake()["generic-secret"]
+	for _, c := range []struct{ path, src string }{
+		{"a.md", "```go\nvar apiToken = \"" + tok + "\"\n```\n"},
+		{"a.md", "```yaml\ntoken: \"" + tok + "\"\n```\n"},
+		{"a.md", "the write token:" + " `" + tok + "`\n"},
+		{"a.go", "var apiToken = `protocol.Settings.WriteToken`\n"}, // only Markdown prose
+	} {
+		if hits := Scan(c.path, []byte(c.src)); len(hits) != 1 || hits[0].RuleID != "generic-secret" {
+			t.Errorf("%s %q = %+v, want a generic-secret hit", c.path, c.src, hits)
+		}
 	}
 }
