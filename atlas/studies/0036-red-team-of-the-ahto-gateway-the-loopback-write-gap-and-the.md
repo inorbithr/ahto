@@ -634,7 +634,6 @@ the file unreferenced; the garbage collector closes it (finalizer), which releas
 flock, and the next sweep sees a free lock and revokes a live run. Fixed in `newRunKey`:
 the key is kept in a package map until `release`, so the lock cannot be collected. In the
 gateway the closure is held by the run's `defer`, so this was latent there. The test now forces `runtime.GC()` twice between the orphan's admit and the next sweep, so it fails every time (3 of 3) when `liveRunKeys.Store` is removed; with the fix it passes `-race -count=5` and the earlier `-count=100` run. The diff copied out of the guest is masked with every run secret (credential, route token, MCP token, session) before its hash is made; `TestSandboxedDiffMasksRunSecrets` and `TestSandboxedShortSessionFailsClosed` cover both.
-||||||| dcb8ed37
 
 ### Note (2026-12-09): MCP secrets go through `redact.ValuesAny`, and `Values` keeps its floor (PR #1361)
 
