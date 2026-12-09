@@ -32,7 +32,7 @@ others are off until you set them.
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
-`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset).
+`api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
@@ -170,6 +170,19 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
   the laptop stops renewing the lease and the run ends `lost`.
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
+
+**ahto's MCP in the sandbox (off by default).** A dispatched run has no ahto tools unless it
+asks and the peer allows. Both are needed: the run asks with `ahto agent run --on <peer> --mcp ...`
+and the peer allows with `agents.claude.sandbox_mcp: true`. A run that asks of a peer with the
+setting off is refused with `FAILED_PRECONDITION` naming `agents.claude.sandbox_mcp`; a peer that
+allows gives MCP only to runs that ask. The run then gets one more
+route at the gate, `/ahto/mcp`, with its own per-run token; the guest's `claude` has one MCP
+server, `ahto`, at that route (`--strict-mcp-config`), read-only on the run's one repository
+(`?pin=1`, see [mcp.md](mcp.md)). With sign-in on, the peer makes a credential for the run that
+reads only that repository and revokes it when the run ends; the guest never sees it. With
+sign-in off the pin is the only protection. The peer needs its gateway on a plain http loopback
+address; otherwise a run that asks is refused with `FAILED_PRECONDITION`. Without both the flag and
+the setting nothing changes: no route, no credential, no MCP config in the guest.
 
 To serve dispatched runs from a model on the peer itself, point `claude` at it. Ollama speaks
 the Anthropic Messages API at `/v1/messages`:

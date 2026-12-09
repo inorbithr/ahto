@@ -47,7 +47,7 @@ class ListAgentsResponse(_message.Message):
     def __init__(self, agents: _Optional[_Iterable[_Union[Agent, _Mapping]]] = ..., default_agent: _Optional[str] = ...) -> None: ...
 
 class RunRequest(_message.Message):
-    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts", "edit_paths")
+    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts", "edit_paths", "mcp")
     NAME_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
@@ -60,6 +60,7 @@ class RunRequest(_message.Message):
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     EGRESS_HOSTS_FIELD_NUMBER: _ClassVar[int]
     EDIT_PATHS_FIELD_NUMBER: _ClassVar[int]
+    MCP_FIELD_NUMBER: _ClassVar[int]
     name: str
     prompt: str
     model: str
@@ -72,7 +73,8 @@ class RunRequest(_message.Message):
     commit: str
     egress_hosts: _containers.RepeatedScalarFieldContainer[str]
     edit_paths: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ..., edit_paths: _Optional[_Iterable[str]] = ...) -> None: ...
+    mcp: bool
+    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ..., edit_paths: _Optional[_Iterable[str]] = ..., mcp: _Optional[bool] = ...) -> None: ...
 
 class RunResponse(_message.Message):
     __slots__ = ("event", "run_id")
@@ -83,7 +85,7 @@ class RunResponse(_message.Message):
     def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ...) -> None: ...
 
 class AskRequest(_message.Message):
-    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts", "edit_paths")
+    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts", "edit_paths", "mcp")
     NAME_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
@@ -96,6 +98,7 @@ class AskRequest(_message.Message):
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     EGRESS_HOSTS_FIELD_NUMBER: _ClassVar[int]
     EDIT_PATHS_FIELD_NUMBER: _ClassVar[int]
+    MCP_FIELD_NUMBER: _ClassVar[int]
     name: str
     prompt: str
     model: str
@@ -108,7 +111,8 @@ class AskRequest(_message.Message):
     commit: str
     egress_hosts: _containers.RepeatedScalarFieldContainer[str]
     edit_paths: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ..., edit_paths: _Optional[_Iterable[str]] = ...) -> None: ...
+    mcp: bool
+    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ..., edit_paths: _Optional[_Iterable[str]] = ..., mcp: _Optional[bool] = ...) -> None: ...
 
 class AskResponse(_message.Message):
     __slots__ = ("text", "usage", "events", "run_id")

@@ -163,6 +163,10 @@ type Config struct {
 	Sandbox string `yaml:"sandbox"`
 	// Timeout bounds one run. Default 10m.
 	Timeout time.Duration `yaml:"timeout"`
+	// SandboxMCP lets a run this peer takes in a sandbox have ahto's MCP (claude only),
+	// read-only on the run's one repository, through the gate. Default false. The run must
+	// also ask with --mcp; a run that asks of a peer with this off is refused.
+	SandboxMCP bool `yaml:"sandbox_mcp"`
 }
 
 // MCP are the MCP servers given to the agents as tools.
@@ -412,6 +416,9 @@ func (s *Settings) Validate() error {
 		if c.Timeout < 0 {
 			bad("%s.timeout: %s is negative", n, c.Timeout)
 		}
+		if c.SandboxMCP && n != Claude {
+			bad("%s.sandbox_mcp: only claude runs in a sandbox", n)
+		}
 		if cliAgent(n) {
 			if c.Protocol != "" {
 				bad("%s.protocol: a CLI agent speaks its own", n)
@@ -454,6 +461,9 @@ func (s *Settings) Validate() error {
 		}
 		if c.Timeout < 0 {
 			bad("%s.timeout: %s is negative", key, c.Timeout)
+		}
+		if c.SandboxMCP {
+			bad("%s.sandbox_mcp: only claude runs in a sandbox", key)
 		}
 		errs = append(errs, apiAgent(key, c)...)
 	}

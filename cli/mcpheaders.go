@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/identity"
@@ -476,4 +477,28 @@ func scopeRead(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, a
 	}
 	_, err = ic.GrantRole(ctx, &identityv1.GrantRoleRequest{PrincipalId: person, Role: identityv1.Role_ROLE_MEMBER, Resource: key})
 	return err
+}
+
+// sandboxMCP is what a sandboxed run needs to be given ahto's MCP (RFC 0030, issue 1253):
+// the gateway's own loopback base URL for /mcp and the run credential for it. Both are empty
+// when this gateway is not plain http on a loopback address (a TLS gateway, or one on another
+// interface), and a run that asks for MCP is then refused. resolve is source.ResolveRepo.
+func sandboxMCP(cfg Settings, resolve func(string) (string, string, bool)) (string, agent.RunCredential) {
+	addr := gatewayAddr(cfg.Protocol.Listen)
+	if resolve == nil || cfg.Protocol.TLS.CertFile != "" || !protocol.LoopbackAddr(addr) {
+		return "", nil
+	}
+	mint := func(ctx context.Context, repo string) (string, func(context.Context), error) {
+		cc, err := gatewayConn(addr, "")
+		if err != nil {
+			return "", nil, err
+		}
+		session, revoke, err := runCredential(cfg, cc, addr, repoKey(resolve))(ctx, repo)
+		if err != nil {
+			_ = cc.Close()
+			return "", nil, err
+		}
+		return session, func(ctx context.Context) { revoke(ctx); _ = cc.Close() }, nil
+	}
+	return "http://" + addr, mint
 }
