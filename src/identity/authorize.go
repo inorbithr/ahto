@@ -195,7 +195,7 @@ func relied(roles p2p.RoleSet, need optionsv1.Need) string {
 // repository holds for that repository's tasks and no other's (atlas/rfc/0047, D3). The
 // repositories are those of the tasks the request names (id, task_id, from_id, to_id,
 // parent_id), read from the task itself and not from what the caller says, and the
-// repository_id the request sets (AddTask, UpdateTask's task). A task with no repository, an
+// repository_id and the issue's repo the request sets (AddTask, UpdateTask's task). A task with no repository, an
 // unknown task, a repository that does not resolve and a write that names none give nothing:
 // only a network-wide grant covers them.
 func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleSet {
@@ -217,6 +217,14 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 			repos = append(repos, v)
 		}
 	}
+	// The issue a task is linked to is acted on with the node's credentials (the issue sync
+	// comments on it and closes it), so its repository must be in scope too. One that does not
+	// resolve fails closed in the loop below.
+	for _, r := range []string{nestedField(req, "issue", "repo"), nested2Field(req, "task", "issue", "repo")} {
+		if r != "" {
+			repos = append(repos, r)
+		}
+	}
 	if len(repos) == 0 {
 		return 0
 	}
@@ -233,6 +241,15 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 			}
 		}
 		common &= held
+	}
+	// The write is then served for the repository that was checked: AddTask's repository_id
+	// becomes its id, as a repo field does, so a later alias change cannot move the task's scope.
+	if common != 0 {
+		if v := field(req, "repository_id"); v != "" {
+			if id, _, ok := s.Resolve(v); ok {
+				pin(req, "repository_id", id)
+			}
+		}
 	}
 	return common
 }
@@ -433,6 +450,20 @@ func nestedField(req proto.Message, msg, name protoreflect.Name) string {
 		return ""
 	}
 	return field(m.Get(fd).Message().Interface(), name)
+}
+
+// nested2Field is the string field name of the message field inner of the message field outer
+// of req, "" when there is none.
+func nested2Field(req proto.Message, outer, inner, name protoreflect.Name) string {
+	if req == nil {
+		return ""
+	}
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName(outer)
+	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
+		return ""
+	}
+	return nestedField(m.Get(fd).Message().Interface(), inner, name)
 }
 
 // flag is a bool field of req by name, false when it has none.

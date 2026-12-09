@@ -1168,3 +1168,32 @@ checkpoint round trip), `TestGrantWithATtl`, `TestTasksWriteScopedToARepository`
 scope, a move across repositories, a task with no repository, a network-wide grant). The spec
 `Grants.tla` gains a clock, an `exp` on entries and `ExpiryCheck`; `Grants.expiry` ignores the
 end and expects `NoEscalation` violated, while `Grants.cfg` keeps all nine invariants.
+
+### Review holds on the scoped task grant and the expiry (issue #1191, 2026-12-09)
+
+Asked: fix the security review holds on the PR for #1191.
+
+Found (read from the code at head 494278d6):
+
+- A scoped `tasks.write` checked the task repositories and `repository_id` but not the `issue` link
+  (`AddTaskRequest.issue`, UpdateTask's mask `issue`). The issue sync comments on and closes a linked
+  issue with the node's credentials, so a grant on repository A could get an issue of repository B
+  commented on and closed.
+- `RevokeRole`'s keep re-grant wrote a grant with no `Expires`, and `ungrantBits` ignored a grant's end:
+  a partial revoke made a timed grant permanent, and brought an ended one back.
+- `AddTask`'s `repository_id` was stored as the caller wrote it, so an alias that later pointed
+  elsewhere could move the task's scope.
+
+Decided: close both sides of the link. The authorization requires the issue's repository (resolved,
+fail closed) to match the grant like the task's repository does; the sync independently refuses to act
+on an issue whose repository differs from the task's, so a task made before the scope check or by a
+network-wide writer cannot be used to reach another repository either. A task with no repository is
+left to network-wide writers, as before. The re-grant carries the entry's own end; an ended grant is
+not a source of a revoke at all. A scoped `AddTask` is served with `repository_id` pinned to the
+resolved id, as `repo` is.
+
+Built: `scopedForTask` (issue repo), `IssueSync.crossRepo` (skip with a logged reason, counted as
+skipped, no request), `revokeStep.exp` and the ended-grant skip in `ungrantBits`, the pin. Tests:
+`TestTasksWriteScopedToARepository` (issue rows), `TestScopedAddTaskPinsRepositoryID`,
+`TestRevokeRoleKeepsTheExpiry`, `TestAuthorizeRefusedAfterGrantExpires`,
+`TestSyncNeverTouchesAnIssueOfAnotherRepository`.
