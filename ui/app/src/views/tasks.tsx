@@ -9,11 +9,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { agoText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
-import { Avatar, Dot, EYEBROW, Facts, FIELD, InspectorHead, KeyHint, Note, outlineButton, Pill, PICKED, primaryButton, ReadFailed, Seg } from "../parts.tsx";
+import { Avatar, Dot, EYEBROW, Facts, FIELD, InspectorHead, KeyHint, Note, outlineButton, Pill, PICKED, primaryButton, ReadFailed, Seg, useHashQuery } from "../parts.tsx";
 import { useDevMode } from "../devmode.ts";
 import {
   closed,
   columns,
+  defaultScope,
+  emptyText,
+  parseScope,
+  rememberScope,
+  storedScope,
+  type Scope,
   conflictOf,
   moveSettled,
   planNote,
@@ -77,7 +83,10 @@ function Board({ scope }: { scope: string }) {
   const [next, setNext] = useState<Set<string>>(new Set());
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
-  const [mode, setMode] = useState<"children" | "tree">("children");
+  // The choice: the address (`?show=`) wins, then this browser's last choice, then what the tree looks like.
+  const { params, set: setQuery } = useHashQuery();
+  const [kept, setKept] = useState<Scope | null>(() => storedScope());
+  const asked = parseScope(params.get("show")) ?? kept;
   const [layout, setLayout] = useState<"board" | "plan">("board");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -182,6 +191,15 @@ function Board({ scope }: { scope: string }) {
     };
   }, [load]);
 
+  const mode: Scope = asked ?? (tasks ? defaultScope(tasks, scope) : "children");
+  const setMode = useCallback(
+    (m: Scope) => {
+      rememberScope(m);
+      setKept(m);
+      if (params.has("show")) setQuery({ show: m });
+    },
+    [params, setQuery],
+  );
   const byId = useMemo(() => new Map((tasks ?? []).map((t) => [t.id, t])), [tasks]);
   const title = useCallback((id: string) => byId.get(id)?.title ?? view?.path.find((p) => p.id === id)?.title ?? id, [byId, view]);
   const rolls = useMemo(() => rollups(tasks ?? []), [tasks]);
@@ -441,7 +459,7 @@ function Board({ scope }: { scope: string }) {
                           />
                         ))
                       ) : (
-                        <p className="text-muted-foreground/80 rounded-lg border border-dashed px-2 py-2 text-center text-[12px]">Nothing here</p>
+                        <Empty text={emptyText(mode === "children" && !picked.size ? tasks : [], scope, c.k)} onDeeper={() => setMode("tree")} />
                       )}
                     </div>
                   </section>
@@ -897,6 +915,18 @@ function Inspector({
         </div>
       )}
     </aside>
+  );
+}
+
+/** An empty column: why, when its tasks sit one level down, and a way in. */
+function Empty({ text, onDeeper }: { text: { text: string; deeper: boolean }; onDeeper: () => void }) {
+  const cls = "text-muted-foreground/80 rounded-lg border border-dashed px-2 py-2 text-center text-[12px]";
+  return text.deeper ? (
+    <button type="button" title="Show every level" onClick={onDeeper} className={cn(cls, "hover:bg-accent hover:text-foreground w-full [overflow-wrap:anywhere]")}>
+      {text.text}
+    </button>
+  ) : (
+    <p className={cls}>{text.text}</p>
   );
 }
 
