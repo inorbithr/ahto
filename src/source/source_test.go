@@ -938,3 +938,68 @@ func TestWarmedAfterWarmUp(t *testing.T) {
 	_ = f.srv.Close()
 	<-f.srv.Warmed() // Close after the close: no double close
 }
+
+// TestCachedKeptAcrossStates: an answer of cachedKept is read from s.kept by a call in a state
+// whose own cache is cold, and under one key for HEAD, the default and the commit's id (#1368).
+func TestCachedKeptAcrossStates(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	calls := 0
+	ask := func(commit string) {
+		t.Helper()
+		_, err := cachedKept(ctx, f.srv, "GetFileSummary", "", &sourcev1.GetFileSummaryRequest{Commit: commit, Top: 10},
+			func(*state, *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
+				calls++
+				return &sourcev1.GetFileSummaryResponse{Files: 7}, nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask("")
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	head, err := st.repos[st.reposOf()[0].Row.RepoID].Head(ctx, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.cache = newLRU(cacheEntries, 0) // a new state starts with a cold cache
+	ask("HEAD")
+	st.cache = newLRU(cacheEntries, 0)
+	ask(string(head))
+	if calls != 1 {
+		t.Errorf("fn ran %d times, want 1", calls)
+	}
+}
+
+// TestListHistoryTokenScope: a page token carries the scope of the call that asked, also when
+// the first page was kept by an earlier call that named the repository another way (#1368).
+func TestListHistoryTokenScope(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	id := st.reposOf()[0].Row.RepoID
+	byID, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id, PageSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byEmpty, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{PageSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byID.GetNextPageToken() == "" || byID.GetNextPageToken() == byEmpty.GetNextPageToken() {
+		t.Fatalf("tokens %q and %q: want two tokens of their own scopes", byID.GetNextPageToken(), byEmpty.GetNextPageToken())
+	}
+	for _, req := range []*sourcev1.ListHistoryRequest{{Repo: id, PageSize: 1, PageToken: byID.GetNextPageToken()}, {PageSize: 1, PageToken: byEmpty.GetNextPageToken()}} {
+		if _, err := f.srv.ListHistory(ctx, req); err != nil {
+			t.Errorf("the next page of %v: %v", req, err)
+		}
+	}
+}

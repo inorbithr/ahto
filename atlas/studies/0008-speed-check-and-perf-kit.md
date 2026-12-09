@@ -143,6 +143,10 @@ context deadline exceeded". The lint task and `mise.toml` are this session's.
   4. `TestStreamTimeLapse` called the Arrow binary in the build without
      `-tags=duckdb_arrow` (the `test:plain` task), where it answers Unimplemented.
 
+The history answer is kept with its raw next position and the page token is encoded per call, because a
+token carries the scope of the request that asked (the first build of this change kept a token of another
+scope; the REST bodies of main and this change are identical for the five calls compared, php and geth).
+
 **Decided and built.**
 
 - `.golangci.yml`: `run.timeout: 15m`. `.github/workflows/ci.yml`: the job may run 30
@@ -186,6 +190,10 @@ DuckDB (about 11 ms) and `engine.views` (41 to 82 ms). `engine.views` was one
 `CREATE VIEW` per lake table plus four macros, and DuckDB binds each one when it is
 created, so it reads the footer of every Parquet file in the lake before the first
 query. No amount of trimming gets a process that links DuckDB down to 17 ms.
+
+The history answer is kept with its raw next position and the page token is encoded per call, because a
+token carries the scope of the request that asked (the first build of this change kept a token of another
+scope; the REST bodies of main and this change are identical for the five calls compared, php and geth).
 
 **Decided and built.**
 
@@ -830,6 +838,74 @@ Repro: run the script with `MAXLOAD=0 WAIT=1` and send SIGTERM to its `sleep` ch
 |---|---|---|---|
 | Before | 143 | 0 s | `Terminated: 15 sleep 60` |
 | After | 0 | 60 s (the deadline) | `load 3.59 is above 0; skipped, the last file stays` |
+
+## The first file summary, history and authors read after a start or a crawl (2026-12-09, issue 1368)
+
+**Asked.** The demo's GetFileSummary took 10.5 s (torvalds/linux) to 17.7 s (rust-lang/rust) cold
+and up to about 5 s warm; ListHistory and ListAuthors took 10 to 17.7 s cold and 0.3 to 0.9 s
+warm (the UI session's runs of 2026-12-09, issue 1368). Why, and how to remove the cold wait.
+
+**Read in the code.**
+
+- `FileSummary` (`src/query/workbench.go:163`) runs the whole StatsQuery as one materialized
+  query: every file of the tree joined to `blobs` and `file_versions`, and the per-path changes
+  joined to the first-parent chain, grouped by path. It is a full pass over the repository's
+  change rows for every call, so its warm cost is its compute cost, not a cache miss.
+- The first call on a state also builds what the query layer keeps in memory per repository
+  and per state: the commit graph (`graphLocked`, `src/query/graph.go:40`), the first-parent
+  chain (`chain`, `src/query/browse.go:1211`) and the author columns over the graph
+  (`peopleLocked`, `src/query/graph.go:135`). The warm-up before this change loaded the
+  graph and the chain (`WarmChain`) and the mailmap (`WarmAuthors`), not the authors.
+- The answer caches of the calls (`cached`, `src/source/service.go`) belong to one state. A
+  manifest (a crawl of any repository, a sync that found nothing) starts a new state with a cold
+  cache and new `query.Repo` values, so these three answers were computed again for a
+  repository whose snapshot had not changed. `GetFile` already kept its answer across
+  states (`s.kept`, issue 348, ADR 0041); these three did not. The repository stats warm
+  (`readStats`, `src/source/repositories.go`) runs the same three queries once per
+  snapshot and month, but keeps only its own numbers, not the answers.
+
+**Measured here (Mac, own scratch lake, `GOMEMLIMIT` 2500 MiB, query 2 GB, search 512 MiB).**
+Repositories: php/php-src (151,756 commits) and ethereum/go-ethereum (17,587 commits), one
+build of main (base) and one of this change (pr), first call after the port opened, then the
+second and third. The demo's 10 to 18 s did not reproduce at this size: the lake here is
+smaller than rust's and linux's, and on the public demo (curl, 2026-12-09, read-only, two calls each) the
+first call took 1.3 to 1.6 s for files/summary, 0.8 s for history and 0.5 to 3.8 s for
+authors (linux), the second 0.2 to 1.0 s, so the table is the effect of the
+change on this host, not the demo's figure.
+
+| php-src, first call | main | this change |
+|---|---|---|
+| after a start: files/summary | 0.20 to 0.73 s | 0.0008 s |
+| after a start: history | 0.06 to 0.11 s | 0.0008 s |
+| after a start: authors | 0.012 to 0.016 s | 0.010 s |
+| after a new manifest (another repository crawled): files/summary | 0.25 s | 0.0007 s |
+| after a new manifest: history | 0.18 s | 0.0008 s |
+| after a new manifest: authors | 0.17 s | 0.006 s |
+
+The second and third call took 1 to 25 ms on both builds. go-ethereum: files/summary 0.27 to 0.30 s
+on main after a start and 0.12 s after a new manifest, 0.002 s with the change.
+
+The history answer is kept with its raw next position and the page token is encoded per call, because a
+token carries the scope of the request that asked (the first build of this change kept a token of another
+scope; the REST bodies of main and this change are identical for the five calls compared, php and geth).
+
+**Decided and built.** The three answers are kept across states and the first reader never
+computes them: `cachedKept` (`src/source/service.go`) is `cached` plus `s.kept`, keyed by
+lake, repository, snapshot, author logins files, public mode and the request with the
+repository and the commit resolved (so a call by name, by id, by HEAD or by branch, and
+`top` 0 or 10, is one answer). `warmAnswers` (`src/source/source.go`) asks the three with
+only the repository after the heads are indexed, inside the heavy slot the author warm-up
+already holds, so the warm-up never runs beside a security warm or an index build, and a new manifest with an
+unchanged snapshot finds them kept. Memory: `s.kept` is the existing bounded cache (1024
+entries, answer_memory bytes); a summary is a few KB, an authors answer grows with the
+number of authors.
+
+**Not done, and why.** FileSummary's warm time for a path other than the root, or a `top`
+other than 10, is still its compute cost, and a request unlike the warm-up's is computed
+once per snapshot. Making the compute itself cheaper (the changes join) was not tried: it
+needs the rust and linux lakes to measure, which this run did not have. `readStats` still
+runs FileSummary, Authors and History a second time for the same snapshot; sharing its
+result with the answers above is a follow-up.
 
 ## Next
 

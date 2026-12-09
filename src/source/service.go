@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -336,7 +337,9 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	if err != nil {
 		return nil, err
 	}
-	return cached(ctx, s, "ListHistory", repo, req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
+	// The kept answer holds the raw next position: a page token carries the scope of the
+	// request that asked, which a call by another name or commit must not inherit.
+	out, err := cachedKept(ctx, s, "ListHistory", repo, req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -349,19 +352,22 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if err != nil {
 			return nil, err
 		}
-		if next != "" {
-			next = paging.Encode(paging.KindCommit, scope, next)
-		}
 		lg, err := r.Logins(ctx)
 		if err != nil {
 			return nil, err
 		}
-		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
+		page := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
-			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load(), lg))
+			page.Commits = append(page.Commits, commitSummary(&commits[i], s.public.Load(), lg))
 		}
-		return out, nil
+		return page, nil
 	})
+	if err != nil || out.GetNextPageToken() == "" {
+		return out, err
+	}
+	out = proto.CloneOf(out)
+	out.NextPageToken = paging.Encode(paging.KindCommit, scope, out.GetNextPageToken())
+	return out, nil
 }
 
 // GetCommit returns a commit and its changes against its first parent.
@@ -556,6 +562,45 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 	}
 	st.cache.add(k, out)
 	return out, nil
+}
+
+// cachedKept is cached whose answer also outlives the state, in s.kept. A new manifest (a
+// crawl of another repository, a sync that found nothing) starts a state with a cold cache and
+// new query repositories, yet an answer that follows the repository's snapshot, the author
+// logins files and the lake alone is the same in it, as file's is (issue 348, ADR 0041). So the
+// first call after such a manifest reads it from s.kept, not from the lake again: ListHistory,
+// ListAuthors and GetFileSummary took 10 to 18 s on the largest demo repositories (#1368).
+func cachedKept[T proto.Message](ctx context.Context, s *Server, method, repo string, req proto.Message, fn func(*state, *query.Repo) (T, error)) (T, error) {
+	return cached(ctx, s, method, repo, req, func(st *state, r *query.Repo) (T, error) {
+		var zero T
+		// The key names the repository and the commit as they resolve, so a call by name, by
+		// HEAD, by branch or by the commit's id reads one answer, and so does the warm-up's.
+		same := proto.Clone(req)
+		f := same.ProtoReflect().Descriptor().Fields()
+		if fd := f.ByName("commit"); fd != nil {
+			commit, err := commitArg(ctx, r, same.ProtoReflect().Get(fd).String())
+			if err != nil {
+				return zero, err
+			}
+			same.ProtoReflect().Set(fd, protoreflect.ValueOfString(string(commit)))
+		}
+		if fd := f.ByName("repo"); fd != nil {
+			same.ProtoReflect().Set(fd, protoreflect.ValueOfString(r.Row.RepoID))
+		}
+		key, err := proto.MarshalOptions{Deterministic: true}.Marshal(same)
+		if err != nil {
+			return zero, StatusOf(err)
+		}
+		ck := strings.Join([]string{method, st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, strconv.FormatBool(s.public.Load()), string(key)}, "\x00")
+		if v, ok := s.kept.get(ck); ok {
+			return v.(T), nil
+		}
+		out, err := fn(st, r)
+		if err == nil {
+			s.kept.add(ck, out)
+		}
+		return out, err
+	})
 }
 
 func treeEntry(e query.Entry, hide bool, lg query.Logins) *sourcev1.TreeEntry {

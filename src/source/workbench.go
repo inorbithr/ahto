@@ -67,7 +67,10 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 	if err != nil {
 		return nil, err
 	}
-	return cached(ctx, s, "GetFileSummary", repo, req, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
+	// top 0 and the default are one answer.
+	key := proto.CloneOf(req)
+	key.Top = int32(top) //nolint:gosec // top is 1 to maxTop
+	return cachedKept(ctx, s, "GetFileSummary", repo, key, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -93,7 +96,7 @@ const defaultTop, maxTop = 10, 50
 
 // ListAuthors lists the authors of the commits that change a path.
 func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsRequest) (*sourcev1.ListAuthorsResponse, error) {
-	return cached(ctx, s, "ListAuthors", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListAuthorsResponse, error) {
+	return cachedKept(ctx, s, "ListAuthors", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListAuthorsResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
