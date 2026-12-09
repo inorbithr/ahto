@@ -39,7 +39,7 @@ func peerBench(t *testing.T, fp FixPeer, arms ...string) (*bench, Task, *history
 		Text: "Make f.txt say fixed.", Tests: []string{"check.sh"}, TestCmd: "sh check.sh"}
 	plain := &historytest.Agent{Answer: func(string) string { return "done" }}
 	abs, _ := filepath.Abs(lakeDir)
-	b := &bench{f: RunOptions{Lake: lakeDir, Arms: arms, Model: "m", MaxTurns: 5, Work: t.TempDir(), FixPeer: fp}, stderr: os.Stderr,
+	b := &bench{f: RunOptions{GraderNetworkOpen: true, Lake: lakeDir, Arms: arms, Model: "m", MaxTurns: 5, Work: t.TempDir(), FixPeer: fp}, stderr: os.Stderr,
 		clones: map[string]string{id: clone}, lakeAbs: abs, plain: plain, withAhto: plain}
 	return b, task, plain
 }
@@ -152,7 +152,7 @@ func TestFixPeerCutPerBase(t *testing.T) {
 	t2 := Task{ID: "fix-2", Family: Fix, Repo: "acme/f", RepoID: id, Commit: base2, Date: "2020-01-02T00:00:00Z", Fix: fix2, Text: "fix g", Tests: []string{"check2.sh"}, TestCmd: "sh check2.sh"}
 	peer := &fakeRuns{}
 	abs, _ := filepath.Abs(lakeDir)
-	b := &bench{f: RunOptions{Lake: lakeDir, Arms: []string{FilesGitAhto}, Model: "m", Work: t.TempDir(), FixPeer: FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}},
+	b := &bench{f: RunOptions{GraderNetworkOpen: true, Lake: lakeDir, Arms: []string{FilesGitAhto}, Model: "m", Work: t.TempDir(), FixPeer: FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}},
 		stderr: os.Stderr, clones: map[string]string{id: clone}, lakeAbs: abs}
 	gittest.Git(t, clone, "checkout", "-q", "--detach", base1)
 	if err := b.setupFixPeer(context.Background(), []Task{t1, t2}); err != nil {

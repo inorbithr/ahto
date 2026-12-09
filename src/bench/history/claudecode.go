@@ -133,7 +133,9 @@ func parseLogin(b []byte) (Login, error) {
 // scrubbedEnv is the environment claude runs in here: ahto's childenv allow list and the
 // config folder, so no credential of this shell reaches it.
 func scrubbedEnv() []string {
-	return childenv.Build(os.Environ(), slices.Concat(childenv.Base, []string{"CLAUDE_CONFIG_DIR"}))
+	return slices.DeleteFunc(childenv.Build(os.Environ(), slices.Concat(childenv.Base, []string{"CLAUDE_CONFIG_DIR"})), func(kv string) bool {
+		return strings.HasPrefix(kv, "SSH_AUTH_SOCK=")
+	})
 }
 
 // CheckLogin runs `claude auth status` (no model call) and refuses a login that is not a
@@ -313,7 +315,7 @@ func FirstCall(ctx context.Context, o ClaudeOptions, stdout io.Writer) error {
 	start := time.Now()
 	ctx, onInit, keyErr, cancel := guardKey(ctx)
 	defer cancel()
-	ch, err := a.Run(ctx, agent.Task{Prompt: "Reply with the single word: ok", Model: o.Model, Tools: []string{}, MaxTurns: 1, Isolated: true, OnInit: onInit})
+	ch, err := a.Run(ctx, agent.Task{Prompt: "Reply with the single word: ok", Model: o.Model, Tools: []string{}, MaxTurns: 1, Isolated: true, OnInit: onInit, DropEnv: claudeDropEnv})
 	if err != nil {
 		return err
 	}
@@ -525,6 +527,9 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 
 	b := &bench{f: o.RunOptions, stderr: stderr, truths: truths, lakeAbs: lakeAbs, ahtoTools: tools, readOnly: readOnly, guarded: true}
 	b.f.Work = work
+	if err := b.setupGrader(ctx, ts); err != nil {
+		return err
+	}
 	if sh, err := exec.LookPath("bash"); err == nil { // as Run: Bash without the user's aliases
 		_ = os.Setenv("SHELL", sh)
 	}

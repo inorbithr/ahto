@@ -136,7 +136,8 @@
       "tests/test_time.py"
     ],
     "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_time.py",
-    "category": "one-file"
+    "category": "one-file",
+    "lang": "python"
   },
   {
     "id": "fix-humanize-naturaltime-overflow",
@@ -151,7 +152,8 @@
       "tests/test_time.py"
     ],
     "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_time.py",
-    "category": "one-file"
+    "category": "one-file",
+    "lang": "python"
   },
   {
     "id": "fix-humanize-intword-large-rollover",
@@ -166,7 +168,8 @@
       "tests/test_number.py"
     ],
     "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_number.py -k intword",
-    "category": "iterate"
+    "category": "iterate",
+    "lang": "python"
   },
   {
     "id": "fix-humanize-metric-carry-digits",
@@ -181,6 +184,7 @@
       "tests/test_number.py"
     ],
     "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_number.py -k metric",
-    "category": "iterate"
+    "category": "iterate",
+    "lang": "python"
   }
 ]

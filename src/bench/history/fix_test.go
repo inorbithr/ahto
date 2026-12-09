@@ -52,7 +52,7 @@ func TestGradeFix(t *testing.T) {
 	if got := task.Prompt(); got != task.Text {
 		t.Fatalf("prompt = %q", got)
 	}
-	b := &bench{f: RunOptions{Lake: lake}}
+	b := &bench{f: RunOptions{Lake: lake, GraderNetworkOpen: true}}
 	clone := func() string {
 		dir := filepath.Join(root, "clone-"+t.Name()+base[:4])
 		_ = os.RemoveAll(dir)

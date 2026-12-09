@@ -71,7 +71,7 @@ type Task struct {
 	Since string `json:"since,omitempty"` // hot_spot: the window, committer dates, RFC 3339
 	Until string `json:"until,omitempty"`
 	Last  int    `json:"last,omitempty"` // lookup recent_hot: the last N non-merge commits
-	Lang  string `json:"lang,omitempty"` // lookup: "rust" for a Rust repository; empty is Go
+	Lang  string `json:"lang,omitempty"` // "rust" for a Rust repository, "python" for a Python fix task; empty is Go
 	Line  int    `json:"line,omitempty"` // held_out line_author: the line number
 	Max   int    `json:"max,omitempty"`  // hard co_change: commits that change more files than this do not count
 
@@ -84,6 +84,9 @@ type Task struct {
 	Tests    []string `json:"tests,omitempty"`
 	TestCmd  string   `json:"test_cmd,omitempty"`
 	Category string   `json:"category,omitempty"` // one-file, multi-file or iterate
+	// TestEnv names more bench variables the test command may see, on top of PATH and its
+	// language's toolchain names (grader.go); the grader gets no other.
+	TestEnv []string `json:"test_env,omitempty"`
 
 	// FoldCase (shared_people): the question says two author emails that differ only in
 	// letter case are one person, the rule the truth already applies (it lower-cases every

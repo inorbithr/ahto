@@ -64,7 +64,7 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done, proxy.token)
+	return a.start(ctx, t, args, dropEnv(a.env(proxy), t.DropEnv), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done, proxy.token)
 }
 
 // privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a
@@ -177,6 +177,17 @@ func (a *claudeAgent) env(proxy keyRoute) []string {
 	// A subscription signs in through the CLI's own config, or a token from
 	// `claude setup-token`.
 	return childEnv([]string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}, nil)
+}
+
+// dropEnv is env without the variables named in drop.
+func dropEnv(env, drop []string) []string {
+	if len(drop) == 0 {
+		return env
+	}
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(drop, k)
+	})
 }
 
 // claudeMCP is the --mcp-config JSON for the configured servers.

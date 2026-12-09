@@ -112,6 +112,9 @@ type Task struct {
 	// temp folder, no network, and no unsandboxed escape. Bash then runs without asking;
 	// Allow and Deny still decide every other tool.
 	Sandboxed bool
+	// DropEnv names variables a claude run does not get, though its environment would
+	// otherwise carry them (SSH_AUTH_SOCK, CLAUDE_CODE_OAUTH_TOKEN). The bench uses it.
+	DropEnv []string
 	// BudgetUSD is the most dollars the run may spend; claude stops it past that. Zero is
 	// no limit.
 	BudgetUSD float64

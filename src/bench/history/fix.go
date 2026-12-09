@@ -6,14 +6,12 @@ package history
 // Write, and each run works in its own copy of the clone, because the run changes it.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -35,9 +33,12 @@ func (b *bench) runFix(ctx context.Context, rec Record, t Task, at agent.Task, a
 	if err != nil {
 		return rec, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() { _ = os.RemoveAll(dir); removeHome(graderHome(dir)) }()
 	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", "--no-hardlinks", b.clones[t.RepoID], dir).CombinedOutput(); err != nil { //nolint:gosec // git with paths the bench made
 		return rec, fmt.Errorf("copying the clone: %w: %s", err, shorten(string(out), 200))
+	}
+	if err := b.prefetchFix(ctx, t, dir); err != nil { // before the agent: the grader has no network
+		return rec, err
 	}
 	at.Dir = dir
 	return b.execute(ctx, rec, t, at, a, nil)
@@ -60,14 +61,7 @@ func (b *bench) gradeFix(ctx context.Context, t Task, dir string) (string, bool)
 			return err.Error(), false
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, fixTestTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", t.TestCmd) //nolint:gosec // the task's own command
-	cmd.Dir = dir
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	return tail(strings.TrimSpace(out.String()), 600), err == nil
+	return b.runGrader(ctx, t, dir)
 }
 
 // FixPeer sends the with-ahto arm (files_git_ahto) of the fix family to a peer's sandbox
@@ -220,6 +214,7 @@ func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, er
 	res, err := DispatchFix(ctx, FixDispatch{
 		Client: b.peer.Client, Peer: b.peer.Peer, Model: b.f.Model, MaxTurns: b.f.MaxTurns,
 		Lake: cut.lake, Mirror: cut.mirror, Clone: b.clones[t.RepoID], Work: b.f.Work, Git: cut.lake.Settings().Git,
+		Prefetch: func(ctx context.Context, dir string) error { return b.prefetchFix(ctx, t, dir) },
 	}, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: cut.mirror, Base: t.Commit, Fix: t.Fix, Prompt: t.Prompt()},
 		func(ctx context.Context, dir string) (string, bool) { return b.gradeFix(ctx, t, dir) })
 	rec.Seconds, rec.Usage, rec.Reply = time.Since(start).Seconds(), res.Usage, tail(res.Summary, 600)

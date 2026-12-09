@@ -43,6 +43,11 @@ var profile = []string{
 	"source_list_history", "source_get_file", "function_call",
 }
 
+// claudeDropEnv are the two variables of the allow list (childenv.Base, agent.claude env) that a
+// bench run's claude does not get: the ssh agent (a way to act as the user elsewhere) and a
+// token from `claude setup-token` (the arms use the CLI's own login).
+var claudeDropEnv = []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN"}
+
 // filesTools are the plain git arms' tools. Bash runs in Claude Code's sandbox: it writes
 // only to the clone and the temp folder, reaches no network and cannot leave the sandbox,
 // so pipes, xargs and awk work as they do for any sandboxed user. Bash is allowed outright
@@ -160,6 +165,9 @@ type RunOptions struct {
 	RunUSD float64
 	// FixPeer sends the with-ahto arm of the fix family to a peer (fix.go); zero keeps the host.
 	FixPeer FixPeer
+	// GraderNetworkOpen says the fix family's grader may use the network. Without it the
+	// grader runs with no network (grader.go) and the bench refuses where that cannot be enforced.
+	GraderNetworkOpen bool
 }
 
 // writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
@@ -199,6 +207,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.BoolVar(&o.FixPeer.LakeServed, "peer-lake-served", false, "your promise that the peer serves each task's cut from -peer-lake and no other lake; -peer is refused without it (#1355)")
 	fs.StringVar(&o.ScratchLake, "scratch-lake", "", "fix tasks: a folder of your own (mode 0700) where each files_git_ahto run gets its own scratch gateway on this host, with p2p off and no node key, serving the task's cut and nothing else; its folder and process are removed after the run (RFC 0031, issue 1355)")
 	fs.StringVar(&o.ScratchBin, "scratch-bin", "", "the ahto binary the scratch gateways run (default this one)")
+	fs.BoolVar(&o.GraderNetworkOpen, "grader-network-open", false, "fix tasks: the grader's test command keeps the network; without this it runs with none, and the bench refuses where that cannot be enforced")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -325,6 +334,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		}
 	}
 	if err := b.setupFixPeer(ctx, ts); err != nil {
+		return err
+	}
+	if err := b.setupGrader(ctx, ts); err != nil {
 		return err
 	}
 	if err := b.setupScratch(ts); err != nil {
@@ -547,6 +559,7 @@ var errDirty = errors.New("a run changed its clone")
 // reading of the lake, whose mirrors hold history past the pin.
 func (b *bench) files(at *agent.Task, t Task) {
 	at.Dir, at.Tools, at.Sandboxed = b.clones[t.RepoID], filesTools, true
+	at.DropEnv = claudeDropEnv
 	if t.Family == Fix { // the agent edits the clone and runs the tests itself
 		at.Tools = append(slices.Clone(filesTools), "Edit", "Write")
 	}
