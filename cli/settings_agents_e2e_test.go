@@ -142,11 +142,11 @@ func TestSettingsCustomAgentAndMCPEndToEnd(t *testing.T) {
 		// A failing endpoint is an error without the key.
 		failing.Store(true)
 		r := loopback(t, h, http.MethodPost, "/v1/agents/acme/ask", `{"prompt":"ping"}`)
-		if r.code == http.StatusOK {
-			t.Errorf("a failing endpoint answered 200")
+		if r.code != http.StatusConflict {
+			t.Errorf("a failing endpoint answered %d, want 409", r.code)
 		}
-		// ahto relays the provider message as it came; a provider that echoes the key is its own leak (follow-up).
-		t.Logf("failing ask: %d", r.code)
+		// A provider that echoes the key in its error is redacted by #1325 (issue 1321); this
+		// fake endpoint's error does not carry the key.
 	})
 
 	// 3. Add an MCP server with a header secret, save, restart: the secret never comes back.
