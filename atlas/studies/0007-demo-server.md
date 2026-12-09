@@ -2770,3 +2770,10 @@ Relation to the exit 0 at 01:35:52Z (#1334): no link was found. The #1334 invest
 out the worker child and found no exit-0 path in ahto. Tini makes PID 1 behaviour standard,
 but it is not shown to be the cause of that exit, and this change is not claimed to fix it.
 That exit stays unexplained and is tracked in #1334.
+
+Proof after the merge (2026-12-09): the local gateway on a Mac (arm64, Docker Desktop) rebuilt
+from main at 65f1c11c with a full multi-stage build of the real Dockerfile. It runs that image
+since 10:27:43Z: healthy after 17 s of downtime, 0 restarts, PID 1 is `/sbin/tini -- ahto
+serve` with the git children under it, and its log has no panic or error line. The demo
+deploy of the same commit is not a container, so tini does not apply there; its checks after
+the deploy were clean (readyz 200, both sites 200, 0 absolute paths in settings).
