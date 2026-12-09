@@ -2974,7 +2974,7 @@ gate (#1301), a per-run credential read on one repository (#1307), and the opt-i
    pin. For a fix task that is not a fence. Found by reading `run.go` and `task.go` of #1250;
    not yet shown by a run.
 4. **What the box has** (from the issue's round 1, 2026-12-08; not re-read today, no ssh):
-   48 threads, 247 GB RAM (about 140 GB available), one 16 GB GPU, `/` 105 GB free, `/mnt/build`
+   48 threads, 247 GB RAM (about 140 GB available), one 16 GB GPU, `/` 105 GB free, a scratch disk
    395 GB free, firecracker 1.18.0 and a rootfs with `claude` already in `/var/lib/ahto`, no
    Go or Python in that rootfs. Models already on the host: Qwen4-35B-A3B Q4_K_M, 3 shards,
    32.9 GB (kept); `qwen3-coder:30b`, 18 GB (Ollama); gpt-oss-20b and gpt-oss-120b in the stopped
@@ -3051,7 +3051,7 @@ exact command line are written into this study when the run starts.
 |---|---|---|
 | Wall time | 26 h expected, hard stop at 30 h | see below |
 | New disk | 6 GB for the job's folder; stop at 6 GB | lake 1 GB, image build 3 GB peak (+0.7 GB kept), run copies and caches 1 GB, records 0.5 GB |
-| Free-space floor | stop under 50 GB free on the volume | the job's folder is on `/mnt/build` (395 GB free on 2026-12-08), not `/` |
+| Free-space floor | stop under 50 GB free on the volume | the job's folder is on a scratch disk (395 GB free on 2026-12-08), not `/` |
 | Memory | 77 GB peak (the 120b block), 4 GiB of it the gateway | see "Where the memory peak comes from" |
 | New model downloads | 0 GB | all four models are already on the host |
 
