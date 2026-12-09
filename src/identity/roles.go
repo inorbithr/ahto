@@ -191,7 +191,7 @@ func (s *Service) RevokeRole(ctx context.Context, req *identityv1.RevokeRoleRequ
 		// The roles an entry gave beyond the ones taken back are granted again first, so
 		// that if the ungrant is refused (the last admin) nothing was lost.
 		if st.keep != 0 {
-			if _, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(st.keep), F: [][]byte{st.principal, []byte(st.glob)}}, cur.cred, ""); err != nil {
+			if _, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(st.keep), Expires: st.exp, F: [][]byte{st.principal, []byte(st.glob)}}, cur.cred, ""); err != nil {
 				return nil, err
 			}
 		}
@@ -212,6 +212,7 @@ type revokeStep struct {
 	principal []byte
 	glob      string
 	keep      p2p.RoleSet
+	exp       uint64 // unix seconds the kept grant ends, 0 never: the re-grant carries the entry's own
 }
 
 // ungrant is the step that takes back the entry whose id is grantID: a grant entry, or the
@@ -254,9 +255,12 @@ func (s *Service) ungrantBits(principalID string, names []string) ([]revokeStep,
 		if r.roles&bits == 0 {
 			continue
 		}
+		if r.exp != 0 && uint64(s.now().Unix()) >= r.exp { //nolint:gosec // now is after 1970
+			continue // already over: it gives nothing now, and a re-grant would bring it back
+		}
 		steps = append(steps, revokeStep{
 			draft: p2p.Draft{Kind: p2p.KindUngrant, F: [][]byte{principal(principalID), r.h[:]}},
-			id:    hex.EncodeToString(r.h[:]), join: r.h == adm, principal: principal(principalID), glob: r.glob, keep: r.roles &^ bits,
+			id:    hex.EncodeToString(r.h[:]), join: r.h == adm, principal: principal(principalID), glob: r.glob, keep: r.roles &^ bits, exp: r.exp,
 		})
 	}
 	if len(steps) == 0 {
