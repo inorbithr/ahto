@@ -48,3 +48,12 @@ func TestText(t *testing.T) {
 		})
 	}
 }
+
+func TestValues(t *testing.T) {
+	got := Values(`Authorization: Bearer tok-1234567890 {"k":"a\"bcdefghi"} q=a%22bcdefghi short=ab`,
+		[]string{"tok-1234567890", `a"bcdefghi`, "ab", ""})
+	want := `Authorization: Bearer [secret] {"k":"[secret]"} q=[secret] short=ab`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

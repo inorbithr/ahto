@@ -42,6 +42,12 @@ Found (origin/main 0f3b329, 2026-12-01):
 - The settings API saves these secrets write-only, one map entry at a time, and only while
   `protocol.allow_remote` is off. A gateway remote clients can reach, and a public one, are
   changed in their config file.
+- 2026-12-09 (issue #1321, found by the #1311 test): a provider may echo the key in its
+  own error body. Every event of a chat agent, the ask error included, and the check
+  reason pass through `redact.Values` with the agent's `api_key` and its MCP header and env
+  values: the value as is, JSON-escaped or URL-encoded becomes `[secret]` (a `Bearer`
+  prefix stays). Values under 8 characters are left alone, they would mangle ordinary
+  text. The CLI agents keep `sandboxRun.scrub`; the peer dispatch path has no local key.
 
 ## Consequences
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -369,5 +370,42 @@ func TestChatStreamShapes(t *testing.T) {
 	base = f.start(t)
 	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "reading the stream") {
 		t.Errorf("big event: %v", err)
+	}
+}
+
+// A provider that echoes the key, or an MCP header value, in its error body: the ask
+// error, the events and the check reason carry a mask, never the value (#1321).
+func TestChatErrorEchoesSecret(t *testing.T) {
+	ctx := context.Background()
+	key := "sk-live-abc123\"def/ghi+jkl"
+	esc, _ := json.Marshal(key)
+	for name, body := range map[string]string{
+		"plain":   `{"error":{"message":"bad key ` + key + `"}}`,
+		"escaped": `{"error":{"message":"bad key ` + string(esc[1:len(esc)-1]) + `"}}`,
+		"raw":     "bad key " + url.QueryEscape(key) + " Bearer " + key,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeChat{status: http.StatusUnauthorized, body: body}
+			cfg := chatCfg(f.start(t))
+			cfg.APIKey = key
+			a := newChat(Grok, cfg, nil, true, nil, "")
+			ch, err := a.Run(ctx, Task{Prompt: "hi"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var all string
+			for e := range ch {
+				all += e.Text + "\n"
+			}
+			all += a.Check(ctx).Reason
+			for _, v := range []string{key, string(esc[1 : len(esc)-1]), url.QueryEscape(key)} {
+				if strings.Contains(all, v) {
+					t.Errorf("%q leaks %q", all, v)
+				}
+			}
+			if !strings.Contains(all, "[secret]") && !strings.Contains(all, "401") {
+				t.Errorf("no error: %q", all)
+			}
+		})
 	}
 }

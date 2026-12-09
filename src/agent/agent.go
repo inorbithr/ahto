@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"time"
 
 	"github.com/inorbithr/ahto/src/runs"
@@ -218,14 +219,17 @@ func Collect(ctx context.Context, ch <-chan Event) (Result, error) {
 type emitter struct {
 	ctx context.Context
 	ch  chan Event
+	// secrets are the agent's configured values; none reaches an event (redact.Values).
+	secrets []string
 }
 
-func newEmitter(ctx context.Context) *emitter {
-	return &emitter{ctx: ctx, ch: make(chan Event, 64)}
+func newEmitter(ctx context.Context, secrets ...string) *emitter {
+	return &emitter{ctx: ctx, ch: make(chan Event, 64), secrets: secrets}
 }
 
 // send delivers one event; false once nobody listens any more.
 func (e *emitter) send(ev Event) bool {
+	ev.Text = redact.Values(ev.Text, e.secrets)
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
@@ -244,7 +248,7 @@ func (e *emitter) finish(text string, err error, code *int) {
 	defer close(e.ch)
 	now := time.Now()
 	if err != nil {
-		ev := Event{Kind: EventError, Text: err.Error(), Time: now}
+		ev := Event{Kind: EventError, Text: redact.Values(err.Error(), e.secrets), Time: now}
 		select {
 		case e.ch <- ev:
 		default:
@@ -253,7 +257,7 @@ func (e *emitter) finish(text string, err error, code *int) {
 			}
 		}
 	}
-	done := Event{Kind: EventDone, Text: text, Time: now, ExitCode: code}
+	done := Event{Kind: EventDone, Text: redact.Values(text, e.secrets), Time: now, ExitCode: code}
 	select {
 	case e.ch <- done:
 	default:

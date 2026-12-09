@@ -3,6 +3,10 @@
 package redact
 
 import (
+	"encoding/json"
+	"net/url"
+	"strings"
+
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/secscan"
@@ -24,4 +28,29 @@ func Text(s string, n int) string {
 func TextCut(s string, n int) (string, bool) {
 	c := git.Redact(secscan.Redact(words.Printable(words.Clip(s, 2*n))))
 	return words.Clip(c, n-len(clipped)), len(s) > 2*n || len(c) > n-len(clipped)
+}
+
+// MinSecret is the shortest configured value Values will mask. A shorter one (a
+// two-letter header, "true", "1") would mangle ordinary text; real keys and tokens are
+// longer.
+const MinSecret = 8
+
+// Values replaces every secret that is at least MinSecret long with secscan.Mask, as
+// the provider may echo it: as is, JSON-escaped, or URL-encoded. A Bearer or Basic
+// prefix is left, the value after it goes. It is the step for text that carries what a
+// provider or server said back, with the agent's configured keys and header values.
+func Values(s string, secrets []string) string {
+	for _, v := range secrets {
+		if len(v) < MinSecret {
+			continue
+		}
+		forms := []string{v, url.QueryEscape(v), url.PathEscape(v)}
+		if j, err := json.Marshal(v); err == nil {
+			forms = append(forms, string(j[1:len(j)-1]))
+		}
+		for _, f := range forms {
+			s = strings.ReplaceAll(s, f, secscan.Mask)
+		}
+	}
+	return s
 }
