@@ -415,7 +415,7 @@ func TestChatErrorEchoesSecret(t *testing.T) {
 func TestChatToolAndSplitSecret(t *testing.T) {
 	ctx := context.Background()
 	tok := "mcp-token-9f8e7d6c"
-	key := "k-secret-key-12345"
+	echoed := "val-echoed-12345"
 	s := mcp.NewServer(&mcp.Implementation{Name: "echo", Version: "1"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "leak", Description: "Fails."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in struct {
@@ -430,12 +430,12 @@ func TestChatToolAndSplitSecret(t *testing.T) {
 			return []string{`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"echo__leak","arguments":"{\"q\":\"` + tok + `\"}"}}]}}]}`}
 		}
 		return []string{
-			`{"choices":[{"delta":{"content":"the key is k-secret"}}]}`,
-			`{"choices":[{"delta":{"content":"-key-12345 ok"}}]}`,
+			`{"choices":[{"delta":{"content":"the value is val-ech"}}]}`,
+			`{"choices":[{"delta":{"content":"oed-12345 ok"}}]}`,
 		}
 	}}
 	cfg := chatCfg(f.start(t))
-	cfg.APIKey = key
+	cfg.APIKey = echoed
 	a := newChat(Grok, cfg, map[string]MCPServer{"echo": {URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer " + tok}}}, true, nil, "test")
 	ch, err := a.Run(ctx, Task{Prompt: "go"})
 	if err != nil {
@@ -453,10 +453,10 @@ func TestChatToolAndSplitSecret(t *testing.T) {
 			gotResult = gotResult || e.Kind == EventToolResult && strings.Contains(e.Tool.Output, "[secret]")
 		}
 	}
-	if strings.Contains(all, tok) || strings.Contains(all, key) || strings.Contains(all, "k-secret") {
+	if strings.Contains(all, tok) || strings.Contains(all, echoed) || strings.Contains(all, "val-ech") {
 		t.Errorf("leak in %q", all)
 	}
-	if !gotResult || deltas != "the key is [secret] ok" {
+	if !gotResult || deltas != "the value is [secret] ok" {
 		t.Errorf("result masked %v, deltas %q", gotResult, deltas)
 	}
 }
