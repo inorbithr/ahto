@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # public-safety.sh checks the live public demo and ahto.dev for what must never be public.
 # It fetches each site's page, the scripts and styles it links, the sitemap's pages,
-# robots.txt, the llms files and the demo's repositories API, read-only, and runs
+# robots.txt, the llms files and the demo's repositories and settings APIs, read-only, and runs
 # `ahto security scan --public` over them: secscan's secret rules, home paths, IPv4
 # addresses, email addresses and private markers, plus the private patterns below.
 #
@@ -45,6 +45,7 @@ fetch() {
 	get /llms.txt llms.txt
 	get /llms-full.txt llms-full.txt
 	get /api/v1/source/repositories repos.json
+	get /api/v1/settings settings.json
 	[[ -s $dir/index.html ]] || { echo "public-safety: $site: no page" >&2; return 1; }
 	while read -r u; do
 		i=$((i + 1))
@@ -56,10 +57,29 @@ fetch() {
 	echo "== $site: $(find "$dir" -type f | wc -l | tr -d ' ') files ($i sitemap pages)"
 }
 
+# settings_check <file>: GET /api/v1/settings must show no absolute path and no listen
+# address (issue 1292, ADR 0005). Prints a HIT per row; returns 1 on one.
+settings_check() {
+	[[ -s $1 ]] || return 0
+	python3 -I - "$1" <<'PY'
+import json, re, sys
+hits = 0
+for row in json.load(open(sys.argv[1])).get("settings", []):
+    key = row.get("key", "")
+    for f in ("value", "next_value", "default_value", "source_file"):
+        v = row.get(f) or ""
+        if re.search(r"(^|[\s\[,'\"])(/|~/|[A-Za-z]:[\\/])", v) or (key.endswith("listen") and v):
+            print("HIT settings: %s %s is an absolute path or a listen address" % (key, f))
+            hits += 1
+sys.exit(1 if hits else 0)
+PY
+}
+
 status=0
 for site in "$@"; do
 	dir=$work/${site#*://}
 	fetch "$site" "$dir" || { status=2; continue; }
+	settings_check "$dir/settings.json" || { ((status == 2)) || status=1; }
 	set +e
 	(cd "$dir" && "$AHTO" --log-level error security scan --public --patterns "$PATTERNS" .)
 	code=$?

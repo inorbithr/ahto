@@ -117,6 +117,12 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	if err != nil {
 		return nil, err
 	}
+	if roles&RoleRunsDispatch != 0 && req.GetResource() != "" {
+		// An agent request names no repository, so a scoped grant of it would allow nothing
+		// (atlas/rfc/0047, D3). A task request names tasks, which resolve to a repository, so
+		// tasks.write may be scoped.
+		return nil, status.Error(codes.InvalidArgument, "runs.dispatch is network-wide: leave resource empty")
+	}
 	var expires time.Time
 	if ttl := req.GetTtl().AsDuration(); req.GetTtl() != nil && ttl != 0 {
 		if ttl < 0 || ttl > grantMax || roles&RoleAdmin != 0 {

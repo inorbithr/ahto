@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/skills"
 )
@@ -518,7 +519,7 @@ func TestSetupChoosesAuth(t *testing.T) {
 	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080" {
 		t.Fatalf("auto on, prefix: %v %v %q", err, s.identity, s.helper)
 	}
-	if got := strings.Join(s.proxy, " "); got != "docker exec ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
+	if got := strings.Join(s.proxy, " "); got != "docker exec -i ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
 		t.Fatalf("proxy: %q", got)
 	}
 	s.identity = false
@@ -796,4 +797,262 @@ func TestSetupFindsGrokBuildApp(t *testing.T) {
 	if err := s2.setup(t.Context(), []string{"grok"}); err != nil || !strings.Contains(out2.String(), "grok: not found") {
 		t.Errorf("%v\n%s", err, out2)
 	}
+}
+
+// The prefix runs the proxy, which speaks MCP on stdin: docker and podman exec get -i,
+// one that has it (in any spelling) is left alone, and so is any other command.
+func TestInteractivePrefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker exec ahto":            "docker exec -i ahto",
+		"podman exec -u 0 ahto":       "podman exec -i -u 0 ahto",
+		"docker exec -i ahto":         "docker exec -i ahto",
+		"docker exec -it ahto":        "docker exec -it ahto",
+		"docker exec --interactive a": "docker exec --interactive a",
+		"/usr/bin/docker exec ahto":   "/usr/bin/docker exec -i ahto",
+		"ssh box docker exec ahto":    "ssh box docker exec ahto",
+		"kubectl exec pod --":         "kubectl exec pod --",
+	} {
+		if got := strings.Join(interactivePrefix(strings.Fields(in)), " "); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// fakeExec writes two commands that act like `docker exec`, in one folder: docker, and
+// notdocker. Each hands stdin to the command only when -i is given, else the command reads
+// /dev/null. The command is a tiny MCP server on stdio that answers initialize and tools/list.
+func fakeExec(t *testing.T) (docker, notDocker string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := `#!/bin/sh
+[ "$1" = exec ] && shift
+stdin=0
+if [ "$1" = -i ]; then stdin=1; shift; fi
+shift # the container name
+[ "$1" = ahto ] && shift
+[ "$stdin" = 1 ] || exec < /dev/null
+while IFS= read -r line; do
+  case "$line" in
+    *'"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"fake","version":"0"}}}' ;;
+    *'"tools/list"'*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"x"}]}}' ;;
+  esac
+done
+`
+	for _, n := range []string{"docker", "notdocker"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, "docker"), filepath.Join(dir, "notdocker")
+}
+
+// Issue 1223: setup writes the command it has proved. A docker exec prefix without -i gets
+// it and the entry is written; any other prefix that drops stdin fails the check, and
+// nothing is written.
+func TestSetupProvesTheProxyItWrites(t *testing.T) {
+	docker, notDocker := fakeExec(t)
+	for _, tc := range []struct {
+		name, prefix string
+		wantErr      bool
+	}{
+		{"exec without -i gets it added", docker + " exec ahto", false},
+		{"a prefix that drops stdin is refused", notDocker + " exec ahto", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := fakeSetup(t, "cursor")
+			s.prove = proveStdioMCP
+			if err := s.chooseAuth(t.Context(), "on", tc.prefix); err != nil {
+				t.Fatal(err)
+			}
+			err := s.setup(t.Context(), []string{"cursor"})
+			b, statErr := os.ReadFile(filepath.Join(s.home, ".cursor", "mcp.json"))
+			switch {
+			case tc.wantErr && (err == nil || statErr == nil):
+				t.Fatalf("want a refusal and no file, got err=%v stat=%v", err, statErr)
+			case !tc.wantErr && (err != nil || !strings.Contains(string(b), `"-i"`)):
+				t.Fatalf("want an entry with -i, got err=%v\n%s", err, b)
+			}
+		})
+	}
+}
+
+// The same fake without -i answers nothing: this is the entry the issue found.
+func TestProveStdioMCPFailsWithoutStdin(t *testing.T) {
+	fake, _ := fakeExec(t)
+	if err := proveStdioMCP(t.Context(), []string{fake, "exec", "ahto", "ahto", "mcp-proxy"}); err == nil {
+		t.Fatal("exec without -i must fail the handshake")
+	}
+	if err := proveStdioMCP(t.Context(), []string{fake, "exec", "-i", "ahto", "ahto", "mcp-proxy"}); err != nil {
+		t.Fatalf("exec -i: %v", err)
+	}
+}
+
+// Issue 1223: an existing proxy entry that runs on the host or through exec without -i is
+// rewritten in place when --helper-prefix says otherwise; one with another role is kept.
+func TestSetupRewritesAProxyEntryThatRunsTheOtherWay(t *testing.T) {
+	for _, agent := range []string{"cursor", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			s, out, _ := fakeSetup(t, agent)
+			s.identity, s.prefixed = true, true
+			s.proxy = []string{"docker", "exec", "-i", "ahto", "ahto", "mcp-proxy", "--url", s.url, "--member"}
+			write := func(cmd string, args ...string) {
+				t.Helper()
+				srv := map[string]any{"command": cmd, "args": args}
+				if agent == "cursor" {
+					if err := editJSON(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers", srv); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				quoted := make([]string, len(args))
+				for i, a := range args {
+					quoted[i] = `"` + a + `"`
+				}
+				if err := os.MkdirAll(filepath.Join(s.home, ".codex"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				body := "[mcp_servers.ahto]\ncommand = \"" + cmd + "\"\nargs = [" + strings.Join(quoted, ", ") + "]\n"
+				if err := os.WriteFile(filepath.Join(s.home, ".codex", "config.toml"), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func() string {
+				p := filepath.Join(s.home, ".cursor", "mcp.json")
+				if agent == "codex" {
+					p = filepath.Join(s.home, ".codex", "config.toml")
+				}
+				b, _ := os.ReadFile(p)
+				return string(b)
+			}
+			if err := os.MkdirAll(filepath.Join(s.home, ".cursor"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, old := range map[string][]string{
+				"host":  {"ahto", "mcp-proxy", "--url", s.url, "--member"},
+				"no -i": {"docker", "exec", "ahto", "ahto", "mcp-proxy", "--url", s.url, "--member"},
+			} {
+				write(old[0], old[1:]...)
+				out.Reset()
+				if err := s.setup(t.Context(), []string{agent}); err != nil {
+					t.Fatal(err)
+				}
+				if got := read(); !strings.Contains(got, `"-i"`) || strings.Contains(out.String(), "left it as it is") {
+					t.Errorf("%s: not rewritten:\n%s\n%s", name, got, out)
+				}
+			}
+			// another role stays; the same command stays
+			write("ahto", "mcp-proxy", "--url", s.url, "--grants", "tasks")
+			before := read()
+			if err := s.setup(t.Context(), []string{agent}); err != nil || read() != before {
+				t.Errorf("another role changed: %v\n%s", err, read())
+			}
+			write(s.proxy[0], s.proxy[1:]...)
+			before = read()
+			out.Reset()
+			if err := s.setup(t.Context(), []string{agent}); err != nil || read() != before || !strings.Contains(out.String(), "left it as it is") {
+				t.Errorf("the current command changed: %v\n%s", err, read())
+			}
+		})
+	}
+}
+
+// A command that answers nothing and leaves a grandchild holding the pipes must fail within
+// the timeout, not wait for the grandchild.
+func TestProveStdioMCPTimesOutWithASilentGrandchild(t *testing.T) {
+	old := proveTimeout
+	proveTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { proveTimeout = old })
+	start := time.Now()
+	err := proveStdioMCP(t.Context(), []string{"sh", "-c", "sleep 20 & wait"})
+	if err == nil || time.Since(start) > 10*time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+func TestInteractivePrefixIgnoresFlagValues(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker exec -uadmin ahto":     "docker exec -i -uadmin ahto",
+		"docker exec -eFOO=bin ahto":   "docker exec -i -eFOO=bin ahto",
+		"docker exec -u admin ahto":    "docker exec -i -u admin ahto",
+		"docker exec -w /i ahto":       "docker exec -i -w /i ahto",
+		"docker exec --user bin ahto":  "docker exec -i --user bin ahto",
+		"docker exec -iu admin ahto":   "docker exec -iu admin ahto",
+		"docker exec -u admin -i ahto": "docker exec -u admin -i ahto",
+	} {
+		if got := strings.Join(interactivePrefix(strings.Fields(in)), " "); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Issue 1234: Antigravity (the Gemini CLI's replacement) is found by its app bundle, gets the
+// stdio proxy in ~/.gemini/config/mcp_config.json through the same writer and proof as Cursor,
+// and its skills go to ~/.gemini/config/skills.
+func TestSetupAntigravity(t *testing.T) {
+	apps := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(apps, "Antigravity.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setup := func(t *testing.T, apps string) (*agentSetup, *bytes.Buffer, *[]string) {
+		s, out, _ := fakeSetup(t)
+		s.appDirs = []string{apps}
+		s.identity, s.listen = true, "127.0.0.1:8080"
+		s.proxy = []string{"docker", "exec", "-i", "ahto", "ahto", "mcp-proxy", "--url", s.url, "--member"}
+		s.prefixed = true
+		proved := &[]string{}
+		s.prove = func(_ context.Context, cmd []string) error {
+			*proved = append(*proved, strings.Join(cmd, " "))
+			return nil
+		}
+		return s, out, proved
+	}
+	cfg := func(s *agentSetup) string { return filepath.Join(s.home, ".gemini", "config", "mcp_config.json") }
+
+	t.Run("found by the app, written and proved", func(t *testing.T) {
+		s, _, proved := setup(t, apps)
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(cfg(s))
+		if !strings.Contains(string(b), `"command": "docker"`) || !strings.Contains(string(b), `"-i"`) || len(*proved) != 1 {
+			t.Errorf("entry:\n%s\nproved: %v", b, *proved)
+		}
+		if _, err := os.Stat(filepath.Join(s.home, ".gemini", "config", "skills", "ahto-mcp", "SKILL.md")); err != nil {
+			t.Errorf("skill: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(s.home, ".gemini", "settings.json")); err == nil {
+			t.Error("Gemini CLI's settings.json was written")
+		}
+	})
+	t.Run("not found without the app", func(t *testing.T) {
+		s, _, _ := setup(t, t.TempDir())
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(cfg(s)); err == nil {
+			t.Error("written for an agent that is not there")
+		}
+	})
+	t.Run("a failed proof writes nothing", func(t *testing.T) {
+		s, _, _ := setup(t, apps)
+		s.prove = func(context.Context, []string) error { return errors.New("no answer") }
+		if err := s.setup(t.Context(), nil); err == nil {
+			t.Fatal("want the proof's failure")
+		}
+		if _, err := os.Stat(cfg(s)); err == nil {
+			t.Error("written after a failed proof")
+		}
+	})
+	t.Run("a broken entry is rewritten", func(t *testing.T) {
+		s, _, _ := setup(t, apps)
+		if err := editJSON(cfg(s), "mcpServers", map[string]any{"command": "ahto", "args": []any{"mcp-proxy", "--url", s.url, "--member"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(cfg(s)); !strings.Contains(string(b), `"docker"`) {
+			t.Errorf("not rewritten:\n%s", b)
+		}
+	})
 }

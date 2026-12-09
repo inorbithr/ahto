@@ -58,7 +58,146 @@ A tool's name starts with its group.
 |---|---|---|
 | `source` | Reads the lake: repositories, history, blame, files, search, commits, authors and SQL over every table. Also adds and syncs repositories. | `source_list_history` with `{"repo": "<id>", "path": "src/main.go", "limit": 10}` |
 | `function` | Calls built-in and added functions: `explain_symbol`, `impact`, `relevant_tests`, `explain_change`, `hot_files`, `symbol_history`, `similar_code` and more. | `explain_symbol` with `{"repository": "<id>", "name": "Server.Close"}` |
-| `security` | Advisories, dependency findings and a grade from A to F per repository and commit. | `security_get_posture` with `{"repo": "<id>"}` |
+| `security` | Advisories, dependency findings and a safety status per repository and commit (the API's `grade` field carries it). | `security_get_posture` with `{"repo": "<id>"}` |
+| `task` | A task tree kept in the lake: add, move, link, plan and export tasks. | `task_list_tasks` with `{"repository_id": "<id>"}` |
+| `agent` | Runs and lists the agents that ahto can start. Off by default; see [agents](agents.md). | `agent_list_agents` with `{}` |
+| `debug` | Crashes, traces, logs and probes of the debugger. See [the debugger](debugger.md). | `debug_list_crashes` with `{}` |
+| `settings` | Lists and changes the gateway's settings. | `settings_list_settings` with `{}` |
+| `deps` | The dependency updates ahto would propose. | `deps_list_outdated` with `{"repo": "<id>"}` |
+| `base` | The gateway itself: version, services, update check, status. | `base_get_info` with `{}` |
+| `p2p` | Networks of your own machines. See [networking](networking.md). | `p2p_list_networks` with `{}` |
+| `decide` | Answers a set of questions about a state in one call. | `decide_decide` with `{"questions": {...}}` |
+
+Every call goes to the server as `tools/call` with the tool's `name` and its `arguments`. Pass the repository id that `source_list_repositories` gives. The `source_*` and `security_*` tools take it as `repo`; the built-ins take `repository`; either name works for any tool.
+
+## The core tools
+
+These 16 are what a bare `/mcp` lists. Agents answering questions about code and history call these and almost nothing else.
+
+| Tool | What it does |
+|---|---|
+| `source_list_repositories` | The repositories in the lake, with their ids. Call this first. |
+| `source_run_query` | One read-only SQL `SELECT` over the lake's tables (`source_get_schema` lists them). |
+| `source_list_history` | Commits that changed a file or a folder. |
+| `source_list_authors` | Who changed a file or a folder. |
+| `source_get_blame` | Which commit last changed each line of a file. |
+| `source_get_file` | One file at a commit, or a line range, or the lines that match a pattern. |
+| `source_get_file_summary` | A file's symbols, owners and co-changes, without its text. |
+| `source_get_commit` | One commit: message, author and the files it changed. |
+| `source_find_files` | Files whose path holds a text. |
+| `source_search` | Files, symbols, commits, people and lines of code that hold every word of a text. |
+| `function_call` | Calls a function by name: a built-in or one you added. |
+| `explain_symbol` | A symbol's definition, callers, callees, tests, commits and owners. |
+| `explain_change` | Why the code is as it is: what a diff or paths change, with commits and owners. |
+| `impact` | What a diff, paths or a symbol reach: callers, dependents and tests. With `signatures=yes` each changed symbol carries its `signature` (cut at 300 bytes) and `exported` flag; by default both are empty, which keeps the call fast. |
+| `relevant_tests` | The tests to run for a change, with the command for each. |
+| `hot_files` | The most changed files over the last N commits or a time range. |
+
+## Cut answers
+
+Every tool takes `max_bytes` (49152 by default). An answer that does not fit says `_truncated`, with `next_skip`. Call the tool again with `skip` set to `next_skip` to read the next part. A file read that is cut says `next_start_line` instead.
+
+```json
+{"name": "source_list_history", "arguments": {"repo": "<id>", "path": "src", "skip": 40}}
+```
+
+A client that ignores `_truncated` reads a short list as a whole one, so read it. The details, for lists beside the cut one, are in [How answers are cut](#how-answers-are-cut).
+
+## Public mode
+
+A gateway other people reach runs with `public: true` (see [configuration](configuration.md#public-mode)). In that mode:
+
+- calls that write or reach outside are refused or left out of the tool list;
+- the debugger's rpcs (`debug_*`) are denied, the agent service refuses, and settings cannot be saved;
+- a client's SQL runs with a time limit and a cap on queries at once, and an error says only its kind;
+- email addresses are hidden from query answers (they are hidden in every mode).
+
+`GetInfo` (`base_get_info`) says `public`. A gateway with remote callers allowed (`protocol.allow_remote`) denies the debugger the same way.
+
+## Reference
+
+The rest of this page is the detail: how a tool is made, the lists a client can ask for, the transports, the write token, and signing in.
+
+### How a tool is made
+
+Each rpc is one tool. Its description is the comment of the rpc in the proto file, and its
+input schema is built from the request message. A server stream is collected into one
+answer, up to the limits in `protocol.streams` or `protocol.mcp`.
+
+An MCP answer leaves out every field that holds nothing (`null`, an empty string, an empty
+list or an empty object), for every service. A `0` and a `false` stay, so a count of 0 still
+reads 0. A missing string or list is empty. REST, gRPC and the CLI keep every field.
+
+A tool's hints (read only, destructive, idempotent) follow from the rpc: one served by
+`GET` or marked `NO_SIDE_EFFECTS` reads, one marked `IDEMPOTENT` is idempotent, and a write
+destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself with the
+option `(ahto.base.v1.tool)` from `proto/ahto/base/v1/options.proto`, as the task service
+does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
+
+### The default list
+
+By default `/mcp` and stdio list the 16 [core tools](#the-core-tools), each with its title, the first sentence of its description and the names and types of its fields, and `describe_tools`. The five built-ins `explain_symbol`, `explain_change`, `impact`, `relevant_tests` and `hot_files` are tools of their own: read-only tools that take `repository`, `commit`, `name`, `path`, `paths`, `diff`, `section`, `last`, `since`, `until` and `limit` as top-level arguments and call the same built-in as `function_call` with that name. A call of a built-in needs no write token on a loopback gateway that has one; a call of a function you added with `function add` still does.
+The full list of every tool is about 60 KB, which every session would read before its first call. `describe_tools` with `names` gives those tools in full (schema and description), and with no names it answers the name of every tool the gateway serves. Every tool that `protocol.mcp.allow` and `deny` keep answers when it is called by name on every list, listed or not, and a tool `deny` drops is unknown everywhere. A client that offers the model only the tools the list shows (Claude Code is one) cannot call a tool the list leaves out, whatever `describe_tools` says of it: for that client an unlisted tool does not exist. List the group you need with `/mcp?tools=core+task` (see [Choose a list](#choose-a-list)).
+
+### Choose a list
+
+`/mcp?tools=all` lists every tool, `/mcp?tools=full` every tool in full and
+`/mcp?tools=brief` every tool briefly. `protocol.mcp.default_tools: all` makes the bare
+`/mcp` and stdio list every tool, as before the core default; `core` (or unset) keeps the
+core list. `protocol.mcp.brief: false` makes every list full unless it says `brief`.
+`/mcp?tools=core` names the core list explicitly. It combines with `schema` (the brief
+list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the core
+tools of the `source` group.
+
+A plus adds: `/mcp?tools=core+task` lists the core tools, `describe_tools` and every tool of
+the `task` group on one connection, so one `ahto` entry in Claude Code reaches `source_search`
+and `task_set_state`. Several groups are `core+task+debug`. A comma still narrows, as above, so
+`core,task` is the core tools that are in the `task` group, which is none: a list of one tool.
+Write the plus as `+` or `%2B`; `core+`, `+task`, `core++task` and a keyword after a plus
+(`core+full`) are refused with 400. Without `core` a plus is a comma, so `source+task` is
+`source,task`. `protocol.mcp.default_tools` takes the same value (`core+task`), which is how
+the stdio server (`ahto mcp`) lists a group, since stdio has no query. `ahto setup --tools
+core+task` writes the address with `?tools=core+task` for each agent, and `ahto mcp-proxy
+--url 'http://127.0.0.1:8080/mcp?tools=core+task'` forwards it as written.
+
+`/mcp?repo=<repository>` scopes a client to one repository: on `tools/call`, a tool whose
+input has a `repo` or `repository` argument gets the scope when the call leaves that
+argument out or empty. The scope is a repository id or a name as `source_list_repositories`
+gives it (`owner/name`); an argument the call gives wins over it. It names one repository,
+so a comma is refused with 400, as is a value longer than 200 bytes. It combines with
+`tools`, `/mcp?tools=core&repo=golang/go`, and each scope is its own list in the 64 the
+gateway keeps. A repository the lake does not have answers `not_found` on the call, as the
+same argument would.
+
+`/mcp?repo=<repository>&pin=1` makes the scope a limit, not a default: the connection is a
+read-only window on that one repository, for a caller the gateway cannot scope by a grant,
+such as an agent in a sandbox on a gateway with identity off. What the pin covers:
+
+- **Tools:** a call that names another repository is refused with `invalid_argument`. The
+  name, id and identity key of one repository are the same repository, so a view pinned by
+  name accepts the id and the reverse; the call reaches the tool with the repository as the
+  view wrote it. A call naming `repositories` (several) is refused.
+- **Tools that read across the lake** (no repository argument: `source_list_repositories`,
+  `source_run_query`, `source_get_schema`, `task_*`) are refused.
+- **Writes** (`source_remove_repository`, `source_sync_repository`,
+  `source_set_sync_schedule`, `source_add_repository`) are refused: a pinned connection only
+  reads.
+- **Functions:** `function_call` is refused, because a wasm function may query the whole lake;
+  the direct built-ins (`explain_symbol`, `explain_change`, `impact`, `relevant_tests`,
+  `hot_files`) work on the pinned repository.
+- **Resources:** `ahto://{repo}/{commit}/{path}` serves only the pinned repository (another
+  answers not found); `ahto://schema` is not offered.
+
+`describe_tools` still works. `pin=1` without `repo` is refused with 400, as is any `pin`
+value but `1`, `true`, `0` or `false`.
+
+A tool's name starts with its group.
+
+| Group | What it does | Example arguments |
+|---|---|---|
+| `source` | Reads the lake: repositories, history, blame, files, search, commits, authors and SQL over every table. Also adds and syncs repositories. | `source_list_history` with `{"repo": "<id>", "path": "src/main.go", "limit": 10}` |
+| `function` | Calls built-in and added functions: `explain_symbol`, `impact`, `relevant_tests`, `explain_change`, `hot_files`, `symbol_history`, `similar_code` and more. | `explain_symbol` with `{"repository": "<id>", "name": "Server.Close"}` |
+| `security` | Advisories, dependency findings and a safety status per repository and commit (the API's `grade` field carries it). | `security_get_posture` with `{"repo": "<id>"}` |
 | `task` | A task tree kept in the lake: add, move, link, plan and export tasks. | `task_list_tasks` with `{"repository_id": "<id>"}` |
 | `agent` | Runs and lists the agents that ahto can start. Off by default; see [agents](agents.md). | `agent_list_agents` with `{}` |
 | `debug` | Crashes, traces, logs and probes of the debugger. See [the debugger](debugger.md). | `debug_list_crashes` with `{}` |
@@ -376,6 +515,7 @@ journal. With sign-in on, the tool list leaves out the task writes an agent may 
 |---|---|---|---|
 | `member` (default; `read` is an alias) | `read` | `agent-key` | `mcp-session-member` |
 | `tasks` | `read`, `tasks.write` | `agent-key-tasks` | `mcp-session-tasks` |
+| `source` | `read`, `source.write` | `agent-key-source` | `mcp-session-source` |
 | a list, such as `read,tasks.write` | exactly those (a list equal to a preset is that preset) | `agent-key-` and a short hash of the list | `mcp-session-` and the same hash |
 | `owner` | `network.admin`, with the node's key | none | `mcp-session` |
 

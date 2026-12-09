@@ -32,8 +32,8 @@ const MaxPut = 5 << 30
 type Credentials struct {
 	AccessKeyID     string
 	SecretAccessKey string
-	// SessionToken is set for temporary credentials (R2 temp-access-credentials). It is sent
-	// as x-amz-security-token and signed with the other headers.
+	// SessionToken is set for temporary credentials. It is sent as x-amz-security-token and
+	// signed with the other headers.
 	SessionToken string
 }
 
@@ -45,9 +45,6 @@ type Client struct {
 	// Region is "auto" for R2.
 	Region string
 	Creds  Credentials
-	// Source, when set, is asked for the credentials of every request, so short-lived ones
-	// can be renewed during a long upload; Creds is then ignored. It must not block long.
-	Source func() Credentials
 	HTTP   *http.Client
 	// Attempts is how many times a request that failed in transit or with a 5xx or 429 is
 	// tried; 0 is 3 (see src/retry). Sleep waits between tries; nil waits on a timer that ends with ctx.
@@ -89,7 +86,7 @@ func (c *Client) validate() error {
 	switch {
 	case c.Endpoint == "" || c.Bucket == "":
 		return errors.New("objstore: endpoint and bucket are required")
-	case c.Source == nil && (c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == ""):
+	case (c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == ""):
 		return errors.New("objstore: access key id and secret are required")
 	}
 	return nil
@@ -293,9 +290,6 @@ func (c *Client) sign(req *http.Request, payloadHash string) {
 	req.Header.Set("X-Amz-Date", t.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
 	creds := c.Creds
-	if c.Source != nil {
-		creds = c.Source()
-	}
 	if creds.SessionToken != "" {
 		req.Header.Set("X-Amz-Security-Token", creds.SessionToken)
 	}

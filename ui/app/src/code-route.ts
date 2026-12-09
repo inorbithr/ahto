@@ -185,6 +185,21 @@ export function withQuery(hash: string, patch: Record<string, string | null | un
   return s ? `${path}?${s}` : path;
 }
 
+/** The repository overview's tabs, each its own address (`?tab=`): Overview is no parameter, the others a slug. The
+ *  same `?tab=` the Security lens uses for its own tabs, read with `withQuery`; no second scheme. */
+export const OVERVIEW_TABS = ["Overview", "Activity", "Hot spots", "People", "Security"] as const;
+export type OverviewTab = (typeof OVERVIEW_TABS)[number];
+const OVERVIEW_SLUG: Record<OverviewTab, string | null> = { Overview: null, Activity: "activity", "Hot spots": "hotspots", People: "people", Security: "security" };
+
+/** The overview tab the address at `hash` names (Overview for none or an unknown one). */
+export function overviewTabAt(hash: string): OverviewTab {
+  const t = new URLSearchParams(hash.split("?")[1] ?? "").get("tab");
+  return OVERVIEW_TABS.find((k) => OVERVIEW_SLUG[k] === t && t !== null) ?? "Overview";
+}
+
+/** The address of `hash` with the overview tab `tab` (the other query values stay). */
+export const overviewTabHref = (hash: string, tab: OverviewTab) => withQuery(hash, { tab: OVERVIEW_SLUG[tab] });
+
 /** `refs/heads/main` is `main`, `refs/tags/v1` is `v1`; a full commit id is cut to 12. */
 export function shortRef(ref: string): string {
   if (isCommitId(ref)) return ref.slice(0, 12);

@@ -331,10 +331,12 @@ func (st *Store) Get(ctx context.Context, id string) (Run, error) {
 
 // Filter narrows List. Empty fields do not filter.
 type Filter struct {
-	Peer   string
-	TaskID string
-	Agent  string
-	States []State
+	// StartedBy lists the runs of one person only (the gateway's person); "" lists every run.
+	StartedBy string
+	Peer      string
+	TaskID    string
+	Agent     string
+	States    []State
 	// Newest lists the newest run first; the default is the oldest first.
 	Newest bool
 	// After is the id of the last run of the page before: List starts after it, in the
@@ -361,6 +363,9 @@ func (st *Store) List(ctx context.Context, f Filter) ([]Run, error) {
 	}
 	if f.Newest {
 		order = "id DESC"
+	}
+	if f.StartedBy != "" {
+		where, args = append(where, "started_by = ?"), append(args, f.StartedBy)
 	}
 	if f.Peer != "" {
 		where, args = append(where, "peer = ?"), append(args, f.Peer)

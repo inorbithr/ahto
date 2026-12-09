@@ -301,8 +301,8 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	build := func(n int) func(context.Context) (any, error) {
-		return func(context.Context) (any, error) { return make([]byte, n), nil }
+	build := func(n int) func(context.Context, bool) (any, error) {
+		return func(context.Context, bool) (any, error) { return make([]byte, n), nil }
 	}
 	get := func(key, slot string, n int) {
 		t.Helper()
@@ -323,6 +323,55 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 	get("b1", "b", 600) // b1 was evicted by a2: needed again
 	if lines() != 1 {
 		t.Fatalf("want one line for the evicted index, got %d: %s", lines(), buf.String())
+	}
+}
+
+// TestIndexesThatDoNotFitAreNotBuiltInALoop: two indexes of 600 bytes in 1000 bytes of
+// search_memory used to push each other out for ever, one build per request (#1225). The
+// index the cache let go is built once more without evicting the other one, and when it does
+// not fit it is marked too_big, so ten rounds of both repositories build three times, not
+// twenty.
+func TestIndexesThatDoNotFitAreNotBuiltInALoop(t *testing.T) {
+	t.Parallel()
+	srv, err := New(parsedLake(t, searchFixture(t)), "test", zerolog.New(&testwait.Buffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.codeIndexes, srv.codeIndexBytes = newWholeLRU(codeIndexEntries, 1000), 1000
+	ctx := t.Context()
+	if err := srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	builds := 0
+	get := func(repo string) {
+		t.Helper()
+		key, slot := "codeindex\x00"+repo+"\x00c1", "codeindex\x00"+repo
+		_, err := srv.index(ctx, st, key, slot, repo, true, func(_ context.Context, rebuild bool) (any, error) {
+			builds++
+			if !srv.indexReserver(repo, "codeindex", rebuild)(600) {
+				return &codeIndex{tooBig: true}, nil // what a build that does not fit stores
+			}
+			return make([]byte, 600), nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 10 {
+		get("a")
+		get("b")
+	}
+	if builds != 3 {
+		t.Fatalf("%d builds in ten rounds, want 3 (a, b, a again)", builds)
+	}
+	if _, ok := srv.codeIndexes.get("codeindex\x00b\x00c1"); !ok {
+		t.Fatal("the newest built index was evicted to rebuild the other")
 	}
 }
 
@@ -808,7 +857,7 @@ func TestIndexReserverEvictsOnlyAsTheBuildGrows(t *testing.T) {
 	if got := srv.indexLimit("r4", "codeindex"); got != 768*mb || held() != 3 {
 		t.Fatalf("limit = %d, held = %d: a build that has read nothing evicted", got, held())
 	}
-	reserve := srv.indexReserver("r4", "codeindex")
+	reserve := srv.indexReserver("r4", "codeindex", false)
 	if !reserve(100*mb) || held() != 3 {
 		t.Fatalf("a 100 MB build evicted: held = %d", held())
 	}
@@ -855,7 +904,7 @@ func TestIndexBuildsRunOneAtATime(t *testing.T) {
 	}
 	defer release()
 	var running, peak atomic.Int32
-	build := func(context.Context) (any, error) {
+	build := func(context.Context, bool) (any, error) {
 		n := running.Add(1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 		}

@@ -63,11 +63,7 @@ func (s *Server) GetAgentSession(ctx context.Context, req *debugv1.GetAgentSessi
 	}
 	out := &debugv1.GetAgentSessionResponse{Session: agentSession(ss)}
 	for _, c := range calls {
-		out.Calls = append(out.Calls, &debugv1.AgentCall{
-			Seq: int32(c.Seq), Time: timestamppb.New(c.Time), Tool: c.Tool, DurationMs: c.Duration.Milliseconds(),
-			Error: c.Error, Arguments: c.Arguments, ArgumentsCut: c.ArgumentsCut,
-			Result: c.Result, ResultCut: c.ResultCut, ResultBytes: int64(c.ResultBytes),
-		})
+		out.Calls = append(out.Calls, agentCall(c))
 	}
 	return out, nil
 }
@@ -77,5 +73,16 @@ func agentSession(s protocol.LoggedSession) *debugv1.AgentSession {
 		Id: s.ID, Transport: s.Transport, Client: s.Client,
 		StartTime: timestamppb.New(s.Start), LastTime: timestamppb.New(s.Last),
 		Calls: int32(s.Calls), Errors: int32(s.Errors),
+	}
+}
+
+// agentCall is one logged call as the API shows it, with who made it and the grant it
+// relied on (atlas/rfc/0047, P7): the admin who reads the log sees who moved what.
+func agentCall(c protocol.LoggedCall) *debugv1.AgentCall {
+	return &debugv1.AgentCall{
+		Seq: int32(c.Seq), Time: timestamppb.New(c.Time), Tool: c.Tool, DurationMs: c.Duration.Milliseconds(),
+		Error: c.Error, Arguments: c.Arguments, ArgumentsCut: c.ArgumentsCut,
+		Result: c.Result, ResultCut: c.ResultCut, ResultBytes: int64(c.ResultBytes),
+		Person: c.Person, Grant: c.Grant,
 	}
 }

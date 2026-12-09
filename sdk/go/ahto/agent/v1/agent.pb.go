@@ -11,8 +11,9 @@
 // servers of the agents settings as their tools.
 //
 // An agent spends the owner's subscription or key and may read the owner's disk, so a
-// public gateway (public: true) refuses every call. With identity on, the whole service
-// is for admins. A gateway that allows remote clients (protocol.allow_remote) answers
+// public gateway (public: true) refuses every call. With identity on, the service is for
+// admins and for holders of the runs.dispatch grant, who read only the runs they started
+// (atlas/rfc/0047); Dispatch is for admins alone. A gateway that allows remote clients (protocol.allow_remote) answers
 // only a person it signed in, so with identity off it answers no one. Dispatch always
 // needs a signed-in admin. Keys are never sent back.
 //
@@ -2092,7 +2093,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\bListRuns\x12\x1e.ahto.agent.v1.ListRunsRequest\x1a\x1f.ahto.agent.v1.ListRunsResponse\"\x1e\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agents/runs\x90\x02\x01\x12j\n" +
 	"\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x90\x02\x01\x12\x86\x01\n" +
 	"\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x90\x02\x01\x12q\n" +
-	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3"
+	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_ahto_agent_v1_agent_proto_rawDescOnce sync.Once

@@ -1,0 +1,243 @@
+# A manual "ops check" (#1227, item 3 of #1216): the one-off checks of the release credentials,
+# run where the secrets live (the `release` environment), so none of them needs a person's
+# terminal. Nothing here publishes or changes a setting, and the tap check writes nothing. The
+# bundle probe does write: it uploads about 20 MiB under probe-<random>/ in the bucket, which the
+# publisher token cannot always delete (R2 signs with the API token's own key pair); the
+# lifecycle rule expire-bundle-probe-objects (scripts/r2-lifecycle.json) removes them after a day.
+#   gh workflow run ops-check.yml --ref main            (optional: -f version=v0.2.0)
+# Three checks, each its own step and its own section of the step summary; a failed one does
+# not hide the others. Values are never printed: the secrets are in the env of the step that
+# needs them, and the answers shown are rule names, prefixes, ages and HTTP statuses.
+#   1. the lifecycle rules of the R2 bucket ahto-lake (EU jurisdiction): not read here, the step
+#      says "not checked with the publisher token" (the publish token may not read bucket settings);
+#   2. `ahto bundle probe` and `ahto doctor` of a released binary against the real bucket;
+#      With -f build=true the binary is built from the checked-out ref (scripts/build.sh, as the
+#      release build job does) instead of installed from a release, so a fix can be proven before
+#      its tag (#897, #1218). With -f apt_dry=true the apt job's build and sign legs run too (a .deb
+#      of the built binary, scripts/apt.sh with AHTO_APT_KEY, the signatures checked with gpg); the
+#      upload leg is NOT run: `ahto bundle upload-apt` writes only under apt/, which users read, and
+#      has no other prefix, so a dry upload would publish. The credential exchange it needs is the
+#      one the bundle probe already exercises.
+#   3. whether AHTO_TAP_TOKEN can push to inorbithr/homebrew-tap, writing nothing: a ref create
+#      at an all-zero sha (422 "Object does not exist" proves the token's own Contents write; 403
+#      or 404 means none), the main ref and the pull request list (Pull requests read).
+# The `release` environment only lets the tags v* and the branches named in its deployment
+# rules in (#597): `main` must be one of them for this run to start (CREDENTIALS.md).
+name: ops-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "the release whose ahto binary runs the probe and doctor, for example v0.2.0; empty is the newest"
+        required: false
+        default: ""
+        type: string
+      build:
+        description: "build ahto from the checked-out ref and run the probe and doctor with THAT binary instead of a release (off: the released binary, as the scheduled use)"
+        required: false
+        default: false
+        type: boolean
+      apt_dry:
+        description: "also build the .deb, sign the apt repository with AHTO_APT_KEY and verify the signatures; nothing is uploaded (implies build)"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: ops-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: ops check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      # Not secrets: the bucket and its jurisdiction, once for the job. The R2 secrets stay in the env of
+      # gate-r2 and probe only: with -f build=true the job compiles the checked-out ref (build.sh,
+      # mise, go), and a job-level block would hand them to that code and to the third-party actions.
+      AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+      AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+      AHTO_PUBLISH_R2_JURISDICTION: eu # the ahto-lake bucket is in the EU jurisdiction (#897)
+      TAP_REPO: inorbithr/homebrew-tap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Presence only: the values are tested for emptiness and never printed (scripts/gate.sh).
+      - id: gate-r2
+        env:
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+        run: |
+          scripts/gate.sh "R2 checks" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_PARENT_KEY_ID
+      - id: gate-apt
+        if: ${{ inputs.apt_dry }}
+        env:
+          AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
+        run: scripts/gate.sh "apt dry run" AHTO_APT_KEY
+      - id: gate-tap
+        env:
+          AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+        run: scripts/gate.sh "tap token check" AHTO_TAP_TOKEN
+
+      # 1. The lifecycle rules are not read here. The read needs Workers R2 Storage Write, which the
+      # publish token is not meant to hold (CREDENTIALS.md: the bucket admin token is never the
+      # publisher's), so it answered HTTP 403. The step says so in the summary and reads no secret;
+      # `ahto doctor` below prints the multipart-abort line when its token may read, and the
+      # owner's wrangler lists the rules (CREDENTIALS.md).
+      - id: lifecycle
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        run: |
+          {
+            echo "### R2 lifecycle rules (bucket $AHTO_PUBLISH_S3_BUCKET, jurisdiction $AHTO_PUBLISH_R2_JURISDICTION)"
+            echo
+            echo "not checked with the publisher token (it may not read bucket settings; see CREDENTIALS.md)"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # 2. The probe and the doctor, on a released binary, as the bundle job runs them: same R2
+      # settings, no key file. Both answers go to the summary; the step exits non-zero when
+      # either does, so its mark is honest.
+      # Go only, as the release build job: CI is set, so mise's postinstall hook does not run.
+      - if: ${{ !cancelled() && steps.gate-r2.outputs.run == 'true' && (inputs.build || inputs.apt_dry) }}
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go
+          cache: false
+      - id: install
+        if: ${{ !cancelled() && steps.gate-r2.outputs.run == 'true' }}
+        timeout-minutes: 20
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build || inputs.apt_dry }}
+          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
+        run: |
+          if [ "$BUILD" = true ]; then
+            # The binary of this ref, the same script the release build uses (no UI: the probe
+            # and doctor do not serve it). The archive is kept for the apt dry run.
+            mise exec -- scripts/build.sh linux/amd64
+            mkdir -p "$RUNNER_TEMP/bin"
+            tar -xzf dist/ahto-linux-amd64.tar.gz -C "$RUNNER_TEMP/bin" --strip-components=1
+          else
+            sh scripts/get.sh ${VERSION:+--version "$VERSION"} --bin-dir "$RUNNER_TEMP/bin" --no-doctor
+          fi
+          "$RUNNER_TEMP/bin/ahto" --version
+      - id: probe
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+          BUILD: ${{ inputs.build || inputs.apt_dry }}
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
+          ahto="$RUNNER_TEMP/bin/ahto"
+          bad=0
+          if [ "$BUILD" = true ]; then kind="built from $GITHUB_SHA"; else kind=release; fi
+          scripts/step-report.sh "ahto bundle probe ($kind, $("$ahto" --version))" "$ahto" bundle probe || bad=1
+          scripts/step-report.sh "ahto doctor ($kind, $("$ahto" --version))" "$ahto" doctor || bad=1
+          exit "$bad"
+
+      # 2b. The apt job's build and sign legs, with no upload (see the header). A .deb of the built
+      # binary under a probe tag, the repository signed with AHTO_APT_KEY, then the signatures
+      # checked against the public key apt.sh exported. The key is in the env of the signing step
+      # only; apt.sh imports it into a throwaway GNUPGHOME.
+      - id: apt-build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && inputs.apt_dry && steps.gate-apt.outputs.run == 'true' }}
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends apt-utils
+          scripts/deb.sh v0.0.0-probe dist/ahto-linux-amd64.tar.gz dist
+          ls dist/ahto_*.deb
+      - id: apt-sign
+        if: ${{ !cancelled() && steps.apt-build.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
+        run: scripts/apt.sh dist/apt dist/ahto_*.deb
+      - id: apt-verify
+        if: ${{ !cancelled() && steps.apt-sign.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          chmod 700 "$GNUPGHOME"
+          trap 'gpgconf --kill gpg-agent 2>/dev/null || true; rm -rf "$GNUPGHOME"' EXIT
+          gpg --batch --quiet --import dist/apt/ahto.gpg
+          suite=dist/apt/dists/stable
+          gpg --batch --verify "$suite/InRelease"
+          gpg --batch --verify "$suite/Release.gpg" "$suite/Release"
+          {
+            echo "### apt dry run (build and sign only, nothing uploaded)"
+            echo
+            echo "- ok: .deb built from the built binary, repository signed, InRelease and Release.gpg verify against ahto.gpg"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # 3. The tap token: nothing is written to the tap. Contents write is proven by a ref create
+      # at the all-zero sha that GitHub must refuse (422 Object does not exist = the right is
+      # there; 403 or 404 = it is not), the main ref is read, and the pull request list is read
+      # (Pull requests read). Only HTTP statuses, GitHub's error text and yes/no go to the summary.
+      - id: tap
+        if: ${{ !cancelled() && steps.gate-tap.outputs.run == 'true' }}
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+        run: |
+          err="$(mktemp)"
+          trap 'rm -f "$err"' EXIT
+          fail() {
+            echo "::error::tap token check: $1 failed: $(tr '\n' ' ' <"$err")"
+            echo "- FAILED: $1 ($(grep -o -E 'HTTP [0-9]+' "$err" | head -1))" >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          {
+            echo "### Tap token check ($TAP_REPO, nothing written)"
+            echo
+          } >>"$GITHUB_STEP_SUMMARY"
+          # The token's own Contents write, proven without writing (#1273). permissions.push on the
+          # repository answers for the token OWNER's role, so a Contents-read fine-grained token
+          # would still show true. Instead ask for a write that must fail for another reason:
+          # create a ref at the all-zero sha. GitHub checks the right first: 422 "Object does not
+          # exist" means the right was there and only the sha was refused (nothing is created);
+          # 403 or 404 means no write right. Any other answer is not proof and fails the step.
+          ref="refs/heads/ops-check-probe"
+          zero="0000000000000000000000000000000000000000"
+          out="$(gh api -i -X POST "repos/$TAP_REPO/git/refs" -f ref="$ref" -f sha="$zero" 2>"$err")" && {
+            echo "::error::the zero-sha ref probe was ACCEPTED on $TAP_REPO; this must never happen, check the tap for $ref"
+            echo "- FAILED: the zero-sha probe was accepted (unexpected, check the tap for $ref)" >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          code="$(printf '%s\n' "$out" | sed -n '1s/^HTTP[^ ]* \([0-9]*\).*/\1/p')"
+          msg="$(printf '%s\n' "$out" | tail -n 1 | jq -r '.message // empty' 2>/dev/null || true)"
+          accepted="$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^[Xx]-[Aa]ccepted-[Gg]ithub-[Pp]ermissions: *//p' | head -1)"
+          if [ -n "$accepted" ]; then
+            echo "- GitHub says this call needs: $accepted" >>"$GITHUB_STEP_SUMMARY"
+          fi
+          case "$code:$msg" in
+            "422:Object does not exist")
+              echo "- ok: the token has Contents write (the write probe was refused only for its all-zero sha: $code $msg)" >>"$GITHUB_STEP_SUMMARY"
+              ;;
+            403:* | 404:*)
+              echo "- FAILED: the token has no Contents write on the tap (probe answered $code: $msg)" >>"$GITHUB_STEP_SUMMARY"
+              echo "::error::AHTO_TAP_TOKEN has no Contents write on $TAP_REPO (probe answered $code)"
+              exit 1
+              ;;
+            *)
+              echo "- FAILED: the write probe answered $code: $msg (not the expected 422 Object does not exist, so no proof either way)" >>"$GITHUB_STEP_SUMMARY"
+              echo "::error::tap write probe inconclusive: $code $msg"
+              exit 1
+              ;;
+          esac
+          gh api "repos/$TAP_REPO/git/ref/heads/main" --jq .object.sha >/dev/null 2>"$err" || fail "read main"
+          echo "- ok: read main of the tap" >>"$GITHUB_STEP_SUMMARY"
+          gh pr list --repo "$TAP_REPO" --state all --limit 1 --json number >/dev/null 2>"$err" || fail "list pull requests"
+          echo "- ok: list pull requests (Pull requests read)" >>"$GITHUB_STEP_SUMMARY"

@@ -33,6 +33,7 @@ import (
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/internal/redirect"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/retry"
@@ -482,7 +483,30 @@ func (s *Server) download(ctx context.Context, f *functionv1.Fetch) ([]byte, err
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Minute}
 	}
-	resp, err := client.Do(req)
+	// A fetch reaches the host it names and no other: whoever may add a function chooses the
+	// address, so a redirect to another host would let a server it controls aim the fetch at
+	// one it did not name (atlas/rfc/0047, "What source.write reaches").
+	// Host and scheme must match the address given; redirect.Policy holds the host rule and
+	// the hop limit, the Scheme hook the exact scheme.
+	policy := redirect.Policy{Scheme: func(t *url.URL) error {
+		if t.Scheme != u.Scheme {
+			return redirect.ErrCrossHost
+		}
+		return nil
+	}}
+	c := policy.Client(client)
+	if prev := client.CheckRedirect; prev != nil {
+		c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+			if err := policy.Check(r, via); err != nil {
+				return err
+			}
+			return prev(r, via)
+		}
+	}
+	resp, err := c.Do(req)
+	if errors.Is(err, redirect.ErrCrossHost) {
+		return nil, status.Errorf(codes.FailedPrecondition, "downloading the module: %s redirects to another host, which a fetch does not follow; give the final address", u.Redacted())
+	}
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "downloading the module: %v", err)
 	}

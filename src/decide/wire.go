@@ -9,6 +9,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+
+	"github.com/inorbithr/ahto/src/internal/redirect"
 )
 
 // maxBody bounds what a provider may answer with.
@@ -92,7 +94,9 @@ func (w wireResponse) result(r Request) (Result, error) {
 }
 
 // noRedirect keeps a request, and the key in it, where it was sent.
-func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+func noRedirect(req *http.Request, via []*http.Request) error {
+	return redirect.Policy{None: true}.Check(req, via)
+}
 
 // postJSON sends body as JSON to url and reads the JSON answer into out. A status other
 // than 200 is an error that says the status only: the body may echo the state.

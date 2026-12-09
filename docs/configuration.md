@@ -59,6 +59,7 @@ lake:
   git:
     binary: git
     timeout: 1h            # per git command
+    max_fetches: 2         # git fetch children at once in the process; each of a big repository holds 1 to 2 GB
     fsck: true             # check every fetched object
     allow_http: false      # plain http:// remotes
     allow_local: true      # local paths and file:// remotes

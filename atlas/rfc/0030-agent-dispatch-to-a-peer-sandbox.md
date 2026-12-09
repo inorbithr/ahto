@@ -1097,3 +1097,247 @@ Not done: the caller's own `--egress-host` of `api.anthropic.com` is still allow
 `Dispatch.egressAllowed` whatever the base URL (harmless, the guest holds no key). The same
 "https, or http to loopback" rule is written in `src/upgrade/upgrade.go` and
 `src/decide/settings.go` too; `UpstreamURL` could fold them in a later change.
+
+## Update 2026-12-08: the timeout names itself, and a loopback test-peer recipe (issue 1243)
+
+Asked: a trial of a local model on a CPU (about 10 tokens a second, 815 s for a small fix)
+was killed at 601 s by the default `agents.claude.timeout` of 10 minutes, and nothing said why.
+The docs had no recipe for a loopback test peer.
+
+Found: the timeout is enforced in three places: `runProcess` (`process.go`, the CLI agents),
+the chat agents (`chat.go`) and, in the sandbox, by the guest killing the command at
+`ExecRequest.Timeout` (`sandboxed.go`). The first two already said "timed out after X" but not
+which setting; the sandbox path reported only "claude exited with 137".
+
+Decided: keep the 10 minute default and make every one of the three paths report the same
+error, built by `timeoutError`, which names `agents.<name>.timeout`. A longer default for a
+loopback `base_url` (`Config.Local`) was left out: GPU runs took 44 to 223 s, so only a CPU
+model needs it, and a longer default would also hold a stuck run longer for every local user.
+The message tells the person the one setting to change.
+
+Built: `timeoutError` in `src/agent/process.go`; the sandbox path treats exit `wire.ExitKilled` (137) at or
+past the timeout as a timeout; the recipe is in `docs/agents.md` ("Try it against a local model
+on one machine"). Tests: `TestSandboxedRunTimeoutNamesSetting` (fails on main with "exited with
+137") and the timeout check in `cli_test.go`.
+
+Review fix: the first cut called any non-zero exit at or past the limit a timeout, but the host
+clock starts before the guest's, so a real failure ending just before the limit could be
+mislabelled. The guest kills only with SIGKILL (`pgroup.kill`, `cgroup.kill`), reported as
+128+9 = 137, so only that code counts now (143 and 124 cannot come from this path).
+Test: `TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout` (exit 1 past the limit stays "exited with 1").
+
+## Update 2026-12-08: ahto's MCP inside the sandbox (issue 1253, RFC only)
+
+Asked: an agent run in the microVM cannot use ahto. The guest has only the vsock path of the
+model traffic, and the run is given no MCP configuration, so the with-MCP arm of the agent
+benchmark (issue 1220) cannot run there. The issue asks for the route, the guest's
+authentication, the tools and repositories it may see, and the fit with the sandbox rules
+above. RFC 0030 does not scope this out: it only keeps a repository's own `.mcp.json` out
+(threat table, "`--strict-mcp-config` with no `--mcp-config`") and notes dispatch is itself an
+MCP tool (chunk 1, "MCP"). So this extends 0030. Nothing is built by this update.
+
+### Found (code read 2026-12-08 on origin/main 2cbfdcae)
+
+- **The guest has one way out, and it already carries plain HTTP.** The guest agent listens on
+  `wire.ProxyAddr` 127.0.0.1:3128 and splices each connection to host vsock port
+  `wire.EgressPort` 1027 (`src/sandbox/guest/agent_linux.go:29`, `:57-82`;
+  `src/sandbox/wire/wire.go:17-27`). The host's `vsock.Forwarder` hands that port to the
+  sandbox's gate (`src/sandbox/firecracker/provider_linux.go:468-491`). The gate serves a
+  CONNECT against its host list, and every other request with `Gate.Route`, one
+  `http.Handler` (`src/egress/gate.go:54-59`, `:169-170`; `src/sandbox/sandbox.go:102-105`).
+  The model API is that handler: `egress.NewHandler` with a per-run token the guest sends
+  and a credential the guest never holds (`src/agent/sandboxed.go:105`, `:243-250`;
+  `src/egress/egress.go:88-111`). `NewHandler` already accepts an `http://` upstream on
+  loopback (`egress.go:90`), which is where the gateway's `/mcp` is.
+- **The run gets no MCP config on purpose.** `claudeAgent.args(t, vm=true)` passes
+  `--strict-mcp-config` and skips `--mcp-config` (`src/agent/claude.go:109-113`, `:129`,
+  `:137`). `claudeMCP` already writes the `--mcp-config` JSON for a streamable-HTTP server
+  with headers (`claude.go:182-203`).
+- **How the host authenticates to the gateway today.** With identity on, `ahto mcp-headers`
+  and `ahto mcp-proxy` use an agent credential: a device key admitted by the owner with
+  `identity.AgentGrants` (`cli/mcpheaders.go:202-247`, `admitAgentKey` at `:251-275`;
+  `src/identity/grants.go:89-120`), and they sign in only to a loopback gateway
+  (`mcpheaders.go:203`). `ahto setup --agent` writes the entry per agent (`cli/setup.go:62-86`,
+  helper and proxy commands at `:620-650`). The credential is network-wide for `read`.
+- **Repository scope is not enforced by the MCP layer.** `/mcp?repo=<repo>` only fills in a
+  missing `repo` argument; a call that names another repository keeps it
+  (`src/protocol/mcpviews.go:303-320`; `docs/mcp.md:163-170`). The server does hold scoped
+  grants: a role on a repository-key glob, met when a call carries a `repo` field that
+  resolves to exactly one repository (`src/identity/authorize.go:129-147`;
+  `src/identity/roles.go:117`). A call with no `repo` gets no scoped role, so with a scoped
+  `read` only, repository-less tools (`source_list_repositories`, a `source_search` without
+  `repo`) are refused. That fails closed.
+- **The run's repository need not be in the lake.** A run is given one git URL and commit that
+  `fetchTree` copies into the guest (`src/agent/sandboxed.go:95`, `:463`). The agent can use
+  ahto on it only when the gateway already holds that repository.
+
+### Proposed (owner to confirm the marked points)
+
+1. **Route: a second handler on the same path, no new vsock port.** In the guest the MCP URL
+   is `http://127.0.0.1:3128/ahto/mcp`. It rides the existing 3128 to 1027 splice. On the
+   host the gate's `Route` becomes a small mux on the path: the model API route as now, and
+   an MCP route built with `egress.NewHandler` (upstream the gateway's own loopback `/mcp`
+   with `?repo=` and `?tools=`, `Prefix` `/ahto/`). It has its own per-run token, the same
+   kind as the model route's. The guest changes nothing and the vsock forwarder keeps its
+   one port. Default network exposure is unchanged: nothing listens on a new address.
+2. **Auth: the guest holds only a route token; the host holds the ahto session.** The route
+   drops the guest's auth headers and sets the gateway's header on the way out, as RFC 0022
+   does for the model key. The session is an agent credential made by the existing
+   `memberSession` and `admitAgentKey` path, not a new scheme. It never enters the guest, the
+   events (the scrub list gains it) or the repository.
+3. **Tools: the read tools of the run's repository, fixed by the host.** The route's upstream
+   URL names `?tools=core` and `?repo=<the run's repository id>`. The tool list is the
+   gateway's own, shaped by the credential (`Hide`, `shapeList`), so a read-only credential
+   shows no write tool. Writes (`source_add_repository`, `task_*`) stay unavailable.
+4. **Repositories: the run's one repository, enforced, not defaulted.** Two ways, by identity:
+   - Identity on: the per-run credential is admitted with `read` on a glob that matches only
+     the run's repository key (the scoped grant that exists today; `authorize.go` is not
+     changed), and revoked when the run ends. A call naming another repository is refused by
+     the server.
+   - Identity off (the default for a local gateway): there is no session and no scope, so the
+     only place to enforce it is the route. It needs a "pin" mode on the repo scope that
+     overwrites the `repo` argument and refuses another, next to `scopeRepo` in
+     `mcpviews.go`. Without it, `?repo=` is a hint and the guest could read every
+     repository in the lake. **Until that exists the route stays off with identity off.**
+5. **Config in the guest: `--mcp-config`, from the code that writes it today.** `args(t, vm)`
+   adds `--mcp-config` built by `claudeMCP` for one `http` server named `ahto`, with the
+   route's token as `Authorization`, only when a run asks for MCP. `--strict-mcp-config`
+   stays, so a repository's `.mcp.json` is still ignored. The config goes through the same
+   private file as other runs (`privateMCPConfig`, `claude.go:70-94`), never an argument or
+   a log line. `ahto setup --agent` is not run in the guest: it is for a person's machine,
+   and its `claude mcp add` needs a signed-in user.
+6. **Sandbox rules.** The model route and the gate's host list are unchanged. The MCP route
+   adds no host, and `GET`/`POST` on `/ahto/` reach only the gateway's `/mcp`. The agent gets
+   what the run's repository holds in the lake and the answers can echo repository text, so
+   the run's repository is as trusted as the lake's copy. Revoke of the caller or demote
+   stops the run (`identity.Recheck`, unchanged) and now also drops the credential.
+
+### Owner decisions needed before building
+
+- **A. A per-run credential in the membership log.** Identity on needs a scoped agent
+  credential made and revoked per run. That adds membership-log entries per run and a new
+  kind of secret to hold on the host (a session, never in the guest). The alternative is one
+  long-lived read credential scoped by a glob of all dispatchable repositories, which is
+  weaker. Proposed: per run.
+- **B. A pin mode in the MCP layer for identity off.** It is new enforcement outside
+  `authorize.go`. Proposed: build it, and keep the route off until it exists.
+- **C. Opt-in.** Proposed: off unless the run asks (`--mcp` on dispatch, a setting
+  `agents.<name>.sandbox_mcp`), so no run sees ahto by default.
+
+Not decided here, and kept apart: Go and Python in the guest root filesystem, so an agent can
+run a project's tests (named in the issue as a separate, smaller change).
+
+### Plan once A to C are answered
+
+1. `egress`: a path mux for `Gate.Route` (one `http.Handler`, so a `ServeMux` of the two routes),
+   test: model path keeps its token, `/ahto/` takes its own, a token for one fails on the
+   other.
+2. Per-run credential: reuse `memberSession` and `admitAgentKey` with a scoped grant; revoke
+   on `Destroy`. Test with a scoped glob and another repository.
+3. `args(vm)` plus `claudeMCP`: the config, behind the setting.
+4. A live check on the build server only: a run that calls `source_list_history` on its
+   repository and is refused on another; then the VM and gateway are stopped.
+5. With 1220's with-MCP arm: run it against the result.
+
+### Duplicates found while reading
+
+- The `https`, or `http` to loopback, upstream rule exists in `src/egress/egress.go:90`
+  (`loopback.HTTPSOrLocal`), `src/upgrade/upgrade.go` and `src/decide/settings.go` (already
+  noted above); this route would be a fourth user of the first.
+- Two writers of an agent's MCP entry: `claudeMCP` (`src/agent/claude.go:182`) for runs and
+  `agentSetup.register` (`cli/setup.go:365`) for a person's machine. They share nothing, and
+  this RFC reuses the first only.
+
+### Owner decisions (2026-12-08) and chunk plan
+
+The owner confirmed A, B and C as proposed: a per-run credential (A), a pin mode (B), opt-in
+and off by default (C). Fixed rules for every chunk: reuse `egress.NewHandler`,
+`memberSession` and `admitAgentKey` (`cli/mcpheaders.go`), `claudeMCP` (`src/agent/claude.go`)
+and `scopeRepo`; the per-run credential is a new secret made at run start and revoked at run
+end, and it never replaces, rotates or touches an existing key, token or secret; the route is
+off unless a run asks; `authorize.go`, `ui/` and the SDK are not changed.
+
+1. Pin mode (issue 1253, chunk 1). 2. Path mux for `Gate.Route` with the MCP route and its own
+token. 3. Per-run credential, made and revoked per run. 4. `args(vm)` plus `claudeMCP` behind
+`sandbox_mcp` / `--mcp`. 5. Live check on the build server. 6. The with-MCP arm of 1220.
+
+Built (2026-12-08, chunk 1): `?pin=1` on `/mcp?repo=`. `scopeRepo(repo, pin)` in
+`src/protocol/mcpviews.go` makes the view a read-only window on one repository: it refuses
+another repository (name, id and identity key of one repository count as the same, through the
+new `Options.ResolveRepo`, set from `source.ResolveRepo` in `cli/settings.go`), several
+(`repositories`, refused by name), any tool with no repository argument (`source_list_repositories`,
+`source_run_query`, `task_*`), every write tool, and `function_call` (a wasm function may query
+the whole lake; the direct built-ins stay). Resources are held to the pin (`readFile` answers
+not found for another repository; the schema resource is not offered). `pin` without `repo` is a
+400. `describe_tools` stays. Tests: `TestScopeRepoPin`, `TestPinnedResources`,
+`TestRequestView` and the pinned session in `TestMCPLinePages`. Documented in `docs/mcp.md`.
+Review fix (same day): the first cut compared the literal string, left `resources/read`
+unscoped (another repository's file was readable), and let writes and `function_call` through.
+The route is still not built, so nothing in a sandbox changes.
+
+Duplicate noted: `identity.Service.Resolve` (set from `src.ResolveRepo`) and
+`protocol.Options.ResolveRepo` are the same hook set twice in `cli/settings.go`; fold them
+when the per-run credential (chunk 3) touches both.
+
+Built (2026-12-08, chunk 2): the egress side, off by default. `egress.Mux(def, "/ahto/", h)`
+(`src/egress/egress.go`) serves a path under `/ahto/` with a second handler and every other
+path with the model route, unchanged and with no path cleaning. The second handler sees the
+path without `/ahto` and without the guest's query, so the guest cannot add to the upstream's
+`?tools=core&repo=<run repo>&pin=1`. `sandboxRun.mcpBase` (the gateway's loopback base URL,
+empty by default) builds it with `egress.NewHandler` in `mcpRoute` (`src/agent/sandboxed.go`)
+with its own per-run token (`Authorization: Bearer`, scrubbed from events like the model
+credential), `Prefix` `/mcp` and a new `Route.NoCredential` (http loopback upstream only, no
+value; the guest's own auth headers are still dropped). The flag that sets `mcpBase` is chunk 4.
+Until chunk 3 the route adds no ahto session, so the gateway treats the call as any loopback
+call, and the route exists only when a run opted in. Nothing in the guest changes and there is
+no new vsock port. Tests: `TestGateMuxTwoRoutes` (a token for one route fails on the other,
+both ways; path and query as the upstream sees them), `TestNoCredentialRouteIsHTTPOnly`,
+`TestSandboxedMCPRoute` (off by default; on, pinned to the run's repository). Also folded the
+chunk 1 review nits: `docs/mcp.md` has one pin paragraph, and `function_call` on a pinned
+view is refused with "can read every repository" (`pinRefusal`).
+
+Built (2026-12-09, chunk 3): the per-run credential, still off by default (the flag that sets
+`mcpBase` and `mcpCred` is chunk 4). `runCredential` (`cli/mcpheaders.go`) is the
+`agent.RunCredential`: it admits a new device key through `admitAgentKey` (the invite can only
+carry network-wide read), then as the owner takes network-wide read back (`RevokeRole`) and
+grants read on the one repository's identity key (`GrantRole` with a resource glob), before the
+session is handed on. The key lives in a throwaway folder; `revoke` ends the person it made
+(`Revoke`) and removes the folder. It never touches the node key, any existing agent key,
+session or token. With identity off, or no node key, it makes none (session `""`, the pin is
+the only protection). `sandboxRun.run` calls it before the route is built and revokes with a
+context that outlives the run, so a failed run revokes too; the session is on the scrub list
+beside the two tokens. `egress.Route` got `Send` (the header the upstream gets the credential
+in, `ahto-session`, while the guest sends its token in `Authorization`; the guest's own copy of
+it is dropped) and `Path` (exact: only `/mcp`, so `/ahto/mcpx` and `/ahto/mcp/` are refused,
+the chunk 2 review nit). The route has `Value` set when there is a credential, `NoCredential`
+otherwise. `authorize.go` is unchanged. Folded: `identity.Service.Resolve` is now set from
+`opts.ResolveRepo`, one hook in `cli/settings.go`. Tests: `TestRunCredential` (only the scoped
+read, a different one per run, revoked on its own, owner session untouched, unknown repository
+refused), `TestRunCredentialIdentityOff`, `TestSandboxedMCPCredentialRoute` (the route sends it,
+the guest's session and Authorization are dropped, exact path), `TestSandboxedMCPCredentialLife`
+(revoked on success and on a failed run, never given to the guest, none with MCP off).
+Review fixes (2026-12-09, security hold on PR 1307): (1) an invite cannot carry a scoped
+grant (it has no resource), so the key still joins with network-wide read; every failure after
+the join now ends the person by its key (`revokeRunKey`: sign in with the run key, read its
+person, revoke it), so a lost join answer, a failed sign-in, a failed session lookup or a
+cancel mid-admit leaves no grant (cleanup runs on a context without the run's cancel). (2) Each
+credential has a folder in `os.TempDir()/ahto-run-credentials` with its key and a lock held
+while the run lives; before each new run a sweep revokes the person of every folder whose
+lock is free (a killed gateway) and removes it. Only a person whose key sits in such a folder
+is ever revoked. (3) The revoke has a 30 s bound and a failed one is logged (no secret in it)
+and keeps its folder for the sweep. (4) `sandboxRun.run` has a pointer receiver, so the error
+scrub in `sandboxed` sees the tokens and the session. (5) `runCredential` asks a
+`(key, ok)` resolver, `ResolveRepo` answers `(id, key, ok)`: `repoKey` adapts it, for chunk 4
+to use. Tests: `TestRunCredentialFailsClean`, `TestRunCredentialSweep`.
+
+Second review fixes (2026-12-09, PR 1307): (1) `admitKey` with `keep` leaves the run key when the
+join fails, so a join whose answer was lost is still found by its key and revoked
+(`TestRunCredentialFailsClean`, case "the join's answer is lost after it happened"). (2) The
+folders moved from the temp folder to `run-credentials` in the gateway's data folder, next to the
+agent key, so a reboot or a temp cleaner keeps them; a different gateway has its own data folder.
+Not done, and why: a label on the person in the membership log. `AcceptInvite` checks the display
+name and the credential label and keeps neither ("a name is personal data the append-only log
+could not erase"; `ListCredentials`: "the log keeps no label"), so no marker exists to sweep by.
+Adding one is a log format change with a reader-version fence, a decision for the owner. Until
+then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
+`newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.

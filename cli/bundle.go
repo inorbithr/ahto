@@ -27,8 +27,8 @@ const (
 	// envPublishJurisdiction is the bucket's R2 jurisdiction (eu, us, fedramp, fedramp-high);
 	// empty is the default jurisdiction. Not a secret.
 	envPublishJurisdiction = EnvPrefix + "PUBLISH_R2_JURISDICTION"
-	// The R2 trio: publish swaps the parent key for temporary credentials scoped to the
-	// bucket and the bundle prefix (atlas/rfc/0044). There is no long-lived key pair.
+	// The R2 token: its id is the S3 access key id and the SHA-256 hex of its value is the
+	// secret access key (atlas/rfc/0044, 2026-12-08). The account id is no longer read by publish.
 	envPublishAPIToken  = EnvPrefix + "PUBLISH_R2_API_TOKEN"
 	envPublishAccountID = EnvPrefix + "PUBLISH_R2_ACCOUNT_ID"
 	envPublishParentKey = EnvPrefix + "PUBLISH_R2_PARENT_KEY_ID"
@@ -50,9 +50,6 @@ const DefaultBundleURL = "https://lake.ahto.dev"
 // unsigned bundle is refused.
 var publisherKey string
 
-// publishTempTTL is how long one set of temporary credentials lives; the source renews it.
-const publishTempTTL = time.Hour
-
 // BundleCommand is `ahto bundle`: publish a crawl as a signed, downloadable bundle
 // (atlas/rfc/0044, Part B).
 func BundleCommand() *ucli.Command {
@@ -69,14 +66,13 @@ func BundleCommand() *ucli.Command {
 					"is resumed by running it again. Settings come from the environment, never from flags:\n\n" +
 					"  " + envPublishEndpoint + "   https://<account>.r2.cloudflarestorage.com\n" +
 					"  " + envPublishBucket + "     bucket name\n" +
-					"  " + envPublishAPIToken + "     Cloudflare API token (creates temporary credentials)\n" +
-					"  " + envPublishAccountID + "   Cloudflare account id\n" +
-					"  " + envPublishParentKey + "   parent R2 access key id\n" +
+					"  " + envPublishAPIToken + "     Cloudflare R2 API token (Object Read and Write on the bucket)\n" +
+					"  " + envPublishAccountID + "   Cloudflare account id (kept for ahto doctor)\n" +
+					"  " + envPublishParentKey + "   the R2 token's id, its S3 access key id\n" +
 					"  " + envPublishRegion + "     default auto\n" +
 					"  " + envPublishJurisdiction + "   eu for an EU bucket (needs the .eu. endpoint)\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
-					"Publish asks Cloudflare for credentials that last " +
-					"one hour (renewed during a long upload), allow only the object reads, writes and multipart calls publishing needs, reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +
+					"Publish signs S3 requests with the token's own key pair (the id above and the SHA-256 hex of the token), so it reaches what the token is allowed on the bucket.\n\n" +
 					"--dry-run needs none of them.",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "prefix", Value: "crawls", Usage: "key prefix in the bucket"},
@@ -96,8 +92,8 @@ func BundleCommand() *ucli.Command {
 			{
 				Name:  "upload-apt",
 				Usage: "upload a built APT repository (scripts/apt.sh) under apt/ of the publish bucket",
-				Description: "Same settings and the same temporary credentials as publish, except the signing key file " +
-					"(the repository is signed by apt.sh), and the credentials reach only apt/. Package files go up " +
+				Description: "Same settings and the same credentials as publish, except the signing key file " +
+					"(the repository is signed by apt.sh), and it writes only under apt/. Package files go up " +
 					"first and never replace one already there (the pool is cached as immutable), then the indexes, " +
 					"the public key, and InRelease last, so a client never sees an index that names a file not there yet.",
 				Flags: []ucli.Flag{
@@ -109,12 +105,12 @@ func BundleCommand() *ucli.Command {
 				Name:  "probe",
 				Usage: "check a real bucket against the multipart assumptions of publish (issue #551)",
 				Description: "Uploads two small multipart objects under objects/probe-<random>/ and prints one line per question: " +
-					"does ListParts return ChecksumSHA256, does CompleteMultipartUpload honour If-None-Match, " +
+					"does ListParts return each part's md5 ETag (resume), does CompleteMultipartUpload honour If-None-Match, " +
 					"and what a failed Complete answers. Exit status is non-zero when an answer is not yes. " +
-					"It aborts its open uploads; temporary credentials cannot delete, so it names the keys it leaves " +
-					"(about 10 MiB, completed objects; the incomplete-upload lifecycle rule does not remove them, the owner does).\n\n" +
+					"It aborts its open uploads and deletes the objects it stored; if a delete is refused it names the keys it leaves " +
+					"(about 10 MiB; the probe lifecycle rule removes them).\n\n" +
 					"Settings: " + envPublishEndpoint + ", " + envPublishBucket + ", " + envPublishAPIToken + ", " +
-					envPublishAccountID + ", " + envPublishParentKey + " (and " + envPublishRegion + "). The key file is not needed.",
+					envPublishParentKey + " (and " + envPublishRegion + "). The key file is not needed.",
 				Action: bundleProbe,
 			},
 			{
@@ -161,7 +157,7 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 // publish settings. The error names the missing variables and never a value.
 func publishSettings(getenv func(string) string) error {
 	return needSettings(getenv, envPublishEndpoint, envPublishBucket, envPublishKeyFile,
-		envPublishAPIToken, envPublishAccountID, envPublishParentKey)
+		envPublishAPIToken, envPublishParentKey)
 }
 
 // needSettings is the error for the names among these that are empty.
@@ -178,31 +174,28 @@ func needSettings(getenv func(string) string, names ...string) error {
 	return nil
 }
 
-// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
+// publishAPIBase is the Cloudflare API URL `ahto doctor` reads the lifecycle from; empty is the
+// real one. Tests point it at a fake. Publishing does not call this API.
 var publishAPIBase string
 
-// publishClient is the bucket client of a publish: it fetches R2 temporary credentials
-// limited to these key prefixes now, so a refused exchange stops before any request, and
-// renews them during a long run. Wrap the final error with the source's Wrap.
-func publishClient(ctx context.Context, prefixes ...string) (*objstore.Client, *objstore.TempSource, error) {
+// publishClient is the bucket client of a publish, probe or apt upload. It signs with the S3
+// key pair of the R2 API token: the key id is the token's id and the secret is the SHA-256 hex
+// of the token, computed here and never printed or stored (objstore.TokenCredentials). The pair
+// reaches what the token is allowed on its bucket; the narrower, expiring credentials of the
+// REST endpoint refuse Object Read and Write tokens (#897).
+func publishClient() (*objstore.Client, error) {
 	region := os.Getenv(envPublishRegion)
 	if region == "" {
 		region = "auto"
 	}
-	client := &objstore.Client{Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region}
-	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
-		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
-		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
-		Jurisdiction: os.Getenv(envPublishJurisdiction), Prefixes: prefixes, TTL: publishTempTTL,
-	}}
-	if err := src.Start(); err != nil {
-		return nil, nil, err
+	creds, err := objstore.TokenCredentials(os.Getenv(envPublishParentKey), os.Getenv(envPublishAPIToken))
+	if err != nil {
+		return nil, err
 	}
-	client.Source = src.Get
-	return client, src, nil
+	return &objstore.Client{Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region, Creds: creds}, nil
 }
 
-// bundlePublish builds the manifest, then uploads it with R2 temporary credentials.
+// bundlePublish builds the manifest, then uploads it signed with the R2 token's S3 key pair.
 func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	out := cmd.Root().Writer
 	if out == nil {
@@ -254,7 +247,7 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	client, src, err := publishClient(ctx, "objects/", prefix+"/")
+	client, err := publishClient()
 	if err != nil {
 		return err
 	}
@@ -263,7 +256,6 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
 	}
 	_, err = p.Publish(ctx, m)
-	err = src.Wrap(err)
 	if err != nil || statePath == "" {
 		return err
 	}

@@ -31,8 +31,10 @@ const (
 
 // addResources puts the resources whose tools rpcs has on s and takes the others off, so
 // a view without the source tools has no source resources. The caller holds g.viewsMu.
-func (g *Gateway) addResources(s *mcp.Server, rpcs map[string]*transcode.Rpc) {
-	if rpc := rpcs[schemaTool]; rpc != nil {
+func (g *Gateway) addResources(s *mcp.Server, rpcs map[string]*transcode.Rpc, v view) {
+	// A pinned view has no schema: source_get_schema is refused there (scopeRepo), as it
+	// names every table of the lake.
+	if rpc := rpcs[schemaTool]; rpc != nil && !v.pin {
 		s.AddResource(&mcp.Resource{
 			URI: SchemaURI, Name: "schema", Title: "Lake schema", MIMEType: "application/json",
 			Description: "Every table of the lake with its columns, types and descriptions, for writing source_run_query SQL.",
@@ -45,7 +47,7 @@ func (g *Gateway) addResources(s *mcp.Server, rpcs map[string]*transcode.Rpc) {
 			URITemplate: FileTemplate, Name: "file", Title: "File at a commit", MIMEType: "text/plain",
 			Description: "The text of a file at a commit: repo is the repository id, commit an id, branch or tag, or HEAD or - for the head. " +
 				"A long file answers its first part; _meta says truncated and next_start_line, and source_get_file with start_line reads on.",
-		}, g.readFile(rpc))
+		}, g.readFile(rpc, v))
 	} else {
 		s.RemoveResourceTemplates(FileTemplate)
 	}
@@ -64,12 +66,21 @@ func (g *Gateway) readSchema(rpc *transcode.Rpc) mcp.ResourceHandler {
 
 // readFile answers a URI of FileTemplate with the file's text. A binary file has no
 // text; its _meta says binary and raw_url.
-func (g *Gateway) readFile(rpc *transcode.Rpc) mcp.ResourceHandler {
+//
+// On a pinned view only the pinned repository's files are served; another answers not found,
+// as a repository the lake does not have does, so the URI does not say it exists.
+func (g *Gateway) readFile(rpc *transcode.Rpc, v view) mcp.ResourceHandler {
 	return func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		uri := req.Params.URI
 		repo, commit, path, err := fileURI(uri)
 		if err != nil {
 			return nil, mcp.ResourceNotFoundError(uri)
+		}
+		if v.pin {
+			if !g.samePin(v.repo, repo) {
+				return nil, mcp.ResourceNotFoundError(uri)
+			}
+			repo = v.repo
 		}
 		raw, err := g.callResource(ctx, rpc, uri, map[string]any{"repo": repo, "commit": commit, "path": path, "content": true})
 		if err != nil {

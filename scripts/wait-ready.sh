@@ -7,13 +7,21 @@
 #
 #   scripts/wait-ready.sh [config]    the config as `ahto --config` takes it (none: the defaults)
 #
-# AHTO is the binary (default ahto on PATH), READY_TIMEOUT the seconds to wait (default 60).
+# AHTO is the binary (default ahto on PATH), READY_TIMEOUT the seconds to wait (default: the
+# gateway's own start wait plus a margin, 150; see below).
 # Exits 1 when the gateway never answers 200 in time, with the last answer. Proved by
 # scripts/wait-ready-test.sh.
 set -euo pipefail
 
 ahto=${AHTO:-ahto}
-timeout=${READY_TIMEOUT:-60}
+# The gateway keeps its port closed until the heads of every repository are loaded, for at most
+# `ahto serve --warm-wait` (default 2m, cli/settings.go, ADR 0060), so a normal start on a big
+# lake takes up to that long. `ahto config` does not print it (it is a flag, AHTO_WARM_WAIT),
+# so it is named once here: keep WARM_WAIT equal to that default. The margin is the one
+# `ahto serve -b` adds to the same wait (cli/serve_background.go). READY_TIMEOUT overrides.
+WARM_WAIT=120
+MARGIN=30
+timeout=${READY_TIMEOUT:-$((WARM_WAIT + MARGIN))}
 args=()
 [[ -n ${1:-} ]] && args=(--config "$1")
 

@@ -18,6 +18,7 @@ import (
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/hidden"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/tick"
 )
@@ -105,7 +106,7 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 		ParsedLanguages: s.Parsed,
 		RestartsRecent:  int32(s.RestartsRecent), LastUncleanStop: s.LastUncleanStop,
 	}
-	if s.Public {
+	if s.Public && hidden.OnPublic("protocol.listen", s.Listen) != "" {
 		out.Listen = ""
 	}
 	if !s.Started.IsZero() {

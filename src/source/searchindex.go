@@ -57,9 +57,9 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
+	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
 		start := time.Now()
-		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"), s.indexReserver(r.Row.RepoID, "searchindex"))
+		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"), s.indexReserver(r.Row.RepoID, "searchindex", rebuild))
 		if err != nil {
 			// A build the process stopped (a command that ends) is not a failure to report.
 			if ctx.Err() == nil {

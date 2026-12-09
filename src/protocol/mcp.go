@@ -17,6 +17,7 @@ import (
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	"github.com/inorbithr/ahto/src/internal/grants"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -81,7 +82,7 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	}
 	if v.repo != "" {
 		// Added after the call log, so it runs first and the log has the filled repository.
-		s.AddReceivingMiddleware(g.scopeRepo(v.repo))
+		s.AddReceivingMiddleware(g.scopeRepo(v.repo, v.pin))
 	}
 	// Added last, so it runs first: the alias is the advertised name before scopeRepo and the call log see it.
 	s.AddReceivingMiddleware(g.aliasRepo)
@@ -96,26 +97,8 @@ const NeedsMeta = "ahto/needs"
 
 // NeedName is the grant a need names, as the API, the refusal text and the docs spell it
 // (atlas/rfc/0047): "tasks.write" for NEED_TASKS_WRITE; "public" and "session" for the two
-// needs that are not grants.
-func NeedName(n optionsv1.Need) string {
-	switch n {
-	case optionsv1.Need_NEED_PUBLIC:
-		return "public"
-	case optionsv1.Need_NEED_SESSION:
-		return "session"
-	case optionsv1.Need_NEED_READ:
-		return "read"
-	case optionsv1.Need_NEED_TASKS_WRITE:
-		return "tasks.write"
-	case optionsv1.Need_NEED_SOURCE_WRITE:
-		return "source.write"
-	case optionsv1.Need_NEED_RUNS_DISPATCH:
-		return "runs.dispatch"
-	case optionsv1.Need_NEED_ADMIN:
-		return "network.admin"
-	}
-	return ""
-}
+// needs that are not grants. It reads the one table in src/internal/grants.
+func NeedName(n optionsv1.Need) string { return grants.NeedName(n) }
 
 // shapeList makes tools/list fit the caller (atlas/rfc/0047, D6): it leaves out the tools
 // Options.Hide says the caller may not call, so an agent does not try what it would be

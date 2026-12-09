@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,7 +43,7 @@ func MCPHeadersCommand() *ucli.Command {
 			"With --member it signs in with the agent credential instead, a device key admitted as a member\n" +
 			"(reads only), made the first time (the owner's sign-in invites it) and kept 0600 in the data folder.\n" +
 			"--grants says which rights that credential holds: member (the default, same as --member), tasks\n" +
-			"(read and tasks.write) or a list of grant names; each has a key and a session of its own.\n" +
+			"(read and tasks.write), source (read and source.write) or a list of grant names; each has a key and a session of its own.\n" +
 			"It runs where the node's key and config are. For a gateway in a container, run it there:\n" +
 			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).",
 		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag},
@@ -249,6 +251,13 @@ func lockAgentKey(ctx context.Context, keyPath string) (func(), error) {
 // admitAgentKey makes the agent credential at keyPath and has the owner admit it with g's
 // grants. The key file is removed again when the join fails, so the next call tries again.
 func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath, self string, g identity.AgentGrants) (string, error) {
+	return admitKey(ctx, cfg, cc, addr, keyPath, self, g, false)
+}
+
+// admitKey is admitAgentKey; with keep a failed join leaves the key file, since the gateway
+// may have made the person and lost the answer, and only the key finds that person again
+// (a run credential's caller removes the key once it knows the person is gone).
+func admitKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath, self string, g identity.AgentGrants, keep bool) (string, error) {
 	owner, err := localSession(ctx, cfg, cc, addr)
 	if err != nil || owner == "" {
 		return "", err
@@ -270,8 +279,201 @@ func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 		err = identity.JoinWithKey(ctx, cc, k, inv.GetToken())
 	}
 	if err != nil {
-		_ = os.Remove(keyPath)
+		if !keep {
+			_ = os.Remove(keyPath)
+		}
 		return "", fmt.Errorf("could not admit the agent credential: %w", plain(err))
 	}
 	return identity.SignIn(ctx, cc, k, "", self)
+}
+
+// runCredentialsDir holds one folder per run credential, each with the credential's device
+// key and a lock held while its run lives. It is what makes a run credential recognisable:
+// a sweep revokes the person whose key a folder holds, and no other person. A run killed
+// with the gateway leaves its folder, and the next run's sweep ends it.
+// It is in the gateway's data folder, next to the agent key, so a reboot or a temp cleaner
+// does not lose it; with no data folder it falls back to the temp folder.
+func runCredentialsDir() string {
+	if k := lakedir.AgentKey("member"); k != "" {
+		return filepath.Join(filepath.Dir(k), "run-credentials")
+	}
+	return filepath.Join(os.TempDir(), "ahto-run-credentials")
+}
+
+// revokeTimeout bounds the calls that end a run credential, which must not hang a run's end.
+const revokeTimeout = 30 * time.Second
+
+// repoKey adapts a ResolveRepo (id, key, ok), such as source.Server.ResolveRepo, to the
+// (key, ok) runCredential asks for.
+func repoKey(resolve func(string) (string, string, bool)) func(string) (string, bool) {
+	return func(repo string) (string, bool) { _, key, ok := resolve(repo); return key, ok }
+}
+
+// runCredential is the agent.RunCredential for a gateway at addr: a new credential for one
+// sandboxed run, admitted through admitAgentKey, that holds read on the one repository whose
+// identity key resolve answers and nothing network-wide (RFC 0030, issue 1253, chunk 3). An
+// invite cannot carry a scoped grant, so the key joins with network-wide read and the owner
+// takes that back and grants the scoped read at once; any failure after the key joined ends
+// the person (revokeRunKey, by the key, so even a join whose answer was lost is ended). It
+// never replaces, rotates or touches an existing key, session or token. With identity off, or
+// no node key, it makes none: session "" and a revoke that does nothing.
+func runCredential(cfg Settings, cc grpc.ClientConnInterface, addr string, resolve func(repo string) (key string, ok bool)) func(ctx context.Context, repo string) (string, func(context.Context), error) {
+	nop := func(context.Context) {}
+	return func(ctx context.Context, repo string) (string, func(context.Context), error) {
+		if !protocol.LoopbackAddr(addr) {
+			return "", nop, nil
+		}
+		_, self, err := nodeKey(cfg)
+		if err != nil {
+			return "", nop, nil //nolint:nilerr // no network key: identity cannot be on for this node
+		}
+		key, ok := resolve(repo)
+		if !ok {
+			return "", nop, fmt.Errorf("the gateway does not know the repository %s", repo)
+		}
+		sweepRunCredentials(ctx, cfg, cc, addr, self)
+		rc, err := newRunKey()
+		if err != nil {
+			return "", nop, err
+		}
+		end := func(ctx context.Context) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+			defer cancel()
+			if err := revokeRunKey(ctx, cfg, cc, addr, self, rc.dir); err != nil {
+				// The folder stays, so the next sweep tries again. The error has no secret.
+				log.Warn().Err(err).Str("dir", rc.dir).Msg("a run's ahto credential was not revoked; the next run retries")
+			}
+			rc.release()
+		}
+		read, _ := identity.ParseAgentGrants("member")
+		session, err := admitKey(ctx, cfg, cc, addr, rc.keyPath(), self, read, true)
+		if err == nil && session != "" {
+			err = scopeRunKey(ctx, cfg, cc, addr, session, key)
+		}
+		if err != nil || session == "" {
+			end(ctx) // the key may have joined before it failed: end whoever it is
+			return "", nop, err
+		}
+		return session, end, nil
+	}
+}
+
+// runKey is a run credential's folder and the lock that says its run is alive.
+type runKey struct {
+	dir  string
+	lock *os.File
+}
+
+func (k *runKey) keyPath() string { return filepath.Join(k.dir, "key") }
+
+// release lets go of the lock: the folder is then the sweep's, if it is still there.
+func (k *runKey) release() { _ = k.lock.Close() }
+
+func newRunKey() (*runKey, error) {
+	base := runCredentialsDir()
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(base, "run-*")
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // inside the run's own folder
+	if err == nil {
+		err = filelock.Lock(context.Background(), f, 5*time.Second) // a sweep may hold it for an instant
+	}
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	return &runKey{dir: dir, lock: f}, nil
+}
+
+// scopeRunKey is the owner's step after the join: the person behind session loses
+// network-wide read and gets read on the repository with identity key key.
+func scopeRunKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, session, key string) error {
+	s, err := identityv1.NewIdentityServiceClient(cc).GetSession(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.GetSessionRequest{})
+	if err != nil {
+		return fmt.Errorf("could not scope the run's credential: %w", plain(err))
+	}
+	if err := scopeRead(ctx, cfg, cc, addr, s.GetPerson().GetId(), key); err != nil {
+		return fmt.Errorf("could not scope the run's credential: %w", plain(err))
+	}
+	return nil
+}
+
+// revokeRunKey ends the person the key in dir signs in as, then removes dir. A key that was
+// never admitted, or whose person is already ended, is nothing to revoke. Any other failure
+// leaves dir for the next sweep and is returned.
+func revokeRunKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, self, dir string) error {
+	k, _, err := p2p.LoadEd25519(filepath.Join(dir, "key"), false)
+	if err != nil {
+		return os.RemoveAll(dir) // no key was made: nothing joined
+	}
+	session, refused, err := signInOutcome(identity.SignIn(ctx, cc, k, "", self))
+	switch {
+	case err != nil && !refused:
+		return plain(err)
+	case refused, session == "": // not admitted, or already revoked, or identity is off
+		return os.RemoveAll(dir)
+	}
+	ic := identityv1.NewIdentityServiceClient(cc)
+	got, err := ic.GetSession(metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.GetSessionRequest{})
+	if err != nil {
+		return plain(err)
+	}
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return cmp.Or(plain(err), errNoSignIn(addr))
+	}
+	if _, err := ic.Revoke(metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner),
+		&identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_PersonId{PersonId: got.GetPerson().GetId()}, Reason: "a sandboxed run ended"}); err != nil {
+		return plain(err)
+	}
+	return os.RemoveAll(dir)
+}
+
+// sweepRunCredentials revokes the credentials of runs that no longer live (the gateway was
+// killed or restarted): every folder in runCredentialsDir whose lock is free. A folder in
+// the middle of being made (no key yet, under a minute old) is left. Failures are logged.
+func sweepRunCredentials(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, self string) {
+	entries, _ := os.ReadDir(runCredentialsDir())
+	for _, e := range entries {
+		dir := filepath.Join(runCredentialsDir(), e.Name())
+		f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0) //nolint:gosec // a folder of this sweep's own directory
+		if err != nil {
+			continue
+		}
+		if filelock.Lock(ctx, f, 0) == nil {
+			_, serr := os.Stat(filepath.Join(dir, "key"))
+			if di, derr := e.Info(); serr == nil || (derr == nil && time.Since(di.ModTime()) > time.Minute) {
+				c, cancel := context.WithTimeout(ctx, revokeTimeout)
+				if err := revokeRunKey(c, cfg, cc, addr, self, dir); err != nil {
+					log.Warn().Err(err).Str("dir", dir).Msg("a leftover run credential was not revoked")
+				}
+				cancel()
+			}
+		}
+		_ = f.Close()
+	}
+}
+
+// scopeRead takes network-wide read from person and gives read on the repositories whose
+// identity key matches key, as the owner.
+func scopeRead(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, person, key string) error {
+	if person == "" {
+		return fmt.Errorf("the gateway named no person for the credential")
+	}
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return cmp.Or(err, errNoSignIn(addr))
+	}
+	ctx = metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner)
+	ic := identityv1.NewIdentityServiceClient(cc)
+	if _, err := ic.RevokeRole(ctx, &identityv1.RevokeRoleRequest{PrincipalId: person, Grants: []string{"read"}}); err != nil {
+		return err
+	}
+	_, err = ic.GrantRole(ctx, &identityv1.GrantRoleRequest{PrincipalId: person, Role: identityv1.Role_ROLE_MEMBER, Resource: key})
+	return err
 }

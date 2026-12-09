@@ -104,20 +104,20 @@ image built from `main` every night. It needs Docker, so run it on a Linux machi
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
 It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and
-the secrets `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`,
+the secrets `AHTO_PUBLISH_R2_API_TOKEN`,
 `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY` in the `release` environment. Without
 them the job logs that it skipped and ends green. `CREDENTIALS.md` in the repository root
 is the one inventory: what each secret and variable is, where it lives, what it may do, when it
 was last set and how to rotate it. A secret cannot be read back, so run checks that need one in
-the workflow that holds it.
+the workflow that holds it. `.github/workflows/ops-check.yml` is that workflow for the one-off checks (bucket lifecycle,
+bundle probe and doctor, tap token: its own Contents write is proven by a ref create at an all-zero sha that GitHub must refuse, so nothing is written); run it with `gh workflow run ops-check.yml --ref main`. `-f build=true` builds ahto from the checked-out ref and runs the probe and doctor with that binary, so a fix is proven before its tag; `-f apt_dry=true` also builds the .deb, signs the apt repository and verifies it, uploading nothing.
 
 An EU bucket needs two things (Cloudflare R2 docs, read 2026-12-08): `AHTO_PUBLISH_S3_ENDPOINT`
 is the `https://<account>.eu.r2.cloudflarestorage.com` host, and `AHTO_PUBLISH_R2_JURISDICTION`
-is `eu`, which `ahto` sends as `cf-r2-jurisdiction` when it asks for the temporary credentials
-(the release workflow sets it for the apt and bundle jobs). Unset, nothing is sent, the default
-jurisdiction. A refused exchange now prints Cloudflare's error code, for example
-`refused: status 403 (cloudflare error 10000) Authentication error`; `ahto bundle probe` shows it
-without a tag.
+is `eu`, which `ahto doctor` sends as `cf-r2-jurisdiction` on its lifecycle read
+(the release workflow sets it for the apt and bundle jobs). Publish itself signs S3 requests against the endpoint and sends no header. Unset, nothing is sent, the default
+jurisdiction. `ahto bundle probe` proves publish works without a tag: it writes, reads and deletes under `objects/probe-<random>/`.
+Publish signs with the R2 token's own S3 key pair (access key id = `AHTO_PUBLISH_R2_PARENT_KEY_ID`, secret = SHA-256 hex of `AHTO_PUBLISH_R2_API_TOKEN`; Cloudflare R2 docs, developers.cloudflare.com/r2/api/tokens/, read 2026-12-08), so the token must have Object Read and Write on the bucket. `AHTO_PUBLISH_R2_ACCOUNT_ID` is only read by `ahto doctor` in the environment of whoever runs it (no workflow sets it since #1261); its lifecycle read needs an admin credential, not the publisher token.
 
 The signing key file is binary, so the secret holds it as base64. To make the pair: run
 `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
@@ -155,9 +155,8 @@ curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Typ
 ```
 
 The file also holds a second rule, `expire-bundle-probe-objects`: it deletes keys under
-`objects/probe-` one day after they are written. `ahto bundle probe` leaves those keys, because
-the temporary publish credentials cannot delete. Applying the file once covers both rules.
-The release's probe step leaves the same keys, and `expire-bundle-probe-objects` expires them after one day.
+`objects/probe-` one day after they are written. `ahto bundle probe` deletes its keys, and the rule is the backstop for a run that was cut short.
+Applying the file once covers both rules.
 
 It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
 with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
@@ -166,7 +165,7 @@ with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
 `AHTO_PUBLISH_S3_BUCKET` are set, it reads the rules with
 `GET /accounts/{account}/r2/buckets/{bucket}/lifecycle` and warns when no enabled bucket-wide
 rule aborts incomplete uploads within 7 days, or when the read is refused. The S3 API is not
-used: the one-hour credentials publish gets cannot read bucket settings. The API reference
+used: the S3 key pair publish signs with cannot read bucket settings. The API reference
 lists no permission for the read (read 2026-12-03). Setting rules needs `Workers R2 Storage
 Write`, so give the publish token that, or accept the warning "cannot read the lifecycle".
 
@@ -196,8 +195,22 @@ GitHub generates from the merged pull requests. The highlights are the file
 `docs/releases/<tag>.md` (for example `docs/releases/v0.1.5.md`) in the commit the tag points
 at. Write it before you push the tag: say in a few plain sentences what a user gains or must
 change, such as a new command or a breaking change. Start it at the text itself, without a
-title, because the release already has one. A release tag with no file fails the release's
-first job; a pre-release tag (one with a `-`) may go without it.
+title, because the release already has one. A tag with no file fails the release's first job.
+
+A pre-release tag (one with a `-`, `v0.2.1-rc.1`) with no file of its own uses its base
+version's file, `docs/releases/v0.2.1.md`, with the line "This is a release candidate of v0.2.1."
+on top (#1272). The first job, the rehearsal's too, checks that same file, so an rc rehearsal
+and an rc release prove the highlights the final tag will use: write the final tag's file
+before the rc. `scripts/release-notes.sh <tag>` picks the file (the copy with the extra line is
+built under `$RUNNER_TEMP`, never in the checkout) and `scripts/release-notes-test.sh` proves it
+(`mise run release:test`).
+
+A pre-release tag (`v0.2.1-rc.1`) is published as a GitHub pre-release, never as "latest" (found
+2026-12-08): `get.sh`, `ahto upgrade` and the next release's generated notes read the latest
+release, so they keep the last stable one. The container image skips `:latest` and the MSI is skipped. The rc is a full trial, so the tap job
+(a formula pull request nobody merges), the apt job (`0.2.1~rc.1`, which sorts before `0.2.1`) and
+the crawl bundle job run for it; the bundle job moves the signed `latest.json`, and the final
+release's run moves it again.
 
 The file is an overview, not a list of pull requests (GitHub adds that list below it). Follow
 `docs/releases/v0.1.5.md`: `## Highlights`, one line with the commit count since the last

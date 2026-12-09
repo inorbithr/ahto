@@ -110,6 +110,13 @@ sequenceDiagram
 A gateway with `protocol.allow_remote` set mints none, so on one of those, sign in with a
 device key or a passkey you added earlier.
 
+To sign a phone in, list the https origin it opens in `protocol.origins` and run
+`ahto ui --phone` in a terminal. It makes a member invite that works once for ten minutes and
+prints a QR of its link (`<origin>/#invite=<token>`). The phone opens the link, accepts the
+invite and registers a passkey at that origin. The one-time code is never minted or redeemed
+for a remote client. With no https origin listed, or with output that is not a terminal, the
+command refuses and makes no invite.
+
 How long a session lasts depends on the network's session profile, part of its policy
 (`GET /v1/identity/policy`):
 
@@ -123,7 +130,7 @@ A coding agent signs in the same way: `ahto mcp-headers` signs in with the node'
 session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
 [the gateway](mcp.md#when-the-gateway-has-sign-in-on)); the other agents go through
 `ahto mcp-proxy`. By default the session is a member's, from an agent credential of its own
-(`--member`); `--agent-role tasks` adds `tasks.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
+(`--member`); `--agent-role tasks` adds `tasks.write` and `--agent-role source` adds `source.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
 
 ## Bring someone in
 
@@ -157,9 +164,28 @@ logs read the same and `admin` and `member` keep their meaning:
 | `network.admin` | everything; the role `admin` |
 | `read` | every read, and its own sessions and credentials; the role `member` |
 | `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
+| `source.write` | adding and syncing repositories, sync schedules, adding a function, the advisory and version syncs (see below) |
+| `runs.dispatch` | starting agent runs and calling a wasm function; reading the runs it started (see below) |
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
+Removing a repository or a function stays admin only.
+
+`runs.dispatch` starts an agent run (`AgentService`: `Run`, `Ask`, and the list of agents) and calls a wasm function; a
+built-in function needs `read` only. A holder who is not an admin reads the runs it started and no others
+(`ListRuns`, `GetRun`, `ListRunEvents`); a run another person started is `NOT_FOUND` to it. `Dispatch`, the call a
+peer makes with the node's key, stays admin only. No `--agent-role` preset gives `runs.dispatch` yet (RFC 0047, D4); name it in a
+list (`--agent-role read,runs.dispatch`) or grant it to a person. It is network-wide: a glob is refused. A run spends the
+owner's subscription or key, so give it with care.
+
+`source.write` reaches further than it looks: `AddRepository` takes any git URL or a folder on the
+server, and adding a function takes a fetch URL. A holder can make the node fetch from an address
+it chooses and replace a function other callers run, so give it to an agent whose owner accepts
+that. Two guards stay in force under the grant: a folder on the server is refused while the gateway
+accepts remote clients (`protocol.allow_remote`), and a function's fetch follows no redirect to
+another host. A grant on a repository glob holds for the calls that name a repository (sync, schedule),
+not for adding one.
+
 `tasks.write` can be given on a repository: with `resource` set to a glob of repository
 identity keys, it covers the tasks of the matching repositories only. A write counts when every
 task it touches (the task named, the one it moves to, its parent, the repository it sets) belongs

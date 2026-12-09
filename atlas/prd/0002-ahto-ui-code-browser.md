@@ -5009,6 +5009,101 @@ a test in `test/format.test.ts`.
 
 **Proof:** see the pull request.
 
+### Chunk 102: the Security section on big repositories: a failed read says so, feeds are not called failed (2026-12-07)
+
+**Asked:** two live bugs, then a review of every Security tab and control on `torvalds/linux` and `golang/go` on the
+demo. (1) On the Findings tab of Linux, switching the sort or view to Newest or to Package gets stuck and never shows
+results. (2) The Sources tab says "5 failed their last sync" though `GetSources` answers `unchanged` for a feed that
+was fetched fine. The review: desktop 1440 and phone 390, light and dark, every sort, filter, paging, the aside list,
+empty, loading and error states and `?tab=` links; the UI is compared with what the API answers. Out of scope: a
+selftest key listed as a critical private key (an engine fix made elsewhere).
+
+**Found** (public demo and a local gateway, 2026-12-07; the full account is study 0057):
+- Bug 1 is not a slow query. The calls are sent and answered: Newest and Package, for the graded kinds, every kind
+  and each single kind, answered 200 in 0.2 to 0.5 s. The client hid failures: `useRead` keeps the last answer
+  to show it dimmed, and the tabs showed an error only with no last answer, so a read that failed or hung after a
+  table was shown left the old rows with no message and no retry. With the Newest read answered 502 (injected in the
+  browser) the old build still said "5 of 5 shown" and nothing else.
+- Findings "Newest" listed the oldest first: the proto says `FINDING_ORDER_PUBLISHED` is "Oldest published first:
+  left open the longest", and the API returned 2026-08-10 before 2026-10-23, undated first.
+- Bug 2: statuses are `ok`, `unchanged` (304) and `failed`. Five feeds were `unchanged` with an empty error. The
+  same `!== "ok"` rule sat in the Sources card and rows, in `feedsCheck` (Overview "Advisory data: 5 of 8 feeds
+  failed", level held at Needs attention; Home's Advisory feeds).
+- Upkeep: `active_authors[].commits` are each person's commits in all (on golang/go they sum to 42,124 against 3,940
+  in the last year), but the page said "share of 42,124 commits, 12 months", "Bus factor, 12 mo" and "N% of this
+  year's changes".
+- `PyYAML==6.*` was read as version `6.` (the API said so).
+- Dependencies' "Most findings": five bars all labelled "golang.org/x/mod@0…". Sources: "12.6 MB" and "0.9 s"
+  wrapped onto two lines. "0 months ago" and "0 months" for a change this month.
+- The demo's `started_at` moved eight times in 20 minutes and some loads got 502 or 503; the Linux Findings count
+  also went from 5 to 3 (a newer build was deployed), so some of it was a redeploy.
+
+**Two product decisions, 2026-12-07** (added to this chunk): (A) the UI shows no letter grade anywhere, only the
+status ("Needs attention" with the checks to look at, or the all-clear); the API keeps its grade field. (B) every tab
+of the repository page and of the Security lens is in the address, survives a reload and works with Back and Forward,
+by the one existing `?tab=` scheme.
+- Found (A): the letter was drawn in `GradeMark` (Security Overview, Home's posture list), counted in Home's "Lowest
+  grade" tile, and written in the verdict line ("Grade E: ...") and in the Graded findings check ("grade E: ..."). The
+  code lens's Security summary reuses `Verdict`, so it had it too.
+- Found (B): the Security lens's tabs already were `?tab=` links. The repository Overview's tabs (Overview, Activity,
+  Hot spots, People, Security) were component state: a reload went back to Overview and Back did not undo a tab.
+- Decided: one `StatusMark` (the level's icon, colour and words) replaces `GradeMark`; the Home tile "Lowest grade"
+  is "Security status" (worst level, count per level; the saved layout key is unchanged); the grade's reason text
+  stays, the letter goes. The Overview's tabs use `overviewTabAt` / `overviewTabHref` in `code-route.ts`, over
+  `withQuery` and `useHashQuery`; a month pick still moves Overview to Activity without a history entry.
+- Built and proven: `test/code-route.test.ts` (tab address round trips, unknown tab, other query values kept; the
+  Security tabs drop the open advisory) and `test/security-data.test.ts` (the check's `why`). In headless Chrome on
+  the local public gateway, each Overview tab and each Security tab changed the address, a reload kept it, and Back and
+  Forward walked them; Home's Security and health tab and the Security Overview show no letter.
+- Not changed: the grade enum and `grade` field in the API, the CLI and `docs/*.md` (they describe the API); the
+  screenshots `docs/images/*-go-security.webp` are older captures and may still show a letter (to retake).
+
+**Gate review, 2026-12-08** (after main moved; merged, not rebased):
+- "At risk" is gone from the UI: `LEVEL_TEXT.risk` and the verdict line say "Needs attention"; the colour and icon still
+  tell a failed check from an attention one. The words "graded" and "grade" are gone from the pages ("Findings",
+  "counted", "checked", "could not check this commit") and from `docs/security.md`, `mcp.md`, `getting-started.md`,
+  `commands.md` and the README, which name `grade` only as the API's field.
+- Newest is real: `FINDING_ORDER_NEWEST = 4` (proto, regenerated Go, TypeScript, Python and Rust code, descriptor,
+  API catalog) with `sortFindings` in `src/source/posture.go`; oldest and newest both put an undated finding last
+  (before, oldest put it first). A client-side reverse would be wrong past the first page. Test:
+  `TestSortFindingsPublished`. The tab offers Exploit likelihood, Newest, Oldest, Package.
+- A read that never answers ends in `ReadFailed` with Try again: `send` in `api.ts` (from #1207's retry loop) times a
+  read until its answer starts (`REQUEST_TIMEOUT_MS`, 30 s, `timedSignal` in `outage.ts`; a stream's body is not
+  timed, a write is not timed), counts the time out as a retry like a network error, and throws `ReadTimedOut` when
+  the tries are spent; `useRead` wraps `useLoad`, so the tabs show their card. No second timeout in `useRead`. A 503
+  ends in the same card after the retries (checked in headless Chrome with a 503 injected: 10 tries, then the card).
+  Tests: `test/outage.test.ts` (an unanswered read, `timedSignal`). This branch merges #1207's branch and must land
+  after it.
+- Follow-ups filed as issues: #1200 (the dependency list has no aside flag), #1201 (osv:Go record count against the
+  advisory facet), #1202 (retake `docs/images/*-go-security.webp`, which still show the letter), #1174 (the demo's
+  restarts; evidence added).
+
+**Decided:** a read keeps showing the last table but says "Reading…" in the panel header while it loads, and shows
+`ReadFailed` (the same card as everywhere, with Try again) when it fails, for the Findings, Dependencies and
+Advisories tabs; `useRead` keeps each key's own error so the previous question's failure is never shown for the
+next. One rule decides a failed feed (`feedFailed`: an error, or a status other than `ok` or `unchanged`), and the
+Sources row says Unchanged in the ok colour. The label says what the API sorts by: Oldest. The upkeep text says the
+commits are the people's in all. A wildcard pin is a range and is not read.
+
+**Built:** `feedFailed` in `security-data.ts`, used by `feedsCheck`, the Sources tab, the Overview's rows and Home's
+panel (the rule was written three times; Home's dot, which already tested for `failed`, now asks it too); `useRead` returns its own `error`, `last`
+and `reload` (`views/security-advisories.tsx`); `ReadFailed` and the header word in the three tabs; Oldest;
+upkeep wording and "this month"/"Under a month"; version-bearing labels cut to the last two path segments;
+`whitespace-nowrap` on the Size and Took cells; `parseRequirements` skips `==x.*` (`src/deps/parse.go`).
+
+**Proof:** `test/security-data.test.ts` (an `unchanged` row is not a failure, a failed one and one with an error
+are; `feedsCheck` on the demo's rows), `src/deps/deps_test.go` (`PyYAML==6.*` is not read; fails before). Local
+gateways, private and public, on `golang/example` with the feeds synced twice: Sources says "every one synced", two
+feeds Unchanged in green. With the Oldest read answered 502 the new build shows "Could not read this commit's
+findings" and Try again; with it never answered the header says "Reading…". The built UI against the demo's API:
+screenshots in the pull request. Sorts, kinds, severity, search, Clear filters, load more and `?forder=`, `?order=`
+deep links were driven on the local lake.
+
+**Not changed:** the engine's selftest finding; the Dependencies tab counts five flawed Go dependencies in
+generator folders (`_asm`) that the server sets aside while the Overview says no known flaw (the dependency list has
+no aside flag; needs an API field); whether the demo restarts under a Linux page load (no server access); the
+truncated panel descriptions on a phone; the feed record count of `osv:Go` (10,124) against its advisory facet
+(9,939), not explained.
 ### Chunk 105: a docs entry on Home, one Docs link on every page, and one logo link home (2026-12-08)
 
 **Asked:** (issue 1213) on the public demo's Home the docs are hard to find; add a clear way to `/docs` near the top
@@ -5038,6 +5133,13 @@ Home's heading in the board and in Welcome (the empty lake); it says what the do
 **Built:** `HomeLink` (`brand.tsx`), `DocsLink` (`top-menu.tsx`, `TopMenu` loses its `inDocs` prop), `DocsCallout`
 and `DOCS_LINKS` (`views/home-panels.tsx`), the two bars using `HomeLink`, `test/home-docs-logo.test.ts` (renders the
 three and checks the links, the accessible name and `aria-current`).
+
+**Follow-up (2026-12-08):** Home's `DocsCallout` links were plain `<a href>`, so a click reloaded the page while the
+top bar's `DocsLink` moved in place. The card's links now use the same handler, `plainClick` then `go()` from `nav.ts`
+(`plainClick` moved there from `top-menu.tsx`, so there is one copy): a plain left click navigates in the page, a
+modifier-click or middle click opens the link the browser's way. `test/home-docs-logo.test.ts` walks the card's element
+tree and fires each link's `onClick` with plain and modified events. The `<a href="#/...">` links on Home (the `More`
+links, `RepoCard`) are hash-only and never reload the page, so they were left alone.
 
 **Proof:** see the pull request.
 
@@ -5391,6 +5493,257 @@ move into Settings.
 - Sync now, Remove, the sync interval and the add flow need RPCs that the source service does
   not have yet. They go to the backend session as asks.
 - The add dialog's stage counts are an example frame, not measured.
+
+### Chunk 106: one sign-in path, no dead passkey button, a loopback IP goes to localhost (2026-12-08)
+
+**Asked** (RFC 0014, section "2026-12-08: simplified sign-in", the two quick wins): one path, passkey plus link, that
+removes steps and choices and never a protection (log entries stay signed, passkeys stay origin-bound, invites stay
+sealed and single-use). (1) Show the passkey action only when it can work on this device; otherwise lead with the one
+primary action and make the code a quiet fallback. When a passkey does exist, its button is a full outline button with
+its key icon. (2) At `127.0.0.1` or `[::1]` a passkey silently refuses (`passkeyHost` rejects IPs): send the person to
+`localhost` or say so in one line with the link, without touching the public demo host or any other IP.
+
+**Found** (read of `views/signin.tsx`, `identity.ts`, 2026-12-08):
+- The sign-in page showed the passkey button whenever `passkeysHere()` and `passkeyHost(location.hostname)` held, so a
+  browser with WebAuthn and a host name always got a button, also when no passkey had ever been made: dead until one
+  was registered. The code form sat under it as a co-equal block ("or a one-time code").
+- No check for known credentials existed. A browser cannot be asked whether it holds a passkey for a site, and the
+  sign-in page is unauthenticated, so `ListCredentials` cannot be read there either. Availability checks are the only
+  existing probes (`passkeysHere`, `passkeyHost`).
+- On an IP host the page said "Passkeys need a host name" in small print under the code form, with no link.
+- One `ahto ui` link keeps the code in the hash; `takeHashCode` runs when the module loads and strips it, so a redirect
+  that happens later would lose the code, and one that happens first would send the code to a second origin.
+- Duplicates: `passkeysHere() && passkeyHost(location.hostname)` was written twice (the sign-in page and the account
+  menu). The sign-in page now takes its answer from one function, `signInOffer` in `identity.ts`; the account menu keeps
+  its own check on purpose, since adding a passkey needs only availability and a host name, not a known credential.
+
+**Decided:**
+- Item 1: the passkey action shows when the browser has WebAuthn, the host is a name, and a passkey is **known on this
+  browser**. "Known" is one local flag (`ahto.passkey` in localStorage) set when a passkey is made, used to sign in, or
+  seen in the account menu's credential list. This is the smallest honest stand-in for a credential probe the platform
+  does not offer; it asks the person for nothing and reveals nothing to the gateway. A person whose passkey was made
+  elsewhere sees the code first and the flag is set by their first passkey use; the invite-accept flow (RFC item 3) is
+  where a first passkey is made and will set it. With a passkey the page says "Sign in with your passkey", the button is
+  an outline button with the key icon, and the code is a quiet link, "No passkey here? Use a one-time code", that opens
+  the same form. Without one the code form leads as the primary action and no passkey is mentioned.
+- Item 2: a **notice with a link**, not a redirect. A redirect would lose the one-time code (stripped from the hash at
+  load) or carry it to another origin, and a gateway bound to one loopback address may not answer on `localhost`; the
+  notice changes nothing until the person follows it. The link keeps scheme, port, path, query and hash and appears only
+  for `127.0.0.1` and `[::1]` in a browser that has passkeys. The code still signs in on the IP page. Every other host,
+  including a LAN IP and the public demo name, is left alone.
+
+**Review fix (2026-12-08):** a passkey synced to a new browser or profile, or with cleared storage, left no passkey path
+at all, so on a name host with WebAuthn and no flag the code still leads and "Sign in with a passkey" is now a second
+full outline button with the key icon below the form; the flag only decides which leads, and an IP host or no WebAuthn
+hides it. `canUsePasskey(loc)` folds `passkeysHere() && passkeyHost(...)` and is used by `signInOffer` and the account
+menu. WebAuthn conditional mediation was not added: the sign-in call is an explicit challenge with no username field to attach it to.
+
+**Dead end fixed (issue 1251, 2026-12-08):** the passkey button is offered without a known passkey, so a browser could
+hand off to a phone that holds none and the page said nothing. A failed or cancelled passkey sign-in now shows one line
+("This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead."; a host or browser that
+cannot do passkeys keeps its own exact line), opens the code form and focuses it (`passkeySignInError`). After a code
+sign-in on a host where `canUsePasskey` holds and neither `ahto.passkey` nor the dismissal flag (`ahto.passkey.offer`) is
+set, a small notice offers a passkey once: it says it is saved for the host name shown and reaches other devices only
+through the password manager's sync. "Add a passkey" in it runs the account menu's action (`addPasskeyHere`, one
+`addPasskey` call, no second create flow), which sets `ahto.passkey`; "Not now" remembers the dismissal. The account
+menu keeps "Add a passkey". No protection changes. Proven by `test/identity.test.ts` and `test/outage.test.ts`; not run live.
+
+**Built:** `localhostUrl`, `canUsePasskey`, `passkeyKnown`, `rememberPasskey` and `signInOffer` in `identity.ts`; `SignInPage` uses them;
+the account menu remembers a passkey it lists.
+
+**Proven:** `test/identity.test.ts` (rewrite and refusal cases, the offer for each host and state, the flag with working
+and throwing storage) and `test/outage.test.ts` (the page rendered with the mini-react fixture on an IP host, a name with
+no passkey known, a LAN IP and a name with one known). `tsc --noEmit` is clean. Not run live: no gateway on this machine.
+
+**Follow-ups:** RFC items 3 and 4 are not here: the invite-accept screen as a single "Create passkey" (which will set the
+flag for a first passkey), and the returning-user one-primary-action flow; then `ahto ui` opening signed in with a QR.
+
+### Chunk 107: no grade wording, and no calls a public server refuses (2026-12-08)
+
+**Asked:** a live check of the public demo (main at `bb784e30`) found two small problems. (1) The Security Overview still
+said, for example, "130 graded findings, the worst critical; 57 dangerous calls listed, not graded." The rule is no
+letter grades and no grade wording in the UI: the status is "Needs attention" or all clear, and the proto comments now
+say "counted". (2) Every page load logged a 404 on `/v1/identity/session`, and Home and some docs pages logged 403s on
+`/v1/tasks?depth=0&page_size=1000`, `/v1/agents` and `/v1/agents/runs?page_size=20`.
+
+**Found** (read of the code and a headless-browser run against the demo, 2026-12-08):
+- The sentence is not written by the UI: it is the posture's `grade_reason`, built in `src/query/analysis.go`
+  (`Analysis.Grade`) and shown as is on the Overview and in the findings check. The words had to change at the source;
+  the CLI (`cli/security.go`) said it in two more places.
+- Other "graded" strings in `ui/app/src`: one user-facing line in the findings list ("...so they are not counted or
+  graded"); the rest are code comments and the names `GRADED_KINDS`, `gradedQuery`, `graded` (kept: they are not shown).
+  `docs/*.md` and `README.md` had one use, in `docs/security.md`. Words in the RFC and study history are left as written.
+- The four calls: `IdentityGate` (above the notifications provider) read the session first; Home's runs, tasks and agents
+  panels and the ask bar's `useAgents` read their lists as soon as they mounted. The Tasks page and rail already waited
+  for GetInfo and hid themselves when `public` was set; the Debugger reads already used `debugOff(info)`.
+- GetInfo has `public` and `denied_rpcs` and no identity field, and `denied_rpcs` does not name identity when it is off on
+  a private server, so the 404 there cannot be predicted: it stays, and `identityState` already reads it as "off".
+- Duplicates: no second public hook existed, only `info?.public` read in place in `app.tsx`. The panels that asked
+  "Is the Debugger on?" already share `useDebugOn`; the runs now use it too.
+
+**Decided:**
+- Wording: "counted" everywhere ("130 findings counted, the worst critical; 57 dangerous calls listed, not counted"; "no
+  finding counted among N packages"; "accepted but a fix is known, counted again"; the CLI's "[... not counted]").
+- One way to ask: `usePublic()` in `notifications.tsx` reads `GetInfo.public` from the one gateway read and is `null`
+  until it has answered (ADR 0005). A view reads nothing a public server refuses and nothing before GetInfo is back.
+- The sign-in gate sits above the provider, so it asks `getInfo()` once itself before its first session read and treats a
+  public server as identity off. A failed GetInfo is not asked again (a 401 would fire the sign-in event and loop the
+  check); the session read then goes on as before.
+- On a public server the panels say so ("Agents are off on this public server.", "Tasks are off on this public
+  server.", "The Debugger is off on this gateway, so its agent runs are not shown here.") instead of reading "Reading...".
+
+**Built:** `usePublic`; `useAgents`, Home's `useRuns(on)` and `useTasks(on)` read only when it is allowed; `AgentAsk` says
+agents are off; `IdentityGate` reads GetInfo first; the reason strings in `Analysis.Grade` and `cli/security.go`;
+`docs/security.md`; the findings-list line.
+
+**Proven:** `test/outage.test.ts` (a public GetInfo asks for nothing but GetInfo, and the page is let through; the
+existing gate test now expects GetInfo then the session), `src/query` and `cli` security tests for the new strings,
+`tsc --noEmit` and `node --test test/*.test.ts`. Live, read-only, with Vite proxying to the public demo: before, Home
+logged four errors and a docs page three; after, Home, a docs page and the linux Security overview log none.
+
+**Not proven live:** the demo's gateway is the old build, so it still sends the old reason text until the next deploy;
+the new sentence is proven by the Go tests only.
+
+**Review fix (2026-12-08):** no letter grade is shown anywhere. `ahto security posture` prints `status  Needs attention:
+<reason>` or `status  Looks safe: <reason>` (`postureStatus` in `cli/security.go`, the UI's `LEVEL_TEXT` and
+`findingsCheck` mapping: A and B Looks safe, C to F Needs attention, "unknown" Not checked yet); its usage text, the
+feed warning in `src/source/security.go` ("status unknown, not safe") and the VEX comment say status or count. JSON keys
+and proto names (`grade`, `grade_reason`, `not_graded`) are API and stay. Home's `useRuns` is gated on `!debugOff(info)`
+on purpose: runs come from the Debugger, so a private server with it off shows no runs. Left: code comments and
+identifiers that say "graded", the bench's own `grade` command (grades a benchmark answer, not security).
+
+### Chunk 108: Agent first on Home's search card, with no tab jump (2026-12-08)
+
+**Asked:** (#1256) when an agent can be asked, Home's search card offers Agent as the first tab and opens on it. Review
+hold on the first build: the card drew Search and then swapped to Agent once the agent list and GetInfo had answered, so
+a person who had started typing lost focus and text, and a saved "agent" choice flickered the same way.
+
+**Found** (read of the code, 2026-12-08): `useCanAsk` was true until its two reads resolved (`useAllowed` is true until
+GetInfo answers); `?mode=` was read from `location.search` although the app routes by hash and nothing wrote it; a third
+copy of "is an agent ready and allowed" sat next to `AgentAsk`'s own check and the Agents panel's ready count; the branch
+predated #1255, which gates `useAgents` by `usePublic()`.
+
+**Decided:**
+- One helper, `useAgentAvailability` (agent-picker.tsx) over the pure `availabilityOf` (agents.ts), returns `ready`,
+  `allowed`, `canAsk` (null while GetInfo or the list is unread), `why` and `off`. The search card, `AgentAsk` (its "why
+  it is off" line) and the Agents panel's "N of M ready" all read it; `useCanAsk` is gone.
+- `modeOf` returns null while the default is unknown. The card then draws its frame, a neutral field and no tabs, never a
+  wrong tab. A side that needs no agent (address or last used says SQL or Search) shows at once.
+- Once the person focuses or types in the card, the answer of that moment is kept (`askUsed`), so availability changes
+  never swap sides under their hands; Back and Forward still change the side.
+- The side is in the hash query (`useHashQuery().set({mode}, push)`, like the other tabs). Order kept: address, then last
+  used (`ahto.search.mode`), then default.
+- The branch merges main (#1255), so the public demo makes no refused agent calls.
+
+**Built:** `availabilityOf`, `askUsed`, null-aware `modeOf` in `src/agents.ts`; `useAgentAvailability`; `LakeSearch` and
+`PAgents` on it.
+
+**Proven:** `test/search-mode.test.ts` (loading gives no default; no swap after focus; the address wins; the helper's
+null, ready, denied and public cases), `tsc --noEmit`, `node --test test/*.test.ts` (603 tests, 602 pass, 1 skipped, 0
+fail). Not run live: no gateway was started for this change.
+
+### Chunk 109: Settings shows only real keys, and a public server hides its listen address (2026-12-08)
+
+**Asked:** two bugs from study 0060: the Config file YAML names keys the gateway does not have (issue #1289), and a
+public server's Settings shows `127.0.0.1:8080` tagged default as its listen address (issue #1290). Not the nine-pane
+restructure: the layout stays.
+
+**Found** (study 0060, and a read of the demo's `GET /v1/settings`, 2026-12-08): 41 of the 54 hand-written rows named no
+gateway key (`adapters.<kind>.*`, `protocol.surfaces.<name>.enabled`, `protocol.tls`, the per-backend timeout). The page had
+two models of a setting, its own `SettingRow` (value, default, `live`, `used_by`, `change`) and the API's `Setting`. "Kept
+in" read `adapters.duckdb.path`, but the lake's directory is `lake.dir`. `GetInfo.listen` is empty on a public server
+(ADR 0005) and the page could not tell hidden from default.
+
+**Decided:**
+- One model: the API's `Setting`. A `SettingRow` is that row plus the pane, label and help (a `META` table of 14 real
+  keys). Value, default, source, apply, `locked_reason` and the variable come from the API; `used_by`, `change`, `live`,
+  `tags`, `envVar()` and `logDefaults()` are gone.
+- The Config file YAML is built from every row `GET /v1/settings` lists (the keys `ahto config` prints; the gateway has no
+  other endpoint for it), nested, with "# default" where nothing set it. Secrets are left out.
+- The 41 phantom rows are dropped. The live "Surfaces on" row stays for the surfaces; `lake.dir` replaces "Kept in".
+- On a public server (`usePublic()`) the listen address and the lake directory read "hidden on a public server", carry no
+  default, and are left out of the YAML.
+- Follow-up (2026-12-08, issue #1292): the gateway marks every hidden row with value `""` and `locked_reason` "hidden on a
+  public server" (about 20 rows: paths, `*_file` keys, token sources, listens). The page hides on that mark, one constant
+  `HIDDEN`, in `rowsFor` and `yamlOf`. The client list `HIDDEN_ON_PUBLIC` stays only as a fallback for an older gateway.
+  While `usePublic()` is null the listen, dir and path rows show no value and stay out of the YAML.
+
+**Built:** `src/settings-data.ts` (model, `rowsFor(list, pub)`, `yamlOf(list, hide)`, `valueText`), `views/settings.tsx`
+(loads `listSettings`, Info panel says source, live or restart, locked reason).
+
+**Proven:** `test/settings.test.ts` (every row and every YAML key is an API key; a public list shows the hidden address),
+`tsc --noEmit`, `node --test test/*.test.ts` (608 tests, 607 pass, 1 skipped, 0 fail; with the marked-row and public-unknown tests), screenshots of Settings before and
+after against the public demo's API (read only). Not run: a local writable gateway.
+
+### Chunk 110: Settings starts with Appearance, and the file view reads the reader's code settings (2026-12-08)
+
+**Asked:** the first of three small PRs for the new Settings screen (study 0060, approved mock): the Appearance pane, first
+in the order, with Theme, Syntax highlighting (a code theme with a live preview), Code font size, line height, Wrap long
+lines, Line numbers and Developer mode. Not the other panes, the search or editing (PRs 2 and 3).
+
+**Found:** the pane already existed as "Appearance" (id `interface`) with the theme and Reset, third in the order; Developer
+mode was a pane of its own whose switch is parked on (`SIMPLE_MODE`). Browser preferences are one localStorage key each
+(`ahto.theme` in theme.ts, `ahto.devmode` in devmode.ts), through `local.ts`. The file view had a fixed 13px / 19px
+`<pre>` and a `ROW = 19` constant its spacers depend on; the highlighter (`code-highlight.ts`) draws tokens in fixed tone
+variables, shared by the file view, the diff, the Debugger and the canvas. There was no wrap or line-number setting for
+the file view (only the split diff always wrapped).
+
+**Decided:**
+- Browser-only values stay out of the settings model: one new key, `ahto.code` (JSON: theme, size, leading, wrap,
+  numbers) in `src/code-prefs.ts`, over `local.ts`. Theme and Developer mode keep their own keys and modules; Appearance
+  only shows them. Defaults are never written, so "Changed from default" (gateway rows only) and Reset are unaffected.
+- A code theme is a block of `--code-<tag>` variables on `<html data-code>` (light and dark apart). `TAG_COLORS` became
+  `var(--code-<tag>, <ahto colour>)`, so "ahto" is the old colours, one renderer serves every view, and a page-theme
+  change repaints without a re-render. Themes: ahto, GitHub, Solarized, High contrast (7:1 checked in a test).
+- Row height is `round(size * leading)` (default 13px, 1.5: 20px, was 19px); the file view's spacers use it.
+- Wrap applies to files drawn whole (3,000 lines or fewer; virtual rows need one height) and to the diff. Line numbers off
+  hides the number link, so a line is then picked from the address. The diff keeps its numbers.
+- The "Developer mode" pane is folded into Appearance (the old `pane=mode` link lands there): one switch, not two.
+- The preview uses `codeLines` and `Pieces`, the file view's renderer, with the same size, height, wrap and numbers.
+
+**Built:** `src/code-prefs.ts`, `src/code-highlight.ts` (TAG_COLORS), `src/views/code-file.tsx`, `src/views/settings.tsx`
+(Appearance, `CodePreview`, `Stepper`, `LiveRow stack`), `src/settings-data.ts` (pane order, search words).
+
+**Proven:** `test/code-prefs.test.ts` (7 tests: the store, clamping, defaults not kept, no storage, row height, every theme
+paints every token in both modes, contrast), `test/settings.test.ts` (Appearance first, search words); `tsc --noEmit`;
+`node --test test/*.test.ts` 616 tests, 615 pass, 1 skipped, 0 fail; screenshots of Appearance and a file in light, dark
+and at 390 px, visitor (public demo's API, read only) and admin (a Vite-only GetInfo mock with public false).
+**Not proven:** a live gateway; wrap on a file over 3,000 lines (not offered); the admin view against a real private gateway.
+
+### Chunk 111: Settings has nine panes built from every key, a search and "Changed from default" (2026-12-08)
+
+**Asked:** the second of three small PRs for the new Settings screen (study 0060, approved mock): the pane shell, the search
+and the "Changed from default" filter, read only (editing is PR 3). Based on #1304 (chunk 110); lands after it.
+
+**Found:** the page listed 14 hand-written keys (`META`) of the 205 `GET /v1/settings` lists, in eight panes named for an
+audience; every other key had no row. Two row components did the same job (`LiveRow` for panels, `Row` for settings). The
+amber dot compared the value with the default, not the source.
+
+**Decided (approved defaults, 2026-12-08):**
+- Nine panes in order: Appearance, Lake and repositories, Memory and limits, Agents and MCP, Tasks decisions and runs,
+  Security, Network and sign-in, Server, Config file and About. A key's pane comes from its prefix (`paneOfKey`); what no
+  rule names is the Server's, so no key can be lost. Old `pane=` ids (gateway, backends, general, developer, mode) still land.
+- Security (default 1) holds `lake.security.*` and the access and secret keys: `protocol.write_token`, `origins`,
+  `allow_remote`, `local_roots`, the TLS keys, `lake.git.credentials`, `ssh_command`, `allow_http`, `allow_local`,
+  `local_logins`, `lake.webhook.secret_file` and `tasks.issues.token.*` (17 keys). Memory and limits holds `lake.limits.*`,
+  `lake.parse.workers` and `min_free_bytes`.
+- A row (one component, `Row`, for panels and settings alike): label made from the key (acronyms fixed; the 14 keys #1291
+  left keep their hand-written help), the source (default or where it was set), live or restart from `apply`, a locked mark
+  with `locked_reason`, a secret mark, and the key and variable in Developer mode. A row whose `locked_reason` is the
+  `HIDDEN` constant reads "hidden on a public server" (default 2).
+- Search matches label, key, variable and help across every pane. "Changed from default" (default 4) is
+  `source != default` over gateway rows only, skipping hidden rows; browser preferences are never rows, so never counted.
+- Agents and MCP keeps the existing agents editor (it writes) above the read-only rows of every `agents.*` and
+  `protocol.mcp.*` key; the two overlap for the fields the editor shows until PR 3 folds them.
+- Config file and About: the YAML view from #1291, then About (version, update check refused on a public server, health).
+
+**Built:** `src/settings-data.ts` (panes, `paneOfKey`, `groupOfKey`, `labelOf`, `rowsFor` over all keys, `changed`),
+`src/views/settings.tsx` (shell, search, filter, one `Row`, `SettingLine`), `test/fixtures/settings-keys.json` (the 205 demo keys).
+
+**Proven:** `test/settings.test.ts` (20 tests: every key in exactly one pane, the Security mapping, search, the changed count
+ignores browser preferences, hidden rows, labels); `tsc --noEmit`; `node --test test/*.test.ts` 625 tests, 624 pass, 1 skipped,
+0 fail; screenshots in light, dark and 390 px against the public demo's API (visitor) and a browser-only GetInfo mock with
+public false (admin). **Not proven:** a live private gateway; any edit (PR 3).
 
 ## Status log
 
@@ -5799,5 +6152,12 @@ move into Settings.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
+- 2026-12-07: chunk 102: a failed Security read says so, unchanged feeds are not failed, Findings sort says Oldest (see chunk 102, study 0057).
 - 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
+- 2026-12-08: chunk 108: Agent first on Home's search card; no tab jump while the agent list loads, the side is in the hash, one agent-availability helper.
+- 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).
+- 2026-12-08: #1202: `docs/images/{light,dark}-go-security.webp` retaken from a build of main (4ffeba84) on golang/go (snapshot eede2098, HEAD 4b65d10, advisory feeds synced the same day): the Security Overview in light and dark, 1600x1000, no letter, "Looks safe on every check that ran". There is no screenshot script: a gateway on a scratch data dir and loopback port (query memory 2GB, search memory 512MiB), headless Chrome driven over CDP with the scheme set by `prefers-color-scheme`, and Chrome's own WebP encoder (quality 82). Replaces the "(to retake)" note above.
+- 2026-12-08: Settings inventory (issue 1254, study 0060): the page's 54 hand-written rows, 41 of which name no real key, against the 205 keys of `GET /v1/settings`; every pane, browser-only preference, public-server difference and wrong label listed, and nine panes proposed for approval. Nothing built; the chunks follow the approval, Appearance first.
+- 2026-12-08: chunk 110: Settings opens on Appearance; code theme, font size, line height, wrap and line numbers are browser preferences the file view uses (see chunk 110, study 0060).
+- 2026-12-08: chunk 111: Settings has nine panes built from every `GET /v1/settings` key by prefix, one row component, a search over label, key, variable and help, and a "Changed from default" filter (see chunk 111, study 0060).

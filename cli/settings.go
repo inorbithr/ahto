@@ -167,11 +167,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
+	if m != nil {
+		ags.SetStanding(m.svc.Standing) // a caller that is not an admin reads the runs it started
+	}
 	dec := decide.NewServer(cfg.Decide, ags)
 	dec.SetPublic(cfg.Public)
 	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
 	dec.AllowRemote(cfg.Protocol.AllowRemote)
-	set, err := settingsService(ctx, cmd, cfg, agents)
+	set, err := settingsService(ctx, cmd, cfg, agents, m)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
@@ -247,6 +250,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		UI:              webApp(cmd),
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
+		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -254,7 +258,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
 		m.svc.Builtin = fns.IsBuiltin
-		m.svc.Resolve = src.ResolveRepo  // a scoped role holds for the repository a call resolves to
+		m.svc.Resolve = opts.ResolveRepo // a scoped role holds for the repository a call resolves to
 		m.svc.TaskRepo = ts.RepositoryOf // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
@@ -739,7 +743,7 @@ var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys().
 // reloads agents. Custom agents and MCP servers are saved one entry at a time, and a
 // secret (a key, an MCP header) may be saved, never read back, while no remote client
 // can reach the gateway.
-func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry) (*settings.Server, error) {
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry, m *member) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
 		return nil, errors.New("cli: no settings tracer in the context")
@@ -761,6 +765,7 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		Running:   running,
 		SavedFile: tracer.SavedFile,
 		Public:    cfg.Public,
+		Admin:     adminOf(m),
 		EnvPrefix: EnvPrefix,
 		Live:      liveSettings,
 		Apply: func(_ context.Context, traced []config.Traced) error {
@@ -790,6 +795,26 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: it opens the gateway to the network",
 		},
 	})
+}
+
+// adminOf says whether the caller of a context is an admin network-wide, for the settings
+// that hide server paths from anyone else; nil without sign-in.
+func adminOf(m *member) func(context.Context) bool {
+	if m == nil {
+		return nil
+	}
+	return adminFrom(m.svc.Standing)
+}
+
+// adminFrom builds the settings admin check on identity's Standing: a signed-in person who
+// holds admin network-wide. A grant scoped to one repository does not count, and Standing's
+// answer for identity off (no person, admin) does not either: it would show a public
+// gateway's paths to everyone.
+func adminFrom(standing func(context.Context) (string, bool, error)) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		person, admin, err := standing(ctx)
+		return err == nil && admin && person != ""
+	}
 }
 
 // setGoMemoryLimit sets the Go heap's soft limit (lake.Limits.GoMemoryLimit) from the
