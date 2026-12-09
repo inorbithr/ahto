@@ -436,6 +436,21 @@ Built: the echo is replaced by that message, inside the branch that generates th
 Checked by running the token block with the variable unset: the 64 character value was not
 in the output (`bash -n` and shellcheck clean).
 
+## Follow-up (2026-12-09): go-exec-variable triage, src/debug/rewrite (issue 1389, part B)
+
+Read at d3f74c91. `src/debug/rewrite/toolexec` is the code of `entrypoint/probebuild`, a command a developer
+runs in their own checkout as `go build -toolexec`; the gateway links only the `rewrite` package's site
+types (`src/debug/otlp.go`, `sites.go`), not this one. No API starts any of these four calls.
+
+| Call | The variable comes from | A remote caller can influence it? | Result |
+| --- | --- | --- | --- |
+| `toolexec/parent.go:92` `ps -o comm= -p PID` | the parent process id (an int) | no | none |
+| `toolexec/parent.go:102` `lsof -a -d cwd -Fn -p PID` | the parent process id (an int) | no | none |
+| `toolexec/sdk.go:185` `go list ARGS` | fixed flags and the SDK import path; from `publish.go:44` also the package patterns of the probebuild command line | no: the developer's own command line | none |
+| `toolexec/toolexec.go:93` `exec.Command(tool, args...)` | the compiler or linker command `go build` asked the wrapper to run | no: it is go's own command line, which is the point of `-toolexec` | none |
+
+Nothing to fix and nothing suppressed.
+
 ## Follow-up (2026-12-03): posture sweep: the grade rests on one non-applicable advisory (issue 572)
 
 Asked: with the red-team backlog above fixed or deferred, is there an outstanding, genuine,
