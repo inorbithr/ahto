@@ -185,9 +185,13 @@ test("crawlCommand writes the ahto crawl an add would run, schedule included, qu
 });
 
 test("syncRefusal explains the refusals the server gives, and keeps its own line", () => {
-  assert.match(syncRefusal(new ApiError("folders are refused", 403, "permission_denied")), /Git URLs only/);
-  assert.equal(syncRefusal(new ApiError("no repo x", 404, "not_found")), "The lake has no such repository any more. no repo x");
-  assert.equal(syncRefusal(new ApiError("full", 429)), "The server is busy with other syncs. full");
-  assert.equal(syncRefusal(new ApiError("rpc error: code = InvalidArgument desc = invalid: bad depth", 400)), "bad depth");
-  assert.equal(syncRefusal(new Error("offline")), "offline");
+  assert.match(syncRefusal(new ApiError("folders are refused", 403, "permission_denied"), true), /Git URLs only/);
+  assert.match(syncRefusal(new ApiError("folders are refused", 403), true), /Git URLs only/);
+  const signIn = "sign in, use the write token, or call from this machine";
+  assert.equal(syncRefusal(new ApiError(signIn, 403, "permission_denied"), false), signIn);
+  assert.equal(syncRefusal(new ApiError(signIn, 403), false), signIn);
+  assert.equal(syncRefusal(new ApiError("no repo x", 404, "not_found"), false), "The lake has no such repository any more. no repo x");
+  assert.equal(syncRefusal(new ApiError("full", 429), true), "The server is busy with other syncs. full");
+  assert.equal(syncRefusal(new ApiError("rpc error: code = InvalidArgument desc = invalid: bad depth", 400), false), "bad depth");
+  assert.equal(syncRefusal(new Error("offline"), false), "offline");
 });
