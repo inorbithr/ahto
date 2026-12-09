@@ -5,7 +5,7 @@ title: Tests of the lease run on the lease's own clock seam, not wall time
 status: accepted
 date: 2026-12-09
 public: false
-summary: "Lease tests drive the clock StartLease takes and advance it explicitly; no sleeps or retries for timing. The safety property is checked by TestModelLeases. TestLeaseFailoverDefaults stays wall-clock until #1351."
+summary: "Lease tests drive the clock StartLease takes and advance it explicitly; no sleeps or retries for timing. The safety property is checked by TestModelLeases. TestLeaseFailoverDefaults stays wall-clock by design and skips a starved run (#1351)."
 ---
 
 ## Context
@@ -21,5 +21,9 @@ summary: "Lease tests drive the clock StartLease takes and advance it explicitly
 ## Consequences
 
 - `TestLeaseFailover` no longer reads a real-time bound and does not flake with load.
-- `TestLeaseFailoverDefaults` stays wall-clock until #1351 makes it load-tolerant.
+- `TestLeaseFailoverDefaults` stays wall-clock by design (2026-12-09, #1351): it measures Raft's own
+  real-time timers, which no lease clock reaches. It is load-tolerant without a retry: the election
+  bound is 5 times Raft's election timeout (L/2 at LeaseTerm), and a run that fails while its own
+  1 ms poll went unscheduled for L/16 (625 ms) or more is skipped, naming the measured gap. The
+  3-try retry (#1264) is gone. A failure with a smaller gap still fails.
 - Production code is unchanged: the seam already existed.

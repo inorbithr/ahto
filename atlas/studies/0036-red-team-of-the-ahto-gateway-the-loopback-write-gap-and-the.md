@@ -607,3 +607,10 @@ Not covered:
 The `.gitleaksignore` line for this PR names commit 08e76a09, which exists only on the
 branch of PR #1325 (a fake test value in its history); a squash merge drops that commit, so
 the line is then dead and can be removed.
+
+### Note (2026-12-09): MCP secrets go through `redact.ValuesAny`, and `Values` keeps its floor (PR #1361)
+
+- MCP header and env values (`TestMCPServer`, its error text and the tool names) are masked through `redact.ValuesAny`, which has no length floor. They are credentials an operator wrote, and they were masked at any length before.
+- `redact.Values` keeps `MinSecret` = 8, so a short configured value such as "true" or "1" does not mangle ordinary provider text. The sandbox scrub of #1357 relies on that.
+- Both share one mask loop. There is no second masker in `src/agent`.
+- The mask string for MCP changed from `***` to `secscan.Mask` (`[secret]`). Anything matching on the old string is affected.
