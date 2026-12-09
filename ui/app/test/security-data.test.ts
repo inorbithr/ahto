@@ -43,6 +43,7 @@ import {
   safety,
   severityCounts,
   severityKey,
+  badgeCause,
 } from "../src/security-data.ts";
 import { upkeepState } from "../src/workbench-data.ts";
 
@@ -397,4 +398,14 @@ test("asideReasonText gives the author's reason for a set-aside finding, whole, 
   const long = "the input is checked against a fixed list of names before it reaches the shell ".repeat(8).trim();
   assert.equal(asideReasonText("suppressed_in_code", long), long);
   assert.match(asideReasonText("suppressed_in_code", "<img src=x onerror=1>"), /^<img/);
+});
+
+test("badgeCause names the checks at risk or watch", () => {
+  const c = (name: string, level: "risk" | "watch" | "good" | "unchecked", answer: string) => ({ key: name, name, level, answer, why: "" });
+  const good = c("Licences", "good", "All permissive");
+  assert.deepEqual(badgeCause([good]), { label: "", full: "" });
+  const own = c("Ownership", "watch", "Bus factor 1 of 4");
+  assert.deepEqual(badgeCause([good, own]), { label: "Ownership", full: "Ownership: Bus factor 1 of 4" });
+  const mnt = c("Maintenance", "risk", "Unmaintained");
+  assert.deepEqual(badgeCause([mnt, good, own]), { label: "2 checks", full: "Maintenance: Unmaintained · Ownership: Bus factor 1 of 4" });
 });

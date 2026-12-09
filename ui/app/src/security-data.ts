@@ -278,6 +278,14 @@ export function safety(checks: readonly Check[], feeds?: FeedState): { level: Le
   return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
 }
 
+/** What the badge names beside its word: the checks at risk or watch. `label` is " · Name" for one, " · N checks"
+ *  for several, empty for none; `full` lists every one as "Name: answer" for the title and the aria-label. */
+export function badgeCause(checks: readonly Check[]): { label: string; full: string } {
+  const hot = checks.filter((c) => c.level === "risk" || c.level === "watch");
+  const label = hot.length === 1 ? hot[0].name : hot.length > 1 ? `${hot.length} checks` : "";
+  return { label, full: hot.map((c) => `${c.name}: ${c.answer}`).join(" · ") };
+}
+
 /** Maintenance from the path's upkeep (null while it is read). */
 export function maintenanceCheck(state: UpkeepState | null, why: string): Check {
   const level: Level = state === "unmaintained" ? "risk" : state === "slowing" ? "watch" : state === "active" ? "good" : "unchecked";
