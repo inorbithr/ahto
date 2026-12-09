@@ -224,6 +224,7 @@ export const RPC = {
   runQuery: "ahto.source.v1.SourceService.RunQuery",
   askAgent: "ahto.agent.v1.AgentService.Ask",
   updateSettings: "ahto.settings.v1.SettingsService.UpdateSettings",
+  testMcpServer: "ahto.agent.v1.AgentService.TestMCPServer",
 } as const;
 
 /** The line a turned-off write shows on hover. */

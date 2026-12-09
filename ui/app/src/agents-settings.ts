@@ -184,6 +184,27 @@ export const pendingOf = (rows: Setting[]) => rows.filter((s) => s.pending && s.
  *  so a test is an ordinary run in the run table, not a second code path. */
 export const askTest = (name: string) => askAgent(name, "Reply with the single word ok.", { max_turns: 1 });
 
+/** POST /v1/agents/mcp-servers/{name}/test (AgentService.TestMCPServer): the gateway opens one saved MCP server, runs
+ *  initialize and tools/list and answers. A server that fails is `ok` false with `error` (headers masked), not an HTTP error. */
+export type McpTest = { ok?: boolean; tool_count?: number; tools?: string[]; error?: string };
+export const testMcp = (name: string) =>
+  call<McpTest>(`/v1/agents/mcp-servers/${encodeURIComponent(name)}/test`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+
+/** The result line under an MCP server's Test: "3 tools: a, b, c" (the first names, then "…" when there are more), or
+ *  "Failed: <error>". Needs no chat agent, so it never says anything about one. */
+export function mcpTestLine(r: McpTest): string {
+  if (!r.ok) return `Failed: ${r.error || "the server did not answer"}`;
+  const n = r.tool_count ?? 0;
+  const names = r.tools ?? [];
+  return `${n} tool${n === 1 ? "" : "s"}${names.length ? `: ${names.join(", ")}${n > names.length ? ", …" : ""}` : ""}`;
+}
+
+/** Whether an MCP server's card offers Test: the gateway takes the call (`denied` is TestMCPServer in GetInfo's
+ *  denied_rpcs), it is not a public gateway (`isPublic` null while GetInfo is unanswered counts as not yet), and the
+ *  server's row is not locked (`lockOf`: the page's reason, else the row's). The one rule the card reads. */
+export const showsMcpTest = (s: Setting | undefined, g: Gate, o: { denied: boolean; isPublic: boolean | null }): boolean =>
+  !o.denied && o.isPublic === false && !lockOf(s, g);
+
 /** Why the pane only shows, or "". Remote callers have no sign-in, so a gateway open to them changes agents
  *  and keys in its config file only; a public gateway and one with no saved file refuse every save. */
 export function readOnlyReason(list: SettingsList | null, info: Info | null | undefined): string {
