@@ -599,14 +599,41 @@ Fixed in PR #1325. Every event of an agent passes through `redact.Values` (the e
   would mangle ordinary text.
 
 Not covered:
-- `sandboxRun.scrub` (sandboxed runs) is still a separate scrub of the run's own tokens,
-  until #1327 folds it into `redact.Values`.
+- (Closed by #1327, 2026-12-09: `sandboxRun.scrub` now masks the run's secrets through
+  `redact.Values`; see "Sandboxed runs" below.)
 - A key echoed base64-encoded, or only in part, is not caught.
 - The peer dispatch path has no local key, so it masks nothing of its own.
 
 The `.gitleaksignore` line for this PR names commit 08e76a09, which exists only on the
 branch of PR #1325 (a fake test value in its history); a squash merge drops that commit, so
 the line is then dead and can be removed.
+
+## Sandboxed runs fold onto the same rule (issue #1327, 2026-12-09)
+
+`sandboxRun.scrub` had its own ReplaceAll for the run's MCP session and MCP route token and
+the model credential, then `secscan.Redact`. It now is `secscan.Redact(redact.Values(text,
+secrets))`, with the secrets the model credential, the route's per-run token, the MCP route
+token and the run's ahto session. So the sandbox masks the JSON-escaped and URL-encoded
+forms of them too, which the plain ReplaceAll missed (test `TestSandboxScrubRunSecrets`).
+The diff copied out of the guest masks the model credential through the same call.
+
+Length check against `redact.MinSecret` (8 bytes): the route tokens are 43 characters
+(32 random bytes, base64url) and the ahto session is 64 hex characters, all above 8. The
+model credential is a real API key or OAuth token, also longer. The one value that comes
+from outside is the session a `RunCredential` function returns; one under 8 bytes cannot
+be masked without mangling text, so `run` now refuses it (fail closed, the credential is
+revoked by the run's own defer) instead of running unmasked.
+
+## Run-credential sweep race (issue #1323, 2026-12-09)
+
+`TestRunCredentialSweep` failed with `-race` in about 1 run in 20 in the first measurement and about 1 in 30 in the second (two diagnostic runs, 2026-12-09). Instrumenting it showed the
+live run's session was valid after it was made and after the orphan was admitted, and dead
+after the next run's sweep. Cause: the lock of a live run credential is an `os.File` held
+only by the run's revoke closure. A caller that drops the closure (the test does) leaves
+the file unreferenced; the garbage collector closes it (finalizer), which releases the
+flock, and the next sweep sees a free lock and revokes a live run. Fixed in `newRunKey`:
+the key is kept in a package map until `release`, so the lock cannot be collected. In the
+gateway the closure is held by the run's `defer`, so this was latent there. The test now forces `runtime.GC()` twice between the orphan's admit and the next sweep, so it fails every time (3 of 3) when `liveRunKeys.Store` is removed; with the fix it passes `-race -count=5` and the earlier `-count=100` run. The diff copied out of the guest is masked with every run secret (credential, route token, MCP token, session) before its hash is made; `TestSandboxedDiffMasksRunSecrets` and `TestSandboxedShortSessionFailsClosed` cover both.
 
 ### Note (2026-12-09): MCP secrets go through `redact.ValuesAny`, and `Values` keeps its floor (PR #1361)
 

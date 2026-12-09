@@ -81,6 +81,8 @@ import {
   hostOf,
   LakeLoad,
   loadRepoLake,
+  mapLimit,
+  REPOS_AT_ONCE,
   repoDone,
   STEPS,
   timeLeft,
@@ -196,14 +198,12 @@ function readLake(gen: number): Promise<RepoLake[]> {
     const load = new LakeLoad(tookRead());
     const p = listRepositories().then((rs) => {
       load.listed(rs);
-      return Promise.all(
-        rs.map((r) =>
-          loadRepoLake(r, Date.now(), load).then((x) => {
-            const took = load.finish(x);
-            if (!x.error) tookWrite(x.repo, took);
-            return x;
-          }),
-        ),
+      return mapLimit(rs, REPOS_AT_ONCE, (r) =>
+        loadRepoLake(r, Date.now(), load).then((x) => {
+          const took = load.finish(x);
+          if (!x.error) tookWrite(x.repo, took);
+          return x;
+        }),
       );
     });
     p.then(

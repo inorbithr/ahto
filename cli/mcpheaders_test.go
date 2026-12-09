@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -397,6 +398,7 @@ func TestMCPHeadersWithoutAKeyNamesTheFix(t *testing.T) {
 // none with identity off. The node's own key and session are not touched.
 func TestRunCredential(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	held := liveKeys() // other tests may hold keys of their own
 	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
 		srv := httptest.NewUnstartedServer(h)
 		var protocols http.Protocols
@@ -463,6 +465,9 @@ func TestRunCredential(t *testing.T) {
 		if left, _ := os.ReadDir(runCredentialsDir()); len(left) != 0 {
 			t.Fatalf("folders left after both revokes: %d", len(left))
 		}
+		if n := liveKeys(); n != held {
+			t.Fatalf("%d run keys held after both revokes, %d before", n, held)
+		}
 		// A repository the gateway does not know gets no credential (and leaves none behind).
 		if s, _, err := mint(ctx, "other/repo", time.Hour); err == nil || s != "" {
 			t.Fatalf("unknown repository: %q %v", s, err)
@@ -527,11 +532,18 @@ func activePersons(t *testing.T, ctx context.Context, cc grpc.ClientConnInterfac
 	return out
 }
 
+// liveKeys counts the run keys the process holds a lock for.
+func liveKeys() (n int) {
+	liveRunKeys.Range(func(any, any) bool { n++; return true })
+	return n
+}
+
 // A credential that fails half-way leaves no person with a grant: the sign-in after the
 // join fails, the session lookup fails, or the run is cancelled in the middle of the admit.
 // Each time the key's folder is gone too.
 func TestRunCredentialFailsClean(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	held := liveKeys() // other tests may hold keys of their own
 	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
 		srv := httptest.NewUnstartedServer(h)
 		var protocols http.Protocols
@@ -577,6 +589,9 @@ func TestRunCredentialFailsClean(t *testing.T) {
 			}
 			if left, _ := os.ReadDir(runCredentialsDir()); len(left) != 0 {
 				t.Errorf("%s: %d key folders left", c.name, len(left))
+			}
+			if n := liveKeys(); n != held {
+				t.Errorf("%s: %d run keys held, %d before", c.name, n, held)
 			}
 		}
 	})
@@ -626,6 +641,12 @@ func TestRunCredentialSweep(t *testing.T) {
 		rc.release()
 		if !alive(orphan) {
 			t.Fatal("the orphan was not admitted")
+		}
+		// Make the old race certain: collect garbage (twice, and let finalizers run) so a lock
+		// that only the run's dropped revoke func held would be closed before the sweep.
+		for range 2 {
+			runtime.GC()
+			time.Sleep(50 * time.Millisecond)
 		}
 		fresh, revokeFresh, err := mint(ctx, "acme/app", time.Hour)
 		if err != nil || fresh == "" {

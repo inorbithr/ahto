@@ -69,6 +69,45 @@ const LATEST = 8;
 /** The files changed most kept per repository: Home shows the lake's top five, so ten each is enough. */
 const TOP = 10;
 
+/** How many repositories the lake reads at once. Home starts its reads together; a big lake meant dozens of cold
+ *  reads at the gateway side by side (issue #1260: 44 requests, each about 10 s on a cold server), and the search
+ *  card, which needs none of them, shared the gateway with them. Three at a time keeps the gateway's cold reads
+ *  few and still fills the page as fast as the gateway can read. */
+export const REPOS_AT_ONCE = 3;
+
+/** `f` over `items`, at most `limit` running at once, results in the order of `items`. The one concurrency cap of
+ *  the app (a failure of `f` rejects the whole, as Promise.all does). */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, f: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await f(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
+/** What Home shows: "failed" when the lake could not be listed; "loading" until ListRepositories answers;
+ *  "early" once it has answered with repositories and their reads are still running (the search card, which
+ *  needs only the list, shows now); "board" when every read is done; "welcome" for an empty lake. `listed` is
+ *  the number of repositories ListRepositories gave, null before it answered; `read` is how many the whole
+ *  lake load gave, null while it runs. */
+export type HomeGate = "failed" | "loading" | "early" | "board" | "welcome";
+export function homeGate(s: { failed: boolean; listed: number | null; read: number | null }): HomeGate {
+  if (s.failed) return "failed";
+  if (s.read !== null) return s.read ? "board" : "welcome";
+  return s.listed ? "early" : "loading";
+}
+
+/** The repositories as ListRepositories named them, before any of their reads: what the search card needs
+ *  (the names to point a question at). Every number is empty; `repos` of `homeGate` "early" only. */
+export function listedLake(rs: readonly { repo: string; branch: string }[]): RepoLake[] {
+  return rs.map((r) => ({ repo: r.repo, branch: r.branch, format: "", commit: "", months: [], people: null, filesTotal: 0, bytes: 0, lines: 0, folders: 0, top: [], latest: [] }));
+}
+
 /** ListAuthors' answer as people. */
 export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
   r.authors.map((o) => ({

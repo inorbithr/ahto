@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -367,8 +368,18 @@ type runKey struct {
 
 func (k *runKey) keyPath() string { return filepath.Join(k.dir, "key") }
 
+// liveRunKeys are the run keys whose lock is held, by folder. A lock lives as long as its open
+// file, and an os.File that nothing refers to is closed by the garbage collector: a run
+// whose credential is kept without its revoke func (a caller that dropped it) would then
+// lose its lock at some collection, and the next sweep would revoke a live run (issue 1323).
+// Holding the key here keeps the lock until release, whatever the caller keeps.
+var liveRunKeys sync.Map // folder -> *runKey
+
 // release lets go of the lock: the folder is then the sweep's, if it is still there.
-func (k *runKey) release() { _ = k.lock.Close() }
+func (k *runKey) release() {
+	liveRunKeys.Delete(k.dir)
+	_ = k.lock.Close()
+}
 
 func newRunKey() (*runKey, error) {
 	base := runCredentialsDir()
@@ -387,7 +398,9 @@ func newRunKey() (*runKey, error) {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	return &runKey{dir: dir, lock: f}, nil
+	k := &runKey{dir: dir, lock: f}
+	liveRunKeys.Store(dir, k)
+	return k, nil
 }
 
 // scopeRunKey is the owner's step after the join: the person behind session loses
