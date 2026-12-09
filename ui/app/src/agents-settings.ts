@@ -5,7 +5,7 @@
 // The server owns every rule: what is editable and why not, which secret shows only as a fingerprint,
 // what applies live and what after a restart. This file only groups rows and spells values as YAML.
 import { type Agent, type Agents, askAgent, listAgents } from "./agents.ts";
-import { type Info, call } from "./api.ts";
+import { type Info, READ_ONLY, call } from "./api.ts";
 
 /** One row of ListSettings, as the gateway writes it (protobuf JSON, snake case, every field). */
 export type Setting = {
@@ -191,4 +191,77 @@ export function readOnlyReason(list: SettingsList | null, info: Info | null | un
   if (info?.allow_remote) return "Other machines can call this gateway, so agents and keys are changed in its config file, not here.";
   if (list && !list.writable) return `Read only: ${list.read_only_reason}.`;
   return "";
+}
+
+// ---------------------------------------------------------------- what may change
+
+/** What a control needs to know about the page: the page's own reason (public, open to other machines, or "Asking the
+ *  gateway"), the list's `writable` and `read_only_reason`, and whether `UpdateSettings` is in GetInfo's `denied_rpcs`
+ *  (api.ts RPC.updateSettings). settings.tsx builds it once; the controls read it from the edit context. */
+export type Gate = { why: string; list: Pick<SettingsList, "writable" | "read_only_reason"> | null; denied?: boolean };
+
+/** Why nothing on the page can change, or "": the same three signals as `readOnlyReason`, plus the refused RPC. */
+export const pageLock = (g: Gate): string => g.why || readOnlyReason(g.list as SettingsList | null, null) || (g.denied ? READ_ONLY : "");
+
+/** Why this one row cannot change, in the gateway's own words, or "". `locked_reason` wins; `editable` false with no reason is
+ *  "Set elsewhere". */
+export const rowLock = (s: Setting): string => s.locked_reason || (s.editable ? "" : "Set elsewhere.");
+
+/** Why one row cannot be changed, or "": the page's reason, else the row's. The one lock the generic rows and the cards use. */
+export const lockOf = (s: Setting | undefined, g: Gate): string => pageLock(g) || (s ? rowLock(s) : "Not a setting of this gateway.");
+
+// ---------------------------------------------------------------- what the cards show, and Remove
+
+const isServer = (e: Entry) => e.prefix.startsWith(`${SERVERS}.`);
+const isCli = (e: Entry) => !e.custom && CLI_AGENTS.includes(e.name);
+
+/** Whether an agent's card has an API key field: a custom API always, a CLI agent only on the key sign-in, an API agent
+ *  unless it takes none. The one place that says it: the card and `cardFields` both read it. */
+export const usesKeyOf = (e: Entry): boolean => (e.custom ? true : isCli(e) ? valueOf(e, "auth") === "api_key" : valueOf(e, "auth") !== "none");
+
+/** How the card shows the base URL: "edit" with a control, "text" as one read only line (an API agent that has one), or not at all. */
+export const baseUrlOf = (e: Entry): "edit" | "text" | null =>
+  e.custom || e.name === "ollama" || (isCli(e) && usesKeyOf(e)) ? "edit" : !isCli(e) && valueOf(e, "base_url") ? "text" : null;
+
+/** The fields of an entry its card shows (views/agents-pane.tsx renders from this list, so the generic Settings rows, which
+ *  leave out only these, can not hide a key the card does not show). An MCP server shows its switch, its URL or command and its
+ *  header or environment values. */
+export function cardFields(e: Entry): string[] {
+  if (isServer(e)) {
+    const pairs = Object.keys(e.fields).filter((f) => (valueOf(e, "url") ? f.startsWith("headers.") : f.startsWith("env.")));
+    return ["enabled", valueOf(e, "url") ? "url" : "command", ...pairs];
+  }
+  const cli = isCli(e);
+  return [
+    "enabled",
+    ...(cli ? ["auth"] : []),
+    ...(e.name === "deepseek" || e.custom ? ["protocol"] : []),
+    ...(usesKeyOf(e) ? ["api_key"] : []),
+    ...(baseUrlOf(e) ? ["base_url"] : []),
+    ...(cli ? ["sandbox"] : []),
+    "model",
+  ];
+}
+
+/** Whether the Agents pane shows a key on a card, so the generic rows leave it out: the pane's own switches (`agents.enabled`,
+ *  `agents.default`), the maps it edits one entry at a time, and a field of an entry whose card shows that field. */
+export function inCards(key: string, entries: Entry[]): boolean {
+  if (key === "agents.enabled" || key === "agents.default" || key === CUSTOM || key === SERVERS) return true;
+  const e = entries.find((x) => key.startsWith(`${x.prefix}.`));
+  return !!e && cardFields(e).includes(key.slice(e.prefix.length + 1));
+}
+
+/** What Remove does for an agent or MCP server. It unsets the entry's whole prefix, so it is refused as a whole, with each
+ *  reason, when the page or any one field of the entry is locked: removing only the unlocked fields would leave an entry
+ *  half there (a key kept for an agent that has lost its URL, say), which is harder to read than the lock. */
+export type RemovePlan = { refused: string; ask: string; keyStored: boolean };
+export function removePlan(e: Entry, g: Gate): RemovePlan {
+  const what = isServer(e) ? `the MCP server ${e.name}` : e.name;
+  const locked = Object.entries(e.fields)
+    .map(([f, s]) => [f, rowLock(s)] as const)
+    .filter(([, why]) => why);
+  const refused = pageLock(g) || (locked.length ? `Cannot remove ${what}: ${locked.map(([f, why]) => `${f} is locked (${why})`).join("; ")}.` : "");
+  const stored = Object.entries(e.fields).some(([f, s]) => (f === "api_key" || f.startsWith("headers.") || f.startsWith("env.")) && s.secret && /^sha256:/.test(unquote(s.next_value || s.value)));
+  const goes = isServer(e) ? "Its stored header and environment values are removed too." : "Its stored API key is removed too.";
+  return { refused, keyStored: stored, ask: `Remove ${what}? ${stored ? `${goes} ` : ""}${isServer(e) ? "Agents lose its tools" : "It stops"} after a restart.` };
 }

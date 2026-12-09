@@ -5,16 +5,16 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { KeyRound, Undo2 } from "lucide-react";
 import { createContext, type FormEvent, useContext, useState } from "react";
-import type { Setting, SettingsList } from "../agents-settings.ts";
+import type { Gate, Setting, SettingsList } from "../agents-settings.ts";
 import { FIELD, Seg, Switch, outlineButton } from "../parts.tsx";
 import { type ControlKind, HIDDEN, canEdit, controlOf, editText, optionsOf, resetOf, show, writeOf } from "../settings-data.ts";
 
 /** What a page gives its controls: whether this visitor may change settings, and how a change is saved. */
-export type Edit = {
+export type Edit = Gate & {
   /** An admin on a gateway that is not public, can save and takes UpdateSettings. */
   on: boolean;
-  /** Why nothing can be changed, or "". */
-  why: string;
+  /** Whether UpdateSettings is in GetInfo's denied_rpcs (with `why` and `list.writable`, what `lockOf` reads). */
+  denied: boolean;
   busy: boolean;
   /** The page's copy of GET /v1/settings (replaced by each save's answer), and a count that goes up with every save. */
   list: SettingsList | null;
@@ -22,7 +22,7 @@ export type Edit = {
   /** One save, all or nothing. Resolves true when the gateway took it; `done` is the line to say. */
   save: (values: Record<string, string>, unset?: string[], done?: string) => Promise<boolean>;
 };
-export const EditContext = createContext<Edit>({ on: false, why: "", busy: false, list: null, version: 0, save: async () => false });
+export const EditContext = createContext<Edit>({ on: false, why: "Settings are not loaded.", denied: false, busy: false, list: null, version: 0, save: async () => false });
 export const useEdit = () => useContext(EditContext);
 
 export const SMALL = cn(outlineButton, "h-7 px-2.5 text-[12px]");
@@ -44,7 +44,7 @@ export function ReadValue({ s, hidden }: { s: Setting; hidden?: boolean }) {
 /** A control for one setting. Where the row may not change it shows the value as text and no control. */
 export function SettingControl({ s, label, placeholder, done, mono = true, compact }: { s: Setting; label: string; placeholder?: string; done?: string; mono?: boolean; compact?: boolean }) {
   const ed = useEdit();
-  if (!canEdit(s, ed.on)) return <ReadValue s={s} />;
+  if (!canEdit(s, ed)) return <ReadValue s={s} />;
   const kind = controlOf(s) as ControlKind;
   const say = (v: string) => done ?? `${label}: ${v}.`;
   if (kind === "switch") {
@@ -162,7 +162,7 @@ function Secret({ s, label, placeholder, done, compact }: { s: Setting; label: s
 /** Reset to default, in a slot that is always there so the controls do not move: it shows for a changed row that may change. */
 export function ResetButton({ s, label }: { s: Setting; label: string }) {
   const ed = useEdit();
-  const r = resetOf(s, ed.on);
+  const r = resetOf(s, ed);
   return (
     <button
       type="button"
