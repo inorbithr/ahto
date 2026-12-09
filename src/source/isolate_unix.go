@@ -147,8 +147,9 @@ func applyCaps(c caps) error {
 
 // exitMessage says why a worker ended with no answer, for the client. The kernel stops a
 // worker that used its CPU cap with SIGKILL (Go ignores the SIGXCPU before it), so the
-// CPU time it used tells that from a kill for memory.
-func exitMessage(ps *os.ProcessState, waitErr error, c caps) string {
+// CPU time it used tells that from a kill for memory. A worker that exited on its own and
+// left an out-of-memory line on stderr, under a memory cap, was stopped by that cap.
+func exitMessage(ps *os.ProcessState, waitErr error, c caps, outOfMem bool) string {
 	limit := cmp.Or(c.Life, c.CPU) // the kernel's limit
 	if ps != nil {
 		if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
@@ -162,6 +163,9 @@ func exitMessage(ps *os.ProcessState, waitErr error, c caps) string {
 		}
 	}
 	if waitErr != nil {
+		if c.Memory > 0 && outOfMem {
+			return memoryCapMessage
+		}
 		return "the query's process failed"
 	}
 	return "the query's process ended with no answer"
