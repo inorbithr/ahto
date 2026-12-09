@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +12,17 @@ import (
 
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/internal/confine"
+	"github.com/inorbithr/ahto/src/internal/confine/confinetest"
 )
+
+// needConfinement skips (loudly), or fails in the confinement job, where the host cannot
+// confine a command.
+func needConfinement(t *testing.T) {
+	t.Helper()
+	if err := CheckGraderConfinement(context.Background(), true); err != nil {
+		confinetest.SkipOrFail(t, err)
+	}
+}
 
 // fakeHome stands for the user's home: a folder with a canary an ssh key would be in, and a
 // clone beside it (the grader's) with a link to the canary.
@@ -42,6 +53,7 @@ func fakeHome(t *testing.T) (home, canary, clone string) {
 // The same through the bench's own grader (runGrader): its script cannot read or list the
 // fake home, which the bench is told to keep out of every view.
 func TestRunGraderHidesTheHome(t *testing.T) {
+	needConfinement(t)
 	home, canary, clone := fakeHome(t)
 	task := Task{ID: "h", Family: Fix, TestCmd: fmt.Sprintf(`! cat %[1]s 2>/dev/null && ! ls %[2]s 2>/dev/null && ! cat link 2>/dev/null && ! (echo x > %[1]s) 2>/dev/null && cat code.txt && echo ok > out.txt`, canary, home)}
 	b := &bench{f: RunOptions{Lake: t.TempDir(), GraderNetworkOpen: true}, hide: []string{home}}
@@ -59,6 +71,9 @@ func TestRunGraderHidesTheHome(t *testing.T) {
 // The setup check passes where the view works, and says why where it does not.
 func TestCheckGraderConfinement(t *testing.T) {
 	if err := CheckGraderConfinement(context.Background(), false); err != nil {
+		if errors.Is(err, confine.ErrNoConfinement) {
+			confinetest.SkipOrFail(t, err)
+		}
 		t.Fatal(err)
 	}
 }
@@ -67,6 +82,7 @@ func TestCheckGraderConfinement(t *testing.T) {
 // system's, GOROOT is the tool's, nothing of mise is in its environment or its view, and the
 // resolved go runs in the view.
 func TestGraderToolchainIsResolvedNotMise(t *testing.T) {
+	needConfinement(t)
 	ctx := context.Background()
 	t.Setenv("MISE_DATA_DIR", "/real/mise/data")
 	t.Setenv("MISE_CONFIG_DIR", "/real/mise/config")

@@ -21,6 +21,7 @@ func gitT(t *testing.T, dir string, args ...string) string {
 // A fix task passes when the agent's edit makes the fix commit's test file pass, fails when
 // it does not, and the agent's own copy of the test file does not count.
 func TestGradeFix(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
 	if err := os.MkdirAll(src, 0o750); err != nil {

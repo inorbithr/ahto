@@ -4,6 +4,7 @@ package confine
 
 import (
 	"context"
+	"github.com/inorbithr/ahto/src/internal/confine/confinetest"
 	"net"
 	"os"
 	"os/exec"
@@ -93,7 +94,7 @@ exit 0`
 	cmd := exec.CommandContext(context.Background(), "/bin/bash", "-c", script)
 	cmd.Dir, cmd.Env = w.clone, []string{"PATH=" + SystemPath, "WANT_UID=" + strconv.Itoa(os.Getuid())}
 	if err := Cmd(cmd, w.v, false); err != nil {
-		t.Skipf("no confinement here: %v", err)
+		confinetest.SkipOrFail(t, err)
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, strings.TrimSpace(string(out)))

@@ -119,7 +119,13 @@ func Start(ctx context.Context, o Options) (*Gateway, error) {
 	pidFile := filepath.Join(o.Dir, PIDFile)
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 	g := &Gateway{URL: "http://" + addr, Addr: addr, cancel: cancel, done: make(chan struct{}), out: out, pidFile: pidFile}
-	go func() { <-waited; close(g.done) }()
+	go func() {
+		// How the gateway ended goes to its own log, so a crash shows in Log() and LogTail.
+		if err := <-waited; err != nil {
+			_, _ = fmt.Fprintf(out, "ahto serve ended: %v\n", err)
+		}
+		close(g.done)
+	}()
 	if err := g.waitReady(ctx, o.Wait); err != nil {
 		g.Stop()
 		return nil, fmt.Errorf("%w; the last lines of the gateway log (peer ids masked):\n%s", err, LogTail(out.String(), 5))

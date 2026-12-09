@@ -45,6 +45,7 @@ func peerBench(t *testing.T, fp FixPeer, arms ...string) (*bench, Task, *history
 }
 
 func TestFixPeerWithAhtoArmDispatchesAndGrades(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	peer := &fakeRuns{}
 	fp := FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}
 	b, task, plain := peerBench(t, fp, FilesGit, FilesGitAhto)
@@ -94,6 +95,7 @@ func TestFixPeerLeakRefusesBeforeAnyPeerCall(t *testing.T) {
 }
 
 func TestFixPeerWithoutAhtoArmStaysOnTheHost(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	peer := &fakeRuns{}
 	b, task, plain := peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}, FilesGit, FilesGitAhto)
 	if err := b.setupFixPeer(context.Background(), []Task{task}); err != nil {
@@ -136,6 +138,7 @@ func tempLakes(t *testing.T) func(context.Context, string) (*lake.Lake, error) {
 // A task whose base is newer than another's runs on its own cut: its base is in its lake, and
 // neither task's lake holds its own fix.
 func TestFixPeerCutPerBase(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	r := historytest.New(t)
 	r.Write("f.txt", "bug\n")
 	base1 := r.Commit("Ada|ada@example.com", "add f", "f.txt")
@@ -182,6 +185,7 @@ func TestFixPeerCutPerBase(t *testing.T) {
 // Refusals are rows and not failures: four refused tasks write four rows and the bench ends
 // without error, while three real failures in a row still stop it.
 func TestFixPeerRefusalsAreRowsNotFailures(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	var ts []Task
 	var peer *fakeRuns
 	lakes := 0

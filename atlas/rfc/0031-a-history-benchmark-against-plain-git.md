@@ -634,3 +634,24 @@ Not proven: a real `claude` run under `-bench-home`; a Python (uv) or Rust prefe
 the view (the toolchain code for them is untested live, Rust's `RUSTUP_HOME` lookup included); a Linux host
 without `bwrap` (the bench then refuses at setup); a macOS unix-socket proof; the macOS child left by a
 SIGKILL of the bench.
+
+## Update 2026-12-09: CI without bwrap (PR 1373)
+
+Asked: PR 1373 was red on check and check-full. The CI runner has no `bwrap`, so `setupGrader`
+refused ("bubblewrap (bwrap) is not installed") in five flow tests (`TestGradeFix`, three
+`TestFixPeer*` and the refusal-rows test); lint also flagged a dropped exit error in `src/scratchgw`.
+
+Decided: production keeps refusing without real confinement. The grader has one seam,
+the unexported package variables `confineCmd`, `checkConfinement` and `checkNetwork` in
+`src/bench/history/grader.go`; only `_test.go` files replace them (`unconfinedForTest`, which runs the
+command as it is and records that it was asked to confine). No flag, env var or build tag selects it in a
+build. Flow tests (grading, dispatch, cuts, refusal rows, scratch) use the double; the tests about
+confinement use the real one and call `confinetest.SkipOrFail` when the host cannot confine: a loud skip
+naming the confinement CI job, or a failure when `AHTO_REQUIRE_CONFINE=1`. The variable acts in tests only.
+New workflow `.github/workflows/confine.yml` installs the runner's apt `bubblewrap`, lifts the Ubuntu
+AppArmor limit on user namespaces on that throwaway VM, and runs the confinement tests with the variable set.
+The gateway's exit error now goes to its own log.
+
+Proven on the Mac: `-race -count=2` of the four packages passes; with the macOS confiner forced to refuse,
+the flow tests pass, the five confinement tests skip with the reason, and with `AHTO_REQUIRE_CONFINE=1` they
+fail. Not proven: the new workflow on a hosted runner (it runs first in this PR).

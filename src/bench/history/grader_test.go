@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/internal/confine"
+	"github.com/inorbithr/ahto/src/internal/confine/confinetest"
 )
 
 // envNames reads the NAME=value lines of a saved `env` into names.
@@ -35,6 +39,7 @@ func envNames(t *testing.T, file string) map[string]string {
 // The grader's test command sees PATH, a fresh HOME and the toolchain names of its language,
 // never another variable of the bench: not a canary, not a token, not the real HOME.
 func TestGraderEnvIsAnAllowList(t *testing.T) {
+	unconfinedForTest(t) // the environment is not about confinement
 	t.Setenv("AHTO_TEST_CANARY", "x")
 	t.Setenv("GITHUB_TOKEN", "gh")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws")
@@ -125,6 +130,7 @@ func TestGraderNamesAreNotSecrets(t *testing.T) {
 // The prefetch runs before the agent with the same allow list and the grader's own HOME, so
 // what it fetched is there when the (offline) grader runs; both are cleaned up.
 func TestPrefetchSharesTheGraderHome(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	t.Setenv("AHTO_TEST_CANARY", "x")
 	graderLangs["fake"] = graderLang{set: []string{"FAKE_OFFLINE=1"},
 		prefetch: `test -z "${AHTO_TEST_CANARY-}" && echo fetched > "$HOME/dep"`}
@@ -156,9 +162,10 @@ func TestPrefetchSharesTheGraderHome(t *testing.T) {
 // answer CheckGraderNetwork gives the bench, which then refuses).
 func TestGraderHasNoNetwork(t *testing.T) {
 	ctx := context.Background()
+	needConfinement(t)
 	if err := CheckGraderNetwork(ctx); err != nil {
 		if errors.Is(err, ErrNoNetworkIsolation) {
-			t.Skipf("no network isolation on %s here: %v", runtime.GOOS, err)
+			confinetest.SkipOrFail(t, fmt.Errorf("no network isolation on %s: %w", runtime.GOOS, err))
 		}
 		t.Fatal(err)
 	}
@@ -197,8 +204,10 @@ func TestSetupGraderRefusesWithoutIsolation(t *testing.T) {
 		t.Errorf("no fix task, no check: %v", err)
 	}
 	b.f.GraderNetworkOpen = true
-	if err := b.setupGrader(context.Background(), fix); err != nil {
-		t.Errorf("-grader-network-open: %v", err)
+	// The real confiner: the flag lifts the network check only, never the files'.
+	wantFiles := CheckGraderConfinement(context.Background(), true)
+	if err := b.setupGrader(context.Background(), fix); (err == nil) != (wantFiles == nil) {
+		t.Errorf("-grader-network-open: setupGrader %v, CheckGraderConfinement %v", err, wantFiles)
 	}
 	if !strings.Contains(warned.String(), "WARNING: -grader-network-open") {
 		t.Errorf("no loud warning: %q", warned.String())
@@ -223,5 +232,51 @@ func TestBenchDropsSignInExtrasFromClaude(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "/s")
 	if slices.ContainsFunc(scrubbedEnv(), func(kv string) bool { return strings.HasPrefix(kv, "SSH_AUTH_SOCK=") }) {
 		t.Error("claude auth status gets the ssh agent")
+	}
+}
+
+// unconfinedForTest swaps the grader's confiner for a double that runs the command as it is
+// and records that it was asked to confine it (and with the network open or not). For the flow
+// tests (grading, dispatch, cuts, refusals), which are not about confinement; the tests that
+// are, and TestSetupGraderRefusesWithoutIsolation, use the real one.
+func unconfinedForTest(t *testing.T) *confineLog {
+	t.Helper()
+	l := &confineLog{}
+	oldCmd, oldFiles, oldNet := confineCmd, checkConfinement, checkNetwork
+	t.Cleanup(func() { confineCmd, checkConfinement, checkNetwork = oldCmd, oldFiles, oldNet })
+	confineCmd = func(cmd *exec.Cmd, _ confine.View, open bool) error {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.asked = append(l.asked, open)
+		return nil
+	}
+	checkConfinement = func(context.Context, bool) error { return nil }
+	checkNetwork = func(context.Context) error { return nil }
+	return l
+}
+
+type confineLog struct {
+	mu    sync.Mutex
+	asked []bool // one per command, true when the network was open
+}
+
+// Asked is how many commands were put through the confiner.
+func (l *confineLog) Asked() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.asked)
+}
+
+func TestUnconfinedDoubleRecordsTheAsk(t *testing.T) {
+	l := unconfinedForTest(t)
+	b := &bench{f: RunOptions{Lake: t.TempDir()}}
+	if ans, ok := b.runGrader(context.Background(), Task{ID: "d", Family: Fix, TestCmd: "true"}, t.TempDir()); !ok {
+		t.Fatalf("the double did not run the command: %s", ans)
+	}
+	if l.Asked() != 1 {
+		t.Errorf("the grader asked to confine %d commands, want 1", l.Asked())
+	}
+	if err := b.setupGrader(context.Background(), []Task{{ID: "f", Family: Fix}}); err != nil {
+		t.Errorf("setup with the double: %v", err)
 	}
 }

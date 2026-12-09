@@ -82,6 +82,7 @@ func (a *liveAgent) Run(ctx context.Context, t agent.Task) (<-chan agent.Event, 
 // that records the MCP URL each run is given.
 func scratchBench(t *testing.T, held func(Task) string) (*bench, Task, string, *[]*liveAgent) {
 	t.Helper()
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	b, task, plain := peerBench(t, FixPeer{}, FilesGitAhto)
 	root := filepath.Join(t.TempDir(), "scratch")
 	b.f.ScratchLake, b.f.ScratchBin = root, os.Args[0]

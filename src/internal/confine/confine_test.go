@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/inorbithr/ahto/src/internal/confine/confinetest"
 	"net"
 	"os"
 	"os/exec"
@@ -93,7 +94,7 @@ func (w world) run(t *testing.T, open bool, what, path string) int {
 	cmd.Dir, cmd.Env = w.clone, []string{"PATH=" + SystemPath, "AHTO_TEST_PROBE=1"}
 	if err := Cmd(cmd, w.v, open); err != nil {
 		if errors.Is(err, ErrNoConfinement) {
-			t.Skipf("no confinement here: %v", err)
+			confinetest.SkipOrFail(t, err)
 		}
 		t.Fatal(err)
 	}

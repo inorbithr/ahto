@@ -143,6 +143,15 @@ func (b *bench) prefetchFix(ctx context.Context, t Task, dir string) error {
 // ErrNoNetworkIsolation is a platform that cannot take the network away from the grader.
 var ErrNoNetworkIsolation = errors.New("the grader's network cannot be switched off here")
 
+// The confiner is the grader's one seam to the platform. Production uses the real confinement
+// and its setup checks; the flow tests (grading, dispatch, cuts, refusals) swap it for a double
+// (unconfinedForTest) so they need no bwrap, and the tests about confinement never do.
+var (
+	confineCmd       = confine.Cmd
+	checkConfinement = CheckGraderConfinement
+	checkNetwork     = CheckGraderNetwork
+)
+
 // graderCmd is the script run by bash in the view v, with the network unless it is switched
 // off (open false). The view is confined on every platform that can (confine_*.go); where it
 // cannot, the error wraps confine.ErrNoConfinement.
@@ -156,7 +165,7 @@ func graderCmd(ctx context.Context, script, dir string, env []string, v confine.
 	}
 	cmd := exec.CommandContext(ctx, sh, "-c", script) //nolint:gosec // the task's own command
 	cmd.Dir, cmd.Env = dir, env
-	if err := confine.Cmd(cmd, v, open); err != nil {
+	if err := confineCmd(cmd, v, open); err != nil {
 		return nil, err
 	}
 	return cmd, nil
@@ -287,11 +296,11 @@ func (b *bench) setupGrader(ctx context.Context, ts []Task) error {
 	if b.f.GraderNetworkOpen {
 		_, _ = fmt.Fprintln(b.stderr, "WARNING: -grader-network-open: the grader runs the agent's code WITH the network, as this user. Anything that user can reach on the network, the code can reach. Every record says grader_network_open=true.")
 	}
-	if err := CheckGraderConfinement(ctx, b.f.GraderNetworkOpen); err != nil {
+	if err := checkConfinement(ctx, b.f.GraderNetworkOpen); err != nil {
 		return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux (user namespaces) or macOS (sandbox-exec)", err)
 	}
 	if !b.f.GraderNetworkOpen {
-		if err := CheckGraderNetwork(ctx); err != nil {
+		if err := checkNetwork(ctx); err != nil {
 			return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux, or pass -grader-network-open to say the grader has the network", err)
 		}
 	}
