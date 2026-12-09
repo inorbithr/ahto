@@ -436,6 +436,8 @@ Built: the echo is replaced by that message, inside the branch that generates th
 Checked by running the token block with the variable unset: the 64 character value was not
 in the output (`bash -n` and shellcheck clean).
 
+Later (2026-12-09): the `go-exec-variable` calls in ahto's own code (issue 1389) are triaged in study 0063.
+
 ## Follow-up (2026-12-03): posture sweep: the grade rests on one non-applicable advisory (issue 572)
 
 Asked: with the red-team backlog above fixed or deferred, is there an outstanding, genuine,
@@ -651,35 +653,3 @@ The audit of #1380 (2026-12-09) found 22 of 55 non-read-only rpcs open with sign
 - What the UI showed: after the remote write gate (#1382), adding a Git URL from another machine with sign-in off and no write token is refused with `permission_denied`. The Repositories add form and a repository's sync showed "This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server's disk." The gateway's own message, which names the fix (sign in, use the write token, or call from this machine), was dropped.
 - Why: `syncRefusal` in `ui/app/src/sync.ts` returned that fixed text for any `permission_denied` or 403, written when the only such refusal was a folder add.
 - Fix: `syncRefusal(e, folder)` keeps the folder text only when the input was a folder, and shows the server's line (`serverText`) otherwise. Tests in `ui/app/test/sync.test.ts`. Not checked against a live gateway behind a real peer. Chunk 118 of PRD 0002.
-
-## Triage of the `go-exec-variable` findings (2026-12-09, issue #1389 part B): cli, agent, check, depwatch and the rest
-
-What was asked: ahto's own security page for this repository lists 48 `go-exec-variable` findings ("exec.Command with a non-constant argument"). For each call: where the program and each argument come from, and whether a remote caller (gateway API, MCP, p2p peer, a synced repository's content) can influence it. Real problems are fixed; nothing is suppressed to raise the grade.
-
-How the list was made: the scanner (`secscan.Scan`) run on every non-test `.go` file of origin/main d3f74c91 gave exactly 48 hits. The rule fires when any argument after the context is not a constant, so `fmt.Sprint(pid)` or a flag value counts. This section covers the 26 outside src/bench/history, src/git and src/debug. Sources: the code at the lines named.
-
-| Call | Program | Arguments | Remote influence | Verdict |
-| --- | --- | --- | --- | --- |
-| cli/ui.go:114,116,118 | `open`, `rundll32`, `xdg-open` | one argument: `--url` or the gateway address, then `/#` and the sign-in code the gateway returned | The link starts with the person's own origin, so the code cannot become another argument or change the scheme | Not reachable, no change |
-| cli/bench.go:164 | `agents.claude.binary` from the settings | fixed: `auth status --json` | Only by writing that setting; UpdateSettings withholds a `binary` key from a gateway that takes remote callers (`runsProgram`, src/settings) | Not reachable, no change |
-| cli/serve_background.go:206 | this executable (`os.Executable`) | the person's own `os.Args`, minus the background flag | none | Not reachable, no change |
-| cli/tap.go:300 | the person's command after `ahto tap` | the rest of their command line; the gateway's tap address is added inside one TOML-quoted value and the environment, never as a program or a new argument | none beyond the gateway the person chose | Not reachable, no change |
-| cli/setup.go:120,129 | an agent CLI named by `setupAgents` (`claude`, `gemini`, `grok`, `code`) | ahto's own arguments; the person's `--mcp-url`, the local write token and `--helper-prefix` | flags typed by the person; the gateway answers only the identity question | Not reachable, no change |
-| cli/setup.go:1190 | first word of the command setup is about to write | the rest of it, from `--helper-prefix` and ahto's own proxy command | flags typed by the person | Not reachable, no change |
-| src/adapters/secret.go:86 | `Secret.Command[0]` of a setting such as `password: {command: [...]}` | the rest of the list, no shell | Only through settings; a key ending in `command` is withheld by UpdateSettings on a gateway with remote callers | Not reachable, no change |
-| src/decide/provider_human.go:112 | `decide.human.command` | its argument list; the request goes on stdin | Setting only, withheld the same way | Not reachable, no change |
-| src/agent/mcp.go:80 | `agents.mcp.servers.<name>.command` | the rest of the list | Setting only, withheld the same way | Not reachable, no change |
-| src/agent/process.go:82 | the agent CLI found by `exec.LookPath(agents.<name>.binary)` | flags built by `claudeAgent.args` and `codexAgent.args`. A remote run request sets `model`, `system`, `max_turns` and `dir`. The model must be one of the agent's allowed models (`ResolveModel`, in service.go and dispatch.go). `system` is the one value after `--append-system-prompt`; the prompt goes on stdin | Reachable for `system`, but only as the value of one flag | No change; test `TestClaudeArgsHostileSystem` pins that hostile flag-like text stays one value and adds no flag |
-| src/agent/process.go:165 | the same resolved binary | fixed: `--version` | none | Not reachable, no change |
-| src/check/run.go:89 | `sh -c` | the `run` string of a check in the repository's own `ci/checks.json` | The command is the repository's CI by design. Only the `ahto check` and `ahto deps apply` commands start it (callers: cli/check.go, cli/check_affected.go, cli/deps.go, entrypoint/check); no gateway API or MCP tool does | Not reachable from a gateway; the person runs a repository's checks as they would run its tests |
-| src/check/jobs.go:79 | first word of a job the caller planned from the repository's tests | the rest, no shell | same callers | Same as above |
-| src/check/check.go:250, run.go:233 | `git` | fixed subcommands; `--base` of `ahto check`, paths after `--` | Flags typed by the person | Not reachable, no change |
-| src/depwatch/tools.go:45 | `go`, `pnpm`, `mise` or `git`, fixed by `applyOne` | `u.Name` and `u.To`, which come from the repository's manifests (go.mod, package.json, mise.toml) and the registries, joined as `name@version` or passed to `mise lock` | `ahto deps apply` on a repository from someone else: a name such as `-modfile=...` reached `go get` as an option. Gateway and MCP only plan updates (src/source/deps.go), they never apply | Fixed: `optionLike` refuses a name or version that starts with `-` or holds a space or control character, as an unapplied update; the read side's two guards use the same helper. Test `TestApplyRefusesOptionLikeNames` |
-| src/function/functiontest/functiontest.go:36 | `go build` | the package a test names | test helper, used by `_test.go` files only | Not reachable, no change |
-| src/sandbox/firecracker/jail_linux.go:140 | `mkfs` after `trustedPath` (root-owned, no symlink, not writable by others) | fixed flags and the work-disk path under the jail directory | The sandbox id is `sandbox.ValidID` (letters, digits and dashes, no leading dash) in `resolve` and in the host's `create`; sizes are integers within `MaxMemMiB`, `MaxVCPU`, `MaxWorkMiB` | Already validated, no change |
-| src/sandbox/firecracker/jail_linux.go:186 | the jailer after `trustedPath` | fixed flags; the validated id, integers, the configured paths | same validation | Already validated, no change |
-| src/sandbox/firecracker/preflight.go:144 | the configured firecracker or jailer binary after the trust check | fixed: `--version` | none | Not reachable, no change |
-| src/source/isolate_unix.go:25, isolate_other.go:18 | `os.Executable()` | the constant `WorkerArg` | none | Not reachable, no change |
-| src/upgrade/upgrade.go:378 | the downloaded release binary, run once for `--version` | fixed | It is the release the person asked `ahto upgrade` for, and it runs only after its SHA256 matched SHA256SUMS from the same release. The gateway only asks for the latest tag (src/base/update.go) and runs nothing | Not reachable from a gateway, no change |
-
-Result: 26 calls checked, 1 fixed (the depwatch apply path, with a test), 1 pinned with a test (the agent flags), 24 not reachable or already validated. The scanner still lists all 48, because it cannot see the validation. The remaining 22 (src/bench/history, src/git, src/debug) are triaged by another worker.
