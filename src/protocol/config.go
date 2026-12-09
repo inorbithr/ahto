@@ -386,9 +386,46 @@ func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
 			}
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("protocol.trusted_proxies: %q matches every address, so it would turn the remote-write rule off; list the proxy or bridge address instead", e)
+		}
 		out = append(out, p.Masked())
 	}
 	return out, nil
+}
+
+// privateRanges are the loopback and private ranges a wide trusted_proxies entry may sit in
+// without a warning.
+var privateRanges = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("::1/128"), netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"),
+}
+
+// WideTrustedProxies returns the entries wider than /8 (IPv4) or /32 (IPv6) that do not lie
+// inside a private or loopback range: ranges that let strangers write to a gateway with
+// sign-in off. The gateway logs them at start.
+func WideTrustedProxies(list []netip.Prefix) []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range list {
+		limit := 8
+		if !p.Addr().Is4() {
+			limit = 32
+		}
+		if p.Bits() >= limit {
+			continue
+		}
+		private := false
+		for _, r := range privateRanges {
+			if r.Bits() <= p.Bits() && r.Contains(p.Addr()) {
+				private = true
+			}
+		}
+		if !private {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // LoopbackAddr reports whether a host:port names this machine: for code outside src that

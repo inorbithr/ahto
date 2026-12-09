@@ -90,11 +90,46 @@ func TestTrustedPeer(t *testing.T) {
 			t.Errorf("an empty trusted_proxies trusted %q", peer)
 		}
 	}
-	for _, bad := range []AddressList{{"proxy.example"}, {"10.0.0.0/33"}, {"1.2.3"}} {
+	for _, bad := range []AddressList{{"proxy.example"}, {"10.0.0.0/33"}, {"1.2.3"}, {"0.0.0.0/0"}, {"::/0"}, {"192.0.2.1", "0.0.0.0/0"}} {
 		s := Settings{AllowRemote: true, Listen: "0.0.0.0:8080", TrustedProxies: bad}
 		s.SetDefaults()
 		if err := s.Validate(); err == nil {
 			t.Errorf("trusted_proxies %v passed validation", bad)
 		}
+	}
+}
+
+// A prefix with no bits is refused by name; an entry wider than /8 (IPv4) or /32 (IPv6) that is not a
+// private or loopback range is warned about at start, and the warning reaches the gateway log.
+func TestTrustedProxiesWide(t *testing.T) {
+	for _, e := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/0 "} {
+		_, err := ParseTrustedProxies(AddressList{e})
+		if err == nil || !strings.Contains(err.Error(), "matches every address") {
+			t.Errorf("%q: error %v", e, err)
+		}
+	}
+	for list, want := range map[string]int{
+		"8.0.0.0/7": 1, "128.0.0.0/1": 1, "2000::/3": 1, "2001::/16": 1, // wide and public
+		"10.0.0.0/8": 0, "172.16.0.0/12": 0, "192.168.0.0/16": 0, "127.0.0.1": 0, "fc00::/7": 0, "fe80::/10": 0, "::1": 0, // private
+		"8.8.0.0/16": 0, "2001:db8::/32": 0, "192.0.2.0/24": 0, // public but narrow enough
+		"172.0.0.0/8": 0, "1.0.0.0/8": 0,
+	} {
+		ps, err := ParseTrustedProxies(AddressList{list})
+		if err != nil {
+			t.Fatal(list, err)
+		}
+		if got := len(WideTrustedProxies(ps)); got != want {
+			t.Errorf("%s: %d warnings, want %d", list, got, want)
+		}
+	}
+	var buf strings.Builder
+	g, err := New(t.Context(), Settings{AllowRemote: true, Listen: "0.0.0.0:8080", TrustedProxies: AddressList{"8.0.0.0/7", "10.0.0.0/8"}},
+		Options{Logger: zerolog.New(&buf), Local: []Local{echo(t, "echo")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if !strings.Contains(buf.String(), "8.0.0.0/7") || strings.Contains(buf.String(), "10.0.0.0/8") || !strings.Contains(buf.String(), `"level":"warn"`) {
+		t.Errorf("start log: %s", buf.String())
 	}
 }

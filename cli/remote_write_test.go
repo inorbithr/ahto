@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,6 +19,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // writeCall is one write rpc of the audit in atlas/studies/0036 (ADR 0071): its REST
@@ -28,6 +31,8 @@ type writeCall struct {
 }
 
 var remoteWrites = []writeCall{
+	{"task sync issues", "POST", "/v1/tasks/sync-issues", `{}`, "task_sync_issues", "/ahto.task.v1.TaskService/SyncIssues"},
+	{"task issue create", "POST", "/v1/tasks/x/issue", `{}`, "task_create_task_issue", "/ahto.task.v1.TaskService/CreateTaskIssue"},
 	{"function add", "POST", "/v1/functions", `{}`, "function_add", "/ahto.function.v1.FunctionService/Add"},
 	{"function call", "POST", "/v1/functions/x/call", `{}`, "function_call", "/ahto.function.v1.FunctionService/Call"},
 	{"function remove", "DELETE", "/v1/functions/x", ``, "function_remove", "/ahto.function.v1.FunctionService/Remove"},
@@ -129,6 +134,12 @@ func (w writeCall) over(t *testing.T, surface, base string, client *http.Client,
 // behind a TLS server for gRPC. A remote caller's socket is peerRemote, otherwise loopback.
 func serveWrites(t *testing.T, env map[string]string, remote bool, check func(base string, client *http.Client)) {
 	t.Helper()
+	serveWritesGateway(t, env, remote, func(_ *protocol.Gateway, base string, client *http.Client) { check(base, client) })
+}
+
+// serveWritesGateway is serveWrites that also hands the check the gateway, for its registry.
+func serveWritesGateway(t *testing.T, env map[string]string, remote bool, check func(g *protocol.Gateway, base string, client *http.Client)) {
+	t.Helper()
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
 	t.Setenv(EnvPrefix+"ENV", "development")
 	t.Setenv(EnvPrefix+"LOG_LEVEL", "")
@@ -140,7 +151,8 @@ func serveWrites(t *testing.T, env map[string]string, remote bool, check func(ba
 		t.Setenv(EnvPrefix+k, v)
 	}
 	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
-	runRestart(t, nil, "", func(h http.Handler) {
+	runGateway(t, nil, "", func(g *protocol.Gateway) {
+		var h http.Handler = g.Router()
 		if remote {
 			h = remoteOnly(h)
 		}
@@ -150,7 +162,7 @@ func serveWrites(t *testing.T, env map[string]string, remote bool, check func(ba
 		defer srv.Close()
 		tr := srv.Client().Transport.(*http.Transport)
 		tr.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
-		check(srv.URL, &http.Client{Transport: tr})
+		check(g, srv.URL, &http.Client{Transport: tr})
 	})
 }
 
@@ -171,6 +183,49 @@ func TestRemoteWritesRefused(t *testing.T) {
 					}
 				}
 			}
+		}
+	})
+}
+
+var pathVar = regexp.MustCompile(`\{[^}]*\}`)
+
+// Every rpc of the registry that changes something (the gate's own test, protocol.ReadOnly: a
+// builtin function call is the one other read, and no name here is a builtin) is refused over
+// REST for an anonymous remote caller, so a write rpc added later is covered without a new row.
+// The audit table above stays as the per-surface check (gRPC, MCP) of the named classes.
+func TestRemoteWritesEveryRpc(t *testing.T) {
+	serveWritesGateway(t, nil, true, func(g *protocol.Gateway, base string, c *http.Client) {
+		var walked, viaGRPC int
+		paths := map[string]bool{}
+		for _, rpc := range g.Rpcs() {
+			if protocol.ReadOnly(rpc) {
+				continue
+			}
+			w := writeCall{class: rpc.Name, method: http.MethodPost, body: `{}`, tool: rpc.Tool, grpc: rpc.FullMethod()}
+			surface := "grpc" // an rpc with no REST route is walked over gRPC instead
+			if len(rpc.Bindings) > 0 {
+				b := rpc.Bindings[0]
+				w.method, w.path, surface = b.Verb, pathVar.ReplaceAllString(b.Template.String(), "x"), "rest"
+			} else {
+				viaGRPC++
+				t.Logf("%s has no REST route: walked over gRPC", rpc.Name)
+			}
+			if got := w.over(t, surface, base, c, nil); !strings.Contains(got, remoteRefusal) {
+				t.Errorf("%s %s (%s) over %s: not refused as a remote write: %q", w.method, w.path, rpc.Name, surface, got)
+			}
+			walked++
+			if surface == "rest" {
+				paths[w.method+" "+w.path] = true
+			}
+		}
+		for _, w := range remoteWrites { // the audit table is inside the walk
+			if !paths[w.method+" "+w.path] {
+				t.Errorf("audit row %q (%s %s) is not in the registry walk", w.class, w.method, w.path)
+			}
+		}
+		t.Logf("walked %d of %d rpcs (the rest are read-only); %d of the walked have no REST route and went over gRPC", walked, len(g.Rpcs()), viaGRPC)
+		if walked < 25 {
+			t.Errorf("walked only %d write rpcs: the registry or the read-only test changed", walked)
 		}
 	})
 }

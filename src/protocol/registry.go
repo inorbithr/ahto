@@ -196,6 +196,9 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
+	for _, p := range WideTrustedProxies(g.trusted) {
+		opts.Logger.Warn().Str("entry", p.String()).Msg("protocol.trusted_proxies holds a wide public range: any machine in it may write to this gateway with sign-in off; list only the proxy or bridge address")
+	}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
 
