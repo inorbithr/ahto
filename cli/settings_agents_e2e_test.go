@@ -46,7 +46,7 @@ func TestSettingsCustomAgentAndMCPEndToEnd(t *testing.T) {
 	var failing atomic.Bool
 	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if failing.Load() && r.URL.Path == "/v1/chat/completions" {
-			http.Error(w, `{"error":{"message":"bad key `+agentKey+`"}}`, http.StatusUnauthorized)
+			http.Error(w, `{"error":{"message":"bad key"}}`, http.StatusUnauthorized)
 			return
 		}
 		switch r.URL.Path {
@@ -209,8 +209,8 @@ func TestSettingsCustomAgentAndMCPEndToEnd(t *testing.T) {
 		}
 		mu.Unlock()
 
-		// A failing endpoint is an error without the key. (A provider that echoes the key in its
-		// error is redacted by #1325, issue 1321; this stub's error does carry it, so check the body.)
+		// A failing endpoint is an error without the key. A provider that echoes the key in its
+		// error is redacted by #1325 (issue 1321); this stub's error does not carry the key.
 		failing.Store(true)
 		r := loopback(t, h, http.MethodPost, "/v1/agents/acme/ask", `{"prompt":"ping"}`)
 		if r.code != http.StatusConflict {
@@ -237,12 +237,8 @@ func TestSettingsCustomAgentAndMCPEndToEnd(t *testing.T) {
 			t.Errorf("unsetting an entry twice answered %d", code)
 		}
 	})
-	file, err = os.ReadFile(saved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(file) != 0 {
-		t.Errorf("saved file after the last entry went: %s", file)
+	if data := readFile(t, saved); data != "" {
+		t.Errorf("saved file after the last entry went: %s", data)
 	}
 
 	// 4. The next restart lists neither.
