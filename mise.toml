@@ -227,6 +227,10 @@ run = [
 description = "The worker caps without the race detector (its runtime reserves the address space the memory cap limits); on Linux the memory-cap test must pass, not skip"
 run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemoryCap)$' ./src/source/) || { echo \"$out\"; exit 1; }; echo \"$out\"; [ \"$(uname)\" != Linux ] || echo \"$out\" | grep -q -- '--- PASS: TestQueryWorkerMemoryCap'"
 
+[tasks."test:lease"]
+description = "TestLeaseFailoverDefaults once, with every skip of its runs printed with the measured gap; fails when more than one run skips (scripts/lease-skips.sh, ADR 0070)"
+run = "scripts/lease-skips.sh"
+
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
