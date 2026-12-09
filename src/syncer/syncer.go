@@ -354,7 +354,21 @@ const smallFile = 1 << 20
 // CompactSmall compacts the tables of the lake with more than query.CompactMinFiles files
 // that average under smallFile; Run and ahto crawl call it after a crawl. A failure is
 // only logged: the rows are unchanged and the next crawl tries again.
+//
+// A failed compaction is not tried again for compactBackoff, which doubles with each failure
+// up to maxCompactBackoff, so a table that cannot be compacted costs one log line per try,
+// not one rewrite per crawl (#1330). A panic in it is logged, never raised: the compaction
+// cannot end the gateway.
 func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
+	if !compactBackoffs.ready(l.Dir()) {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			compactBackoffs.failed(l.Dir())
+			logger.Error().Interface("panic", p).Msg("crawl: the compaction of the small files panicked")
+		}
+	}()
 	m := l.Current()
 	var tables []string
 	for _, t := range lake.Tables {
@@ -378,12 +392,66 @@ func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
 			ev = logger.Debug()
 		}
 		ev.Err(err).Strs("tables", tables).Msg("crawl: could not compact the small files")
+		if ctx.Err() == nil {
+			compactBackoffs.failed(l.Dir())
+		}
 		return
 	}
+	compactBackoffs.succeeded(l.Dir())
 	for _, w := range ws {
 		logger.Info().Str("table", w.Table).Int("files_before", w.FilesBefore).Int("files_after", w.FilesAfter).
 			Dur("took", time.Since(start)).Msg("crawl: compacted the small files")
 	}
+}
+
+// Backoff of a failed CompactSmall.
+var (
+	compactBackoff    = time.Minute
+	maxCompactBackoff = time.Hour
+)
+
+// compactBackoffs are the failures of CompactSmall, by lake directory.
+var compactBackoffs = &backoffs{}
+
+// backoffs keeps, per key, when to try again after a failure.
+type backoffs struct {
+	mu sync.Mutex
+	by map[string]struct {
+		next  time.Time
+		delay time.Duration
+	}
+}
+
+// ready is whether key may be tried now.
+func (b *backoffs) ready(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !time.Now().Before(b.by[key].next)
+}
+
+// failed delays the next try of key: compactBackoff after the first failure, twice as long
+// after each next, up to maxCompactBackoff.
+func (b *backoffs) failed(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.by == nil {
+		b.by = map[string]struct {
+			next  time.Time
+			delay time.Duration
+		}{}
+	}
+	d := min(max(b.by[key].delay*2, compactBackoff), maxCompactBackoff)
+	b.by[key] = struct {
+		next  time.Time
+		delay time.Duration
+	}{time.Now().Add(d), d}
+}
+
+// succeeded forgets the failures of key.
+func (b *backoffs) succeeded(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.by, key)
 }
 
 // micros is a crawl_runs time as a time.Time; zero stays zero.

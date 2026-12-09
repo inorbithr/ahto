@@ -173,38 +173,129 @@ func (mt *maintenance) exportSorted(ctx context.Context, t, dir string, src sort
 	if err != nil {
 		return 0, err
 	}
+	// Range i holds the values from cuts[i-1] up to, not including, cuts[i]; the last one
+	// also holds the NULLs, which sort after every value.
+	todo := make([]valueRange, len(cuts)+1)
+	for i := range todo {
+		if i > 0 {
+			todo[i].lo = &cuts[i-1]
+		}
+		if i < len(cuts) {
+			todo[i].hi = &cuts[i]
+		}
+	}
 	var total int64
-	for i := 0; i <= len(cuts); i++ {
-		// Range i holds the values from cuts[i-1] up to, not including, cuts[i]; the last
-		// one also holds the NULLs, which sort after every value.
-		var conds []string
-		if src.keep != "" {
-			conds = append(conds, "("+src.keep+")")
-		}
-		switch {
-		case i == len(cuts) && i > 0:
-			conds = append(conds, fmt.Sprintf("(%s >= %s OR %s IS NULL)", first, duckdb.QuoteText(cuts[i-1]), first))
-		case i > 0:
-			conds = append(conds, first+" >= "+duckdb.QuoteText(cuts[i-1]), first+" < "+duckdb.QuoteText(cuts[i]))
-		case i < len(cuts):
-			conds = append(conds, first+" < "+duckdb.QuoteText(cuts[i]))
-		}
-		where := ""
-		if len(conds) > 0 {
-			where = " WHERE " + strings.Join(conds, " AND ")
-		}
-		q := fmt.Sprintf("SELECT %s FROM %s AS t%s ORDER BY %s%s", src.cols, src.from, where, key, src.tie)
+	files := 0
+	for len(todo) > 0 {
+		r := todo[0]
+		todo = todo[1:]
+		q := fmt.Sprintf("SELECT %s FROM %s AS t%s ORDER BY %s%s", src.cols, src.from, whereOf(first, src.keep, r), key, src.tie)
 		name := dir
-		if len(cuts) > 0 {
-			name = fmt.Sprintf("%s-%d", dir, i+1)
+		if len(cuts) > 0 || files > 0 {
+			files++
+			name = fmt.Sprintf("%s-%d", dir, files)
+		} else {
+			files++
 		}
 		n, err := mt.export(ctx, t, name, q, fileBytes)
 		if err != nil {
-			return 0, err
+			// The estimate of SortBytesPerRow was too low for this range (a table whose rows
+			// compress well, #1330): cut the range in two at its middle and sort each half,
+			// instead of failing the compaction for the rest of the run.
+			// Only the COPY is retried: after the check its files are in the run.
+			if !isOutOfMemory(err) || strings.Contains(err.Error(), ": checking ") || r.depth >= maxSplitDepth {
+				return 0, err
+			}
+			mid, merr := mt.midCut(ctx, first, src, r)
+			if merr != nil || mid == "" {
+				return 0, err
+			}
+			_ = os.RemoveAll(filepath.Join(mt.e.dir, filepath.FromSlash(path.Join(mt.r.Dir(), name))))
+			left, right := valueRange{lo: r.lo, hi: &mid, depth: r.depth + 1}, valueRange{lo: &mid, hi: r.hi, depth: r.depth + 1}
+			todo = append([]valueRange{left, right}, todo...)
+			continue
 		}
 		total += n
 	}
 	return total, nil
+}
+
+// valueRange is the rows whose first sort column is at least lo (nil: any) and below hi
+// (nil: any, and NULL); depth counts the times it was cut in two.
+type valueRange struct {
+	lo, hi *string
+	depth  int
+}
+
+// maxSplitDepth is the most times a range is cut in two after it ran out of memory.
+const maxSplitDepth = 10
+
+// isOutOfMemory is whether err is DuckDB's out of memory error.
+func isOutOfMemory(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "Out of Memory Error")
+}
+
+// whereOf is the WHERE clause of the rows of range r of the first sort column, which
+// keep (empty for all) also holds for.
+func whereOf(first, keep string, r valueRange) string {
+	var conds []string
+	if keep != "" {
+		conds = append(conds, "("+keep+")")
+	}
+	switch {
+	case r.lo != nil && r.hi == nil:
+		conds = append(conds, fmt.Sprintf("(%s >= %s OR %s IS NULL)", first, duckdb.QuoteText(*r.lo), first))
+	case r.lo != nil:
+		conds = append(conds, first+" >= "+duckdb.QuoteText(*r.lo), first+" < "+duckdb.QuoteText(*r.hi))
+	case r.hi != nil:
+		conds = append(conds, first+" < "+duckdb.QuoteText(*r.hi))
+	}
+	if len(conds) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(conds, " AND ")
+}
+
+// midCut is a value that cuts range r into two, "" when it cannot be cut: the middle of a
+// sample of the range's values, above its lowest value, as a range holds every row of one.
+func (mt *maintenance) midCut(ctx context.Context, first string, src sortedSource, r valueRange) (string, error) {
+	vals, err := mt.sampleValues(ctx, first, src, r)
+	if err != nil || len(vals) == 0 {
+		return "", err
+	}
+	vals = slices.Compact(vals)
+	if r.lo != nil {
+		vals = slices.DeleteFunc(vals, func(v string) bool { return v <= *r.lo })
+	} else if len(vals) > 0 {
+		vals = vals[1:] // above the lowest, so the left half is not empty
+	}
+	if len(vals) == 0 {
+		return "", nil
+	}
+	return vals[len(vals)/2], nil
+}
+
+// sampleValues is a sorted sample of the non-NULL values of column first in range r of
+// src; nil when they are not text.
+func (mt *maintenance) sampleValues(ctx context.Context, first string, src sortedSource, r valueRange) ([]string, error) {
+	where := strings.Replace(whereOf(first, src.keep, r), " WHERE ", " WHERE "+first+" IS NOT NULL AND ", 1)
+	if where == "" {
+		where = " WHERE " + first + " IS NOT NULL"
+	}
+	res, err := mt.e.SQL(ctx, fmt.Sprintf("SELECT %[1]s FROM (SELECT %[1]s FROM %[2]s AS t%[3]s) USING SAMPLE reservoir(%[4]d ROWS) ORDER BY 1",
+		first, src.from, where, sortSample))
+	if err != nil {
+		return nil, fmt.Errorf("query: sampling %s: %w", first, err)
+	}
+	vals := make([]string, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		v, ok := row[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		vals = append(vals, v)
+	}
+	return vals, nil
 }
 
 // sortCuts are the values of column first that cut the rows of src into ranges that each
@@ -229,22 +320,9 @@ func (mt *maintenance) sortCuts(ctx context.Context, first string, src sortedSou
 	if n <= 1 {
 		return nil, nil
 	}
-	where := ""
-	if src.keep != "" {
-		where = " AND (" + src.keep + ")"
-	}
-	res, err := mt.e.SQL(ctx, fmt.Sprintf("SELECT %[1]s FROM (SELECT %[1]s FROM %[2]s AS t WHERE %[1]s IS NOT NULL%[3]s) USING SAMPLE reservoir(%[4]d ROWS) ORDER BY 1",
-		first, src.from, where, sortSample))
+	vals, err := mt.sampleValues(ctx, first, src, valueRange{})
 	if err != nil {
-		return nil, fmt.Errorf("query: sampling %s: %w", first, err)
-	}
-	vals := make([]string, 0, len(res.Rows))
-	for _, r := range res.Rows {
-		v, ok := r[0].(string)
-		if !ok {
-			return nil, nil
-		}
-		vals = append(vals, v)
+		return nil, err
 	}
 	var cuts []string
 	for i := 1; i < int(n) && len(vals) > 0; i++ {
