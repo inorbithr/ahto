@@ -41,6 +41,7 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/safego"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 	"github.com/inorbithr/ahto/src/selfreview"
@@ -369,7 +370,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); y.Run(runCtx) }()
+	safego.Go("issue sync", func() { defer close(done); y.Run(runCtx) })
 	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
 }
 
@@ -398,8 +399,12 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	logLost(lost, err)
 	ictx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Go(func() { st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost) })
 	wg.Go(func() {
+		defer safego.Recover("run expire")
+		st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost)
+	})
+	wg.Go(func() {
+		defer safego.Recover("run prune")
 		st.PruneEvery(ictx, runs.PruneEvery, cfg.Runs.Keep, func(n int64, err error) {
 			if err != nil {
 				log.Warn().Err(err).Msg("the run table did not prune its old runs")
@@ -668,7 +673,7 @@ func namedListen(cmd *ucli.Command, f string) bool {
 // startStore runs what an open debug store needs until ctx ends: the hourly prune and,
 // when debug.ingest is on, the token-guarded write-only intake.
 func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string, snap func() *p2p.Snapshot) error {
-	go st.PruneEvery(ctx, time.Hour)
+	safego.Go("debug prune", func() { st.PruneEvery(ctx, time.Hour) })
 	if !in.On() {
 		return nil
 	}

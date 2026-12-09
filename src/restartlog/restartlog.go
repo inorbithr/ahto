@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/redact"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/perf"
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -285,3 +287,14 @@ func (r Report) Message() string {
 // PanicText is a panic value as a log-safe text: printed, masked of secrets and URL
 // passwords (internal/redact) and cut to 512 bytes.
 func PanicText(v any) string { return redact.Text(fmt.Sprint(v), 512) }
+
+// LogPanic is the one place that builds the line for a panic that ends the process: the
+// redacted value (PanicText), the stack and exit code 2, under msg. Call it from the deferred
+// function that recovered v, so the stack still shows the panic.
+func LogPanic(l zerolog.Logger, msg string, v any, fields func(*zerolog.Event)) {
+	e := l.Error()
+	if fields != nil {
+		fields(e)
+	}
+	e.Str("panic", PanicText(v)).Bytes("stack", debug.Stack()).Int("exit_code", 2).Msg(msg)
+}

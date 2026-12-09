@@ -2745,3 +2745,35 @@ host's other tenants on `/mnt/build`.
 - The script change above, on `test/demo-4gib-proof`, is a code PR after this plan is approved.
 - A new approved ask for the probe (S0, under 3 GB, minutes) and then S1 (25 GB budget, 2 h).
 - Owner's decision, 2026-12-09: do not run; the dry run is enough for now. This redesign stays a plan until a new ask.
+
+## The image ran `ahto serve` as PID 1 with no init (#1338, 2026-12-09)
+
+Found: while investigating the local gateway's exit 0 at 01:35:52Z (#1334), `docker inspect`
+of the owner's local gateway container (2026-12-09, read only) showed `ahto serve` running as
+PID 1 with no init. Source: the `ENTRYPOINT ["ahto"]` line of deploy/docker/Dockerfile before
+#1340.
+
+What PID 1 without an init means:
+
+- Signals: the kernel does not apply default signal actions to PID 1. A signal that has no
+  handler in the process is ignored, so only the signals Go installs a handler for take effect.
+- Zombies: PID 1 adopts every orphaned process. Without an init that waits on them, the
+  zombie children of the query workers, the sandbox helpers and git are never reaped. They
+  stay in the process table until the container restarts.
+
+Decided and built (PR #1340, closes #1338): tini is PID 1 (`ENTRYPOINT ["/sbin/tini", "--",
+"ahto"]`, pinned Alpine package), in the ahto image and the query-service image. It forwards
+SIGTERM and SIGINT to ahto, reaps orphans, and passes ahto's exit code through. This covers
+docker run, compose and helm, not only `docker run --init`.
+
+Relation to the exit 0 at 01:35:52Z (#1334): no link was found. The #1334 investigation ruled
+out the worker child and found no exit-0 path in ahto. Tini makes PID 1 behaviour standard,
+but it is not shown to be the cause of that exit, and this change is not claimed to fix it.
+That exit stays unexplained and is tracked in #1334.
+
+Proof after the merge (2026-12-09): the local gateway on a Mac (Docker through colima: an Ubuntu 24.04 aarch64 VM) rebuilt
+from main at 65f1c11c with a full multi-stage build of the real Dockerfile. It runs that image
+since 10:27:43Z: healthy after 17 s of downtime, 0 restarts, PID 1 is `/sbin/tini -- ahto
+serve` with the git children under it, and its log has no panic or error line. The demo
+deploy of the same commit is not a container, so tini does not apply there; its checks after
+the deploy were clean (readyz 200, both sites 200, 0 absolute paths in settings).

@@ -47,6 +47,10 @@ came up on 2026-12-08 and 2026-12-09:
   loses information.
 - A scoped `tasks.write` caller cannot clear a task's repository with UpdateTask (2026-12-09, #1326); only a
   network-wide writer can, and a repository a scoped caller sets is pinned to its resolved id.
+- One proto path walk (2026-12-09, #1343): `fieldAt` in `src/identity/authorize.go` replaces the
+  three copies (`field`, `nestedField`, `nested2Field`) and the walks in `maskNames` and `nestedMsg`.
+  It fails closed (nil request, empty path, missing field, list, map, unset or non-message step).
+  No behaviour change for the grants; `maskNames` no longer panics on a nil request.
 
 ## Sources
 

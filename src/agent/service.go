@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -334,9 +333,9 @@ func (s *Server) TestMCPServer(ctx context.Context, req *agentv1.TestMCPServerRe
 	return &agentv1.TestMCPServerResponse{Ok: true, ToolCount: int32(len(tb.tools)), Tools: names}, nil //nolint:gosec // G115: a tool count
 }
 
-// maskMCP is text with every header and env value of the server replaced by "***", the
-// words of a value too (a "Bearer <token>" header hides its token), then redact.Text.
-// TODO: switch to redact.Values when it is on main (PR #1325).
+// maskMCP is text with every header and env value of the server, and each word of one (a
+// "Bearer <token>" header hides its token), masked by redact.ValuesAny (any length,
+// URL-encoded or JSON-escaped too), then redact.Text.
 func maskMCP(text string, srv MCPServer) string {
 	var secrets []string
 	for _, m := range []map[string]string{srv.Headers, srv.Env} {
@@ -345,11 +344,5 @@ func maskMCP(text string, srv MCPServer) string {
 			secrets = append(secrets, strings.Fields(v)...)
 		}
 	}
-	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range secrets {
-		if v != "" {
-			text = strings.ReplaceAll(text, v, "***")
-		}
-	}
-	return redact.Text(text, 1000)
+	return redact.Text(redact.ValuesAny(text, secrets), 1000)
 }

@@ -41,7 +41,18 @@ const MinSecret = 8
 // prefix is left, the value after it goes. It is the step for text that carries what a
 // provider or server said back, with the agent's configured keys and header values.
 func Values(s string, secrets []string) string {
-	for _, v := range Longest(secrets) {
+	return mask(s, Longest(secrets))
+}
+
+// ValuesAny is Values for secrets the caller knows are secret whatever their length (a
+// server's header and env values, which the operator wrote as credentials): it has no
+// MinSecret floor, and skips only the empty value.
+func ValuesAny(s string, secrets []string) string {
+	return mask(s, longest(secrets, 1))
+}
+
+func mask(s string, secrets []string) string {
+	for _, v := range secrets {
 		forms := forms(v)
 		for _, f := range forms {
 			s = strings.ReplaceAll(s, f, secscan.Mask)
@@ -52,11 +63,13 @@ func Values(s string, secrets []string) string {
 
 // Longest is the secrets of at least MinSecret bytes, longest first and without
 // repeats: a secret that holds another is masked whole, not left half-shown.
-func Longest(secrets []string) []string {
+func Longest(secrets []string) []string { return longest(secrets, MinSecret) }
+
+func longest(secrets []string, floor int) []string {
 	var out []string
 	for _, v := range secrets {
 		for _, w := range []string{v, bare(v)} {
-			if len(w) >= MinSecret && !slices.Contains(out, w) {
+			if len(w) >= floor && !slices.Contains(out, w) {
 				out = append(out, w)
 			}
 		}

@@ -589,14 +589,21 @@ func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
 // mcpPrefix is where the guest finds ahto's MCP on the gate: http://127.0.0.1:3128/ahto/mcp.
 const mcpPrefix = "/ahto/"
 
+// MCPUpstream is the URL the /ahto/ route forwards to: the gateway at base, read-only on the
+// one repository, pinned (?tools=core&repo=&pin=1). The history bench probes the same URL
+// to prove what a run's MCP serves (RFC 0031, issue 1355), so the two cannot drift.
+func MCPUpstream(base, repo string) string {
+	q := url.Values{"tools": {"core"}, "repo": {repo}, "pin": {"1"}}
+	return strings.TrimSuffix(base, "/") + "?" + q.Encode()
+}
+
 // mcpRoute is the route to the gateway's /mcp, read-only on the run's one repository
 // (?tools=core&repo=&pin=1, chunk 1). Its token is its own, not the model route's. The
 // ahto session the host sets on the way out is the per-run credential (chunk 3, mcpSess);
 // with identity off there is none and the route adds none. Only the path /mcp is forwarded.
 func (r sandboxRun) mcpRoute(ctx context.Context) (*egress.Handler, error) {
-	q := url.Values{"tools": {"core"}, "repo": {r.repo}, "pin": {"1"}}
 	route := egress.Route{
-		Upstream: strings.TrimSuffix(r.mcpBase, "/") + "?" + q.Encode(), Header: "Authorization", Path: "/mcp",
+		Upstream: MCPUpstream(r.mcpBase, r.repo), Header: "Authorization", Path: "/mcp",
 		Send: protocol.SessionHeader, Value: r.mcpSess, NoCredential: r.mcpSess == "",
 	}
 	h, err := egress.NewHandler(ctx, route)

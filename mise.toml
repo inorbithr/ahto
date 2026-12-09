@@ -182,7 +182,8 @@ dir = "proto"
 run = "buf lint"
 
 [tasks."proto:check"]
-description = "Fail if sdk/go, sdk/python, sdk/rust or sdk/ts is not what proto/ generates"
+description = "Fail if sdk/go, sdk/python, sdk/rust, sdk/ts or ui/app/src/gen is not what proto/ generates"
+depends = ["ui:setup"]
 run = '''
 sum() { find sdk -type f -not -path '*/node_modules/*' -not -path '*/target/*' | sort | xargs shasum -a 256; }
 before="$(sum)"
@@ -191,6 +192,11 @@ mise run proto
 # (ADR 0020); when it answers, any change is drift and fails.
 if ! mise run proto:sdk; then echo "WARNING: proto:sdk could not run (buf.build unreachable?); sdk/python, sdk/rust and sdk/ts were not checked"; fi
 if [ "$before" != "$(sum)" ]; then echo "sdk/ was stale; it is regenerated now, commit it"; exit 1; fi
+# The UI types come from a local plugin (no network). They are generated into a temp dir and compared, so
+# the check never rewrites ui/app/src/gen while ui:ci builds from it (#1354).
+out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
+(cd ui/app && buf generate --output "$out")
+if ! diff -r ui/app/src/gen "$out/src/gen"; then echo "ui/app/src/gen is stale; run mise run ui:proto and commit it"; exit 1; fi
 '''
 
 # ---- tests ----
@@ -220,6 +226,10 @@ run = [
 [tasks."test:caps"]
 description = "The worker caps without the race detector (its runtime reserves the address space the memory cap limits); on Linux the memory-cap test must pass, not skip"
 run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemoryCap)$' ./src/source/) || { echo \"$out\"; exit 1; }; echo \"$out\"; [ \"$(uname)\" != Linux ] || echo \"$out\" | grep -q -- '--- PASS: TestQueryWorkerMemoryCap'"
+
+[tasks."test:lease"]
+description = "TestLeaseFailoverDefaults once, with every skip of its runs printed with the measured gap; fails when more than one run skips (scripts/lease-skips.sh, ADR 0070)"
+run = "scripts/lease-skips.sh"
 
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"

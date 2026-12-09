@@ -15,7 +15,7 @@
       ":(exclude).env.example",
       ":(exclude,glob)*.md"
     ],
-    "proto": ["proto", "sdk", "mise.toml", "mise.lock"]
+    "proto": ["proto", "sdk", "ui/app/src/gen", "ui/app/buf.gen.yaml", "ui/app/package.json", "ui/app/pnpm-lock.yaml", "mise.toml", "mise.lock"]
   },
   "checks": [
     {"name": "fmt:check", "run": "mise run fmt:check", "inputs": ["@go"]},
@@ -32,6 +32,7 @@
     {"name": "test:outside", "run": "mise exec -- go test ./src/protocol ./skills -run 'TestAPICatalog|TestRepositoryLinks'", "inputs": ["src/protocol", "skills", "proto", "sdk", "go.mod", "go.sum", "ui/app/src/api-catalog.json", ".claude/skills", ".agents/skills"], "needs": ["go"]},
     {"name": "test:plain", "run": "mise run test:plain", "inputs": ["@go"], "needs": ["go"]},
     {"name": "test:caps", "run": "mise run test:caps", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "test:lease", "run": "mise run test:lease", "inputs": ["src/p2p", "scripts/lease-skips.sh", "go.mod", "go.sum", "mise.toml"], "needs": ["go"]},
     {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},

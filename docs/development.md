@@ -261,7 +261,7 @@ mise run dev:all        # the gateway on 127.0.0.1:8080, then the UI on 127.0.0.
 mise run ui:dev         # the UI only, against a gateway already running (AHTO_UI_PORT, AHTO_API)
 mise run ui:check       # its typecheck and tests
 mise run ui:build       # build it into ui/app/dist
-mise run ui:proto       # regenerate its TypeScript from proto/ahto/source
+mise run ui:proto       # regenerate its TypeScript from proto/ahto/source (proto:check fails when src/gen is stale)
 ```
 
 `mise run dev:all` and `mise run dev` start the gateway with memory limits

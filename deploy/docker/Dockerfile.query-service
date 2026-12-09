@@ -21,4 +21,5 @@ EXPOSE 8815
 # The gRPC health service answers without the token; `--check` asks it from inside.
 HEALTHCHECK --interval=30s --timeout=6s --start-period=10s --retries=3 \
 	CMD ["ahto", "query-service", "--check"]
-ENTRYPOINT ["ahto", "query-service"]
+# Under tini too (/sbin/tini comes from the base image), so PID 1 reaps and forwards signals.
+ENTRYPOINT ["/sbin/tini", "--", "ahto", "query-service"]

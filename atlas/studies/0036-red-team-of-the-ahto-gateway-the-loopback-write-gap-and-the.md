@@ -608,6 +608,7 @@ The `.gitleaksignore` line for this PR names commit 08e76a09, which exists only 
 branch of PR #1325 (a fake test value in its history); a squash merge drops that commit, so
 the line is then dead and can be removed.
 
+<<<<<<< HEAD
 ## Sandboxed runs fold onto the same rule (issue #1327, 2026-12-09)
 
 `sandboxRun.scrub` had its own ReplaceAll for the run's MCP session and MCP route token and
@@ -634,3 +635,12 @@ the file unreferenced; the garbage collector closes it (finalizer), which releas
 flock, and the next sweep sees a free lock and revokes a live run. Fixed in `newRunKey`:
 the key is kept in a package map until `release`, so the lock cannot be collected. In the
 gateway the closure is held by the run's `defer`, so this was latent there. The test now forces `runtime.GC()` twice between the orphan's admit and the next sweep, so it fails every time (3 of 3) when `liveRunKeys.Store` is removed; with the fix it passes `-race -count=5` and the earlier `-count=100` run. The diff copied out of the guest is masked with every run secret (credential, route token, MCP token, session) before its hash is made; `TestSandboxedDiffMasksRunSecrets` and `TestSandboxedShortSessionFailsClosed` cover both.
+||||||| dcb8ed37
+=======
+### Note (2026-12-09): MCP secrets go through `redact.ValuesAny`, and `Values` keeps its floor (PR #1361)
+
+- MCP header and env values (`TestMCPServer`, its error text and the tool names) are masked through `redact.ValuesAny`, which has no length floor. They are credentials an operator wrote, and they were masked at any length before.
+- `redact.Values` keeps `MinSecret` = 8, so a short configured value such as "true" or "1" does not mangle ordinary provider text. The sandbox scrub of #1357 relies on that.
+- Both share one mask loop. There is no second masker in `src/agent`.
+- The mask string for MCP changed from `***` to `secscan.Mask` (`[secret]`). Anything matching on the old string is affected.
+>>>>>>> origin/main

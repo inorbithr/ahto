@@ -416,17 +416,23 @@ func hostIsLocal(raw string) bool {
 	return loopback.Host(strings.TrimSuffix(host, "]"))
 }
 
-// gatewayRepos is the text of the gateway's source_list_repositories answer.
-func gatewayRepos(ctx context.Context, endpoint string) (string, error) {
+// mcpTimeout bounds one mcpCall, so a hung gateway cannot hang the bench.
+var mcpTimeout = 30 * time.Second
+
+// mcpCall connects to the MCP endpoint, calls one tool, and answers the joined text of the
+// reply and whether the tool called it an error. It is the one MCP caller of the bench.
+func mcpCall(ctx context.Context, endpoint, tool string, args map[string]any) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
+	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "source_list_repositories", Arguments: map[string]any{}})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		return "", fmt.Errorf("source_list_repositories: %w", err)
+		return "", false, fmt.Errorf("%s: %w", tool, err)
 	}
 	var b strings.Builder
 	for _, c := range res.Content {
@@ -434,7 +440,13 @@ func gatewayRepos(ctx context.Context, endpoint string) (string, error) {
 			b.WriteString(t.Text)
 		}
 	}
-	return b.String(), nil
+	return b.String(), res.IsError, nil
+}
+
+// gatewayRepos is the text of the gateway's source_list_repositories answer.
+func gatewayRepos(ctx context.Context, endpoint string) (string, error) {
+	text, _, err := mcpCall(ctx, endpoint, "source_list_repositories", map[string]any{})
+	return text, err
 }
 
 // limitFile is the progress note a limit stop leaves beside Out.
