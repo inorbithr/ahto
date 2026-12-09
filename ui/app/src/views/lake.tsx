@@ -742,7 +742,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
         followJob(j);
         setJobId(j.id);
       })
-      .catch((e: unknown) => setError(syncRefusal(e)))
+      .catch((e: unknown) => setError(syncRefusal(e, kind === "folder")))
       .finally(() => setSending(false));
   };
   const again = () => {
@@ -1553,7 +1553,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
     setSyncError(null);
     syncRepository(id)
       .then(followJob)
-      .catch((e: unknown) => setSyncError(syncRefusal(e)))
+      .catch((e: unknown) => setSyncError(syncRefusal(e, folder)))
       .finally(() => setAsking(false));
   };
 

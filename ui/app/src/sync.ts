@@ -117,11 +117,13 @@ export const refsFrom = (text: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-/** An add or sync the server refused, in words, with its own line after. */
-export function syncRefusal(e: unknown): string {
+/** An add or sync the server refused, in words, with its own line after. `folder` says the input was a folder:
+ *  only then is a permission refusal the folder rule; for a Git URL it is another refusal (sign-in, the write
+ *  token), and the server's own line names it. */
+export function syncRefusal(e: unknown, folder: boolean): string {
   const own = serverText(e);
   if (e instanceof ApiError) {
-    if (e.code === "permission_denied" || e.status === 403)
+    if ((e.code === "permission_denied" || e.status === 403) && folder)
       return "This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server's disk.";
     if (e.code === "not_found" || e.status === 404) return `The lake has no such repository any more. ${own}`;
     if (e.code === "resource_exhausted" || e.status === 429) return `The server is busy with other syncs. ${own}`;

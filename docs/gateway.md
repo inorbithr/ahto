@@ -536,7 +536,7 @@ token (which decides alone) and a loopback listen address are as before. A heade
 
 A proxy or a container port publish on the same host shows the gateway a socket that is not loopback,
 so its writes are refused too. `protocol.trusted_proxies` names the socket addresses (IP or CIDR,
-comma separated; `AHTO_PROTOCOL_TRUSTED_PROXIES="172.17.0.1"`) whose requests may write as if they
+comma separated; `AHTO_PROTOCOL_TRUSTED_PROXIES="<the proxy or bridge address>"`) whose requests may write as if they
 were local. It is off by default. It trusts every request that arrives from those addresses and
 nothing else: it reads no header, does not change the `Host` or `Origin` checks, and does not
 replace sign-in or the write token. List only an address that outside callers cannot use to reach
