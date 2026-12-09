@@ -323,7 +323,7 @@ func (s *Server) TestMCPServer(ctx context.Context, req *agentv1.TestMCPServerRe
 	if err != nil {
 		return &agentv1.TestMCPServerResponse{Error: maskMCP(err.Error(), srv)}, nil
 	}
-	defer tb.Close()
+	defer func() { _ = tb.Close() }()
 	return &agentv1.TestMCPServerResponse{Ok: true, ToolCount: int32(len(tb.tools))}, nil //nolint:gosec // G115: a tool count
 }
 
