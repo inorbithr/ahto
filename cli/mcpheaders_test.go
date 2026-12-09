@@ -653,3 +653,27 @@ func TestRepoKey(t *testing.T) {
 		t.Error("an unknown repository resolved")
 	}
 }
+
+// sandboxMCP gives a run ahto's MCP only through a plain http loopback gateway with a
+// repository resolver; anything else leaves the base empty and the run is refused.
+func TestSandboxMCPBase(t *testing.T) {
+	resolve := func(string) (string, string, bool) { return "id", "key", true }
+	var on, tls, remote, noResolve Settings
+	on.Protocol.Listen, tls.Protocol.Listen, remote.Protocol.Listen, noResolve.Protocol.Listen = "127.0.0.1:8088", "127.0.0.1:8088", "192.0.2.1:8088", "127.0.0.1:8088"
+	tls.Protocol.TLS.CertFile = "cert.pem"
+	if base, mint := sandboxMCP(on, resolve); base != "http://127.0.0.1:8088" || mint == nil {
+		t.Errorf("loopback: base %q", base)
+	}
+	if base, mint := sandboxMCP(Settings{Protocol: on.Protocol}, resolve); base == "" || mint == nil {
+		t.Errorf("same listen: base %q", base)
+	}
+	for name, got := range map[string]string{
+		"tls":        func() string { b, _ := sandboxMCP(tls, resolve); return b }(),
+		"remote":     func() string { b, _ := sandboxMCP(remote, resolve); return b }(),
+		"no resolve": func() string { b, _ := sandboxMCP(noResolve, nil); return b }(),
+	} {
+		if got != "" {
+			t.Errorf("%s: base %q, want none", name, got)
+		}
+	}
+}
