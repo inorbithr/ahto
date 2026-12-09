@@ -33,6 +33,6 @@ func (*capWatch) end(int) bool { return true }
 
 func applyCaps(caps) error { return nil }
 
-func exitMessage(*os.ProcessState, error, caps) string {
+func exitMessage(*os.ProcessState, error, caps, bool) string {
 	return "the query's process ended with no answer"
 }
