@@ -183,7 +183,8 @@ func fakeServe(t *testing.T, cwd, addr string) (*exec.Cmd, <-chan error) {
 
 func alive(done <-chan error) bool {
 	select {
-	case <-done:
+	case err := <-done:
+		_ = err // the child's exit error does not matter here, only that it ended
 		return false
 	default:
 		return true
@@ -265,7 +266,8 @@ func TestKillStale(t *testing.T) {
 	}
 	KillStale(dir, bin)
 	select {
-	case <-staleDone:
+	case err := <-staleDone:
+		t.Logf("the stale child ended: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stale child was not killed")
 	}
