@@ -6,8 +6,16 @@
 # runs it every 5 minutes and ahto-failed@ (scripts/unit-failed.sh) alerts when it exits
 # non-zero; an outside monitor can run it against the public URL the same way.
 #   health-probe.sh [base-url]        default http://127.0.0.1:8080 (AHTO_PROBE_URL)
+# The URL may be a listen address: no host, 0.0.0.0 or [::] (":8080", "0.0.0.0:8080",
+# "[::]:8080", with or without http://) probe 127.0.0.1 or [::1].
 # The rules, each one line "health-probe: <reason>" on stderr and exit 1:
-#   1. /healthz or /readyz not 200 twice, AHTO_PROBE_RECHECK seconds apart (default 60);
+#   1. /healthz or /readyz not 200 twice, AHTO_PROBE_RECHECK seconds apart (default 60). A
+#      gateway that is not listening yet is starting, not failing: `ahto serve` keeps its port
+#      closed while the heads of every repository load (--warm-wait, 2 minutes by default), so
+#      a refused connection is retried every AHTO_PROBE_POLL seconds (default 5) for
+#      AHTO_PROBE_STARTUP seconds (default 150: the warm-wait plus 30 s for the process to
+#      start) and only then fails. A 503 is never forgiven: it is an answer, a backend that
+#      is not ready, and the body names it;
 #   2. a build in index_builds with 2 or more consecutive failures, or with failures and no
 #      success for 15 minutes (kind and repository name only, never an error text);
 #   3. spill_cap_hits_last_hour of 3 or more, or 1 with a build that is failing now.
@@ -20,14 +28,27 @@ set -uo pipefail
 
 base=${1:-${AHTO_PROBE_URL:-http://127.0.0.1:8080}}
 base=${base%/}
+[[ $base == *://* ]] || base=http://$base
+# A listen address that binds every interface is probed on loopback.
+base=$(sed -E 's#^([a-z]+://)\[::\]#\1[::1]#; s#^([a-z]+://)0\.0\.0\.0#\1127.0.0.1#; s#^([a-z]+://):#\1127.0.0.1:#' <<<"$base")
 recheck=${AHTO_PROBE_RECHECK:-60}
+startup=${AHTO_PROBE_STARTUP:-150}
+poll=${AHTO_PROBE_POLL:-5}
 state=${AHTO_PROBE_STATE:-${STATE_DIRECTORY:+$STATE_DIRECTORY/starts}}
 fail() { echo "health-probe: $*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || fail "curl and jq are needed"
 
-code() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$base/$1" 2>/dev/null || echo 000; }
+# curl prints 000 itself when nothing answers; the fallback is for a curl that prints nothing.
+code() { local c; c=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$base/$1" 2>/dev/null); echo "${c:-000}"; }
 for p in healthz readyz; do
 	c=$(code "$p")
+	# Not listening yet: the heads are loading before the port opens (see rule 1).
+	waited=0
+	while [[ $c == 000 ]] && ((waited < startup)); do
+		sleep "$poll"
+		waited=$((waited + poll))
+		c=$(code "$p")
+	done
 	if [[ $c != 200 ]]; then
 		sleep "$recheck"
 		c=$(code "$p")

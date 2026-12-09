@@ -2866,7 +2866,39 @@ deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises
   `ok` after a success), `TestHealthzVerboseBuildRecord` (public and not: no error text, no
   path), `src/buildhealth` unit tests, `scripts/health-probe-test.sh` (every rule).
 - **Not proven.** The probe on the live demo, and the warm-up kinds against a real failure (only
-  the search index is proven by a test); the per-kind warm-ups keep one entry for all repositories.
+  the search index is proven by a test); the per-kind warm-ups keep one entry for all repositories (changed by the review below).
   Add the probe to the per-deploy list: after a deploy `scripts/health-probe.sh` against the
   public URL must say `ok`.
+
+### Review of the probe and the record (2026-12-09, #1421)
+
+A review gate held the PR. What it found, what was decided, what was built:
+
+- **A shared warm-up entry hid a failing repository.** The chain and authors warm-ups run once
+  per repository but recorded under one entry, so an `ok` from repository B reset the
+  consecutive failures of repository A and the probe never saw A. `recordWarm` now takes the
+  repository's display name for those two kinds; the global steps (heads, head_reach, rust,
+  head files, head uses) keep `""`. Test: `TestRecordWarmKeepsRepositoriesApart`.
+- **One failed build counted two spill hits.** The search index build (or its stamp) recorded
+  the failure, and the search-index warm-up recorded the same error again, so rule 3 (3 hits an
+  hour) fired after about 1.5 real events. `Log.RecordRepeat` records the outcome on the
+  warm-up's entry without a hit. Test: `TestRecordRepeatDoesNotCountASecondHit`.
+- **One classifier.** `src/query` matched "Out of Memory Error" in its own `isOutOfMemory`,
+  `src/buildhealth` matched "Out of Memory". `buildhealth.IsOutOfMemory` and `IsSpillCap` are
+  now the only matches and the compaction in `src/query` calls them (buildhealth imports only
+  the SDK, so there is no cycle). The match is now the shorter text, which holds every DuckDB
+  out of memory error.
+- **Probe.** `curl` is in the role's package list (it only had `jq`). A listen address (`:8080`,
+  `0.0.0.0:8080`, `[::]:8080`, with or without `http://`) is probed on `127.0.0.1` or `[::1]`.
+  Boot: the finding that `/readyz` answers 503 while the heads load is not what the code does.
+  `ahto serve` keeps the port closed until the heads are loaded (`--warm-wait`, 2 minutes by
+  default), so the probe sees a refused connection, not a 503; `/readyz` 503 means a backend is
+  not ready, with its own error in the body. The probe therefore waits for a refused connection
+  for `AHTO_PROBE_STARTUP` seconds (default 150: the warm-wait plus 30 s), polling every 5 s,
+  and then fails; a 503 still alerts after the recheck. The unit's start timeout is 5 minutes.
+  Tests: `scripts/health-probe-test.sh` (listen forms, a gateway that starts late, one that
+  never listens, a real 503).
+- **Not changed.** The options structs (out of scope). The restart-loop case where a crash loop
+  keeps the port closed is still caught by `restarts_recent` once it answers, and by the
+  startup window ending.
 

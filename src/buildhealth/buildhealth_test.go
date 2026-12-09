@@ -59,3 +59,29 @@ func TestRecordIsBounded(t *testing.T) {
 		t.Error("a nil log has builds")
 	}
 }
+
+// A repeat of a failure that Record counted shows on its entry but is not a second spill hit.
+func TestRecordRepeatDoesNotCountASecondHit(t *testing.T) {
+	var l Log
+	spill := errors.New("max_temp_directory_size")
+	l.Record("search_index", "r", spill)
+	l.RecordRepeat("warm_search_indexes", "r", spill)
+	if total, hour := l.SpillCapHits(); total != 1 || hour != 1 {
+		t.Errorf("hits = %d, %d, want 1, 1", total, hour)
+	}
+	for _, b := range l.Builds() {
+		if b.GetKind() == "warm_search_indexes" && (b.GetConsecutiveFailures() != 1 || b.GetLastOutcome() != OutcomeSpillCap) {
+			t.Errorf("the repeat is not on its entry: %v", b)
+		}
+	}
+}
+
+func TestClassifiersAreOne(t *testing.T) {
+	oom := errors.New("Out of Memory Error: x")
+	if !IsOutOfMemory(oom) || IsOutOfMemory(nil) || IsSpillCap(oom) || Classify(oom) != OutcomeMemory {
+		t.Error("out of memory is not classified as one")
+	}
+	if !IsSpillCap(errors.New("max_temp_directory_size")) || IsSpillCap(nil) {
+		t.Error("spill cap is not classified")
+	}
+}

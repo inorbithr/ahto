@@ -51,7 +51,7 @@ fails=0
 # expect <name> <exit code> <text the stderr must hold> [state file]
 expect() {
 	local out rc
-	out=$(AHTO_PROBE_STATE=${4:-} scripts/health-probe.sh "$url" 2>&1); rc=$?
+	out=$(AHTO_PROBE_STATE=${4:-} scripts/health-probe.sh "${5:-$url}" 2>&1); rc=$?
 	if [[ $rc -ne $2 ]] || ! grep -qF -- "$3" <<<"$out"; then
 		echo "health-probe-test: FAIL $1: exit $rc, output: $out" >&2; fails=$((fails + 1))
 	else
@@ -87,5 +87,36 @@ echo 503 >"$w/d/readyz.status"
 expect "/readyz down twice" 1 "/readyz answered 503 twice"
 rm -f "$w/d/readyz.status"; echo 500 >"$w/d/healthz.status"
 expect "/healthz down twice" 1 "/healthz answered 500 twice"
+
+# A listen address is probed on loopback: no host, 0.0.0.0, [::] (the last one only where IPv6
+# loopback is up, so it is checked on the URL the probe builds, through a stub curl).
+port=$(cat "$w/d/port")
+rm -f "$w/d/healthz.status"
+for l in ":$port" "0.0.0.0:$port" "http://:$port" "http://0.0.0.0:$port/" "127.0.0.1:$port"; do
+	expect "listen address $l" 0 "health-probe: ok" "" "$l"
+done
+mkdir "$w/bin"
+printf '#!/bin/sh\nfor a; do u=$a; done; echo "$u" >>"%s/urls"; echo 200; exit 0\n' "$w" >"$w/bin/curl"
+chmod +x "$w/bin/curl"
+PATH="$w/bin:$PATH" AHTO_PROBE_STATE= scripts/health-probe.sh "[::]:8080" >/dev/null 2>&1
+grep -qxF "http://[::1]:8080/healthz" "$w/urls" && echo "health-probe-test: ok listen address [::]:8080 is [::1]" \
+	|| { echo "health-probe-test: FAIL [::]:8080 was probed as: $(head -1 "$w/urls")" >&2; fails=$((fails + 1)); }
+
+# Starting: the port is closed while the heads load, so a refused connection waits (up to
+# AHTO_PROBE_STARTUP) and is not an alert; a gateway that never listens still fails; a 503
+# answer is never forgiven.
+free=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+python3 - "$w/srv.py" "$w/late.py" "$free" <<'P'
+import sys
+src = open(sys.argv[1]).read().replace('("127.0.0.1", 0)', '("127.0.0.1", ' + sys.argv[3] + ')')
+open(sys.argv[2], "w").write("import time; time.sleep(2)\n" + src)
+P
+python3 "$w/late.py" "$w/d" & late=$!
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=15 expect "a gateway that is still starting is not an alert" 0 "health-probe: ok" "" "http://127.0.0.1:$free"
+kill "$late" 2>/dev/null; wait "$late" 2>/dev/null
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a gateway that never listens fails" 1 "/healthz answered 000 twice" "" "http://127.0.0.1:$free"
+echo 503 >"$w/d/readyz.status"
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=15 expect "a real /readyz 503 still alerts" 1 "/readyz answered 503 twice"
+rm -f "$w/d/readyz.status"
 ((fails == 0)) || { echo "health-probe-test: $fails failed" >&2; exit 1; }
 echo "health-probe-test: all passed"

@@ -29,14 +29,27 @@ const MaxEntries = 512
 // maxHits bounds the spill cap hit times kept for the last hour.
 const maxHits = 256
 
-// Classify names the outcome of err: "" is OutcomeOK.
+// IsSpillCap is whether err is DuckDB's error for a spill that went past
+// lake.limits.spill_max (max_temp_directory_size).
+func IsSpillCap(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "max_temp_directory_size")
+}
+
+// IsOutOfMemory is whether err is DuckDB's out of memory error. It is the one place that
+// matches the text, for the record here and for the compaction that cuts a range in two
+// (src/query).
+func IsOutOfMemory(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "Out of Memory")
+}
+
+// Classify names the outcome of err: OutcomeOK for nil.
 func Classify(err error) string {
 	switch {
 	case err == nil:
 		return OutcomeOK
-	case strings.Contains(err.Error(), "max_temp_directory_size"):
+	case IsSpillCap(err):
 		return OutcomeSpillCap
-	case strings.Contains(err.Error(), "Out of Memory"):
+	case IsOutOfMemory(err):
 		return OutcomeMemory
 	}
 	return OutcomeOther
@@ -70,8 +83,15 @@ func (l *Log) now() time.Time {
 }
 
 // Record notes that a build of kind (for repository name, "" for all) ended with err, nil
-// for a success.
-func (l *Log) Record(kind, name string, err error) {
+// for a success. A spill cap failure is also one hit.
+func (l *Log) Record(kind, name string, err error) { l.record(kind, name, err, true) }
+
+// RecordRepeat is Record for a step that only repeats the outcome of a build that Record
+// already counted (a warm-up that asks for an index): the entry shows the failure, but a
+// spill cap is not a second hit, so one failed build is one hit.
+func (l *Log) RecordRepeat(kind, name string, err error) { l.record(kind, name, err, false) }
+
+func (l *Log) record(kind, name string, err error, hit bool) {
 	if l == nil {
 		return
 	}
@@ -100,7 +120,7 @@ func (l *Log) Record(kind, name string, err error) {
 	e.failures++
 	e.consecutive++
 	e.lastFailure = at
-	if out == OutcomeSpillCap {
+	if out == OutcomeSpillCap && hit {
 		l.total++
 		l.hits = append(l.hits, at)
 		if len(l.hits) > maxHits {

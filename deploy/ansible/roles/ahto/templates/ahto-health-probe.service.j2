@@ -10,7 +10,7 @@ DynamicUser=yes
 StateDirectory=ahto-health-probe
 Environment=AHTO_PROBE_URL=http://{{ ahto_listen }}
 ExecStart=/opt/ahto/src/scripts/health-probe.sh
-TimeoutStartSec=3min
+TimeoutStartSec=5min
 MemoryMax=128M
 NoNewPrivileges=true
 ProtectSystem=strict

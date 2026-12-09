@@ -274,7 +274,8 @@ func (s *Server) warm(st *state) {
 		}
 		st.users.Done()
 		if s.ctx.Err() == nil {
-			s.builds.Record("warm_search_indexes", row.DisplayName, err)
+			// The builds recorded their own failure (and spill cap hit): this only repeats it.
+			s.builds.RecordRepeat("warm_search_indexes", row.DisplayName, err)
 		}
 		if err != nil {
 			s.logger.Warn().Err(err).Str("repo", row.DisplayName).Msg("source: search indexes not warmed")

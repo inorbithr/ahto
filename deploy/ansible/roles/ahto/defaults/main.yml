@@ -124,3 +124,4 @@ ahto_packages:
   - time
   - python3
   - jq
+  - curl

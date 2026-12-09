@@ -58,7 +58,7 @@ entries) and starts empty at every start. `GetInfo` carries the same as `builds`
 SQL and still answers, so a failed build shows only here and in the log.
 
 `scripts/health-probe.sh [url]` applies the alert rules to a gateway: `/healthz` or `/readyz`
-not 200 twice a minute apart; a build with 2 or more consecutive failures, or failing with no
+not 200 twice a minute apart (a refused connection is a gateway still loading its heads: the probe waits up to 150 s for it, `AHTO_PROBE_STARTUP`, before it fails; a 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback; a build with 2 or more consecutive failures, or failing with no
 success for 15 minutes; 3 or more spill cap hits in an hour, or 1 with a build failing now; and
 a warning when the start time changes twice in an hour or `restarts_recent` is 3 or more. The
 Ansible role runs it every 5 minutes (`ahto-health-probe.timer`) and `ahto-failed@` alerts on a
