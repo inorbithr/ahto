@@ -357,7 +357,8 @@ func TestScopeRepoPin(t *testing.T) {
 		byTool[rpc.Tool] = rpc
 	}
 	for _, name := range []string{"source_get_file", "source_search", "source_list_repositories", "source_run_query",
-		"source_get_schema", "source_remove_repository", "source_sync_repository", "source_set_sync_schedule", "function_call"} {
+		"source_get_schema", "source_remove_repository", "source_sync_repository", "source_set_sync_schedule", "function_call",
+		"settings_restart_gateway"} {
 		rpc := byTool[name]
 		if rpc == nil {
 			t.Fatalf("no rpc %s", name)
@@ -409,6 +410,8 @@ func TestScopeRepoPin(t *testing.T) {
 		{"source_sync_repository", `{"repo":"tokio"}`, "", true},
 		{"source_set_sync_schedule", `{"repo":"tokio"}`, "", true},
 		{"function_call", `{"name":"w","repository":"tokio"}`, "", true},
+		// A gateway restart is a write that is no part of a repository: refused on a pinned view.
+		{"settings_restart_gateway", `{}`, "", true},
 		{"nonesuch", `{}`, "", true},
 		{DescribeTools, `{}`, `{}`, false},
 	} {

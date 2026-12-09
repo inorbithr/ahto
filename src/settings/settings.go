@@ -86,6 +86,15 @@ type Options struct {
 	// fingerprint only. Off, a secret is set in the config file or its variable. A setting
 	// that names a program to run (a key called command) is written under the same rule.
 	WriteSecrets bool
+	// RestartBlocked says why this gateway cannot restart itself ("" when it can): not run
+	// by `ahto serve`, or a platform that cannot replace a running program. Nil means it
+	// cannot restart. Public mode and a caller that is not an admin are refused here, not
+	// there.
+	RestartBlocked func() string
+	// Restart begins the restart and answers what supervises the gateway. It answers at
+	// once; the process leaves after the reply is sent. Calling it again while it
+	// restarts does nothing more. An error is returned to the caller as it is.
+	Restart func(ctx context.Context) (supervisor string, err error)
 }
 
 // Server implements settingsv1.SettingsServiceServer.
@@ -133,6 +142,29 @@ func (s *Server) readOnly() string {
 		return "no saved settings file: set " + s.opts.EnvPrefix + "SETTINGS_FILE"
 	}
 	return ""
+}
+
+// restartBlocked says why the gateway cannot restart, or "" when it can.
+func (s *Server) restartBlocked() string {
+	switch {
+	case s.opts.Public:
+		return "a public gateway cannot be restarted from here"
+	case s.opts.RestartBlocked == nil:
+		return "this gateway is not run by `ahto serve`"
+	}
+	return s.opts.RestartBlocked()
+}
+
+// RestartGateway starts a restart of the gateway process. The reply goes out first.
+func (s *Server) RestartGateway(ctx context.Context, _ *settingsv1.RestartGatewayRequest) (*settingsv1.RestartGatewayResponse, error) {
+	if why := s.restartBlocked(); why != "" {
+		return nil, status.Error(codes.FailedPrecondition, "settings: "+why)
+	}
+	sup, err := s.opts.Restart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &settingsv1.RestartGatewayResponse{Restarting: true, Supervisor: sup}, nil
 }
 
 // ListSettings lists every setting.
@@ -289,6 +321,11 @@ func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[str
 		out.ReadOnlyReason = "only an admin changes settings"
 	}
 	out.Writable = out.ReadOnlyReason == ""
+	out.RestartBlockedReason = s.restartBlocked()
+	if out.RestartBlockedReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+		out.RestartBlockedReason = "only an admin restarts the gateway"
+	}
+	out.CanRestart = out.RestartBlockedReason == ""
 	if !s.opts.Public {
 		out.SavedFile = s.opts.SavedFile
 	}

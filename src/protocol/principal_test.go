@@ -97,10 +97,13 @@ func TestCallerOrigin(t *testing.T) {
 // for a loopback caller only.
 func TestCallerLoopbackMetadata(t *testing.T) {
 	for _, loop := range []bool{true, false} {
-		ctx := (&Caller{Loopback: loop}).outgoing(context.Background(), "p1")
+		ctx := (&Caller{Loopback: loop}).outgoing(context.Background(), "p1", SurfaceMCP)
 		md, _ := metadata.FromOutgoingContext(ctx)
 		if got := md.Get(MDLoopback); (len(got) == 1 && got[0] == "1") != loop || len(got) > 1 {
 			t.Errorf("loopback %t: %q", loop, got)
+		}
+		if got := md.Get(MDSurface); len(got) != 1 || got[0] != SurfaceMCP {
+			t.Errorf("surface: %q", got)
 		}
 	}
 }

@@ -22,6 +22,7 @@ const (
 	MDPerson     = "ahto-person"      // the person the gateway authorized, empty for none
 	MDClient     = "ahto-client"      // the caller's User-Agent
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
+	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
 
@@ -131,9 +132,9 @@ func FromGateway(ctx context.Context, key string) string {
 	return ""
 }
 
-// outgoing is ctx with the metadata a backend reads about c and the person.
-func (c *Caller) outgoing(ctx context.Context, person string) context.Context {
-	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person}
+// outgoing is ctx with the metadata a backend reads about c, the person and the surface.
+func (c *Caller) outgoing(ctx context.Context, person, surface string) context.Context {
+	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person, MDSurface, surface}
 	if c.HasSession {
 		kv = append(kv, MDSession, hex.EncodeToString(c.Session[:]))
 	}

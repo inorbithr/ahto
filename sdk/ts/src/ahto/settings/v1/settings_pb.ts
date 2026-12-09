@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/settings/v1/settings.proto.
  */
 export const file_ahto_settings_v1_settings: GenFile = /*@__PURE__*/
-  fileDesc("Ch9haHRvL3NldHRpbmdzL3YxL3NldHRpbmdzLnByb3RvEhBhaHRvLnNldHRpbmdzLnYxIhUKE0xpc3RTZXR0aW5nc1JlcXVlc3QimwEKFExpc3RTZXR0aW5nc1Jlc3BvbnNlEisKCHNldHRpbmdzGAEgAygLMhkuYWh0by5zZXR0aW5ncy52MS5TZXR0aW5nEhAKCHdyaXRhYmxlGAIgASgIEhgKEHJlYWRfb25seV9yZWFzb24YAyABKAkSEgoKc2F2ZWRfZmlsZRgEIAEoCRIWCg5yZXN0YXJ0X25lZWRlZBgFIAEoCCLpAQoHU2V0dGluZxILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAkSEgoKbmV4dF92YWx1ZRgDIAEoCRIVCg1kZWZhdWx0X3ZhbHVlGAQgASgJEg4KBnNvdXJjZRgFIAEoCRITCgtzb3VyY2VfZmlsZRgGIAEoCRILCgNlbnYYByABKAkSDQoFYXBwbHkYCCABKAkSEAoIZWRpdGFibGUYCSABKAgSFQoNbG9ja2VkX3JlYXNvbhgKIAEoCRIOCgZzZWNyZXQYCyABKAgSDwoHcGVuZGluZxgMIAEoCBIMCgRraW5kGA0gASgJIpoBChVVcGRhdGVTZXR0aW5nc1JlcXVlc3QSQwoGdmFsdWVzGAEgAygLMjMuYWh0by5zZXR0aW5ncy52MS5VcGRhdGVTZXR0aW5nc1JlcXVlc3QuVmFsdWVzRW50cnkSDQoFdW5zZXQYAiADKAkaLQoLVmFsdWVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJ0ChZVcGRhdGVTZXR0aW5nc1Jlc3BvbnNlEjgKCHNldHRpbmdzGAEgASgLMiYuYWh0by5zZXR0aW5ncy52MS5MaXN0U2V0dGluZ3NSZXNwb25zZRIPCgdhcHBsaWVkGAIgAygJEg8KB3Jlc3RhcnQYAyADKAkykAIKD1NldHRpbmdzU2VydmljZRJ6CgxMaXN0U2V0dGluZ3MSJS5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1JlcXVlc3QaJi5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1Jlc3BvbnNlIhuQAgHI8xgDgtPkkwIOEgwvdjEvc2V0dGluZ3MSgAEKDlVwZGF0ZVNldHRpbmdzEicuYWh0by5zZXR0aW5ncy52MS5VcGRhdGVTZXR0aW5nc1JlcXVlc3QaKC5haHRvLnNldHRpbmdzLnYxLlVwZGF0ZVNldHRpbmdzUmVzcG9uc2UiG8jzGAeC0+STAhE6ASoiDC92MS9zZXR0aW5nc0I+WjxnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3NldHRpbmdzL3YxO3NldHRpbmdzdjFiBnByb3RvMw", [file_ahto_options_v1_options, file_google_api_annotations]);
+  fileDesc("Ch9haHRvL3NldHRpbmdzL3YxL3NldHRpbmdzLnByb3RvEhBhaHRvLnNldHRpbmdzLnYxIhUKE0xpc3RTZXR0aW5nc1JlcXVlc3Qi0AEKFExpc3RTZXR0aW5nc1Jlc3BvbnNlEisKCHNldHRpbmdzGAEgAygLMhkuYWh0by5zZXR0aW5ncy52MS5TZXR0aW5nEhAKCHdyaXRhYmxlGAIgASgIEhgKEHJlYWRfb25seV9yZWFzb24YAyABKAkSEgoKc2F2ZWRfZmlsZRgEIAEoCRIWCg5yZXN0YXJ0X25lZWRlZBgFIAEoCBITCgtjYW5fcmVzdGFydBgGIAEoCBIeChZyZXN0YXJ0X2Jsb2NrZWRfcmVhc29uGAcgASgJIukBCgdTZXR0aW5nEgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCRISCgpuZXh0X3ZhbHVlGAMgASgJEhUKDWRlZmF1bHRfdmFsdWUYBCABKAkSDgoGc291cmNlGAUgASgJEhMKC3NvdXJjZV9maWxlGAYgASgJEgsKA2VudhgHIAEoCRINCgVhcHBseRgIIAEoCRIQCghlZGl0YWJsZRgJIAEoCBIVCg1sb2NrZWRfcmVhc29uGAogASgJEg4KBnNlY3JldBgLIAEoCBIPCgdwZW5kaW5nGAwgASgIEgwKBGtpbmQYDSABKAkimgEKFVVwZGF0ZVNldHRpbmdzUmVxdWVzdBJDCgZ2YWx1ZXMYASADKAsyMy5haHRvLnNldHRpbmdzLnYxLlVwZGF0ZVNldHRpbmdzUmVxdWVzdC5WYWx1ZXNFbnRyeRINCgV1bnNldBgCIAMoCRotCgtWYWx1ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBInQKFlVwZGF0ZVNldHRpbmdzUmVzcG9uc2USOAoIc2V0dGluZ3MYASABKAsyJi5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1Jlc3BvbnNlEg8KB2FwcGxpZWQYAiADKAkSDwoHcmVzdGFydBgDIAMoCSIXChVSZXN0YXJ0R2F0ZXdheVJlcXVlc3QiQAoWUmVzdGFydEdhdGV3YXlSZXNwb25zZRISCgpyZXN0YXJ0aW5nGAEgASgIEhIKCnN1cGVydmlzb3IYAiABKAkymwMKD1NldHRpbmdzU2VydmljZRJ6CgxMaXN0U2V0dGluZ3MSJS5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1JlcXVlc3QaJi5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1Jlc3BvbnNlIhuQAgHI8xgDgtPkkwIOEgwvdjEvc2V0dGluZ3MSgAEKDlVwZGF0ZVNldHRpbmdzEicuYWh0by5zZXR0aW5ncy52MS5VcGRhdGVTZXR0aW5nc1JlcXVlc3QaKC5haHRvLnNldHRpbmdzLnYxLlVwZGF0ZVNldHRpbmdzUmVzcG9uc2UiG8jzGAeC0+STAhE6ASoiDC92MS9zZXR0aW5ncxKIAQoOUmVzdGFydEdhdGV3YXkSJy5haHRvLnNldHRpbmdzLnYxLlJlc3RhcnRHYXRld2F5UmVxdWVzdBooLmFodG8uc2V0dGluZ3MudjEuUmVzdGFydEdhdGV3YXlSZXNwb25zZSIjyPMYB4LT5JMCGToBKiIUL3YxL3NldHRpbmdzL3Jlc3RhcnRCPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9zZXR0aW5ncy92MTtzZXR0aW5nc3YxYgZwcm90bzM", [file_ahto_options_v1_options, file_google_api_annotations]);
 
 /**
  * ListSettingsRequest is the input of ListSettings. It takes no fields.
@@ -77,6 +77,21 @@ export type ListSettingsResponse = Message<"ahto.settings.v1.ListSettingsRespons
    * @generated from field: bool restart_needed = 5;
    */
   restartNeeded: boolean;
+
+  /**
+   * Whether RestartGateway may restart this gateway for the caller now.
+   *
+   * @generated from field: bool can_restart = 6;
+   */
+  canRestart: boolean;
+
+  /**
+   * Why not, when can_restart is false: public mode, not an admin, a platform that cannot
+   * replace a running program, a server that is not `ahto serve`.
+   *
+   * @generated from field: string restart_blocked_reason = 7;
+   */
+  restartBlockedReason: string;
 };
 
 /**
@@ -257,6 +272,50 @@ export const UpdateSettingsResponseSchema: GenMessage<UpdateSettingsResponse> = 
   messageDesc(file_ahto_settings_v1_settings, 4);
 
 /**
+ * RestartGatewayRequest is the input of RestartGateway. It takes no fields.
+ *
+ * @generated from message ahto.settings.v1.RestartGatewayRequest
+ */
+export type RestartGatewayRequest = Message<"ahto.settings.v1.RestartGatewayRequest"> & {
+};
+
+/**
+ * Describes the message ahto.settings.v1.RestartGatewayRequest.
+ * Use `create(RestartGatewayRequestSchema)` to create a new message.
+ */
+export const RestartGatewayRequestSchema: GenMessage<RestartGatewayRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_settings_v1_settings, 5);
+
+/**
+ * RestartGatewayResponse is the output of RestartGateway.
+ *
+ * @generated from message ahto.settings.v1.RestartGatewayResponse
+ */
+export type RestartGatewayResponse = Message<"ahto.settings.v1.RestartGatewayResponse"> & {
+  /**
+   * Always true: the restart has begun. The gateway answers again once it is back.
+   *
+   * @generated from field: bool restarting = 1;
+   */
+  restarting: boolean;
+
+  /**
+   * What runs the gateway, as the gateway found out: systemd, docker, kubernetes, launchd,
+   * background (`ahto serve --background`) or foreground.
+   *
+   * @generated from field: string supervisor = 2;
+   */
+  supervisor: string;
+};
+
+/**
+ * Describes the message ahto.settings.v1.RestartGatewayResponse.
+ * Use `create(RestartGatewayResponseSchema)` to create a new message.
+ */
+export const RestartGatewayResponseSchema: GenMessage<RestartGatewayResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_settings_v1_settings, 6);
+
+/**
  * SettingsService lists the settings and saves changes to them.
  *
  * @generated from service ahto.settings.v1.SettingsService
@@ -289,6 +348,22 @@ export const SettingsService: GenService<{
     methodKind: "unary";
     input: typeof UpdateSettingsRequestSchema;
     output: typeof UpdateSettingsResponseSchema;
+  },
+  /**
+   * Restarts the gateway process so saved settings that wait for a restart take effect
+   * (atlas/rfc/0011). The answer is sent first. Then the gateway stops taking calls, lets
+   * the calls in flight finish, closes the lake and the stores, and starts the same
+   * program again in the same process, so systemd, Docker, launchd and a background
+   * `ahto serve` keep tracking it. A second call while it restarts answers the same and
+   * restarts once. Errors: FAILED_PRECONDITION on a public gateway, or where a restart
+   * cannot be done (the message says why); RESOURCE_EXHAUSTED within seconds of the start.
+   *
+   * @generated from rpc ahto.settings.v1.SettingsService.RestartGateway
+   */
+  restartGateway: {
+    methodKind: "unary";
+    input: typeof RestartGatewayRequestSchema;
+    output: typeof RestartGatewayResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_settings_v1_settings, 0);
