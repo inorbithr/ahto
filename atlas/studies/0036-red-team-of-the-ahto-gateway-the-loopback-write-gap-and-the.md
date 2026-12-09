@@ -523,6 +523,8 @@ ref to a gateway. Read at d3f74c91, git 2.56.1.
 | `src/git/login.go:337` `fromCLI` (`gh auth token --hostname H`, `glab config get token --host H`) | the program: `LookPath` of a fixed name; H: the target's host | host, yes | H is the value of a flag, never a program or a shell word; a host cannot start with a dash now |
 | `src/git/gittest/gittest.go:49` | arguments from the test that calls it | no: a test helper | none |
 
+2026-12-09 (#1402, refs #1393): the review of #1397 found the credential input built in three places and checked in one (only inside the user-name branch of `fromHelper`). Now `credentialInput` (src/git/login.go) writes the input for both `fill` and `approve` and refuses a control character in the protocol, host, path, user name and token; `fromHelper`, `StoreLogin` and the `ahto login` target (bare host or URL, now through `NormalizeURL`) all use it. Tests: `TestCredentialInputRefusesControlInEveryField`, `TestCredentialCallersRefuseControlInEveryField`, `TestLoginTarget`.
+
 Built: `src/git/url.go` (`hasControl`, dash host), `src/git/login.go` (`fromHelper`), tests in
 `src/git/url_test.go` and `src/git/login_test.go`. Nothing is suppressed.
 
