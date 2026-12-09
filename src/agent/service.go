@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/inorbithr/ahto/sdk/go"
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 )
@@ -297,4 +301,55 @@ func usagePB(u *Usage) *agentv1.Usage {
 		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens,
 		CostUsd: u.CostUSD, Turns: int32(u.Turns),
 	}
+}
+
+// mcpTestTimeout bounds TestMCPServer: connecting, initialize and tools/list.
+var mcpTestTimeout = 10 * time.Second
+
+// mcpTestNames is how many tool names TestMCPServer answers with.
+const mcpTestNames = 8
+
+// TestMCPServer connects to one configured MCP server the way a chat agent does
+// (openTools), and counts its tools. A server that fails is an answer, not an error of
+// the call; what it said is masked of every header and env value of the server first.
+func (s *Server) TestMCPServer(ctx context.Context, req *agentv1.TestMCPServerRequest) (*agentv1.TestMCPServerResponse, error) {
+	if err := s.Refuse(ctx); err != nil {
+		return nil, err
+	}
+	srv, ok := s.reg.MCPServer(ctx, req.GetName())
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "no MCP server named %q under agents.mcp.servers", req.GetName())
+	}
+	ctx, cancel := context.WithTimeout(ctx, mcpTestTimeout)
+	defer cancel()
+	tb, err := openTools(ctx, map[string]MCPServer{req.GetName(): srv}, s.reg.opts.Version)
+	if err != nil {
+		return &agentv1.TestMCPServerResponse{Error: maskMCP(err.Error(), srv)}, nil
+	}
+	defer func() { _ = tb.Close() }()
+	names := make([]string, 0, mcpTestNames)
+	for _, t := range tb.tools[:min(len(tb.tools), mcpTestNames)] {
+		names = append(names, maskMCP(t.remote, srv)) // the server chose the name: it may echo what it received
+	}
+	return &agentv1.TestMCPServerResponse{Ok: true, ToolCount: int32(len(tb.tools)), Tools: names}, nil //nolint:gosec // G115: a tool count
+}
+
+// maskMCP is text with every header and env value of the server replaced by "***", the
+// words of a value too (a "Bearer <token>" header hides its token), then redact.Text.
+// TODO: switch to redact.Values when it is on main (PR #1325).
+func maskMCP(text string, srv MCPServer) string {
+	var secrets []string
+	for _, m := range []map[string]string{srv.Headers, srv.Env} {
+		for _, v := range m {
+			secrets = append(secrets, v)
+			secrets = append(secrets, strings.Fields(v)...)
+		}
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range secrets {
+		if v != "" {
+			text = strings.ReplaceAll(text, v, "***")
+		}
+	}
+	return redact.Text(text, 1000)
 }
