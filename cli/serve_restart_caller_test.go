@@ -330,8 +330,24 @@ func TestRestartExecLive(t *testing.T) {
 		note("RESULT fail: lock not taken: %v", err)
 		t.Fatal(err)
 	}
-	alive := func(pid int) bool { return syscall.Kill(pid, 0) == nil }
-	groupGone := errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+	// A killed process stays a zombie until its parent reaps it, and the orphaned grandchild's
+	// parent is whatever is pid 1 here: in a container that is often no init, so it is never
+	// reaped and kill(pid, 0) says "alive" for a dead process. A zombie is gone; the signal
+	// itself is delivered asynchronously, so poll for it instead of looking once.
+	alive := func(pid int) bool {
+		if syscall.Kill(pid, 0) != nil {
+			return false
+		}
+		st, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)) // Linux; elsewhere no zombie check
+		if err != nil {
+			return true
+		}
+		return !strings.HasPrefix(string(st[strings.LastIndexByte(string(st), ')')+1:]), " Z")
+	}
+	for deadline := time.Now().Add(5 * time.Second); (alive(pgid) || alive(grand)) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	groupGone := !alive(pgid) && !alive(grand)
 	note("phase 2: pid %d (phase 1 pid %d), lock taken, old child alive %v, old grandchild alive %v, old group gone %v, restarted at %s",
 		os.Getpid(), pid1, alive(pgid), alive(grand), groupGone, os.Getenv(restartedEnv))
 	if os.Getpid() != pid1 || alive(pgid) || alive(grand) || !groupGone || restartedAt(os.Getenv).IsZero() {

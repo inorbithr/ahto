@@ -53,6 +53,8 @@ phase 2: pid 85950 (phase 1 pid 85950), lock taken, old child alive false, old g
 RESULT ok
 ```
 
+   CI run on Linux in a container (supervisor docker), 2026-12-09 13:12 UTC, failed this test with "old group alive or no restart time" while it passed on the Mac and on a Linux host outside a container. The check used `kill(pid, 0)` once, which also succeeds for a killed process that is a zombie (not yet reaped by its parent) and for a signal not yet delivered; the orphaned grandchild's parent is pid 1, which in a container may not reap. The test now polls up to 5 s and reads `/proc/<pid>/stat` to treat a zombie as gone. The restart code was not changed: the path does not depend on the supervisor, which only names itself in the log and the reply. The container case itself was not reproduced here (no container run was available); the fix is proven on the Mac and on a Linux host with `-race -count=10`.
+
    The pid stayed, the new process took the lock, and no process of the old group was left. The child was stopped by the serve function the test wrote (it cancels its child's context and waits), as serve closes what it started; the test does not prove that every child process `ahto serve` starts is stopped that way. The refusals over MCP are in `TestRestartGatewayCallerCheck`; a view pinned to a repository refuses `settings_restart_gateway` in `TestScopeRepoPin`; gRPC is in the same test as REST.
 
 ### Not proven
