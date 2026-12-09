@@ -237,3 +237,31 @@ func TestManifestDir(t *testing.T) {
 		}
 	}
 }
+
+// TestApplyRefusesOptionLikeNames: a name or version from a manifest that reads as an option
+// is not passed to go, pnpm or mise; the update is a breaker and no tool ran with it.
+func TestApplyRefusesOptionLikeNames(t *testing.T) {
+	bare, base := trainRepo(t, `{"checks": []}`)
+	var calls []string
+	var envs [][]string
+	rep, err := Apply(t.Context(), ApplyOptions{
+		Repo: "m", Source: bare, Commit: base, Dir: filepath.Join(t.TempDir(), "export"), Workspace: newWorkspace(t), Jobs: 1, Each: true,
+		Exec: fakeTools(&calls, &envs), Now: func() time.Time { return now },
+		Updates: []Update{
+			upd(deps.Go, "-modfile=/tmp/x", "v1.0.0", "v1.0.1", Patch, "go.mod"),
+			upd(deps.Go, "example.com/a", "v1.0.0", "v1.0.1 -u", Patch, "go.mod"),
+			upd(deps.Mise, "--config", "1.0.0", "1.0.1", Patch, "mise.toml"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Train) != 0 || len(rep.Breakers) != 3 {
+		t.Errorf("train %q, breakers %+v", labels(rep.Train), rep.Breakers)
+	}
+	for _, c := range calls {
+		if strings.Contains(c, "modfile") || strings.Contains(c, "--config") || strings.Contains(c, " -u") {
+			t.Errorf("a tool ran with a hostile value: %s", c)
+		}
+	}
+}

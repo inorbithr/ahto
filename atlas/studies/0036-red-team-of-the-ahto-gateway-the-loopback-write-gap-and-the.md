@@ -436,6 +436,8 @@ Built: the echo is replaced by that message, inside the branch that generates th
 Checked by running the token block with the variable unset: the 64 character value was not
 in the output (`bash -n` and shellcheck clean).
 
+Later (2026-12-09): the `go-exec-variable` calls in ahto's own code (issue 1389) are triaged in study 0063.
+
 ## Follow-up (2026-12-03): posture sweep: the grade rests on one non-applicable advisory (issue 572)
 
 Asked: with the red-team backlog above fixed or deferred, is there an outstanding, genuine,
