@@ -106,6 +106,12 @@ type Options struct {
 	// so it needs no write token (ChangesNothing); a call of any other function does. Nil
 	// treats every Call as a write.
 	Builtin func(name string) bool
+	// NotReady, when set, says why a backend that is connected still cannot answer every
+	// call: it names the backend and the reason, or returns "" when all is ready. /readyz
+	// answers 503 with the reason in that backend's error while it does. The source service
+	// uses it while the heads of the repositories load after a start (source.Server.Loading),
+	// so the port can open at once. Nil adds nothing.
+	NotReady func() (backend, reason string)
 }
 
 // Local is one gRPC service that runs in this process, with no port.

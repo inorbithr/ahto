@@ -30,7 +30,9 @@ const MaxLocalMsgBytes = 80 << 20
 // Router returns the HTTP handler of the gateway:
 //
 //	GET /healthz   the process is up; ?verbose adds the start time and the restart record
-//	GET /readyz    200 when every backend is ready, else 503; the body lists them
+//	GET /readyz    200 when every backend is ready, else 503; the body lists them, with the
+//	               reason in the error of one that is connected but still loading, with the
+//	               reason in the error of one that is connected but still loading
 //
 // and every surface that is on, at its path (see Surfaces). By default:
 //
@@ -124,7 +126,14 @@ func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
 	backends := g.Backends()
 	code := http.StatusOK
+	var name, reason string
+	if g.opts.NotReady != nil {
+		name, reason = g.opts.NotReady()
+	}
 	for _, b := range backends {
+		if reason != "" && b.GetName() == name {
+			b.Ready, b.Error = false, reason
+		}
 		if !b.GetReady() {
 			code = http.StatusServiceUnavailable
 		}
@@ -262,6 +271,14 @@ func WriteJSON(w http.ResponseWriter, code int, body []byte) {
 	_, _ = w.Write(body) //nolint:gosec // G705: the body is JSON, served as JSON with nosniff
 }
 
+// RetryAfterUnavailable is the Retry-After, in seconds, of every 503 problem.
+const RetryAfterUnavailable = "10"
+
 func writeProblem(w http.ResponseWriter, p Problem) {
+	if p.Status == http.StatusServiceUnavailable {
+		// Unavailable says the work goes on (a repository still being read, a lake not open
+		// yet): the client asks again soon, and a proxy or an agent knows when.
+		w.Header().Set("Retry-After", RetryAfterUnavailable)
+	}
 	WriteJSON(w, p.Status, p.JSON())
 }

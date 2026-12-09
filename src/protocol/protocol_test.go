@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -558,5 +561,30 @@ func TestHealthzVerbose(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("verbose body %s lacks %s", body, want)
 		}
+	}
+}
+
+// TestReadyzReportsLoading: with Options.NotReady a connected backend that is still loading
+// makes /readyz answer 503 with the reason in its error while /healthz stays 200, and 200
+// once the reason is gone (#1422). Every 503 problem carries Retry-After.
+func TestReadyzReportsLoading(t *testing.T) {
+	var reason atomic.Value
+	reason.Store("reading the heads of the repositories (1 of 7)")
+	_, url := serveWith(t, Settings{}, Options{NotReady: func() (string, string) { return "base", reason.Load().(string) }})
+	if code, _ := do(t, "GET", url+"/healthz", ""); code != 200 {
+		t.Errorf("healthz while loading: %d", code)
+	}
+	code, body := do(t, "GET", url+"/readyz", "")
+	if code != 503 || !strings.Contains(body, "reading the heads of the repositories (1 of 7)") {
+		t.Errorf("readyz while loading: %d %s", code, body)
+	}
+	reason.Store("")
+	if code, body := do(t, "GET", url+"/readyz", ""); code != 200 {
+		t.Errorf("readyz once loaded: %d %s", code, body)
+	}
+	rec := httptest.NewRecorder()
+	FromError(status.Error(codes.Unavailable, "ahto is still reading x; ask again in a minute")).Write(rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != RetryAfterUnavailable {
+		t.Errorf("unavailable problem: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }

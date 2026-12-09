@@ -255,6 +255,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
 		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
+		NotReady:        func() (string, string) { return source.Name, src.Loading() },
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -1029,8 +1030,10 @@ func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Contex
 }
 
 // awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
-// closes) or max has passed, so the first calls find every default branch head ready. It answers false when the process is stopped while it
-// waits (a clean stop: the port never opens); max 0 does not wait.
+// closes) or max has passed, so the first calls find every default branch head ready. It
+// answers false when the process is stopped while it waits (a clean stop: the port never
+// opens); max 0, the default since #1422, does not wait: the port opens at once and
+// /readyz and source.Server.Loading say when the heads are in.
 func awaitWarm(ctx context.Context, warmed <-chan struct{}, max time.Duration) bool {
 	if max <= 0 {
 		return true
@@ -1070,7 +1073,7 @@ func ServeCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "stop", Usage: "stop the background server on the --listen port (default " + protocol.DefaultListen + ") and wait for it to exit"},
 			&ucli.BoolFlag{Name: "status", Usage: "print the PID, address and uptime of the background server on the --listen port, or say there is none (exit code 1)"},
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
-			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
+			&ucli.DurationFlag{Name: "warm-wait", Value: 0, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach). The default 0 opens the port at once: /healthz answers, /readyz says 503 until the heads are loaded, a call that names a repository still loading answers Unavailable with Retry-After, and the others answer. A duration (2m) keeps the port closed that long, so no call finds a repository cold; the rest of the warm-up runs after the port opens. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
 			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},

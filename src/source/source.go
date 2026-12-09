@@ -158,6 +158,13 @@ type state struct {
 	snaps string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
+	// cold is on while this state is the first one of a start and its heads are loading:
+	// a call that names a repository not yet in loaded answers Unavailable (repo) rather
+	// than reading it cold beside the warm-up. loaded holds the ids of the repositories
+	// whose head and default branch chain are in; headsLoaded counts them.
+	cold        atomic.Bool
+	loaded      sync.Map
+	headsLoaded atomic.Int32
 	// indexed is closed when the background build of the head files and authors is done.
 	indexed     chan struct{}
 	indexedOnce sync.Once
@@ -277,6 +284,27 @@ func (s *Server) warmDone(st *state) {
 		}
 		close(s.warmed)
 	})
+}
+
+// Loading says why the server cannot yet answer every call: "" once the heads of the first
+// manifest are loaded (Warmed), else how far the load is. A repository whose head is in
+// answers meanwhile; one that is not answers Unavailable (state.repo). /readyz reports it
+// (protocol.Options.NotReady), so `ahto serve` can open its port at once and a proxy or a
+// health check still waits for the heads.
+func (s *Server) Loading() string {
+	if !s.warming.Load() {
+		return "" // not started, or a one-shot command that never warms
+	}
+	select {
+	case <-s.warmed:
+		return ""
+	default:
+	}
+	st := s.peek()
+	if st == nil || st.engine == nil {
+		return "the lake is opening"
+	}
+	return fmt.Sprintf("reading the heads of the repositories (%d of %d)", st.headsLoaded.Load(), len(st.repos))
 }
 
 // Close stops the polling, waits for the calls in flight and closes the engine and the
@@ -433,6 +461,11 @@ func (s *Server) swap(st *state) {
 		// repository beside its query only slows it (a CPU profile of explain_symbol
 		// section=definition, 2026-12-07, Study 0058). Only Start warms.
 		if s.warming.Load() {
+			select {
+			case <-s.warmed:
+			default:
+				st.cold.Store(true) // the first heads of this start are still loading
+			}
 			st.users.Add(1) // retire waits for the warm-up as for a call
 			go func() {
 				// The warm-up is what fills the new engine's memory: it starts once the
@@ -466,6 +499,7 @@ func (s *Server) swap(st *state) {
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
 	defer func() {
+		st.cold.Store(false)  // done, failed or replaced: no repository waits any longer
 		if s.warming.Load() { // under Start: the first heads loaded open `ahto serve`'s port
 			s.warmDone(st)
 		}
@@ -483,6 +517,9 @@ func (s *Server) warmHeads(st *state) {
 	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
 		if err := r.WarmChain(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
+		}
+		if _, dup := st.loaded.LoadOrStore(r.Row.RepoID, struct{}{}); !dup {
+			st.headsLoaded.Add(1)
 		}
 		return nil
 	}) != nil {
@@ -728,6 +765,11 @@ func (st *state) repo(name string) (*query.Repo, error) {
 			return nil, removedStatus(row, name)
 		}
 		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), map[string]string{"repo": name})
+	}
+	if st.cold.Load() {
+		if _, ok := st.loaded.Load(row.RepoID); !ok {
+			return nil, stillReading("the head of " + row.DisplayName)
+		}
 	}
 	return r, nil
 }

@@ -1243,3 +1243,53 @@ func TestKeptFollowsSnapshot(t *testing.T) {
 		t.Errorf("after a new commit: %d authors, %d files, last %q; want 5, 1, \"a file\"", a, fl, l)
 	}
 }
+
+// TestColdRepositoryAnswersUnavailable: while the heads of the first manifest load (#1422),
+// a call that names a repository whose head is not in answers Unavailable ("still reading"),
+// the calls that need no repository head answer, Loading says how far the load is, and the
+// repository answers once its head is in.
+func TestColdRepositoryAnswersUnavailable(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	st, r := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	st.cold.Store(true)
+	if got := f.srv.Loading(); !strings.Contains(got, "0 of 1") {
+		t.Fatalf("Loading = %q, want the heads load at 0 of 1", got)
+	}
+	if _, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{}); err != nil {
+		t.Fatalf("a call that names no repository head must answer while loading: %v", err)
+	}
+	req := &sourcev1.GetFileRequest{Repo: r.Row.DisplayName, Path: "README.md"}
+	_, err := f.srv.GetFile(ctx, req)
+	if status.Code(err) != codes.Unavailable || !strings.Contains(err.Error(), "ask again in a minute") {
+		t.Fatalf("a repository still loading: err = %v, want Unavailable (ask again in a minute)", err)
+	}
+	st.loaded.Store(r.Row.RepoID, struct{}{})
+	st.headsLoaded.Add(1)
+	if _, err := f.srv.GetFile(ctx, req); err != nil {
+		t.Fatalf("a repository whose head is in must answer: %v", err)
+	}
+	if got := f.srv.Loading(); !strings.Contains(got, "1 of 1") {
+		t.Fatalf("Loading = %q, want 1 of 1", got)
+	}
+	f.srv.warmDone(st)
+	if got := f.srv.Loading(); got != "" {
+		t.Fatalf("Loading after the heads are in = %q, want empty", got)
+	}
+}
+
+// TestStartMarksReposLoaded: a Started server loads every head, clears the gate and reports
+// nothing loading.
+func TestStartMarksReposLoaded(t *testing.T) {
+	t.Parallel()
+	f := serve(t, fixture(t))
+	<-f.srv.Warmed()
+	st := f.srv.peek()
+	if st.cold.Load() || f.srv.Loading() != "" {
+		t.Fatalf("cold = %v, Loading = %q after the heads loaded", st.cold.Load(), f.srv.Loading())
+	}
+	if int(st.headsLoaded.Load()) != len(st.repos) {
+		t.Fatalf("headsLoaded = %d, want %d", st.headsLoaded.Load(), len(st.repos))
+	}
+}

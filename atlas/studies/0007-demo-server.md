@@ -2832,3 +2832,9 @@ reproduce the failure at a 1 KB cap and show the clean error.
 Not proven: the demo's numbers after this change (the largest repositories were not crawled on
 the Mac), and how much a single index build needs there; that is for the demo log after the
 deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises it per host.
+
+## The restart no longer closes the API (2026-12-09, #1422)
+
+Found: on 2026-12-09 the demo's heads took 129 s to load, longer than the 120 s `--warm-wait`; the proxy answered 502 from the stop of the old process until the port opened two minutes later.
+
+Decided: the port opens at once (`--warm-wait` default 0, ADR 0060 update); `/readyz` is 503 with a reason until the heads are loaded and a repository still loading answers Unavailable with Retry-After. `scripts/wait-ready.sh` and `deploy.sh` still wait for `/readyz` 200 and keep the 150 s default, now spent on the load itself; `WARM_WAIT=120` in the script means the time the heads may take, not the gateway's flag. A lake whose heads need more than 150 s sets `READY_TIMEOUT`. Not deployed; not proven live.

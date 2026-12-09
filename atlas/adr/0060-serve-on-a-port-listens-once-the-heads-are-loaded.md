@@ -55,3 +55,45 @@ Repeat calls answered in 1 to 5 ms in every setup.
   repository, returns their errors together and drops the inherited rows; `warmHeads` logs
   the error as a warning and goes on to the Rust rows.
   `TestWarmHeadsFailingRepoDoesNotStopOthers` fails on the old code and passes on the new.
+
+## Update 2026-12-09 (#1422): the port opens at once, readiness waits for the heads
+
+Asked: a restart of the public demo closed the API for two minutes. Found: the new process
+logged `waiting for the heads before listening` at 22:15:26Z, hit the cap and listened at
+22:17:26Z, and the heads were ready at 22:17:36Z (129 s, seven repositories, the Linux kernel
+among them); the reverse proxy answered 502 for every call in between. The cap is not a fix:
+a lake whose heads take longer than `--warm-wait` gets the closed port and then cold first
+requests anyway.
+
+Decided (smallest change that keeps "never a cold first request"):
+
+- `--warm-wait` defaults to 0: the port opens at once. The flag stays; `--warm-wait 2m`
+  gives the closed-port behaviour of this ADR for those who want it.
+- Not-ready is told, not hidden. `/healthz` stays 200 (alive). `/readyz` answers 503 until
+  `Warmed` closes, with the reason in the `source` backend's `error` (`reading the heads of
+  the repositories (3 of 7)`), through `protocol.Options.NotReady` and
+  `source.Server.Loading`. Probes, `scripts/wait-ready.sh`, `scripts/deploy.sh` and the Helm
+  readiness probe already wait on `/readyz`, so they now wait for the heads exactly as the
+  closed port made them; the Docker HEALTHCHECK, the Helm startup and liveness probes and
+  `serve -b` use `/healthz` and are satisfied at once.
+- A call that names a repository whose head and default branch chain are not loaded yet
+  answers `Unavailable` with the existing "ahto is still reading ... ask again in a minute"
+  message (`state.repo`, on the first manifest of a start only), and every 503 problem
+  carries `Retry-After: 10` (`protocol.writeProblem`). Repositories whose head is loaded,
+  the agent card, OpenAPI, settings and health answer meanwhile. A later manifest never
+  gates: it inherits the heads of unchanged repositories.
+- Not gated: a read that names no repository and reads all of them (a lake-wide search) runs
+  as before and meets the existing work timeout, which also answers Unavailable.
+
+Built: `state.cold`, `state.loaded`, `Server.Loading`, `Options.NotReady`, the Retry-After.
+Tests: `TestColdRepositoryAnswersUnavailable`, `TestStartMarksReposLoaded`,
+`TestReadyzReportsLoading`.
+
+Repeat work in the 129 s (not built, not measured): `warmHeads` rebuilds on every start what
+the lake already determines: the heads, then per repository the commit graph and the
+first-parent chain of the default branch (`WarmChain`, serial over the repositories by
+`WarmEach`), then `head_reach` and the Rust rows. None of it is kept across a restart (only
+across manifests of one process, `InheritHeads`). Keeping the chain and `head_reach` rows
+by snapshot id in the lake, and running `WarmChain` with bounded parallelism, are the two
+candidates; a `debug` timing per step (the log already has them) on the demo says which
+part of the 129 s is which.

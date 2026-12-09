@@ -121,7 +121,13 @@ func (f *flight) wait(ctx context.Context, what string, follow func(any) error) 
 			if ctx.Err() != nil && follow != nil {
 				return nil, ctx.Err()
 			}
-			return nil, status.Errorf(codes.Unavailable, "ahto is still reading %s; the work goes on and is kept, ask again in a minute", what)
+			return nil, stillReading(what)
 		}
 	}
+}
+
+// stillReading is the Unavailable a call gets while ahto reads what it asked for: the work
+// goes on and is kept, so the caller asks again. The HTTP surfaces add Retry-After.
+func stillReading(what string) error {
+	return status.Errorf(codes.Unavailable, "ahto is still reading %s; the work goes on and is kept, ask again in a minute", what)
 }
