@@ -29,6 +29,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SettingsService_ListSettings_FullMethodName   = "/ahto.settings.v1.SettingsService/ListSettings"
 	SettingsService_UpdateSettings_FullMethodName = "/ahto.settings.v1.SettingsService/UpdateSettings"
+	SettingsService_RestartGateway_FullMethodName = "/ahto.settings.v1.SettingsService/RestartGateway"
 )
 
 // SettingsServiceClient is the client API for SettingsService service.
@@ -49,6 +50,14 @@ type SettingsServiceClient interface {
 	// nothing to change, an unknown or locked key, or a value that does not read;
 	// FAILED_PRECONDITION when settings are not writable (public mode, no saved file).
 	UpdateSettings(ctx context.Context, in *UpdateSettingsRequest, opts ...grpc.CallOption) (*UpdateSettingsResponse, error)
+	// Restarts the gateway process so saved settings that wait for a restart take effect
+	// (atlas/rfc/0011). The answer is sent first. Then the gateway stops taking calls, lets
+	// the calls in flight finish, closes the lake and the stores, and starts the same
+	// program again in the same process, so systemd, Docker, launchd and a background
+	// `ahto serve` keep tracking it. A second call while it restarts answers the same and
+	// restarts once. Errors: FAILED_PRECONDITION on a public gateway, or where a restart
+	// cannot be done (the message says why); RESOURCE_EXHAUSTED within seconds of the start.
+	RestartGateway(ctx context.Context, in *RestartGatewayRequest, opts ...grpc.CallOption) (*RestartGatewayResponse, error)
 }
 
 type settingsServiceClient struct {
@@ -79,6 +88,16 @@ func (c *settingsServiceClient) UpdateSettings(ctx context.Context, in *UpdateSe
 	return out, nil
 }
 
+func (c *settingsServiceClient) RestartGateway(ctx context.Context, in *RestartGatewayRequest, opts ...grpc.CallOption) (*RestartGatewayResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestartGatewayResponse)
+	err := c.cc.Invoke(ctx, SettingsService_RestartGateway_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SettingsServiceServer is the server API for SettingsService service.
 // All implementations must embed UnimplementedSettingsServiceServer
 // for forward compatibility.
@@ -97,6 +116,14 @@ type SettingsServiceServer interface {
 	// nothing to change, an unknown or locked key, or a value that does not read;
 	// FAILED_PRECONDITION when settings are not writable (public mode, no saved file).
 	UpdateSettings(context.Context, *UpdateSettingsRequest) (*UpdateSettingsResponse, error)
+	// Restarts the gateway process so saved settings that wait for a restart take effect
+	// (atlas/rfc/0011). The answer is sent first. Then the gateway stops taking calls, lets
+	// the calls in flight finish, closes the lake and the stores, and starts the same
+	// program again in the same process, so systemd, Docker, launchd and a background
+	// `ahto serve` keep tracking it. A second call while it restarts answers the same and
+	// restarts once. Errors: FAILED_PRECONDITION on a public gateway, or where a restart
+	// cannot be done (the message says why); RESOURCE_EXHAUSTED within seconds of the start.
+	RestartGateway(context.Context, *RestartGatewayRequest) (*RestartGatewayResponse, error)
 	mustEmbedUnimplementedSettingsServiceServer()
 }
 
@@ -112,6 +139,9 @@ func (UnimplementedSettingsServiceServer) ListSettings(context.Context, *ListSet
 }
 func (UnimplementedSettingsServiceServer) UpdateSettings(context.Context, *UpdateSettingsRequest) (*UpdateSettingsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateSettings not implemented")
+}
+func (UnimplementedSettingsServiceServer) RestartGateway(context.Context, *RestartGatewayRequest) (*RestartGatewayResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RestartGateway not implemented")
 }
 func (UnimplementedSettingsServiceServer) mustEmbedUnimplementedSettingsServiceServer() {}
 func (UnimplementedSettingsServiceServer) testEmbeddedByValue()                         {}
@@ -170,6 +200,24 @@ func _SettingsService_UpdateSettings_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SettingsService_RestartGateway_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestartGatewayRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SettingsServiceServer).RestartGateway(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SettingsService_RestartGateway_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SettingsServiceServer).RestartGateway(ctx, req.(*RestartGatewayRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SettingsService_ServiceDesc is the grpc.ServiceDesc for SettingsService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -184,6 +232,10 @@ var SettingsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateSettings",
 			Handler:    _SettingsService_UpdateSettings_Handler,
+		},
+		{
+			MethodName: "RestartGateway",
+			Handler:    _SettingsService_RestartGateway_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

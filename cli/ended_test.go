@@ -128,3 +128,30 @@ func TestLogPanicRedacts(t *testing.T) {
 		t.Errorf("line = %.300s", out)
 	}
 }
+
+// A RestartGateway stop is an asked-for stop: the gateway's context ends by cancel with no
+// signal, and serve returning after it records a clean stop (ADR 0069), never an unclean end.
+func TestFinishRunRestartIsCleanStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	rs := newRestarter(cancel)
+	rs.started = time.Now().Add(-time.Minute)
+	oldDelay := restartDelay
+	restartDelay = time.Millisecond
+	defer func() { restartDelay = oldDelay }()
+	path := filepath.Join(t.TempDir(), restartlog.File)
+	run, _, err := restartlog.Begin(path, restartlog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.Request("p1", "rest"); err != nil {
+		t.Fatal(err)
+	}
+	<-ctx.Done()
+	if Signal(ctx) != "" {
+		t.Fatal("a restart is not a signal")
+	}
+	finishRun(ctx, run, nil, nil)
+	if _, rep, _ := restartlog.Begin(path, restartlog.Options{}); rep.Unclean() {
+		t.Error("a restart was recorded as an unclean end")
+	}
+}

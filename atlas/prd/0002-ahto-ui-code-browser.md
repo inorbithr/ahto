@@ -5837,6 +5837,46 @@ a second settings fixture. Not added: a Test button on MCP servers (follow-up).
 header, a failing ask is 409, unset, file empty, restart, gone, no secret in an answer, error or log) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
 are in the pull request; `go test ./cli ./src/settings`, `tsc --noEmit` and `node --test` (637 tests, 636 pass, 1 skipped).
 
+### Chunk 116: Home shows its search card when the repository list arrives, not after every repository's reads (#1260, 2026-12-09)
+
+**Asked:** Home took 11 to 30 s on a cold server before the search card showed (issue #1260, measured on the public demo at
+11.2 s with 44 `/api` requests, each repository's files summary, history and authors near 10 s). The search card must not wait on
+reads it does not use; the smallest change.
+
+**Found:** `HomePage` rendered the loading card until `useLake()` had every repository's five reads (`readLake`: head, months,
+people, files, latest, all repositories in `Promise.all`). The search card (`LakeSearch`) uses the repository names only (to point
+a question at one); the numbers, charts and panels need the reads. So the card waited on reads it does not use, and 7 repositories
+started 4 reads each at once (28 in flight; the browser and the gateway share them with the card's own Search call).
+
+**Decided:**
+- One gate, `homeGate` in `lake-data.ts`: `loading` until ListRepositories answers, `early` once it has named repositories and
+  their reads still run, `board` when all are read, `welcome` for an empty lake, `failed` on a list error. In `early`, `HomeBoard`
+  draws its heading, tabs and the Ask bar (the "top" boxes) over the names (`listedLake`), keeps the lake's loading card (which
+  follows each read) in place of the key numbers and panels, and swaps to the whole board when the reads are done. The Ask bar is the
+  same React element in both, so a person who starts typing does not lose the text.
+- The reads stay one load shared by Home, Repositories and the status bar; nothing new fetches. `outage.ts`'s retry and the
+  per-request timeout in `api.ts` are unchanged.
+- The numbers are above the fold, so they are not made lazy; the reads are capped instead: `mapLimit` (`lake-data.ts`, the app had
+  no concurrency helper) reads `REPOS_AT_ONCE = 3` repositories at a time (at most 12 requests) in place of all of them, so a
+  cold gateway is not given dozens of cold reads side by side and Search has room. The finished board did not get slower in the
+  measured runs.
+- Search's "Searching..." no longer waits for the lake's reads when Search is served (it did through `!lake.data`); the old
+  files fallback, for a gateway without Search, still waits for the heads it needs.
+
+**Built:** `homeGate`, `listedLake`, `mapLimit`, `REPOS_AT_ONCE` (lake-data.ts); `HomePage` (home.tsx); `HomeBoard`'s `early`
+(home-board.tsx); `readLake` uses `mapLimit` (lake.tsx); search.tsx's `searching`; test/home-gate.test.ts.
+
+**Measured:** headless Chrome, fresh context per run, Vite on this change and on main, both proxying the public demo.
+
+| Run | Search card interactive, main | on this change | `/api` started before it, main | on this change | Whole board, main | on this change |
+|---|---|---|---|---|---|---|
+| 1 | 19 066 ms | 886 ms | 57 | 24 | 19 073 ms | 22 447 ms |
+| 2 | 6 873 ms | 877 ms | 54 | 24 | 6 879 ms | 3 561 ms |
+| 3 | 6 148 ms | 860 ms | 62 | 24 | 6 153 ms | 3 414 ms |
+
+Main's run 1 was cold (the slowest reads took 17.7 s); this change's run 1 came minutes later and was cold again (a 10.5 s files
+summary), so the whole-board time of that run is the gateway's, not the page's. Peak requests in flight: 28 on main, 12 here.
+
 ### Chunk 117: the task board shows there is more, says why a column is empty and remembers its scope (2026-12-09)
 
 **Asked:** issue #1222: the board opened on "Children", which lists the roots, so a tree with one root (22 tasks inside) looked like one
@@ -6277,3 +6317,4 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 - 2026-12-09: chunk 113: Settings follow-ups #1315, #1316, #1317: Remove asks and refuses on any locked field, the generic rows hide only what a card shows, one `lockOf` reads every signal.
 - 2026-12-09: chunk 114 (#1311): the custom agent and MCP server flow of Settings run end to end against a scratch gateway (add, restart, Test, remove, for both); one bug fixed (a new entry listed its defaults as changes waiting for a restart); a Go round-trip test of the same flow.
 - 2026-12-09: chunk 115 (#1329): the MCP server card on Settings has a Test button (initialize and tools/list through `AgentService.TestMCPServer`, shown as "N tools: a, b, c" or the error); the call tests the saved servers, not the last reload, and answers the first tool names. Proved against a scratch gateway: tools, a wrong header, a stopped server, no secret in any response or the DOM.
+- 2026-12-09: chunk 116 (#1260): Home shows its search card as soon as the repository list arrives (about 0.9 s on the demo, from 6 to 19 s), the per-repository reads fill the numbers after it and run three repositories at a time through one `mapLimit` (see chunk 116).

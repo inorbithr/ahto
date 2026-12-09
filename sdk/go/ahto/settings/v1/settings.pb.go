@@ -81,8 +81,13 @@ type ListSettingsResponse struct {
 	SavedFile string `protobuf:"bytes,4,opt,name=saved_file,json=savedFile,proto3" json:"saved_file,omitempty"`
 	// Whether a saved value waits for a restart (some setting has pending set).
 	RestartNeeded bool `protobuf:"varint,5,opt,name=restart_needed,json=restartNeeded,proto3" json:"restart_needed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Whether RestartGateway may restart this gateway for the caller now.
+	CanRestart bool `protobuf:"varint,6,opt,name=can_restart,json=canRestart,proto3" json:"can_restart,omitempty"`
+	// Why not, when can_restart is false: public mode, not an admin, a platform that cannot
+	// replace a running program, a server that is not `ahto serve`.
+	RestartBlockedReason string `protobuf:"bytes,7,opt,name=restart_blocked_reason,json=restartBlockedReason,proto3" json:"restart_blocked_reason,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ListSettingsResponse) Reset() {
@@ -148,6 +153,20 @@ func (x *ListSettingsResponse) GetRestartNeeded() bool {
 		return x.RestartNeeded
 	}
 	return false
+}
+
+func (x *ListSettingsResponse) GetCanRestart() bool {
+	if x != nil {
+		return x.CanRestart
+	}
+	return false
+}
+
+func (x *ListSettingsResponse) GetRestartBlockedReason() string {
+	if x != nil {
+		return x.RestartBlockedReason
+	}
+	return ""
 }
 
 // Setting is one key of the config file.
@@ -425,19 +444,115 @@ func (x *UpdateSettingsResponse) GetRestart() []string {
 	return nil
 }
 
+// RestartGatewayRequest is the input of RestartGateway. It takes no fields.
+type RestartGatewayRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestartGatewayRequest) Reset() {
+	*x = RestartGatewayRequest{}
+	mi := &file_ahto_settings_v1_settings_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestartGatewayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestartGatewayRequest) ProtoMessage() {}
+
+func (x *RestartGatewayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_settings_v1_settings_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestartGatewayRequest.ProtoReflect.Descriptor instead.
+func (*RestartGatewayRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_settings_v1_settings_proto_rawDescGZIP(), []int{5}
+}
+
+// RestartGatewayResponse is the output of RestartGateway.
+type RestartGatewayResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Always true: the restart has begun. The gateway answers again once it is back.
+	Restarting bool `protobuf:"varint,1,opt,name=restarting,proto3" json:"restarting,omitempty"`
+	// What runs the gateway, as the gateway found out: systemd, docker, kubernetes, launchd,
+	// background (`ahto serve --background`) or foreground.
+	Supervisor    string `protobuf:"bytes,2,opt,name=supervisor,proto3" json:"supervisor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestartGatewayResponse) Reset() {
+	*x = RestartGatewayResponse{}
+	mi := &file_ahto_settings_v1_settings_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestartGatewayResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestartGatewayResponse) ProtoMessage() {}
+
+func (x *RestartGatewayResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_settings_v1_settings_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestartGatewayResponse.ProtoReflect.Descriptor instead.
+func (*RestartGatewayResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_settings_v1_settings_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RestartGatewayResponse) GetRestarting() bool {
+	if x != nil {
+		return x.Restarting
+	}
+	return false
+}
+
+func (x *RestartGatewayResponse) GetSupervisor() string {
+	if x != nil {
+		return x.Supervisor
+	}
+	return ""
+}
+
 var File_ahto_settings_v1_settings_proto protoreflect.FileDescriptor
 
 const file_ahto_settings_v1_settings_proto_rawDesc = "" +
 	"\n" +
 	"\x1fahto/settings/v1/settings.proto\x12\x10ahto.settings.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x15\n" +
-	"\x13ListSettingsRequest\"\xd9\x01\n" +
+	"\x13ListSettingsRequest\"\xb0\x02\n" +
 	"\x14ListSettingsResponse\x125\n" +
 	"\bsettings\x18\x01 \x03(\v2\x19.ahto.settings.v1.SettingR\bsettings\x12\x1a\n" +
 	"\bwritable\x18\x02 \x01(\bR\bwritable\x12(\n" +
 	"\x10read_only_reason\x18\x03 \x01(\tR\x0ereadOnlyReason\x12\x1d\n" +
 	"\n" +
 	"saved_file\x18\x04 \x01(\tR\tsavedFile\x12%\n" +
-	"\x0erestart_needed\x18\x05 \x01(\bR\rrestartNeeded\"\xdd\x02\n" +
+	"\x0erestart_needed\x18\x05 \x01(\bR\rrestartNeeded\x12\x1f\n" +
+	"\vcan_restart\x18\x06 \x01(\bR\n" +
+	"canRestart\x124\n" +
+	"\x16restart_blocked_reason\x18\a \x01(\tR\x14restartBlockedReason\"\xdd\x02\n" +
 	"\aSetting\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1d\n" +
@@ -464,10 +579,19 @@ const file_ahto_settings_v1_settings_proto_rawDesc = "" +
 	"\x16UpdateSettingsResponse\x12B\n" +
 	"\bsettings\x18\x01 \x01(\v2&.ahto.settings.v1.ListSettingsResponseR\bsettings\x12\x18\n" +
 	"\aapplied\x18\x02 \x03(\tR\aapplied\x12\x18\n" +
-	"\arestart\x18\x03 \x03(\tR\arestart2\x90\x02\n" +
+	"\arestart\x18\x03 \x03(\tR\arestart\"\x17\n" +
+	"\x15RestartGatewayRequest\"X\n" +
+	"\x16RestartGatewayResponse\x12\x1e\n" +
+	"\n" +
+	"restarting\x18\x01 \x01(\bR\n" +
+	"restarting\x12\x1e\n" +
+	"\n" +
+	"supervisor\x18\x02 \x01(\tR\n" +
+	"supervisor2\x9b\x03\n" +
 	"\x0fSettingsService\x12z\n" +
 	"\fListSettings\x12%.ahto.settings.v1.ListSettingsRequest\x1a&.ahto.settings.v1.ListSettingsResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/settings\x90\x02\x01\x12\x80\x01\n" +
-	"\x0eUpdateSettings\x12'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x1b\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/settingsB>Z<github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1b\x06proto3"
+	"\x0eUpdateSettings\x12'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x1b\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/settings\x12\x88\x01\n" +
+	"\x0eRestartGateway\x12'.ahto.settings.v1.RestartGatewayRequest\x1a(.ahto.settings.v1.RestartGatewayResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/settings/restartB>Z<github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1b\x06proto3"
 
 var (
 	file_ahto_settings_v1_settings_proto_rawDescOnce sync.Once
@@ -481,25 +605,29 @@ func file_ahto_settings_v1_settings_proto_rawDescGZIP() []byte {
 	return file_ahto_settings_v1_settings_proto_rawDescData
 }
 
-var file_ahto_settings_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_ahto_settings_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_ahto_settings_v1_settings_proto_goTypes = []any{
 	(*ListSettingsRequest)(nil),    // 0: ahto.settings.v1.ListSettingsRequest
 	(*ListSettingsResponse)(nil),   // 1: ahto.settings.v1.ListSettingsResponse
 	(*Setting)(nil),                // 2: ahto.settings.v1.Setting
 	(*UpdateSettingsRequest)(nil),  // 3: ahto.settings.v1.UpdateSettingsRequest
 	(*UpdateSettingsResponse)(nil), // 4: ahto.settings.v1.UpdateSettingsResponse
-	nil,                            // 5: ahto.settings.v1.UpdateSettingsRequest.ValuesEntry
+	(*RestartGatewayRequest)(nil),  // 5: ahto.settings.v1.RestartGatewayRequest
+	(*RestartGatewayResponse)(nil), // 6: ahto.settings.v1.RestartGatewayResponse
+	nil,                            // 7: ahto.settings.v1.UpdateSettingsRequest.ValuesEntry
 }
 var file_ahto_settings_v1_settings_proto_depIdxs = []int32{
 	2, // 0: ahto.settings.v1.ListSettingsResponse.settings:type_name -> ahto.settings.v1.Setting
-	5, // 1: ahto.settings.v1.UpdateSettingsRequest.values:type_name -> ahto.settings.v1.UpdateSettingsRequest.ValuesEntry
+	7, // 1: ahto.settings.v1.UpdateSettingsRequest.values:type_name -> ahto.settings.v1.UpdateSettingsRequest.ValuesEntry
 	1, // 2: ahto.settings.v1.UpdateSettingsResponse.settings:type_name -> ahto.settings.v1.ListSettingsResponse
 	0, // 3: ahto.settings.v1.SettingsService.ListSettings:input_type -> ahto.settings.v1.ListSettingsRequest
 	3, // 4: ahto.settings.v1.SettingsService.UpdateSettings:input_type -> ahto.settings.v1.UpdateSettingsRequest
-	1, // 5: ahto.settings.v1.SettingsService.ListSettings:output_type -> ahto.settings.v1.ListSettingsResponse
-	4, // 6: ahto.settings.v1.SettingsService.UpdateSettings:output_type -> ahto.settings.v1.UpdateSettingsResponse
-	5, // [5:7] is the sub-list for method output_type
-	3, // [3:5] is the sub-list for method input_type
+	5, // 5: ahto.settings.v1.SettingsService.RestartGateway:input_type -> ahto.settings.v1.RestartGatewayRequest
+	1, // 6: ahto.settings.v1.SettingsService.ListSettings:output_type -> ahto.settings.v1.ListSettingsResponse
+	4, // 7: ahto.settings.v1.SettingsService.UpdateSettings:output_type -> ahto.settings.v1.UpdateSettingsResponse
+	6, // 8: ahto.settings.v1.SettingsService.RestartGateway:output_type -> ahto.settings.v1.RestartGatewayResponse
+	6, // [6:9] is the sub-list for method output_type
+	3, // [3:6] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
 	3, // [3:3] is the sub-list for extension extendee
 	0, // [0:3] is the sub-list for field type_name
@@ -516,7 +644,7 @@ func file_ahto_settings_v1_settings_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_settings_v1_settings_proto_rawDesc), len(file_ahto_settings_v1_settings_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

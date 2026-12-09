@@ -10,6 +10,18 @@ import { docDescription, docHead, headHtml, heads, home, missing, origin, robots
 
 const repo = new URL("../../../", import.meta.url);
 const docsDir = new URL("docs/", repo);
+// The http bindings of every rpc in proto/ahto, the routes src/protocol/apicatalog.go lists.
+const protoRoutes = (dir = new URL("proto/ahto/", repo)): number =>
+  readdirSync(dir, { withFileTypes: true }).reduce(
+    (n, e) =>
+      n +
+      (e.isDirectory()
+        ? protoRoutes(new URL(`${e.name}/`, dir))
+        : e.name.endsWith(".proto")
+          ? (readFileSync(new URL(e.name, dir), "utf8").match(/\b(get|post|put|patch|delete|custom):\s*"/g) ?? []).length
+          : 0),
+    0,
+  );
 const pages = splitDocs([
   { file: "README.md", text: readFileSync(new URL("README.md", repo), "utf8") },
   ...readdirSync(docsDir)
@@ -115,7 +127,9 @@ test("the API explorer page lists every service and method without JavaScript", 
   const html = seoFiles(index, pages).get("docs/api.html")!;
   const text = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.equal([...html.matchAll(/href="\/docs\/api\/[^"]+"/g)].length, catalog.length);
-  assert.equal(catalog.length, 154);
+  // Counted from the protos the catalog is generated from (one route per http binding), not typed in: a new rpc
+  // does not break this, a page or catalog that drops a method does.
+  assert.equal(catalog.length, protoRoutes(), "api-catalog.json is not what proto/ahto declares: run mise run gen");
   for (const tag of new Set(catalog.map((o) => o.tag))) assert.ok(html.includes(`id="tag-${tag}"`), tag);
   for (const o of [catalog[0]!, catalog[catalog.length - 1]!]) assert.ok(text.includes(o.name), o.name);
   assert.ok(text.split(" ").length > 2000, `${text.split(" ").length} words`);

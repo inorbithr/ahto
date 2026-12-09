@@ -1,0 +1,186 @@
+[
+  {
+    "id": "fix-humanize-reltime-empty-label",
+    "family": "fix",
+    "repo": "dustin/go-humanize",
+    "repo_id": "dustin-go-humanize",
+    "commit": "2ccb40ff40263df6ede3d42093de3b7b0eaeb4ae",
+    "date": "2026-09-17T11:31:10-10:00",
+    "text": "In the Go package github.com/dustin/go-humanize, RelTime leaves a trailing space when a label is empty. For example RelTime(now.Add(-3*Week), now, \"\", \"\") returns \"3 weeks \" but should return \"3 weeks\", and RelTime(now, now.Add(3*Week), \"\", \"\") has the same problem. RelTime(now.Add(-3*Week), now, \"ago\", \"from now\") must keep returning \"3 weeks ago\". Do not edit test files.",
+    "fix": "528b6f774c2b2dee6e5b25ab302774b530ae6bd0",
+    "tests": [
+      "times_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestRelTimeEmptyLabel)$' -count=1",
+    "category": "one-file"
+  },
+  {
+    "id": "fix-humanize-commaf-inf-nan",
+    "family": "fix",
+    "repo": "dustin/go-humanize",
+    "repo_id": "dustin-go-humanize",
+    "commit": "9bb3c6df02b552fbd57b316f7aad0551d3039892",
+    "date": "2026-09-17T08:54:27-10:00",
+    "text": "In the Go package github.com/dustin/go-humanize, Commaf(math.Inf(1)) returns \"+,Inf\" and Commaf(math.Inf(-1)) returns \"-+,Inf\"; they should return \"+Inf\" and \"-Inf\", and Commaf(math.NaN()) should return \"NaN\". BigCommaf has the same garbled output for a big.Float holding positive or negative infinity: BigCommaf(big.NewFloat(math.Inf(1))) should be \"+Inf\" and the negative one \"-Inf\". Finite values must format as before. Do not edit test files.",
+    "fix": "6c77086689a8f1abb1348ccd165447c848949446",
+    "tests": [
+      "comma_test.go",
+      "commaf_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestCommafs|TestBigCommafs)$' -count=1",
+    "category": "multi-file"
+  },
+  {
+    "id": "fix-humanize-bytes-rounding-carry",
+    "family": "fix",
+    "repo": "dustin/go-humanize",
+    "repo_id": "dustin-go-humanize",
+    "commit": "a1b4e66b9a6d890e9e15e7091cf16c8032367d6e",
+    "date": "2026-09-23T09:46:59-10:00",
+    "text": "In the Go package github.com/dustin/go-humanize, values just below a unit boundary are shown with a number that has rounded up to the next unit but keeps the old suffix. Bytes(1000*1000-1) returns \"1000 kB\" and IBytes(1<<20-1) returns \"1024 KiB\"; they should return \"1.0 MB\" and \"1.0 MiB\", and the same applies at the GB and TB boundaries and to BigBytes/BigIBytes with the equivalent big.Int values. Whether to promote depends on the rounding at the requested precision: Bytes(999499) is still \"999 kB\", Bytes(999500) is \"1.0 MB\", BytesN(999500, 3) is \"1.00 MB\", and BytesN(999500, 0) is \"1 MB\". Promotion must stop at the largest known suffix (Bytes(^uint64(0)) stays \"18 EB\", IBytes(^uint64(0)) stays \"16 EiB\"). Do not edit test files.",
+    "fix": "212246793da0a95873d1f3be675529f7ab7dc799",
+    "tests": [
+      "bytes_test.go",
+      "bigbytes_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestBytes|TestBigBytes|TestBytesPromoteRoundedUnits|TestBigBytesPromoteRoundedUnits)$' -count=1",
+    "category": "multi-file"
+  },
+  {
+    "id": "fix-humanize-si-outside-prefix-table",
+    "family": "fix",
+    "repo": "dustin/go-humanize",
+    "repo_id": "dustin-go-humanize",
+    "commit": "71f653b2f435ca3898cffe7097697aa59227a87e",
+    "date": "2026-09-17T08:56:51-10:00",
+    "text": "In the Go package github.com/dustin/go-humanize, ComputeSI silently returns wrong numbers for magnitudes outside the supported SI prefix range (1e-30 to 1e30). ComputeSI(9.1093837015e-31) returns (910.93837015, \"\") but should return (0.91093837015, \"q\"); ComputeSI(1e34) should return (10000, \"Q\") and ComputeSI(1e60) should return (1e30, \"Q\"), and likewise ComputeSI(1e-45) should return (1e-15, \"q\") and ComputeSI(math.MaxFloat64) a \"Q\" value. In every case value times the returned prefix multiplier must equal the input, negative inputs included, and values already inside the table (such as 1e-30 giving (1, \"q\")) must not change. Do not edit test files.",
+    "fix": "1b1d99a68861dff795f33e1e86eba4ef2b12602e",
+    "tests": [
+      "si_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestComputeSIOutsidePrefixTable|TestComputeSIPreservesMagnitude)$' -count=1",
+    "category": "iterate"
+  },
+  {
+    "id": "fix-pflag-ipv4mask-rejects-ipv6",
+    "family": "fix",
+    "repo": "spf13/pflag",
+    "repo_id": "spf13-pflag",
+    "commit": "c966cfef47379dcb01e7929504d66d94b540945b",
+    "date": "2026-09-21T09:43:12+02:00",
+    "text": "In the Go package github.com/spf13/pflag, ParseIPv4Mask accepts IPv6 addresses and returns the last four bytes as a mask: ParseIPv4Mask(\"2001:db8::1\") returns 00000001 and ParseIPv4Mask(\"::\") returns 00000000, but both should return nil. As a result an IPMask flag accepts f.Set(\"mask\", \"2001:db8::1\") without error and changes its value; it should return an error and leave the value unchanged. \"255.255.255.0\", \"ffffff00\" and the IPv4-mapped form \"::ffff:255.255.255.0\" must still parse to ffffff00. Do not edit test files.",
+    "fix": "a044bc737c0eada3567ce022cfdba548aacc0794",
+    "tests": [
+      "ipmask_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestParseIPv4Mask|TestIPMaskRejectsIPv6)$' -count=1",
+    "category": "one-file"
+  },
+  {
+    "id": "fix-pflag-custom-isboolflag",
+    "family": "fix",
+    "repo": "spf13/pflag",
+    "repo_id": "spf13-pflag",
+    "commit": "6404d8209615987d23eafd5c38207dc343a5881e",
+    "date": "2026-06-24T22:09:46+02:00",
+    "text": "In the Go package github.com/spf13/pflag, a custom flag Value that implements IsBoolFlag() bool returning true, but whose Type() is not \"bool\", is not treated like a bool flag. Registered with VarPF(&v, \"tristate\", \"t\", \"usage\"), passing \"--tristate\" or \"-t\" alone fails with \"flag needs an argument\" unless NoOptDefVal is set by hand; it should behave like a bool flag and default to \"true\". Help output is wrong too: for such a flag registered as \"custom-bool\" with an empty DefValue, PrintDefaults prints \"      --custom-bool custom-bool   custom bool value implementation\" but should print \"      --custom-bool[=true]   custom bool value implementation\" with no \"(default )\" suffix. Do not edit test files.",
+    "fix": "ad27a401853e78fbd8025291e61fe703cfdaea98",
+    "tests": [
+      "bool_test.go",
+      "flag_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestCustomIsBoolFlagGetsNoOptDefaultAutomatically|TestCustomIsBoolFlagShortFormGetsNoOptDefaultAutomatically|TestCustomIsBoolFlagDefaultIsZeroValue|TestPrintDefaultsCustomIsBoolFlagOmitsDefault)$' -count=1",
+    "category": "multi-file"
+  },
+  {
+    "id": "fix-pflag-func-boolfunc-usage",
+    "family": "fix",
+    "repo": "spf13/pflag",
+    "repo_id": "spf13-pflag",
+    "commit": "f4c97c2487b06cff392d2958534e7195f79847fb",
+    "date": "2025-06-09T23:03:47+04:00",
+    "text": "In the Go package github.com/spf13/pflag, help output for flags created with FlagSet.Func and FlagSet.BoolFunc is wrong. fset.BoolFunc(\"flag1\", \"usage message\", fn) with fset.FlagUsagesWrapped(80) prints \"--flag1 func[=true]   usage message (default )\" but should print \"--flag1   usage message\", and with the usage \"usage message with `name` placeholder\" it should print \"--flag2 name   usage message with name placeholder\" with no \"[=true]\" and no default. fset.Func(\"flag1\", \"usage message\", fn) prints \"--flag1 func   usage message\" but should print \"--flag1 value   usage message\"; the placeholder case should print \"--flag2 name   ...\". Do not edit test files.",
+    "fix": "4730aa0d979f34d4f7427d524b84043557ba72ef",
+    "tests": [
+      "bool_func_test.go",
+      "func_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestBoolFuncUsage|TestFuncUsage)$' -count=1",
+    "category": "multi-file"
+  },
+  {
+    "id": "fix-pflag-short-noopt-explicit-value",
+    "family": "fix",
+    "repo": "spf13/pflag",
+    "repo_id": "spf13-pflag",
+    "commit": "161f35afe1f44bfbdeee0d5509401f2065491189",
+    "date": "2026-09-06T11:56:37+02:00",
+    "text": "In the Go package github.com/spf13/pflag, a string flag with a shorthand and NoOptDefVal set (for example f.StringP(\"value\", \"v\", \"initial\", \"value\") followed by f.Lookup(\"value\").NoOptDefVal = \"default\") ignores an explicit value after the shorthand: f.Parse([]string{\"-v\", \"explicit\"}) leaves value as \"default\" and \"explicit\" ends up as a positional argument, but it should set value to \"explicit\". Keep the current behavior for clusters: with a bool shorthand b also defined, \"-vb\" must still give value \"default\" and set b to true. All other short-flag forms (-f=arg, -farg, bool flags with no argument) must keep working. Do not edit test files.",
+    "fix": "2c8282128e64a96c9873507e7c32c3bc02335ff8",
+    "tests": [
+      "flag_test.go"
+    ],
+    "test_cmd": "go test ./ -run '^(TestShortFlagNoOptDefValWithExplicitValue|TestShortFlagNoOptDefValInClusterKeepsCurrentSemantics)$' -count=1",
+    "category": "iterate"
+  },
+  {
+    "id": "fix-humanize-naturaldelta-years-rounding",
+    "family": "fix",
+    "repo": "python-humanize/humanize",
+    "repo_id": "python-humanize-humanize",
+    "commit": "ca892b368a535a79cc5e2181d052245b94fd6652",
+    "date": "2026-09-16T20:44:16+03:00",
+    "text": "In the Python package humanize, naturaldelta truncates the number of years instead of rounding it. humanize.naturaldelta(dt.timedelta(days=365 * 2.6)) returns \"2 years\" but should return \"3 years\", and 365 * 2.9 days should also be \"3 years\". 365 * 2.4 days must stay \"2 years\", and exactly 2 or 3 years must be unchanged. Do not edit test files.",
+    "fix": "392aef707c0e74341ab4a51420984e9ea6b566c5",
+    "tests": [
+      "tests/test_time.py"
+    ],
+    "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_time.py",
+    "category": "one-file"
+  },
+  {
+    "id": "fix-humanize-naturaltime-overflow",
+    "family": "fix",
+    "repo": "python-humanize/humanize",
+    "repo_id": "python-humanize-humanize",
+    "commit": "d16e6352c9785c5ab86de0133222bd22e89b0db2",
+    "date": "2026-11-02T20:59:51Z",
+    "text": "In the Python package humanize, naturaltime and precisedelta raise \"OverflowError: date value out of range\" for very large negative timedeltas. humanize.naturaltime(dt.timedelta(days=-800_000)) should return \"2,192 years from now\" and humanize.precisedelta(dt.timedelta(days=-800_000), \"seconds\") should return \"2,191 years, 9 months and 10 days\", but both raise. Results for ordinary values must not change. Do not edit test files.",
+    "fix": "318888db38ac12e5aaf3144546a11b8ebe60555d",
+    "tests": [
+      "tests/test_time.py"
+    ],
+    "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_time.py",
+    "category": "one-file"
+  },
+  {
+    "id": "fix-humanize-intword-large-rollover",
+    "family": "fix",
+    "repo": "python-humanize/humanize",
+    "repo_id": "python-humanize-humanize",
+    "commit": "f971127ce7e7770d3ff5be05cfc484bdf9302e04",
+    "date": "2026-09-16T20:16:09+03:00",
+    "text": "In the Python package humanize, intword gives wrong output for values just below a power of ten above about 1e22. humanize.intword(10**24 - 1) returns \"1000.0 sextillion\" but should return \"1.0 septillion\", and humanize.intword(10**24 - 1, \"%.0f\") should return \"1 septillion\". The same roll-up to \"1.0 <next unit>\" should happen for 10**e - 1 with e = 6, 9, 12, ..., 33 (and \"%.0f\" gives \"1 <next unit>\"), while the mantissa never prints as 1000 below a decillion. Values in the gap above decillion keep their current output (10**36 is \"1000.0 decillion\", 2 * 10**100 is \"2.0 googol\"). Do not edit test files.",
+    "fix": "ca892b368a535a79cc5e2181d052245b94fd6652",
+    "tests": [
+      "tests/test_number.py"
+    ],
+    "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_number.py -k intword",
+    "category": "iterate"
+  },
+  {
+    "id": "fix-humanize-metric-carry-digits",
+    "family": "fix",
+    "repo": "python-humanize/humanize",
+    "repo_id": "python-humanize-humanize",
+    "commit": "984526c02448110a8392dde3f5e26096dfd7c729",
+    "date": "2026-09-16T18:46:33+03:00",
+    "text": "In the Python package humanize, metric shows one significant digit too many when rounding carries the mantissa up a power of ten. humanize.metric(9999) returns \"10.00 k\" but should return \"10.0 k\"; metric(99999) should be \"100 k\", metric(9.99999) should be \"10.0\", metric(-9999) should be \"-10.0 k\", and metric(9.999, \"\", 2) should be \"10\". Values that do not carry, such as metric(999.4) giving \"999\", and the existing carry into the next prefix (metric(999.9, \"V\") giving \"1.00 kV\") must stay as they are. Do not edit test files.",
+    "fix": "e46732ed235019682b7bfc6c44443e247b332e95",
+    "tests": [
+      "tests/test_number.py"
+    ],
+    "test_cmd": "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest -q --color=no -p no:cacheprovider tests/test_number.py -k metric",
+    "category": "iterate"
+  }
+]

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -94,9 +95,15 @@ type Record struct {
 	Error   string         `json:"error,omitempty"`
 	Answer  string         `json:"answer"`
 	Pass    bool           `json:"pass"`
-	Trace   []Step         `json:"trace,omitempty"` // the tool calls, cut short, to audit a miss
-	Reply   string         `json:"reply,omitempty"` // the reply's last part
+	// Outcome is "refused" for a run the bench would not start (the peer's lake leaks the fix):
+	// neither a pass nor a fail, left out of the report's stats. Empty is a graded run.
+	Outcome string `json:"outcome,omitempty"`
+	Trace   []Step `json:"trace,omitempty"` // the tool calls, cut short, to audit a miss
+	Reply   string `json:"reply,omitempty"` // the reply's last part
 }
+
+// OutcomeRefused is Record.Outcome of a refused run.
+const OutcomeRefused = "refused"
 
 // Step is one tool call in a run's trace.
 type Step struct {
@@ -147,6 +154,8 @@ type RunOptions struct {
 	// reserve MaxUSD holds per run, so the cap holds. Zero is no limit, and the reserve is
 	// the arm's mean run so far (perRun before its first).
 	RunUSD float64
+	// FixPeer sends the with-ahto arm of the fix family to a peer (fix.go); zero keeps the host.
+	FixPeer FixPeer
 }
 
 // writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
@@ -179,6 +188,11 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&o.Model, "model", agent.ClaudeSonnet, "the claude model, a full id")
 	fs.IntVar(&o.MaxTurns, "max-turns", defaultMaxTurns, "tool rounds per run")
 	fs.DurationVar(&o.Timeout, "timeout", defaultTimeout, "per run")
+	fs.StringVar(&o.Claude.BaseURL, "base-url", "", "a model server that speaks the Anthropic Messages API, such as llama-server or Ollama, instead of the claude login; -model names its model")
+	fs.StringVar(&o.FixPeer.Peer, "peer", "", "fix tasks: run the files_git_ahto arm on this peer's sandbox with ahto's MCP (needs -gateway and -peer-lake, one lake per task is cut inside it); files_git stays on this host")
+	fs.StringVar(&o.FixPeer.Gateway, "gateway", protocol.DefaultListen, "the gateway that dispatches to -peer (gRPC address)")
+	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new lake the peer's runs read, cut before each fix; never the -lake")
+	fs.BoolVar(&o.FixPeer.LakeServed, "peer-lake-served", false, "your promise that the peer serves each task's cut from -peer-lake and no other lake; -peer is refused without it (#1355)")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -189,6 +203,9 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		return err
 	}
 	o.Arms = splitList(arms)
+	if o.Claude.BaseURL != "" {
+		o.Claude.Auth, o.Claude.APIKey = "api_key", "local" // the server ignores the key
+	}
 	ts, err := LoadTasks(tasks)
 	if err != nil {
 		return err
@@ -277,6 +294,11 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		return err
 	}
 	b := &bench{f: f, stderr: stderr, truths: truths, lakeAbs: lakeAbs}
+	defer func() {
+		if b.peer != nil {
+			b.peer.close()
+		}
+	}()
 	if f.Work == "" {
 		if f.Work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
 			return err
@@ -295,6 +317,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		if b.crossDirs, err = linkClones(f.Work, ts, b.clones); err != nil {
 			return err
 		}
+	}
+	if err := b.setupFixPeer(ctx, ts); err != nil {
+		return err
 	}
 	if contains(f.Arms, AhtoOnly) {
 		// One folder for every ahto_only run, as each git arm has one clone per repository:
@@ -405,6 +430,15 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 					mu.Unlock()
 					continue
 				}
+				if errors.Is(infra, ErrRefusedRun) {
+					line, _ := json.Marshal(rec)
+					if _, err := out.Write(append(line, '\n')); err != nil {
+						stop(err)
+					}
+					_, _ = fmt.Fprintf(stderr, "%s: refused: %v\n", rec.key(), infra)
+					mu.Unlock()
+					continue
+				}
 				if infra != nil {
 					failures++
 					_, _ = fmt.Fprintf(stderr, "%s: not recorded: %v\n", rec.key(), infra)
@@ -491,6 +525,7 @@ type bench struct {
 	// guarded is a claude-code arm's run: a rate or usage limit ends it with ErrLimit and an
 	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
 	guarded bool
+	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -500,6 +535,9 @@ var errDirty = errors.New("a run changed its clone")
 // reading of the lake, whose mirrors hold history past the pin.
 func (b *bench) files(at *agent.Task, t Task) {
 	at.Dir, at.Tools, at.Sandboxed = b.clones[t.RepoID], filesTools, true
+	if t.Family == Fix { // the agent edits the clone and runs the tests itself
+		at.Tools = append(slices.Clone(filesTools), "Edit", "Write")
+	}
 	if d, ok := b.crossDirs[t.ID]; ok {
 		at.Dir = d
 	}
@@ -553,6 +591,12 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC()}
 	at, a := b.task(t, arm)
 	var check func() error
+	if t.Family == Fix {
+		if arm == FilesGitAhto && b.peer != nil {
+			return b.dispatchFix(ctx, rec, t)
+		}
+		return b.runFix(ctx, rec, t, at, a)
+	}
 	if at.Sandboxed {
 		check = func() error {
 			for _, p := range t.Pins() {
@@ -627,6 +671,10 @@ func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, 
 		if strings.TrimSpace(res.Text) == "" && res.Usage.OutputTokens == 0 {
 			return rec, runErr
 		}
+	}
+	if t.Family == Fix {
+		rec.Answer, rec.Pass = b.gradeFix(ctx, t, at.Dir)
+		return rec, nil
 	}
 	g := GradeReply(t, b.truths[t.ID], res.Text)
 	rec.Answer, rec.Pass = g.Answer, g.Pass

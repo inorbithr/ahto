@@ -350,9 +350,42 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
 - One tail for the bench's crawls: `syncer.RunRow` (crawl, derive, parse, catalog row) and
   `crawl.Input.WithIdentity` serve both `benchSync` (cli/bench.go, which reuses the repository) and
   `CutLake` (a fresh cut). The cut is now parsed too.
-- Not built here: the wiring in the fix family itself, which lives in PR 1250.
+- Not built here: the wiring in the fix family itself, which lives in PR 1250 (built there, 2026-12-09, below).
 
 Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: the repository's https URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
+
+Wired in PR 1250 (2026-12-09): `bench history run -peer <peer> -gateway <addr> -peer-lake <dir>` sends the
+`files_git_ahto` arm of the fix family through `DispatchFix`; `files_git` keeps the host `runFix`. With no
+`-peer` both arms take the host path as before. `setupFixPeer` (fix.go) opens the new peer lake (it
+refuses the bench's own lake, which holds the fixes) and calls `CutLake` once per repository, at the oldest
+task commit of that repository, before the first run. The grader is the closure over `gradeFix`; there is
+one grader and one crawl path. A task whose base is newer than its repository's cut has no base in the
+peer's lake: `dispatchFix` refuses it (not recorded), so a repository with several tasks needs its tasks
+cut at the same base or one run per base (follow-up). A leak, a missing base or a peer without
+`agents.claude.sandbox_mcp` is an infra error: not recorded, and three in a row stop the run. Tests
+(`fixpeer_test.go`, fake peer, tiny repository): the peer arm sends `mcp` and grades the returned patch
+with the fix's own tests; a leak is refused in setup before any peer call; the without-ahto arm runs the
+host agent and calls no peer. No model, peer or server was run.
+
+Revised in PR 1250 (2026-12-09, after review): the cut is per base commit, not per repository. One cut at
+the oldest task left a repository's newer tasks without a base, and one cut at a newer base holds an older
+task's fix. `setupFixPeer` now calls `CutLake` once per fix task into its own lake, `-peer-lake/<task id>`,
+so every task has its base and no task has its fix (`NoLeakLake` stays true per task). Cost: 12 cuts for
+the 12 tasks instead of 3. Measured on the Mac with a two-commit repository: 1.2 s and 160 KB a cut
+(mostly fixed cost). Estimated for the real repositories (go-humanize, pflag, python-humanize, each a few
+thousand commits): a crawl and parse of that history per cut, seconds to tens of seconds and tens of MB,
+so under 10 minutes and under 1 GB for 12 cuts; not measured. A refusal (a lake that leaks the fix, or
+no cut) is a row with `outcome: refused`: not a pass or a fail, left out of the report's stats, and not
+counted toward the stop after three failures. Real failures (a peer error, a peer without
+`sandbox_mcp`) are still unrecorded infra errors and still stop the run after three in a row.
+
+Peer-served lake guard in PR 1250 (2026-12-09, after the second review): `RunRequest` names no lake and
+carries no cut, and `SourceService.RunQuery` has no `on` field, so no query goes through the peer's route:
+the bench cannot probe what the peer's MCP serves (a probe through the dispatching gateway would read that
+gateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore refused unless
+`-peer-lake-served` is set. The flag is the operator's promise that the peer serves each task's cut from
+`-peer-lake` and no other lake; the local `NoLeak` and `NoLeakLake` checks prove only the local cut. Before
+#1355 no with-ahto run is trustworthy unless that promise is true. Test: `TestFixPeerRefusedWithoutThePromise`.
 
 ## Serving the per-task lake to the with-ahto run (issue 1355, 2026-12-09)
 

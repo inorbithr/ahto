@@ -86,6 +86,20 @@ type Options struct {
 	// fingerprint only. Off, a secret is set in the config file or its variable. A setting
 	// that names a program to run (a key called command) is written under the same rule.
 	WriteSecrets bool
+	// Caller decides who may change the gateway: UpdateSettings calls it first and returns
+	// its error as it is (the cli builds Restart on the same function). It answers the
+	// caller's id ("" when none is known). Nil allows every caller Authorize and the write
+	// gate let through.
+	Caller func(ctx context.Context) (person string, err error)
+	// RestartBlocked says why this gateway cannot restart itself ("" when it can): not run
+	// by `ahto serve`, or a platform that cannot replace a running program. Nil means it
+	// cannot restart. Public mode and a caller that is not an admin are refused here, not
+	// there.
+	RestartBlocked func() string
+	// Restart begins the restart and answers what supervises the gateway. It answers at
+	// once; the process leaves after the reply is sent. Calling it again while it
+	// restarts does nothing more. An error is returned to the caller as it is.
+	Restart func(ctx context.Context) (supervisor string, err error)
 }
 
 // Server implements settingsv1.SettingsServiceServer.
@@ -135,6 +149,29 @@ func (s *Server) readOnly() string {
 	return ""
 }
 
+// restartBlocked says why the gateway cannot restart, or "" when it can.
+func (s *Server) restartBlocked() string {
+	switch {
+	case s.opts.Public:
+		return "a public gateway cannot be restarted from here"
+	case s.opts.RestartBlocked == nil:
+		return "this gateway is not run by `ahto serve`"
+	}
+	return s.opts.RestartBlocked()
+}
+
+// RestartGateway starts a restart of the gateway process. The reply goes out first.
+func (s *Server) RestartGateway(ctx context.Context, _ *settingsv1.RestartGatewayRequest) (*settingsv1.RestartGatewayResponse, error) {
+	if why := s.restartBlocked(); why != "" {
+		return nil, status.Error(codes.FailedPrecondition, "settings: "+why)
+	}
+	sup, err := s.opts.Restart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &settingsv1.RestartGatewayResponse{Restarting: true, Supervisor: sup}, nil
+}
+
 // ListSettings lists every setting.
 func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsRequest) (*settingsv1.ListSettingsResponse, error) {
 	s.mu.Lock()
@@ -155,6 +192,11 @@ func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsReq
 func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSettingsRequest) (*settingsv1.UpdateSettingsResponse, error) {
 	if why := s.readOnly(); why != "" {
 		return nil, status.Error(codes.FailedPrecondition, why)
+	}
+	if s.opts.Caller != nil {
+		if _, err := s.opts.Caller(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if len(req.GetValues()) == 0 && len(req.GetUnset()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "settings: nothing to change")
@@ -289,6 +331,11 @@ func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[str
 		out.ReadOnlyReason = "only an admin changes settings"
 	}
 	out.Writable = out.ReadOnlyReason == ""
+	out.RestartBlockedReason = s.restartBlocked()
+	if out.RestartBlockedReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+		out.RestartBlockedReason = "only an admin restarts the gateway"
+	}
+	out.CanRestart = out.RestartBlockedReason == ""
 	if !s.opts.Public {
 		out.SavedFile = s.opts.SavedFile
 	}
