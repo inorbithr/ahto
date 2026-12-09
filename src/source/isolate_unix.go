@@ -22,6 +22,7 @@ const workerSupported = true
 // workerCommand is the worker command: the program exe with WorkerArg and env, in a
 // process group of its own that is killed when ctx ends (the wall-time cap).
 func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
+	// ahto-scan: reviewed exe is os.Executable() (the gateway itself), the one argument is the constant WorkerArg (study 0063)
 	cmd := exec.CommandContext(ctx, exe, WorkerArg)
 	cmd.Env = env
 	procgroup.CancelWith(cmd, syscall.SIGKILL)
