@@ -478,6 +478,9 @@ protocol:
   allow_remote: false           # true: accept a non-loopback address and remote callers
   admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
                                 # "" or off: none. The container image sets 127.0.0.1:8081
+  trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy or
+                                # container port publish on this host whose writes count as local;
+                                # see "Writes on a gateway open to the network". AHTO_PROTOCOL_TRUSTED_PROXIES
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 
@@ -519,6 +522,26 @@ protocol:
 ```
 
 Keep the TLS key outside the repository; the config holds only its path.
+
+### Writes on a gateway open to the network
+
+With `protocol.allow_remote` on, a listen address that is not loopback and sign-in off, the
+gateway has no write token, and it refuses a write (a call that is not read-only) from any caller that is
+not on this machine. The call fails with `PermissionDenied` and says how to fix it: turn sign-in
+on, set `protocol.write_token` and send it in the `Ahto-Write` header, or call from the machine that
+runs the gateway. It holds on REST, gRPC, MCP, WebSocket and MQTT. Reads, a call from this machine
+(the socket, the `Host` and any `Origin` are loopback), a signed-in gateway, a gateway with a write
+token (which decides alone) and a loopback listen address are as before. A header such as
+`Ahto-Loopback` or `X-Forwarded-For` changes nothing: the gateway reads the socket.
+
+A proxy or a container port publish on the same host shows the gateway a socket that is not loopback,
+so its writes are refused too. `protocol.trusted_proxies` names the socket addresses (IP or CIDR,
+comma separated; `AHTO_PROTOCOL_TRUSTED_PROXIES="172.17.0.1"`) whose requests may write as if they
+were local. It is off by default. It trusts every request that arrives from those addresses and
+nothing else: it reads no header, does not change the `Host` or `Origin` checks, and does not
+replace sign-in or the write token. List only an address that outside callers cannot use to reach
+the port. See
+[ADR 0071](../atlas/adr/0071-a-gateway-open-to-the-network-with-sign-in-off-refuses-writes-from-other-machines.md).
 
 ### Rate limits
 

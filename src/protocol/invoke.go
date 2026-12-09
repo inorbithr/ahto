@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"io"
+	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -55,8 +58,19 @@ type Stream struct {
 // mints one): the write must present it in the Ahto-Write header, which a cross-site page
 // or a DNS-rebinding attacker can neither set nor read. A call with no Caller is the
 // program's own (a self-call) and passes. The comparison is constant time.
+//
+// A gateway that is open to the network (protocol.allow_remote with a bind that is not
+// loopback) mints no write token. With sign-in off it refuses a write unless the caller
+// is on this machine (Caller.Loopback) or its socket peer is in protocol.trusted_proxies
+// (atlas/adr/0071). A configured write token still decides alone, as before.
 func (g *Gateway) allowWrite(c *Caller) error {
-	if g.opts.Authorize != nil || g.writeToken == "" || c == nil {
+	if g.opts.Authorize != nil || c == nil {
+		return nil
+	}
+	if g.writeToken == "" {
+		if g.remoteBind() && !c.Loopback && !c.Trusted {
+			return errRemoteWrite
+		}
 		return nil
 	}
 	if g.writeTokenOK(c.WriteToken) {
@@ -64,6 +78,42 @@ func (g *Gateway) allowWrite(c *Caller) error {
 	}
 	return errWriteToken
 }
+
+// remoteBind reports whether the gateway is open to the network: allow_remote, and a
+// listen address that is not loopback (an empty host listens on every address).
+func (g *Gateway) remoteBind() bool {
+	if !g.settings.AllowRemote {
+		return false
+	}
+	host, _, err := net.SplitHostPort(g.settings.Listen)
+	return err != nil || !loopback.Host(host)
+}
+
+// trustedPeer reports whether the socket address addr is in protocol.trusted_proxies.
+func (g *Gateway) trustedPeer(addr string) bool {
+	if len(g.trusted) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, p := range g.trusted {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// errRemoteWrite is the refusal of a write on a gateway open to the network with sign-in
+// off, from a caller that is not on this machine and carries no write token.
+var errRemoteWrite = status.Error(codes.PermissionDenied, "this gateway is open to the network and sign-in is off, so it refuses writes from other machines. Fix one of: turn sign-in on, set protocol.write_token and send it in the Ahto-Write header, or make the call from the machine that runs the gateway (a proxy on that machine can be named in protocol.trusted_proxies)")
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.

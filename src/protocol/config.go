@@ -20,10 +20,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
@@ -69,6 +72,15 @@ type Settings struct {
 	// With Options.Authorize set (identity on) or AllowRemote set, the write gate is off:
 	// identity authorizes each call, and a remote gateway requires it.
 	WriteToken string `yaml:"write_token"`
+	// TrustedProxies names the socket peers that count as this machine for the one rule
+	// that refuses a write on a remote gateway without sign-in (see allowWrite): IP
+	// addresses or CIDR ranges. It is off by default (empty). A request whose socket peer
+	// lies in the list may write as if it were on this machine; nothing else changes: no
+	// header is read, the Host and Origin checks stay as they are, and sign-in and the
+	// write token are decided as before. Set it only for a proxy or a container port
+	// publish on this host (for example the Docker bridge address) that no outside caller
+	// can use to reach the port, because every request that arrives through it is trusted.
+	TrustedProxies AddressList `yaml:"trusted_proxies"`
 	// LocalRoots bounds which folders on this machine a local-folder write may reach:
 	// source_add_repository, function_add and the folder picker (source_list_folders).
 	// A folder must lie within one of these roots, resolving symlinks so a link cannot
@@ -288,6 +300,9 @@ func (s Settings) Validate() error {
 			errs = append(errs, fmt.Errorf("protocol.admin_listen %q is the same as protocol.listen", a))
 		}
 	}
+	if _, err := ParseTrustedProxies(s.TrustedProxies); err != nil {
+		errs = append(errs, err)
+	}
 	for _, o := range s.Origins {
 		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Hostname() == "" || u.String() != u.Scheme+"://"+u.Host {
 			errs = append(errs, fmt.Errorf("protocol.origins: %q is not an origin, scheme://host[:port]", o))
@@ -337,6 +352,43 @@ func (s Settings) Validate() error {
 	}
 	errs = append(errs, s.Limits.validate()...)
 	return errors.Join(errs...)
+}
+
+// AddressList is a list of addresses that reads from a YAML list or from one text of
+// comma- or space-separated entries, so an environment variable can set it:
+// AHTO_PROTOCOL_TRUSTED_PROXIES="172.17.0.1,10.0.0.0/8".
+type AddressList []string
+
+// UnmarshalYAML reads the list or the text.
+func (l *AddressList) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*l = strings.FieldsFunc(node.Value, func(r rune) bool { return r == ',' || r == ' ' })
+		return nil
+	}
+	var out []string
+	if err := node.Decode(&out); err != nil {
+		return err
+	}
+	*l = out
+	return nil
+}
+
+// ParseTrustedProxies reads protocol.trusted_proxies: each entry an IP address or a CIDR range.
+func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, e := range list {
+		e = strings.TrimSpace(e)
+		p, err := netip.ParsePrefix(e)
+		if err != nil {
+			a, aerr := netip.ParseAddr(e)
+			if aerr != nil {
+				return nil, fmt.Errorf("protocol.trusted_proxies: %q is not an IP address or a CIDR range", e)
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }
 
 // LoopbackAddr reports whether a host:port names this machine: for code outside src that
