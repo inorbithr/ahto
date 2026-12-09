@@ -162,6 +162,7 @@ func childEnv(keep []string, set map[string]string) []string {
 func version(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	// ahto-scan: reviewed path is exec.LookPath of the agents.<name>.binary setting, the one argument is the constant --version (study 0063)
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = childEnv(nil, nil)
 	cmd.WaitDelay = time.Second
