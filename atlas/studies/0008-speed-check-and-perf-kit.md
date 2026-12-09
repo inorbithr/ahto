@@ -903,9 +903,15 @@ number of authors.
 **Not done, and why.** FileSummary's warm time for a path other than the root, or a `top`
 other than 10, is still its compute cost, and a request unlike the warm-up's is computed
 once per snapshot. Making the compute itself cheaper (the changes join) was not tried: it
-needs the rust and linux lakes to measure, which this run did not have. `readStats` still
-runs FileSummary, Authors and History a second time for the same snapshot; sharing its
-result with the answers above is a follow-up.
+needs the rust and linux lakes to measure, which this run did not have.
+
+**`readStats` folded in (2026-12-09).** `readStats` (`src/source/repositories.go`) no longer runs
+FileSummary, Authors and History itself: it is a method of the server and calls `ListAuthors`,
+`GetFileSummary` and `ListHistory` with only the repository, the calls `warmAnswers` makes, so
+one computation per snapshot serves the stats and the three calls. Its authors come back from the
+kept answer as owners (name, commits, first and last time), which is all `ByName` and the stats
+read. In public mode the kept names have their emails hidden already, and the stats hid them
+anyway. `TestReadStatsUsesKeptAnswers` plants a file summary in `s.kept` and checks the stats show it.
 
 ## Next
 

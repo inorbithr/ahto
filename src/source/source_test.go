@@ -1003,3 +1003,31 @@ func TestListHistoryTokenScope(t *testing.T) {
 		}
 	}
 }
+
+// TestReadStatsUsesKeptAnswers: the stats of a repository take its file summary from the kept
+// answer of GetFileSummary, so one read serves both (#1368). A planted answer shows in the stats.
+func TestReadStatsUsesKeptAnswers(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	<-f.srv.Warmed()
+	f.srv.kept = newLRU(cacheEntries, 0) // nothing kept yet, so the planted answer is the one
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	st.cache = newLRU(cacheEntries, 0) // the state's own answer would come first
+	r := st.reposOf()[0]
+	planted := &sourcev1.GetFileSummaryResponse{Files: 99, Bytes: 1234}
+	if _, err := cachedKept(ctx, f.srv, "GetFileSummary", r.Row.RepoID, &sourcev1.GetFileSummaryRequest{Repo: r.Row.RepoID, Top: defaultTop},
+		func(*state, *query.Repo) (*sourcev1.GetFileSummaryResponse, error) { return planted, nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.srv.readStats(ctx, r, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.files != 99 || got.bytes != 1234 {
+		t.Errorf("stats files, bytes = %d, %d, want the kept answer's 99, 1234", got.files, got.bytes)
+	}
+}

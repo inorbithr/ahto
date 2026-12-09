@@ -236,7 +236,7 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 		start := time.Now()
 		var err error
 		// The stats outlive this call: a cancelled caller must not keep a half read.
-		if e.stats, err = readStats(context.WithoutCancel(ctx), r, month); err != nil {
+		if e.stats, err = s.readStats(context.WithoutCancel(ctx), r, month); err != nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Msg("source: repository stats")
 			s.kept.del(key)
 			return
@@ -246,8 +246,10 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 	return e.stats
 }
 
-// readStats reads the stats of r at its head, with monthly commits up to month.
-func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats, error) {
+// readStats reads the stats of r at its head, with monthly commits up to month. Its authors,
+// file summary and last change are the kept answers of ListAuthors, GetFileSummary and
+// ListHistory (cachedKept), so one read of a snapshot serves these calls and the stats (#1368).
+func (s *Server) readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats, error) {
 	o, err := r.Resolve(ctx, "HEAD", "")
 	if err != nil {
 		return nil, err
@@ -265,9 +267,23 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 			out.monthly[i] += b.Commits
 		}
 	}
-	authors, err := r.AuthorsIn(ctx, head, "", query.Range{})
+	id := r.Row.RepoID
+	ar, err := s.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id})
 	if err != nil {
 		return nil, err
+	}
+	authors := make([]query.Owner, 0, len(ar.GetAuthors()))
+	for _, a := range ar.GetAuthors() {
+		o := query.Owner{Name: &a.Name, Commits: a.GetCommits()}
+		if a.GetFirstTime() != nil {
+			first := a.GetFirstTime().AsTime().Unix()
+			o.First = &first
+		}
+		if a.GetLastTime() != nil {
+			last := a.GetLastTime().AsTime().Unix()
+			o.Last = &last
+		}
+		authors = append(authors, o)
 	}
 	for _, a := range authors {
 		out.changes += a.Commits
@@ -292,21 +308,21 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 			newest = max(newest, *p.Last) // owners sets Last only from plausible times
 		}
 	}
-	fs, err := r.FileSummary(ctx, head, "", 0)
+	fs, err := s.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id})
 	if err != nil {
 		return nil, err
 	}
-	out.files, out.bytes = fs.Files, fs.Bytes
-	last, _, err := r.History(ctx, head, "", "", 1, query.Range{}, false)
+	out.files, out.bytes = fs.GetFiles(), fs.GetBytes()
+	hist, err := s.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id})
 	if err != nil {
 		return nil, err
 	}
-	if len(last) > 0 {
-		if last[0].AuthorTS != nil && query.Plausible(*last[0].AuthorTS) {
-			out.lastTS = *last[0].AuthorTS
+	if last := hist.GetCommits(); len(last) > 0 {
+		if t := last[0].GetAuthorTime(); t != nil && query.Plausible(t.AsTime().Unix()) {
+			out.lastTS = t.AsTime().Unix()
 		}
-		out.lastAuthor = deref(last[0].Author)
-		out.lastSubject = deref(last[0].Subject)
+		out.lastAuthor = last[0].GetAuthor()
+		out.lastSubject = last[0].GetSubject()
 	}
 	if out.lastTS == 0 {
 		out.lastTS = newest
