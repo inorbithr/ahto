@@ -93,7 +93,7 @@ func TestProbeTimesOut(t *testing.T) {
 	if err := ProbeServed(t.Context(), hung.URL, "r1", "aaaa1111", "bbbb2222"); err == nil || errors.Is(err, ErrNotServed) {
 		t.Errorf("hung gateway: %v, want a plain error", err)
 	}
-	if time.Since(start) > 5*time.Second {
+	if time.Since(start) > 2*time.Second {
 		t.Error("the probe did not time out")
 	}
 }

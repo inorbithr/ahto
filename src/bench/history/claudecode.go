@@ -32,6 +32,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // The claude-code arms.
@@ -424,15 +425,23 @@ var mcpTimeout = 30 * time.Second
 func mcpCall(ctx context.Context, endpoint, tool string, args map[string]any) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+	// The SDK waits up to 5 s of its own to cancel and close against a server that never
+	// answers, so the call runs detached and answers at ctx.Done() (issue 1376).
+	res, err := safego.Bounded(ctx, "bench: mcp call", func() (*mcp.CallToolResult, error) {
+		client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
+		cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = cs.Close() }()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", tool, err)
+		}
+		return res, nil
+	}, nil)
 	if err != nil {
 		return "", false, err
-	}
-	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-	if err != nil {
-		return "", false, fmt.Errorf("%s: %w", tool, err)
 	}
 	var b strings.Builder
 	for _, c := range res.Content {
