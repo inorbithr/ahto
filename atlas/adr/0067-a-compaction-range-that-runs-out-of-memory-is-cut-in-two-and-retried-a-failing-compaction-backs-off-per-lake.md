@@ -24,7 +24,7 @@ On 2026-12-09 a local gateway (container 4500m, `query_memory` 1500 MB) logged `
 ## Alternatives rejected
 
 - Raise the memory cap: it hides the cause and fails again on a bigger lake.
-- Rely on spill to disk alone: spill is already on, but the COPY to parquet and the sort need blocks that cannot spill, so a range that is too big still fails. There is no cap on the spill size yet (#1335).
+- Rely on spill to disk alone: spill is already on, but the COPY to parquet and the sort need blocks that cannot spill, so a range that is too big still fails. The spill size is capped by `lake.limits.spill_max` (#1335).
 - A smaller fixed `SortBytesPerRow`: a multiplier that fits symbols is wrong for the next table, and costs extra passes for every table that fits.
 
 ## Consequences
@@ -32,6 +32,7 @@ On 2026-12-09 a local gateway (container 4500m, `query_memory` 1500 MB) logged `
 - A table whose rows compress better than assumed compacts in more, smaller ranges, each a pass over its files, instead of failing.
 - A range that cannot be cut (one value holds all its rows) or is 10 cuts deep still fails, and the failure is logged and backed off.
 - Proven by a unit test with a forced small cap, not by the failing lake; the proof is the local gateway after it updates, whose crawl log should stop showing the error.
+- 2026-12-09 (#1335): every engine with a `temp_directory` also gets `max_temp_directory_size` from `lake.limits.spill_max`, default the lesser of 4GB and a quarter of the free disk. A spill past the cap is an Out of Memory error, so this cut retries the range smaller; `TestCompactSpillCapCutsRange` (30MB cap) shows it: the cap is hit ("failed to offload data block"), ranges are cut, all rows stay. A table whose range cannot be cut still fails.
 
 ## Sources
 

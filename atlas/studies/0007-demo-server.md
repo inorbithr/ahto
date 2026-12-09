@@ -2422,7 +2422,10 @@ warning is logged when the spill folder is on a tmpfs (statfs type `TMPFS_MAGIC`
 
 Built: `query.spillFolder`, `cleanStaleSpill`, `warnTmpfs`; tests `TestSpillDefaultsToLakeTmp`,
 `TestSpillExplicitFolderWins`, `TestCleanStaleSpillRemovesOnlyItsOwn`. `max_temp_directory_size`
-is not set: `lake.Limits` has no field that fits.
+was not set then: `lake.Limits` had no field that fit. Set on 2026-12-09 (#1335): `lake.limits.spill_max`,
+default the lesser of 4GB and a quarter of the free disk, for every engine with a spill folder
+(`query.spillCap`, called in `openViews`); a cap hit is Out of Memory and the compaction range cut
+(ADR 0067) retries it smaller.
 
 Found on the first demo try (2026-12-08): lake recovery empties `tmp/` on every write open, so
 the gateway's own write open deleted its live spill and every search index build failed with

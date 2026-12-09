@@ -193,6 +193,12 @@ type Limits struct {
 	// Empty is half of query_memory. query_memory and stage_memory together are held to half of
 	// the machine's memory, so the Go limit keeps a quarter and a quarter stays free.
 	StageMemory string `yaml:"stage_memory"`
+	// SpillMax is the most disk one DuckDB engine may spill to its temp directory
+	// (max_temp_directory_size), as a size such as "4GB". Empty is the lesser of 4GB and a
+	// quarter of the disk's free space when the engine opens (SpillLimit). A spill past it
+	// fails the step with Out of Memory, which cuts a compaction range in two and tries again
+	// (atlas/adr/0067). "0" leaves DuckDB's own default, 90% of the free space.
+	SpillMax string `yaml:"spill_max"`
 	// QueryTime is the longest one SQL query a client sends may run in public mode
 	// (gateway.public); a longer timeout the query asks for is cut to it. Off public mode a
 	// query keeps its own timeout, at most query.MaxSelectTime. Default 10 seconds.
@@ -337,6 +343,31 @@ func (l Limits) StageLimit(total uint64) string {
 		return l.QueryMemory
 	}
 	return fmt.Sprintf("%dKiB", max(st/1024, 1))
+}
+
+// DefaultSpillMax is the most a spill may take when spill_max is empty, and SpillFreeShare
+// the share of the disk's free space it may take: a quarter, because a gateway engine and a
+// stage engine can spill at once and the lake and its logs need room too.
+const (
+	DefaultSpillMax = 4_000_000_000
+	SpillFreeShare  = 4
+)
+
+// SpillLimit is the max_temp_directory_size of an engine that spills to a disk with free
+// bytes free (known is false when the system does not say): spill_max, else the lesser of
+// DefaultSpillMax and free divided by SpillFreeShare. "" leaves DuckDB's default (spill_max "0").
+func (l Limits) SpillLimit(free uint64, known bool) string {
+	n := int64(DefaultSpillMax)
+	if l.SpillMax != "" {
+		v, err := MemoryBytes(l.SpillMax, 0)
+		if err != nil || v <= 0 {
+			return ""
+		}
+		n = v
+	} else if known {
+		n = min(n, int64(free/SpillFreeShare)) //nolint:gosec // a quarter of a disk fits int64
+	}
+	return fmt.Sprintf("%dKiB", max(n/1024, 1))
 }
 
 // EngineThreadBytes is the memory one DuckDB thread gets in EngineThreads.
@@ -553,6 +584,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.StageMemory != "" && !memorySize.MatchString(s.Limits.StageMemory) {
 		errs = append(errs, fmt.Errorf("lake.limits.stage_memory: %q is not a size such as 2GB or a share such as 25%%", s.Limits.StageMemory))
+	}
+	if s.Limits.SpillMax != "" && !memorySize.MatchString(s.Limits.SpillMax) {
+		errs = append(errs, fmt.Errorf("lake.limits.spill_max: %q is not a size such as 4GB", s.Limits.SpillMax))
 	}
 	if s.Limits.QueryThreads < 0 {
 		errs = append(errs, fmt.Errorf("lake.limits.query_threads: %d is negative", s.Limits.QueryThreads))

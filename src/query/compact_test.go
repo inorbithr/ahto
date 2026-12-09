@@ -408,3 +408,39 @@ FROM (SELECT * EXCLUDE (filename, file_row_number) FROM ` + from + `) AS d`
 		t.Fatalf("the compacted rows differ from the old files: %s, want %s", got, want)
 	}
 }
+
+// TestCompactSpillCapCutsRange compacts the symbols table with a spill cap so small that a
+// range that spills fails with Out of Memory: the failure is the one the range cut answers
+// (atlas/adr/0067), so the table still ends with the same rows, and the engine reports the
+// cap (#1335).
+func TestCompactSpillCapCutsRange(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	s.Limits.QueryMemory = "80MB"
+	s.Limits.SpillMax = "30MB"
+	const rows = 300_000
+	l := symbolFixture(t, s, rows, 5_000)
+	old := compactRangeRows
+	compactRangeRows = 1 << 40
+	t.Cleanup(func() { compactRangeRows = old })
+	ws, err := Compact(t.Context(), l, []string{lake.TableSymbols}, CompactMinFiles, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 1 || ws[0].RowsBefore != rows || ws[0].RowsAfter != rows {
+		t.Fatalf("compacted: %+v", ws)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	var got string
+	if err := e.db.QueryRowContext(t.Context(), `SELECT current_setting('max_temp_directory_size')`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "28.6 MiB" {
+		t.Errorf("max_temp_directory_size = %q, want 28.6 MiB (30MB)", got)
+	}
+}

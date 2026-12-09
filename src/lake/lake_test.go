@@ -614,3 +614,22 @@ func TestStoreEngine(t *testing.T) {
 		}
 	}
 }
+func TestSpillLimit(t *testing.T) {
+	const gb = 1_000_000_000
+	for _, c := range []struct {
+		max   string
+		free  uint64
+		known bool
+		want  string
+	}{
+		{"", 100 * gb, true, "3906250KiB"},   // 4GB: a quarter of the disk is more
+		{"", 8 * gb, true, "1953125KiB"},     // a quarter of 8GB
+		{"", 8 * gb, false, "3906250KiB"},    // free space unknown: 4GB
+		{"10GB", 8 * gb, true, "9765625KiB"}, // the setting wins
+		{"0", 8 * gb, true, ""},              // DuckDB's own default
+	} {
+		if got := (Limits{SpillMax: c.max}).SpillLimit(c.free, c.known); got != c.want {
+			t.Errorf("SpillLimit(%q, %d, %v) = %q, want %q", c.max, c.free, c.known, got, c.want)
+		}
+	}
+}
