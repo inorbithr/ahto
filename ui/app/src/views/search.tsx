@@ -186,7 +186,7 @@ export function useSearch(text: string, scope: SearchScope) {
       ? { year: new Date(Math.max(0, ...(people ?? []).map((p) => p.last ?? 0)) || Date.now()).getUTCFullYear() }
       : ctxBase.ctx;
     const many = (lake.data?.length ?? 0) > 1;
-    const searching = !!t && (t !== q || searched.loading || (here ? repoFiles.loading : (fallback && lakeFiles.loading) || !lake.data));
+    const searching = !!t && (t !== q || searched.loading || (here ? repoFiles.loading : fallback && (lakeFiles.loading || !lake.data)));
 
     if (looksLikeSql(t)) {
       return {
