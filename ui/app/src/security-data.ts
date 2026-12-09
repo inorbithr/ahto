@@ -555,6 +555,16 @@ export function recordsNote(records: readonly { id: string; range: string; match
   return `Matched ${hit.id} (${rangeWords(hit.range)}). ${others.map((r) => `${r.id} says ${rangeWords(r.range)}.`).join(" ")}`;
 }
 
+/** How a set-aside finding reads, by the kind the gateway gives (Finding.aside): a reasoned linter comment in the
+ *  code and an `ahto-scan: reviewed` note are the repository author's word, so each says so and is never hidden. Any
+ *  other reason (tests, examples, vendored) keeps the existing "set aside · reason" form; empty is not set aside. */
+export function asideLabel(aside: string): { label: string; hint: string } | null {
+  if (!aside) return null;
+  if (aside === "suppressed_in_code") return { label: "Set aside in code", hint: "A linter comment with a reason covers this line. Not counted as an issue." };
+  if (aside === "reviewed") return { label: "Reviewed", hint: "An ahto-scan note says a person read this call and why it is safe. Not counted as an issue." };
+  return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}` };
+}
+
 /** A link only when it is http(s): an advisory's references come from the feeds, never trusted as code. */
 export const safeUrl = (url: string): string | null => (/^https?:\/\/[^\s]+$/i.test(url.trim()) ? url.trim() : null);
 

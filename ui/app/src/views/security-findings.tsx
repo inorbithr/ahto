@@ -14,6 +14,7 @@ import {
   folderCounts,
   int,
   kindCounts,
+  asideLabel,
   recordsNote,
   severityCounts,
   severityKey,
@@ -393,6 +394,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
 function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
   const kind = FINDING_KINDS.find((k) => k.key === f.kind);
   const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
+  const tag = asideLabel(f.aside);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>
@@ -412,6 +414,11 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           {kind ? `A ${kind.one}` : f.kind}
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
+        {tag ? (
+          <span className="text-muted-foreground border-border mt-1 inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
+            {tag.label}
+          </span>
+        ) : null}
       </td>
       <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{f.kind === "dangerous_call" ? "Review it" : f.kind === "secret" ? "Rotate, then remove" : "Remove it"}</td>
       <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>

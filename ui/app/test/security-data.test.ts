@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
   advisoryDots,
+  asideLabel,
   codeCheck,
   gradedCount,
   kindCounts,
@@ -375,4 +376,14 @@ test("rangeWords reads fixed, limit, a later start and listed versions", () => {
   assert.equal(rangeWords("introduced 0, fixed 1.2.3"), "before 1.2.3");
   assert.equal(rangeWords("introduced 2.0.0"), "2.0.0 and later");
   assert.equal(rangeWords("introduced 1.0.0, last_affected 1.5.0; versions 3.0.0, 3.1.0"), "1.0.0 to 1.5.0, only 3.0.0, 3.1.0");
+});
+
+test("asideLabel names each kind of set-aside code finding, and says nothing for none", () => {
+  assert.equal(asideLabel("suppressed_in_code")?.label, "Set aside in code");
+  assert.equal(asideLabel("reviewed")?.label, "Reviewed");
+  assert.match(asideLabel("reviewed")?.hint ?? "", /ahto-scan/);
+  assert.match(asideLabel("suppressed_in_code")?.hint ?? "", /linter comment/);
+  assert.equal(asideLabel("tests")?.label, "Set aside · tests");
+  assert.equal(asideLabel("something_new")?.label, "Set aside · something_new");
+  assert.equal(asideLabel(""), null);
 });
