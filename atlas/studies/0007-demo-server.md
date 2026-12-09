@@ -2529,3 +2529,37 @@ Four deploys, in the format of the 2026-12-07 afternoon table. For each: the UI 
 | 2cbfdcae | 20:00 | v0.2.1, deploy as above |
 
 The times of the first three were not given for this record.
+
+## Symbols compaction out of memory on a local gateway (2026-12-09, #1330)
+
+Asked: on the owner's local Docker gateway (container 4500m, `query_memory` 1500 MB, image at
+main 71e15796) every crawl logged `could not compact the small files: query: rewriting symbols:
+Out of Memory Error ... (715.2 MiB/715.2 MiB used)` from about 01:34Z on 2026-12-09, once a
+minute, so the small files were never compacted and piled up.
+
+Found (the container's logs and `docker inspect`, read only):
+
+- 715.2 MiB is the stage share: the maintenance engine opens with `stage_memory`, which is half
+  of `query_memory` (1500 MB / 2 = 732421 KiB), with threads cut to 2 by that memory. Its spill
+  folder was on, in the run's directory; the COPY to parquet and the sort still pin blocks that
+  cannot spill, so a range that is too big fails despite spill.
+- #1165 (RFC 0004, "Compaction sorts a big table in ranges") sizes the ranges from the table's
+  compressed bytes per row times `SortBytesPerRow` (10). Symbols compress much better than
+  path_changes (dictionary strings, delta integers), so the estimate said "fits in one sort"
+  and the one sort did not.
+- A failing compaction was tried again on every crawl, one rewrite and one log line each.
+
+Decided and built (PR #1333): a range whose COPY runs out of memory is cut in two at the
+middle of a sample of its own values and each half is sorted alone, up to 10 cuts deep, in the
+one `exportSorted` that compaction, gc, repair and the rebuilds share; no limit raised. A failed
+`CompactSmall` backs off per lake (1 minute, doubling to 1 hour); a panic in it is logged with
+its stack and `Compact` closes its engine and aborts its run first.
+
+Proven: a unit test with a forced small cap (300,000 symbols under 80 MB query memory, the
+range estimate off) fails with the issue's error without the cut and passes with it; the
+compacted rows equal the old files' (count, sum and xor of the row hashes) and are in key
+order. A second test shows one failure line in five crawls.
+Not proven: the failing lake itself, and no peak memory was measured. The proof is the local
+gateway after it updates to a build with this fix: its crawl log should stop showing "could not
+compact the small files ... Out of Memory". The gateway's exit 0 at 01:35:52Z is not explained
+(#1334).
