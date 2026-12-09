@@ -5710,6 +5710,41 @@ paints every token in both modes, contrast), `test/settings.test.ts` (Appearance
 and at 390 px, visitor (public demo's API, read only) and admin (a Vite-only GetInfo mock with public false).
 **Not proven:** a live gateway; wrap on a file over 3,000 lines (not offered); the admin view against a real private gateway.
 
+### Chunk 111: Settings has nine panes built from every key, a search and "Changed from default" (2026-12-08)
+
+**Asked:** the second of three small PRs for the new Settings screen (study 0060, approved mock): the pane shell, the search
+and the "Changed from default" filter, read only (editing is PR 3). Based on #1304 (chunk 110); lands after it.
+
+**Found:** the page listed 14 hand-written keys (`META`) of the 205 `GET /v1/settings` lists, in eight panes named for an
+audience; every other key had no row. Two row components did the same job (`LiveRow` for panels, `Row` for settings). The
+amber dot compared the value with the default, not the source.
+
+**Decided (approved defaults, 2026-12-08):**
+- Nine panes in order: Appearance, Lake and repositories, Memory and limits, Agents and MCP, Tasks decisions and runs,
+  Security, Network and sign-in, Server, Config file and About. A key's pane comes from its prefix (`paneOfKey`); what no
+  rule names is the Server's, so no key can be lost. Old `pane=` ids (gateway, backends, general, developer, mode) still land.
+- Security (default 1) holds `lake.security.*` and the access and secret keys: `protocol.write_token`, `origins`,
+  `allow_remote`, `local_roots`, the TLS keys, `lake.git.credentials`, `ssh_command`, `allow_http`, `allow_local`,
+  `local_logins`, `lake.webhook.secret_file` and `tasks.issues.token.*` (17 keys). Memory and limits holds `lake.limits.*`,
+  `lake.parse.workers` and `min_free_bytes`.
+- A row (one component, `Row`, for panels and settings alike): label made from the key (acronyms fixed; the 14 keys #1291
+  left keep their hand-written help), the source (default or where it was set), live or restart from `apply`, a locked mark
+  with `locked_reason`, a secret mark, and the key and variable in Developer mode. A row whose `locked_reason` is the
+  `HIDDEN` constant reads "hidden on a public server" (default 2).
+- Search matches label, key, variable and help across every pane. "Changed from default" (default 4) is
+  `source != default` over gateway rows only, skipping hidden rows; browser preferences are never rows, so never counted.
+- Agents and MCP keeps the existing agents editor (it writes) above the read-only rows of every `agents.*` and
+  `protocol.mcp.*` key; the two overlap for the fields the editor shows until PR 3 folds them.
+- Config file and About: the YAML view from #1291, then About (version, update check refused on a public server, health).
+
+**Built:** `src/settings-data.ts` (panes, `paneOfKey`, `groupOfKey`, `labelOf`, `rowsFor` over all keys, `changed`),
+`src/views/settings.tsx` (shell, search, filter, one `Row`, `SettingLine`), `test/fixtures/settings-keys.json` (the 205 demo keys).
+
+**Proven:** `test/settings.test.ts` (20 tests: every key in exactly one pane, the Security mapping, search, the changed count
+ignores browser preferences, hidden rows, labels); `tsc --noEmit`; `node --test test/*.test.ts` 625 tests, 624 pass, 1 skipped,
+0 fail; screenshots in light, dark and 390 px against the public demo's API (visitor) and a browser-only GetInfo mock with
+public false (admin). **Not proven:** a live private gateway; any edit (PR 3).
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6125,3 +6160,4 @@ and at 390 px, visitor (public demo's API, read only) and admin (a Vite-only Get
 - 2026-12-08: #1202: `docs/images/{light,dark}-go-security.webp` retaken from a build of main (4ffeba84) on golang/go (snapshot eede2098, HEAD 4b65d10, advisory feeds synced the same day): the Security Overview in light and dark, 1600x1000, no letter, "Looks safe on every check that ran". There is no screenshot script: a gateway on a scratch data dir and loopback port (query memory 2GB, search memory 512MiB), headless Chrome driven over CDP with the scheme set by `prefers-color-scheme`, and Chrome's own WebP encoder (quality 82). Replaces the "(to retake)" note above.
 - 2026-12-08: Settings inventory (issue 1254, study 0060): the page's 54 hand-written rows, 41 of which name no real key, against the 205 keys of `GET /v1/settings`; every pane, browser-only preference, public-server difference and wrong label listed, and nine panes proposed for approval. Nothing built; the chunks follow the approval, Appearance first.
 - 2026-12-08: chunk 110: Settings opens on Appearance; code theme, font size, line height, wrap and line numbers are browser preferences the file view uses (see chunk 110, study 0060).
+- 2026-12-08: chunk 111: Settings has nine panes built from every `GET /v1/settings` key by prefix, one row component, a search over label, key, variable and help, and a "Changed from default" filter (see chunk 111, study 0060).
