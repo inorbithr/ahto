@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
@@ -103,7 +105,7 @@ func TestLeakRefused(t *testing.T) {
 	}
 	// The dispatch stops before it calls the peer.
 	peer := &fakeRuns{}
-	_, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "p", Mirror: full},
+	_, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "p", Mirror: full, Lake: laketest.TempLake(t)},
 		FixTask{RepoURL: "https://example.com/acme/f.git", Base: base, Fix: fix, Prompt: "fix it"}, gradeF)
 	if !errors.Is(err, ErrLeak) || len(peer.got) != 0 {
 		t.Errorf("dispatch: err %v, %d calls; want ErrLeak and no call", err, len(peer.got))
@@ -140,6 +142,7 @@ func TestDispatchFixGradesThePatch(t *testing.T) {
 	ft := FixTask{RepoURL: "https://example.com/acme/f.git", Base: base, Fix: fix, Prompt: "fix f.txt"}
 	mirror := filepath.Join(t.TempDir(), "m.git")
 	gittest.Git(t, "", "init", "-q", "--bare", mirror) // a lake mirror without the fix
+	lk := laketest.TempLake(t)
 
 	for _, c := range []struct {
 		name   string
@@ -157,7 +160,7 @@ func TestDispatchFixGradesThePatch(t *testing.T) {
 			peer := &fakeRuns{events: c.events}
 			var s lake.Settings
 			s.SetDefaults()
-			res, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "box", Model: "m", MaxTurns: 7, Mirror: mirror, Clone: clone, Git: s.Git}, ft, gradeF)
+			res, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "box", Model: "m", MaxTurns: 7, Lake: lk, Mirror: mirror, Clone: clone, Git: s.Git}, ft, gradeF)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,14 +176,82 @@ func TestDispatchFixGradesThePatch(t *testing.T) {
 
 	t.Run("the patch of another base", func(t *testing.T) {
 		peer := &fakeRuns{events: []*agentv1.Event{patchEvent(t, good, fix)}}
-		if _, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "box", Mirror: mirror, Clone: clone}, ft, gradeF); err == nil {
+		if _, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "box", Lake: lk, Mirror: mirror, Clone: clone}, ft, gradeF); err == nil {
 			t.Error("a patch against the fix commit was graded")
 		}
 	})
 	t.Run("the run fails", func(t *testing.T) {
 		peer := &fakeRuns{events: []*agentv1.Event{{Kind: agent.EventError, Text: "peer refused"}}}
-		if _, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "box", Mirror: mirror, Clone: clone}, ft, gradeF); err == nil {
+		if _, err := DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "box", Lake: lk, Mirror: mirror, Clone: clone}, ft, gradeF); err == nil {
 			t.Error("a failed run was graded")
 		}
 	})
+}
+
+func TestPeerWithoutSandboxMCP(t *testing.T) {
+	_, base, fix := fixRepo(t)
+	mirror := filepath.Join(t.TempDir(), "m.git")
+	gittest.Git(t, "", "init", "-q", "--bare", mirror)
+	d := FixDispatch{Peer: "box", Lake: laketest.TempLake(t), Mirror: mirror}
+	ft := FixTask{RepoURL: "https://example.com/acme/f.git", Base: base, Fix: fix}
+	refusal := status.Error(codes.FailedPrecondition, "the peer does not allow ahto MCP for sandboxed runs (agents.claude.sandbox_mcp is off)")
+	for name, peer := range map[string]*fakeRuns{
+		"at the call": {err: refusal},
+		"as an event": {events: []*agentv1.Event{{Kind: agent.EventError, Text: refusal.Error()}}},
+	} {
+		d.Client = peer
+		_, err := DispatchFix(t.Context(), d, ft, gradeF)
+		if !errors.Is(err, ErrPeerMCP) || !strings.Contains(err.Error(), "agents.claude.sandbox_mcp") || !strings.Contains(err.Error(), "box") {
+			t.Errorf("%s: %v, want ErrPeerMCP naming the peer and the setting", name, err)
+		}
+	}
+}
+
+// A pruned mirror under rows that hold the fix is refused through the commits table.
+func TestLeakThroughTheLakeRows(t *testing.T) {
+	r, base, fix := fixRepo(t)
+	l := laketest.TempLake(t)
+	mirror, err := CutLake(t.Context(), l, FixTask{RepoURL: "https://example.com/acme/f.git", Source: r.Dir, Base: fix, Fix: "0000000000000000000000000000000000000000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(mirror); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, "", "init", "-q", "--bare", mirror) // pruned: no objects, the rows remain
+	if err := NoLeak(t.Context(), mirror, fix); err != nil {
+		t.Fatalf("the pruned mirror alone: %v", err)
+	}
+	if err := NoLeakLake(t.Context(), l, fix); !errors.Is(err, ErrLeak) {
+		t.Errorf("rows with the fix: %v, want ErrLeak", err)
+	}
+	if err := NoLeakLake(t.Context(), l, base[:39]+"0"); err != nil {
+		t.Errorf("a commit the lake lacks: %v", err)
+	}
+	peer := &fakeRuns{}
+	_, err = DispatchFix(t.Context(), FixDispatch{Client: peer, Peer: "p", Mirror: mirror, Lake: l}, FixTask{Base: base, Fix: fix}, gradeF)
+	if !errors.Is(err, ErrLeak) || len(peer.got) != 0 {
+		t.Errorf("dispatch: %v, %d calls", err, len(peer.got))
+	}
+}
+
+// The fix reachable only through a tag, or only through another branch name, is a leak; and a
+// source that keeps the fix that way still gives a cut without it.
+func TestLeakViaTagAndOtherBranch(t *testing.T) {
+	r, base, fix := fixRepo(t)
+	gittest.Git(t, r.Dir, "branch", "-q", "feature/fix", fix)
+	gittest.Git(t, r.Dir, "tag", "v1", fix)
+	gittest.Git(t, r.Dir, "reset", "-q", "--hard", base) // main no longer reaches the fix
+	for _, ref := range []string{"refs/tags/v1", "refs/heads/feature/fix"} {
+		m := filepath.Join(t.TempDir(), "m.git")
+		gittest.Git(t, "", "init", "-q", "--bare", m)
+		gittest.Git(t, r.Dir, "push", "-q", m, base+":refs/heads/main", fix+":"+ref)
+		if err := NoLeak(t.Context(), m, fix); !errors.Is(err, ErrLeak) {
+			t.Errorf("fix only at %s: %v, want ErrLeak", ref, err)
+		}
+	}
+	l := laketest.TempLake(t)
+	if _, err := CutLake(t.Context(), l, FixTask{RepoURL: "https://example.com/acme/f.git", Source: r.Dir, Base: base, Fix: fix}); err != nil {
+		t.Errorf("the cut of a source with a tag and a branch at the fix: %v", err)
+	}
 }

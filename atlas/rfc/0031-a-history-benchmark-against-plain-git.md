@@ -340,7 +340,16 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
   full crawl made once keeps the object after refs move). `CutLake` checks the cut and the lake, and
   `DispatchFix` checks again before it calls the peer, so no run starts on a leaking lake. A lake that
   already holds the repository in full is refused; use a new lake.
-- Not built here: symbol parsing of the cut (the MCP symbol tools answer from the derived models only),
-  and the wiring in the fix family itself, which lives in PR 1250.
+- The MCP opt-in is an AND (issue 1313): `DispatchFix` sets `mcp`, but the peer must also have
+  `agents.claude.sandbox_mcp` on, or it refuses the run with FAILED_PRECONDITION. The bench operator
+  turns that setting on at the peer; `DispatchFix` turns the refusal into `ErrPeerMCP`, which names the
+  peer and the setting.
+- The guard also reads the lake's `repo_commits` rows (`NoLeakLake`), so a pruned mirror under rows
+  that hold the fix is refused; a fix reachable only by a tag or another branch name is in the mirror
+  and refused too (tested). `FixDispatch.Lake` is required.
+- One tail for the bench's crawls: `syncer.RunRow` (crawl, derive, parse, catalog row) and
+  `crawl.Input.WithIdentity` serve both `benchSync` (cli/bench.go, which reuses the repository) and
+  `CutLake` (a fresh cut). The cut is now parsed too.
+- Not built here: the wiring in the fix family itself, which lives in PR 1250.
 
 Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: the repository's https URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
