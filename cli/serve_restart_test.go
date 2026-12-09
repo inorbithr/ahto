@@ -11,6 +11,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // What runs the gateway is read from facts the process has.
@@ -57,6 +59,12 @@ func TestRestartBlocked(t *testing.T) {
 // gateway not run by serve) and public as AHTO_PUBLIC, and hands its router to check.
 func runRestart(t *testing.T, rs *restarter, public string, check func(h http.Handler)) {
 	t.Helper()
+	runGateway(t, rs, public, func(g *protocol.Gateway) { check(g.Router()) })
+}
+
+// runGateway builds the gateway as `ahto serve` does and hands it to check.
+func runGateway(t *testing.T, rs *restarter, public string, check func(g *protocol.Gateway)) {
+	t.Helper()
 	t.Setenv(EnvPrefix+"PUBLIC", public)
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
@@ -71,7 +79,7 @@ func runRestart(t *testing.T, rs *restarter, public string, check func(h http.Ha
 				return err
 			}
 			defer closeAll()
-			check(g.Router())
+			check(g)
 			return nil
 		},
 	}
