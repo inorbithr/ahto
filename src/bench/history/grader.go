@@ -99,8 +99,8 @@ func removeHome(home string) {
 
 // newView is the view of a run in dir: the clone and the grader's HOME, the toolchain, and an
 // empty folder for the new root. The folders of the user's home stay out; hide names more.
-func (b *bench) newView(dir, home string, tc toolchain) (confine.View, func(), error) {
-	return confine.View{RW: []string{dir, home}, RO: tc.ro}.Prepare(append(confine.HostHomes(), b.hide...))
+func (b *bench) newView(dir, home string, tc toolchain) (confine.View, error) {
+	return confine.View{RW: []string{dir, home}, RO: tc.ro}.Clean(append(confine.HostHomes(), b.hide...))
 }
 
 // prefetchFix fetches what t's tests need from the network into the run's grader HOME. It runs
@@ -122,12 +122,11 @@ func (b *bench) prefetchFix(ctx context.Context, t Task, dir string) error {
 		removeHome(home)
 		return err
 	}
-	v, done, err := b.newView(dir, home, tc)
+	v, err := b.newView(dir, home, tc)
 	if err != nil {
 		removeHome(home)
 		return err
 	}
-	defer done()
 	// With the network (it fetches) but in the same view as the grader.
 	cmd, err := graderCmd(ctx, l.prefetch, dir, graderEnv(os.Environ(), t, home, tc, true), v, true)
 	if err != nil {
@@ -164,17 +163,12 @@ func graderCmd(ctx context.Context, script, dir string, env []string, v confine.
 }
 
 // probeCmd runs script in a view of dir alone, for the checks at setup.
-func probeCmd(ctx context.Context, script, dir string, rw []string, open bool) (*exec.Cmd, func(), error) {
-	v, done, err := confine.View{RW: rw}.Prepare(confine.HostHomes())
+func probeCmd(ctx context.Context, script, dir string, rw []string, open bool) (*exec.Cmd, error) {
+	v, err := confine.View{RW: rw}.Clean(confine.HostHomes())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	cmd, err := graderCmd(ctx, script, dir, []string{"PATH=" + confine.SystemPath}, v, open)
-	if err != nil {
-		done()
-		return nil, nil, err
-	}
-	return cmd, done, nil
+	return graderCmd(ctx, script, dir, []string{"PATH=" + confine.SystemPath}, v, open)
 }
 
 // runCode runs cmd, and says its exit code; an error is a command that did not run at all.
@@ -217,11 +211,10 @@ func CheckGraderNetwork(ctx context.Context) error {
 			return 0, err
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
-		cmd, done, err := probeCmd(ctx, script, tmp, []string{tmp}, open)
+		cmd, err := probeCmd(ctx, script, tmp, []string{tmp}, open)
 		if err != nil {
 			return 0, err
 		}
-		defer done()
 		return runCode(cmd)
 	}
 	if code, err := exit(true); err != nil {
@@ -264,11 +257,10 @@ func CheckGraderConfinement(ctx context.Context, open bool) error {
 		clone, canary, outside)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd, done, err := probeCmd(ctx, script, clone, []string{clone}, open)
+	cmd, err := probeCmd(ctx, script, clone, []string{clone}, open)
 	if err != nil {
 		return fmt.Errorf("%w: %w", confine.ErrNoConfinement, err)
 	}
-	defer done()
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	code, err := runCode(cmd)
@@ -341,11 +333,10 @@ func (b *bench) runGrader(ctx context.Context, t Task, dir string) (string, bool
 	if err != nil {
 		return err.Error(), false
 	}
-	v, done, err := b.newView(dir, home, tc)
+	v, err := b.newView(dir, home, tc)
 	if err != nil {
 		return err.Error(), false
 	}
-	defer done()
 	cmd, err := graderCmd(ctx, t.TestCmd, dir, graderEnv(os.Environ(), t, home, tc, false), v, b.f.GraderNetworkOpen)
 	if err != nil {
 		return err.Error(), false

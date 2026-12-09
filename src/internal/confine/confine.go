@@ -1,9 +1,9 @@
 // Package confine runs a command with a view of the host and not the host. The fix
 // family's grader runs code the agent wrote, so it sees: its clone and its own HOME
 // (read-write), its toolchain (read-only) and the system's read-only folders, nothing of the
-// user's home (RFC 0031, issue 1355, PR 1373). confine_linux.go builds the view with user,
-// mount, pid, IPC and UTS namespaces; confine_darwin.go with a sandbox-exec profile. Where
-// neither works the command is refused.
+// user's home (RFC 0031, issue 1355, PR 1373). confine_linux.go builds the view with
+// bubblewrap (user, mount, pid, IPC and UTS namespaces); confine_darwin.go with a sandbox-exec
+// profile. Where neither works the command is refused.
 package confine
 
 import (
@@ -24,9 +24,8 @@ var ErrNoConfinement = errors.New("the grader's view of the files cannot be rest
 
 // View is what the grader can see of the host's files, beside the system's read-only folders.
 type View struct {
-	RW   []string // the clone and the grader's HOME
-	RO   []string // the toolchain
-	Root string   // Linux: an empty folder of ours the new root is built on (Prepare makes it)
+	RW []string // the clone and the grader's HOME
+	RO []string // the toolchain
 }
 
 // HostHomes are the folders that must stay hidden: the home of this process's user, from
@@ -110,19 +109,4 @@ func (v View) Clean(forbid []string) (View, error) {
 	}
 	v.RW, v.RO = rw, kept
 	return v, nil
-}
-
-// Prepare is Clean and a new empty folder for Root. done removes the folder.
-func (v View) Prepare(forbid []string) (View, func(), error) {
-	root, err := os.MkdirTemp("", "confine-root-")
-	if err != nil {
-		return View{}, nil, err
-	}
-	c, err := v.Clean(forbid)
-	if err != nil {
-		_ = os.RemoveAll(root)
-		return View{}, nil, err
-	}
-	c.Root = root
-	return c, func() { _ = os.RemoveAll(root) }, nil
 }

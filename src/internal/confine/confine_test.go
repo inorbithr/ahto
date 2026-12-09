@@ -76,11 +76,10 @@ func newWorld(t *testing.T) world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, done, err := View{RW: []string{w.clone, w.home}, RO: []string{exe}}.Prepare([]string{w.fakeHome})
+	v, err := View{RW: []string{w.clone, w.home}, RO: []string{exe}}.Clean([]string{w.fakeHome})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(done)
 	w.v = v
 	return w
 }
@@ -160,11 +159,10 @@ func TestViewReadOnlyIsReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe, _ := os.Executable()
-	v, done, err := View{RW: []string{w.clone}, RO: []string{exe, tool}}.Prepare([]string{w.fakeHome})
+	v, err := View{RW: []string{w.clone}, RO: []string{exe, tool}}.Clean([]string{w.fakeHome})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer done()
 	w.v = v
 	for _, c := range []struct {
 		what, path string

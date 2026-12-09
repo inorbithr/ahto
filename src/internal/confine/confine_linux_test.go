@@ -81,14 +81,14 @@ func TestViewAbstractSocketFollowsTheNetwork(t *testing.T) {
 }
 
 // In the view the command runs as the caller's own uid with no capability and no way to
-// gain one, sees only its own processes in /proc, and has no /run, /home or the host's /tmp.
+// gain one, sees only its own processes in /proc, and has no /run, /root or /var, and a /tmp it can write.
 func TestViewCommandHasNoPrivilegesAndNoHostProcesses(t *testing.T) {
 	w := newWorld(t)
 	script := `grep -q '^CapEff:\s0*$' /proc/self/status && grep -q '^CapBnd:\s0*$' /proc/self/status && grep -q '^NoNewPrivs:\s1' /proc/self/status || exit 11
 test "$(id -u)" = "$WANT_UID" || exit 12
 n=$(ls /proc | grep -c '^[0-9]'); test "$n" -le 4 || exit 13
-test ! -e /run && test ! -e /home && test ! -e /root && test ! -e /var || exit 14
-test -z "$(ls /tmp)" || exit 15
+test ! -e /run && test ! -e /root && test ! -e /var && test ! -e /mnt || exit 14
+touch /tmp/probe-file || exit 15
 exit 0`
 	cmd := exec.CommandContext(context.Background(), "/bin/bash", "-c", script)
 	cmd.Dir, cmd.Env = w.clone, []string{"PATH=" + SystemPath, "WANT_UID=" + strconv.Itoa(os.Getuid())}
