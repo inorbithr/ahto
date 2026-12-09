@@ -1029,6 +1029,11 @@ func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Contex
 	}
 }
 
+// stdioWarmWait is how long `ahto serve --stdio` and the bench's local gateway wait for the
+// heads of every repository before they take calls: no port or probe tells their callers to
+// wait, so they do not answer a cold repository Unavailable (the old --warm-wait default).
+const stdioWarmWait = 2 * time.Minute
+
 // awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
 // closes) or max has passed, so the first calls find every default branch head ready. It
 // answers false when the process is stopped while it waits (a clean stop: the port never
@@ -1097,7 +1102,11 @@ func ServeCommand() *ucli.Command {
 					return err
 				}
 				defer closeAll()
-				start()
+				// A stdio client sends its first call at once and has no readiness probe:
+				// wait for the heads like the port-closed serve did (#1422), then read.
+				if !awaitWarm(ctx, start(), stdioWarmWait) {
+					return nil
+				}
 				in, out := cmd.Root().Reader, cmd.Root().Writer
 				if in == nil {
 					in = os.Stdin

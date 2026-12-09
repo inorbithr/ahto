@@ -110,3 +110,12 @@ across manifests of one process, `InheritHeads`). Keeping the chain and `head_re
 by snapshot id in the lake, and running `WarmChain` with bounded parallelism, are the two
 candidates; a `debug` timing per step (the log already has them) on the demo says which
 part of the 129 s is which.
+
+Review follow-up (2026-12-10): the still-reading answer is for the network surface of
+`ahto serve`, whose port opens at once and has `/readyz`. Callers that have no probe and call
+at once now wait for the heads (`Warmed`) instead of being answered Unavailable:
+`ahto query-service` (`queryservice.Serve` takes calls only after `Warmed`; its connections
+wait in the listener backlog; ahto-light is its client, and TestLightTypedCalls and
+TestLightTypedReadRpcs failed on it), `ahto serve --stdio` and the bench's local gateway
+(`awaitWarm`, 2 minutes, the old `--warm-wait` default). Not a test-only fixture issue.
+The get_file benches wait for `Warmed` before the timed read.

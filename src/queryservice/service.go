@@ -387,6 +387,15 @@ func (s *Service) Serve(ctx context.Context, lis net.Listener) error {
 	if s.opts.TLS != nil {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(s.opts.TLS)))
 	}
+	// The service has no readiness probe and its clients (ahto-light) call as soon as they
+	// connect, so it takes calls only once the heads are loaded (source.Server.Warmed): a
+	// connection made earlier waits in the listener's backlog and is not answered
+	// Unavailable (stillReading is for `ahto serve`, whose port opens at once, #1422).
+	select {
+	case <-s.src.Warmed():
+	case <-ctx.Done():
+		return nil
+	}
 	g := grpc.NewServer(opts...)
 	flight.RegisterFlightServiceServer(g, actions{flightsql.NewFlightServer(s), s})
 	hs := health.NewServer()
