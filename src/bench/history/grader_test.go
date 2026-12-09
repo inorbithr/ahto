@@ -248,12 +248,12 @@ func TestBenchDropsSignInExtrasFromClaude(t *testing.T) {
 func unconfinedForTest(t *testing.T) *confineLog {
 	t.Helper()
 	l := &confineLog{}
-	oldCmd, oldFiles, oldNet, oldOS, oldHome := confineCmd, checkConfinement, checkNetwork, hostOS, checkHome
+	oldCmd, oldFiles, oldNet, oldOS, oldHome := confineCmd, checkConfinement, checkNetwork, hostOS, checkAccount
 	t.Cleanup(func() {
-		confineCmd, checkConfinement, checkNetwork, hostOS, checkHome = oldCmd, oldFiles, oldNet, oldOS, oldHome
+		confineCmd, checkConfinement, checkNetwork, hostOS, checkAccount = oldCmd, oldFiles, oldNet, oldOS, oldHome
 	})
 	hostOS = "linux"
-	checkHome = func(string, string, string, string) error { return nil }
+	checkAccount = func(string, []string) error { return nil }
 	confineCmd = func(cmd *exec.Cmd, _ confine.View, open bool) error {
 		l.mu.Lock()
 		defer l.mu.Unlock()

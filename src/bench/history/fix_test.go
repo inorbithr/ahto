@@ -57,7 +57,7 @@ func TestGradeFix(t *testing.T) {
 	clone := func() string {
 		dir := filepath.Join(root, "clone-"+t.Name()+base[:4])
 		_ = os.RemoveAll(dir)
-		gitT(t, root, "clone", "-q", src, dir)
+		gitT(t, root, "clone", "-q", "--no-hardlinks", src, dir)
 		gitT(t, dir, "checkout", "-q", "--detach", base)
 		return dir
 	}

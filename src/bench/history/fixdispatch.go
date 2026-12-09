@@ -112,7 +112,7 @@ type FixResult struct {
 
 // gitDir runs git in dir.
 func gitDir(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput() //nolint:gosec // git with arguments the bench builds
+	out, err := safeGit(ctx, dir, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 

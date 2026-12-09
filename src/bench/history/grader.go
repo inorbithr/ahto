@@ -215,6 +215,9 @@ func (b *bench) newView(dir, home string, tc toolchain) (confine.View, error) {
 	if err := plainHome(home); err != nil {
 		return confine.View{}, err
 	}
+	if err := tc.verify(); err != nil { // the folders bound read-only are the ones resolved before the agent ran
+		return confine.View{}, err
+	}
 	return confine.View{RW: []string{dir, home}, RO: tc.ro}.Clean(append(confine.HostHomes(), b.hide...))
 }
 

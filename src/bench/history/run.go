@@ -196,6 +196,39 @@ func writeToken(f RunOptions) string {
 	return lakedir.ReadWriteToken(f.Lake)
 }
 
+// serialForFix is the number of runs at once: 1 when ts has a fix task, else parallel. One agent
+// at a time, because another live agent of the same user could swap a sibling run's folders (its
+// root, home or prefetch) while the bench uses them, and the runs share one user, so no folder
+// is one the others cannot name.
+func serialForFix(ts []Task, parallel int, w io.Writer) int {
+	if hasFix(ts) && parallel > 1 {
+		_, _ = fmt.Fprintf(w, "fix tasks: -parallel %d is set to 1 (agents of one user could reach each other's run folders)\n", parallel)
+		return 1
+	}
+	return parallel
+}
+
+// openResults opens the results file for appending. A file with a fix run in it is the owner's
+// alone (0600, also when it exists): what an agent printed or said in a run on a shared host
+// may quote a file of the account. Other results are made to be shared.
+func openResults(path string, ts []Task) (*os.File, error) {
+	mode := os.FileMode(0o644)
+	if hasFix(ts) {
+		mode = 0o600
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, mode) //nolint:gosec // results; 0600 when a fix run is in them
+	if err != nil {
+		return nil, err
+	}
+	if mode == 0o600 {
+		if err := f.Chmod(mode); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
 // ErrCap stops a run before its next run could take the spent dollars past MaxUSD.
 var ErrCap = errors.New("the next run could cross the dollar cap")
 
@@ -301,6 +334,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if len(ts) == 0 {
 		return errors.New("no tasks selected")
 	}
+	if err := scrubSelf(ts); err != nil { // a fix run's own environment is not for the agent to read
+		return fmt.Errorf("starting the bench with a scrubbed environment: %w", err)
+	}
 	truths, err := Truths(ctx, f.Lake, ts)
 	if err != nil {
 		return err
@@ -354,6 +390,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if err := b.setupBenchHome(ts); err != nil {
 		return err
 	}
+	f.Parallel = serialForFix(ts, f.Parallel, stderr)
 	if err := b.setupScratch(ts); err != nil {
 		return err
 	}
@@ -434,7 +471,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	}
 	_, _ = fmt.Fprintf(stderr, "%d runs to do, %d already in %s\n", len(jobs), len(done), f.Out)
 
-	out, err := os.OpenFile(f.Out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // results to share, not secrets
+	out, err := openResults(f.Out, ts)
 	if err != nil {
 		return err
 	}
@@ -692,7 +729,9 @@ func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, 
 			rec.Trace = append(rec.Trace, Step{Tool: e.Tool.Name, Input: shorten(string(e.Tool.Input), 400)})
 		case agent.EventToolResult:
 			if i, ok := steps[e.Tool.ID]; ok {
-				rec.Trace[i].Output = shorten(e.Tool.Output, 300)
+				if t.Family != Fix { // a fix run's tool output can quote a file of the account: never kept
+					rec.Trace[i].Output = shorten(e.Tool.Output, 300)
+				}
 				rec.Trace[i].Error = e.Tool.IsError
 			}
 			if e.Tool.IsError {
@@ -788,6 +827,9 @@ func linkClones(work string, ts []Task, clones map[string]string) (map[string]st
 // checkClone says whether a clone is still as makeClones left it: HEAD at the pin, no ref
 // (the default branch was never born), no FETCH_HEAD, and no file changed or added.
 func checkClone(ctx context.Context, dir, pin string, allow ...string) error {
+	if err := checkCloneConfig(ctx, dir); err != nil { // before any git runs in a folder the agent could write
+		return err
+	}
 	head, err := gitOut(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("%s: HEAD: %w", dir, err)
@@ -834,7 +876,10 @@ func cloneAt(ctx context.Context, lake string, t RepoAt, dir string, stderr io.W
 }
 
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output() //nolint:gosec // as above
+	if err := checkCloneConfig(ctx, dir); err != nil { // a filter or textconv in the config would run: no flag names them
+		return "", err
+	}
+	out, err := safeGit(ctx, dir, args...).Output()
 	return strings.TrimSpace(string(out)), err
 }
 

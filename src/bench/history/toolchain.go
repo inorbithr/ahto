@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,36 @@ type toolchain struct {
 	bins []string // the folders of the tools: the grader's PATH, ahead of the system's
 	ro   []string // folders bound read-only into the view
 	env  []string // GOROOT or RUSTUP_HOME, resolved
+	// real is each folder of bins and ro with its symbolic links resolved at setup, before any
+	// agent ran; verify compares them again when a view is made.
+	real map[string]string
+}
+
+// pin records the resolved real path of every folder of the toolchain.
+func (tc *toolchain) pin() {
+	tc.real = map[string]string{}
+	for _, d := range append(slices.Clone(tc.bins), tc.ro...) {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			tc.real[d] = r
+		} else {
+			tc.real[d] = ""
+		}
+	}
+}
+
+// verify refuses a toolchain folder that is not the one resolved at setup: the agent runs as the
+// user who owns these folders, and could have repointed a link or replaced a folder.
+func (tc toolchain) verify() error {
+	for d, want := range tc.real {
+		got, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			got = ""
+		}
+		if got != want {
+			return fmt.Errorf("the toolchain folder %s resolves to %q, not %q as at setup", d, got, want)
+		}
+	}
+	return nil
 }
 
 // toolNames are the programs a language's prefetch and tests start from. optional ones are
@@ -134,6 +165,7 @@ func resolveToolchain(ctx context.Context, lang, dir string, parent []string) (t
 			tc.ro = append(tc.ro, home)
 		}
 	}
+	tc.pin()
 	return tc, nil
 }
 

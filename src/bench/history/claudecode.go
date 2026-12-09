@@ -482,6 +482,12 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 	if len(ts) == 0 {
 		return errors.New("no tasks selected")
 	}
+	if hasFix(ts) {
+		// This path runs the agent in the shared clones and runs git on them afterwards, on the
+		// host and unconfined; it has no prefetch, no grader view and no bench-home check. A fix
+		// task goes through `bench history run` (RFC 0031, issue 1355).
+		return errors.New("fix tasks are not run by claude-code: use `bench history run`, whose fix path has the account check, the confined grader and a clone per run")
+	}
 	if o.Binary == "" {
 		o.Binary = "claude"
 	}
@@ -528,7 +534,7 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 	for _, r := range old {
 		done[r.key()] = true
 	}
-	out, err := os.OpenFile(o.Out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // results to share, not secrets
+	out, err := openResults(o.Out, ts)
 	if err != nil {
 		return err
 	}

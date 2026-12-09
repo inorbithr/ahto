@@ -10,6 +10,7 @@ package scratchgw
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -117,7 +118,7 @@ func Start(ctx context.Context, o Options) (*Gateway, error) {
 		return nil, err
 	}
 	pidFile := filepath.Join(o.Dir, PIDFile)
-	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	_ = writePID(ctx, o.Dir, cmd.Process.Pid, addr)
 	g := &Gateway{URL: "http://" + addr, Addr: addr, cancel: cancel, done: make(chan struct{}), out: out, pidFile: pidFile}
 	go func() {
 		// How the gateway ended goes to its own log, so a crash shows in Log() and LogTail.
@@ -237,10 +238,64 @@ func LogTail(log string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// KillStale kills a scratch gateway a bench that died without cleanup left behind: the
-// process named by the pid file in dir, when it is still an `<bin> serve`. Linux children
-// also die with their parent (Pdeathsig); elsewhere, and after a SIGKILL of the bench on a
-// system where the signal did not reach them, this is the cleanup.
+// pidRecord is what the pid file holds: the child's identity, so a stale file can never name
+// another program's process (a pid is reused; the real gateway also runs `ahto serve`).
+type pidRecord struct {
+	PID   int    `json:"pid"`
+	Start string `json:"start"` // `ps -o lstart=` of the child when it was started
+	Addr  string `json:"addr"`  // its --listen address
+	Dir   string `json:"dir"`   // its folder, which is also its working directory
+}
+
+// ps is the output of `ps -o <field>= -p pid` with the C locale, trimmed.
+func ps(ctx context.Context, field string, pid int) (string, error) {
+	cmd := exec.CommandContext(ctx, "ps", "-o", field+"=", "-p", strconv.Itoa(pid)) //nolint:gosec // a pid read from our own file
+	cmd.Env = []string{"LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// procCwd is the working directory of pid with its links resolved: /proc where there is one,
+// else lsof. It is "" when it cannot be told, and KillStale then kills nothing.
+func procCwd(ctx context.Context, pid int) string {
+	if p, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd"); err == nil {
+		r, _ := filepath.EvalSymlinks(p)
+		return r
+	}
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-p", strconv.Itoa(pid), "-Fn").Output() //nolint:gosec // a pid read from our own file
+	if err != nil {
+		return ""
+	}
+	for l := range strings.SplitSeq(string(out), "\n") {
+		if p, ok := strings.CutPrefix(l, "n"); ok {
+			r, _ := filepath.EvalSymlinks(p)
+			return r
+		}
+	}
+	return ""
+}
+
+// writePID records the child's identity in dir's pid file.
+func writePID(ctx context.Context, dir string, pid int, addr string) string {
+	start, err := ps(ctx, "lstart", pid)
+	if err != nil || start == "" {
+		return "" // no identity, so nothing for KillStale to trust: it will kill nothing
+	}
+	b, _ := json.Marshal(pidRecord{PID: pid, Start: start, Addr: addr, Dir: dir})
+	f := filepath.Join(dir, PIDFile)
+	_ = os.WriteFile(f, b, 0o600)
+	return f
+}
+
+// KillStale kills a scratch gateway a bench that died without cleanup left behind. It kills the
+// process named by the pid file in dir only when ALL of this holds: the process started at the
+// time the file records (a reused pid started later); its command line is exactly
+// `<bin> serve --listen <the recorded address> ...` (the real gateway listens elsewhere); and its
+// working directory is dir itself (the scratch folder, which is cmd.Dir; `ahto serve` takes the
+// folder from its environment and not from an argument, so the working directory is where the
+// folder shows). Anything else, or anything that cannot be told, is left alone. Linux children
+// also die with their parent (Pdeathsig); elsewhere, and after a SIGKILL of the bench, this is
+// the cleanup.
 func KillStale(dir, bin string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -248,17 +303,34 @@ func KillStale(dir, bin string) {
 	if err != nil {
 		return
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || pid <= 1 {
+	var rec pidRecord
+	if json.Unmarshal(raw, &rec) != nil || rec.PID <= 1 || rec.Start == "" || rec.Addr == "" {
 		return
 	}
-	out, err := exec.CommandContext(ctx, "ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a pid read from our own file
-	if err != nil || !strings.Contains(string(out), bin) || !strings.Contains(string(out), " serve ") {
-		return // gone, or the pid is another program's now
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return
 	}
-	_ = procgroup.Signal(pid, 9)
+	if recDir, err := filepath.EvalSymlinks(rec.Dir); err != nil || recDir != realDir {
+		return
+	}
+	if start, err := ps(ctx, "lstart", rec.PID); err != nil || start != rec.Start {
+		return // gone, or the pid is another process's now
+	}
+	cmd, err := ps(ctx, "command", rec.PID)
+	if err != nil {
+		return
+	}
+	f := strings.Fields(cmd)
+	if len(f) < 4 || f[0] != bin || f[1] != "serve" || f[2] != "--listen" || f[3] != rec.Addr {
+		return
+	}
+	if procCwd(ctx, rec.PID) != realDir {
+		return
+	}
+	_ = procgroup.Signal(rec.PID, 9)
 	for range 50 {
-		if exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid)).Run() != nil { //nolint:gosec // as above
+		if exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(rec.PID)).Run() != nil { //nolint:gosec // as above
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

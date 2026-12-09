@@ -744,3 +744,112 @@ Proof, Mac, 2026-12-09: `go test -tags=duckdb_arrow -race -count=2` of `./src/be
 ./src/internal/confine/ ./src/internal/procgroup/ ./src/agent/`, and golangci-lint on those packages (results
 in the PR). Not proven: the two Pdeathsig tests and the real-bwrap tests on Linux before the confinement job
 runs them; a real `claude` run under `-bench-home`; what the CLI's own sandbox lets the agent write.
+
+## Update 2026-12-09: the third security read (PR 1373)
+
+Asked: a third read held PR 1373 narrowly. Confirmed fixed: the grader's home after the agent, the
+`writeUnder` links, Linux-only real runs, the toolchain seal and `StartPinned`; the workflow audit passed.
+Three rounds showed that an unconfined agent on a shared account cannot be made safe by denylists, so the
+direction changed: a real fix run now REQUIRES a dedicated account, and the denylist is only defence in depth.
+
+Found and decided, each line a fact from the code or a run:
+
+0. `.github/workflows/confine.yml` paths now include `docs/bench-baseline.md` (a test reads it). Re `StartPinned`:
+   the children it starts (the scratch gateways, the agent CLIs) have Pdeathsig tied to the thread that started
+   them (`procgroup/hold.go`); the exec of a gateway restart (ADR 0069) is expected to end them, see the line
+   added to that ADR (not run here).
+1. The account (`benchhome.go`, `checkAccount`, called for every fix run by `setupBenchHome`): refused unless
+   (a) `$HOME` and the account database's home are exactly `-bench-home`; (b) the home holds only an
+   ALLOWLIST (`homeAllowed`, below) plus the bench's own files (`-work`, `-out`, `-scratch-lake`, `-lake`,
+   `-peer-lake` when under the home) plus `CLAUDE_CONFIG_DIR` (strictly under the home); an unexpected entry is
+   refused by name, and an allowed entry that is a symbolic link is refused; (c) the account has no group but
+   its primary one (`os/user` `GroupIds` and `os.Getgroups` both, `checkBenchGroups`); (d) every XDG variable
+   the claude child gets (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`;
+   `XDG_RUNTIME_DIR` is dropped) is unset or resolves under the home, and has no `ahto` folder under a data or
+   config home (`checkXDG`). The denylist `credentialPaths` stays and now also names `.local/share/ahto` (node
+   key, admin key, write-token file), `.config/ahto` and `.inorbit`; it runs before the allowlist.
+   Allowlist entries (relative to the home; each covers what is under it): `.bashrc`, `.bash_logout`,
+   `.profile` (what `useradd -m` copies from /etc/skel), `.local/bin`, `.local/share/mise`, `.config/mise`,
+   `.cache/mise`, `.cache/go-build`, `.cache/uv`. Tests: `TestBenchHomeAllowlist` (fake homes: every allowed
+   entry passes; `notes.txt`, `Documents/`, other folders under `.config`, `.local/share` and `.cache`,
+   ahto's key and config, `.inorbit`, a stray `work/` are each refused by name; a link at `.local/bin` is
+   refused; an own path elsewhere adds nothing), `TestBenchGroups`, `TestBenchXDG`,
+   `TestCheckAccountRefusesThisUser`, `TestCheckBenchHome` (the denylist rows, now with the new paths).
+2. Hard links: `gradeFix` first calls `refuseHardLinks` (`fix.go`): a walk of the whole clone, `.git` included,
+   that refuses any regular file with more than one name. Test `TestHardLinkInCloneIsRefused` (the test
+   command never runs; the file outside keeps its content; a clean clone is graded).
+3. A fix run's trace keeps the calls and drops what the tools printed (`execute`, `run.go`); the results file
+   of a run with a fix task is opened 0600 and chmod-ed to 0600 when it existed (`openResults`, also for
+   `RunClaudeCode`). Tests `TestFixTraceDropsToolOutput`, `TestResultsFileModes`.
+4. `RunClaudeCode` refuses any fix task (it ran the agent in shared clones and ran git on them
+   afterwards, with no prefetch, no grader view and no account check). Every git the host runs in a folder goes
+   through `safeGit` (`gitsafe.go`; `gitOut` and `gitDir` were two copies and now use it): `-c
+   core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.external= -c core.attributesFile=/dev/null` and
+   more, no global or system config, an environment of PATH and the locale, no optional locks. Filters and
+   textconv have no flag that names them, so `checkCloneConfig` refuses a clone whose own `.git/config` holds a
+   key `git init` does not write (read with `git config --file`, which runs nothing from the repository), in
+   `gitOut` and in `checkClone`. The calls found by grep: `gitOut` (`makeClones`, `checkClone`, both
+   clones of the non-fix arms), `gitDir` (the mirror and the cut), `git clone` of a clean clone (`runFix`,
+   `gradePatch`; their source is the bench's own clone the agent never touched), `git show` on the mirror
+   (`gradeFix`). Test `TestPlantedFsmonitorNeverRuns` (a planted `core.fsmonitor` and a planted clean filter,
+   each writing a canary: neither runs; a control showed that a plain `git status` runs the monitor) and
+   `TestClaudeCodeRefusesFixTasks`.
+5. `scratchgw.KillStale` kills only a process that matches the pid file in full: the pid file now holds the
+   pid, the process start time (`ps -o lstart=`), the `--listen` address and the folder; the process must
+   have started at that time, its command line must be exactly `<bin> serve --listen <that address>
+   ...`, and its working directory (which is the scratch folder, `cmd.Dir`; `ahto serve` takes the folder from
+   its environment and has no folder argument, so the working directory is where it shows) must be that
+   folder. What cannot be told is not killed. Test `TestKillStale` (a decoy that is this binary run as
+   `serve --listen <same address>` in another folder is not killed; nor a bare-pid file, nor a wrong start
+   time, address, folder or binary name; the real stale child is).
+6. `writeUnder` takes an `Lstat` of the root first (`TestWriteUnderRefusesRootLink`). `newView` verifies the
+   toolchain folders against the real paths recorded at setup (`toolchain.pin`, `verify`;
+   `TestNewViewVerifiesToolchain`). Parallel: a fix run is forced to `-parallel 1` (`serialForFix`, printed
+   at start; `TestFixRunsSerially`). This was chosen over a root per task that others cannot name because the
+   agents share one user, so no folder is unnameable to a sibling.
+7. The bench's own environment: `/proc/<pid>/environ` holds the environment the process started with and Go
+   cannot rewrite it, so a fix run starts by executing itself again (`syscall.Exec`) with `childenv.Tools` plus
+   `CLAUDE_CONFIG_DIR` and the graders' names (`benchenv.go`, `scrubOwnEnv`; never in a test binary). A secret
+   name, `AHTO_WRITE_TOKEN` and `SSH_AUTH_SOCK` do not pass; the write token is read from the file beside the
+   lake. Test `TestBenchEnvScrub` (the pure environment and the exec seam; the real exec is not run in a test).
+   The accepted-risk list is below.
+
+Accepted risk, complete (the owner sees it in the run ask; it is not a pass). The claude child of a fix run is
+not confined by a view. As the dedicated account it can:
+- write anywhere the account can write, including PATH shims and files the bench later runs unconfined
+  (the ahto binary and the claude binary if the account owns them: install them root-owned);
+- read the bench's own files: the sign-in (`CLAUDE_CONFIG_DIR`), the work, scratch and result folders and the
+  lake the bench reads, which holds the fix commits (the CLI's `Read` deny rule is the only guard for the
+  plain arm); what it reads goes to the model API;
+- read `/proc/<pid>/environ` and the command lines of the bench and of every process of the account (the
+  bench's environment is scrubbed at start, its arguments are not);
+- reach every loopback gateway, the scratch ones and any real one on the host, over the open network;
+- open `/run/user/<uid>` by path (`XDG_RUNTIME_DIR` is only dropped from its environment);
+- use a docker socket that is world-accessible (the account has no groups, so a group-owned one is closed);
+- read every world-readable file of other users;
+- use the network without limit: the CLI needs it, and its sandbox's rules are the CLI's, not ours;
+- run the repository's own code with the network at prefetch (`go mod download`, `uv`, `cargo fetch`), before
+  the agent, in the grader's view but with the network open.
+
+Proof, Mac, 2026-12-09: `go test -tags=duckdb_arrow -race -count=2 ./src/bench/history/ ./src/scratchgw/
+./src/internal/confine/... ./src/internal/procgroup/ ./src/agent/` pass (history 89 s); golangci-lint on
+`src/bench/history/...` and `src/scratchgw/...`. Not proven: the real `syscall.Exec` scrub on a fix run;
+`checkAccount` as a real dedicated account (no such account exists; the tests use fake homes); the Linux
+confinement job at this head.
+
+Draft owner steps for nevio-server (nothing is created; it needs an approved ask first):
+1. Create user `ahtobench`: `useradd --create-home --home-dir /home/ahtobench --shell /bin/bash
+   --user-group ahtobench` (no `-G`), `chmod 0700 /home/ahtobench`, `passwd -l ahtobench`, no sudoers entry, no
+   ssh keys. Check `id ahtobench` shows only its own group.
+2. Install, root-owned and read-only for it: the ahto binary at `/opt/ahtobench/bin/ahto` (also
+   `-scratch-bin`), the claude binary at a root-owned path it can run, `bwrap` (already at /usr/bin/bwrap).
+   Toolchains (go, uv, cargo): root-owned folders it can read, or a per-user mise under
+   `/home/ahtobench/.local/share/mise` and `.config/mise` (allowlisted).
+3. The owner signs in as that user: `sudo -iu ahtobench`, `export CLAUDE_CONFIG_DIR=$HOME/claude-signin`, then
+   the claude subscription sign-in. The folder is not named `.claude` or `.config/claude` (those are denylisted).
+4. Start as that user with `XDG_*` unset: `ahto bench history run -bench-home /home/ahtobench -work
+   /home/ahtobench/bench-work -out /home/ahtobench/bench-out/fix-runs.jsonl -scratch-lake
+   /home/ahtobench/bench-scratch -scratch-bin /opt/ahtobench/bin/ahto -only fix ...` (the lake and the tasks as for
+   any run).
+5. Remove afterwards: end its processes (`pkill -u ahtobench`), `userdel -r ahtobench`, delete `/opt/ahtobench`,
+   check `find / -xdev -nouser` and `getent passwd ahtobench` are empty.

@@ -2,6 +2,7 @@ package scratchgw
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,38 +152,124 @@ func TestRealChildListensOnLoopbackOnly(t *testing.T) {
 	}
 }
 
-// A child a dead bench left is killed from the pid file on the next start, and a pid that is
-// another program's now is not.
-func TestKillStale(t *testing.T) {
-	dir := privateDir(t)
-	cmd := exec.CommandContext(context.Background(), "/bin/sh", "-c", "sleep 30; sleep 1", "serve", "x") //nolint:gosec // a stand-in for a stale `ahto serve`
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+// TestMain lets the test binary stand in for `ahto serve`: started as `<binary> serve ...` with
+// SCRATCHGW_FAKE set, it only sleeps.
+func TestMain(m *testing.M) {
+	if os.Getenv("SCRATCHGW_FAKE") != "" && len(os.Args) > 1 && os.Args[1] == "serve" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// fakeServe starts the stand-in as `<this binary> serve --listen addr --otlp-listen off` in cwd.
+func fakeServe(t *testing.T, cwd, addr string) (*exec.Cmd, <-chan error) {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "serve", "--listen", addr, "--otlp-listen", "off") //nolint:gosec // the test binary itself
+	cmd.Dir, cmd.Env = cwd, append(os.Environ(), "SCRATCHGW_FAKE=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // as Start's children: KillStale kills the group
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	pidFile := filepath.Join(dir, PIDFile)
-	write := func(pid int) {
-		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), 0o600); err != nil {
+	return cmd, done
+}
+
+func alive(done <-chan error) bool {
+	select {
+	case <-done:
+		return false
+	default:
+		return true
+	}
+}
+
+// KillStale kills a child a dead bench left only when the pid file's identity matches in full:
+// the process start time, the exact command line with the recorded address, and the scratch
+// folder as its working directory. A decoy that looks like a real `ahto serve` (same binary,
+// same arguments) but sits elsewhere, listens elsewhere or started at another time must live.
+func TestKillStale(t *testing.T) {
+	dir := privateDir(t)
+	other := privateDir(t)
+	const addr = "127.0.0.1:41999"
+	bin, _ := os.Executable()
+	ctx := t.Context()
+
+	write := func(rec pidRecord) {
+		t.Helper()
+		b, _ := json.Marshal(rec)
+		if err := os.WriteFile(filepath.Join(dir, PIDFile), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(os.Getpid())
-	KillStale(dir, "/bin/sh") // this test process is no `/bin/sh ... serve`: it must live
-	write(cmd.Process.Pid)
-	KillStale(dir, "/nonexistent") // not our binary
-	select {
-	case err := <-done:
-		t.Fatalf("the stand-in was killed though the pid file named another binary: %v", err)
-	default:
+	// The decoy stands for the REAL gateway: this binary, `serve --listen`, but its own folder.
+	decoy, decoyDone := fakeServe(t, other, addr)
+	start, err := ps(ctx, "lstart", decoy.Process.Pid)
+	if err != nil {
+		t.Skipf("no ps -o lstart here: %v", err)
 	}
-	KillStale(dir, "/bin/sh")
+	waitCwd := func(pid int, want string) {
+		for range 100 {
+			if r, _ := filepath.EvalSymlinks(want); procCwd(ctx, pid) == r {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Skipf("cannot read the working directory of %d here", pid)
+	}
+	waitCwd(decoy.Process.Pid, other)
+	// 1. a pid file that names the decoy, with the scratch folder in it: the decoy's working
+	// directory is another folder, so it is not killed.
+	write(pidRecord{PID: decoy.Process.Pid, Start: start, Addr: addr, Dir: dir})
+	KillStale(dir, bin)
+	// 2. the old format (a bare pid) is not trusted either.
+	if err := os.WriteFile(filepath.Join(dir, PIDFile), []byte(strconv.Itoa(decoy.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	KillStale(dir, bin)
+	// 3. this test process is no `serve`.
+	write(pidRecord{PID: os.Getpid(), Start: start, Addr: addr, Dir: dir})
+	KillStale(dir, bin)
+	if !alive(decoyDone) {
+		t.Fatal("the decoy that looks like a real ahto serve was killed")
+	}
+
+	// The real stale child: in dir, at the recorded address.
+	stale, staleDone := fakeServe(t, dir, addr)
+	waitCwd(stale.Process.Pid, dir)
+	st, err := ps(ctx, "lstart", stale.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rec := range map[string]pidRecord{
+		"another start time": {PID: stale.Process.Pid, Start: "Mon Jan  1 00:00:00 2001", Addr: addr, Dir: dir},
+		"another address":    {PID: stale.Process.Pid, Start: st, Addr: "127.0.0.1:1", Dir: dir},
+		"another folder":     {PID: stale.Process.Pid, Start: st, Addr: addr, Dir: other},
+	} {
+		write(rec)
+		KillStale(dir, bin)
+		if !alive(staleDone) {
+			t.Fatalf("killed on a pid file with %s", name)
+		}
+	}
+	KillStale(dir, "/nonexistent") // not our binary
+	write(pidRecord{PID: stale.Process.Pid, Start: st, Addr: addr, Dir: dir})
+	if !alive(staleDone) {
+		t.Fatal("killed by another binary's name")
+	}
+	KillStale(dir, bin)
 	select {
-	case err := <-done:
-		t.Logf("the stale child ended: %v", err)
+	case <-staleDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stale child was not killed")
+	}
+	if !alive(decoyDone) {
+		t.Fatal("the decoy died with it")
 	}
 }

@@ -50,6 +50,9 @@ func (b *bench) runFix(ctx context.Context, rec Record, t Task, at agent.Task, a
 // gradeFix puts the fix commit's test files over the run's copy (writeUnder: the agent made
 // that folder, so no link in it is followed) and runs the task's test command there. It passes when the command exits zero; the answer is what it printed last.
 func (b *bench) gradeFix(ctx context.Context, t Task, dir string) (string, bool) {
+	if err := refuseHardLinks(dir); err != nil {
+		return err.Error(), false
+	}
 	mirror := mirrorOf(b.f.Lake, t).dir
 	for _, p := range t.Tests {
 		blob, err := exec.CommandContext(ctx, "git", "-C", mirror, "show", t.Fix+":"+p).Output() //nolint:gosec // git with the task's own paths
@@ -237,6 +240,9 @@ func writeUnder(root, rel string, data []byte) error {
 	if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("%q is not a path under the clone", rel)
 	}
+	if fi, err := os.Lstat(root); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("%s is not a plain folder (a link, or missing); the agent could have replaced it", root)
+	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	cur := root
 	for i, part := range parts {
@@ -269,4 +275,26 @@ func writeUnder(root, rel string, data []byte) error {
 		return err
 	}
 	return f.Close()
+}
+
+// refuseHardLinks walks the clone and refuses any regular file with more than one name. The
+// agent's Bash can hard-link a file of the account into the clone (link(2) needs no write access
+// to the file), and the grader binds the clone read-write, so the file could then be changed
+// through its second name. Symbolic links are not followed (the walk does not enter them).
+func refuseHardLinks(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if hardLinked(fi) {
+				return fmt.Errorf("%s has more than one name (a hard link): the clone is not graded", p)
+			}
+		}
+		return nil
+	})
 }
