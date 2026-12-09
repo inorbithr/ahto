@@ -115,7 +115,7 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs
