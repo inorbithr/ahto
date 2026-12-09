@@ -3,6 +3,7 @@
 // JSON is the gateway's protobuf JSON: snake case in bodies and in a google.rpc.Status `details`.
 
 import { ApiError, call, stream } from "./api.ts";
+import { localStore, type Store } from "./local.ts";
 import type { Connect } from "./watch.ts";
 
 export type StateKey = "backlog" | "ready" | "doing" | "review" | "done" | "dropped";
@@ -245,6 +246,55 @@ export function rollups(tasks: Task[]): Map<string, Roll> {
   };
   for (const t of tasks) if (!out.has(t.id)) walk(t.id);
   return out;
+}
+
+/** Which tasks the board lists: the level below the scope, or every level. */
+export type Scope = "children" | "tree";
+export const parseScope = (s: string | null | undefined): Scope | null => (s === "children" || s === "tree" ? s : null);
+
+/** How many cards a level may hold and still look like "one task": the board then opens one level deeper. */
+const FEW_CARDS = 3;
+
+/** The scope a board opens on when nobody chose one: the whole subtree when the level below the scope has few
+ *  cards and some of them have tasks inside (so a tree with one root does not look like one task), else the level. */
+export function defaultScope(tasks: Task[], scope: string): Scope {
+  const level = tasks.filter((t) => t.parent_id === scope);
+  if (!level.length || level.length > FEW_CARDS) return "children";
+  const ids = new Set(level.map((t) => t.id));
+  return tasks.some((t) => ids.has(t.parent_id)) ? "tree" : "children";
+}
+
+/** What an empty column says: when the tasks of its state sit below the level shown, how many and inside which
+ *  card of the level ("12 done inside Supervisor"; "3 done below" when they sit in several). */
+export function emptyText(tasks: Task[], scope: string, state: StateKey): { text: string; deeper: boolean } {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const deeper = tasks.filter((t) => t.parent_id !== scope && stateKey(t.state) === state);
+  if (!deeper.length) return { text: "Nothing here", deeper: false };
+  const tops = new Set<string>();
+  for (const t of deeper) {
+    let at = t;
+    for (let hops = 0; at.parent_id !== scope && byId.has(at.parent_id) && hops < 1000; hops++) at = byId.get(at.parent_id)!;
+    tops.add(at.title);
+  }
+  const where = tops.size === 1 ? `inside ${[...tops][0]}` : "below";
+  return { text: `${deeper.length} ${stateName(state).toLowerCase()} ${where}`, deeper: true };
+}
+
+const SCOPE_KEY = "ahto.tasks.scope";
+/** The remembered choice between Children and Whole subtree, per browser; null when none was made. */
+export const storedScope = (st: Store | null = localStore()): Scope | null => {
+  try {
+    return parseScope(st?.getItem(SCOPE_KEY));
+  } catch {
+    return null;
+  }
+};
+export function rememberScope(s: Scope, st: Store | null = localStore()): void {
+  try {
+    st?.setItem(SCOPE_KEY, s);
+  } catch {
+    /* kept for this visit only */
+  }
 }
 
 /** The cards per column, in the given order, with each column's open hours. */
