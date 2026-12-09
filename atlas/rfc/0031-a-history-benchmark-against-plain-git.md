@@ -394,7 +394,10 @@ Built (this PR, Mac-quick tests with a fake gateway):
 - `history.ProbeServed(ctx, base, repo, baseOID, fixOID)` (`src/bench/history/probe.go`): connects to the
   gateway at `base` with the URL the route forwards to and calls `source_get_commit` for the base (must be
   present) and the fix (must be absent). `ErrNotServed` otherwise; an unreachable gateway is a plain
-  error, never a pass.
+  error, never a pass. It sends no ahto session (the real run's route sends the per-run
+  credential), so it needs a scratch gateway with identity off; an identity-on gateway answers 401 or 403 and the
+  probe refuses with `ErrProbeAuth` naming that. One 30 s timeout covers a hung gateway. It shares `mcpCall`
+  (connect, call, join the text, close) with `gatewayRepos`, which folded the two MCP callers into one.
 - `agent.MCPUpstream(base, repo)` (`src/agent/sandboxed.go`): the route's upstream URL, now one function
   that `mcpRoute` and the probe both call, so the probe cannot drift from what the sandbox reads.
   Touches `src/agent`, which every gateway links; the URL it builds is byte for byte the old one.

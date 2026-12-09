@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/inorbithr/ahto/src/agent"
 )
 
@@ -15,35 +13,31 @@ import (
 // or lacks the base (RFC 0031, issue 1355).
 var ErrNotServed = errors.New("the gateway does not serve the task's cut lake")
 
+// ErrProbeAuth is a gateway that wants an ahto session. The real run's route sends one
+// (the per-run credential); the probe does not, so on an identity-on gateway it can prove
+// nothing and refuses with this error rather than failing silently.
+var ErrProbeAuth = errors.New("the gateway refused the probe's unauthenticated MCP call")
+
 // ProbeServed proves what the with-ahto run's MCP reads before the run starts. It connects
 // to the gateway at base the way the sandbox's /ahto/ route does (agent.MCPUpstream: the
 // loopback /mcp, ?tools=core&repo=&pin=1) and asks source_get_commit twice: the base must be
-// present and the fix must be absent. Anything else is ErrNotServed. A gateway that cannot
+// present and the fix must be absent. Anything else is ErrNotServed. The probe sends no ahto
+// session, so it needs a scratch gateway with identity off (ErrProbeAuth otherwise). A gateway that cannot
 // be reached is its own error, never a pass. base is the gateway that runs the sandbox
 // (the scratch peer's own loopback address): the run's route is built from that same address.
 func ProbeServed(ctx context.Context, base, repo, baseOID, fixOID string) error {
 	up := agent.MCPUpstream(base, repo)
 	path, q, _ := strings.Cut(up, "?")
-	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history-probe", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: path + "/mcp?" + q}, nil)
-	if err != nil {
-		return fmt.Errorf("probing the MCP at %s: %w", base, err)
-	}
-	defer func() { _ = cs.Close() }()
+	endpoint := path + "/mcp?" + q
 	has := func(oid string) (bool, error) {
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "source_get_commit", Arguments: map[string]any{"repo": repo, "commit": oid}})
+		text, isErr, err := mcpCall(ctx, endpoint, "source_get_commit", map[string]any{"repo": repo, "commit": oid})
 		if err != nil {
-			return false, fmt.Errorf("source_get_commit %s: %w", oid, err)
-		}
-		if res.IsError {
-			return false, nil
-		}
-		for _, c := range res.Content {
-			if t, ok := c.(*mcp.TextContent); ok && strings.Contains(strings.ToLower(t.Text), strings.ToLower(oid)) {
-				return true, nil
+			if m := strings.ToLower(err.Error()); strings.Contains(m, "401") || strings.Contains(m, "403") || strings.Contains(m, "unauthorized") || strings.Contains(m, "forbidden") {
+				return false, fmt.Errorf("probing the MCP at %s: %w (the probe sends no ahto session: it needs a gateway with identity off): %w", base, ErrProbeAuth, err)
 			}
+			return false, fmt.Errorf("probing the MCP at %s: %w", base, err)
 		}
-		return false, nil
+		return !isErr && strings.Contains(strings.ToLower(text), strings.ToLower(oid)), nil
 	}
 	if ok, err := has(baseOID); err != nil {
 		return err
