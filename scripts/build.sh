@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds ahto into dist/.
 #
+#   AHTO_DIST=<dir>   write there instead of dist/ (scripts/build-race-test.sh builds into its own)
 #   scripts/build.sh                          dist/ahto for this machine
 #   scripts/build.sh linux/amd64 linux/arm64  dist/ahto-<os>-<arch> per target, packed as
 #                                             dist/ahto-<os>-<arch>.tar.gz (one file,
@@ -142,7 +143,8 @@ pack_zip() {
 	fi
 }
 
-mkdir -p dist
+dist="${AHTO_DIST:-dist}"
+mkdir -p "$dist"
 
 # The web app to embed: only the placeholder stays when there is no build.
 . scripts/lib/webui-sync.sh
@@ -161,10 +163,10 @@ fi
 
 if [ "$#" -eq 0 ]; then
 	if [ "$build" = build_light ]; then
-		if [ "$(go env GOOS)" = windows ]; then build_light dist/ahto-light.exe; else build_light dist/ahto-light; fi
+		if [ "$(go env GOOS)" = windows ]; then build_light "$dist/ahto-light.exe"; else build_light "$dist/ahto-light"; fi
 		exit 0
 	fi
-	if [ "$(go env GOOS)" = windows ]; then build dist/ahto.exe; else build dist/ahto; fi
+	if [ "$(go env GOOS)" = windows ]; then build "$dist/ahto.exe"; else build "$dist/ahto"; fi
 	exit 0
 fi
 
@@ -187,18 +189,18 @@ for target in "$@"; do
 		ext="$windows_archive_ext"
 		entry="$windows_archive_entry"
 	fi
-	GOOS="$os" GOARCH="$arch" $build "dist/${name}${exe}"
+	GOOS="$os" GOARCH="$arch" $build "$dist/${name}${exe}"
 	# The release asset is an archive holding one file, <name>/<entry> (scripts/get.sh,
 	# scripts/get.ps1 and `ahto upgrade` read it). The raw binary stays in dist/ and, on Unix,
 	# is published too, for the transition (atlas/adr/0018).
 	stage="$(mktemp -d)"
 	mkdir "${stage}/${name}"
-	cp "dist/${name}${exe}" "${stage}/${name}/${entry}"
+	cp "$dist/${name}${exe}" "${stage}/${name}/${entry}"
 	if [ "$os" = windows ]; then
-		pack_zip "$stage" "$name" "$PWD/dist/${name}${ext}"
+		pack_zip "$stage" "$name" "$(cd "$dist" && pwd)/${name}${ext}"
 		names="${names} ${name}${ext}"
 	else
-		tar -C "$stage" -czf "dist/${name}${ext}" "$name"
+		tar -C "$stage" -czf "$dist/${name}${ext}" "$name"
 		names="${names} ${name}${ext}"
 		# the raw binary is for the full build's transition only (atlas/adr/0018)
 		[ "$build" = build ] && names="${names} ${name}"
@@ -207,7 +209,7 @@ for target in "$@"; do
 	echo "packed dist/${name}${ext}"
 done
 
-cd dist
+cd "$dist"
 if command -v sha256sum >/dev/null 2>&1; then
 	# shellcheck disable=SC2086
 	sha256sum $names >"$sums"
