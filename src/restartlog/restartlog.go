@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -280,3 +281,7 @@ func (r Report) Message() string {
 	return fmt.Sprintf("startup: restarted %d times in %d minutes without a clean stop; last run lived %d s; %s",
 		r.Recent+1, int(r.Window.Minutes()), int(r.Lived.Seconds()), r.Cause())
 }
+
+// PanicText is a panic value as a log-safe text: printed, masked of secrets and URL
+// passwords (internal/redact) and cut to 512 bytes.
+func PanicText(v any) string { return redact.Text(fmt.Sprint(v), 512) }

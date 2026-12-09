@@ -7,16 +7,23 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/restartlog"
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // A SIGTERM ends the context with the signal as its cause, and Ended says so with exit 0.
 func TestSignalEndsWithCause(t *testing.T) {
+	var logged bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&logged)
+	defer func() { log.Logger = old }()
 	ctx, stop := SignalContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
@@ -26,6 +33,9 @@ func TestSignalEndsWithCause(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the signal did not end the context")
+	}
+	if out := logged.String(); !strings.Contains(out, "ahto: stopping on a signal") || !strings.Contains(out, `"signal":"terminated"`) {
+		t.Errorf("signal line = %q", out)
 	}
 	if got := Signal(ctx); got != "terminated" {
 		t.Fatalf("signal = %q", got)
@@ -73,5 +83,48 @@ func TestIsServe(t *testing.T) {
 		if got := IsServe(strings.Fields(args)); got != want {
 			t.Errorf("%q = %v", args, got)
 		}
+	}
+}
+
+// A panic that unwinds through serve after a signal leaves the record unclean; a return after
+// a signal is the only clean stop.
+func TestFinishRunPanicIsUnclean(t *testing.T) {
+	sigCtx, cancel := context.WithCancelCause(context.Background())
+	cancel(signalCause{syscall.SIGTERM})
+	path := filepath.Join(t.TempDir(), restartlog.File)
+	begin := func() *restartlog.Run {
+		r, _, err := restartlog.Begin(path, restartlog.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	run := begin()
+	func() {
+		defer func() {
+			if recover() != "kaput" {
+				t.Error("the panic did not go on")
+			}
+		}()
+		defer func() { finishRun(sigCtx, run, nil, recover()) }()
+		panic("kaput")
+	}()
+	if _, rep, _ := restartlog.Begin(path, restartlog.Options{}); !rep.Unclean() {
+		t.Error("a panic after a signal was recorded as a clean stop")
+	}
+	run = begin()
+	finishRun(sigCtx, run, nil, nil)
+	if _, rep, _ := restartlog.Begin(path, restartlog.Options{}); rep.Unclean() {
+		t.Error("a return after a signal was not a clean stop")
+	}
+}
+
+// A panic value is cut and its secrets masked before it is logged.
+func TestLogPanicRedacts(t *testing.T) {
+	var buf bytes.Buffer
+	LogPanic(zerolog.New(&buf), "dial https://user:hunter2secret@example.com/x?token=abc "+strings.Repeat("z", 2000))
+	out := buf.String()
+	if strings.Contains(out, "hunter2secret") || strings.Contains(out, "token=abc") || strings.Contains(out, strings.Repeat("z", 600)) {
+		t.Errorf("line = %.300s", out)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 
+	"github.com/inorbithr/ahto/src/restartlog"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -50,8 +51,8 @@ func Signal(ctx context.Context) string {
 
 // Ended logs the one line that says why the process ends, and returns the exit code: 0 for a
 // clean return (after a signal, or with none), 75 for a lake another crawl holds, 1 for any
-// other error. A return with no error and no signal is logged at WRN: for `serve` it is
-// not a stop anyone asked for.
+// other error. A return with no error and no signal is logged at INF like the others; serve
+// itself logs the WRN and leaves the record unclean (finishRun).
 func Ended(ctx context.Context, l zerolog.Logger, err error, locked bool) int {
 	sig := Signal(ctx)
 	switch {
@@ -70,9 +71,9 @@ func Ended(ctx context.Context, l zerolog.Logger, err error, locked bool) int {
 }
 
 // LogPanic logs a panic of the main goroutine with its stack, as one line, and returns the
-// exit code 2 a Go panic has. Call it from a deferred function with recover's value.
+// exit code 2 a Go panic has; the value is redacted and cut (restartlog.PanicText). Call it from a deferred function with recover's value.
 func LogPanic(l zerolog.Logger, v any) int {
-	l.Error().Interface("panic", v).Bytes("stack", debug.Stack()).Int("exit_code", 2).Msg("ahto: ended by a panic")
+	l.Error().Str("panic", restartlog.PanicText(v)).Bytes("stack", debug.Stack()).Int("exit_code", 2).Msg("ahto: ended by a panic")
 	return 2
 }
 
@@ -89,4 +90,23 @@ func IsServe(args []string) bool {
 		}
 	}
 	return serve
+}
+
+// finishRun ends the restart record of a serve that returned. A panic (p, from recover in the
+// deferred call) or an error leaves it unclean and the panic goes on up to main, which logs
+// it; no signal leaves it unclean with a WRN; only a return after a signal records a clean stop.
+func finishRun(ctx context.Context, run *restartlog.Run, err error, p any) {
+	switch {
+	case p != nil:
+		run.Abandon()
+		panic(p)
+	case err != nil:
+	case ctx.Err() == nil:
+		log.Warn().Msg("serve: returned with no error and no signal; not recorded as a clean stop")
+		run.Abandon()
+	default:
+		if e := run.Stop(); e != nil {
+			log.Warn().Err(e).Msg("serve: cannot record the clean stop")
+		}
+	}
 }

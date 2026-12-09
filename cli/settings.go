@@ -1010,19 +1010,7 @@ func ServeCommand() *ucli.Command {
 			}
 			ctx, run := beginRestarts(ctx, cfg, listen)
 			if run != nil {
-				defer func() {
-					switch {
-					case err != nil:
-					case ctx.Err() == nil:
-						// A return nobody asked for: leave the record unclean so the next start says so.
-						log.Warn().Msg("serve: returned with no error and no signal; not recorded as a clean stop")
-						run.Abandon()
-					default:
-						if e := run.Stop(); e != nil {
-							log.Warn().Err(e).Msg("serve: cannot record the clean stop")
-						}
-					}
-				}()
+				defer func() { finishRun(ctx, run, err, recover()) }()
 			}
 			m, net, stop, err := serveP2P(ctx)
 			if err != nil {

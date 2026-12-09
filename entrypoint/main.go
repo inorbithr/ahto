@@ -58,19 +58,24 @@ func main() {
 
 // run is cli.Run with the end of the process logged: the signal that stopped it, the exit
 // code, or a panic with its stack (issue 1334). A worker child never gets here.
-func run() (code int) {
+func run() int {
+	return runWith(os.Args, func(ctx context.Context) error { return cli.Run(ctx, os.Args, version) })
+}
+
+// runWith runs fn under the signal context and returns the exit code, logging the end.
+func runWith(args []string, fn func(context.Context) error) (code int) {
 	defer func() {
 		if v := recover(); v != nil {
 			code = cli.LogPanic(log.Logger, v)
 		}
 	}()
 	ctx, stop := cli.SignalContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := cli.Run(ctx, os.Args, version)
+	err := fn(ctx)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ahto:", err)
 	}
-	if !cli.IsServe(os.Args[1:]) {
+	if !cli.IsServe(args[1:]) {
 		return exitCode(err)
 	}
 	return cli.Ended(ctx, log.Logger, err, errors.Is(err, lake.ErrLocked))
