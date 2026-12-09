@@ -226,6 +226,12 @@ What it no longer asserts is "a new leader within L/2 of real time": that is Raf
 election timeout, measured by `TestLeaseFailoverDefaults` (real timeouts, with the starved
 run handling above). `failover` now serves that test only. Production code is unchanged.
 
+Scope: the test checks that survivors stay leased and all hold a grant from the new leader.
+It does not prove that no two leaders hold a lease at once, or that old grants lapse before
+the new leader acts; `TestModelLeases` (`model_test.go`) checks those. `applied()` sleeps
+1 ms per turn, so a survivor that never applies does not spin on the fake clock; the wait
+is bounded by `testwait`. Still wall-clock: `TestLeaseFailoverDefaults` (follow-up filed).
+
 ### The model
 
 `TestModelLeases` runs the real `leaseHolds` on real certificates. It checks every state
