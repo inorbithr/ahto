@@ -51,6 +51,14 @@ ahto security search --ecosystem Go --kev   # search the advisories themselves
 ahto security show CVE-2024-1086            # one advisory, with the lake commits it names
 ```
 
+The status of `posture` is the worst of five checks: findings, risky code, maintenance, ownership and
+advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
+that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
+commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
+`GET /v1/security/posture`); `-o json` prints the same fields.
+
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)
 and `--at` (`HEAD`, a ref, or a commit or tag id). `deps` reads the manifests and lockfiles
 at that commit. `findings` has five kinds, chosen with `--kind`:

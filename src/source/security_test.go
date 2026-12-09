@@ -205,6 +205,12 @@ func TestSecurityRoutes(t *testing.T) {
 		p.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED || p.GetFeedsSynced() == nil {
 		t.Fatalf("posture = %v", &p)
 	}
+	// The status is the worst of five checks: the grade F finding drives it.
+	if p.GetStatus() != securityv1.PostureStatus_POSTURE_STATUS_NEEDS_ATTENTION || p.GetStatusCheck() != "vulns" || len(p.GetChecks()) != 5 ||
+		p.GetChecks()[0].GetKey() != "vulns" || p.GetChecks()[0].GetLevel() != securityv1.CheckLevel_CHECK_LEVEL_RISK ||
+		p.GetChecks()[3].GetKey() != "ownership" || p.GetChecks()[4].GetKey() != "feeds" {
+		t.Fatalf("posture status = %v %q %v", p.GetStatus(), p.GetStatusCheck(), p.GetChecks())
+	}
 	// Synced and no match is grade A (the commit before go.mod has no dependency); a sync
 	// older than lake.security.feed_max_age is stale: no finding is unknown, findings grade.
 	// A server reads its settings while it polls, so the feed age is never changed on a
