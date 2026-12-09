@@ -5830,11 +5830,11 @@ breaks and add automated tests (study 0060, RFC 0011, ADR 0005).
   The MCP card says "On" with no connection check; nothing in the API tests a server without running an agent.
 
 **Decided:** fix the pending flag on the server (one place, the UI only counts it); test the flow on the real gateway wiring
-(`cli/settings_test.go`, next to the settings tests and reusing `serveSettings`, `loopback` and `decode`) with httptest stubs instead of
+(`cli/settings_agents_e2e_test.go`, reusing `serveSettings`, `loopback` and `decode`) with httptest stubs instead of
 a second settings fixture. Not added: a Test button on MCP servers (follow-up).
 
-**Built:** `TestSettingsCustomAgentAndMCPRoundTrip` (add, read back masked, restart, ready, ask reaches the stubs with the key and
-header, unset, file gone, restart, gone) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
+**Built:** `TestSettingsCustomAgentAndMCPEndToEnd`, the one test (an earlier round-trip test and a second end-to-end test were folded into it: add, read back masked, only the 5 saved fields wait, not listed before a restart, restart, ready, ask reaches the stubs with the key and
+header, a failing ask is 409, unset, file empty, restart, gone, no secret in an answer, error or log) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
 are in the pull request; `go test ./cli ./src/settings`, `tsc --noEmit` and `node --test` (637 tests, 636 pass, 1 skipped).
 
 ## Status log
