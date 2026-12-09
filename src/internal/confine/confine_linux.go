@@ -66,7 +66,12 @@ func Cmd(cmd *exec.Cmd, v View, open bool) error {
 	if !open {
 		flags |= syscall.CLONE_NEWNET
 	}
-	cmd.Path, cmd.Args = "/proc/self/exe", []string{confineArg0}
+	// Not /proc/self/exe: with a new mount namespace the kernel refuses that exec (EACCES).
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoConfinement, err)
+	}
+	cmd.Path, cmd.Args = exe, []string{confineArg0}
 	cmd.Env = append(cmd.Env, confineEnv+"="+string(b))
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags:  flags,
