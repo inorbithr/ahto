@@ -641,3 +641,9 @@ gateway the closure is held by the run's `defer`, so this was latent there. The 
 - `redact.Values` keeps `MinSecret` = 8, so a short configured value such as "true" or "1" does not mangle ordinary provider text. The sandbox scrub of #1357 relies on that.
 - Both share one mask loop. There is no second masker in `src/agent`.
 - The mask string for MCP changed from `***` to `secscan.Mask` (`[secret]`). Anything matching on the old string is affected.
+
+## Follow-up (2026-12-09): the UI blamed a folder for the remote write refusal (issue #1383)
+
+- What the UI showed: after the remote write gate (#1382), adding a Git URL from another machine with sign-in off and no write token is refused with `permission_denied`. The Repositories add form and a repository's sync showed "This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server's disk." The gateway's own message, which names the fix (sign in, use the write token, or call from this machine), was dropped.
+- Why: `syncRefusal` in `ui/app/src/sync.ts` returned that fixed text for any `permission_denied` or 403, written when the only such refusal was a folder add.
+- Fix: `syncRefusal(e, folder)` keeps the folder text only when the input was a folder, and shows the server's line (`serverText`) otherwise. Tests in `ui/app/test/sync.test.ts`. Not checked against a live gateway behind a real peer. Chunk 118 of PRD 0002.

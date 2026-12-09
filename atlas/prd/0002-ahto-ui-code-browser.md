@@ -5897,6 +5897,16 @@ cards) and is a button that opens the whole subtree.
 `ui/app/src/views/tasks.tsx`; three tests in `ui/app/test/tasks.test.ts`. **Proven:** headless Chrome against Vite with a faked task
 tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node --test`.
 
+### Chunk 118: a refused repository add or sync names its real cause, not always a folder (#1383, 2026-12-09)
+
+**Asked:** issue #1383: `syncRefusal` showed the folder text for every 403 or `permission_denied`. Since #1382 a Git URL add from another machine, with sign-in off and no write token, is refused the same way, and the UI blamed a folder.
+
+**Found:** `syncRefusal` (`ui/app/src/sync.ts`) keyed the folder text on the status alone; the add form (`lake.tsx`) already knows its input's kind (`kindOf`, `isFolder`) and the repository page already knows whether the source is a folder (`hostOf(r.repo) === "this Mac"`). No second refusal mapper exists; every other write path already shows `serverText`.
+
+**Decided:** `syncRefusal(e, folder)` keeps the folder text only when the input was a folder; every other 403 shows the server's own line, as the 404 and 429 branches append `own`. A sync of a repository whose source is not known to be a folder counts as not a folder. Study 0036.
+
+**Built:** the `folder` argument in `ui/app/src/sync.ts`, both callers in `ui/app/src/views/lake.tsx`, and the cases in `ui/app/test/sync.test.ts` (folder with 403, Git URL with 403 and the gateway's message, 404, 429, 400 and a plain error unchanged). **Proven:** `tsc --noEmit` and `node --test` (646 tests, 645 pass, 1 skipped). Not run against a live gateway.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6318,3 +6328,4 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 - 2026-12-09: chunk 114 (#1311): the custom agent and MCP server flow of Settings run end to end against a scratch gateway (add, restart, Test, remove, for both); one bug fixed (a new entry listed its defaults as changes waiting for a restart); a Go round-trip test of the same flow.
 - 2026-12-09: chunk 115 (#1329): the MCP server card on Settings has a Test button (initialize and tools/list through `AgentService.TestMCPServer`, shown as "N tools: a, b, c" or the error); the call tests the saved servers, not the last reload, and answers the first tool names. Proved against a scratch gateway: tools, a wrong header, a stopped server, no secret in any response or the DOM.
 - 2026-12-09: chunk 116 (#1260): Home shows its search card as soon as the repository list arrives (about 0.9 s on the demo, from 6 to 19 s), the per-repository reads fill the numbers after it and run three repositories at a time through one `mapLimit` (see chunk 116).
+- 2026-12-09: chunk 118 (#1383): a refused add or sync shows the folder text only for a folder; a Git URL refused by the write gate (#1382) shows the server's own line (see chunk 118, study 0036).
