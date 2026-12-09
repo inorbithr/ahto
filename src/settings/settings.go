@@ -94,7 +94,7 @@ type Options struct {
 	// Restart begins the restart and answers what supervises the gateway. It answers at
 	// once; the process leaves after the reply is sent. Calling it again while it
 	// restarts does nothing more. An error is returned to the caller as it is.
-	Restart func() (supervisor string, err error)
+	Restart func(ctx context.Context) (supervisor string, err error)
 }
 
 // Server implements settingsv1.SettingsServiceServer.
@@ -156,11 +156,11 @@ func (s *Server) restartBlocked() string {
 }
 
 // RestartGateway starts a restart of the gateway process. The reply goes out first.
-func (s *Server) RestartGateway(_ context.Context, _ *settingsv1.RestartGatewayRequest) (*settingsv1.RestartGatewayResponse, error) {
+func (s *Server) RestartGateway(ctx context.Context, _ *settingsv1.RestartGatewayRequest) (*settingsv1.RestartGatewayResponse, error) {
 	if why := s.restartBlocked(); why != "" {
 		return nil, status.Error(codes.FailedPrecondition, "settings: "+why)
 	}
-	sup, err := s.opts.Restart()
+	sup, err := s.opts.Restart(ctx)
 	if err != nil {
 		return nil, err
 	}

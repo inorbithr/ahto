@@ -143,7 +143,7 @@ func TestFinishRunRestartIsCleanStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rs.Request(); err != nil {
+	if _, err := rs.Request("p1", "rest"); err != nil {
 		t.Fatal(err)
 	}
 	<-ctx.Done()

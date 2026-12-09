@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,17 @@ import (
 // loop of calls cannot make a loop of restarts.
 const restartMinUptime = 5 * time.Second
 
+// restartMinGap is the least time between two restarts. exec starts the clock of the new
+// process over, so the time of the last restart is carried across the exec in
+// restartedEnv; a gateway that restarted less than this ago refuses another.
+const restartMinGap = 60 * time.Second
+
+// restartedEnv carries the unix time (seconds) of the last restart across the exec. It is
+// the one channel the program already uses to pass state to the process it becomes: the
+// environment (the other is the pid file of serve --background, which names the process,
+// not the time).
+const restartedEnv = "AHTO_RESTARTED_AT"
+
 // restartDelay is how long the gateway waits after answering before it begins to stop,
 // so the reply is on the wire first.
 var restartDelay = 200 * time.Millisecond
@@ -35,6 +47,7 @@ var restartDelay = 200 * time.Millisecond
 type restarter struct {
 	cancel     context.CancelFunc // ends serve, as a signal does
 	started    time.Time
+	last       time.Time // the last restart, carried across the exec; zero for a first start
 	supervisor string
 	blocked    string // why a restart cannot be done here, "" when it can
 	requested  atomic.Bool
@@ -47,9 +60,35 @@ func newRestarter(cancel context.CancelFunc) *restarter {
 	return &restarter{
 		cancel:     cancel,
 		started:    time.Now(),
+		last:       restartedAt(os.Getenv),
 		supervisor: detectSupervisor(os.Getenv, runtime.GOOS, fileExists, isBackgroundServe),
 		blocked:    restartBlocked(runtime.GOOS, selfPath),
 	}
+}
+
+// restartedAt reads the time of the last restart a previous process of this one left in
+// its environment; zero when there is none or it is not a past time.
+func restartedAt(env func(string) string) time.Time {
+	n, err := strconv.ParseInt(env(restartedEnv), 10, 64)
+	if err != nil || n <= 0 {
+		return time.Time{}
+	}
+	t := time.Unix(n, 0)
+	if t.After(time.Now()) {
+		return time.Time{}
+	}
+	return t
+}
+
+// withRestartedAt is env with the restart time set to now, the old value replaced.
+func withRestartedAt(env []string, now time.Time) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if !strings.HasPrefix(e, restartedEnv+"=") {
+			out = append(out, e)
+		}
+	}
+	return append(out, restartedEnv+"="+strconv.FormatInt(now.Unix(), 10))
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -116,22 +155,28 @@ func restartBlocked(goos string, self func() (string, error)) string {
 	return ""
 }
 
-// Request begins the restart and returns what supervises the gateway. The first call
-// arms it; a call while it restarts does nothing more. Within restartMinUptime of the
-// start it is refused.
-func (r *restarter) Request() (string, error) {
+// Request begins the restart for person (the caller's id, "" for none) over surface, and
+// returns what supervises the gateway. The first call arms it; a call while it restarts
+// does nothing more. Within restartMinUptime of the start, or restartMinGap of the last
+// restart, it is refused.
+func (r *restarter) Request(person, surface string) (string, error) {
 	if r.requested.Load() {
 		return r.supervisor, nil
 	}
-	if left := restartMinUptime - time.Since(r.started); left > 0 {
-		return "", status.Errorf(codes.ResourceExhausted, "settings: the gateway started a moment ago; try again in %d seconds", int(left.Seconds())+1)
+	left := restartMinUptime - time.Since(r.started)
+	if !r.last.IsZero() {
+		left = max(left, restartMinGap-time.Since(r.last))
+	}
+	if left > 0 {
+		return "", status.Errorf(codes.ResourceExhausted, "settings: the gateway restarted or started a moment ago; try again in %d seconds", int(left.Seconds())+1)
 	}
 	if !r.requested.CompareAndSwap(false, true) {
 		return r.supervisor, nil
 	}
-	log.Info().Str("supervisor", r.supervisor).Msg("restart asked for: the gateway stops, then starts again in this process")
+	log.Info().Str("supervisor", r.supervisor).Str("person", person).Str("surface", surface).Msg("restart asked for: the gateway stops, then starts again in this process")
+	delay := restartDelay // read here: a test changes it between runs
 	safego.Go("restart gateway", func() {
-		time.Sleep(restartDelay)
+		time.Sleep(delay)
 		r.cancel()
 	})
 	return r.supervisor, nil
@@ -151,7 +196,7 @@ func restartNow() error {
 	if err != nil {
 		return fmt.Errorf("restart: %w", err)
 	}
-	return fmt.Errorf("restart: %w", execSelf(exe, os.Args, os.Environ()))
+	return fmt.Errorf("restart: %w", execSelf(exe, os.Args, withRestartedAt(os.Environ(), time.Now())))
 }
 
 // restartable wraps serve's action: the gateway it runs may be restarted (RestartGateway),

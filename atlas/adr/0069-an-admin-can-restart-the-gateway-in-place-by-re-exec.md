@@ -16,7 +16,7 @@ The Settings page lists changes that wait for a restart but cannot restart anyth
 
 - `SettingsService.RestartGateway` (`POST /v1/settings/restart`) needs `NEED_ADMIN`. `ListSettings` reports `can_restart` and `restart_blocked_reason` so the banner shows the button only when it works.
 - It is refused on a public gateway, on Windows, when the program file was deleted, and when the running server is not `ahto serve`.
-- A call within 5 s of the start gets RESOURCE_EXHAUSTED. Repeated calls restart once.
+- A call within 5 s of the start, or within 60 s of the last restart, gets RESOURCE_EXHAUSTED. Repeated calls restart once.
 - The reply is sent before the stop. The gateway then drains through the existing graceful shutdown and re-execs `os.Executable` with the process's own argv and env. The PID stays the same, so systemd, Docker, launchd and `serve --background` keep tracking it.
 - The MCP tool `settings_restart_gateway` is not in the core set and is refused on pinned views.
 
@@ -37,3 +37,29 @@ Merged with main's end handling (finishRun, restartlog, ADR 0068). A restart end
 cancelling the gateway's context with no signal; serve returns no error, so finishRun records
 a clean stop (`run.Stop()`) before the program is started again, and the next start reads no
 unclean end. `TestFinishRunRestartIsCleanStop` (cli/ended_test.go) pins it.
+
+## Update 2026-12-09: security review fixes (#1319)
+
+A security review held the PR. What was found and what changed:
+
+1. Caller check. The handler checked only a public gateway and a blocked platform. With sign-in off and `protocol.allow_remote` on, `resolveWriteToken` gives no token and `allowWrite` passes every write, so an anonymous remote caller could restart the gateway. `restartCaller` (cli/settings.go) now refuses unless the caller is an admin (identity's `Standing`, the check `adminOf` already uses) when sign-in is on, or, with sign-in off, comes from this machine (the gateway's `ahto-loopback` metadata, the same one the agent and decide services read) or the gateway holds a write token, which `allowWrite` has then checked on every surface. `TestRestartGatewayCallerCheck` runs that exact setup over REST, gRPC and MCP behind a TLS server with a non-loopback peer and Host: refused with no token; allowed on loopback; with a write token allowed with it and refused without it. With the check removed, the anonymous case restarted over all three. `UpdateSettings` has the same gap and is not changed here: #1372.
+2. Floor. exec starts the new process's clock over, so the 5 s uptime floor never held across restarts. The time of the restart now crosses the exec in `AHTO_RESTARTED_AT` (the environment is the channel the program already passes to the process it becomes) and a restart less than 60 s after it is refused (`TestRestartFloorAcrossExec`). A restart by a supervisor (a new process, not our exec) starts with no such time.
+3. Who asked. The log line carries `person` (the caller's id, empty with sign-in off) and `surface` (rest, grpc, mcp), taken from a new `ahto-surface` metadata the gateway sends a backend. No secret is logged.
+4. Proof. `TestRestartExecLive` runs the real `restartable`, `Request`, `restartNow` and `execSelf` in a process that holds a file lock (`filelock.Lock`) and has a child process group with a grandchild. Captured on the Mac, 2026-12-09:
+
+```
+phase 1: pgid 85971 grandchild 85972 pid 85950, lock held
+phase 2: pid 85950 (phase 1 pid 85950), lock taken, old child alive false, old grandchild alive false, old group gone true, restarted at 1796820862
+RESULT ok
+```
+
+   The pid stayed, the new process took the lock, and no process of the old group was left. The child was stopped by the serve function the test wrote (it cancels its child's context and waits), as serve closes what it started; the test does not prove that every child process `ahto serve` starts is stopped that way. The refusals over MCP are in `TestRestartGatewayCallerCheck`; a view pinned to a repository refuses `settings_restart_gateway` in `TestScopeRepoPin`; gRPC is in the same test as REST.
+
+### Not proven
+
+- tini as PID 1 in a container.
+- systemd, including `Type=notify`.
+- launchd.
+- Windows (refused by design, never run).
+- Drain under load: no test runs calls in flight during the stop.
+- The exec target is not verified beyond that the file exists: a file that exists but is not the right program, or cannot run, is not detected before the old process is gone.

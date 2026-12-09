@@ -53,6 +53,33 @@ func TestRestartBlocked(t *testing.T) {
 	}
 }
 
+// runRestart builds the gateway as `ahto serve` does, with rs as its restarter (nil for a
+// gateway not run by serve) and public as AHTO_PUBLIC, and hands its router to check.
+func runRestart(t *testing.T, rs *restarter, public string, check func(h http.Handler)) {
+	t.Helper()
+	t.Setenv(EnvPrefix+"PUBLIC", public)
+	o := Options{EnvPrefix: EnvPrefix}
+	cmd := &ucli.Command{
+		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
+		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if rs != nil {
+				ctx = context.WithValue(ctx, restarterKey{}, rs)
+			}
+			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
+			if err != nil {
+				return err
+			}
+			defer closeAll()
+			check(g.Router())
+			return nil
+		},
+	}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--lake", t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // RestartGateway through the router as `ahto serve` builds it: an unsupported process is
 // refused with a reason, a public gateway is refused, and an allowed restart answers
 // before serve is asked to stop; a second call restarts once.
@@ -64,30 +91,7 @@ func TestRestartGateway(t *testing.T) {
 	defer func(d time.Duration) { restartDelay = d }(restartDelay)
 	restartDelay = 50 * time.Millisecond
 
-	run := func(t *testing.T, rs *restarter, public string, check func(h http.Handler)) {
-		t.Helper()
-		t.Setenv(EnvPrefix+"PUBLIC", public)
-		o := Options{EnvPrefix: EnvPrefix}
-		cmd := &ucli.Command{
-			Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
-			Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
-			Action: func(ctx context.Context, cmd *ucli.Command) error {
-				if rs != nil {
-					ctx = context.WithValue(ctx, restarterKey{}, rs)
-				}
-				g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
-				if err != nil {
-					return err
-				}
-				defer closeAll()
-				check(g.Router())
-				return nil
-			},
-		}
-		if err := cmd.Run(t.Context(), []string{"ahto", "--lake", t.TempDir()}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	run := runRestart
 	post := func(t *testing.T, h http.Handler, out any) int {
 		return callPath(t, h, http.MethodPost, "/v1/settings/restart", "{}", out)
 	}
