@@ -939,7 +939,7 @@ func TestWarmedAfterWarmUp(t *testing.T) {
 	<-f.srv.Warmed() // Close after the close: no double close
 }
 
-// TestCachedKeptAcrossStates: an answer of cachedKept is read from s.kept by a call in a state
+// TestCachedKeptAcrossStates: under a method of its own (the warm-up fills the real ones), an answer of cachedKept is read from s.kept by a call in a state
 // whose own cache is cold, and under one key for HEAD, the default and the commit's id (#1368).
 func TestCachedKeptAcrossStates(t *testing.T) {
 	f := serve(t, fixture(t))
@@ -947,7 +947,7 @@ func TestCachedKeptAcrossStates(t *testing.T) {
 	calls := 0
 	ask := func(commit string) {
 		t.Helper()
-		_, err := cachedKept(ctx, f.srv, "GetFileSummary", "", &sourcev1.GetFileSummaryRequest{Commit: commit, Top: 10},
+		_, err := cachedKept(ctx, f.srv, "KeptTest", "", &sourcev1.GetFileSummaryRequest{Commit: commit, Top: 10},
 			func(*state, *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
 				calls++
 				return &sourcev1.GetFileSummaryResponse{Files: 7}, nil
