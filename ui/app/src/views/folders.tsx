@@ -6,7 +6,7 @@
 import { ArrowUp, Folder, FolderGit2, Home } from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ApiError, trackRead } from "../api.ts";
+import { ApiError, trackRead, readError } from "../api.ts";
 import { listFolders, type ListFoldersResponse } from "../source.ts";
 import { folderCrumbs, isFolder, parentPath, shortPath } from "../sync.ts";
 import { outlineButton, Pill, primaryButton, SwitchField } from "../parts.tsx";
@@ -69,7 +69,7 @@ export function FolderBrowser({
         const status = e instanceof ApiError ? e.status : 0;
         if (status === 403) setRefused(true);
         else if (status === 400 && climbing && at.trim()) return setAt(parentPath(at));
-        setError(e instanceof Error ? e.message : String(e));
+        setError(readError(e));
         setLoading(false);
       });
     return () => ctl.abort();

@@ -10,6 +10,7 @@ import { createContext, useContext } from "react";
 import { TreeEntrySchema, type StreamTimeLapseResponse, type TimeLapseChange, type TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
 import { add, under, type FileStat, type Range, type Scale } from "./workbench-data.ts";
 import { ArrowStreamReader } from "./arrow-ipc.ts";
+import { readError } from "./api.ts";
 
 /** One path a frame changed: A added, D deleted by the bucket's end, anything else modified. */
 export type LapseChange = { path: string; status: string; size: number; lines: number; language: string; role: string };
@@ -285,7 +286,7 @@ export function lapseFeed(key: string, connect: LapseConnect): LapseFeed {
   };
   connect(feed.lapse, tell, ctl.signal).then(
     () => (feed.lapse.done ? tell() : fail("The time-lapse stream ended before its last frame.")),
-    (e: unknown) => fail(e instanceof Error ? e.message : String(e)),
+    (e: unknown) => fail(readError(e)),
   );
   feeds.set(key, feed);
   while (feeds.size > FEEDS_KEPT) {

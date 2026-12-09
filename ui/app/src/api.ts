@@ -124,6 +124,30 @@ export const unserved = (e: unknown) => /no route matches|no rpc has the name|ha
 export const serverText = (e: unknown) =>
   (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "").replace(/^invalid: /, "");
 
+/** The codes (and, with none, the statuses) of a failure a person can act on: the server's own line says what
+ *  to change, as a write's refusal does (#1384). Every other failure of a read is the gateway's own trouble. */
+const ACTIONABLE = new Set(["permission_denied", "unauthenticated", "invalid_argument", "failed_precondition", "not_found", "already_exists"]);
+const ACTIONABLE_STATUS = new Set([400, 401, 403, 404, 409, 410, 412, 422]);
+
+/** What the page says of a failed read, and whether it is worth trying again. An error a person can act on keeps
+ *  the server's line; internal, unknown, unavailable, resource_exhausted, deadline_exceeded, any 5xx and a network
+ *  error say one short line (a DuckDB out-of-memory paragraph is not for a visitor). `detail` is the server's
+ *  text for a developer, "" when `text` already is it. A string is a failure already put into words (a hook's
+ *  `error`), so it passes through. */
+export function userError(e: unknown): { text: string; retry: boolean; detail: string } {
+  if (typeof e === "string") return { text: serverText(e), retry: false, detail: "" };
+  const raw = serverText(e);
+  if (e instanceof ApiError && (e.code ? ACTIONABLE.has(e.code) : ACTIONABLE_STATUS.has(e.status))) return { text: raw, retry: false, detail: "" };
+  return { text: "ahto could not read this right now.", retry: true, detail: raw };
+}
+
+/** `userError(e).text` for a read's `error` string; the server's text of a failure it hides goes to console.debug. */
+export function readError(e: unknown): string {
+  const u = userError(e);
+  if (u.detail) console.debug("[ahto] read failed:", u.detail);
+  return u.text;
+}
+
 /** Fired on window when a call answers 401 outside the identity routes. */
 export const SIGNIN_EVENT = "ahto:signin";
 
@@ -310,7 +334,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
           setError(null);
         })
         .catch((e: unknown) => {
-          if (!c.signal.aborted) setError(e instanceof Error ? e.message : "failed");
+          if (!c.signal.aborted) setError(readError(e));
         })
         .finally(() => {
           if (!c.signal.aborted) setLoading(false);
@@ -732,7 +756,7 @@ export function useStream<S>(
         },
         (e: unknown) => {
           if (frame) cancelAnimationFrame(frame);
-          if (!ctl.signal.aborted) setState({ key, data, done: true, error: serverText(e) });
+          if (!ctl.signal.aborted) setState({ key, data, done: true, error: readError(e) });
         },
       );
     return () => {
