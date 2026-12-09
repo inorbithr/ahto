@@ -560,7 +560,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		if f.Aside != "" && ecoOK && side.KeepKind(&f) {
 			out.Aside++
 		}
-		if side.Aside != ff.Aside {
+		if side.Aside != ff.Aside && (ff.Aside || !f.ShownAside()) { // a high set-aside call is in the default list too
 			continue
 		}
 		if ff.KeepKind(&f) && f.Ecosystem != "" { // a code finding has none

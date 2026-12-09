@@ -34,6 +34,7 @@ import {
   type Check,
   type Ecosystem,
   type Person,
+  badgeCause,
 } from "../security-data.ts";
 import { getUpkeep, streamActivity, type ActivityBucket, type GetSourcesResponse } from "../source.ts";
 import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month, type UpkeepState } from "../workbench-data.ts";
@@ -214,15 +215,21 @@ export default function Security({ here }: { here: At }) {
   );
   const fallback = <DependenciesPanel here={here} eco={eco} cutText={cut ? cutText : ""} where={where} />;
 
+  const word = levelWord(checks, p?.feeds);
+  const cause = level === "risk" || level === "watch" ? badgeCause(checks) : { label: "", full: "" };
   return (
     <Frame
       here={here}
       lens="Security"
       tabs={tabs}
       badge={
-        <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>
-          <LevelIcon className="size-3.5" aria-hidden />
-          {levelWord(checks, p?.feeds)}
+        <span
+          className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}
+          title={cause.full || undefined}
+          aria-label={cause.full ? `${word}. ${cause.full}` : undefined}
+        >
+          <LevelIcon className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">{cause.label ? `${word} · ${cause.label}` : word}</span>
         </span>
       }
       meta={

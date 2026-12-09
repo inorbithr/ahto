@@ -294,6 +294,7 @@ func TestKeyFixtures(t *testing.T) {
 func TestAsideReason(t *testing.T) {
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a/lint.go", "package a\n\nfunc f(n string) {\n\texec.Command(n) //nolint:gosec // a fixed tool\n}\n", "nolint")
+	gittest.Commit(t, w, "a/tls.go", "package a\n\nvar c = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a lab broker\n", "tls")
 	gittest.Commit(t, w, "a/bare.go", "package a\n\nfunc f(n string) {\n\texec.Command(n) //nolint:gosec\n}\n", "bare")
 	gittest.Commit(t, w, "web/m.tsx", "return <div\n  {/* ahto-scan: reviewed own renderer (study 62) */}\n  dangerouslySetInnerHTML={{ __html: h }}\n/>\n", "reviewed")
 	gittest.Git(t, w, "tag", "v1")
@@ -336,11 +337,24 @@ func TestAsideReason(t *testing.T) {
 		slices.Sort(got)
 		return strings.Join(got, ",")
 	}
-	if got, want := list(true), "a/lint.go=suppressed_in_code:a fixed tool,web/m.tsx=reviewed:own renderer (study 62)"; got != want {
+	if got, want := list(true), "a/lint.go=suppressed_in_code:a fixed tool,a/tls.go=suppressed_in_code:a lab broker,web/m.tsx=reviewed:own renderer (study 62)"; got != want {
 		t.Errorf("aside = %s, want %s", got, want)
 	}
-	if got, want := list(false), "a/bare.go=:"; got != want {
-		t.Errorf("graded = %s, want %s", got, want)
+	// The default list adds the high one with its kind and reason (ADR 0072), not the medium ones.
+	if got, want := list(false), "a/bare.go=:,a/tls.go=suppressed_in_code:a lab broker"; got != want {
+		t.Errorf("default = %s, want %s", got, want)
+	}
+	// Counts and grade stay as without the comment: the shown call is not graded.
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	if p.GetAside() != 3 {
+		t.Errorf("posture aside = %d, want 3", p.GetAside())
+	}
+	if p.GetFindings() != 1 {
+		t.Errorf("posture counts the shown call: findings %d, want 1 (the bare nolint)", p.GetFindings())
+	}
+	if p.GetGrade() == securityv1.Grade_GRADE_D { // a high finding would grade D
+		t.Errorf("grade %v: the shown call was graded", p.GetGrade())
 	}
 }
 

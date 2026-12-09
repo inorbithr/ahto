@@ -316,9 +316,18 @@ func (f *Finding) Key() string {
 	return f.Kind + ":" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version
 }
 
+// ShownAside says whether a finding set aside is listed in the default list too: a
+// dangerous call its author suppressed with a comment or marked reviewed, of severity high
+// or critical (ADR 0072). An author can lower their own count with comments, so such a call
+// shows with its aside kind and reason; it stays out of the counts and the grade (Graded).
+func (f *Finding) ShownAside() bool {
+	return (f.Aside == AsideSuppressedInCode || f.Aside == AsideReviewed) &&
+		advisory.SeverityRank(f.Severity) >= advisory.SeverityRank("high")
+}
+
 // Keep says whether f passes.
 func (ff FindingFilter) Keep(f *Finding) bool {
-	if (f.Aside != "") != ff.Aside {
+	if (f.Aside != "") != ff.Aside && (ff.Aside || !f.ShownAside()) {
 		return false
 	}
 	if ff.SeverityMin != "" && advisory.SeverityRank(f.Severity) < advisory.SeverityRank(ff.SeverityMin) {

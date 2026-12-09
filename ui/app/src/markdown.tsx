@@ -182,6 +182,7 @@ export function Markdown({ text, front = "facts", className, at, line, breaks, l
   return (
     <article onClick={onArticleClick} className={cn("min-w-0", className)}>
       {front === "facts" && r.front.length ? <FrontMatter rows={r.front} /> : null}
+      {/* ahto-scan: reviewed markdown-render.ts sanitises repository text by allowlist; see study 0062 */}
       <div ref={box} className="md-prose" dangerouslySetInnerHTML={{ __html: r.html }} />
     </article>
   );

@@ -14,6 +14,9 @@ import {
   folderCounts,
   int,
   kindCounts,
+  asideLabel,
+  asideReasonText,
+  recordsNote,
   severityCounts,
   severityKey,
   valueCounts,
@@ -329,7 +332,7 @@ export function FindingsTab({ here }: { here: At }) {
             </table>
           </div>
         ) : null}
-        <MoreFooter m={m} size={PAGE} />
+        <MoreFooter m={m} shown={rows.length} total={total} size={PAGE} unit="findings" />
       </Panel>
     </div>
   );
@@ -339,6 +342,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   if (CODE_KINDS.includes(f.kind)) return <CodeFindingRow f={f} here={here} />;
   const a = f.advisory;
   const published = ms(a?.published);
+  const note = recordsNote(f.records);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} /> : <SevBadge sev="unknown" />}</td>
@@ -353,6 +357,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
           <span className="text-muted-foreground shrink-0">@{f.version}</span>
         </span>
         <span className="text-muted-foreground mt-1 line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
+        {note ? <span className="text-muted-foreground mt-0.5 block text-[11.5px] whitespace-normal">{note}</span> : null}
       </td>
       <td className={GRID.td}>
         {f.fixedVersion || f.fixedCommit ? (
@@ -390,6 +395,8 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
 function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
   const kind = FINDING_KINDS.find((k) => k.key === f.kind);
   const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
+  const tag = asideLabel(f.aside);
+  const why = asideReasonText(f.aside, f.asideReason);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>
@@ -409,6 +416,14 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           {kind ? `A ${kind.one}` : f.kind}
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
+        {tag ? (
+          <span className="mt-1 block text-[11.5px] whitespace-normal [overflow-wrap:anywhere]">
+            <span className="text-muted-foreground border-border inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
+              {tag.label}
+            </span>
+            {why ? <span className="text-muted-foreground ml-1.5">{why}</span> : null}
+          </span>
+        ) : null}
       </td>
       <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{f.kind === "dangerous_call" ? "Review it" : f.kind === "secret" ? "Rotate, then remove" : "Remove it"}</td>
       <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>
@@ -617,7 +632,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
             </table>
           </div>
         ) : null}
-        <MoreFooter m={m} size={PAGE} />
+        <MoreFooter m={m} shown={rows.length} total={shown ? int(shown.total) : undefined} size={PAGE} unit="dependencies" />
       </Panel>
 
       <Panel title="Manifests" description={posture ? `${num(manifests.length)} read at this commit${posture.manifestsTruncated ? " (more not read)" : ""}` : "Reading…"}>
