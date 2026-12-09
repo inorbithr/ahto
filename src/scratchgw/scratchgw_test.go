@@ -174,13 +174,14 @@ func TestKillStale(t *testing.T) {
 	write(cmd.Process.Pid)
 	KillStale(dir, "/nonexistent") // not our binary
 	select {
-	case <-done:
-		t.Fatal("the stand-in was killed though the pid file named another binary")
+	case err := <-done:
+		t.Fatalf("the stand-in was killed though the pid file named another binary: %v", err)
 	default:
 	}
 	KillStale(dir, "/bin/sh")
 	select {
-	case <-done:
+	case err := <-done:
+		t.Logf("the stale child ended: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stale child was not killed")
 	}
