@@ -9,12 +9,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/inorbithr/ahto/src/internal/confine"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/confine"
 )
 
 // toolchain is what a language's grader gets of the host's tools.

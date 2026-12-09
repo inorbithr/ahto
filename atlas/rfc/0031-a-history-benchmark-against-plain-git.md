@@ -39,8 +39,7 @@ The repositories are golang/go and tokio-rs/tokio, two large public projects in 
 Each family has 4 tasks on golang/go and 4 on tokio, 8 a family. security_fix is the exception: all 12 of its tasks are on golang/go, because only its commit messages name CVEs. That makes 44 tasks.
 
 A sixth family, `lookup`, holds Study 0009's first test: eight kinds of question (a function's file and line, the
-most changed file in the last N commits, a directory's top author, a type's exported methods, the commit that
-added a file, a package's files and lines, a function's call sites, go.mod's direct requirements). Its 16 tasks
+most changed file in the last N commits, a directory's top author, a type's exported methods, the commit thadded a file, a package's files and lines, a function's call sites, go.mod's direct requirements). Its 16 tasks
 are picked by hand in `lookup.json`, not by `make`, eight on golang/go and eight on tokio (Rust: a `fn` for a
 function, an inherent `impl` block's `pub fn` for a type's methods, `Cargo.toml` for the requirements), and
 checked with plain git like the others. Run it alone with `-only lookup`.
@@ -338,8 +337,7 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
   run names so the peer's sandbox pin finds it.
 - The guard: `NoLeak` answers `ErrLeak` when the lake mirror holds the fix commit at all (a mirror a
   full crawl made once keeps the object after refs move). `CutLake` checks the cut and the lake, and
-  `DispatchFix` checks again before it calls the peer, so no run starts on a leaking lake. A lake that
-  already holds the repository in full is refused; use a new lake.
+  `DispatchFix` checks again before it calls the peer, so no run starts on a leaking lake. A lake th  already holds the repository in full is refused; use a new lake.
 - The MCP opt-in is an AND (issue 1313): `DispatchFix` sets `mcp`, but the peer must also have
   `agents.claude.sandbox_mcp` on, or it refuses the run with FAILED_PRECONDITION. The bench operator
   turns that setting on at the peer; `DispatchFix` turns the refusal into `ErrPeerMCP`, which names the
@@ -367,8 +365,7 @@ cut at the same base or one run per base (follow-up). A leak, a missing base or 
 with the fix's own tests; a leak is refused in setup before any peer call; the without-ahto arm runs the
 host agent and calls no peer. No model, peer or server was run.
 
-Revised in PR 1250 (2026-12-09, after review): the cut is per base commit, not per repository. One cut at
-the oldest task left a repository's newer tasks without a base, and one cut at a newer base holds an older
+Revised in PR 1250 (2026-12-09, after review): the cut is per base commit, not per repository. One cut the oldest task left a repository's newer tasks without a base, and one cut at a newer base holds an older
 task's fix. `setupFixPeer` now calls `CutLake` once per fix task into its own lake, `-peer-lake/<task id>`,
 so every task has its base and no task has its fix (`NoLeakLake` stays true per task). Cost: 12 cuts for
 the 12 tasks instead of 3. Measured on the Mac with a two-commit repository: 1.2 s and 160 KB a cut
@@ -381,8 +378,7 @@ counted toward the stop after three failures. Real failures (a peer error, a pee
 
 Peer-served lake guard in PR 1250 (2026-12-09, after the second review): `RunRequest` names no lake and
 carries no cut, and `SourceService.RunQuery` has no `on` field, so no query goes through the peer's route:
-the bench cannot probe what the peer's MCP serves (a probe through the dispatching gateway would read that
-gateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore refused unless
+the bench cannot probe what the peer's MCP serves (a probe through the dispatching gateway would read thgateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore refused unless
 `-peer-lake-served` is set. The flag is the operator's promise that the peer serves each task's cut from
 `-peer-lake` and no other lake; the local `NoLeak` and `NoLeakLake` checks prove only the local cut. Before
 #1355 no with-ahto run is trustworthy unless that promise is true. Test: `TestFixPeerRefusedWithoutThePromise`.
@@ -511,7 +507,7 @@ Proven (Mac, short runs, throwaway data, no keys):
   folder; `TestScratchFixBadBinary`; `TestScratchSetup` (open folder, the bench's own lake, `-peer`, and a
   dead bench's folder).
 
-Not proven: Pdeathsig (Linux only, not run); a real `claude` run against the scratch gateway; the
+Not proven then: Pdeathsig (Linux only, not run; see the next section); a real `claude` run against the scratch gateway; the
 sandbox (RFC 0030) arm with a scratch gateway, which needs an identity and is the owner's decision.
 `TestProbeTimesOut` fails on origin/main too on the Mac (5.2 s, not an effect of this change).
 
@@ -521,104 +517,120 @@ What the host arm does not isolate (from the code, 2026-12-09):
   (`os.MkdirTemp(Work, "fix-")`, `git clone --no-hardlinks` of the clean clone, `runFix`). The task sets
   `Sandboxed` and `Isolated`: the CLI gets `--settings {"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":
   true,"allowUnsandboxedCommands":false}}`, `--permission-mode default` and `--setting-sources ""`
-  (`src/agent/claude.go:107,124-126,158`). By the comment on `Task.Sandboxed` (`src/agent/agent.go:111`) that
-  confines the CLI's Bash to writes in the clone and the temp folder with no network; the enforcement is
+  (`src/agent/claude.go:107,124-126,158`). By the comment on `Task.Sandboxed` (`src/agent/agent.go:111`) th  confines the CLI's Bash to writes in the clone and the temp folder with no network; the enforcement is
   the CLI's, and nothing in this repository tests it.
 - That setting is for Bash. The fix tasks also give the agent `Edit` and `Write` (`run.go`, `files`); the
   bench sets no path rule for them (the deny list is git commands and `Read` of the lake), so what stops
   an edit outside the clone is the CLI, not this code. The claude process itself has the bench's
   environment, filtered (`childEnv`), including the login or `CLAUDE_CODE_OAUTH_TOKEN`.
-- The grader is not sandboxed: `gradeFix` runs `bash -c <the task's test command>` in the clone after the
-  run (`fix.go`, `exec.CommandContext(..., "bash", "-c", ...)`, no `Env`, so the whole environment of the
-  bench), as the bench's user, with network, and the code under test is what the agent edited. A task's
-  tests run agent-written code on the host. The microVM of RFC 0030 is what would confine that, and this
-  arm does not use it.
+- That was the state before the next section: the grader ran `bash -c <the task's test command>` with the
+  bench's whole environment, as the bench's user, with network. It is now run as the next section lists.
 - The scratch gateway has no identity and no sign-in on loopback; any local process of the same machine
   can call its MCP while it runs. It holds only the cut. The run sends no write token, so a write is refused
   (`run.go` notes `function_call` is a write on a loopback gateway without identity).
 
-### Hardening the host arm: grader, claude child, and where it runs (PR 1373, 2026-12-09)
+### What the host arm confines and what it does not (PR 1373, 2026-12-09)
 
-Asked: stop the grader from running agent-edited code with the bench's whole environment and the network,
-narrow what the claude child gets, say what stops an `Edit` or `Write` outside the clone, and say where the
-arm may run.
+Asked: stop the grader from running agent-edited code with the bench's environment, the network and the
+user's files; narrow what the claude child gets; say where the arm may run. A security read held the first
+version because its grader still saw the whole home, and this section replaces its summary with a plain list.
+The word "hardened" is not used: each line below is a fact from the code or a run, or it is listed as not
+confined.
 
-Decided and built (all in `src/bench/history` unless named):
+Confined, for the grader (the test command and the prefetch, `src/bench/history/grader.go`, view by
+`src/internal/confine`):
 
-- Grader environment (`grader.go`, `graderEnv`): the test command gets `PATH`, a fresh `HOME` and `TMPDIR`
-  (a folder next to the clone, `graderHome`, deleted after the run), the toolchain names of the task's
-  language, and the names in the task's own `test_env` (`task.go`). Nothing else of the bench's
-  environment passes, so a token, a cloud key or a canary is absent. Per language: Go (no `lang`) passes
-  `GOFLAGS`, `GOTOOLCHAIN`, `GOROOT` and sets `GOPROXY=off`; Python (`lang: python`, the four uv tasks in
-  `fix.json`) passes `UV_PYTHON` and sets `UV_OFFLINE=1`; Rust passes `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`,
-  sets `CARGO_NET_OFFLINE=true` and gets a fresh `CARGO_HOME` (the user's can hold credentials). All three
-  pass `MISE_DATA_DIR` and `MISE_CONFIG_DIR` so a mise shim on `PATH` still finds its install under the
-  fresh `HOME`. A test fails if any name in the lists reads as a secret.
-- Prefetch (`prefetchFix`): what the tests need from the network is fetched before the agent runs, in the
-  clean copy of the clone and in the grader's `HOME` (Go: `go mod download` when there is a `go.mod`, then a
-  compile of `./...`; Python: the uv environment of the test command with `--version`; Rust: `cargo fetch`).
-  The prefetch env adds only the proxy and certificate names (`GOPROXY` for Go). On the peer path
-  (`FixDispatch.Prefetch`) it runs in the clean copy before the patch is applied, never on agent code.
-  `gradeFix` is the one grader for both paths.
-- Network (`grader_linux.go`, `grader_darwin.go`, `grader_other.go`): the test command runs with no network.
-  Linux: new user and network namespaces through `SysProcAttr.Cloneflags` (`CLONE_NEWUSER|CLONE_NEWNET`, the
-  caller's own uid and gid mapped, no root; the same mechanism as the Firecracker jail's `CLONE_NEWNET`,
-  `src/sandbox/firecracker/jail_linux.go`). macOS: `sandbox-exec` with `(deny network*)`. `sandbox-exec` is
-  deprecated by Apple; it works without root on the Mac this was built on. Other systems have no way, and
-  the bench refuses. `CheckGraderNetwork` runs at setup (`setupGrader`) when a fix task is selected: a command
-  run the way the grader is run must fail to connect to a loopback listener while the same command without
-  isolation connects. Where that fails the run is refused, unless `-grader-network-open` says the grader
-  keeps the network. This RFC's run ask is Linux only; the Mac path is for local trial.
-- The claude child: it already got only `childenv.Base` plus `CLAUDE_CONFIG_DIR` and
-  `CLAUDE_CODE_OAUTH_TOKEN` (`src/agent/claude.go`, `env`). The bench now also drops `SSH_AUTH_SOCK` and
-  `CLAUDE_CODE_OAUTH_TOKEN` (`claudeDropEnv`, through the new `agent.Task.DropEnv`): the ssh agent is a way
-  to act as the user elsewhere, and the arms use the CLI's own login (the claude-code arms refuse that
-  token already, `credentialNames`). What it keeps, by name, and why: `PATH`, `HOME` (the CLI's login lives
-  in the user's config under it), `CLAUDE_CONFIG_DIR` (where the login is, when set), `USER`, `LOGNAME`,
-  `SHELL`, `TERM`, `TMPDIR`, `TZ`, `LANG`, `LC_*` (a normal shell), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
-  `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` (where tools look for user files), `SSL_CERT_FILE`,
-  `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS` (TLS to the model API behind a custom CA), the eight proxy names
-  (`HTTPS_PROXY` and kin; a value with a login in it is dropped), and on Windows `SYSTEMROOT`, `COMSPEC`,
-  `PATHEXT`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`. The agent's Bash is the CLI's child, so
-  it sees this and nothing more. `claude auth status` (`scrubbedEnv`) also loses `SSH_AUTH_SOCK`.
-- Edit and Write: the bench's deny list is git commands and `Read` of the lake; its allow list is
-  `Bash`, `Read`, `Grep`, `Glob` and `mcp__ahto`; `Edit` and `Write` are in `Task.Tools` only (`run.go`,
-  `files`). The CLI runs in `--permission-mode default` (`src/agent/claude.go`, `args`) and its OS sandbox
-  setting covers Bash only. Nothing in this repository sets a path rule for `Edit` or `Write`, and no test
-  here shows what the CLI does with a write outside the clone; that is the CLI's own rule, not proven by
-  this code. So the bench should run as a user that owns only `-work` (and the `-scratch-lake` folder): then
-  a write outside them fails at the operating system whatever the CLI does. This PR does not create that
-  user; create it on the host that runs the arm.
-- API keys: none is read or passed. `ANTHROPIC_API_KEY` and any `ANTHROPIC_*` or `CLAUDE_CODE_USE_*` in the
-  shell are refused by `CheckEnv` for the claude-code arms (`claudecode.go`, `credentialNames`,
-  `credentialPrefixes`) and are not in the child's allow list for any arm. The one place a key name is set is
-  `agent/claude.go` `env`: `ANTHROPIC_API_KEY` carries the run's own proxy token, only when
-  `-base-url` names a local model server (`run.go`, `o.Claude.Auth = "api_key"`, key "local"), which is not
-  the subscription. The ahto write token (`AHTO_WRITE_TOKEN`, `run.go`) goes to the gateway as a header, not
-  to the model.
+- Environment: an allow list (`graderEnv`): `PATH` (the resolved toolchain's folders, then
+  `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`), a fresh `HOME` and `TMPDIR` next to the clone (deleted after
+  the run), the toolchain's own `GOROOT` or `RUSTUP_HOME`, the toolchain names of the language, the task's
+  `test_env`, and the language's fixed settings (`GOPROXY=off`, `UV_OFFLINE=1`, `CARGO_NET_OFFLINE=true`, a
+  fresh `CARGO_HOME`). No `MISE_*` name passes (the first version passed `MISE_DATA_DIR` and
+  `MISE_CONFIG_DIR`).
+- Files, Linux (`confine_linux.go`): `bwrap` (bubblewrap, the tool Claude Code's own Linux sandbox uses) with
+  user, mount, pid, IPC and UTS namespaces, no capability, no new privileges. The root is a tmpfs. In it:
+  `/usr`, `/bin`, `/sbin`, `/lib*` read-only (a link such as `/bin` is made again); the `/etc` entries of
+  `etcEntries` only (loader, accounts, name resolution, certificates); a `/proc` of the new pid namespace; a
+  basic `/dev`; an empty writable `/tmp`; the clone and the grader's `HOME` read-write; the toolchain
+  read-only. Not in it: `/home`, `/root`, `/run`, `/var`, `/mnt`, the user's home, the user's mise folders.
+  A toolchain folder that is or holds the user's home (from `$HOME` and the account database) is refused
+  (`View.Clean`).
+- Files, macOS (`confine_darwin.go`): `sandbox-exec` with `(deny file-read-data)(deny file-write*)` and allows
+  for the system folders, the toolchain and the clone and `HOME`; writes only to the clone, `HOME` and
+  `/dev/null`, `/dev/tty`, `/dev/fd/`. The root folder itself can be listed.
+- Network: closed by default (a new network namespace on Linux; `(deny network*)` on macOS); the bench
+  refuses to start a fix task where `CheckGraderNetwork` fails. Linux: a pathname unix socket outside the view
+  (`docker.sock`, the ssh agent's) is not in the view, so it cannot be reached; an abstract socket belongs to
+  the network namespace.
+- Toolchain: resolved once at setup, before any agent (`resolveToolchain`): `mise which <tool>` run in the
+  clone when mise is installed, else the `PATH` lookup; a mise shim is refused. Only the folders of the
+  resolved tools are on the grader's `PATH` and in its view, read-only. `GOROOT` comes from `go env GOROOT`;
+  `RUSTUP_HOME` from the environment or `rustup show home`.
+- `-grader-network-open`: prints a `WARNING` at start, and every record of that run has
+  `grader_network_open: true` (`Record`). The files stay confined; the network is the host's, so loopback
+  services and abstract unix sockets of the host are reachable.
+- Setup check (`CheckGraderConfinement`, run by `setupGrader`): a canary in a temp folder outside the view can
+  be neither read, listed nor written by a command run the way the grader is run, and the clone can be
+  written. Where it fails the run is refused.
 
-Proven:
+Confined, for the claude child: nothing is confined by a view. Instead the run is refused unless the bench
+runs as a user whose home is the bench's own (`checkBenchHome`, `-bench-home`; not applied when `NewAgent`
+stubs the agent or the only arm runs on a peer). It holds when: `-bench-home` is an absolute existing folder;
+`$HOME` and the account database's home are both under it (symlinks resolved); `CLAUDE_CONFIG_DIR` is set and
+under it; and none of `.ssh`, `.aws`, `.gnupg`, `.netrc`, `.git-credentials`, `.config/gh`, `.config/gcloud`,
+`.config/git/credentials`, `.docker`, `.kube`, `.npmrc`, `.azure`, `.claude`, `.claude.json`, `.codex`,
+`.config/claude`, `.local/share/keyrings` exists in either home (a `CLAUDE_CONFIG_DIR` that is itself
+`~/.claude` is the bench's own and allowed). The other option, giving the claude child the grader's view, was
+not built: on nevio-server a `bwrap` started inside a `bwrap` view fails ("No permissions to create new
+namespace", 2026-12-09), and the CLI's Linux sandbox is bubblewrap; the subscription sign-in with only
+`CLAUDE_CONFIG_DIR` visible was not tried. The claude child still gets the filtered environment of before
+(`childenv`, minus `SSH_AUTH_SOCK` and `CLAUDE_CODE_OAUTH_TOKEN` through `agent.Task.DropEnv`). `Edit` and
+`Write` stay governed by the CLI, with no path rule from this code.
 
-- `TestGraderEnvIsAnAllowList`: with `AHTO_TEST_CANARY`, `GITHUB_TOKEN`, `AWS_SECRET_ACCESS_KEY`,
-  `CLAUDE_CODE_OAUTH_TOKEN`, `MISE_GITHUB_TOKEN`, `HTTPS_PROXY` set in the bench process, none is in the
-  grader's `env`; `HOME` is not the real one; only allowed names appear; the grader's `HOME` is deleted.
-- `TestGraderEnvPerLanguage`, `TestGraderNamesAreNotSecrets`, `TestPrefetchSharesTheGraderHome` (the
-  prefetch sees no canary, its `HOME` is the grader's, a failed prefetch is an error and leaves nothing).
-- `TestClaudeRunEnvDropsCanaryAndDropEnv` (`src/agent`): a fake CLI that dumps its environment sees no
-  canary; it sees `SSH_AUTH_SOCK` and `CLAUDE_CODE_OAUTH_TOKEN` without `DropEnv` and neither with it.
-  `TestBenchDropsSignInExtrasFromClaude`: the bench sets `DropEnv`.
-- `TestGraderHasNoNetwork`, `TestSetupGraderRefusesWithoutIsolation`: on the Mac (`sandbox-exec`) the
-  grader cannot reach a loopback listener and the open control can; a real Go module graded with prefetch
-  then `GOPROXY=off`, a fresh `HOME` and `sandbox-exec` passed (run once, not kept as a test).
-- Linux, on nevio-server (2026-12-09, a few seconds, one 3.7 MB binary in a folder of its own, deleted;
-  loopback only): a standalone build of `grader_linux.go` (not the whole package) ran a command that
-  connects to a loopback listener: plain it connected (exit 7); with `CLONE_NEWUSER|CLONE_NEWNET` it could
-  not (exit 0). That host has `apparmor_restrict_unprivileged_userns=1` and the namespaces still worked.
+Not confined:
 
-Not proven: the full package tests with `-race -count=2` on Linux (the `-race` run was only the grader,
-prefetch, peer and scratch tests, on the Mac); a Python (uv) or Rust prefetch followed by an offline
-grade, since no live run was made (a test dependency the fix commit adds that is not in the base's
-`go.mod` would fail offline); a Linux host where unprivileged user namespaces are refused (the bench
-then refuses at setup, by `CheckGraderNetwork`); what the CLI does with an `Edit` or `Write` outside the
-clone; the macOS child left by a SIGKILL of the bench (the child and its folder stay until the next start,
-where `KillStale` kills it, or until a manual delete).
+- The claude child's files, network and processes (see above); the scratch gateway (loopback, no identity).
+- CPU, memory, process count and disk of the grader: no limit beyond the test timeout (`fixTestTimeout`).
+- With `-grader-network-open`: the network. On macOS also: file names and sizes outside the view stay visible
+  (`file-read-metadata` is allowed), and everything the profile does not name (Mach services, signals,
+  `sysctl`) is open; `sandbox-exec` is deprecated by Apple.
+- Linux needs `bwrap`; without it the grader is refused. On hosts that restrict unprivileged user
+  namespaces with AppArmor, `bwrap` works only if the distribution's profile for it is present (it is on
+  nevio-server).
+- The toolchain's own files are readable to the grader (read-only), and `mise which` runs once with the
+  bench's environment at setup, before any agent code.
+
+Decided: the first build called the namespaces directly (clone flags, mount, `pivot_root`). On nevio-server
+(Ubuntu, `apparmor_restrict_unprivileged_userns=1`) it failed twice: exec of `/proc/self/exe` with a new mount
+namespace returned EACCES, and `mount` in the new namespace returned EACCES even with capabilities set.
+`bwrap` works there under its own AppArmor profile, so the Linux view is `bwrap`; the direct code was removed.
+
+Also changed: Pdeathsig fires when the thread that started the child exits, so `procgroup.StartHeld` starts
+the scratch gateway from a goroutine that holds its OS thread until the child ends (`scratchgw.Start`).
+
+Proof:
+
+- Package tests, Linux, nevio-server, 2026-12-09, `go test -tags=duckdb_arrow -race -count=1 -p 2
+  ./src/bench/history/ ./src/scratchgw/ ./src/internal/confine/ ./src/internal/procgroup/`: all pass in 65 s
+  with 53 MB in a scratch folder of its own (deleted) and 154 MB added to the existing Go build cache; loopback
+  only; `-race` over a fresh build cache did not fit 2 GB (a build stopped by the run's own disk watch at 1.9 to 2.06 GB, four times, before any test ran).
+- `src/internal/confine`: `TestViewHidesTheHome` (a canary in a fake home outside the view: read, list and
+  write refused, also through a link in the clone and with the network open; controls read and write the
+  clone and `HOME`), `TestViewReadOnlyIsReadOnly`, `TestViewRefusesAFolderThatHoldsTheHome`; Linux only:
+  `TestViewCannotReachAUnixSocketOutside` (socket in a temp folder standing for `docker.sock`: unreachable
+  from the view, reachable without it and when inside the view),
+  `TestViewAbstractSocketFollowsTheNetwork`, `TestViewCommandHasNoPrivilegesAndNoHostProcesses` (no
+  capability, no new privileges, own uid, no `/run`, `/root`, `/var`, few pids).
+- `src/bench/history`: `TestRunGraderHidesTheHome` (through `runGrader`), `TestCheckGraderConfinement`,
+  `TestGraderToolchainIsResolvedNotMise` (no `MISE_*`, no shim folder, `go` runs in the view),
+  `TestGraderEnvIsAnAllowList` (now also sets `MISE_DATA_DIR`/`MISE_CONFIG_DIR`), `TestGraderEnvPerLanguage`,
+  `TestRecordSaysTheGraderNetworkWasOpen`, `TestSetupGraderRefusesWithoutIsolation` (the warning),
+  `TestCheckBenchHome`, `TestSetupBenchHomeAppliesToRealAgentsOnTheHost`.
+- `src/internal/procgroup`: `TestStartHeldOutlivesThreadChurn`: a child with Pdeathsig outlives 200 locked
+  threads that end, and the channel returns its exit when it is killed. It shows the child is not lost to
+  thread churn; it does not show the old code lost it.
+- Mac: the same packages with `-race -count=2` pass; the confine tests run under `sandbox-exec`.
+
+Not proven: a real `claude` run under `-bench-home`; a Python (uv) or Rust prefetch and offline grade under
+the view (the toolchain code for them is untested live, Rust's `RUSTUP_HOME` lookup included); a Linux host
+without `bwrap` (the bench then refuses at setup); a macOS unix-socket proof; the macOS child left by a
+SIGKILL of the bench.

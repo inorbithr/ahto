@@ -4,16 +4,18 @@ package history
 // is sandboxed by the CLI, but the CLI itself, and any command the sandbox lets through,
 // run as the bench's user. So the user must own nothing worth stealing: the run is refused
 // unless the user's home is the bench's own (RFC 0031, issue 1355, PR 1373). The other
-// choice, confining the claude child with the grader's view, was not built: the CLI's own
-// sandbox (seatbelt on macOS) cannot start inside another sandbox-exec profile.
+// choice, confining the claude child with the grader's view, was not built: on nevio-server a
+// bwrap started inside a bwrap view fails ("No permissions to create new namespace",
+// 2026-12-09), and the CLI's own sandbox on Linux is bubblewrap too.
 
 import (
 	"errors"
 	"fmt"
-	"github.com/inorbithr/ahto/src/internal/confine"
 	"os"
 	"os/user"
 	"path/filepath"
+
+	"github.com/inorbithr/ahto/src/internal/confine"
 )
 
 // credentialPaths are what a bench user's home must not hold, relative to the home: the
