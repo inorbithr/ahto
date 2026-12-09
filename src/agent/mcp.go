@@ -57,26 +57,13 @@ func (h headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // (notifyCancellationTimeout, closeDeleteTimeout), so the connect runs on its own
 // goroutine and is closed there, bounded by the SDK's own wait, once it returns.
 func openTools(ctx context.Context, servers map[string]MCPServer, version string) (*toolbox, error) {
-	type opened struct {
-		tb  *toolbox
-		err error
+	tb, err := safego.Bounded(ctx, "agent: open mcp tools", func() (*toolbox, error) {
+		return connectTools(ctx, servers, version)
+	}, func(tb *toolbox) { _ = tb.Close() })
+	if err != nil && ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
+		return nil, fmt.Errorf("agent: mcp servers %s: %w", strings.Join(sortedKeys(servers), ", "), err)
 	}
-	done := make(chan opened, 1)
-	safego.Go("agent: open mcp tools", func() {
-		tb, err := connectTools(ctx, servers, version)
-		done <- opened{tb, err}
-	})
-	select {
-	case o := <-done:
-		return o.tb, o.err
-	case <-ctx.Done():
-		safego.Go("agent: close late mcp tools", func() {
-			if o := <-done; o.tb != nil {
-				_ = o.tb.Close()
-			}
-		})
-		return nil, fmt.Errorf("agent: mcp servers %s: %w", strings.Join(sortedKeys(servers), ", "), context.Cause(ctx))
-	}
+	return tb, err
 }
 
 // connectTools is openTools without the bound on the SDK's own cancel and close waits.
