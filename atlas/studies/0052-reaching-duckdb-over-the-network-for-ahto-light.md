@@ -244,7 +244,7 @@ statement; a warm worker killed from outside is replaced and the next statement 
 worker past its CPU cap ends, does not return to the pool, and the next statement works; after
 a new commit, crawl and `refresh` the warm worker's answer holds the new row.
 
-Measured on nevio-server (Go 1.27.4, 48 cores), `AHTO_TIMINGS=15 go test
+Measured on a Linux test host (Go 1.27.4, 48 cores), `AHTO_TIMINGS=15 go test
 -tags=duckdb_arrow -run TestQueryWorkerTimings ./src/source`, `f.srv.workers.SelectArrow`
 read to the end, 15 calls after the first:
 
@@ -402,22 +402,22 @@ The light build is option C's client. Design choices and what they cost:
   statements (the chatty `source_*` paths) would pay the round trip per statement. That is
   why the light build is an option for advanced users and never the default.
 
-Measured (nevio-server, 2026-12-04): no duckdb module in the binary; the static light
+Measured (a Linux test host, 2026-12-04): no duckdb module in the binary; the static light
 binary is a fraction of the full one and starts in about 10 ms against about 150 ms for the
 full binary (sizes and the run are in the PR). Numbers of the default build against main
 (`mise run bench:mcp`) are in the PR: the default build changed only in the build tag of
 the entrypoint and in where the row limits live.
 
-## Measured on nevio-server and in a cluster (2026-12-04, #773 and #774)
+## Measured on a Linux test host and in a cluster (2026-12-04, #773 and #774)
 
-Asked: record the spike's small and large round trips on nevio-server (#773), and install the
+Asked: record the spike's small and large round trips on a Linux test host (#773), and install the
 Helm chart with `queryService.enabled` in a throwaway cluster and run a Flight SQL query against
 the Service (#774). Both follow #701 (PR #770).
 
 ### The round trip (#773)
 
 `AHTO_SPIKE=1 go test -tags=duckdb_arrow -run QueryServiceSpike ./cli`, as a compiled test
-binary, run six times in a row on nevio-server (48 cores, Linux, Go 1.27.4, a private build
+binary, run six times in a row on a Linux test host (48 cores, Linux, Go 1.27.4, a private build
 cache, deleted after), main at a7f36378. The script waited up to 10 minutes for a 1-minute load
 under 4 and did not get it: the machine was never quiet, so every number below was taken under
 load. Small is `SELECT count(*) FROM commits` (1 row); large is 100000 rows of three columns.
@@ -452,7 +452,7 @@ Deployment, port-forwards the Service, and runs `TestQueryServiceRemote` (cli/qu
 skipped without `AHTO_QUERY_ADDR`; it reuses `flightRows` of the unit tests): count the commits
 of the lake the gateway crawled, and a call without the token is `Unauthenticated`.
 
-Run on nevio-server (kind v0.33.0, kubectl v1.37.3, helm v4.3.2, all already installed there; the
+Run on a Linux test host (kind v0.33.0, kubectl v1.37.3, helm v4.3.2, all already installed there; the
 image built there with the repository's Dockerfile `source` target, 5.5 minutes under load
 about 25): the release installed, `helm test` passed, an in-pod crawl of a public repository
 wrote 36 commits to `/data/lake`, the query service answered a Flight SQL
@@ -745,7 +745,7 @@ The gate for #889 found two readers of the same two lake files: `filelist.Curren
 
 Decided: `lake.ReadHead(dir)` returns the lake id, the current sequence and the file name for one lake dir. `CurrentPosition` and `CurrentStamp` both call it. `parseMarker` is the one parse of the `LAKE` bytes, also used by `Open`. `manifestSeqs` now takes an `fs.FS` and is the one empty-lake check (`loadCurrent` and `ReadHead`). Behaviour is the same: a missing marker wraps `fs.ErrNotExist` and `CurrentPosition` skips the lake; a missing `current` is sequence 0 only with no manifest files; an unreadable or unnamed `current` is an error (ok=false, or a stamp error). One small tightening: the empty check counts regular manifest files only, as `loadCurrent` already did.
 
-Bench (nevio-server, 8 alternating runs, 20000 iterations): `CurrentPosition` 18.36us vs 18.41us (no change), `CurrentStamp` 17.31us vs 17.65us (+2%, microseconds). Tests: `TestReadHead`, the existing `TestCurrentPosition` and `filelist` stamp tests, and the lake, filelist and source packages.
+Bench (a Linux test host, 8 alternating runs, 20000 iterations): `CurrentPosition` 18.36us vs 18.41us (no change), `CurrentStamp` 17.31us vs 17.65us (+2%, microseconds). Tests: `TestReadHead`, the existing `TestCurrentPosition` and `filelist` stamp tests, and the lake, filelist and source packages.
 
 ### One lake engine, one rpc list, slots for typed actions (2026-12-05, #901, #902, #903)
 

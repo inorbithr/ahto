@@ -392,7 +392,7 @@ tree is missing from `parse_status`; nothing is cached then and the query answer
 parser's `exported`. A tree with no .rs files is ready with no rows and that is cached.
 After the fix the test passed `-race -count 5`.
 
-Numbers (nevio-server, 8 cores pinned, GOMAXPROCS=8, interleaved main, main2 and branch;
+Numbers (a Linux test host, 8 cores pinned, GOMAXPROCS=8, interleaved main, main2 and branch;
 main2 is a copy of main and gives the noise band; load 9 to 17, so not perfectly quiet):
 
 | Measure | main / main2 | branch |
@@ -456,7 +456,7 @@ is still in PR 817, so the fold waits for it and is filed as a follow-up. Built:
 closed, a good one after it; fails on the old code with "database is closed" returned unwrapped
 and the good tree cold, passes now) with two hooks in `export_test.go`.
 
-Numbers (nevio-server, 8 cores pinned, GOMAXPROCS=8, interleaved main, branch and main2;
+Numbers (a Linux test host, 8 cores pinned, GOMAXPROCS=8, interleaved main, branch and main2;
 main2 is a copy of main and gives the noise band; load 10 to 19):
 
 | Measure | main / main2 | branch |
