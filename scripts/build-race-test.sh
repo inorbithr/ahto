@@ -3,7 +3,7 @@
 # (rounds of two) and exec loops run the binary, none may fail with "text file busy" (ETXTBSY,
 # CI 2026-12-07: write-gate:probe and ingest-gate:probe exec dist/ahto while another task's
 # build writes it). Light builds need no C compiler; build() uses the same temp-file-and-rename
-# step. On the old `go build -o dist/ahto-light` this fails within a few rounds.
+# step, into its own AHTO_DIST. On the old `go build -o dist/ahto-light` this fails within a few rounds.
 #   scripts/build-race-test.sh [rounds]     default 15
 set -eu
 cd "$(dirname "$0")/.."
@@ -74,9 +74,21 @@ if [ "$want" != "$got" ] || ! diff -r -x .keep "$web/dist" "$web/embed" >/dev/nu
 fi
 echo "ok: $rounds rounds of two parallel web app copies with reader loops, no gap"
 
-scripts/build.sh >/dev/null # the first binary exists, so the loops have something to run
 out="$(mktemp -d)"
 trap 'rm -rf "$out" "$web"' EXIT
+# Build into an output directory of our own (AHTO_DIST, scripts/build.sh): other tasks of the
+# same `ahto check` run build into dist/ meanwhile, and their in-flight temp files are not ours
+# (#1378). The final check looks only here.
+export AHTO_DIST="$out/dist"
+scripts/build.sh >/dev/null # the first binary exists, so the loops have something to run
+leftover_tmp() { # leftover_tmp <dir> : succeeds when a build temp file is left in <dir>
+	ls "$1"/*.tmp.* >/dev/null 2>&1
+}
+# the check itself: quiet on a clean directory, loud on a planted temp file
+mkdir "$out/plant"
+if leftover_tmp "$out/plant"; then echo "FAIL: leftover check fires on an empty directory" >&2; exit 1; fi
+: >"$out/plant/ahto-light.tmp.1"
+if ! leftover_tmp "$out/plant"; then echo "FAIL: leftover check misses a planted temp file" >&2; exit 1; fi
 # go build -o renames its result into place only when its work dir is on the same filesystem as
 # the target, else it copies over the target in place (the CI case: /tmp and the checkout are
 # different mounts). Put the work dir on another filesystem when /dev/shm exists, to hit that case.
@@ -89,7 +101,7 @@ loops=""
 for n in 1 2 3 4; do
 	(
 		while [ ! -f "$out/stop" ]; do
-			dist/ahto-light --help >/dev/null 2>>"$out/exec$n.err" || true
+			"$AHTO_DIST/ahto-light" --help >/dev/null 2>>"$out/exec$n.err" || true
 		done
 	) &
 	loops="$loops $!"
@@ -110,13 +122,13 @@ done
 touch "$out/stop"
 # shellcheck disable=SC2086
 wait $loops || true
-if [ "$rc" != 0 ] || grep -qi 'text file busy' "$out"/*; then
-	grep -i -h 'busy\|fail\|error\|cannot\|no such' "$out"/* | sort | uniq -c >&2
+if [ "$rc" != 0 ] || grep -qi 'text file busy' "$out"/*.log "$out"/*.err; then
+	grep -i -h 'busy\|fail\|error\|cannot\|no such' "$out"/*.log "$out"/*.err | sort | uniq -c >&2
 	echo "FAIL: a build or an exec hit ETXTBSY or failed" >&2
 	exit 1
 fi
-if ls dist/*.tmp.* >/dev/null 2>&1; then
-	echo "FAIL: temporary file left in dist/" >&2
+if leftover_tmp "$AHTO_DIST"; then
+	echo "FAIL: temporary file left in $AHTO_DIST" >&2
 	exit 1
 fi
 echo "ok: $rounds rounds of two parallel builds with exec loops, no text file busy"

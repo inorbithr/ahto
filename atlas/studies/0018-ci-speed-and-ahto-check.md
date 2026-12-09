@@ -477,3 +477,11 @@ With a per-statement baseline, total worker memory is bounded by RLIMIT_AS (1.5n
 - the run is named on its pull request: what ran, when, and for how long.
 
 Anything longer or bigger, detached, downloading, or that installs or stops something needs an approved ask that states a disk budget, and the job enforces that budget itself (it stops when its own folder passes the budget or the host's free space falls under a floor). A passed size estimate is a stop signal, and a long job keeps a disk watch.
+
+## build:race:test failed on another task's build in dist/ (#1378, 2026-12-09)
+
+What failed: on PR #1371 (head bffc9168, run 48336572258, 2026-12-09 about 15:30 UTC) `check-full` failed only in `build:race:test` with `FAIL: temporary file left in dist/` (scripts/build-race-test.sh). The PR did not touch the build.
+
+Why: `ahto check` runs tasks in parallel. In the same run, `build`, `ingest-gate:probe` and `write-gate:probe` each ran `scripts/build.sh` into the shared `dist/` (the log shows their `building dist/ahto` lines around the failure). The race test ended with `ls dist/*.tmp.*` and saw a temporary file from one of those in-flight builds, so it failed on another task's work, not on a leak of its own.
+
+Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default `dist`, unchanged for every other caller). `build:race:test` builds, runs its exec loops and checks for leftover `*.tmp.*` files only in its own scratch directory, so a parallel task cannot trip it. The script proves its own check on every run: quiet on an empty directory, failing on a planted `.tmp.` file. `mise.toml` and `ci/checks.json` are unchanged.

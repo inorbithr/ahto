@@ -43,76 +43,114 @@ func remoteOnly(h http.Handler) http.Handler {
 	})
 }
 
-// RestartGateway needs a caller the gateway can name (ADR 0069). With sign-in off and
-// protocol.allow_remote on and no write token, the write gate is off, so before this check
-// an anonymous remote caller restarted the gateway. It is refused now over REST, gRPC and
-// MCP (and an MCP view pinned to a repository, see TestScopeRepoPin); a caller on this
-// machine, or one with the gateway's write token, is allowed.
+// The settings service's two writes, UpdateSettings and RestartGateway, need a caller the
+// gateway can name (ADR 0069, issue 1372). With sign-in off and protocol.allow_remote on and
+// no write token, the write gate is off, so before this check an anonymous remote caller
+// saved settings and restarted the gateway. Both are refused now over REST, gRPC and MCP (a
+// MCP view pinned to a repository also refuses the restart, see TestScopeRepoPin); a caller
+// on this machine, or one with the gateway's write token, is allowed; and ahto-loopback,
+// ahto-person and ahto-surface sent by a remote caller as gRPC metadata or HTTP headers do
+// not pass for one.
 func TestRestartGatewayCallerCheck(t *testing.T) {
-	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+	file := filepath.Join(t.TempDir(), "settings.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", file)
 	t.Setenv(EnvPrefix+"ENV", "development")
 	t.Setenv(EnvPrefix+"LOG_LEVEL", "")
 	t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", "true")
 	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
 
+	// forged are the headers a remote caller sets to look like the gateway's own.
+	forged := []string{"ahto-loopback", "1", "ahto-person", "someone", "ahto-surface", "grpc"}
+
 	type surface struct {
 		name string
-		call func(t *testing.T, base string, client *http.Client, token string) error
+		call func(t *testing.T, base string, client *http.Client, token string, forge bool) error
 	}
-	grpcCall := func(t *testing.T, base string, client *http.Client, token string) error {
-		cert := client.Transport.(*http.Transport).TLSClientConfig.Clone()
-		conn, err := grpc.NewClient(strings.TrimPrefix(base, "https://"), grpc.WithTransportCredentials(credentials.NewTLS(cert)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = conn.Close() }()
-		ctx := t.Context()
-		if token != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, "ahto-write", token)
-		}
-		_, err = settingsv1.NewSettingsServiceClient(conn).RestartGateway(ctx, &settingsv1.RestartGatewayRequest{})
-		return err
+	type operation struct {
+		name     string
+		grpc     func(ctx context.Context, c settingsv1.SettingsServiceClient) error
+		mcpTool  string
+		mcpArgs  map[string]any
+		restPath string
+		restBody string
+		// done says whether the call took effect: the restart armed, or the settings saved.
+		done func(rs *restarter, stops *atomic.Int32) bool
+		// reset undoes it for the next case.
+		reset func()
 	}
-	mcpCall := func(t *testing.T, base string, client *http.Client, token string) error {
-		hc := client
-		if token != "" {
-			hc = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-				r.Header.Set("Ahto-Write", token)
-				return client.Transport.RoundTrip(r)
-			})}
-		}
-		cl := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		s, err := cl.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: base + "/mcp?tools=all", DisableStandaloneSSE: true, HTTPClient: hc}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = s.Close() }()
-		res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "settings_restart_gateway", Arguments: map[string]any{}})
-		if err != nil {
+	ops := []operation{{
+		name: "restart",
+		grpc: func(ctx context.Context, c settingsv1.SettingsServiceClient) error {
+			_, err := c.RestartGateway(ctx, &settingsv1.RestartGatewayRequest{})
 			return err
+		},
+		mcpTool: "settings_restart_gateway", mcpArgs: map[string]any{},
+		restPath: "/v1/settings/restart", restBody: "{}",
+		done: func(rs *restarter, stops *atomic.Int32) bool { return rs.requested.Load() || stops.Load() != 0 },
+	}, {
+		name: "update",
+		grpc: func(ctx context.Context, c settingsv1.SettingsServiceClient) error {
+			_, err := c.UpdateSettings(ctx, &settingsv1.UpdateSettingsRequest{Values: map[string]string{"log.level": "debug"}})
+			return err
+		},
+		mcpTool: "settings_update_settings", mcpArgs: map[string]any{"values": map[string]any{"log.level": "debug"}},
+		restPath: "/v1/settings", restBody: `{"values":{"log.level":"debug"}}`,
+		done: func(*restarter, *atomic.Int32) bool {
+			b, _ := os.ReadFile(file)
+			return strings.Contains(string(b), "debug")
+		},
+		reset: func() { _ = os.Remove(file) },
+	}}
+	// Each call below is one operation on one surface.
+	surfaces := func(op operation) []surface {
+		grpcCall := func(t *testing.T, base string, client *http.Client, token string, forge bool) error {
+			cert := client.Transport.(*http.Transport).TLSClientConfig.Clone()
+			conn, err := grpc.NewClient(strings.TrimPrefix(base, "https://"), grpc.WithTransportCredentials(credentials.NewTLS(cert)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			ctx := t.Context()
+			if token != "" {
+				ctx = metadata.AppendToOutgoingContext(ctx, "ahto-write", token)
+			}
+			if forge {
+				ctx = metadata.AppendToOutgoingContext(ctx, forged...)
+			}
+			return op.grpc(ctx, settingsv1.NewSettingsServiceClient(conn))
 		}
-		if res.IsError {
-			return errors.New(res.Content[0].(*mcp.TextContent).Text)
+		mcpCall := func(t *testing.T, base string, client *http.Client, token string, forge bool) error {
+			hc := withHeaders(client, token, forge, forged)
+			cl := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+			s, err := cl.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: base + "/mcp?tools=all", DisableStandaloneSSE: true, HTTPClient: hc}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: op.mcpTool, Arguments: op.mcpArgs})
+			if err != nil {
+				return err
+			}
+			if res.IsError {
+				return errors.New(res.Content[0].(*mcp.TextContent).Text)
+			}
+			return nil
 		}
-		return nil
+		restCall := func(t *testing.T, base string, client *http.Client, token string, forge bool) error {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+op.restPath, strings.NewReader(op.restBody))
+			req.Header.Set("Content-Type", "application/json")
+			res, err := withHeaders(client, token, forge, forged).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				return fmt.Errorf("status %d", res.StatusCode)
+			}
+			return nil
+		}
+		return []surface{{"rest", restCall}, {"grpc", grpcCall}, {"mcp", mcpCall}}
 	}
-	restCall := func(t *testing.T, base string, client *http.Client, token string) error {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/settings/restart", strings.NewReader("{}"))
-		req.Header.Set("Content-Type", "application/json")
-		if token != "" {
-			req.Header.Set("Ahto-Write", token)
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			return fmt.Errorf("status %d", res.StatusCode)
-		}
-		return nil
-	}
-	surfaces := []surface{{"rest", restCall}, {"grpc", grpcCall}, {"mcp", mcpCall}}
 
 	// serve runs the gateway behind a TLS server (gRPC needs HTTP/2); remote says whether
 	// its callers look like another machine's.
@@ -134,50 +172,77 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 			check(srv.URL, &http.Client{Transport: tr}, rs, &stops)
 		})
 	}
+	// each runs one case for every operation and surface on a fresh gateway.
+	each := func(t *testing.T, writeToken string, remote bool, check func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool)) {
+		for _, op := range ops {
+			for _, s := range surfaces(op) {
+				if op.reset != nil {
+					op.reset()
+				}
+				serve(t, writeToken, remote, func(base string, c *http.Client, rs *restarter, stops *atomic.Int32) {
+					check(t, op, s, base, c, func() bool { time.Sleep(20 * time.Millisecond); return op.done(rs, stops) })
+				})
+			}
+		}
+	}
 
 	t.Run("anonymous remote caller is refused", func(t *testing.T) {
-		serve(t, "", true, func(base string, c *http.Client, rs *restarter, stops *atomic.Int32) {
-			for _, s := range surfaces {
-				if err := s.call(t, base, c, ""); err == nil {
-					t.Errorf("%s: an anonymous remote caller restarted the gateway", s.name)
-				}
+		each(t, "", true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+			if err := s.call(t, base, c, "", false); err == nil || done() {
+				t.Errorf("%s %s: an anonymous remote caller got through (%v)", op.name, s.name, err)
 			}
-			time.Sleep(20 * time.Millisecond)
-			if stops.Load() != 0 || rs.requested.Load() {
-				t.Error("a refused call stopped serve")
+		})
+	})
+	t.Run("forged ahto-loopback, ahto-person and ahto-surface from a remote caller are refused", func(t *testing.T) {
+		each(t, "", true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+			if err := s.call(t, base, c, "", true); err == nil || done() {
+				t.Errorf("%s %s: forged headers got through (%v)", op.name, s.name, err)
 			}
 		})
 	})
 	t.Run("caller on this machine is allowed", func(t *testing.T) {
-		for _, s := range surfaces {
-			serve(t, "", false, func(base string, c *http.Client, rs *restarter, stops *atomic.Int32) {
-				if err := s.call(t, base, c, ""); err != nil {
-					t.Errorf("%s: %v", s.name, err)
-				}
-				if !rs.requested.Load() {
-					t.Errorf("%s: a loopback call did not arm the restart", s.name)
-				}
-			})
-		}
+		each(t, "", false, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+			if err := s.call(t, base, c, "", false); err != nil {
+				t.Errorf("%s %s: %v", op.name, s.name, err)
+			}
+			if !done() {
+				t.Errorf("%s %s: a loopback call had no effect", op.name, s.name)
+			}
+		})
 	})
 	t.Run("remote caller with the write token is allowed, without it refused", func(t *testing.T) {
-		for _, s := range surfaces {
-			serve(t, "a-long-enough-test-write-token", true, func(base string, c *http.Client, rs *restarter, stops *atomic.Int32) {
-				if err := s.call(t, base, c, ""); err == nil {
-					t.Errorf("%s: a remote call without the token restarted the gateway", s.name)
-				}
-				if rs.requested.Load() {
-					t.Errorf("%s: refused call armed the restart", s.name)
-				}
-				if err := s.call(t, base, c, "a-long-enough-test-write-token"); err != nil {
-					t.Errorf("%s with the token: %v", s.name, err)
-				}
-				if !rs.requested.Load() {
-					t.Errorf("%s: a call with the token did not arm the restart", s.name)
-				}
-			})
-		}
+		const token = "a-long-enough-test-write-token"
+		each(t, token, true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+			if err := s.call(t, base, c, "", false); err == nil || done() {
+				t.Errorf("%s %s: a remote call without the token got through (%v)", op.name, s.name, err)
+			}
+			if err := s.call(t, base, c, token, false); err != nil {
+				t.Errorf("%s %s with the token: %v", op.name, s.name, err)
+			}
+			if !done() {
+				t.Errorf("%s %s: a call with the token had no effect", op.name, s.name)
+			}
+		})
 	})
+}
+
+// withHeaders wraps client so every request carries the write token and, with forge, the
+// headers a remote caller forges.
+func withHeaders(client *http.Client, token string, forge bool, forged []string) *http.Client {
+	if token == "" && !forge {
+		return client
+	}
+	return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if token != "" {
+			r.Header.Set("Ahto-Write", token)
+		}
+		if forge {
+			for i := 0; i+1 < len(forged); i += 2 {
+				r.Header.Set(forged[i], forged[i+1])
+			}
+		}
+		return client.Transport.RoundTrip(r)
+	})}
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -186,7 +251,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 // The sign-in branch of the caller check: an admin with a person id passes, a member, a
 // failed standing and the "no person, admin" answer of sign-in off do not.
-func TestRestartCallerSignedIn(t *testing.T) {
+func TestWriteCallerSignedIn(t *testing.T) {
 	standing := func(p string, admin bool, err error) func(context.Context) (string, bool, error) {
 		return func(context.Context) (string, bool, error) { return p, admin, err }
 	}
@@ -203,7 +268,7 @@ func TestRestartCallerSignedIn(t *testing.T) {
 	} {
 		// A loopback caller does not stand in for a missing admin when sign-in is on.
 		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDLoopback, "1"))
-		got, err := restartCaller(c.st, true)(ctx)
+		got, err := writeCaller(c.st, true)(ctx)
 		if (err == nil) != c.ok || got != c.want || (!c.ok && status.Code(err) != codes.PermissionDenied) {
 			t.Errorf("%s: %q, %v", c.name, got, err)
 		}
