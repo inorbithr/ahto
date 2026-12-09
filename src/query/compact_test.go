@@ -1,6 +1,7 @@
 package query
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha1" //nolint:gosec // fixture object ids, not security
 	"encoding/hex"
@@ -9,10 +10,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
@@ -370,6 +375,10 @@ func TestCompactSymbolsBiggerThanShare(t *testing.T) {
 	old := compactRangeRows
 	compactRangeRows = 1 << 40
 	t.Cleanup(func() { compactRangeRows = old })
+	var logOut bytes.Buffer
+	oldLog := log.Logger
+	log.Logger = zerolog.New(&logOut)
+	t.Cleanup(func() { log.Logger = oldLog })
 	oldFiles := l.Current().Files(lake.TableSymbols)
 	ws, err := Compact(t.Context(), l, []string{lake.TableSymbols}, CompactMinFiles, 0)
 	if err != nil {
@@ -377,6 +386,11 @@ func TestCompactSymbolsBiggerThanShare(t *testing.T) {
 	}
 	if len(ws) != 1 || ws[0].RowsBefore != rows || ws[0].RowsAfter != rows || ws[0].FilesAfter >= ws[0].FilesBefore {
 		t.Fatalf("compacted: %+v", ws)
+	}
+	// Each cut logs one info line with the table, the depth and a short hash, no values.
+	cut := regexp.MustCompile(`"level":"info","table":"symbols","depth":\d+,"cut":"[0-9a-f]{8}","message":"query: a range ran out of memory and is cut in two"`)
+	if !cut.MatchString(logOut.String()) {
+		t.Errorf("no range-cut line in the log: %s", logOut.String())
 	}
 	e, err := Open(t.Context(), l)
 	if err != nil {

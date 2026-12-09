@@ -2562,7 +2562,10 @@ Proven: a unit test with a forced small cap (300,000 symbols under 80 MB query m
 range estimate off) fails with the issue's error without the cut and passes with it; the
 compacted rows equal the old files' (count, sum and xor of the row hashes) and are in key
 order. A second test shows one failure line in five crawls.
-Not proven: the failing lake itself, and no peak memory was measured. The proof is the local
-gateway after it updates to a build with this fix: its crawl log should stop showing "could not
-compact the small files ... Out of Memory". The gateway's exit 0 at 01:35:52Z is not explained
-(#1334).
+Proof (2026-12-09, the owner's local gateway on ahto:737592c4): 16 minutes after the update
+the log held 0 "could not compact the small files" warnings and the container had 0 restarts.
+At 02:51:50Z it logged "compacted the small files" for parse_status 250 to 1 files, symbols 708
+to 15, imports 249 to 1 and calls 712 to 19. No line recorded a range cut then, so whether the
+split ran or the ranges fit is unknown; #1345 adds one info line per cut ("a range ran out of
+memory and is cut in two", with table, depth and a short hash of the cut value). No peak memory
+was measured. The gateway's exit 0 at 01:35:52Z is not explained (#1334).
