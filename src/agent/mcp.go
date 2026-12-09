@@ -75,7 +75,7 @@ func openTools(ctx context.Context, servers map[string]MCPServer, version string
 				_ = o.tb.Close()
 			}
 		})
-		return nil, fmt.Errorf("agent: mcp servers: %w", context.Cause(ctx))
+		return nil, fmt.Errorf("agent: mcp servers %s: %w", strings.Join(sortedKeys(servers), ", "), context.Cause(ctx))
 	}
 }
 
