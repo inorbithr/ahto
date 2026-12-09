@@ -36,7 +36,7 @@ func TestCLIChildDiesWithAKilledHost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cli"), []byte(body), 0o755); err != nil { //nolint:gosec // a test script
 		t.Fatal(err)
 	}
-	host := exec.Command(os.Args[0], "-test.run=^TestCLIChildDiesWithAKilledHost$") //nolint:gosec // this test binary
+	host := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCLIChildDiesWithAKilledHost$") //nolint:gosec // this test binary
 	host.Env = append(os.Environ(), dieHelperEnv+"="+dir)
 	if err := host.Start(); err != nil {
 		t.Fatal(err)

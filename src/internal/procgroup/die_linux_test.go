@@ -16,7 +16,7 @@ import (
 // A child started with StartPinned and DieWithParent dies when its parent is killed with SIGKILL.
 func TestPinnedChildDiesWithAKilledParent(t *testing.T) {
 	if os.Getenv("AHTO_PG_HELPER") == "1" { // the parent
-		cmd := exec.Command("sleep", "60")
+		cmd := exec.CommandContext(t.Context(), "sleep", "60")
 		DieWithParent(cmd)
 		if _, err := StartPinned(cmd); err != nil {
 			t.Fatal(err)
@@ -25,7 +25,7 @@ func TestPinnedChildDiesWithAKilledParent(t *testing.T) {
 		time.Sleep(time.Minute)
 		return
 	}
-	parent := exec.Command(os.Args[0], "-test.run=^TestPinnedChildDiesWithAKilledParent$") //nolint:gosec // this test binary
+	parent := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPinnedChildDiesWithAKilledParent$") //nolint:gosec // this test binary
 	parent.Env = append(os.Environ(), "AHTO_PG_HELPER=1")
 	out, err := parent.StdoutPipe()
 	if err != nil {
