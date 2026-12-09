@@ -626,12 +626,11 @@ revoked by the run's own defer) instead of running unmasked.
 
 ## Run-credential sweep race (issue #1323, 2026-12-09)
 
-`TestRunCredentialSweep` failed about 1 run in 20 with `-race`. Instrumenting it showed the
+`TestRunCredentialSweep` failed with `-race` in about 1 run in 20 in the first measurement and about 1 in 30 in the second (two diagnostic runs, 2026-12-09). Instrumenting it showed the
 live run's session was valid after it was made and after the orphan was admitted, and dead
 after the next run's sweep. Cause: the lock of a live run credential is an `os.File` held
 only by the run's revoke closure. A caller that drops the closure (the test does) leaves
 the file unreferenced; the garbage collector closes it (finalizer), which releases the
 flock, and the next sweep sees a free lock and revokes a live run. Fixed in `newRunKey`:
 the key is kept in a package map until `release`, so the lock cannot be collected. In the
-gateway the closure is held by the run's `defer`, so this was latent there. Proof:
-`go test -tags=duckdb_arrow -race -count=100 -run TestRunCredentialSweep ./cli/` on the Mac.
+gateway the closure is held by the run's `defer`, so this was latent there. The test now forces `runtime.GC()` twice between the orphan's admit and the next sweep, so it fails every time (3 of 3) when `liveRunKeys.Store` is removed; with the fix it passes `-race -count=5` and the earlier `-count=100` run. The diff copied out of the guest is masked with every run secret (credential, route token, MCP token, session) before its hash is made; `TestSandboxedDiffMasksRunSecrets` and `TestSandboxedShortSessionFailsClosed` cover both.

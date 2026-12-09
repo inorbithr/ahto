@@ -280,9 +280,9 @@ sha256sum ` + guestPatch
 		if err != nil {
 			return text, code, errors.Join(runErr, fmt.Errorf("copying the diff out: %w", err))
 		}
-		// If the agent wrote the credential into the tree, only it is masked: a wider
-		// redaction would change lines the patch needs to apply.
-		diff = []byte(redact.Values(string(diff), []string{r.cred.value}))
+		// If the agent wrote a run secret (credential, route or MCP token, session) into the
+		// tree, only the run secrets are masked: a wider redaction would change lines the patch needs to apply.
+		diff = []byte(redact.Values(string(diff), r.secrets()))
 		h := sha256.Sum256(diff)
 		p.Diff, p.DiffSHA256 = diff, hex.EncodeToString(h[:])
 	}
