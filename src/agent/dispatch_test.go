@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -1530,6 +1531,98 @@ func TestSandboxedMCPCredentialLife(t *testing.T) {
 		prov: &fakeBox{}, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"}, mcpCred: mint,
 	})); err != nil || len(made) != n {
 		t.Errorf("mcp off: error %v, credentials made %d", err, len(made)-n)
+	}
+}
+
+// The guest knows the route token, the MCP token and (through no route of ours, but a
+// bug could) more: a diff that holds any run secret is masked before its hash is made and
+// before it is stored, so the hash is of what is stored.
+func TestSandboxedDiffMasksRunSecrets(t *testing.T) {
+	gw := httptest.NewServer(http.NotFoundHandler())
+	defer gw.Close()
+	a, err := NewRegistry(peerSettings(), Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sess = "secret-session-0123456789-abcdef"
+	box := &fakeBox{}
+	var route, mcp string
+	box.agent = func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"result","subtype":"success","result":"ok","is_error":false,"num_turns":1}` + "\n")})
+		req := box.execs[len(box.execs)-1]
+		_, route, _ = strings.Cut(req.Env[len(req.Env)-1], "=")
+		for _, a := range req.Argv {
+			if _, rest, ok := strings.Cut(a, "Bearer "); ok {
+				mcp, _, _ = strings.Cut(rest, `"`)
+			}
+		}
+		box.diff = []byte("+++ b/k.txt\n+route=" + route + "\n+mcp=" + mcp + "\n+session=" + sess + "\n+model=" + testCred + "\n+keep=this line\n")
+		return 0, nil
+	}
+	res, err := Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+		mcpBase: gw.URL, mcpCred: func(context.Context, string, time.Duration) (string, func(context.Context), error) {
+			return sess, func(context.Context) {}, nil
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(route) < redact.MinSecret || len(mcp) < redact.MinSecret || route == mcp {
+		t.Fatalf("the test did not find the tokens: route %q, mcp %q", route, mcp)
+	}
+	var patch *Patch
+	for _, e := range res.Events {
+		if e.Kind == EventPatch {
+			patch = e.Patch
+		}
+	}
+	if patch == nil {
+		t.Fatal("no patch event")
+	}
+	for name, v := range map[string]string{"route token": route, "mcp token": mcp, "session": sess, "model key": testCred} {
+		if strings.Contains(string(patch.Diff), v) {
+			t.Errorf("the stored diff holds the %s", name)
+		}
+	}
+	sum := sha256.Sum256(patch.Diff)
+	if !strings.Contains(string(patch.Diff), "+keep=this line\n") || hex.EncodeToString(sum[:]) != patch.DiffSHA256 {
+		t.Errorf("diff %q, sha %s (want the other lines kept and the hash of the stored diff)", patch.Diff, patch.DiffSHA256)
+	}
+}
+
+// A session shorter than redact.MinSecret cannot be masked without mangling text, so the
+// run fails closed before any sandbox starts, and the credential is still revoked.
+func TestSandboxedShortSessionFailsClosed(t *testing.T) {
+	gw := httptest.NewServer(http.NotFoundHandler())
+	defer gw.Close()
+	a, err := NewRegistry(peerSettings(), Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked := 0
+	box := &fakeBox{}
+	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+		mcpBase: gw.URL, mcpCred: func(context.Context, string, time.Duration) (string, func(context.Context), error) {
+			return "short", func(context.Context) { revoked++ }, nil
+		},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "could not be masked") {
+		t.Errorf("error %v, want the short credential refused", err)
+	}
+	if revoked != 1 || box.spec.Egress != nil || len(box.execs) != 0 {
+		t.Errorf("revoked %d times, sandbox created %v, %d execs", revoked, box.spec.Egress != nil, len(box.execs))
 	}
 }
 

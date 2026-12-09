@@ -24,6 +24,7 @@ import (
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"github.com/inorbithr/ahto/src/internal/tail"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
@@ -154,6 +155,9 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 				return "", nil, fmt.Errorf("the run's ahto credential: %w", err)
 			}
 			defer func() { revoke(context.WithoutCancel(ctx)) }() // also when the run fails or is cancelled
+			if sess != "" && len(sess) < redact.MinSecret {
+				return "", nil, fmt.Errorf("the run's ahto credential is shorter than %d bytes and could not be masked", redact.MinSecret)
+			}
 			r.mcpSess = sess
 		}
 		mcp, err := r.mcpRoute(ctx)
@@ -276,11 +280,9 @@ sha256sum ` + guestPatch
 		if err != nil {
 			return text, code, errors.Join(runErr, fmt.Errorf("copying the diff out: %w", err))
 		}
-		if v := r.cred.value; v != "" && bytes.Contains(diff, []byte(v)) {
-			// The agent wrote the credential into the tree. Only it is masked: a wider
-			// redaction would change lines the patch needs to apply.
-			diff = bytes.ReplaceAll(diff, []byte(v), []byte(secscan.Mask))
-		}
+		// If the agent wrote a run secret (credential, route or MCP token, session) into the
+		// tree, only the run secrets are masked: a wider redaction would change lines the patch needs to apply.
+		diff = []byte(redact.Values(string(diff), r.secrets()))
 		h := sha256.Sum256(diff)
 		p.Diff, p.DiffSHA256 = diff, hex.EncodeToString(h[:])
 	}
@@ -383,18 +385,16 @@ func (r sandboxRun) exec(ctx context.Context, sb sandbox.Sandbox, argv, env []st
 	return nil
 }
 
-// scrub takes the credential, and any secret secscan knows, out of text.
+// secrets are the values of this run that must never reach an event, an error or a list:
+// the model credential, the route's and the MCP route's per-run tokens, and the run's ahto
+// session. redact.Values masks each as echoed, JSON-escaped or URL-encoded.
+func (r sandboxRun) secrets() []string {
+	return []string{r.cred.value, r.token, r.mcpToken, r.mcpSess}
+}
+
+// scrub takes the run's secrets, and any secret secscan knows, out of text.
 func (r sandboxRun) scrub(text string) string {
-	if v := r.mcpSess; v != "" {
-		text = strings.ReplaceAll(text, v, secscan.Mask)
-	}
-	if v := r.mcpToken; v != "" {
-		text = strings.ReplaceAll(text, v, secscan.Mask)
-	}
-	if v := r.cred.value; v != "" {
-		text = strings.ReplaceAll(text, v, secscan.Mask)
-	}
-	return secscan.Redact(text)
+	return secscan.Redact(redact.Values(text, r.secrets()))
 }
 
 // scrubAll scrubs each of list in place and answers it.
