@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -295,5 +297,35 @@ func TestArmsAhtoTools(t *testing.T) {
 	}
 	if at, _ := b.task(tk, FilesGit); slices.ContainsFunc(at.Allow, func(s string) bool { return strings.HasPrefix(s, "mcp__") }) {
 		t.Errorf("files_git reaches ahto: %v", at.Allow)
+	}
+}
+
+// A tasks file's repo_id, commits and test paths reach a mirror path, git's command line and
+// a copy under a clone: a value that is an option or climbs out is refused when it is read.
+func TestLoadTasksRefusesValuesThatEscape(t *testing.T) {
+	const ok = "528b6f774c2b2dee6e5b25ab302774b530ae6bd0"
+	for name, task := range map[string]string{
+		"repo id climbs":   `{"id":"a","family":"ownership","repo_id":"../x"}`,
+		"repo id option":   `{"id":"a","family":"ownership","repo_id":"-x"}`,
+		"fix is an option": `{"id":"a","family":"fix","repo_id":"r","commit":"` + ok + `","fix":"--upload-pack=x","tests":["a_test.go"]}`,
+		"commit short":     `{"id":"a","family":"fix","repo_id":"r","commit":"abc","fix":"` + ok + `","tests":["a_test.go"]}`,
+		"test path climbs": `{"id":"a","family":"fix","repo_id":"r","commit":"` + ok + `","fix":"` + ok + `","tests":["../../etc/x"]}`,
+		"test path abs":    `{"id":"a","family":"fix","repo_id":"r","commit":"` + ok + `","fix":"` + ok + `","tests":["/etc/x"]}`,
+	} {
+		f := filepath.Join(t.TempDir(), "tasks.json")
+		if err := os.WriteFile(f, []byte("["+task+"]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadTasks(f); err == nil {
+			t.Errorf("%s: LoadTasks took %s", name, task)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "tasks.json")
+	good := `[{"id":"a","family":"fix","repo_id":"r","commit":"` + ok + `","fix":"` + ok + `","tests":["pkg/a_test.go"],"test_cmd":"go test ./..."}]`
+	if err := os.WriteFile(f, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadTasks(f); err != nil {
+		t.Errorf("a good fix task: %v", err)
 	}
 }

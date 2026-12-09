@@ -5,9 +5,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Families of task.
@@ -305,8 +308,35 @@ func LoadTasks(path string) ([]Task, error) {
 			return nil, fmt.Errorf("tasks: empty or repeated id %q", t.ID)
 		}
 		seen[t.ID] = true
+		if err := t.validate(); err != nil {
+			return nil, fmt.Errorf("tasks: %s: %w", t.ID, err)
+		}
 	}
 	return ts, nil
+}
+
+// validate checks the fields of a task that reach a command line or a path: the lake's
+// mirror is git/<repo_id>.git, a fix task runs git on its two commits and copies its test
+// files under a clone. A tasks file is a program (test_cmd runs in bash), but a wrong or
+// hostile value must not become an option or leave the folder it is meant for.
+func (t Task) validate() error {
+	if t.RepoID != "" && (strings.ContainsAny(t.RepoID, `/\`) || t.RepoID == "." || t.RepoID == ".." || strings.HasPrefix(t.RepoID, "-")) {
+		return fmt.Errorf("repo_id %q is not a plain name", t.RepoID)
+	}
+	if t.Family != Fix {
+		return nil
+	}
+	for name, v := range map[string]string{"commit": t.Commit, "fix": t.Fix} {
+		if _, _, err := git.ParseOID(v); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	for _, p := range t.Tests {
+		if !fs.ValidPath(p) || p == "." {
+			return fmt.Errorf("test file %q is not a path inside the repository", p)
+		}
+	}
+	return nil
 }
 
 // selectTasks keeps the tasks whose id or family is in only; empty keeps all. A superseded

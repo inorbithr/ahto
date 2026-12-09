@@ -60,3 +60,10 @@ test("the p2p, identity and getting-started pages each prerender a diagram", () 
     assert.match(html, title, file);
   }
 });
+
+test("a quote in a diagram label is escaped by the one HTML escaper, the apostrophe too", () => {
+  const r = renderMarkdown("```mermaid\nsequenceDiagram\n  A->>B: it's \"x\" & <y>\n```");
+  assert.deepEqual(r.undrawn, []);
+  assert.match(r.html, /it&#39;s &quot;x&quot; &amp; &lt;y&gt;/);
+  assert.doesNotMatch(r.html, /it's/);
+});

@@ -507,6 +507,25 @@ listed-not-graded); `go test ./src/objstore/... ./src/bundle/` green; `mise run 
 The earlier-sweep `atlas/studies/...:483` generic-secret was stale: the study's rendered
 `s3cr3t-<redacted>…` is already dismissed by `placeholderMark` (the `…` marker).
 
+## Follow-up (2026-12-09): go-exec-variable triage, src/git (issue 1389, part B)
+
+Asked: for each `go-exec-variable` call, where the variable comes from and whether a remote caller can
+influence it; fix what it can. A remote caller here is anyone who can add a repository by URL or name a
+ref to a gateway. Read at d3f74c91, git 2.56.1.
+
+| Call | The variable comes from | A remote caller can influence it? | Result |
+| --- | --- | --- | --- |
+| `src/git/runner.go:119` `Runner.Command` (every git call) | the binary: `lake.git.binary`; the arguments: callers. Revisions are typed `OID` (`ParseOID`: 40 or 64 hex). The URL and refspecs come after `--` (`mirror.go` Fetch, `lsremote.go` LsRemote). The URL is `NormalizeURL`'s: scheme allowlist, `GIT_ALLOW_PROTOCOL` and `protocol.allow=never` (`env.go`) | The URL and the ref patterns, yes; the binary no: `settings.runsProgram` withholds `lake.git.binary` from a write while the gateway takes remote callers | No option can be injected: after `--` git reads a URL and refspecs, not options. `ssh://-oProxyCommand=x/y` was taken by `NormalizeURL` and git 2.56.1 refuses it ("strange hostname blocked"); `NormalizeURL` now refuses a host that starts with a dash too, so ahto does not rely on git's check |
+| `src/git/login.go:226` (`config --get-urlmatch credential.helper base`) | binary: settings; `base` is `scheme://host/path` of the target, scheme from the allowlist | host and path, yes | An argument after fixed words, starts with `http`; no shell |
+| `src/git/login.go:237` `git credential fill` | binary: settings; stdin: `protocol`, `host`, `path`, `username` of the target | yes, and this one was a real problem: the user name of the URL is percent-decoded, so `%0A` added a line (`host=github.com`) and the helper answered for that host; ahto then sent that login to the URL's host (issue 1393, repro in it) | Fixed: `NormalizeURL` refuses a control character in the user name or password, `fromHelper` refuses an address with one; test `TestHelperInputHoldsNoInjectedLine` failed before and passes now |
+| `src/git/login.go:286` (`config --get-urlmatch`, in the save of a login) | as 226, the host only | host, yes | An argument starting `http`; no shell |
+| `src/git/login.go:298` `git credential approve` | stdin: host and path of the target, user name and token of the person who signs in | host and path, yes, but they are kept by `NormalizeURL` as escaped text; the user name is the settings' `username` | No newline can come from the URL (the same refusal as above) |
+| `src/git/login.go:337` `fromCLI` (`gh auth token --hostname H`, `glab config get token --host H`) | the program: `LookPath` of a fixed name; H: the target's host | host, yes | H is the value of a flag, never a program or a shell word; a host cannot start with a dash now |
+| `src/git/gittest/gittest.go:49` | arguments from the test that calls it | no: a test helper | none |
+
+Built: `src/git/url.go` (`hasControl`, dash host), `src/git/login.go` (`fromHelper`), tests in
+`src/git/url_test.go` and `src/git/login_test.go`. Nothing is suppressed.
+
 ## Follow-up (2026-12-04): the write token over `/ws`
 
 Asked: does a write over `/ws` reach the write gate with no Caller, and can the app write over `/ws` at all?
@@ -523,6 +542,28 @@ Decided and built: `/ws` keeps one Caller per connection (`upgradeCaller`, or an
 Origin, now enforced: a WebSocket upgrade (`Upgrade: websocket`, so `/ws` and `/mqtt`) is taken by the guard only with no Origin (a program) or an Origin whose host and port equal the request's Host (`OwnOrigin`, next to `LoopbackOrigin`); an Origin on another loopback port or name gets 403, like any other site. Clients: the built UI is served by the gateway, so its origin is the gateway's; the dev server (`vite.config.ts`) now sends the gateway's origin on a proxied call that came from its own page and leaves any other Origin as it came, so the gateway refuses it; SDKs, the generated snippets and other programs send no Origin. Tests: `TestWebSocketOrigin` (fails before on the other-port cases for both surfaces).
 
 Follow-up, not built here: a monitor that probes a loopback gateway for a write without the token.
+
+## Follow-up (2026-12-09): go-exec-variable triage, src/bench/history (issue 1389, part B)
+
+Read at d3f74c91. `src/bench/history` is imported by `cli/bench.go` only; no gateway surface starts it, so a
+remote caller reaches it through one input: a tasks file the person gives to `ahto bench`
+(`--tasks`, or the embedded sets), and a patch an agent in a peer sandbox sends back (`FixDispatch`).
+
+| Call | The variable comes from | A remote caller can influence it? | Result |
+| --- | --- | --- | --- |
+| `claudecode.go:147` `path auth status` | the claude binary the person configured | no | none |
+| `fix.go:39` `git clone ... b.clones[t.RepoID] dir` | a path the bench made from the task's `repo_id` | the task file only | `repo_id` is now refused when it holds a slash, or is `.`, `..` or starts with a dash |
+| `fix.go:51` `git -C mirror show t.Fix:p` | `t.Fix` and each `t.Tests` path, from the task | the task file only: a `fix` starting with a dash was an option | `LoadTasks` now takes a fix task only with full object ids for `commit` and `fix` and test paths inside the repository (`fs.ValidPath`); also stops `fix.go:55` writing a test file outside its folder with `../` |
+| `fix.go:65` `bash -c t.TestCmd` | `test_cmd` of the task | the task file only | By design: a tasks file names a command to run, like a Makefile; not changed |
+| `fixdispatch.go:102` `gitDir` (`git -C dir args`) | arguments the bench builds from OIDs and fixed words | the agent's patch is data given to git, not an argument | none |
+| `fixdispatch.go:155` `CutLake` `init`, `push` | `ft.Source` and `ft.Base` from the task | the task file only | none further (`commit` is an object id for a fix task now) |
+| `fixdispatch.go:265` `git clone d.Clone dir` | paths the bench made | no | none |
+| `historytest/historytest.go:45` | the test's arguments | no: a test helper | none |
+| `run.go:780`, `run.go:788` `git` | arguments the bench builds (mirror paths, OIDs, fixed words) | task file only | none |
+| `truth.go:41` `git` on the lake mirror | as above, `RepoID` in the mirror path | task file only | covered by the `repo_id` check |
+
+Built: `Task.validate` in `src/bench/history/task.go`, test `TestLoadTasksRefusesValuesThatEscape`. Nothing is
+suppressed.
 
 ## Scorecard code-scanning triage (2026-12-06)
 
