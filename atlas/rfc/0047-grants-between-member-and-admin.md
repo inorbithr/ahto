@@ -1197,3 +1197,12 @@ skipped, no request), `revokeStep.exp` and the ended-grant skip in `ungrantBits`
 `TestTasksWriteScopedToARepository` (issue rows), `TestScopedAddTaskPinsRepositoryID`,
 `TestRevokeRoleKeepsTheExpiry`, `TestAuthorizeRefusedAfterGrantExpires`,
 `TestSyncNeverTouchesAnIssueOfAnotherRepository`.
+
+### UpdateTask cannot clear or move a scoped task's repository (issue #1326, 2026-12-09)
+
+Found in the confirm review of #1249: a scoped `tasks.write` caller could clear a task's repository
+(UpdateTask, mask `repository_id`, empty value), and UpdateTask's `task.repository_id` was checked but
+not pinned to the resolved id as AddTask's is. Decided: for a scoped caller `scopedForTask` gives
+nothing (PermissionDenied) when the mask names `repository_id` with an empty one, so only a
+network-wide writer may clear; a non-empty one is pinned to the resolved id by the same helper as
+AddTask's (`pinRepository`). Tests: `TestScopedUpdateTaskRepositoryID`.
