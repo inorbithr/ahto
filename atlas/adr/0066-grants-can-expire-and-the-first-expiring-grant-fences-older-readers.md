@@ -45,6 +45,8 @@ came up on 2026-12-08 and 2026-12-09:
   peer reading that log. Upgrade peers before using either.
 - `LogV2.methods` was dropped in the same change; it was never written to the log, so no reader
   loses information.
+- A scoped `tasks.write` caller cannot clear a task's repository with UpdateTask (2026-12-09, #1326); only a
+  network-wide writer can, and a repository a scoped caller sets is pinned to its resolved id.
 
 ## Sources
 

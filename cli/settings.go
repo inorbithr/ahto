@@ -1040,11 +1040,7 @@ func ServeCommand() *ucli.Command {
 			}
 			ctx, run := beginRestarts(ctx, cfg, listen)
 			if run != nil {
-				defer func() {
-					if err == nil {
-						_ = run.Stop()
-					}
-				}()
+				defer func() { finishRun(ctx, run, err, recover()) }()
 			}
 			m, net, stop, err := serveP2P(ctx)
 			if err != nil {
