@@ -62,3 +62,11 @@ scripts that are slow on a large repository and give a coding agent nothing to c
   out); it is not a standard sign-in, and the local gateway stays without one.
 - 2026-12-01: joins across repositories in different lakes became a goal; built in RFC 0004,
   "Reading several lakes", with the ownership rule in ADR 0024.
+- 2026-12-09: the Docker image runs ahto under tini (#1338). Found: `ahto serve` was PID 1
+  (`ENTRYPOINT ["ahto"]`), so nothing reaped the git processes a crawl leaves and signals
+  went to a process that had no default handlers as PID 1. Decided: tini from the Alpine 3.22
+  package, pinned `tini=0.19.0-r3` (apk checks signature and checksum), in the image itself as
+  `ENTRYPOINT ["/sbin/tini", "--", "ahto"]` so every way the image runs gets it, not only
+  `docker run --init`; the query-service image does the same. Proved on the Mac with the
+  image's runtime layer: PID 1 is tini, `docker stop` ended ahto in 0.3 s with exit 0 and
+  `serve-starts.json` `clean:true`.
