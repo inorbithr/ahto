@@ -398,8 +398,12 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	logLost(lost, err)
 	ictx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Go(func() { st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost) })
 	wg.Go(func() {
+		defer safego.Recover("run expire")
+		st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost)
+	})
+	wg.Go(func() {
+		defer safego.Recover("run prune")
 		st.PruneEvery(ictx, runs.PruneEvery, cfg.Runs.Keep, func(n int64, err error) {
 			if err != nil {
 				log.Warn().Err(err).Msg("the run table did not prune its old runs")

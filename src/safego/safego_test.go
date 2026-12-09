@@ -65,7 +65,13 @@ func TestGoEndsProcessWithExit2(t *testing.T) {
 	if !ok || ee.ExitCode() != 2 {
 		t.Fatalf("want exit 2, got %v", err)
 	}
-	if s := stderr.String(); !strings.Contains(s, `"goroutine":"child worker"`) || !strings.Contains(s, "kaput") {
+	s := stderr.String()
+	if !strings.Contains(s, `"goroutine":"child worker"`) || !strings.Contains(s, "kaput") {
 		t.Errorf("no log line: %s", s)
+	}
+	// The exit must come from the panic going on, not from select{} deadlocking: Go prints
+	// "panic: kaput" for a re-panic, and "all goroutines are asleep" for a deadlock.
+	if !strings.Contains(s, "panic: kaput") || strings.Contains(s, "all goroutines are asleep") {
+		t.Errorf("the process did not end through the panic: %s", s)
 	}
 }

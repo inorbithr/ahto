@@ -33,12 +33,15 @@ found.
   leaves the restart record unclean; the second logs a warning. A failed clean-stop write is logged.
 - **A panic in another goroutine is logged too (#1339, 2026-12-09).** `safego.Go(name, fn)` and
   `safego.Recover(name)` (src/safego) wrap the long-lived goroutines: the syncer's job loop,
-  schedule and folder watch, the issue sync, the debug prune, the code-scan workers and the
-  p2p watch and expire loops. A panic there logs one line with the goroutine name, the
+  schedule and folder watch, the issue sync, the debug prune, the run-table expire and prune
+  loops, the code-scan workers, the p2p watch and expire loops, the p2p node start per network,
+  the SIGHUP reload loop and the authority lease and group loops. A panic there logs one line with the goroutine name, the
   redacted value (`restartlog.PanicText`), the stack and exit code 2, then panics again with
   the same value. It is not swallowed: a goroutine that died half way leaves a lock held or a
   worker gone, so the process ends with exit code 2 and Go's all-goroutine trace as before.
-  Stop is never reached, so the restart record stays unclean. Short goroutines are not wrapped.
+  Stop is never reached, so the restart record stays unclean. Short and per-call goroutines are not wrapped: the protocol, mqtt and ws handlers, sync.go and
+  the peer fan-out in node.go live for one request or one round and end with it, so a panic there
+  is not a half-dead gateway and wrapping each would be noise.
   One function builds the line for both the main goroutine and the others:
   `restartlog.LogPanic` (`cli.LogPanic` and `safego.Recover` only add their message and the name).
 - **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
