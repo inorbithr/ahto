@@ -1356,4 +1356,4 @@ backstop. Only the scoped read grant expires: the person's join (network-wide re
 back a moment later by the same call, and the person itself stays until the sweep, with no grant.
 Built: `RunCredential` takes the ttl, `runCredential`/`scopeRead` pass it as `GrantRoleRequest.ttl`;
 tests `TestRunCredentialExpires` (the grant shows its end, an expired grant gives no read, the
-revoke ends it hours earlier) and the ttl row in `TestSandboxedMCPCredentialRoute`.
+revoke ends it hours earlier) and the ttl row in `TestSandboxedMCPCredentialLife`.
