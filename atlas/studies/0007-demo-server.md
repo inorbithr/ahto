@@ -2593,3 +2593,155 @@ to 15, imports 249 to 1 and calls 712 to 19. No line recorded a range cut then, 
 split ran or the ranges fit is unknown; #1345 adds one info line per cut ("a range ran out of
 memory and is cut in two", with table, depth and a short hash of the cut value). No peak memory
 was measured. The gateway's exit 0 at 01:35:52Z is not explained (#1334).
+
+## The 4 GiB proof redesign (2026-12-09, issue #1209)
+
+Plan only. Nothing was run on the build server for this section. The script discussed is
+`scripts/demo-memory-proof.sh` on the branch `test/demo-4gib-proof` (commit 1301bd09, not on main);
+this section describes the change it needs and does not make it. Read-only on the Mac:
+`gh api repos/<o>/<r> --jq .size` for the eight repositories.
+
+### Asked
+
+The 2026-12-09 comment on #1209: the first full run stopped on the disk guard with no memory
+numbers. Before any rerun: a size estimate per repository measured first, a disk budget the
+script enforces itself with a free-space floor, a smaller set if that is what can be proven,
+and a disk watch with a passed estimate treated as a stop signal. The constraint of
+2026-12-08 stays: the big repositories stay on the demo; only the kstevica repositories may
+leave its list. The proof is on a copy, never on the demo.
+
+### Found: the run that happened (2026-12-08 22:26 to 2026-12-09 00:30 UTC)
+
+Objects are commits + trees + blobs from the comment on #1209. GitHub size is
+`gh api .size` today (the packed repository, in MB).
+
+| Repository | Commits | Trees | Blobs | Objects | Share | Objects per commit | GitHub size (MB) | Objects per MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| torvalds/linux | 1,509,919 | 7,286,173 | 3,246,890 | 12,042,982 | 65.1% | 8.0 | 6,337 | 1,900 |
+| rust-lang/rust | 351,292 | 2,038,742 | 1,218,942 | 3,608,976 | 19.5% | 10.3 | 1,055 | 3,422 |
+| php/php-src | 151,749 | 498,497 | 428,375 | 1,078,621 | 5.8% | 7.1 | 682 | 1,583 |
+| nodejs/node | 50,009 | 261,798 | 545,672 | 857,479 | 4.6% | 17.1 | 1,670 | 514 |
+| golang/go | 69,471 | 380,531 | 253,968 | 703,970 | 3.8% | 10.1 | 473 | 1,487 |
+| ethereum/go-ethereum | 17,579 | 60,772 | 60,158 | 138,509 | 0.7% | 7.9 | 237 | 584 |
+| kstevica/captain-claw | 3,297 | 19,456 | 23,913 | 46,666 | 0.3% | 14.2 | 344 | 136 |
+| inorbithr/ahto | 1,168 | 10,348 | 10,381 | 21,897 | 0.1% | 18.7 | 21 | 1,065 |
+| eight | 2,154,484 | 10,558,117 | 5,786,499 | 18,499,100 | 100% | 8.6 | | |
+
+Crawl and publish of the eight took about 50 min. The parse then needed a slice of 43,470
+files and 2.9 GB, ahto's own free-disk guard refused it, and the run folder was about 204 GB
+(host at 99%) against the script's estimate of 25 GB.
+
+**Bytes per million objects, from what is already measured.**
+
+| Measure | Date | Lake or folder | Objects | GB per million objects |
+|---|---|---|---:|---:|
+| Linux, crawl only, no parse | 2026-11-24 | 33 GB | 12.04 M | 2.7 |
+| php-src and node, crawl only (lake 50.2 to 57.2 GB) | 2026-11 | 7.0 GB | 1.94 M | 3.6 |
+| five repositories (ahto, captain-claw, go-ethereum, go, php-src), lake on the host | 2026-12-08 | 8.6 GB | 1.99 M | 4.3 |
+| the failed run, all eight, parse in flight | 2026-12-09 | about 204 GB | 18.50 M | 11.0 |
+
+The spread is 4 x, and it is the parse: the demo lake of 2026-12-07 was 190 GB of which
+`syntax_nodes` 109 GB. The earlier estimate counted pack sizes. Pack size is also a poor guide to
+objects: objects per GitHub MB run from 136 (captain-claw, binaries) to 3,422 (rust), 25 x.
+Objects per commit run from 7.1 to 18.7, 2.6 x, which is the best predictor that needs no
+download. The rate that fits one repository is not a rate for all.
+
+### Decided: the estimate method (measured first, then a bound)
+
+1. **Per repository, before any download.** Commit count from the GitHub API (one call,
+   `per_page=1` and the last page in the `Link` header). Objects between 7 x and 19 x the commits
+   (the band of the table above). Lake bytes between objects x 2.7 GB per million (crawl only) and
+   objects x 11 GB per million (parse in flight); the budget is checked against the high end.
+2. **A small crawl that measures the rate on this host with the shipped code** (described, not run):
+   crawl `inorbithr/ahto`, `kstevica/captain-claw` and `ethereum/go-ethereum` (207,072 objects,
+   expected 0.6 to 2.3 GB, a few minutes, under 3 GB of disk, one at a time into one scratch lake).
+   After each repository record the objects (from the crawl's `list` line) and `du -sb` of the
+   lake, then the same after the parse. Output: bytes per million objects for crawl, and for crawl
+   plus parse, as measured today. The script's default rate becomes the larger of the two.
+3. **A check after the first repository of the real run.** The measured rate times the objects
+   of the remaining repositories must still fit the budget; if not, stop (see the budget).
+
+Projection with the four rates, for the whole eight and for the set below:
+
+| | 2.7 | 3.6 | 4.3 | 11.0 GB per million |
+|---|---:|---:|---:|---:|
+| all eight (18.50 M) | 51 GB | 67 GB | 80 GB | 204 GB |
+| linux alone (12.04 M) | 33 GB | 43 GB | 52 GB | 133 GB |
+| the five-repository set S1 (1.99 M) | 5.5 GB | 7.2 GB | 8.6 GB | 21.9 GB |
+| the probe set S0 (0.21 M) | 0.6 GB | 0.8 GB | 0.9 GB | 2.3 GB |
+
+### Decided: the script's disk budget and floor (the exact change to `scripts/demo-memory-proof.sh`)
+
+The script already has `SPILL_MAX_GB` (the spill folder under 4 GB), `WORK` (its scratch folder,
+removed at the end) and a `cleanup` trap. It has nothing on the size of the lake or the free space
+of the host. The change, all in that one script:
+
+- **New settings**: `BUDGET_GB` (default 25), `FLOOR_GB` (default 100), `WATCH` (seconds between
+  checks, default 10), `DEADLINE_MIN` (default 120), `SET` (`s1` default, `eight` the old list),
+  `PROBE` (default 0).
+- **A function `disk_check`**: `used=$(du -sb "$WORK" | cut -f1)` over `BUDGET_GB << 30`, or
+  `free=$(df -B1 --output=avail "$WORK" | tail -1)` under `FLOOR_GB << 30`, prints both figures and
+  fails. It is called by a background watcher started before step 1 (every `WATCH` seconds, kills
+  the script with TERM so the `cleanup` trap runs; its pid is killed in `cleanup`), by `sample`
+  in the serve phase, and before each repository of the crawl. A deadline check against
+  `DEADLINE_MIN` sits in the same loops.
+- **A pre-flight**: refuse to start unless the volume's free space is at least `FLOOR_GB +
+  BUDGET_GB`; `WORK` defaults to the volume with the most free space the operator names
+  (on nevio-server `/mnt/build`, 395 GB free on 2026-12-08), not the home folder on `/`.
+- **The crawl in a loop**, one `crawl` call per repository, smallest first, instead of one call
+  with all of them. Before each: the estimate of the method above (high end) must fit in
+  `BUDGET_GB` minus what is used; after each: print objects and lake bytes. `used` over 1.5 x the
+  high-end estimate of the repository just built is the stop signal "estimate passed".
+- **`SET=eight` is refused unless `BUDGET_GB` is set on the command line**, so the default cannot
+  be the 204 GB run again.
+- **`PROBE=1`**: crawl and parse only S0, print the table of objects, lake bytes and bytes per
+  million objects, exit 0 without a gateway. That is the small crawl of the method.
+- Unchanged: the 4 GiB scope with `MemorySwapMax=0`, `/readyz`, the warm wait, the 20 minutes of
+  reads, the pass by anon, `SPILL_MAX_GB`. The spill is inside `WORK`, so it is already in
+  `BUDGET_GB`. ahto's own free-disk guard stays the second line.
+
+### Decided: a smaller set that can prove 4 GiB inside the budget
+
+**S1 = golang/go, php/php-src, ethereum/go-ethereum, kstevica/captain-claw, inorbithr/ahto**
+(1,989,663 objects, 10.8% of the eight). Reasoning:
+
+- It is the lake that already exists as a measurement (8.6 GB, 4.3 GB per million objects), so the
+  expected disk is known from a lake, not from a guess; the ceiling at the worst rate seen (11 GB
+  per million) is 21.9 GB, under a 25 GB budget. The eight at the same worst rate is 204 GB, which
+  is what happened.
+- It keeps golang/go and php-src, big repositories of the demo's list (the constraint is that
+  big repositories stay on the demo; the proof copy may still be smaller, and says so), and the two
+  small ones the demo has. kstevica/captain-claw is 0.3% of the objects, so the owner's option of
+  taking it off the list does not change the proof.
+- It leaves out linux (65%), rust (19.5%) and node (4.6% of objects, 1.7 GB pack): 89% of the
+  objects and almost all of the parse disk.
+- Time: the crawl of the eight took 50 min, dominated by linux; S1 is about a tenth of that plus
+  the parse, so the plan's wall budget is 2 h (crawl and parse about 45 min, an assumption, warm about 7 min as
+  at #1180, 20 min of reads, margin). Memory: the crawl outside the limit peaked at 3.0 GB
+  (php-src) and 3.2 GB (node) in the first crawls; the serve phase is in the 4 GiB scope.
+
+**What S1 proves and what it does not.** A pass says: for 2.0 M objects, the largest being a 0.70 M
+object Go repository and a 1.08 M object C repository, the gateway at shipped defaults stays under
+4 GiB anon with no kill. It does not prove the eight: the demo's own peak (anon 7.4 GiB on 2026-12-08)
+was with the full list, and a 2-repository dry run (peak anon 830 MiB) is the only
+measured point below S1 today. So the report of an S1 run must say "S1", never "the eight".
+
+**The ladder to the eight.** Three measured points of peak anon against objects (the dry run, S0 if
+the probe parses it, S1) give a slope; a projection to 18.5 M objects is then written as a
+projection. The eight is run only after that, under its own approved ask, with a budget from the
+measured rate: at 4.3 GB per million, 80 GB, ask for 100 GB with the floor above; the
+high end of 204 GB is the figure to refuse, not to request. If the owner wants the kernel
+alone, 33 to 52 GB.
+
+### Not proven
+
+The rates of this host with the shipped code (step 2 of the method is the first thing to run).
+The five-repository lake of 2026-12-08 may no longer be on that host and may or may not include
+the parse of every file; if it is gone, S1 is crawled, about 5 to 9 GB by the table. The size of the
+host's other tenants on `/mnt/build`.
+
+### Follow-ups
+
+- The script change above, on `test/demo-4gib-proof`, is a code PR after this plan is approved.
+- A new approved ask for the probe (S0, under 3 GB, minutes) and then S1 (25 GB budget, 2 h).
+- Owner's decision, 2026-12-09: do not run; the dry run is enough for now. This redesign stays a plan until a new ask.
