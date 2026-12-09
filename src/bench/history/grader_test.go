@@ -78,8 +78,8 @@ func TestGraderEnvIsAnAllowList(t *testing.T) {
 			t.Errorf("unexpected %s in the grader's environment", n)
 		}
 	}
-	if _, err := os.Stat(graderHome(dir)); err == nil {
-		t.Error("the grader's HOME was left behind")
+	if len(b.homes) != 0 {
+		t.Errorf("the grader's HOME was left behind: %v", b.homes)
 	}
 }
 
@@ -152,8 +152,8 @@ func TestPrefetchSharesTheGraderHome(t *testing.T) {
 	if err := b.prefetchFix(context.Background(), task, dir); err == nil {
 		t.Error("a failed prefetch was not reported")
 	}
-	if _, err := os.Stat(graderHome(dir)); err == nil {
-		t.Error("a failed prefetch left its HOME")
+	if len(b.homes) != 0 {
+		t.Errorf("a failed prefetch left its HOME: %v", b.homes)
 	}
 }
 
@@ -198,6 +198,9 @@ func TestGraderHasNoNetwork(t *testing.T) {
 // Where the isolation does not work the bench refuses a fix task, and the flag lifts it.
 func TestSetupGraderRefusesWithoutIsolation(t *testing.T) {
 	var warned bytes.Buffer
+	if runtime.GOOS != "linux" {
+		t.Skip("the real confiner is Linux's here; TestSetupGraderRefusesNonLinux covers the refusal")
+	}
 	b := &bench{f: RunOptions{}, stderr: &warned}
 	fix := []Task{{ID: "f", Family: Fix}}
 	if err := b.setupGrader(context.Background(), []Task{{ID: "l", Family: Lookup}}); err != nil {
@@ -224,14 +227,17 @@ func TestSetupGraderRefusesWithoutIsolation(t *testing.T) {
 func TestBenchDropsSignInExtrasFromClaude(t *testing.T) {
 	var at agent.Task
 	(&bench{}).files(&at, Task{Family: Fix})
-	for _, n := range []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN"} {
+	for _, n := range []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN", "XDG_RUNTIME_DIR"} {
 		if !slices.Contains(at.DropEnv, n) {
 			t.Errorf("%s is not dropped", n)
 		}
 	}
 	t.Setenv("SSH_AUTH_SOCK", "/s")
-	if slices.ContainsFunc(scrubbedEnv(), func(kv string) bool { return strings.HasPrefix(kv, "SSH_AUTH_SOCK=") }) {
-		t.Error("claude auth status gets the ssh agent")
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+	for _, n := range []string{"SSH_AUTH_SOCK=", "XDG_RUNTIME_DIR="} {
+		if slices.ContainsFunc(scrubbedEnv(), func(kv string) bool { return strings.HasPrefix(kv, n) }) {
+			t.Errorf("claude auth status gets %s", n)
+		}
 	}
 }
 
@@ -242,8 +248,12 @@ func TestBenchDropsSignInExtrasFromClaude(t *testing.T) {
 func unconfinedForTest(t *testing.T) *confineLog {
 	t.Helper()
 	l := &confineLog{}
-	oldCmd, oldFiles, oldNet := confineCmd, checkConfinement, checkNetwork
-	t.Cleanup(func() { confineCmd, checkConfinement, checkNetwork = oldCmd, oldFiles, oldNet })
+	oldCmd, oldFiles, oldNet, oldOS, oldHome := confineCmd, checkConfinement, checkNetwork, hostOS, checkHome
+	t.Cleanup(func() {
+		confineCmd, checkConfinement, checkNetwork, hostOS, checkHome = oldCmd, oldFiles, oldNet, oldOS, oldHome
+	})
+	hostOS = "linux"
+	checkHome = func(string, string, string, string) error { return nil }
 	confineCmd = func(cmd *exec.Cmd, _ confine.View, open bool) error {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -278,5 +288,28 @@ func TestUnconfinedDoubleRecordsTheAsk(t *testing.T) {
 	}
 	if err := b.setupGrader(context.Background(), []Task{{ID: "f", Family: Fix}}); err != nil {
 		t.Errorf("setup with the double: %v", err)
+	}
+}
+
+// A real fix run is refused on macOS (the sandbox profile is allow-default; same-user process
+// arguments, environment and the keychain over mach stay reachable) and anywhere not Linux, even
+// when the confiner would work and with -grader-network-open.
+func TestSetupGraderRefusesNonLinux(t *testing.T) {
+	unconfinedForTest(t)
+	hostOS = "darwin"
+	for _, open := range []bool{false, true} {
+		b := &bench{f: RunOptions{GraderNetworkOpen: open}, stderr: &bytes.Buffer{}}
+		err := b.setupGrader(context.Background(), []Task{{ID: "f", Family: Fix}})
+		if !errors.Is(err, ErrLinuxOnly) {
+			t.Errorf("open=%v: %v", open, err)
+		}
+	}
+	b := &bench{}
+	if err := b.setupGrader(context.Background(), []Task{{ID: "l", Family: Lookup}}); err != nil {
+		t.Errorf("a run with no fix task is not refused: %v", err)
+	}
+	hostOS = "linux"
+	if err := b.setupGrader(context.Background(), []Task{{ID: "f", Family: Fix}}); err != nil {
+		t.Errorf("linux with the double: %v", err)
 	}
 }

@@ -193,3 +193,31 @@ func TestViewRefusesAFolderThatHoldsTheHome(t *testing.T) {
 		t.Errorf("a folder below the home (a work folder there) was refused: %v", err)
 	}
 }
+
+// A read-write path the agent may have made is never a link: binding its target would hand the
+// grader whatever the link points at. A read-only path (the toolchain) may be one.
+func TestCleanRefusesASymlinkedReadWritePath(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (View{RW: []string{real}}).Clean(nil); err != nil {
+		t.Errorf("a plain folder: %v", err)
+	}
+	if _, err := (View{RW: []string{link}}).Clean(nil); err == nil {
+		t.Error("a symlinked read-write path was accepted")
+	}
+	if _, err := (View{RO: []string{link}}).Clean(nil); err != nil {
+		t.Errorf("a symlinked read-only path (a toolchain link): %v", err)
+	}
+	if err := PlainDir(link); err == nil {
+		t.Error("PlainDir accepted a link")
+	}
+	if err := PlainDir(filepath.Join(real, "nope")); err == nil {
+		t.Error("PlainDir accepted a missing path")
+	}
+}

@@ -54,11 +54,28 @@ func Covers(parent, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// PlainDir refuses p unless it is a folder that is not itself a symbolic link (Lstat, so the
+// link is not followed).
+func PlainDir(p string) error {
+	fi, err := os.Lstat(p)
+	switch {
+	case err != nil:
+		return err
+	case fi.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link", p)
+	case !fi.IsDir():
+		return fmt.Errorf("%s is not a folder", p)
+	}
+	return nil
+}
+
 // Clean makes every path absolute with its symlinks resolved, refuses a path that does not
 // exist, is the root, or is (or holds) a folder of forbid, drops a read-only path another one
-// already holds, and keeps the order parents first.
+// already holds, and keeps the order parents first. A read-write path may be one the agent made,
+// so it must not itself be a symbolic link: binding a link's target read-write would hand over
+// whatever the agent pointed it at.
 func (v View) Clean(forbid []string) (View, error) {
-	fix := func(ps []string) ([]string, error) {
+	fix := func(ps []string, plain bool) ([]string, error) {
 		var out []string
 		for _, p := range ps {
 			if p == "" {
@@ -67,6 +84,11 @@ func (v View) Clean(forbid []string) (View, error) {
 			abs, err := filepath.Abs(p)
 			if err != nil {
 				return nil, err
+			}
+			if plain {
+				if err := PlainDir(abs); err != nil {
+					return nil, fmt.Errorf("the grader's view: read-write path: %w", err)
+				}
 			}
 			r, err := filepath.EvalSymlinks(abs)
 			if err != nil {
@@ -87,11 +109,11 @@ func (v View) Clean(forbid []string) (View, error) {
 		}
 		return out, nil
 	}
-	rw, err := fix(v.RW)
+	rw, err := fix(v.RW, true)
 	if err != nil {
 		return v, err
 	}
-	ro, err := fix(v.RO)
+	ro, err := fix(v.RO, false)
 	if err != nil {
 		return v, err
 	}

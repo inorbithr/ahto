@@ -8,6 +8,7 @@ package history
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -151,12 +152,25 @@ func (tc toolchain) path() string {
 	return strings.Join(append(append([]string{}, tc.bins...), confine.SystemPath), string(os.PathListSeparator))
 }
 
-// toolchainOf is the language's toolchain, resolved at first use and kept for the run.
+// ErrToolchainSealed is a toolchain asked for after the agent has run (or after setup resolved
+// them all), when it was not resolved before.
+var ErrToolchainSealed = errors.New("the grader's toolchain was not resolved before the agent ran")
+
+// sealToolchains ends the time when tools are looked up: mise reads the project's own files, so
+// it must never run in a clone the agent has edited.
+func (b *bench) sealToolchains() { b.sealed.Store(true) }
+
+// toolchainOf is the language's toolchain, resolved once before any agent runs (setupGrader does
+// it for every fix task) and kept for the run. After the agent has run, an unresolved language
+// is an error, never a lookup: `mise which` would read the agent-edited clone's mise config.
 func (b *bench) toolchainOf(ctx context.Context, t Task, dir string) (toolchain, error) {
 	b.toolMu.Lock()
 	defer b.toolMu.Unlock()
 	if tc, ok := b.tools[t.Lang]; ok {
 		return tc, nil
+	}
+	if b.sealed.Load() {
+		return toolchain{}, fmt.Errorf("%w: %q has no toolchain from setup; refusing to run mise or a PATH lookup in %s", ErrToolchainSealed, t.Lang, dir)
 	}
 	tc, err := resolveToolchain(ctx, t.Lang, dir, os.Environ())
 	if err != nil {

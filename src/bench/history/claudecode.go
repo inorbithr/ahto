@@ -135,7 +135,7 @@ func parseLogin(b []byte) (Login, error) {
 // config folder, so no credential of this shell reaches it.
 func scrubbedEnv() []string {
 	return slices.DeleteFunc(childenv.Build(os.Environ(), slices.Concat(childenv.Base, []string{"CLAUDE_CONFIG_DIR"})), func(kv string) bool {
-		return strings.HasPrefix(kv, "SSH_AUTH_SOCK=")
+		return slices.ContainsFunc(claudeDropEnv, func(n string) bool { return strings.HasPrefix(kv, n+"=") })
 	})
 }
 

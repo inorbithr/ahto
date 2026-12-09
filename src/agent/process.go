@@ -83,6 +83,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
 	cmd.Stdin = strings.NewReader(p.stdin)
 	procgroup.Kill(cmd)
+	procgroup.DieWithParent(cmd) // Linux: a CLI never outlives a host that was killed with SIGKILL
 	errTail := &tail.Buffer{Max: stderrTail}
 	cmd.Stderr = errTail
 	out, err := cmd.StdoutPipe()
@@ -91,7 +92,8 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		cleanup()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	release, err := procgroup.StartPinned(cmd) // holds the thread Pdeathsig is tied to until the CLI has been waited for
+	if err != nil {
 		cancel()
 		cleanup()
 		return nil, fmt.Errorf("agent: starting %s: %w", p.path, err)
@@ -106,6 +108,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 			_, _ = io.Copy(io.Discard, out)
 		}
 		waitErr := cmd.Wait()
+		release()
 		text, runErr := ps.result()
 		switch {
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:

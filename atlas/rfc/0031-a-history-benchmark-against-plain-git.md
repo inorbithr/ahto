@@ -573,8 +573,8 @@ Confined, for the grader (the test command and the prefetch, `src/bench/history/
   written. Where it fails the run is refused.
 
 Confined, for the claude child: nothing is confined by a view. Instead the run is refused unless the bench
-runs as a user whose home is the bench's own (`checkBenchHome`, `-bench-home`; not applied when `NewAgent`
-stubs the agent or the only arm runs on a peer). It holds when: `-bench-home` is an absolute existing folder;
+runs as a user whose home is the bench's own (`checkBenchHome`, `-bench-home`; the rules below are replaced by
+the 2026-12-09 second-read update at the end of this document: exact home, no exemption, every fix run). It holds when: `-bench-home` is an absolute existing folder;
 `$HOME` and the account database's home are both under it (symlinks resolved); `CLAUDE_CONFIG_DIR` is set and
 under it; and none of `.ssh`, `.aws`, `.gnupg`, `.netrc`, `.git-credentials`, `.config/gh`, `.config/gcloud`,
 `.config/git/credentials`, `.docker`, `.kube`, `.npmrc`, `.azure`, `.claude`, `.claude.json`, `.codex`,
@@ -655,3 +655,92 @@ The gateway's exit error now goes to its own log.
 Proven on the Mac: `-race -count=2` of the four packages passes; with the macOS confiner forced to refuse,
 the flow tests pass, the five confinement tests skip with the reason, and with `AHTO_REQUIRE_CONFINE=1` they
 fail. Not proven: the new workflow on a hosted runner (it runs first in this PR).
+
+## Update 2026-12-09: the second security read (PR 1373)
+
+Asked: a second security read held PR 1373. It confirmed as good: the bwrap argv is a slice (no shell), the
+view is tight, there is no production switch that turns confinement off, the setup fails closed, and the macOS
+profile is not injectable. It found eight problems; this section is what the code does after the fix, each
+line a fact from the code or a run.
+
+1. Bind sources the agent could write (`src/bench/history/grader.go`, `src/internal/confine/confine.go`).
+   The grader's `HOME` used to be `<clone>.home`, beside the clone, and `newView` resolved it with
+   `EvalSymlinks` and bound the target read-write: a link planted there (to `CLAUDE_CONFIG_DIR`, say) went to
+   the grader read-write. Now: each run has a private root (`os.MkdirTemp`, mode 0700, an unpredictable name,
+   made with its symlinks resolved). The prefetch fills `root/prefetch` before the agent. After the agent has
+   run, `graderHomeFor` makes `root/home`: `root/prefetch` is renamed to it after `Lstat` says it is a real
+   folder (a rename moves a planted link as a link, which is then refused), or, with nothing prefetched,
+   `os.Mkdir` makes it and fails when anything is there. The result must be a real folder and equal to its own
+   `EvalSymlinks` (`plainHome`); `HOME/tmp` that is not a real folder is removed and made again. `View.Clean`
+   refuses any read-write path that is itself a symbolic link (`confine.PlainDir`). Not relied on: that the
+   agent cannot write the root. The sandbox of the CLI may or may not allow it; the checks above hold either
+   way. Tests: `TestPlantedHomeSymlinkIsRefused` (a link planted over the prefetched home, a link planted at
+   the home's place, a linked home or clone given to `newView`: the run is refused and a canary in the linked
+   folder is unchanged), `TestPlantedHomeSymlinkNeverReachesTheConfinedGrader` (the same with the real
+   confiner), `TestCleanRefusesASymlinkedReadWritePath`.
+2. The fix's test files were written by the bench's own unconfined process and followed agent-made links.
+   `gradeFix` now calls `writeUnder` (`fix.go`): `Lstat` of every component of the path (a link, a non-folder
+   folder, a non-regular final file, or a file with more than one name is refused), folders made one at a
+   time, and the file opened with `O_NOFOLLOW` (`nofollow_unix.go`; on other platforms the `Lstat` pass is the
+   whole guard). Test: `TestWriteUnderRefusesLinksAndHardLinks` (a link at the test path, a linked folder, a
+   dangling link, a hard link, `..` and absolute paths: all refused, the file outside unchanged, a dangling
+   link's target not made).
+3. `checkBenchHome` (`benchhome.go`) is stricter. `-bench-home /` is refused; `$HOME` and the account
+   database's home must each be exactly `-bench-home` (so it is never a folder above the real home);
+   `CLAUDE_CONFIG_DIR` must be strictly under it and must not be, or be under, any path of the denylist
+   (the old exemption that let `CLAUDE_CONFIG_DIR=$HOME/.ssh` or `.aws` pass is gone, and so is the exemption
+   for `~/.claude`: the bench's sign-in goes in a folder of another name); the denylist now also names
+   `Library/Keychains`, `Library/Cookies`, `.pgpass`, `.pypirc`, `.cargo/credentials(.toml)`, `.env`,
+   `.envrc`, the shell and database history files, `.gem/credentials`, `.config/op`, `.password-store`,
+   `.vault-token`, `.boto`, `.s3cfg`, `.oci`, `.config/rclone`, Terraform credentials, `.m2/settings.xml`,
+   `.config/doppler` and the browser profile folders of Firefox and Chrome on Linux. It runs for every fix
+   run (`setupBenchHome`, called by `Run` and `RunClaudeCode`): a stubbed `NewAgent` and a peer-only run are
+   no longer exempt (tests swap the check through `checkHome`, in `unconfinedForTest` only). Tests:
+   `TestCheckBenchHome` (every entry of the list, as the home's content and as the config folder, also through
+   a link), `TestSetupBenchHomeAppliesToEveryFixRun`.
+   This check is not proof of a dedicated account. It cannot see a credential in a place the list does not
+   name, a file elsewhere that the user can read, the login keychain, a running agent, or an account that is
+   the owner's own with a clean-looking home. The owner still has to run the bench as an account made for it.
+4. Accepted risk, for the owner to see in the run ask and not a pass: the claude child runs as the bench user
+   without a view, so it can read the whole bench home, `CLAUDE_CONFIG_DIR` included, which holds the
+   subscription sign-in; whatever it reads goes to the model API. The run's value does not depend on that
+   being false; it depends on the account holding nothing else. `XDG_RUNTIME_DIR` is now dropped from the
+   claude child's environment (`claudeDropEnv`, and `scrubbedEnv` for `claude auth status`): the CLI does not
+   need the session bus, the gpg agent's socket or the keyring there. Dropping the variable removes the
+   pointer, not the folder (`/run/user/<uid>` can still be opened by path), so this is a reduction, not
+   confinement. Test: `TestBenchDropsSignInExtrasFromClaude`; the agent's own `TestClaudeRunEnvDropsCanaryAndDropEnv`
+   covers `DropEnv`.
+5. macOS. The profile is allow-default plus denies. It does not stop the agent's code reading the
+   environment and arguments of other processes of the same user (`KERN_PROCARGS2`), and the keychain and
+   other services are reachable over mach. No `process-info*` or `mach-lookup` denies were added (not tested
+   on a real run, and the grader needs some mach services). Chosen: the fix family refuses to run for real on
+   macOS (`setupGrader`, `ErrLinuxOnly`, whatever the arm and with or without `-grader-network-open`). The
+   run for issue 1220 is Linux only (bubblewrap with user namespaces). The macOS profile stays in the code
+   for development and its own tests. Test: `TestSetupGraderRefusesNonLinux`.
+6. A killed bench leaving no child. Before: true for the scratch gateway only. Now also for the claude child:
+   `runProcess` (`src/agent/process.go`) sets Pdeathsig through `procgroup.DieWithParent` and starts the CLI
+   with the new `procgroup.StartPinned`, which holds the starting thread until the CLI has been waited for.
+   `StartHeld` is built on it. This applies to every CLI agent run, not only the bench's. The Linux grader's
+   `bwrap` has `--die-with-parent`. On macOS, where Pdeathsig does not exist, a SIGKILL of the bench can leave a
+   claude child behind; since the fix family does not run there for real (point 5), this is stated and not
+   fixed. Tests (Linux, run in the confinement job): `TestPinnedChildDiesWithAKilledParent`
+   (`src/internal/procgroup`) and `TestCLIChildDiesWithAKilledHost` (`src/agent`): a host process is killed
+   with SIGKILL and the child it started is gone. They were not run on the Mac (they are Linux only).
+7. `mise which` against an agent-edited clone. `toolchainOf` now refuses to resolve a toolchain after the
+   agent has run or after `setupGrader` has resolved every language (`sealToolchains`; `ErrToolchainSealed`);
+   a toolchain resolved at setup is still served from the cache. `runFix` seals before the agent starts.
+   Test: `TestToolchainIsNeverResolvedAfterTheAgent` (a planted `mise` on the `PATH` is never run).
+8. CI (`.github/workflows/confine.yml`). The paths filter now covers every package the tests build
+   (`go list -deps -test` of the five packages: `src/bench/history` links most of `src`, so it is `src/**`,
+   `sdk/go/**`, `migrations/**`, `skills/**`, `third_party/**`, plus `go.mod`, `go.sum`, `mise.*`). The job
+   runs whole packages, with no `-run` list: `./src/internal/confine/...`, `./src/internal/procgroup/`,
+   `./src/scratchgw/`, `./src/agent/`, `./src/bench/history/`, with `AHTO_REQUIRE_CONFINE=1`. The
+   `|| true` on the sysctl is gone; the step ends by proving `unshare --user --map-root-user true` and
+   `bwrap --unshare-user --unshare-net --ro-bind / / true` work, and fails the job if not. The whole
+   `src/bench/history` package takes 36 s on the Mac (2026-12-09, `-count=1`). A `.github/` change needs a
+   workflow audit; this one has not had it yet.
+
+Proof, Mac, 2026-12-09: `go test -tags=duckdb_arrow -race -count=2` of `./src/bench/history/ ./src/scratchgw/
+./src/internal/confine/ ./src/internal/procgroup/ ./src/agent/`, and golangci-lint on those packages (results
+in the PR). Not proven: the two Pdeathsig tests and the real-bwrap tests on Linux before the confinement job
+runs them; a real `claude` run under `-bench-home`; what the CLI's own sandbox lets the agent write.

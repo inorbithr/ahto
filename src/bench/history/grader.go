@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -83,8 +84,119 @@ func graderEnv(parent []string, t Task, home string, tc toolchain, online bool) 
 	return childenv.Build(parent, keep, append(set, l.set...)...)
 }
 
-// graderHome is the fresh HOME of the run in dir: next to the clone, never inside it.
-func graderHome(dir string) string { return filepath.Clean(dir) + ".home" }
+// The grader's HOME is made by the bench, never at a path the agent can name beforehand. Each run
+// of a clone dir has a private root (homeRootFor, mode 0700, from os.MkdirTemp: an unpredictable
+// name). The prefetch fills root/prefetch before the agent runs. After the agent has run,
+// graderHomeFor makes root/home: the prefetched folder is renamed to it (a rename moves a planted
+// symlink as a symlink, which is then refused), or, with nothing prefetched, os.Mkdir makes it
+// and fails when it exists. Either way the result must be a real folder, not a link and equal
+// to its own EvalSymlinks, or the run is refused (RFC 0031, issue 1355, PR 1373).
+
+// newHomeRoot makes the private root of one run's HOME folders, with its symlinks resolved.
+func newHomeRoot(work string) (string, error) {
+	root, err := os.MkdirTemp(work, "home-")
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return "", err
+	}
+	return real, nil
+}
+
+// homeRootFor is the root of dir's HOME folders, made if the run has none yet.
+func (b *bench) homeRootFor(dir string) (string, error) {
+	b.homeMu.Lock()
+	defer b.homeMu.Unlock()
+	if root, ok := b.homes[dir]; ok {
+		return root, nil
+	}
+	root, err := newHomeRoot(b.f.Work)
+	if err != nil {
+		return "", err
+	}
+	if b.homes == nil {
+		b.homes = map[string]string{}
+	}
+	b.homes[dir] = root
+	return root, nil
+}
+
+// dropHome removes everything of dir's run HOME folders; it is safe to call again.
+func (b *bench) dropHome(dir string) {
+	b.homeMu.Lock()
+	root, ok := b.homes[dir]
+	delete(b.homes, dir)
+	b.homeMu.Unlock()
+	if ok {
+		removeHome(root)
+	}
+}
+
+// prefetchHomeFor starts dir's run with a fresh prefetch HOME (any earlier one of dir is dropped).
+func (b *bench) prefetchHomeFor(dir string) (string, error) {
+	b.dropHome(dir)
+	root, err := b.homeRootFor(dir)
+	if err != nil {
+		return "", err
+	}
+	pre := filepath.Join(root, "prefetch")
+	if err := os.Mkdir(pre, 0o700); err != nil {
+		b.dropHome(dir)
+		return "", err
+	}
+	if err := os.Mkdir(filepath.Join(pre, "tmp"), 0o700); err != nil {
+		b.dropHome(dir)
+		return "", err
+	}
+	return pre, nil
+}
+
+// graderHomeFor is the HOME the grader runs in, made now (after the agent): see the comment above.
+func (b *bench) graderHomeFor(dir string) (string, error) {
+	root, err := b.homeRootFor(dir)
+	if err != nil {
+		return "", err
+	}
+	home, pre := filepath.Join(root, "home"), filepath.Join(root, "prefetch")
+	if _, err := os.Lstat(pre); err == nil {
+		if err := confine.PlainDir(pre); err != nil {
+			return "", fmt.Errorf("the prefetched HOME: %w", err)
+		}
+		if _, err := os.Lstat(home); err == nil {
+			return "", fmt.Errorf("the grader's HOME %s exists already", home)
+		}
+		if err := os.Rename(pre, home); err != nil {
+			return "", fmt.Errorf("the grader's HOME: %w", err)
+		}
+	} else if err := os.Mkdir(home, 0o700); err != nil { // fails when anything is there
+		return "", fmt.Errorf("the grader's HOME: %w", err)
+	}
+	if err := plainHome(home); err != nil {
+		return "", err
+	}
+	tmp := filepath.Join(home, "tmp")
+	if confine.PlainDir(tmp) != nil {
+		_ = os.RemoveAll(tmp) // a link or file in its place: removed, never followed
+		if err := os.Mkdir(tmp, 0o700); err != nil {
+			return "", err
+		}
+	}
+	return home, nil
+}
+
+// plainHome refuses a HOME that is a link, or whose path is not its own EvalSymlinks.
+func plainHome(home string) error {
+	if err := confine.PlainDir(home); err != nil {
+		return fmt.Errorf("the grader's HOME: %w", err)
+	}
+	if r, err := filepath.EvalSymlinks(home); err != nil || r != filepath.Clean(home) {
+		return fmt.Errorf("the grader's HOME %s is not its own real path (%s)", home, r)
+	}
+	return nil
+}
 
 // removeHome deletes a grader HOME; the Go module cache is read-only, so it is made writable first.
 func removeHome(home string) {
@@ -100,6 +212,9 @@ func removeHome(home string) {
 // newView is the view of a run in dir: the clone and the grader's HOME, the toolchain, and an
 // empty folder for the new root. The folders of the user's home stay out; hide names more.
 func (b *bench) newView(dir, home string, tc toolchain) (confine.View, error) {
+	if err := plainHome(home); err != nil {
+		return confine.View{}, err
+	}
 	return confine.View{RW: []string{dir, home}, RO: tc.ro}.Clean(append(confine.HostHomes(), b.hide...))
 }
 
@@ -111,30 +226,30 @@ func (b *bench) prefetchFix(ctx context.Context, t Task, dir string) error {
 	if !ok || l.prefetch == "" {
 		return nil
 	}
-	home := graderHome(dir)
-	if err := os.MkdirAll(filepath.Join(home, "tmp"), 0o700); err != nil {
+	home, err := b.prefetchHomeFor(dir)
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, fixTestTimeout)
 	defer cancel()
 	tc, err := b.toolchainOf(ctx, t, dir)
 	if err != nil {
-		removeHome(home)
+		b.dropHome(dir)
 		return err
 	}
 	v, err := b.newView(dir, home, tc)
 	if err != nil {
-		removeHome(home)
+		b.dropHome(dir)
 		return err
 	}
 	// With the network (it fetches) but in the same view as the grader.
 	cmd, err := graderCmd(ctx, l.prefetch, dir, graderEnv(os.Environ(), t, home, tc, true), v, true)
 	if err != nil {
-		removeHome(home)
+		b.dropHome(dir)
 		return err
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		removeHome(home)
+		b.dropHome(dir)
 		return fmt.Errorf("fetching what %s's tests need: %w: %s", t.ID, err, tail(strings.TrimSpace(string(out)), 300))
 	}
 	return nil
@@ -150,7 +265,18 @@ var (
 	confineCmd       = confine.Cmd
 	checkConfinement = CheckGraderConfinement
 	checkNetwork     = CheckGraderNetwork
+	// hostOS is the platform setupGrader judges; tests swap it.
+	hostOS = runtime.GOOS
 )
+
+// ErrLinuxOnly is a real fix run on a platform other than Linux. The macOS confiner
+// (confine_darwin.go) is a sandbox-exec profile that allows everything and denies some things:
+// it hides files and the network, but it does not stop the agent's code reading the
+// environment and arguments of the same user's other processes (KERN_PROCARGS2), or reaching
+// the keychain and other services over mach. So the fix family refuses to run for real on
+// macOS: RFC 0031 and the run ask for #1220 name Linux (bubblewrap, user namespaces) as the
+// only place it runs. The macOS profile stays for development and its own tests.
+var ErrLinuxOnly = errors.New("fix tasks run the agent's code only on Linux")
 
 // graderCmd is the script run by bash in the view v, with the network unless it is switched
 // off (open false). The view is confined on every platform that can (confine_*.go); where it
@@ -296,8 +422,11 @@ func (b *bench) setupGrader(ctx context.Context, ts []Task) error {
 	if b.f.GraderNetworkOpen {
 		_, _ = fmt.Fprintln(b.stderr, "WARNING: -grader-network-open: the grader runs the agent's code WITH the network, as this user. Anything that user can reach on the network, the code can reach. Every record says grader_network_open=true.")
 	}
+	if hostOS != "linux" {
+		return fmt.Errorf("%w: on %s the sandbox profile is allow-default with denies, and the agent's code could read other processes' arguments and environment and reach the keychain over mach; run on Linux (bubblewrap)", ErrLinuxOnly, hostOS)
+	}
 	if err := checkConfinement(ctx, b.f.GraderNetworkOpen); err != nil {
-		return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux (user namespaces) or macOS (sandbox-exec)", err)
+		return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux with user namespaces and bubblewrap", err)
 	}
 	if !b.f.GraderNetworkOpen {
 		if err := checkNetwork(ctx); err != nil {
@@ -316,6 +445,7 @@ func (b *bench) setupGrader(ctx context.Context, ts []Task) error {
 			return err
 		}
 	}
+	b.sealToolchains() // every language is resolved, in a clean clone, before any agent
 	return nil
 }
 
@@ -329,13 +459,13 @@ func hasFix(ts []Task) bool {
 }
 
 // runGrader runs t's test command in dir with the grader's environment and isolation, and
-// removes the run's HOME after.
+// removes the run's HOME after. The HOME is made here, after the agent has run (graderHomeFor).
 func (b *bench) runGrader(ctx context.Context, t Task, dir string) (string, bool) {
-	home := graderHome(dir)
-	if err := os.MkdirAll(filepath.Join(home, "tmp"), 0o700); err != nil {
+	defer b.dropHome(dir)
+	home, err := b.graderHomeFor(dir)
+	if err != nil {
 		return err.Error(), false
 	}
-	defer removeHome(home)
 	ctx, cancel := context.WithTimeout(ctx, fixTestTimeout)
 	defer cancel()
 	tc, err := b.toolchainOf(ctx, t, dir)

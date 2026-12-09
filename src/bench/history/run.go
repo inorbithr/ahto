@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -43,10 +44,13 @@ var profile = []string{
 	"source_list_history", "source_get_file", "function_call",
 }
 
-// claudeDropEnv are the two variables of the allow list (childenv.Base, agent.claude env) that a
-// bench run's claude does not get: the ssh agent (a way to act as the user elsewhere) and a
-// token from `claude setup-token` (the arms use the CLI's own login).
-var claudeDropEnv = []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN"}
+// claudeDropEnv are the variables of the allow list (childenv.Base, agent.claude env) that a
+// bench run's claude does not get: the ssh agent (a way to act as the user elsewhere), a token
+// from `claude setup-token` (the arms use the CLI's own login), and the user's runtime folder
+// (the session bus, the gpg and keyring sockets live there). Dropping the variable removes the
+// pointer, not the folder: the CLI can still open /run/user/<uid> by path, which is one more
+// reason the bench user must be an account made for it (benchhome.go).
+var claudeDropEnv = []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN", "XDG_RUNTIME_DIR"}
 
 // filesTools are the plain git arms' tools. Bash runs in Claude Code's sandbox: it writes
 // only to the clone and the temp folder, reaches no network and cannot leave the sandbox,
@@ -563,7 +567,10 @@ type bench struct {
 	newAgent func(map[string]agent.MCPServer) (agent.Agent, error)
 	toolMu   sync.Mutex
 	tools    map[string]toolchain // a fix task's language to the toolchain resolved for its grader
-	hide     []string             // folders besides the user's home the grader's view must never hold (tests)
+	sealed   atomic.Bool          // set once the toolchains are resolved (setupGrader) or an agent has run: nothing is resolved after
+	homeMu   sync.Mutex
+	homes    map[string]string // a clone folder to the private root of its run's HOME folders (grader.go)
+	hide     []string          // folders besides the user's home the grader's view must never hold (tests)
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
