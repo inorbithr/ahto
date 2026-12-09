@@ -68,6 +68,18 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 		return nil, err
 	}
 	return cached(ctx, s, "GetFileSummary", repo, req, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
+		return s.fileSummary(ctx, st, r, req, top)
+	})
+}
+
+// fileSummary is the GetFileSummary answer for r. It holds no name, so public mode changes
+// nothing. The argument-free call (top 0 and the default are one) is kept across manifests.
+func (s *Server) fileSummary(ctx context.Context, st *state, r *query.Repo, req *sourcev1.GetFileSummaryRequest, top int) (*sourcev1.GetFileSummaryResponse, error) {
+	key := proto.CloneOf(req)
+	key.Top = 0
+	keep := argless(key) && top == defaultTop
+	key.Top = int32(top) //nolint:gosec // top is 1 to maxTop
+	return keptRead(ctx, s, st, r, "GetFileSummary", key, keep, func() (*sourcev1.GetFileSummaryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -94,6 +106,15 @@ const defaultTop, maxTop = 10, 50
 // ListAuthors lists the authors of the commits that change a path.
 func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsRequest) (*sourcev1.ListAuthorsResponse, error) {
 	return cached(ctx, s, "ListAuthors", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListAuthorsResponse, error) {
+		return s.authors(ctx, st, r, req, true)
+	})
+}
+
+// authors is the ListAuthors answer for r, as public mode shows it when public is set. Its
+// raw answer (no name or email hidden) is the argument-free call's kept answer (keptRead),
+// which readStats reads.
+func (s *Server) authors(ctx context.Context, st *state, r *query.Repo, req *sourcev1.ListAuthorsRequest, public bool) (*sourcev1.ListAuthorsResponse, error) {
+	out, err := keptRead(ctx, s, st, r, "ListAuthors", req, argless(req), func() (*sourcev1.ListAuthorsResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -114,8 +135,16 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 		if limit > 0 && len(authors) > limit {
 			authors = authors[:limit]
 		}
-		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, s.public.Load()), Total: total}, nil
+		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, false), Total: total}, nil
 	})
+	if err != nil || !public || !s.public.Load() {
+		return out, err
+	}
+	out = proto.CloneOf(out)
+	for _, o := range out.Authors {
+		o.Name, o.Email = hidden(o.Name, true), email(o.Email, true)
+	}
+	return out, nil
 }
 
 // GetUpkeep says whether a path is still kept up at as_of: only the changes authored at
