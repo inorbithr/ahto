@@ -253,6 +253,25 @@ Proved:
 Finding for later: a provider that echoes the key in its own error body is relayed in an
 ask error; ahto does not redact provider text.
 
+## Note: the MCP Test answers at its bound, not 5 s later (2026-12-09, issue #1363)
+
+Asked: `TestTestMCPServerTimesOut` failed under `-race` at 5.3 s (run 48277568685), and the
+Settings Test button promises an answer within `mcpTestTimeout` (10 s).
+
+Found, proven by a timed run against a server that never answers (bound 300 ms, MCP Go SDK
+v1.9.0): `openTools` returned after 5.30 s under `-race` (5 of 5 runs; a goroutine dump at
+2 s sat in `mcp/transport.go:335-338`, the `notifications/cancelled` send bounded by
+`notifyCancellationTimeout`, 5 s). Without `-race` it often returned at 0.30 s, so the hold
+depends on timing. `closeDeleteTimeout` (the DELETE on close, 5 s) is the same kind of wait
+and is bounded the same way. The chat run path (`chatAgent.loop`) calls the same `openTools`,
+so a cancelled run could be held 5 s too.
+
+Decided: bound it once, in `openTools` (src/agent/mcp.go): the connect runs on a goroutine
+(`safego.Go`) and `openTools` answers on `ctx.Done()`; the goroutine closes the toolbox when
+the SDK lets it go, so it ends at the SDK's own 5 s bound and nothing leaks. Built: that, and
+the test now asserts 2 s (passes `-race -count=20`). Other MCP connects (src/bench/history
+`serveTools`, `claudecode.go`) are bench code against ahto's own gateway and are left alone.
+
 ## Status log
 
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
@@ -262,3 +281,4 @@ ask error; ahto does not redact provider text.
 - 2026-12-09: Test on the MCP server card (#1329): `AgentService.TestMCPServer`, an admin call
   next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the
   name only, never an address, and answers no header value. No change to `SettingsService`.
+- 2026-12-09: the MCP Test and the agent run answer at the context bound; the SDK's 5 s cancel wait runs detached (note above, #1363).
