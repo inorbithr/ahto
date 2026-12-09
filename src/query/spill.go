@@ -9,6 +9,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -76,4 +77,13 @@ func warnTmpfs(dir string) {
 	}
 	log.Warn().Str("dir", dir).
 		Msg("query: spill folder is on a tmpfs, so spill counts as memory and does not relieve it")
+}
+
+// spillCap is the max_temp_directory_size of an engine that spills into dir: every engine
+// that gets a temp_directory gets its cap here (lake.limits.spill_max, else the lesser of 4GB
+// and a quarter of the disk's free space). A spill past it is an Out of Memory error, which
+// exportSorted answers by cutting the range in two (atlas/adr/0067).
+func spillCap(lim lake.Limits, dir string) string {
+	free, ok := diskfree.Free(dir)
+	return lim.SpillLimit(free, ok)
 }

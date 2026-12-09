@@ -236,6 +236,10 @@ func TestAuthorize(t *testing.T) {
 		{"member dispatch", m, "agent.Dispatch", nil, "", codes.PermissionDenied},
 		{"no role dispatch", n, "agent.Dispatch", nil, "", codes.PermissionDenied},
 		{"admin dispatch", a, "agent.Dispatch", nil, "p2", codes.OK},
+		// TestMCPServer connects out with saved headers: a signed-in admin only.
+		{"anon test mcp", anon, "agent.TestMCPServer", nil, "", codes.Unauthenticated},
+		{"member test mcp", m, "agent.TestMCPServer", nil, "", codes.PermissionDenied},
+		{"admin test mcp", a, "agent.TestMCPServer", nil, "p2", codes.OK},
 		// An admin calls everything; a grant with no role, only its own session.
 		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
 		{"admin list workloads", a, "identity.ListWorkloads", &identityv1.ListWorkloadsRequest{}, "p2", codes.OK},

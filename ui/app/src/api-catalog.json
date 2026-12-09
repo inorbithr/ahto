@@ -51,6 +51,13 @@
     "stream": true
   },
   {
+    "tag": "agent",
+    "name": "TestMCPServer",
+    "method": "POST",
+    "path": "/v1/agents/mcp-servers/{name}/test",
+    "description": "Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)\nand headers, runs initialize and tools/list, and answers with the tool count. A server\nthat does not answer is not an error of the call: ok is false and error says what the\nserver or the transport gave, with every header and env value masked. Bounded to 10\nseconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in\nagents.mcp.servers; PERMISSION_DENIED on a public gateway."
+  },
+  {
     "tag": "base",
     "name": "CheckUpdate",
     "method": "GET",

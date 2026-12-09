@@ -50,6 +50,11 @@ class AgentServiceStub:
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.SerializeToString,
                 response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchResponse.FromString,
                 _registered_method=True)
+        self.TestMCPServer = channel.unary_unary(
+                '/ahto.agent.v1.AgentService/TestMCPServer',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.TestMCPServerRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.TestMCPServerResponse.FromString,
+                _registered_method=True)
 
 
 class AgentServiceServicer:
@@ -134,6 +139,18 @@ class AgentServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def TestMCPServer(self, request, context):
+        """Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+        and headers, runs initialize and tools/list, and answers with the tool count. A server
+        that does not answer is not an error of the call: ok is false and error says what the
+        server or the transport gave, with every header and env value masked. Bounded to 10
+        seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+        agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AgentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -171,6 +188,11 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.Dispatch,
                     request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.FromString,
                     response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchResponse.SerializeToString,
+            ),
+            'TestMCPServer': grpc.unary_unary_rpc_method_handler(
+                    servicer.TestMCPServer,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.TestMCPServerRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.TestMCPServerResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -363,6 +385,33 @@ class AgentService:
             '/ahto.agent.v1.AgentService/Dispatch',
             ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.SerializeToString,
             ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def TestMCPServer(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/TestMCPServer',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.TestMCPServerRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.TestMCPServerResponse.FromString,
             options,
             channel_credentials,
             insecure,

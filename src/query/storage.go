@@ -3,6 +3,7 @@ package query
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/lake"
@@ -210,6 +213,8 @@ func (mt *maintenance) exportSorted(ctx context.Context, t, dir string, src sort
 			if merr != nil || mid == "" {
 				return 0, err
 			}
+			sum := sha256.Sum256([]byte(mid))
+			log.Info().Str("table", t).Int("depth", r.depth+1).Str("cut", hex.EncodeToString(sum[:4])).Msg("query: a range ran out of memory and is cut in two")
 			_ = os.RemoveAll(filepath.Join(mt.e.dir, filepath.FromSlash(path.Join(mt.r.Dir(), name))))
 			left, right := valueRange{lo: r.lo, hi: &mid, depth: r.depth + 1}, valueRange{lo: &mid, hi: r.hi, depth: r.depth + 1}
 			todo = append([]valueRange{left, right}, todo...)
