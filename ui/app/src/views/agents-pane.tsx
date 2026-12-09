@@ -14,6 +14,11 @@ import { serverText, useLoad } from "../api.ts";
 import {
   CLI_AGENTS,
   type Entry,
+  lockOf as lockRow,
+  removePlan,
+  cardFields,
+  pageLock,
+  baseUrlOf,
   PROTOCOLS,
   type Setting,
   agentsOf,
@@ -49,8 +54,8 @@ const Restart = () => (
 
 type Ctx = Edit;
 
-/** Why one row cannot be changed: the pane's reason, or the row's own. */
-const lockOf = (ctx: Ctx, s: Setting | undefined) => ctx.why || (!s ? "Not a setting of this gateway." : s.editable ? "" : s.locked_reason || "Set elsewhere.");
+/** Why one row cannot be changed: the one lock the generic rows use too (agents-settings.ts lockOf). */
+const lockOf = (ctx: Ctx, s: Setting | undefined) => lockRow(s, ctx);
 
 function Field({ label, extra, children }: { label: string; extra?: ReactNode; children: ReactNode }) {
   return (
@@ -126,7 +131,8 @@ function CardHead({ ctx, e, ready, isDefault, defaultRow, tags }: { ctx: Ctx; e:
 function AgentCard({ ctx, e, ready, isDefault, defaultRow }: { ctx: Ctx; e: Entry; ready: Ready; isDefault: boolean; defaultRow: Setting | undefined }) {
   const cli = !e.custom && CLI_AGENTS.includes(e.name);
   const auth = valueOf(e, "auth");
-  const usesKey = e.custom ? true : cli ? auth === "api_key" : auth !== "none";
+  // What the card shows is cardFields(e): the generic Settings rows leave out those keys and no others.
+  const shows = cardFields(e);
   const name = labelOf(e.name);
   const restart = (f: string) => (e.fields[f]?.apply === "restart" || e.fields[f]?.pending ? <Restart /> : null);
   const keyHint = (
@@ -138,31 +144,31 @@ function AgentCard({ ctx, e, ready, isDefault, defaultRow }: { ctx: Ctx; e: Entr
     <li className="bg-background flex flex-col gap-3 rounded-xl border p-3 shadow-xs">
       <CardHead ctx={ctx} e={e} ready={ready} isDefault={isDefault} defaultRow={defaultRow} />
       <div className="flex flex-col gap-2.5 border-t pt-3">
-        {cli ? (
+        {shows.includes("auth") ? (
           <Field label="Sign in" extra={auth === "subscription" ? <span className={TAG}>default</span> : null}>
             {e.fields.auth ? <SettingControl s={e.fields.auth} label={`${name} sign-in`} /> : null}
           </Field>
         ) : null}
-        {e.name === "deepseek" || e.custom ? (
+        {shows.includes("protocol") ? (
           <Field label="Protocol" extra={restart("protocol")}>
             {e.fields.protocol ? <SettingControl s={e.fields.protocol} label={`${name} protocol`} /> : null}
           </Field>
         ) : null}
-        {usesKey ? (
+        {shows.includes("api_key") ? (
           <Field label="API key" extra={<>{restart("api_key")}{cli ? <span className="text-muted-foreground/80">through ahto's key proxy; the CLI never sees it</span> : keyHint}</>}>
             {e.fields.api_key ? <SettingControl s={e.fields.api_key} label={`${name} API key`} placeholder={e.name === "claude" ? "sk-ant-…" : "Paste a key"} done="Key saved. Only its fingerprint is kept." /> : null}
           </Field>
         ) : null}
-        {e.custom || e.name === "ollama" || (cli && usesKey) ? (
+        {baseUrlOf(e) === "edit" ? (
           <Field label={cli ? "Base URL (optional)" : "Base URL"} extra={restart("base_url")}>
             {e.fields.base_url ? <SettingControl s={e.fields.base_url} label={`${name} base URL`} placeholder={cli ? "the vendor's own API" : "https://…/v1"} /> : null}
           </Field>
-        ) : !cli && valueOf(e, "base_url") ? (
+        ) : baseUrlOf(e) === "text" ? (
           <p className="text-muted-foreground -mt-1 truncate font-mono text-[11px]" title="The endpoint this agent calls">
             {valueOf(e, "base_url")}
           </p>
         ) : null}
-        {cli ? (
+        {shows.includes("sandbox") ? (
           <Field label="Sandbox">
             {e.fields.sandbox ? <SettingControl s={e.fields.sandbox} label={`${name} sandbox`} /> : null}
           </Field>
@@ -191,25 +197,61 @@ function CustomActions({ ctx, e, ready }: { ctx: Ctx; e: Entry; ready: Ready }) 
       setTest(`Failed: ${serverText(err)}`);
     }
   };
-  const lock = lockOf(ctx, e.fields.enabled);
   return (
     <div className="flex flex-wrap items-center gap-2 pt-0.5">
       <button type="button" onClick={run} disabled={!ready.ok || test === "Testing…"} title={ready.ok ? "Ask it for one word: an ordinary run" : ready.text} className={SMALL}>
         <Play />
         Test
       </button>
+      <RemoveEntry ctx={ctx} e={e} done={`${e.name} removed; it stops after a restart.`} />
+      {test ? <span className="text-muted-foreground min-w-0 basis-full text-[11.5px]">{test}</span> : null}
+    </div>
+  );
+}
+
+/** Remove for a custom API or an MCP server. It asks first, in the page (the lake's Remove asks the same way), and says
+ *  that the stored key goes too. It is refused, with each reason, when the page or any field of the entry is locked
+ *  (agents-settings.ts removePlan): nothing is unset then. */
+function RemoveEntry({ ctx, e, done }: { ctx: Ctx; e: Entry; done: string }) {
+  const [asking, setAsking] = useState(false);
+  const plan = removePlan(e, ctx);
+  const fieldLock = plan.refused && plan.refused !== pageLock(ctx);
+  const remove = async () => {
+    if (await ctx.save({}, [e.prefix], done)) setAsking(false);
+  };
+  return (
+    <>
       <button
         type="button"
         aria-label={`Remove ${e.name}`}
-        disabled={!!lock || ctx.busy}
-        title={lock || `Remove ${e.name}`}
-        onClick={() => window.confirm(`Remove ${e.name}? Its key is removed with it.`) && void ctx.save({}, [e.prefix], `${e.name} removed; it stops after a restart.`)}
+        aria-expanded={asking}
+        disabled={!!plan.refused || ctx.busy}
+        title={plan.refused || `Remove ${e.name}`}
+        onClick={() => setAsking(true)}
         className={SMALL}
       >
         <Trash2 />
       </button>
-      {test ? <span className="text-muted-foreground min-w-0 basis-full text-[11.5px]">{test}</span> : null}
-    </div>
+      {fieldLock ? (
+        <p className="text-muted-foreground flex min-w-0 basis-full items-start gap-1.5 text-[11.5px] leading-4">
+          <Lock className="mt-px size-3 shrink-0" />
+          <span>{plan.refused}</span>
+        </p>
+      ) : null}
+      {asking && !plan.refused ? (
+        <div role="alertdialog" aria-label={`Remove ${e.name}`} className="border-destructive/40 flex basis-full flex-col gap-2 rounded-lg border p-2.5">
+          <p className="text-[12.5px] leading-5">{plan.ask}</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setAsking(false)} disabled={ctx.busy} className={SMALL}>
+              Keep it
+            </button>
+            <button type="button" onClick={remove} disabled={ctx.busy} className={cn(SMALL, "border-destructive/50 text-destructive hover:bg-destructive/10")}>
+              {ctx.busy ? "Removing…" : "Remove"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -295,17 +337,8 @@ function ServerCard({ ctx, e }: { ctx: Ctx; e: Entry }) {
           {e.fields[f] ? <SettingControl s={e.fields[f]} label={`${e.name} ${f}`} placeholder="the new value" done="Saved. Only its fingerprint is kept." /> : null}
         </Field>
       ))}
-      <div className="flex gap-2 pt-0.5">
-        <button
-          type="button"
-          aria-label={`Remove ${e.name}`}
-          disabled={!!lock || ctx.busy}
-          title={lock || `Remove ${e.name}`}
-          onClick={() => window.confirm(`Remove the MCP server ${e.name}?`) && void ctx.save({}, [e.prefix], `${e.name} removed; agents lose its tools after a restart.`)}
-          className={SMALL}
-        >
-          <Trash2 />
-        </button>
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <RemoveEntry ctx={ctx} e={e} done={`${e.name} removed; agents lose its tools after a restart.`} />
       </div>
     </li>
   );

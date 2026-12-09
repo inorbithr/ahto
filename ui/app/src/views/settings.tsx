@@ -10,7 +10,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { Bot, ChevronRight, CircleAlert, Cpu, FileCode, Globe, Info, Layers, ListChecks, Lock, Minus, Monitor, Plus, Search, Server as ServerIcon, Shield, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
-import { labelOf as agentName, listSettings, readOnlyReason, saveSettings, type Setting, unquote } from "../agents-settings.ts";
+import { agentsOf, inCards, labelOf as agentName, listSettings, readOnlyReason, rowLock, saveSettings, serversOf, type Setting, unquote } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
 import { READ_ONLY, RPC, serverText, useLoad } from "../api.ts";
 import { bytesText, plural } from "../format.ts";
@@ -22,7 +22,7 @@ import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
-import { ALL, EXTRA, RESTART_HOW, inCards, savedText, waiting, waitingText, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, yamlOf } from "../settings-data.ts";
+import { ALL, EXTRA, RESTART_HOW, savedText, waiting, waitingText, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
@@ -106,6 +106,7 @@ export function SettingsPage({ pane }: { pane: string }) {
   const edit: Edit = {
     on: !why && !!data,
     why,
+    denied: !takes,
     busy,
     list: data,
     version,
@@ -154,6 +155,7 @@ export function SettingsPage({ pane }: { pane: string }) {
       : []),
   ];
 
+  const cards = agentsOf(rows).concat(serversOf(rows));
   const needle = q.trim();
   const filtering = !!needle || onlyChanged;
   const paneRows = (p: Pane) => rows.filter((s) => s.pane === p.id);
@@ -161,7 +163,7 @@ export function SettingsPage({ pane }: { pane: string }) {
   const extraHit = (p: Pane) => !!needle && !onlyChanged && `${p.label} ${EXTRA[p.id] ?? ""}`.toLowerCase().includes(needle.toLowerCase());
   const shown = filtering
     ? ALL.map((p) => ({ pane: p, items: hits(p), extra: extraHit(p) })).filter((x) => x.items.length || x.extra)
-    : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p).filter((s) => !(p.id === "agents" && inCards(s.key))), extra: true }));
+    : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p).filter((s) => !(p.id === "agents" && inCards(s.key, cards))), extra: true }));
   const live = rows.filter((s) => s.apply === "live").length;
   const nChanged = changedRows(rows).length;
   const found = shown.reduce((n, x) => n + x.items.length, 0);
@@ -780,7 +782,8 @@ function Rows({ pane, items, focus, dev, open, defaultAgent }: { pane: PaneId; i
 function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean }) {
   const edit = useEdit();
   const moved = changed(s);
-  const locked = !s.hidden && !!s.locked_reason;
+  const lock = rowLock(s);
+  const locked = !s.hidden && !!lock;
   return (
     <Row
       id={`setting-${s.key}`}
@@ -815,7 +818,7 @@ function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: bo
           {s.pending && !s.hidden && <Tag title="Saved. It takes effect when the gateway restarts." className="border-[var(--brand-amber)]/50 text-[var(--brand-amber)]">waits for restart</Tag>}
           {s.secret && <Tag className="text-muted-foreground">secret</Tag>}
           {locked && (
-            <Tag title={s.locked_reason} className="text-muted-foreground">
+            <Tag title={lock} className="text-muted-foreground">
               <Lock className="mr-0.5 inline size-2.5 align-[-1px]" />
               locked
             </Tag>
@@ -823,7 +826,7 @@ function SettingLine({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: bo
         </>
       }
       below={
-        locked ? <p className="text-muted-foreground mt-1 text-[12px]">{s.locked_reason.charAt(0).toUpperCase() + s.locked_reason.slice(1)}.</p> : undefined
+        locked ? <p className="text-muted-foreground mt-1 text-[12px]">{lock.charAt(0).toUpperCase() + lock.slice(1).replace(/\.$/, "")}.</p> : undefined
       }
     >
       <div className="flex w-full items-center justify-end gap-1 sm:w-auto">
