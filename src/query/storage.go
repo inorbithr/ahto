@@ -496,6 +496,14 @@ func Compact(ctx context.Context, l *lake.Lake, tables []string, minFiles int, f
 	if err != nil {
 		return nil, err
 	}
+	// A panic in a rewrite closes the engine and aborts the run before it goes on, so it
+	// leaks neither (#1330).
+	defer func() {
+		if p := recover(); p != nil {
+			_ = mt.finish(ctx, lake.ManifestChange{}, fmt.Errorf("query: compacting panicked: %v", p))
+			panic(p)
+		}
+	}()
 	for _, t := range tables {
 		var n int64
 		if n, err = mt.rewrite(ctx, t, "", fileBytes); err != nil {

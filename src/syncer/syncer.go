@@ -366,7 +366,7 @@ func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
 	defer func() {
 		if p := recover(); p != nil {
 			compactBackoffs.failed(l.Dir())
-			logger.Error().Interface("panic", p).Msg("crawl: the compaction of the small files panicked")
+			logger.Error().Interface("panic", p).Bytes("stack", debug.Stack()).Msg("crawl: the compaction of the small files panicked")
 		}
 	}()
 	m := l.Current()

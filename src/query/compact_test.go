@@ -370,6 +370,7 @@ func TestCompactSymbolsBiggerThanShare(t *testing.T) {
 	old := compactRangeRows
 	compactRangeRows = 1 << 40
 	t.Cleanup(func() { compactRangeRows = old })
+	oldFiles := l.Current().Files(lake.TableSymbols)
 	ws, err := Compact(t.Context(), l, []string{lake.TableSymbols}, CompactMinFiles, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -391,5 +392,19 @@ SELECT blob_oid, idx, lag(blob_oid) OVER w AS prev, lag(idx) OVER w AS pidx FROM
 	}
 	if n != rows || bad != 0 {
 		t.Fatalf("after: %d rows, %d out of order; want %d, 0", n, bad, rows)
+	}
+	// Every column of every row equals the old files' (their order is checked above): the
+	// count, the sum and the xor of the hash of whole rows, filename and file_row_number apart.
+	digest := func(from string) string {
+		var sum string
+		q := `SELECT CAST(count(*) AS VARCHAR) || ':' || CAST(sum(CAST(hash(d) AS HUGEINT)) AS VARCHAR) || ':' || CAST(bit_xor(hash(d)) AS VARCHAR)
+FROM (SELECT * EXCLUDE (filename, file_row_number) FROM ` + from + `) AS d`
+		if err := e.db.QueryRowContext(t.Context(), q).Scan(&sum); err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	if got, want := digest(src), digest(readParquet(e.dir, oldFiles, true)); got != want {
+		t.Fatalf("the compacted rows differ from the old files: %s, want %s", got, want)
 	}
 }
