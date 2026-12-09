@@ -53,6 +53,7 @@ type Caller struct {
 	Client     string // the User-Agent
 	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
 	Loopback   bool   // the socket, the Host and any Origin are this machine
+	Trusted    bool   // the socket peer is in protocol.trusted_proxies (allowWrite only)
 	TLS        bool
 	grpc       bool
 	w          http.ResponseWriter
