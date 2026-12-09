@@ -5,9 +5,13 @@ import { test } from "node:test";
 import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
   advisoryDots,
+  asideLabel,
+  asideReasonText,
   codeCheck,
   gradedCount,
   kindCounts,
+  rangeWords,
+  recordsNote,
   ageBands,
   busFactor,
   valueCounts,
@@ -39,6 +43,7 @@ import {
   safety,
   severityCounts,
   severityKey,
+  badgeCause,
 } from "../src/security-data.ts";
 import { upkeepState } from "../src/workbench-data.ts";
 
@@ -346,4 +351,61 @@ test("feedFailed: ok and unchanged (a 304) are healthy, failed or an error is no
   assert.equal(feedsCheck(rows, now, { feeds: FeedState.SYNCED }).level, "good");
   const bad = feedsCheck([...rows, { name: "osv:npm", status: "failed", error: "timeout", fetched: now }], now);
   assert.deepEqual([bad.level, bad.answer, bad.why], ["watch", "1 of 4 feeds failed", "failed: osv:npm"]);
+});
+
+// ── Finding.records: the matched advisory record and a disagreeing range (issue 1390) ──
+const GHSA = { id: "GHSA-mqr9-hjr8-2m9w", range: "introduced 0, last_affected 0.20.0", matched: false };
+const GO = { id: "GO-2024-3218", range: "introduced 0", matched: true };
+
+test("recordsNote names only the matched record when it is the only one", () => {
+  assert.equal(recordsNote([GO]), "Matched GO-2024-3218");
+});
+
+test("recordsNote shows both ranges when they differ", () => {
+  assert.equal(recordsNote([GHSA, GO]), "Matched GO-2024-3218 (all versions). GHSA-mqr9-hjr8-2m9w says up to 0.20.0.");
+});
+
+test("recordsNote adds nothing when the ranges agree", () => {
+  assert.equal(recordsNote([{ ...GHSA, range: GO.range }, GO]), "Matched GO-2024-3218");
+});
+
+test("recordsNote is null with no records or no matched one", () => {
+  assert.equal(recordsNote([]), null);
+  assert.equal(recordsNote([GHSA]), null);
+});
+
+test("rangeWords reads fixed, limit, a later start and listed versions", () => {
+  assert.equal(rangeWords("introduced 0, fixed 1.2.3"), "before 1.2.3");
+  assert.equal(rangeWords("introduced 2.0.0"), "2.0.0 and later");
+  assert.equal(rangeWords("introduced 1.0.0, last_affected 1.5.0; versions 3.0.0, 3.1.0"), "1.0.0 to 1.5.0, only 3.0.0, 3.1.0");
+});
+
+test("asideLabel names each kind of set-aside code finding, and says nothing for none", () => {
+  assert.equal(asideLabel("suppressed_in_code")?.label, "Set aside in code");
+  assert.equal(asideLabel("reviewed")?.label, "Reviewed");
+  assert.match(asideLabel("reviewed")?.hint ?? "", /ahto-scan/);
+  assert.match(asideLabel("suppressed_in_code")?.hint ?? "", /linter comment/);
+  assert.equal(asideLabel("tests")?.label, "Set aside · tests");
+  assert.equal(asideLabel("something_new")?.label, "Set aside · something_new");
+  assert.equal(asideLabel(""), null);
+});
+
+test("asideReasonText gives the author's reason for a set-aside finding, whole, and nothing when there is none", () => {
+  assert.equal(asideReasonText("suppressed_in_code", "G204: the command is a constant"), "G204: the command is a constant");
+  assert.equal(asideReasonText("reviewed", "  sanitised\n by allowlist "), "sanitised by allowlist");
+  assert.equal(asideReasonText("reviewed", ""), "");
+  assert.equal(asideReasonText("", "a reason on a finding that is not set aside"), "");
+  const long = "the input is checked against a fixed list of names before it reaches the shell ".repeat(8).trim();
+  assert.equal(asideReasonText("suppressed_in_code", long), long);
+  assert.match(asideReasonText("suppressed_in_code", "<img src=x onerror=1>"), /^<img/);
+});
+
+test("badgeCause names the checks at risk or watch", () => {
+  const c = (name: string, level: "risk" | "watch" | "good" | "unchecked", answer: string) => ({ key: name, name, level, answer, why: "" });
+  const good = c("Licences", "good", "All permissive");
+  assert.deepEqual(badgeCause([good]), { label: "", full: "" });
+  const own = c("Ownership", "watch", "Bus factor 1 of 4");
+  assert.deepEqual(badgeCause([good, own]), { label: "Ownership", full: "Ownership: Bus factor 1 of 4" });
+  const mnt = c("Maintenance", "risk", "Unmaintained");
+  assert.deepEqual(badgeCause([mnt, good, own]), { label: "2 checks", full: "Maintenance: Unmaintained · Ownership: Bus factor 1 of 4" });
 });
