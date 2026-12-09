@@ -1583,6 +1583,7 @@ verified; the Phase 1 hostile-repository tests include a local target with such 
 | `lake.limits.max_path_bytes` | 4,096 | entry recorded, flagged `largePathname` |
 | `lake.limits.max_tree_entries` | 1,000,000 | crawl fails |
 | `lake.limits.query_memory` | 50% of RAM | DuckDB spills to disk where the step allows it, else the step fails; added 2026-11-24 after a derive of the Linux kernel ran a 16 GB server out of memory (study 0007) |
+| `lake.limits.spill_max` | lesser of 4GB and a quarter of free disk | a spill past it fails the step with Out of Memory (a compaction range is then cut in two, ADR 0067); added 2026-12-09, #1335 |
 | `lake.git.timeout` | 1 h per git command | command killed, crawl fails |
 
 Each git process runs in its own process group; on context cancellation ahto sends SIGTERM to
@@ -4982,7 +4983,8 @@ Decided and built:
   reset by a success, so a table that cannot be compacted costs one log line per try and
   not one rewrite per crawl. A panic in it is logged as an error and not raised. Test:
   `TestCompactSmallFailureLogsOnceAndBacksOff`.
-- No limit was raised and no setting added. A cap on the spill size (`max_temp_directory_size`)
-  was not added to the product: a compaction of a demo-sized lake may need many GB of spill.
+- No memory limit was raised. A cap on the spill size (`max_temp_directory_size`) was first
+  left out because a compaction of a demo-sized lake may need many GB of spill; #1335 (2026-12-09)
+  added it as `lake.limits.spill_max`, default the lesser of 4GB and a quarter of the free disk.
 
 Not proven live: the exit 0 at 01:35:52Z. Follow-up in the issue.

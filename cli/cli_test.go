@@ -212,7 +212,7 @@ func TestProtocolSection(t *testing.T) {
 		names = append(names, tool.Name)
 		titles[tool.Name] = tool.Title
 	}
-	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_dispatch,agent_get_run,agent_list_agents,agent_list_run_events,agent_list_runs,agent_run,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
+	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_dispatch,agent_get_run,agent_list_agents,agent_list_run_events,agent_list_runs,agent_run,agent_test_mcp_server,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
 		"debug_create_probe,debug_find_traces,debug_get_crash,debug_get_node_stats,debug_get_probe_sites,debug_get_trace,debug_list_crashes,debug_list_logs,debug_list_probes,debug_list_targets,debug_remove_probe,debug_report_crash,"+
 		"decide_decide,decide_record_outcome,"+
 		"deps_list_outdated,deps_sync_versions,"+

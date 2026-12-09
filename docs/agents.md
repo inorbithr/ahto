@@ -44,7 +44,7 @@ program always gets `--model`; a claude with no model is an error. `codex` is pi
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
-(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. A
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. `TestMCPServer` (admin only, refused on a public gateway) connects to one server as the settings give it now, a change saved and waiting for a restart included (Settings has a Test button on each MCP server card), runs `initialize` and `tools/list`, and answers the tool count, the first eight tool names or the error, within 10 seconds, with every header and env value masked; a redirect to another host is refused. A
 `command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
@@ -115,7 +115,7 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs

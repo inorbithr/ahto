@@ -2883,6 +2883,7 @@ reconnect after a restart.
 The `needs_attention_count` of 1 seen after the restart is explained above (a sync of one
 repository failing after the restart); it is not a protocol matter.
 
+
 ## A `fix` task family for the bench harness (2026-12-08, issue #1220)
 
 Asked: let `bench history` measure an agent that repairs a real bug, not only one that
@@ -2938,3 +2939,198 @@ place (`-peer`, `-gateway`, `-peer-lake`); `files_git_ahto` goes to the peer, `f
 host, and both grade with `gradeFix`. Built: `setupFixPeer`, `dispatchFix` in `fix.go` and
 `fixpeer_test.go`. Not run: any model, peer or server. Revised after review: the peer lake is cut once per task
 (its own base, its own lake), so all 12 tasks can run; refusals are recorded as `refused` rows.
+
+## Round 2 of the Qwen4 trial: the plan for the with-ahto arm (2026-12-09, issue #1220)
+
+Plan only. Nothing was run on the build server for this section, and PR #1250 (the `fix` task
+family) is not edited. The only things run were read-only on the Mac: `gh api repos/<o>/<r>
+--jq .size` for the three repositories and a bare clone of each into a scratch folder,
+counted and deleted the same minute.
+
+### Asked
+
+Round 2 of #1220 (owner, 2026-12-08, apr_01M9AY1DAWXTY1TN91J5G0DQSN) wants 12 real fixes graded by
+the upstream tests, four models, and two arms: with ahto's MCP tools in the agent's hands and
+without. The chain of #1253 is now on main: the pin `?pin=1` (#1295), the `/ahto/` route at the
+gate (#1301), a per-run credential read on one repository (#1307), and the opt-in AND rule
+(#1313): a run gets MCP only when it asks (`ahto agent run --on <peer> --mcp`) AND the peer has
+`agents.claude.sandbox_mcp: true`. This section plans the with-ahto arm on that chain.
+
+### Found (2026-12-09)
+
+1. **The two halves are not joined yet.** #1250 runs `claude` as a host process in a private
+   copy of the clone (`runFix`, `src/bench/history/fix.go`), through the bench's own agent
+   runner, with the MCP URL of the bench lake. The sandbox chain is reached only by `ahto agent
+   run --on <peer> --mcp`. So with-ahto-in-the-microVM needs a bench path that dispatches a
+   fix task (clone URL plus commit, `--patch` out) and grades the returned patch with
+   `gradeFix` on a clean copy. That is new code and is a follow-up (below); this plan does not
+   write it. Until it exists, the arm can be run by hand with the CLI for a smoke test.
+2. **#1314 is open.** The credential's end by itself (ttl = run timeout + 2 x 5 min setup + 5
+   min margin, 25 min at the default timeout) is the open PR #1314. The plan sets the run
+   timeout to 20 min, so the ttl is 35 min. Check that #1314 is merged before the start; if it
+   is not, the revoke at the run's end is the only end, and the plan is unchanged.
+3. **The MCP can show the answer.** The lake of a repository holds its whole history, the fix
+   commit included. The agent's `git log`-style tools through the MCP could read the upstream
+   fix. The history bench only asks the model, in words, to count nothing newer than the
+   pin. For a fix task that is not a fence. Found by reading `run.go` and `task.go` of #1250;
+   not yet shown by a run.
+4. **What the box has** (from the issue's round 1, 2026-12-08; not re-read today, no ssh):
+   48 threads, 247 GB RAM (about 140 GB available), one 16 GB GPU, `/` 105 GB free, `/mnt/build`
+   395 GB free, firecracker 1.18.0 and a rootfs with `claude` already in `/var/lib/ahto`, no
+   Go or Python in that rootfs. Models already on the host: Qwen4-35B-A3B Q4_K_M, 3 shards,
+   32.9 GB (kept); `qwen3-coder:30b`, 18 GB (Ollama); gpt-oss-20b and gpt-oss-120b in the stopped
+   containers `llama-fast` and `llama-deep` (size not recorded in the issue). A microVM is not
+   given more than 8192 MiB (`MaxMemMiB`, default 512) and its image is hard-linked into the
+   jail when the jail folder is on the same file system, else copied per run
+   (`placeImage`, `src/sandbox/firecracker/jail_linux.go`).
+5. **Sizes of the task repositories** (2026-12-09, `gh api .size`, then a bare clone):
+
+   | Repository | Tasks | GitHub size | Commits | Objects (bare clone) | Pack |
+   |---|---:|---:|---:|---:|---:|
+   | dustin/go-humanize | 4 | 131 KB | 175 | 702 | 188 KB |
+   | spf13/pflag | 4 | 386 KB | 463 | 1,660 | 501 KB |
+   | python-humanize/humanize | 4 | 1,113 KB | 1,128 | 5,983 | 1,328 KB |
+   | total | 12 | 1,630 KB | 1,766 | 8,345 | 2.0 MB |
+
+   (`jazzband/python-humanize` named in some links is a 404; the repository is `python-humanize/humanize`.)
+   The measured lake cost per million objects is in Study 0007, "The 4 GiB proof redesign":
+   2.7 GB crawl only (Linux, 2026-11-24), 4.3 GB with parse (5-repository lake), 11 GB at the
+   worst (the run of 2026-12-08, parse in flight). At 11 GB per million objects these three
+   repositories are 92 MB. They are the opposite of the problem in #1209.
+6. **Toolchains measured on the Mac** (2026-12-09, `du -sh`): the Go 1.27.4 installation 271 MB,
+   uv-managed Pythons 143 MB. The rootfs script makes the image ext4 at 1.25 x the tree + 64 MiB
+   (`scripts/sandbox-image.sh`), so Go and Python add about 0.5 GB of tree and 0.7 GB of image.
+
+### Decided
+
+**Which peer.** A scratch gateway on the build server, not the demo and not the box's long-lived
+gateway. `sandbox_mcp` is a setting of the peer, off by default, and turning it on in a running
+gateway is a change to something that serves other people. The scratch gateway has its own
+`XDG_DATA_HOME` under `~/scratch/qwen-r2/`, a free loopback port (plain http, which the MCP route
+needs), `agents.dispatch.accept: true`, `agents.dispatch.repos` listing the three clone URLs,
+the three repositories shared at `run`, `agents.claude.sandbox_mcp: true`,
+`agents.claude.timeout: 20m`, and `agents.claude.base_url` the loopback model server. The caller
+is the bench process on the same host, with the peer as a loopback peer. The without-ahto arm uses
+the same peer and image, the same prompt and limit, and leaves out `--mcp`: by the AND rule that
+is the whole difference. The sandbox host helper (root, `sudo ahto sandbox host`) is started and
+stopped with an approved ask.
+
+**Sign-in.** On for the first smoke run, so the per-run credential and its revoke are exercised
+(`FAILED_PRECONDITION` if the gateway is not plain http loopback). For the long run it stays on
+if the loopback test peer can be set up with it; the pin is the only protection when it is off,
+which is acceptable for a loopback gateway whose lake holds three public repositories.
+
+**Repositories and tasks.** The 12 tasks of #1250: go-humanize (4), pflag (4), python-humanize
+(4); 4 one-file, 4 multi-file, 4 iterate. Toolchains in the image: the pinned Go that the
+tasks' `go test` needs and uv with Python 3.13 (what `test_cmd` uses), same image for every
+model.
+
+**Leak guard.** The lake of each repository is crawled from a bare mirror cut at the oldest
+task commit of that repository (a copy with its refs reset to that commit and
+`git gc --prune=now`). The dispatch fetches the task commit from the real clone URL, so the
+agent still works on the right tree; only the MCP's history stops before any fix. Verify
+with one question through the MCP before the run: `git log` of the repository must not show the
+fix commit of any task.
+
+**Runs.** 4 models x 12 tasks x 5 runs = 240 runs in the with-ahto arm (the paired arm without
+ahto is another 240, planned the same way). Order: five passes, in each pass the four models
+in blocks of 12 tasks, one model on the GPU at a time (Qwen4: `llama-qwen4` kept loaded,
+`llama-fast` and `llama-deep` started for their blocks and stopped again, `qwen3-coder:30b`
+alone through Ollama). Passes rather than five runs of one model in a row, so a stop at the
+deadline leaves complete replicates, not one model unfinished.
+
+**Model endpoint.** `agents.claude.base_url` at the loopback address of the one running server,
+`protocol` the Anthropic Messages API. Qwen4: the llama.cpp server of round 1, thinking left
+at its default (`--reasoning off` breaks `claude`), the model card's sampling (temperature 1.0,
+top_p 0.95, top_k 20) and the best offload of part 1 (`-c 65536 -fa on -t 16 --fit off
+-ngl 99`, `-ncmoe` as measured; 30 gave 44 tokens/s and 9.7 GB GPU). The container, port and
+exact command line are written into this study when the run starts.
+
+### Budget
+
+| | Budget | How it is made up |
+|---|---|---|
+| Wall time | 26 h expected, hard stop at 30 h | see below |
+| New disk | 6 GB for the job's folder; stop at 6 GB | lake 1 GB, image build 3 GB peak (+0.7 GB kept), run copies and caches 1 GB, records 0.5 GB |
+| Free-space floor | stop under 50 GB free on the volume | the job's folder is on `/mnt/build` (395 GB free on 2026-12-08), not `/` |
+| Memory | 77 GB peak (the 120b block), 4 GiB of it the gateway | see "Where the memory peak comes from" |
+| New model downloads | 0 GB | all four models are already on the host |
+
+Wall time. Round 1 medians on the easy task were 32 s (gpt-oss-20b), 111 s (120b) and 75 s
+(Qwen4 on GPU); qwen3-coder took 476 s on a loaded CPU. The tasks are harder and iterate, so the
+plan uses 3 x the median plus 60 s for the microVM start and the grading (assumption, to be
+replaced by the first smoke run): 60 runs of 20b is 2.6 h, 120b 6.6 h, Qwen4 4.8 h; qwen3-coder
+at 536 s is 8.9 h; sum 22.9 h; 20 model swaps at about 5 min (a 33 GB model loading from page
+cache) is 1.7 h; setup and smoke 1.5 h. Total about 26 h. The worst case, every run hitting the
+20 min limit, is 80 h, which is why the deadline is enforced by the script and not by the
+estimate.
+
+**How the job enforces its own disk budget** (nothing is left to the host's guard, which is
+the second line):
+
+1. A watcher inside the runner script, every 30 s: `du -sb` of the job's folder over 6 GB, or
+   `df` free bytes of that volume under 50 GB, kills the gateway scope and the model client,
+   removes nothing it did not make, and exits non-zero with the figure.
+2. The same check before every run, so a run is not started above the budget.
+3. A projection stop: after the lake of the first repository is built, the folder size per
+   million objects is read; if projecting to the other two repositories passes the budget the
+   job stops before crawling them. For these repositories the projection is 92 MB, so a stop here
+   means something is wrong, not that the plan is too big.
+4. The deadline: the runner stops starting runs after 30 h and reports the runs not made.
+5. After a stop or at the end the job deletes its folder, the scratch image copies and the Go
+   build cache it made, and stops every process it started (kill and wait in the same script).
+   It never touches `~/.local/bin/ahto`, the running demo, or `mise install` in the checkout.
+
+
+**Where the memory peak comes from.** Models run one at a time, so the peak is the largest block
+plus the parts every block has. Figures are from round 1 of the issue (2026-12-08, measured
+there, not re-read today; no ssh), at the 64K context round 1 used. The KV cache at that
+context was not measured on its own and is inside the resident figures; no model architecture
+was read, so it is not computed here.
+
+| Block | Weights and KV, resident | Source |
+|---|---:|---|
+| gpt-oss-120b (`llama-deep`) | 70 GB | "llama-deep alone has 70 GB resident" |
+| Qwen4-35B-A3B | 40 GB (CPU-only; 21 to 37 GB with GPU offload) | round 1 table |
+| qwen3-coder:30b (Ollama) | about 20 GB (18 GB file; resident not measured) | assumption |
+| gpt-oss-20b (`llama-fast`) | under 14 GB (resident not recorded; GPU 12.1 GB) | assumption |
+
+Peak = 70 (120b) + 2.1 (one microVM, 2048 MiB plus the jail's 128 MiB) + 4 (scratch gateway scope)
++ 1 (bench, `go test`, uv) = **77 GB**; the Qwen4 block is 47 GB. If `llama-qwen4` stays loaded (owner, E of the round 2 text)
+while another block runs, add 21 to 40 GB: 98 to 117 GB. The plan therefore stops
+`llama-qwen4` for the 120b block, or does not run that block while it is up.
+
+**What it competes with** (read from `deploy/ansible` defaults and Study 0007; the running
+processes were not inspected):
+
+- the demo's `ahto.service`: `ahto_memory_max` 10G, `ahto_query_memory` 4GB, `ahto_cpu_weight`
+  50; the scratch gateway must not take its CPU, so the runner is started under a lower weight;
+- the demo's timers, each with its own cap: `ahto-advisories` every 6 h (3G), `ahto-speed`
+  03:30 UTC (5G), `ahto-bundle` 04:30 (3G), `ahto-bench` 04:30 (3G, off by default),
+  `ahto-self-review` 05:30 and `ahto-apt-probe` 06:00 (both off); worst overlap 10 + 5 + 3 + 3
+  = 21 GB;
+- on 2026-12-08 the box showed 110 GB used of 247 GB, 140 GB available, swap full, with
+  `llama-deep` (70 GB) and a Linux crawl (3.7 GB) running; `llama-embed` stays up and the
+  InOrbit model service tiers (fast, deep) have no model while their containers are stopped;
+- the one 16 GB GPU, which a block needs alone, and 8 physical CPU threads to leave free.
+
+Peak 77 GB plus the demo's 21 GB is 98 GB against 140 GB available with `llama-deep` running
+(more with it stopped), so it fits; the unknown is the other tenants, so the runner also stops
+when `MemAvailable` falls under 30 GB.
+
+**Order of events.** The run waits on #1347 (the dispatch path and the mirror cut). No ask is
+filed before it is merged, and the smoke run is part of that ask.
+
+### Not decided here, needs the owner or an approved ask
+
+This is longer than 15 minutes and needs a sandbox host started with sudo, so it needs an
+approved ask that states the budget above; the smoke run (one task, one model, sign-in on,
+inside 15 minutes and 2 GB) is the first step of that ask. Which of the two arms is run first
+is not decided; the plan costs both.
+
+### Follow-ups
+
+- A bench path that runs a `fix` task through the dispatch (`--on <peer> --mcp`, `--patch`)
+  and grades the patch with `gradeFix`; without it the with-ahto arm in the microVM cannot be
+  scripted (filed as a new issue with this PR).
+- The leak guard of finding 3 as a bench setting, not a manual step.

@@ -408,6 +408,7 @@ func openViews(ctx context.Context, views map[string]*lazyView, lim lake.Limits,
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill
+	s.MaxTempDirectorySize = spillCap(lim, spill)
 	s.MemoryLimit = memory
 	var rule string
 	s.Threads, rule = lim.EngineThreads(runtime.GOMAXPROCS(0), memory, lake.HostMemory())

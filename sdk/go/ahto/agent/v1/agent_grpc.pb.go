@@ -43,6 +43,7 @@ const (
 	AgentService_GetRun_FullMethodName        = "/ahto.agent.v1.AgentService/GetRun"
 	AgentService_ListRunEvents_FullMethodName = "/ahto.agent.v1.AgentService/ListRunEvents"
 	AgentService_Dispatch_FullMethodName      = "/ahto.agent.v1.AgentService/Dispatch"
+	AgentService_TestMCPServer_FullMethodName = "/ahto.agent.v1.AgentService/TestMCPServer"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -94,6 +95,13 @@ type AgentServiceClient interface {
 	// that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
 	// egress host.
 	Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DispatchResponse], error)
+	// Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+	// and headers, runs initialize and tools/list, and answers with the tool count. A server
+	// that does not answer is not an error of the call: ok is false and error says what the
+	// server or the transport gave, with every header and env value masked. Bounded to 10
+	// seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+	// agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+	TestMCPServer(ctx context.Context, in *TestMCPServerRequest, opts ...grpc.CallOption) (*TestMCPServerResponse, error)
 }
 
 type agentServiceClient struct {
@@ -192,6 +200,16 @@ func (c *agentServiceClient) Dispatch(ctx context.Context, in *DispatchRequest, 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentService_DispatchClient = grpc.ServerStreamingClient[DispatchResponse]
 
+func (c *agentServiceClient) TestMCPServer(ctx context.Context, in *TestMCPServerRequest, opts ...grpc.CallOption) (*TestMCPServerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TestMCPServerResponse)
+	err := c.cc.Invoke(ctx, AgentService_TestMCPServer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -241,6 +259,13 @@ type AgentServiceServer interface {
 	// that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
 	// egress host.
 	Dispatch(*DispatchRequest, grpc.ServerStreamingServer[DispatchResponse]) error
+	// Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+	// and headers, runs initialize and tools/list, and answers with the tool count. A server
+	// that does not answer is not an error of the call: ok is false and error says what the
+	// server or the transport gave, with every header and env value masked. Bounded to 10
+	// seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+	// agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+	TestMCPServer(context.Context, *TestMCPServerRequest) (*TestMCPServerResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -271,6 +296,9 @@ func (UnimplementedAgentServiceServer) ListRunEvents(context.Context, *ListRunEv
 }
 func (UnimplementedAgentServiceServer) Dispatch(*DispatchRequest, grpc.ServerStreamingServer[DispatchResponse]) error {
 	return status.Error(codes.Unimplemented, "method Dispatch not implemented")
+}
+func (UnimplementedAgentServiceServer) TestMCPServer(context.Context, *TestMCPServerRequest) (*TestMCPServerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TestMCPServer not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -405,6 +433,24 @@ func _AgentService_Dispatch_Handler(srv interface{}, stream grpc.ServerStream) e
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentService_DispatchServer = grpc.ServerStreamingServer[DispatchResponse]
 
+func _AgentService_TestMCPServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TestMCPServerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).TestMCPServer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_TestMCPServer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).TestMCPServer(ctx, req.(*TestMCPServerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -431,6 +477,10 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRunEvents",
 			Handler:    _AgentService_ListRunEvents_Handler,
+		},
+		{
+			MethodName: "TestMCPServer",
+			Handler:    _AgentService_TestMCPServer_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -162,6 +162,34 @@ func TestSettingsCustomAgentAndMCPEndToEnd(t *testing.T) {
 		if _, ok := agentsList(h)["acme"]; ok {
 			t.Error("the agent is listed before a restart")
 		}
+		// Test on the MCP card (#1329) opens the server as saved, before any restart and with no
+		// chat agent running: the tool, then an error for a wrong saved header, the secret in neither.
+		testMCP := func(name string) *agentv1.TestMCPServerResponse {
+			var tr agentv1.TestMCPServerResponse
+			r := loopback(t, h, http.MethodPost, "/v1/agents/mcp-servers/"+name+"/test", `{}`)
+			noSecrets("TestMCPServer", string(r.body))
+			decode(t, r, &tr)
+			return &tr
+		}
+		if tr := testMCP("docs"); !tr.GetOk() || tr.GetToolCount() != 1 || len(tr.GetTools()) != 1 || tr.GetTools()[0] != "ping" {
+			t.Errorf("Test of the saved server before a restart: %v", tr)
+		}
+		if r := loopback(t, h, http.MethodPost, "/v1/settings", `{"values":{"agents.mcp.servers.docs.headers.Authorization":"Bearer not-the-header"}}`); r.code != http.StatusOK {
+			t.Fatalf("change the header: %d %s", r.code, r.body)
+		}
+		if tr := testMCP("docs"); tr.GetOk() || tr.GetError() == "" || strings.Contains(tr.GetError(), "not-the-header") {
+			t.Errorf("Test with a wrong saved header: %v", tr)
+		}
+		restore, _ := json.Marshal(map[string]any{"values": map[string]string{"agents.mcp.servers.docs.headers.Authorization": mcpSecret}})
+		if r := loopback(t, h, http.MethodPost, "/v1/settings", string(restore)); r.code != http.StatusOK {
+			t.Fatalf("restore the header: %d %s", r.code, r.body)
+		}
+		if loopback(t, h, http.MethodPost, "/v1/agents/mcp-servers/nope/test", `{}`).code != http.StatusNotFound {
+			t.Error("Test of a name the settings do not hold is not a 404")
+		}
+		mu.Lock()
+		headers = nil // the check after the restart is of what an ask sends
+		mu.Unlock()
 		g := loopback(t, h, http.MethodGet, "/v1/settings", "")
 		noSecrets("ListSettings", string(g.body))
 	})
