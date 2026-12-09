@@ -6,7 +6,7 @@
 // (from the key's prefix, `paneOfKey`), a label and a help line. Every key the gateway lists has exactly one row in
 // exactly one pane (2026-12-08, study 0060, PRD 0002); the page keeps no key of its own, so the file view holds no
 // key the gateway does not have.
-import { type Setting, type SettingsList, authsOf, unquote, yamlText } from "./agents-settings.ts";
+import { type Gate, type Setting, type SettingsList, authsOf, lockOf, unquote, yamlText } from "./agents-settings.ts";
 
 export type PaneId = "interface" | "lake" | "memory" | "agents" | "tasks" | "security" | "network" | "server" | "about";
 /** A pane of the nav, in the order study 0060 proposes (approved 2026-12-08). */
@@ -376,9 +376,9 @@ export function controlOf(s: Setting): ControlKind | null {
   return NUMBER.test(d) && (!unquote(currentOf(s)) || NUMBER.test(unquote(currentOf(s)))) ? "number" : "text";
 }
 
-/** What may change here. `on` is the page's say: an admin on a gateway that is not public and can save. The row's own
- *  `editable` and `locked_reason` are the gateway's, and win. */
-export const canEdit = (s: Setting, on: boolean): boolean => on && s.editable && !s.locked_reason && controlOf(s) !== null;
+/** What may change here: no lock (`lockOf`: the page's say, then the row's `editable` and `locked_reason`) and a type that has a
+ *  control (a map has none). */
+export const canEdit = (s: Setting, g: Gate): boolean => !lockOf(s, g) && controlOf(s) !== null;
 
 /** A list as one line of text: comma separated. */
 export const listText = (yaml: string): string => {
@@ -420,8 +420,8 @@ export function writeOf(s: Setting, text: string): { yaml: string } | { error: s
 /** What Reset to default sends, or null where there is nothing to reset: a row that is not changed or may not change, and a
  *  secret (its default is a fingerprint). A value the saved file holds is taken out of it; one a config file holds is
  *  saved as the default. */
-export function resetOf(s: Setting, on: boolean): { values: Record<string, string>; unset: string[] } | null {
-  if (!canEdit(s, on) || s.secret || !known(s) || s.source === "default") return null;
+export function resetOf(s: Setting, g: Gate): { values: Record<string, string>; unset: string[] } | null {
+  if (!canEdit(s, g) || s.secret || !known(s) || s.source === "default") return null;
   if (s.source === "saved") return { values: {}, unset: [s.key] };
   return { values: { [s.key]: s.default_value }, unset: [] };
 }
@@ -440,12 +440,3 @@ export function savedText(applied: string[], restart: string[]): string {
   const bits = [applied.length ? `${applied.length} applied now` : "", restart.length ? `${restart.length} waits for a restart` : ""].filter(Boolean);
   return `Saved: ${bits.join(", ") || "nothing changed"}.`;
 }
-
-/** The agents.* keys the Agents pane's cards edit (the same controls): the generic rows leave them out so no field shows twice. */
-export const CARD_FIELDS = ["enabled", "auth", "protocol", "api_key", "base_url", "sandbox", "model"];
-export const inCards = (k: string): boolean => {
-  if (k === "agents.enabled" || k === "agents.default") return true;
-  if (k === "agents.custom" || k === "agents.mcp.servers" || k.startsWith("agents.custom.") || k.startsWith("agents.mcp.servers.")) return true;
-  const m = /^agents\.(claude|codex|grok|mistral|ollama|deepseek)\.(.+)$/.exec(k);
-  return !!m && CARD_FIELDS.includes(m[2]);
-};
