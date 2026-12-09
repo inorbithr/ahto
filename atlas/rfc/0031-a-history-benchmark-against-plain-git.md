@@ -378,3 +378,11 @@ so under 10 minutes and under 1 GB for 12 cuts; not measured. A refusal (a lake 
 no cut) is a row with `outcome: refused`: not a pass or a fail, left out of the report's stats, and not
 counted toward the stop after three failures. Real failures (a peer error, a peer without
 `sandbox_mcp`) are still unrecorded infra errors and still stop the run after three in a row.
+
+Peer-served lake guard in PR 1250 (2026-12-09, after the second review): `RunRequest` names no lake and
+carries no cut, and `SourceService.RunQuery` has no `on` field, so no query goes through the peer's route:
+the bench cannot probe what the peer's MCP serves (a probe through the dispatching gateway would read that
+gateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore refused unless
+`-peer-lake-served` is set. The flag is the operator's promise that the peer serves each task's cut from
+`-peer-lake` and no other lake; the local `NoLeak` and `NoLeakLake` checks prove only the local cut. Before
+#1355 no with-ahto run is trustworthy unless that promise is true. Test: `TestFixPeerRefusedWithoutThePromise`.

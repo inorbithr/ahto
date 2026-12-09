@@ -78,6 +78,10 @@ type FixPeer struct {
 	Gateway string      // the gateway that dispatches to the peer (gRPC address)
 	LakeDir string      // a new folder: one lake per task inside it, each cut at that task's base; never the bench's own
 	Client  RunStreamer // tests set it; empty dials Gateway
+	// LakeServed is the operator's promise that the peer's MCP reads the per-task cut and
+	// nothing else. RunRequest names no lake and no query goes through the peer's route, so
+	// the bench cannot check it (issue 1355); without the promise -peer is refused.
+	LakeServed bool
 	// OpenLake gives the lake of a task; tests set it, empty opens LakeDir/<task id>.
 	OpenLake func(ctx context.Context, taskID string) (*lake.Lake, error)
 }
@@ -120,6 +124,9 @@ func (b *bench) setupFixPeer(ctx context.Context, ts []Task) error {
 	}
 	if len(fixes) == 0 {
 		return nil
+	}
+	if !fp.LakeServed {
+		return errors.New("-peer is refused: the peer must serve the per-task cut, or its MCP could read the fix commit, and the bench cannot check what the peer serves (see #1355); set -peer-lake-served only when the peer serves the cut of each task")
 	}
 	if !contains(b.f.Arms, FilesGitAhto) {
 		return errors.New("-peer sends the files_git_ahto arm of the fix family to the peer: add that arm")
