@@ -449,3 +449,28 @@ func TestMarkdownProseIsNotASecret(t *testing.T) {
 		}
 	}
 }
+
+// "ahto-scan: reviewed <reason>" in a comment sets a finding aside in any language, on the
+// line or the line above; a bare one, one in a string, or one on a code line above does not.
+func TestReviewedNote(t *testing.T) {
+	const jsx = "return <div\n"
+	for _, c := range []struct {
+		name, path, src string
+		want            bool
+	}{
+		{"tsx same line", "ui/markdown.tsx", jsx + "  dangerouslySetInnerHTML={{ __html: r.html }} // ahto-scan: reviewed own renderer with allowlists (atlas/studies/0062)\n/>\n", true},
+		{"tsx line above", "ui/markdown.tsx", jsx + "  {/* ahto-scan: reviewed own renderer (atlas/studies/0062) */}\n  dangerouslySetInnerHTML={{ __html: r.html }}\n/>\n", true},
+		{"tsx as markdown.tsx:185", "ui/app/src/markdown.tsx", "  return (\n    <article>\n      {/* ahto-scan: reviewed own renderer with allowlists (atlas/studies/0062) */}\n      <div ref={box} className=\"md-prose\" dangerouslySetInnerHTML={{ __html: r.html }} />\n    </article>\n  );\n", true},
+		{"ts block above", "a.ts", "// ahto-scan: reviewed the value is built from constants (atlas/studies/0062)\nel.innerHTML = html\n", true},
+		{"python", "a.py", "x = eval(s)  # ahto-scan: reviewed s is a literal from our table\n", true},
+		{"no reason", "a.ts", "// ahto-scan: reviewed\nel.innerHTML = html\n", false},
+		{"in a string", "a.ts", "const m = \"ahto-scan: reviewed fine\"; el.innerHTML = html\n", false},
+		{"code line above", "a.ts", "const n = 1 // ahto-scan: reviewed an unrelated line\nel.innerHTML = html\n", false},
+		{"no note", "a.ts", "el.innerHTML = html\n", false},
+	} {
+		hits := Scan(c.path, []byte(c.src))
+		if len(hits) != 1 || hits[0].Suppressed != c.want {
+			t.Errorf("%s: hits = %+v, want one with Suppressed %v", c.name, hits, c.want)
+		}
+	}
+}

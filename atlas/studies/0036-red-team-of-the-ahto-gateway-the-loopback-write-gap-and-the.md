@@ -701,3 +701,13 @@ Measured (scan of this checkout, non-test files, base d3f74c91 against the chang
 - A hit is a hit in the tests: `TestImportRulesNeedAnImport`, `TestMathRandNeedsASecret`,
   `TestReasonedNolint`, `TestMarkdownProseIsNotASecret` (the exact RFC line, and a real token in a
   Markdown code block, in prose and in a Go file).
+
+Added the same day, for code a person has read and judged (the UI session proved `ui/app/src/markdown.tsx:185`
+`dangerouslySetInnerHTML` safe, study 0062, PR 1391): the comment `ahto-scan: reviewed <reason>` (the reason
+names the evidence, such as `(atlas/studies/0062-...)`), in a comment on the line or on a comment-only line
+directly above, in any language the scanner reads (`//`, `#`, `/* */`, and `{/* */}` in JSX). It sets `Hit.Suppressed`
+as `//nolint:gosec // why` does: the finding is listed as set aside, not hidden, and the line holds the reason.
+It needs a reason after "reviewed"; the same words in a string, or in a trailing comment of another line above,
+do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). Not built: the reason text is not a
+field of the finding; the API shows `aside: "suppressed"` and the line, and the reader opens the line. A field
+would be a proto change.

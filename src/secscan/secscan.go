@@ -47,7 +47,8 @@ type Hit struct {
 	// Documented says the code's safety is written down (a SAFETY comment on the line, above
 	// it, or on its unsafe block or function). Rust audit hits only.
 	Documented bool
-	// Suppressed says the line carries a reasoned "//nolint:gosec // why" for a Go rule: the
+	// Suppressed says the line carries a reasoned "//nolint:gosec // why" for a Go rule, or
+	// "ahto-scan: reviewed <reason>" in a comment on it or the line above, in any language: the
 	// author's own judgement, which the caller sets aside (listed on request, not counted)
 	// and does not hide.
 	Suppressed bool
@@ -305,6 +306,47 @@ var mathRandSecret = func() *regexp.Regexp {
 // and does not count. The comment is the repository author's claim, so a hit it covers is
 // set aside, still listed, with the line to read.
 var reasonedNolint = regexp.MustCompile(`//[ \t]*nolint:[\w,-]*\bgosec\b[\w,-]*[ \t]*(?://|--)[ \t]*\S`)
+
+// reviewedNote is ahto's own mark for a finding a person read and judged, in any language:
+// "ahto-scan: reviewed <reason>", where the reason names the evidence, such as
+// "ahto-scan: reviewed own renderer, allowlists (atlas/studies/0062-...)". Without a reason
+// it does not count.
+var reviewedNote = regexp.MustCompile(`ahto-scan:[ \t]*reviewed[ \t]+\S`)
+
+// reviewed says whether line k (0-based) carries a reviewedNote in a comment, or the line
+// above is a comment of its own that does. Only comment text counts: the same words in a
+// string do not. code is data with its comments blanked (mask), so a comment is where the
+// two differ (from the first changed byte of the line to the last).
+func reviewed(data, code []byte, starts []int, k int) bool {
+	comment := func(k int) (text []byte, only bool) {
+		from, to := starts[k], len(data)
+		if k+1 < len(starts) {
+			to = starts[k+1]
+		}
+		first, last := -1, -1 // the comment's span: the bytes mask changed, and the spaces between
+		for i := from; i < to; i++ {
+			if data[i] != code[i] {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+		if first >= 0 {
+			text = data[first : last+1]
+		}
+		return text, len(bytes.Trim(code[from:to], "{} \t\r\n")) == 0 && // {/* */} is a JSX comment
+			len(bytes.TrimSpace(text)) > 0
+	}
+	if text, _ := comment(k); reviewedNote.Match(text) {
+		return true
+	}
+	if k == 0 {
+		return false
+	}
+	text, only := comment(k - 1)
+	return only && reviewedNote.Match(text)
+}
 
 var callRules = []callRule{
 	// Go, after gosec.
@@ -709,9 +751,7 @@ func Scan(p string, data []byte) []Hit {
 				}
 			}
 			h := Hit{Kind: KindDangerous, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity, Line: k + 1, Audit: r.audit, InTest: goTest}
-			if l == langGo {
-				h.Suppressed = reasonedNolint.Match(data[from:to])
-			}
+			h.Suppressed = l == langGo && reasonedNolint.Match(data[from:to]) || reviewed(data, code, lines.starts, k)
 			if l == langRust {
 				if rust == nil {
 					rust = newRustLines(data, code)
