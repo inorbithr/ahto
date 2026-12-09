@@ -283,9 +283,10 @@ type RunRequest struct {
 	// is refused when it is applied and listed in the run's refused_paths event. Empty
 	// declares nothing and holds the run to nothing.
 	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
-	// With on set: also give the run ahto's MCP at the peer, read-only on the run's one
-	// repository (RFC 0030, issue 1253). Off by default; the peer's agents.claude.sandbox_mcp
-	// turns it on for every run there.
+	// With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+	// (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+	// peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+	// refused with FAILED_PRECONDITION naming the peer setting.
 	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
