@@ -725,6 +725,13 @@
   },
   {
     "tag": "settings",
+    "name": "RestartGateway",
+    "method": "POST",
+    "path": "/v1/settings/restart",
+    "description": "Restarts the gateway process so saved settings that wait for a restart take effect\n(atlas/rfc/0011). The answer is sent first. Then the gateway stops taking calls, lets\nthe calls in flight finish, closes the lake and the stores, and starts the same\nprogram again in the same process, so systemd, Docker, launchd and a background\n`ahto serve` keep tracking it. A second call while it restarts answers the same and\nrestarts once. Errors: FAILED_PRECONDITION on a public gateway, or where a restart\ncannot be done (the message says why); RESOURCE_EXHAUSTED within seconds of the start."
+  },
+  {
+    "tag": "settings",
     "name": "UpdateSettings",
     "method": "POST",
     "path": "/v1/settings",

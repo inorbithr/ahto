@@ -22,7 +22,7 @@ Settings come from five places; a later one wins:
 /v1/settings` with `{"values": {"log.level": "debug"}}` saves to the saved file. All the
 values are checked first, and one bad value saves nothing. `log.level`, `log.format` and
 the agents' switches, sign-in, models, sandboxes and default apply at once; every other key
-applies after a restart. A key that a variable or a flag sets is locked, and so are `env`,
+applies after a restart. `POST /v1/settings/restart` (admin; refused on a public gateway, on Windows and when the program file is gone) restarts `ahto serve`: it answers, drains the calls in flight, closes the lake, then starts the same program again in the same process, so systemd, Docker and launchd keep tracking it; `GET /v1/settings` says `can_restart`. A key that a variable or a flag sets is locked, and so are `env`,
 `public` and `protocol.allow_remote`. Maps are locked, except `agents.custom` and
 `agents.mcp.servers`, which are saved one entry at a time (`agents.custom.kimi.model`), and
 an entry is taken out by unsetting its key. Secrets are locked too, except the agents' keys

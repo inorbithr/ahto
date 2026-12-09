@@ -73,6 +73,9 @@ type settingsList struct {
 	Writable       bool         `json:"writable"`
 	ReadOnlyReason string       `json:"read_only_reason"`
 	RestartNeeded  bool         `json:"restart_needed"`
+
+	CanRestart           bool   `json:"can_restart"`
+	RestartBlockedReason string `json:"restart_blocked_reason"`
 }
 
 func (l settingsList) get(key string) settingRow {
@@ -109,7 +112,12 @@ func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 
 func call(t *testing.T, h http.Handler, method, body string, out any) int {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1/v1/settings", strings.NewReader(body))
+	return callPath(t, h, method, "/v1/settings", body, out)
+}
+
+func callPath(t *testing.T, h http.Handler, method, path, body string, out any) int {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1"+path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234" // httptest's default 192.0.2.1 is not loopback
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Ahto-Write", testWriteToken) // a write needs the token; harmless on reads

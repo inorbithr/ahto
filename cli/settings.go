@@ -786,14 +786,33 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			agents.Reload(ag)
 			return logger.Setup(o)
 		},
-		Entries:      []string{"agents.custom", "agents.mcp.servers"},
-		WriteSecrets: !cfg.Protocol.AllowRemote,
+		RestartBlocked: restartBlockedBy(restarterFrom(ctx)),
+		Restart:        restartBy(restarterFrom(ctx)),
+		Entries:        []string{"agents.custom", "agents.mcp.servers"},
+		WriteSecrets:   !cfg.Protocol.AllowRemote,
 		Locked: map[string]string{
 			"env":                   "chosen by " + EnvPrefix + "ENV or --env",
 			"public":                "set it in the config file or " + EnvPrefix + "PUBLIC: saving it here would lock these settings",
 			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: it opens the gateway to the network",
 		},
 	})
+}
+
+// restartBlockedBy and restartBy give the settings service the restart of the `ahto serve`
+// that built the gateway; a nil restarter (bench, mcp-tools, stdio) leaves them nil, so
+// the service says it is not run by serve.
+func restartBlockedBy(r *restarter) func() string {
+	if r == nil {
+		return nil
+	}
+	return func() string { return r.blocked }
+}
+
+func restartBy(r *restarter) func() (string, error) {
+	if r == nil {
+		return nil
+	}
+	return r.Request
 }
 
 // adminOf says whether the caller of a context is an admin network-wide, for the settings
@@ -971,7 +990,7 @@ func ServeCommand() *ucli.Command {
 			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
-		Action: func(ctx context.Context, cmd *ucli.Command) (err error) {
+		Action: restartable(func(ctx context.Context, cmd *ucli.Command) (err error) {
 			if cmd.Bool("stop") {
 				return serveStop(ctx, cmd)
 			}
@@ -1032,7 +1051,7 @@ func ServeCommand() *ucli.Command {
 			waitAdmin := serveAdmin(actx, cmd, m, net)
 			defer func() { stopAdmin(); waitAdmin() }()
 			return protocol.Serve(ctx, g)
-		},
+		}),
 	}
 }
 
