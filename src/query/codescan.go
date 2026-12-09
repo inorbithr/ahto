@@ -12,6 +12,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/safego"
 	"github.com/inorbithr/ahto/src/secscan"
 )
 
@@ -251,7 +252,7 @@ ORDER BY f.path`, args, func(row []any) error {
 	var wg sync.WaitGroup
 	for range max(1, runtime.GOMAXPROCS(0)-1) {
 		wg.Add(1)
-		go func() {
+		safego.Go("code scan worker", func() {
 			defer wg.Done()
 			for f := range work {
 				for _, h := range secscan.Scan(f.path, f.data) {
@@ -259,7 +260,7 @@ ORDER BY f.path`, args, func(row []any) error {
 				}
 				f.data = nil
 			}
-		}()
+		})
 	}
 	for i := range files {
 		f := &files[i]

@@ -31,6 +31,14 @@ found.
 - **The marker follows the end.** A clean stop is recorded only for a return after a signal. A
   panic (`finishRun` re-panics to main) or a `serve` that returns with no error and no signal
   leaves the restart record unclean; the second logs a warning. A failed clean-stop write is logged.
+- **A panic in another goroutine is logged too (#1339, 2026-12-09).** `safego.Go(name, fn)` and
+  `safego.Recover(name)` (src/safego) wrap the long-lived goroutines: the syncer's job loop,
+  schedule and folder watch, the issue sync, the debug prune, the code-scan workers and the
+  p2p watch and expire loops. A panic there logs one line with the goroutine name, the
+  redacted value (`restartlog.PanicText`), the stack and exit code 2, then panics again with
+  the same value. It is not swallowed: a goroutine that died half way leaves a lock held or a
+  worker gone, so the process ends with exit code 2 and Go's all-goroutine trace as before.
+  Stop is never reached, so the restart record stays unclean. Short goroutines are not wrapped.
 - **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
   when the cgroup did not do it (no out-of-memory kill counted, memory below the limit).
 
@@ -38,8 +46,9 @@ found.
 
 - **An init process in the container** (tini or `docker run --init`): reaps zombies and forwards
   signals, but does not log why the gateway ended. Separate work, issue #1338.
-- **Recover every goroutine**: a panic in a goroutine other than main still ends the process with
-  Go's stderr trace only. Separate work, issue #1339.
+- **Recover every goroutine, or swallow the panic**: wrapping every `go` statement is noise, and
+  swallowing leaves a half-dead gateway; only the long-lived goroutines are wrapped and the panic
+  goes on (issue #1339).
 - **Guess the cause of #1334**: the evidence does not support one.
 
 ## Consequences

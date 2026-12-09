@@ -40,6 +40,7 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/safego"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 	"github.com/inorbithr/ahto/src/selfreview"
@@ -367,7 +368,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); y.Run(runCtx) }()
+	safego.Go("issue sync", func() { defer close(done); y.Run(runCtx) })
 	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
 }
 
@@ -666,7 +667,7 @@ func namedListen(cmd *ucli.Command, f string) bool {
 // startStore runs what an open debug store needs until ctx ends: the hourly prune and,
 // when debug.ingest is on, the token-guarded write-only intake.
 func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string, snap func() *p2p.Snapshot) error {
-	go st.PruneEvery(ctx, time.Hour)
+	safego.Go("debug prune", func() { st.PruneEvery(ctx, time.Hour) })
 	if !in.On() {
 		return nil
 	}
