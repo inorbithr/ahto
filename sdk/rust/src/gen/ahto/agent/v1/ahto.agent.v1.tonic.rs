@@ -252,6 +252,30 @@ pub mod agent_service_client {
                 .insert(GrpcMethod::new("ahto.agent.v1.AgentService", "Dispatch"));
             self.inner.server_streaming(req, path, codec).await
         }
+        pub async fn test_mcp_server(
+            &mut self,
+            request: impl tonic::IntoRequest<super::TestMcpServerRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::TestMcpServerResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.agent.v1.AgentService/TestMCPServer",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.agent.v1.AgentService", "TestMCPServer"));
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -316,6 +340,13 @@ pub mod agent_service_server {
             &self,
             request: tonic::Request<super::DispatchRequest>,
         ) -> std::result::Result<tonic::Response<Self::DispatchStream>, tonic::Status>;
+        async fn test_mcp_server(
+            &self,
+            request: tonic::Request<super::TestMcpServerRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::TestMcpServerResponse>,
+            tonic::Status,
+        >;
     }
     #[derive(Debug)]
     pub struct AgentServiceServer<T> {
@@ -704,6 +735,51 @@ pub mod agent_service_server {
                                 max_encoding_message_size,
                             );
                         let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.agent.v1.AgentService/TestMCPServer" => {
+                    #[allow(non_camel_case_types)]
+                    struct TestMCPServerSvc<T: AgentService>(pub Arc<T>);
+                    impl<
+                        T: AgentService,
+                    > tonic::server::UnaryService<super::TestMcpServerRequest>
+                    for TestMCPServerSvc<T> {
+                        type Response = super::TestMcpServerResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::TestMcpServerRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentService>::test_mcp_server(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = TestMCPServerSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
                         Ok(res)
                     };
                     Box::pin(fut)

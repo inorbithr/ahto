@@ -10,7 +10,8 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Info, Layers, Link2, Lock, Play, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { serverText, useLoad } from "../api.ts";
+import { RPC, serverText, useLoad } from "../api.ts";
+import { useAllowed, usePublic } from "../notifications.tsx";
 import {
   CLI_AGENTS,
   type Entry,
@@ -27,6 +28,9 @@ import {
   keyEnv,
   labelOf,
   listAgents,
+  mcpTestLine,
+  showsMcpTest,
+  testMcp,
   nameProblem,
   newAgent,
   newServer,
@@ -312,6 +316,16 @@ function ServerCard({ ctx, e }: { ctx: Ctx; e: Entry }) {
   const pairs = url ? headersOf(e).map((h) => `headers.${h}`) : Object.keys(e.fields).filter((f) => f.startsWith("env."));
   const s = e.fields.enabled;
   const lock = lockOf(ctx, s);
+  const canTest = showsMcpTest(s, ctx, { denied: !useAllowed(RPC.testMcpServer), isPublic: usePublic() });
+  const [test, setTest] = useState("");
+  const run = async () => {
+    setTest("Testing…");
+    try {
+      setTest(mcpTestLine(await testMcp(e.name)));
+    } catch (err) {
+      setTest(`Failed: ${serverText(err)}`);
+    }
+  };
   const state: [Parameters<typeof Dot>[0]["tone"], string] = !on ? ["idle", "Off"] : pending ? ["warn", "Connects after a restart"] : ["ok", "On"];
   return (
     <li className="bg-background flex flex-col gap-2 rounded-xl border p-3 shadow-xs">
@@ -338,7 +352,14 @@ function ServerCard({ ctx, e }: { ctx: Ctx; e: Entry }) {
         </Field>
       ))}
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {canTest ? (
+          <button type="button" onClick={run} disabled={test === "Testing…"} title="Connect with the saved URL and headers: initialize, then list the tools" className={SMALL}>
+            <Play />
+            Test
+          </button>
+        ) : null}
         <RemoveEntry ctx={ctx} e={e} done={`${e.name} removed; agents lose its tools after a restart.`} />
+        {test ? <span className="text-muted-foreground min-w-0 basis-full text-[11.5px] break-words">{test}</span> : null}
       </div>
     </li>
   );

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/procgroup"
+	"github.com/inorbithr/ahto/src/internal/redirect"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -58,8 +59,8 @@ func openTools(ctx context.Context, servers map[string]MCPServer, version string
 		s := servers[n]
 		var t mcp.Transport
 		if s.URL != "" {
-			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Timeout: 2 * time.Minute,
-				Transport: headerTransport{headers: s.Headers, next: http.DefaultTransport}}}
+			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: redirect.Policy{}.Client(&http.Client{Timeout: 2 * time.Minute,
+				Transport: headerTransport{headers: s.Headers, next: http.DefaultTransport}})}
 		} else {
 			cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...) //nolint:gosec // G204: the operator names the MCP server command in the config
 			cmd.Env = childEnv(nil, s.Env)

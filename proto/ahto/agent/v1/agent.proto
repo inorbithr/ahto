@@ -104,6 +104,19 @@ service AgentService {
       body: "*"
     };
   }
+  // Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+  // and headers, runs initialize and tools/list, and answers with the tool count. A server
+  // that does not answer is not an error of the call: ok is false and error says what the
+  // server or the transport gave, with every header and env value masked. Bounded to 10
+  // seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+  // agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+  rpc TestMCPServer(TestMCPServerRequest) returns (TestMCPServerResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/agents/mcp-servers/{name}/test"
+      body: "*"
+    };
+  }
 }
 
 // Agent is one agent and whether it can run.
@@ -126,6 +139,24 @@ message Agent {
   string reason = 8;
   // The CLI's version, or the API's address for a chat agent.
   string version = 9;
+}
+
+// TestMCPServerRequest is the input of TestMCPServer.
+message TestMCPServerRequest {
+  // The server's name under agents.mcp.servers.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// TestMCPServerResponse is the output of TestMCPServer.
+message TestMCPServerResponse {
+  // True when the server answered initialize and tools/list.
+  bool ok = 1;
+  // How many tools the server lists; 0 when ok is false.
+  int32 tool_count = 2;
+  // What the server or the transport gave when ok is false, headers and env values masked.
+  string error = 3;
+  // The names of the first tools the server lists, at most 8, as the server names them.
+  repeated string tools = 4;
 }
 
 // ListAgentsRequest is the input of ListAgents. It takes no fields.
