@@ -413,3 +413,71 @@ func TestHelperInputHoldsNoInjectedLine(t *testing.T) {
 		}
 	}
 }
+
+// Every field credentialInput writes refuses a control character, and a normal login
+// is written as one line per field.
+func TestCredentialInputRefusesControlInEveryField(t *testing.T) {
+	good := Target{Scheme: "https", Host: "github.com", Path: "/a/b"}
+	in, err := credentialInput(good, "me", "tok")
+	if err != nil || in != "protocol=https\nhost=github.com\npath=a/b\nusername=me\npassword=tok\n\n" {
+		t.Fatalf("a normal login: %q, %v", in, err)
+	}
+	const bad = "x\nhost=other"
+	for _, c := range []struct {
+		field string
+		build func() (Target, string, string)
+	}{
+		{"protocol", func() (Target, string, string) { g := good; g.Scheme = bad; return g, "me", "tok" }},
+		{"host", func() (Target, string, string) { g := good; g.Host = bad; return g, "me", "tok" }},
+		{"path", func() (Target, string, string) { g := good; g.Path = "/" + bad; return g, "me", "tok" }},
+		{"user name", func() (Target, string, string) { return good, bad, "tok" }},
+		{"token", func() (Target, string, string) { return good, "me", bad }},
+		{"nul in the token", func() (Target, string, string) { return good, "me", "a\x00b" }},
+	} {
+		tg, u, p := c.build()
+		if _, err := credentialInput(tg, u, p); err == nil {
+			t.Errorf("%s: a control character was written", c.field)
+		}
+	}
+}
+
+// Both callers go through it: fromHelper (fill) and StoreLogin (approve) refuse a hostile
+// value in each field, with no user name in the URL for fromHelper, and nothing is stored.
+func TestCredentialCallersRefuseControlInEveryField(t *testing.T) {
+	home := isolateUser(t, nil)
+	userGit(t, "", "config", "--global", "credential.helper", "store")
+	store := filepath.Join(home, ".git-credentials")
+	const bad = "x\nhost=github.com"
+	targets := map[string]Target{
+		"protocol": {Scheme: "https\n" + bad, Host: "evil.example", Path: "/x/y"},
+		"host":     {Scheme: "https", Host: "evil.example\n" + bad, Path: "/x/y"},
+		"path":     {Scheme: "https", Host: "evil.example", Path: "/x/y\n" + bad},
+	}
+	for field, tg := range targets {
+		for _, f := range fromHelper(t.Context(), loginSettings(), tg) {
+			if f.Login != nil || !strings.Contains(f.Note, "control character") {
+				t.Errorf("fromHelper, %s: %+v", field, f)
+			}
+		}
+		if err := StoreLogin(t.Context(), loginSettings(), tg, Login{Username: "me", Password: goodToken}); err == nil || !strings.Contains(err.Error(), "control character") {
+			t.Errorf("StoreLogin, %s: %v", field, err)
+		}
+	}
+	good := Target{Scheme: "https", Host: "evil.example", Path: "/x/y"}
+	if err := StoreLogin(t.Context(), loginSettings(), good, Login{Username: "me\n" + bad, Password: goodToken}); err == nil {
+		t.Errorf("StoreLogin took a user name with a newline")
+	}
+	if err := StoreLogin(t.Context(), loginSettings(), good, Login{Username: "me", Password: goodToken + "\n" + bad}); err == nil {
+		t.Errorf("StoreLogin took a token with a newline")
+	}
+	if b, err := os.ReadFile(store); err == nil {
+		t.Errorf("a refused login was stored: %d bytes", len(b))
+	}
+	// A normal login still goes in and comes out, for the same helper.
+	if err := StoreLogin(t.Context(), loginSettings(), good, Login{Username: "me", Password: goodToken}); err != nil {
+		t.Fatal(err)
+	}
+	if f := fromHelper(t.Context(), loginSettings(), good); len(f) != 1 || f[0].Login == nil || f[0].Login.Password != goodToken {
+		t.Fatalf("a normal login did not come back: %+v", f)
+	}
+}

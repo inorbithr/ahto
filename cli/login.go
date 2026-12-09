@@ -63,10 +63,11 @@ func LoginCommand() *ucli.Command {
 // loginTarget reads a host (github.com, git.example.com:8443) or a repository URL.
 // repo is the fetch URL when a repository was given.
 func loginTarget(arg string) (git.Target, string, error) {
+	raw := arg
 	if !strings.Contains(arg, "/") && !strings.Contains(arg, "@") {
-		return git.Target{Scheme: "https", Host: strings.ToLower(arg)}, "", nil
+		raw = "https://" + arg // a bare host goes through the same checks as a URL
 	}
-	n, err := git.NormalizeURL(arg)
+	n, err := git.NormalizeURL(raw)
 	if err != nil {
 		return git.Target{}, "", fmt.Errorf("login: %w", err)
 	}
