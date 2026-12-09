@@ -34,6 +34,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/internal/peerconn"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // DialTimeout bounds each bootstrap dial.
@@ -255,7 +256,7 @@ func New(s Settings, n Network) (*Node, error) {
 		h.SetStreamHandler(Proto(n.ID, "members"), nd.handleSync)
 		nd.goExpire()
 	}
-	go nd.watch()
+	safego.Go("p2p watch", nd.watch)
 	return nd, nil
 }
 
@@ -546,7 +547,7 @@ func (nd *Node) goExpire() {
 		return
 	}
 	nd.ticks = true
-	nd.wg.Go(nd.expire)
+	nd.wg.Go(func() { defer safego.Recover("p2p expire"); nd.expire() })
 }
 
 // expire closes peers whose membership ran out while they were connected, every

@@ -20,6 +20,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // Group is a running authority group whose FSM is a membership log.
@@ -66,7 +67,7 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 		return nil, errors.Join(err, g.Close())
 	}
 	g.stop, g.done = make(chan struct{}), make(chan struct{})
-	go g.run(conf.HeartbeatTimeout)
+	safego.Go("p2p group", func() { g.run(conf.HeartbeatTimeout) })
 	return g, nil
 }
 
