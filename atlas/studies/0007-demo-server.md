@@ -2771,7 +2771,7 @@ out the worker child and found no exit-0 path in ahto. Tini makes PID 1 behaviou
 but it is not shown to be the cause of that exit, and this change is not claimed to fix it.
 That exit stays unexplained and is tracked in #1334.
 
-Proof after the merge (2026-12-09): the local gateway on a Mac (arm64, Docker Desktop) rebuilt
+Proof after the merge (2026-12-09): the local gateway on a Mac (Docker through colima: an Ubuntu 24.04 aarch64 VM) rebuilt
 from main at 65f1c11c with a full multi-stage build of the real Dockerfile. It runs that image
 since 10:27:43Z: healthy after 17 s of downtime, 0 restarts, PID 1 is `/sbin/tini -- ahto
 serve` with the git children under it, and its log has no panic or error line. The demo
