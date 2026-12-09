@@ -343,4 +343,4 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
 - Not built here: symbol parsing of the cut (the MCP symbol tools answer from the derived models only),
   and the wiring in the fix family itself, which lives in PR 1250.
 
-Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: t.Repo URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
+Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: the repository's https URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
