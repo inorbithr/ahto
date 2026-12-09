@@ -88,6 +88,9 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	}
 	cmd := exec.CommandContext(runCtx, p.path, p.args...) //nolint:gosec // G204: the agent's own CLI, from the config or PATH
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
+	if p.runAs != nil { // the run's own folder is its temp folder, not the gateway's
+		cmd.Env = append(slices.Clone(p.env), "TMPDIR="+dir)
+	}
 	cmd.Stdin = strings.NewReader(p.stdin)
 	procgroup.Kill(cmd)
 	if p.runAs != nil {

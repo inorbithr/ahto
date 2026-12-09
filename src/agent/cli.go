@@ -51,7 +51,7 @@ func (b *cliAgentBase) runUser() (*runUser, error) {
 	}
 	u, err := lookupRunUser(b.runAs)
 	if err == nil {
-		if err = u.prepareHome(); err != nil {
+		if err = u.checkHome(); err != nil {
 			err = fmt.Errorf("agent: run_as home %s: %w", u.home, err)
 		}
 	}

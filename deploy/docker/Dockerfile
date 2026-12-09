@@ -122,17 +122,20 @@ RUN set -eu; \
 
 # The agent user: the claude program runs as it, never as ahto (agents.run_as, RFC 0016).
 # ahto owns the node key, the write token and the sessions in /data; this user cannot read
-# them, and its home, /data/agent, on the same volume, holds the sign-in. ahto makes the
-# home on first use (it needs CAP_CHOWN for that, and CAP_SETUID and CAP_SETGID to start
-# the program as this user: the file capabilities set below, which a container started with
-# --cap-drop or --security-opt no-new-privileges takes away, and no run then starts).
+# them, and its home, /data/agent, on the same volume, holds the sign-in. The image makes the
+# home here, as root, owned by agent, 0700 (a new volume copies it); the gateway never makes,
+# chmods or chowns it, and refuses a run when it is a link, a file or not agent's. A volume
+# made by another image needs it made once as root (docs/agents.md). The gateway needs
+# CAP_SETUID and CAP_SETGID to start the program as this user, and CAP_CHOWN for the run's own
+# folder and MCP file: the file capabilities set below, which a container started with
+# --cap-drop or --security-opt no-new-privileges takes away, and no run then starts.
 # /etc/claude-code/managed-settings.json is root-owned: the version stays the pinned one.
 FROM base AS claude-agent
 USER root
 RUN apk add --no-cache bash \
 	&& addgroup -S -g 10002 agent \
 	&& adduser -S -u 10002 -G agent -h /data/agent -s /sbin/nologin agent \
-	&& chmod 0700 /data/agent \
+	&& install -d -o agent -g agent -m 0700 /data/agent \
 	&& install -d /etc/claude-code \
 	&& printf '{"env":{"DISABLE_UPDATES":"1","DISABLE_AUTOUPDATER":"1"}}\n' > /etc/claude-code/managed-settings.json
 COPY --from=claude-dl /claude /usr/local/bin/claude

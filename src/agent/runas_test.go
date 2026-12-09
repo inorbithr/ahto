@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,13 +25,66 @@ func TestLookupRunUserRefusals(t *testing.T) {
 	}
 }
 
+// TestCheckRunUser proves gid 0, the gateway's own gid and uid, and an unclean home are refused.
+func TestCheckRunUser(t *testing.T) {
+	u := func(uid, gid, home string) *user.User {
+		return &user.User{Username: "agent", Uid: uid, Gid: gid, HomeDir: home}
+	}
+	for name, c := range map[string]*user.User{
+		"uid 0": u("0", "10002", "/data/agent"), "gid 0": u("10002", "0", "/data/agent"),
+		"gateway uid": u("10001", "10002", "/data/agent"), "gateway gid": u("10002", "10001", "/data/agent"),
+		"relative": u("10002", "10002", "agent"), "not clean": u("10002", "10002", "/data/../data/agent"),
+	} {
+		if _, err := checkRunUser(name, c, 10001, 10001); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := checkRunUser("agent", u("10002", "10002", "/data/agent"), 10001, 10001); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestCheckHomeNeverFollows proves the gateway refuses a planted symlink, a file, a loose
+// folder and a missing one as the run user's home, and changes nothing.
+func TestCheckHomeNeverFollows(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(real, 0o700))
+	link, file, open := filepath.Join(dir, "link"), filepath.Join(dir, "file"), filepath.Join(dir, "open")
+	must(os.Symlink(real, link))
+	must(os.WriteFile(file, nil, 0o600))
+	must(os.Mkdir(open, 0o755)) //nolint:gosec // G301: the point of the test
+	must(os.Chmod(open, 0o755)) //nolint:gosec // G302: umask-proof
+	uid := uint32(os.Geteuid())
+	for _, h := range []string{link, file, open, filepath.Join(dir, "missing")} {
+		if err := (&runUser{uid: uid, home: h}).checkHome(); err == nil {
+			t.Errorf("home %s was accepted", h)
+		}
+	}
+	if err := (&runUser{uid: uid, home: real}).checkHome(); err != nil {
+		t.Error(err)
+	}
+	if err := (&runUser{uid: uid + 1, home: real}).checkHome(); err == nil {
+		t.Error("another user's home was accepted")
+	}
+	if fi, _ := os.Lstat(open); fi.Mode().Perm() != 0o755 {
+		t.Error("the gateway changed the loose home's mode")
+	}
+}
+
 // TestRunUserEnv proves the run's environment names the run user's home and drops the
 // gateway's XDG folders, which hold the gateway's data in the image.
 func TestRunUserEnv(t *testing.T) {
 	u := &runUser{uid: uint32(os.Geteuid()), home: "/data/agent"}
-	got := u.env([]string{"PATH=/bin", "HOME=/data", "XDG_DATA_HOME=/data/share", "XDG_CONFIG_HOME=/data/config", "USER=ahto", "AHTO_AGENT_RUN=1"})
+	got := u.env([]string{"PATH=/bin", "HOME=/data", "XDG_DATA_HOME=/data/share", "XDG_CONFIG_HOME=/data/config", "USER=ahto", "AHTO_AGENT_RUN=1", "TMPDIR=/data/tmp", "CLAUDE_CONFIG_DIR=/data/config/claude"})
 	for _, kv := range got {
-		if strings.HasPrefix(kv, "XDG_") || kv == "HOME=/data" || kv == "USER=ahto" {
+		if strings.HasPrefix(kv, "XDG_") || kv == "HOME=/data" || kv == "USER=ahto" || strings.HasPrefix(kv, "TMPDIR=") || kv == "CLAUDE_CONFIG_DIR=/data/config/claude" {
 			t.Errorf("kept %q in %v", kv, got)
 		}
 	}

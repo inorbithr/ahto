@@ -39,10 +39,20 @@ names the user the agents' programs run as, so a run cannot read what the gatewa
 (its node key, write token and sessions, all mode 0600 in 0700 folders). The gateway starts the
 program as that user, needs CAP_SETUID, CAP_SETGID and CAP_CHOWN for it (the image gives them to
 the `ahto` file), and refuses the run when it cannot; it never falls back to its own user. The
-program's home is `/data/agent`, on the data volume, owned by `agent` and mode 0700: the sign-in
-(`~/.claude/.credentials.json`) lives there and survives a container swap that keeps the volume.
-Start the container with the default capabilities (not `--cap-drop ALL`, and not
+program's home is `/data/agent`, on the data volume, owned by `agent` and mode 0700, made by the
+image as root: the sign-in (`~/.claude/.credentials.json`) lives there and survives a container
+swap that keeps the volume. The gateway never creates, chmods or chowns it and refuses a run when
+it is a symbolic link, a file, not `agent`'s or open to others. A volume made by another image has
+none; make it once: `docker run --rm --user root --entrypoint install -v <volume>:/data <claude
+image> -d -o agent -g agent -m 0700 /data/agent`. Start the container with the default
+capabilities (not `--cap-drop ALL`, which must keep SETUID, SETGID and CHOWN, and not
 `--security-opt no-new-privileges`, which switches the file capabilities off).
+
+**Known limit: the loopback.** The agent's program shares the container's network with the
+gateway, which needs no sign-in on loopback, so the program can call the gateway's API there,
+writes included (the gateway's own page even hands out the write token). Use this image only for
+repositories you trust until that is closed; the options (a unix-socket peer check, or a second
+container for the program) are compared in `atlas/studies/0065`. Opt-in image, never the default.
 
 Sign in once, inside the running container, as the `agent` user (the CLI prints a link and asks
 for the code the browser shows, so no browser is needed in the container):
