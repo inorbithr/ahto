@@ -424,8 +424,8 @@ func TestReasonedNolint(t *testing.T) {
 		{"exec.Command(name)", false},
 	} {
 		hits := Scan("x.go", []byte("package x\nfunc f() {\n\t"+c.line+"\n}\n"))
-		if len(hits) != 1 || hits[0].Suppressed != c.want {
-			t.Errorf("%q: hits = %+v, want Suppressed %v", c.line, hits, c.want)
+		if len(hits) != 1 || hits[0].Suppressed != c.want || hits[0].Reviewed || (hits[0].Reason != "") != c.want {
+			t.Errorf("%q: hits = %+v, want Suppressed %v and not Reviewed", c.line, hits, c.want)
 		}
 	}
 }
@@ -469,8 +469,23 @@ func TestReviewedNote(t *testing.T) {
 		{"no note", "a.ts", "el.innerHTML = html\n", false},
 	} {
 		hits := Scan(c.path, []byte(c.src))
-		if len(hits) != 1 || hits[0].Suppressed != c.want {
-			t.Errorf("%s: hits = %+v, want one with Suppressed %v", c.name, hits, c.want)
+		if len(hits) != 1 || hits[0].Reviewed != c.want || hits[0].Suppressed || (hits[0].Reason != "") != c.want {
+			t.Errorf("%s: hits = %+v, want one with Reviewed %v and not Suppressed", c.name, hits, c.want)
+		}
+	}
+}
+
+// The reason text is kept on the hit, without a block comment's closing; a line with both
+// marks is Reviewed.
+func TestReasonText(t *testing.T) {
+	for _, c := range []struct{ name, path, src, reason string }{
+		{"nolint", "x.go", "package x\nfunc f() {\n\texec.Command(n) //nolint:gosec // a fixed tool\n}\n", "a fixed tool"},
+		{"jsx", "a.tsx", "return <div\n  {/* ahto-scan: reviewed own renderer (study 62) */}\n  dangerouslySetInnerHTML={{ __html: h }}\n/>\n", "own renderer (study 62)"},
+		{"both", "x.go", "package x\nfunc f() {\n\texec.Command(n) //nolint:gosec // lint // ahto-scan: reviewed triaged\n}\n", "triaged"},
+	} {
+		hits := Scan(c.path, []byte(c.src))
+		if len(hits) != 1 || hits[0].Reason != c.reason || hits[0].Suppressed == hits[0].Reviewed {
+			t.Errorf("%s: hits = %+v, want reason %q", c.name, hits, c.reason)
 		}
 	}
 }

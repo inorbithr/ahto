@@ -47,11 +47,16 @@ type Hit struct {
 	// Documented says the code's safety is written down (a SAFETY comment on the line, above
 	// it, or on its unsafe block or function). Rust audit hits only.
 	Documented bool
-	// Suppressed says the line carries a reasoned "//nolint:gosec // why" for a Go rule, or
-	// "ahto-scan: reviewed <reason>" in a comment on it or the line above, in any language: the
-	// author's own judgement, which the caller sets aside (listed on request, not counted)
-	// and does not hide.
+	// Suppressed says the line carries a reasoned linter comment, "//nolint:gosec // why" for
+	// a Go rule: the author's claim, which the caller sets aside (listed on request, not
+	// counted) and does not hide. Reason is the comment's text.
 	Suppressed bool
+	// Reviewed says the line, or the comment line above it, carries "ahto-scan: reviewed
+	// <reason>", in any language: a note added after a per-call triage. Set aside the same
+	// way; Reason is the note's text. Reviewed wins when both marks are on a line.
+	Reviewed bool
+	// Reason is the text after the mark of a Suppressed or Reviewed hit; empty otherwise.
+	Reason string
 	// InTest says the line is test code by the language's own marks (Rust's #[cfg(test)]
 	// and #[test]); a file that is a test by its path is the caller's to judge.
 	InTest bool
@@ -305,19 +310,19 @@ var mathRandSecret = func() *regexp.Regexp {
 // "//nolint:gosec // a seeded pick, not a secret". A bare "//nolint:gosec" gives no reason
 // and does not count. The comment is the repository author's claim, so a hit it covers is
 // set aside, still listed, with the line to read.
-var reasonedNolint = regexp.MustCompile(`//[ \t]*nolint:[\w,-]*\bgosec\b[\w,-]*[ \t]*(?://|--)[ \t]*\S`)
+var reasonedNolint = regexp.MustCompile(`//[ \t]*nolint:[\w,-]*\bgosec\b[\w,-]*[ \t]*(?://|--)[ \t]*(\S.*)`)
 
 // reviewedNote is ahto's own mark for a finding a person read and judged, in any language:
 // "ahto-scan: reviewed <reason>", where the reason names the evidence, such as
 // "ahto-scan: reviewed own renderer, allowlists (atlas/studies/0062-...)". Without a reason
 // it does not count.
-var reviewedNote = regexp.MustCompile(`ahto-scan:[ \t]*reviewed[ \t]+\S`)
+var reviewedNote = regexp.MustCompile(`ahto-scan:[ \t]*reviewed[ \t]+(\S.*)`)
 
-// reviewed says whether line k (0-based) carries a reviewedNote in a comment, or the line
-// above is a comment of its own that does. Only comment text counts: the same words in a
+// reviewed gives the reason of the reviewedNote line k (0-based) carries in a comment, or
+// the line above carries as a comment of its own; ok is false when neither does. Only comment text counts: the same words in a
 // string do not. code is data with its comments blanked (mask), so a comment is where the
 // two differ (from the first changed byte of the line to the last).
-func reviewed(data, code []byte, starts []int, k int) bool {
+func reviewed(data, code []byte, starts []int, k int) (reason string, ok bool) {
 	comment := func(k int) (text []byte, only bool) {
 		from, to := starts[k], len(data)
 		if k+1 < len(starts) {
@@ -339,13 +344,24 @@ func reviewed(data, code []byte, starts []int, k int) bool {
 			len(bytes.TrimSpace(text)) > 0
 	}
 	if text, _ := comment(k); reviewedNote.Match(text) {
-		return true
+		return noteReason(reviewedNote, text), true
 	}
 	if k == 0 {
-		return false
+		return "", false
 	}
 	text, only := comment(k - 1)
-	return only && reviewedNote.Match(text)
+	if only && reviewedNote.Match(text) {
+		return noteReason(reviewedNote, text), true
+	}
+	return "", false
+}
+
+// noteReason is the first group of re in text, without the closing of a block comment.
+func noteReason(re *regexp.Regexp, text []byte) string {
+	m := re.FindSubmatch(text)
+	r := strings.TrimSpace(string(m[1]))
+	r = strings.TrimSpace(strings.TrimSuffix(r, "*/"))
+	return strings.TrimSpace(strings.TrimSuffix(r, "-->"))
 }
 
 var callRules = []callRule{
@@ -751,7 +767,11 @@ func Scan(p string, data []byte) []Hit {
 				}
 			}
 			h := Hit{Kind: KindDangerous, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity, Line: k + 1, Audit: r.audit, InTest: goTest}
-			h.Suppressed = l == langGo && reasonedNolint.Match(data[from:to]) || reviewed(data, code, lines.starts, k)
+			if reason, ok := reviewed(data, code, lines.starts, k); ok {
+				h.Reviewed, h.Reason = true, reason
+			} else if l == langGo && reasonedNolint.Match(data[from:to]) {
+				h.Suppressed, h.Reason = true, noteReason(reasonedNolint, data[from:to])
+			}
 			if l == langRust {
 				if rust == nil {
 					rust = newRustLines(data, code)

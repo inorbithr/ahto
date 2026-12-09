@@ -98,7 +98,7 @@ type Finding struct {
 	VEX *VEXStatus `json:"vex,omitempty"`
 	// Aside says why the finding is set aside, not counted as an issue: it is in tests,
 	// examples, a code generator's folder or a vendored copy (filerole.NonProduct), or a
-	// dangerous call its author suppressed with a reason (AsideSuppressed). It is
+	// dangerous call its author suppressed with a reasoned comment (AsideSuppressedInCode) or marked reviewed (AsideReviewed). It is
 	// listed on request and never graded. Empty for a finding in the product.
 	Aside string `json:"aside,omitempty"`
 }

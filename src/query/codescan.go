@@ -51,10 +51,15 @@ type CodeCount struct {
 	InTests    int    `json:"in_tests,omitempty"`   // in a test file or a test region
 }
 
-// AsideSuppressed is the Finding.Aside of a dangerous call whose line carries a reasoned
-// "//nolint:gosec // why" (secscan.Hit.Suppressed): a claim of the repository's author, so
-// the call is set aside and still listed on request, never hidden.
-const AsideSuppressed = "suppressed"
+// AsideSuppressedInCode is the Finding.Aside of a dangerous call whose line carries a
+// reasoned linter comment, "//nolint:gosec // why" (secscan.Hit.Suppressed): a claim of the
+// repository's author, so the call is set aside and still listed on request, never hidden.
+// AsideReviewed is the Aside of a call with an "ahto-scan: reviewed <reason>" note
+// (secscan.Hit.Reviewed), which is added after a per-call triage. Neither is graded.
+const (
+	AsideSuppressedInCode = "suppressed_in_code"
+	AsideReviewed         = "reviewed"
+)
 
 // counted says whether a hit in a file of role is counted rather than listed.
 func counted(h secscan.Hit, role string) bool {
@@ -236,8 +241,11 @@ ORDER BY f.path`, args, func(row []any) error {
 		if f.role == filerole.Test {
 			x.Severity = "low"
 		}
-		if h.Suppressed {
-			x.Aside = AsideSuppressed // the author's reasoned //nolint:gosec: listed on request, not counted
+		switch {
+		case h.Reviewed:
+			x.Aside = AsideReviewed // a triage note: listed on request, not counted
+		case h.Suppressed:
+			x.Aside = AsideSuppressedInCode // the author's reasoned //nolint:gosec: listed on request, not counted
 		}
 		if h.Kind == secscan.KindSecret || h.Kind == secscan.KindSensitive {
 			x.Aside = filerole.NonProduct(f.path) // a key in a fixture is not a leak of the product

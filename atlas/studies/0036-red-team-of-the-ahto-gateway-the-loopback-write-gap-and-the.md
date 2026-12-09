@@ -683,7 +683,7 @@ Decided and built (`src/secscan/secscan.go`, `src/query/codescan.go`):
    is not seen; it was kept out to stay small.
 4. A reasoned suppression is honoured as set aside, not hidden: a Go hit whose line carries
    `//nolint:gosec` followed by `//` or `--` and a reason gets `Hit.Suppressed`, and the finding is listed
-   with `aside: "suppressed"` (`query.AsideSuppressed`), so it is out of the counts and listed on request
+   with `aside: "suppressed_in_code"` (`query.AsideSuppressedInCode`), so it is out of the counts and listed on request
    like a finding in tests. A bare `//nolint:gosec` gives no reason and does not count. The comment is the
    repository author's claim: for an untrusted repository it can hide a call from the counts, which is why
    it is set aside with the line to read, never dropped, and why no rule other than the Go ones honours it.
@@ -705,9 +705,11 @@ Measured (scan of this checkout, non-test files, base d3f74c91 against the chang
 Added the same day, for code a person has read and judged (the UI session proved `ui/app/src/markdown.tsx:185`
 `dangerouslySetInnerHTML` safe, study 0062, PR 1391): the comment `ahto-scan: reviewed <reason>` (the reason
 names the evidence, such as `(atlas/studies/0062-...)`), in a comment on the line or on a comment-only line
-directly above, in any language the scanner reads (`//`, `#`, `/* */`, and `{/* */}` in JSX). It sets `Hit.Suppressed`
-as `//nolint:gosec // why` does: the finding is listed as set aside, not hidden, and the line holds the reason.
+directly above, in any language the scanner reads (`//`, `#`, `/* */`, and `{/* */}` in JSX). It sets `Hit.Reviewed`
+(two states, decided 2026-12-09: a reasoned linter comment is `suppressed_in_code`, only this note is
+`reviewed`, `query.AsideReviewed`, added after a per-call triage; neither is graded, both stay listed, and a
+line with both is `reviewed`). `Hit.Reason` keeps the text. The 44 exec calls with reasoned nolint comments
+show as `suppressed_in_code` until their package's triage adds the note.
 It needs a reason after "reviewed"; the same words in a string, or in a trailing comment of another line above,
-do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). Not built: the reason text is not a
-field of the finding; the API shows `aside: "suppressed"` and the line, and the reader opens the line. A field
-would be a proto change.
+do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). Not built here: the reason text
+is not yet a field of the finding in the API (a proto change, the next PR).
