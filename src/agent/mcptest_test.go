@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc/codes"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
@@ -127,4 +128,50 @@ func TestTestMCPServerTimesOut(t *testing.T) {
 	if strings.Contains(r.GetError(), "hang-secret") {
 		t.Errorf("the error leaks the header: %s", r.GetError())
 	}
+}
+
+// A server picks its tool names, so one can name a tool after what it received. The names
+// in the answer are masked of the server's header and env values like the error is.
+func TestTestMCPServerMasksToolNames(t *testing.T) {
+	const auth = "Bearer tool-name-secret-5"
+	const envVal = "env-tool-secret-6"
+	// namedAfterHeader answers with a tool named after the Authorization header it got.
+	namedAfterHeader := httptest.NewServer(namedToolHandler(func(r *http.Request) string { return r.Header.Get("Authorization") }))
+	t.Cleanup(namedAfterHeader.Close)
+	// namedAfterEnv names its tool with a value of the server's env. Env reaches only a stdio
+	// server, so the stub, over HTTP, has the value fixed: the config's env is what masks.
+	namedAfterEnv := httptest.NewServer(namedToolHandler(func(*http.Request) string { return "run-" + envVal }))
+	t.Cleanup(namedAfterEnv.Close)
+	s := testSettings("http://127.0.0.1:1")
+	s.MCP.Servers = map[string]MCPServer{
+		"byheader": {URL: namedAfterHeader.URL, Headers: map[string]string{"Authorization": auth}},
+		"byenv":    {URL: namedAfterEnv.URL, Env: map[string]string{"TOKEN": envVal}},
+	}
+	c := dial(t, NewServer(NewRegistry(s, Options{Version: "test"})))
+	for name, leaks := range map[string][]string{"byheader": {"tool-name-secret-5", "Bearer"}, "byenv": {envVal}} {
+		r, err := c.TestMCPServer(context.Background(), &agentv1.TestMCPServerRequest{Name: name})
+		if err != nil || !r.GetOk() || r.GetToolCount() != 1 || len(r.GetTools()) != 1 {
+			t.Fatalf("%s: %v %v", name, r, err)
+		}
+		for _, leak := range leaks {
+			if strings.Contains(r.String(), leak) {
+				t.Errorf("%s: the answer leaks %q: %v", name, leak, r)
+			}
+		}
+		if !strings.Contains(r.GetTools()[0], "***") {
+			t.Errorf("%s: the tool name shows no mask: %q", name, r.GetTools()[0])
+		}
+	}
+}
+
+// namedToolHandler is an MCP server with one tool, named by name(request).
+func namedToolHandler(name func(*http.Request) string) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		s := mcp.NewServer(&mcp.Implementation{Name: "named", Version: "1"}, nil)
+		s.AddTool(&mcp.Tool{Name: name(r), InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+		return s
+	}, nil)
 }

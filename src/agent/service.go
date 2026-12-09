@@ -329,7 +329,7 @@ func (s *Server) TestMCPServer(ctx context.Context, req *agentv1.TestMCPServerRe
 	defer func() { _ = tb.Close() }()
 	names := make([]string, 0, mcpTestNames)
 	for _, t := range tb.tools[:min(len(tb.tools), mcpTestNames)] {
-		names = append(names, t.remote)
+		names = append(names, maskMCP(t.remote, srv)) // the server chose the name: it may echo what it received
 	}
 	return &agentv1.TestMCPServerResponse{Ok: true, ToolCount: int32(len(tb.tools)), Tools: names}, nil //nolint:gosec // G115: a tool count
 }
