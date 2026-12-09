@@ -628,7 +628,7 @@ func findingMsg(f *query.Finding) *securityv1.Finding {
 	m := &securityv1.Finding{Id: f.Key(), Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
 		Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule,
 		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits, Severity: severityEnum(f.Severity),
-		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint, Aside: f.Aside}
+		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint, Aside: f.Aside, AsideReason: f.AsideReason}
 	if f.ID != "" {
 		m.Advisory = advisoryMsg(&f.Advisory)
 	}

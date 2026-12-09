@@ -747,8 +747,13 @@ message Finding {
   // has not lapsed is not counted. Not set when there is no record.
   Vex vex = 22;
   // Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
-  // code generator's folder) or vendored. Empty for a finding in the product.
+  // code generator's folder) or vendored, or for a dangerous call: "suppressed_in_code" (a
+  // reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
+  // <reason>" note added after a triage). Empty for a finding in the product.
   string aside = 23;
+  // The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
+  // the text of the comment after its mark. Empty for every other finding.
+  string aside_reason = 25;
 }
 
 // Vex is a justified determination a repository committed about an advisory

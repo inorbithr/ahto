@@ -711,5 +711,6 @@ directly above, in any language the scanner reads (`//`, `#`, `/* */`, and `{/* 
 line with both is `reviewed`). `Hit.Reason` keeps the text. The 44 exec calls with reasoned nolint comments
 show as `suppressed_in_code` until their package's triage adds the note.
 It needs a reason after "reviewed"; the same words in a string, or in a trailing comment of another line above,
-do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). Not built here: the reason text
-is not yet a field of the finding in the API (a proto change, the next PR).
+do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reason text is the finding's
+`aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
+carries it (`TestAsideReason`).

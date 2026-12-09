@@ -3143,8 +3143,13 @@ type Finding struct {
 	// has not lapsed is not counted. Not set when there is no record.
 	Vex *Vex `protobuf:"bytes,22,opt,name=vex,proto3" json:"vex,omitempty"`
 	// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
-	// code generator's folder) or vendored. Empty for a finding in the product.
-	Aside         string `protobuf:"bytes,23,opt,name=aside,proto3" json:"aside,omitempty"`
+	// code generator's folder) or vendored, or for a dangerous call: "suppressed_in_code" (a
+	// reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
+	// <reason>" note added after a triage). Empty for a finding in the product.
+	Aside string `protobuf:"bytes,23,opt,name=aside,proto3" json:"aside,omitempty"`
+	// The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
+	// the text of the comment after its mark. Empty for every other finding.
+	AsideReason   string `protobuf:"bytes,25,opt,name=aside_reason,json=asideReason,proto3" json:"aside_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3336,6 +3341,13 @@ func (x *Finding) GetVex() *Vex {
 func (x *Finding) GetAside() string {
 	if x != nil {
 		return x.Aside
+	}
+	return ""
+}
+
+func (x *Finding) GetAsideReason() string {
+	if x != nil {
+		return x.AsideReason
 	}
 	return ""
 }
@@ -4164,7 +4176,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\n" +
 	"page_token\x18\v \x01(\tR\tpageToken\x12\x14\n" +
 	"\x05kinds\x18\f \x03(\tR\x05kinds\x12\x14\n" +
-	"\x05aside\x18\r \x01(\bR\x05aside\"\xa9\x05\n" +
+	"\x05aside\x18\r \x01(\bR\x05aside\"\xcc\x05\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x126\n" +
@@ -4189,7 +4201,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x05title\x18\x14 \x01(\tR\x05title\x12 \n" +
 	"\vfingerprint\x18\x15 \x01(\tR\vfingerprint\x12'\n" +
 	"\x03vex\x18\x16 \x01(\v2\x15.ahto.security.v1.VexR\x03vex\x12\x14\n" +
-	"\x05aside\x18\x17 \x01(\tR\x05aside\"\xbb\x01\n" +
+	"\x05aside\x18\x17 \x01(\tR\x05aside\x12!\n" +
+	"\faside_reason\x18\x19 \x01(\tR\vasideReason\"\xbb\x01\n" +
 	"\x03Vex\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12$\n" +
 	"\rjustification\x18\x02 \x01(\tR\rjustification\x12\x1a\n" +

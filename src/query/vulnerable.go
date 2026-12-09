@@ -101,6 +101,9 @@ type Finding struct {
 	// dangerous call its author suppressed with a reasoned comment (AsideSuppressedInCode) or marked reviewed (AsideReviewed). It is
 	// listed on request and never graded. Empty for a finding in the product.
 	Aside string `json:"aside,omitempty"`
+	// AsideReason is the author's reason of a call set aside as AsideSuppressedInCode or
+	// AsideReviewed (secscan.Hit.Reason); empty for every other finding.
+	AsideReason string `json:"aside_reason,omitempty"`
 }
 
 // advisoryFacts are the advisories of ids, by id, without the withdrawn ones.
