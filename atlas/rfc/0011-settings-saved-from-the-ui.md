@@ -183,6 +183,11 @@ Decided:
    `XPC_SERVICE_NAME` other than `0` on macOS (launchd), a pid file of `serve --background`
    naming this process, else foreground. It is in the answer and the log; it does not change
    what happens.
+
+   Over MCP, an admin connection on a default or `tools=all` view can call
+   `settings_restart_gateway`. It is not in the core tool set and is refused on a pinned
+   (`?pin=1`) view, so a sandboxed run cannot call it. The restart re-execs the binary at the
+   same path, so an upgraded binary is picked up; it is not a sandbox.
 3. **When it cannot restart, it says so.** Refused with FAILED_PRECONDITION and a reason:
    Windows (no `exec`; restart the service by hand), the program file is gone, a server that
    is not `ahto serve` (bench, `--stdio`), and a public gateway. `ListSettings` carries
