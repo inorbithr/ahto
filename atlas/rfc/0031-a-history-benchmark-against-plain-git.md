@@ -314,3 +314,33 @@ Billing rules the harness enforces:
   unless `-local-gateway`), and the gateway must list the questions' repositories.
 - Per try it records turns, tool calls by tool, input, output and cached tokens, and seconds,
   from Claude Code's `stream-json` output.
+
+## A fix task through the dispatch, and the leak guard (issue 1347, 2026-12-09)
+
+Asked: the fix family of PR 1250 (Study 0009, round 2) runs claude on the host, so the sandbox MCP
+chain of RFC 0030 (pin 1295, route 1301, credential 1307, opt-in 1313, expiry 1314) is never reached.
+Found: only `ahto agent run --on <peer> --mcp` (AgentService Run with `mcp` set) reaches it, and it
+returns the run's diff as a patch event; the lake of a task repository also holds the upstream fix
+commit, so the MCP history could show the answer (Study 0009).
+
+Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_test.go`):
+
+- `DispatchFix` sends the same Run request as the CLI (`on`, `repo_url`, `commit` = the task's base,
+  `mcp` true), reads the patch event, proves it with `Patch.Check` (sha256 and base), applies it to a
+  copy of the bench's clean clone with `workspace.ApplyIn` (the code `--apply` uses), and hands the copy
+  to a `FixGrader`. There is one grader: the caller passes the fix family's `gradeFix` (a closure over
+  its task), so the dispatch grades exactly as `runFix` does. A run with no patch, an empty or truncated
+  diff, or a patch that does not apply is recorded as a fail; a run error or a patch for another base is
+  an error, not a grade.
+- `CutLake` builds the run's repository from a mirror cut at the base commit (for a batch, the oldest
+  task commit of the repository): a bare repository holding the base and its ancestors, crawled with
+  `crawl.Crawl` and derived with `query.Derive` (the code `ahto crawl` runs), filed under the URL the
+  run names so the peer's sandbox pin finds it.
+- The guard: `NoLeak` answers `ErrLeak` when the lake mirror holds the fix commit at all (a mirror a
+  full crawl made once keeps the object after refs move). `CutLake` checks the cut and the lake, and
+  `DispatchFix` checks again before it calls the peer, so no run starts on a leaking lake. A lake that
+  already holds the repository in full is refused; use a new lake.
+- Not built here: symbol parsing of the cut (the MCP symbol tools answer from the derived models only),
+  and the wiring in the fix family itself, which lives in PR 1250.
+
+Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: t.Repo URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
