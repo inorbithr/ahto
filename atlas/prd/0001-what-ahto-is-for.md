@@ -70,3 +70,15 @@ scripts that are slow on a large repository and give a coding agent nothing to c
   `docker run --init`; the query-service image does the same. Proved on the Mac with the
   image's runtime layer: PID 1 is tini, `docker stop` ended ahto in 0.3 s with exit 0 and
   `serve-starts.json` `clean:true`.
+- 2026-12-09: the docs now say how to upgrade per install method: one "Upgrading" section in
+  `docs/getting-started.md`, linked from `docs/commands.md` (`upgrade`), `docs/development.md`
+  (release highlights end with an `Upgrade:` line that links it) and the v0.2.1 notes. Found
+  (all run 2026-12-09, a throwaway debian container for apt, the released v0.2.0 and v0.2.1
+  images and a copy of the v0.2.0 binary for Docker and `ahto upgrade`): the apt repository
+  lists only 0.2.1 (the 0.2.0 package is gone, so apt cannot go back); the tap carries only the
+  newest `ahto.rb`, no versioned formula; `ahto upgrade` refuses a Homebrew or apt binary and
+  names `brew upgrade ahto` or `sudo apt upgrade ahto`; `ahto upgrade --version v0.2.0`
+  downgrades a one-line install; image tags `:0.2.0` and `:0.2.1` exist, and recreating the
+  container on the same volume kept the lake. `brew upgrade --dry-run` runs Homebrew's
+  auto-update first. Decided: one section, not a new page, with the commands not tried listed in
+  it. Tap PR #57 is a README change only; upgrades through the tap work without it.

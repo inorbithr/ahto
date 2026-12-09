@@ -67,11 +67,10 @@ sudo apt update && sudo apt install ahto
 ```
 
 Both install the same release archive's binary, and the package manager upgrades it
-(`brew upgrade ahto`, `apt upgrade`); use `ahto upgrade` only for the one-line install.
+([Upgrading](#upgrading) has the commands); use `ahto upgrade` only for the one-line install.
 
-`ahto upgrade` later replaces the binary with the newest release. To register ahto with your
-coding agents in the same step, add `-s -- --setup` after `sh` (see
-[connect a coding agent](#connect-a-coding-agent)).
+To register ahto with your coding agents in the same step as the install, add `-s -- --setup`
+after `sh` (see [connect a coding agent](#connect-a-coding-agent)).
 
 To build it from source instead, use a checkout:
 
@@ -95,6 +94,99 @@ it to `~/.local/bin/ahto` so `ahto` runs from any directory. Set `AHTO_BIN_DIR` 
 it somewhere else; it never uses sudo, and it says so when the directory is not on your
 `PATH`. `mise run install:global` builds and installs it again after a change; `mise run
 build` only writes `dist/ahto`.
+
+## Upgrading
+
+Upgrade ahto the way you installed it. `ahto version` prints the installed version, and
+`ahto upgrade --check` prints it next to the newest release and says who owns the binary (the
+`PATH` column shows which `ahto` answered, which matters when two installs are on the `PATH`).
+Release notes for every version are on the
+project's GitHub releases page and in [`docs/releases/`](releases/README.md); read the
+"Upgrade" and "Known limits" lines first. The Homebrew formula, the apt repository and the
+container image are published by steps of the release workflow after the release itself, so a
+package manager reaches you only once those steps have finished.
+
+| Installed with | See installed and newest | Upgrade | Go back or pin |
+|---|---|---|---|
+| One-line install | `ahto version`, `ahto upgrade --check` | `ahto upgrade` (or run the install line again) | `ahto upgrade --version v0.2.0` (also an older one) |
+| Homebrew | `brew list --versions ahto`, `brew outdated ahto` after `brew update` | `brew update && brew upgrade ahto` | `brew pin ahto` holds the version; see below |
+| apt | `apt-cache policy ahto` after `sudo apt update` | `sudo apt update && sudo apt install --only-upgrade ahto` | `sudo apt-mark hold ahto`; see below |
+| Docker | `version` of the image you run (below) | pull, then recreate the container (below) | run a tagged image, such as `:0.2.0` |
+| From source | `ahto version` | `git pull && mise run build` | `git checkout <tag>`, then `mise run build` |
+
+**One-line install.** `ahto upgrade` downloads the newest release for your system, checks it
+against the release's `SHA256SUMS`, runs it once and moves it over the old binary; it never uses
+sudo. `ahto upgrade --check` only looks. `--version v0.2.0` installs that release, newer or older,
+so it is also the way back one version. The one-line install script takes `--version` too.
+
+**Homebrew** (tap `inorbithr/tap`). Update Homebrew's list of formulae first, or `brew upgrade`
+does not know the new release exists:
+
+```sh
+brew update
+brew outdated ahto        # prints "ahto (0.2.0) < 0.2.1" when one is waiting
+brew upgrade ahto
+```
+
+`brew upgrade --dry-run ahto` shows what would change and changes nothing; Homebrew also updates
+itself before most commands, so it may do that part on its own. `brew pin ahto` stops `brew
+upgrade` from touching ahto until `brew unpin ahto`. The tap carries only the newest formula
+(`ahto.rb`), no versioned `ahto@0.2.0`, so Homebrew cannot install an older release by itself: to
+go back, install that release with the one-line install script (`--version v0.2.0`) or `ahto
+upgrade --version v0.2.0 --force`, after `brew uninstall ahto`. A binary Homebrew installed is
+left alone by `ahto upgrade`: it prints "a package manager owns ...; update it with `brew upgrade
+ahto`" and changes nothing, and `ahto upgrade --check` says the same in its note. Only `--force`
+replaces it, and then Homebrew no longer matches the file.
+
+**apt** (Debian and Ubuntu). The repository is added as in [Install](#install). Then:
+
+```sh
+sudo apt update
+apt-cache policy ahto                    # installed and candidate version
+sudo apt install --only-upgrade ahto     # ahto and nothing else
+sudo apt upgrade                         # everything, ahto included
+```
+
+`apt install --only-upgrade ahto` says "ahto is already the newest version" when nothing is
+waiting. `sudo apt-mark hold ahto` keeps `apt upgrade` away from ahto until `sudo apt-mark unhold
+ahto`. `apt install ahto=<version>` installs a specific version only while the repository still
+lists it (`apt-cache madison ahto` shows what it lists; on 2026-12-09 it listed only 0.2.1), so
+for the way back one version use the install script with `--version`. The package puts one file,
+`/usr/bin/ahto`, on the machine and no service unit. `ahto upgrade` on it prints "a package manager
+owns /usr/bin/ahto; update it with `sudo apt upgrade ahto`" and changes nothing.
+
+<!-- private:start -->
+**Docker.** An image is never upgraded from inside: `ahto upgrade` in a container replaces the file
+in that one container, and the next recreate throws it away. Pull the new image and recreate the
+container on the same volume, the lake lives there and needs no migration while the lake schema
+number in the release notes is unchanged:
+
+```sh
+docker pull ghcr.io/inorbithr/ahto:latest
+docker stop ahto && docker rm ahto
+docker run --detach --name ahto -p 127.0.0.1:8080:8080 -v ahto-data:/data ghcr.io/inorbithr/ahto:latest
+```
+
+Every release has an image tag without the `v`, so `ghcr.io/inorbithr/ahto:0.2.0` pins one and
+is the way back (a pre-release has no `:latest`). Use the same flags as the first `docker run`
+(`--memory`, a restart policy, settings); `docker compose -f deploy/docker/compose.yaml up
+--detach` after a `docker compose pull` does the same for a compose file.
+<!-- private:end -->
+
+**From source.** In your checkout run `git pull && mise run build`, which writes `dist/ahto` and
+copies it to `~/.local/bin/ahto` again (see [Install](#install)). `ahto upgrade` refuses a build
+from source unless `--force` is given. To go back, `git checkout v0.2.0` and build again.
+
+**After an upgrade, restart what is running.** A running gateway keeps using the old file until it
+restarts: `ahto serve --stop`, then `ahto serve -b` (or the command you started it with); a
+container is recreated as above; a service unit you wrote is restarted with your init system
+(the apt package ships none). A coding agent connected to the gateway needs it back up
+and reconnects (reload its MCP connection if it does not by itself); `ahto setup` again brings the installed skill up to date. Release notes say whether the lake schema changed;
+0.2.1 kept version 1, so a lake from 0.2.0 opens as it is.
+
+Commands in this section that were not tried on 2026-12-09: `brew pin`, `brew uninstall`, the
+`brew upgrade` that really installs, `docker compose pull`, `git checkout <tag>` with `mise run
+build`, and an apt upgrade from an older version (the repository then listed only 0.2.1).
 
 ## Add a repository
 

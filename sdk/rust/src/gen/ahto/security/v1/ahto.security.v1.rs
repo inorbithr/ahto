@@ -774,7 +774,9 @@ pub struct Finding {
     #[prost(message, optional, tag="22")]
     pub vex: ::core::option::Option<Vex>,
     /// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
-    /// code generator's folder) or vendored. Empty for a finding in the product.
+    /// code generator's folder) or vendored, or for a dangerous call: "suppressed_in_code" (a
+    /// reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
+    /// <reason>" note added after a triage). Empty for a finding in the product.
     #[prost(string, tag="23")]
     pub aside: ::prost::alloc::string::String,
     /// For a dependency finding: every record of the flaw that names the package, with its
@@ -783,6 +785,10 @@ pub struct Finding {
     /// between feeds.
     #[prost(message, repeated, tag="24")]
     pub records: ::prost::alloc::vec::Vec<FindingRecord>,
+    /// The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
+    /// the text of the comment after its mark. Empty for every other finding.
+    #[prost(string, tag="25")]
+    pub aside_reason: ::prost::alloc::string::String,
 }
 /// FindingRecord is one advisory record of a flaw and its affected range for the package.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

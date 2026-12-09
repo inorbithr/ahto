@@ -288,6 +288,62 @@ func TestKeyFixtures(t *testing.T) {
 	}
 }
 
+// TestAsideReason reads back, through REST, a call set aside by a reasoned nolint
+// ("suppressed_in_code") and one by an "ahto-scan: reviewed" note ("reviewed"): each answers
+// with its reason in aside_reason, both only with aside set, and a bare nolint stays graded.
+func TestAsideReason(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a/lint.go", "package a\n\nfunc f(n string) {\n\texec.Command(n) //nolint:gosec // a fixed tool\n}\n", "nolint")
+	gittest.Commit(t, w, "a/bare.go", "package a\n\nfunc f(n string) {\n\texec.Command(n) //nolint:gosec\n}\n", "bare")
+	gittest.Commit(t, w, "web/m.tsx", "return <div\n  {/* ahto-scan: reviewed own renderer (study 62) */}\n  dangerouslySetInnerHTML={{ __html: h }}\n/>\n", "reviewed")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0101","modified":"2026-11-01T10:00:00Z",
+"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/example/other","events":[{"introduced":"0"}]}]}]}`})
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	list := func(aside bool) string {
+		var fl securityv1.ListFindingsResponse
+		q := url.Values{"repo": {repo}}
+		if aside {
+			q.Set("aside", "true")
+		}
+		resp, body := f.get(t, "/v1/security/findings?"+q.Encode())
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%d %s", resp.StatusCode, body)
+		}
+		if err := protojson.Unmarshal(body, &fl); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range fl.GetFindings() {
+			got = append(got, x.GetPath()+"="+x.GetAside()+":"+x.GetAsideReason())
+		}
+		slices.Sort(got)
+		return strings.Join(got, ",")
+	}
+	if got, want := list(true), "a/lint.go=suppressed_in_code:a fixed tool,web/m.tsx=reviewed:own renderer (study 62)"; got != want {
+		t.Errorf("aside = %s, want %s", got, want)
+	}
+	if got, want := list(false), "a/bare.go=:"; got != want {
+		t.Errorf("graded = %s, want %s", got, want)
+	}
+}
+
 // TestRustAuditCounted crawls a tiny Rust repository with an unsafe block and a transmute
 // and reads it back the way the MCP tools do (REST): the audit rules are counted in the
 // posture (security_get_posture, code.counted), never listed by security_list_findings,
