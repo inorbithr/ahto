@@ -33,7 +33,7 @@ summary: "Lease tests drive the clock StartLease takes and advance it explicitly
   `scripts/lease-skips.sh`, which prints every skipped run with the message that names its measured
   gap, so a skip shows in the job log. The test has three runs (the subtests 0, 1, 2). One skipped
   run in a job passes (a stalled host happens); more than one fails the check
-  (`LEASE_SKIPS_MAX`, default 1), because two stalls in one test of about 12 s are more likely a
+  (`LEASE_SKIPS_MAX`, default 1), because two stalled runs of three in one job are more likely a
   regression than a host. A failed test fails the check too. No retry was added back. Proven on the
   Mac by forcing one skip (check passes, reports it) and two (check fails, reports both). The
   check does not look across jobs or runs; a skip that repeats across many jobs is visible only by
