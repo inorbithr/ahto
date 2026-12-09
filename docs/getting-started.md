@@ -180,7 +180,9 @@ Rust, PHP and Node runs at <https://demo.ahto.dev>.
 ## Docker
 
 The image runs `ahto serve` with the web app, and the lake lives on one volume, `/data`. Crawling
-works inside it (the image has Git). Publish the port on 127.0.0.1 only: inside the container the
+works inside it (the image has Git). `tini` is PID 1 in the image (`ENTRYPOINT ["/sbin/tini", "--", "ahto"]`), so it
+reaps the git processes a crawl leaves behind and passes `docker stop`'s SIGTERM to ahto: no `docker run --init`
+is needed. Use `--entrypoint ahto` only to bypass it. Publish the port on 127.0.0.1 only: inside the container the
 gateway listens on all addresses (`protocol.allow_remote`), and it has no sign-in.
 
 ```sh
