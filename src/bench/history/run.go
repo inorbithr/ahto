@@ -148,6 +148,8 @@ type RunOptions struct {
 	// reserve MaxUSD holds per run, so the cap holds. Zero is no limit, and the reserve is
 	// the arm's mean run so far (perRun before its first).
 	RunUSD float64
+	// FixPeer sends the with-ahto arm of the fix family to a peer (fix.go); zero keeps the host.
+	FixPeer FixPeer
 }
 
 // writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
@@ -181,6 +183,9 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.IntVar(&o.MaxTurns, "max-turns", defaultMaxTurns, "tool rounds per run")
 	fs.DurationVar(&o.Timeout, "timeout", defaultTimeout, "per run")
 	fs.StringVar(&o.Claude.BaseURL, "base-url", "", "a model server that speaks the Anthropic Messages API, such as llama-server or Ollama, instead of the claude login; -model names its model")
+	fs.StringVar(&o.FixPeer.Peer, "peer", "", "fix tasks: run the files_git_ahto arm on this peer's sandbox with ahto's MCP (needs -gateway and -peer-lake); files_git stays on this host")
+	fs.StringVar(&o.FixPeer.Gateway, "gateway", protocol.DefaultListen, "the gateway that dispatches to -peer (gRPC address)")
+	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new lake the peer's runs read, cut before each fix; never the -lake")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -282,6 +287,11 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		return err
 	}
 	b := &bench{f: f, stderr: stderr, truths: truths, lakeAbs: lakeAbs}
+	defer func() {
+		if b.peer != nil {
+			b.peer.close()
+		}
+	}()
 	if f.Work == "" {
 		if f.Work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
 			return err
@@ -300,6 +310,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		if b.crossDirs, err = linkClones(f.Work, ts, b.clones); err != nil {
 			return err
 		}
+	}
+	if err := b.setupFixPeer(ctx, ts); err != nil {
+		return err
 	}
 	if contains(f.Arms, AhtoOnly) {
 		// One folder for every ahto_only run, as each git arm has one clone per repository:
@@ -496,6 +509,7 @@ type bench struct {
 	// guarded is a claude-code arm's run: a rate or usage limit ends it with ErrLimit and an
 	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
 	guarded bool
+	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -562,6 +576,9 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 	at, a := b.task(t, arm)
 	var check func() error
 	if t.Family == Fix {
+		if arm == FilesGitAhto && b.peer != nil {
+			return b.dispatchFix(ctx, rec, t)
+		}
 		return b.runFix(ctx, rec, t, at, a)
 	}
 	if at.Sandboxed {

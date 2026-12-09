@@ -2928,3 +2928,14 @@ Decided and built:
 Tests: `TestGradeFix` (an agent's own copy of a test is overwritten; a wrong edit fails; a
 right one passes), `TestSelectTasksFixOptIn`, and the embedded-set checks of the package.
 Not run: any model or agent run; this change is code and task data only.
+
+### Fix family, with-ahto arm on a peer (2026-12-09, issue 1220, RFC 0031)
+
+Asked: run the with-ahto arm of the fix family through the dispatch (RFC 0030 chain, RFC 0031 leak
+guard) and keep the host run as the without-ahto arm. Found: `DispatchFix` and `CutLake` (issue 1350)
+are exactly the pieces; the only missing part was the wiring. Decided: one flag set picks the arm's
+place (`-peer`, `-gateway`, `-peer-lake`); `files_git_ahto` goes to the peer, `files_git` stays on the
+host, and both grade with `gradeFix`. Built: `setupFixPeer`, `dispatchFix` in `fix.go` and
+`fixpeer_test.go`. Not run: any model, peer or server. Limit: the peer lake is cut once per repository
+at its oldest task commit, so later tasks of the same repository are refused until a cut per base is
+added.
