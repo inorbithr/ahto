@@ -543,6 +543,28 @@ Origin, now enforced: a WebSocket upgrade (`Upgrade: websocket`, so `/ws` and `/
 
 Follow-up, not built here: a monitor that probes a loopback gateway for a write without the token.
 
+## Follow-up (2026-12-09): go-exec-variable triage, src/bench/history (issue 1389, part B)
+
+Read at d3f74c91. `src/bench/history` is imported by `cli/bench.go` only; no gateway surface starts it, so a
+remote caller reaches it through one input: a tasks file the person gives to `ahto bench`
+(`--tasks`, or the embedded sets), and a patch an agent in a peer sandbox sends back (`FixDispatch`).
+
+| Call | The variable comes from | A remote caller can influence it? | Result |
+| --- | --- | --- | --- |
+| `claudecode.go:147` `path auth status` | the claude binary the person configured | no | none |
+| `fix.go:39` `git clone ... b.clones[t.RepoID] dir` | a path the bench made from the task's `repo_id` | the task file only | `repo_id` is now refused when it holds a slash, or is `.`, `..` or starts with a dash |
+| `fix.go:51` `git -C mirror show t.Fix:p` | `t.Fix` and each `t.Tests` path, from the task | the task file only: a `fix` starting with a dash was an option | `LoadTasks` now takes a fix task only with full object ids for `commit` and `fix` and test paths inside the repository (`fs.ValidPath`); also stops `fix.go:55` writing a test file outside its folder with `../` |
+| `fix.go:65` `bash -c t.TestCmd` | `test_cmd` of the task | the task file only | By design: a tasks file names a command to run, like a Makefile; not changed |
+| `fixdispatch.go:102` `gitDir` (`git -C dir args`) | arguments the bench builds from OIDs and fixed words | the agent's patch is data given to git, not an argument | none |
+| `fixdispatch.go:155` `CutLake` `init`, `push` | `ft.Source` and `ft.Base` from the task | the task file only | none further (`commit` is an object id for a fix task now) |
+| `fixdispatch.go:265` `git clone d.Clone dir` | paths the bench made | no | none |
+| `historytest/historytest.go:45` | the test's arguments | no: a test helper | none |
+| `run.go:780`, `run.go:788` `git` | arguments the bench builds (mirror paths, OIDs, fixed words) | task file only | none |
+| `truth.go:41` `git` on the lake mirror | as above, `RepoID` in the mirror path | task file only | covered by the `repo_id` check |
+
+Built: `Task.validate` in `src/bench/history/task.go`, test `TestLoadTasksRefusesValuesThatEscape`. Nothing is
+suppressed.
+
 ## Scorecard code-scanning triage (2026-12-06)
 
 What was asked: go through the 14 open OpenSSF Scorecard alerts on the repository's
