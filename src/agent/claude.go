@@ -60,17 +60,25 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	args, done, err := privateMCPConfig(a.args(t, false), a.mcp, done)
+	u, err := a.runUser()
+	if err != nil {
+		if done != nil {
+			done()
+		}
+		return nil, err
+	}
+	args, done, err := privateMCPConfig(a.args(t, false), a.mcp, done, u)
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done, proxy.token)
+	return a.startAs(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done, proxy.token, u)
 }
 
 // privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a
 // server has headers or env, which are secrets that must not show on the command line.
-// The file is removed when the run ends, through the done it returns.
-func privateMCPConfig(args []string, servers map[string]MCPServer, done func()) ([]string, func(), error) {
+// The file is removed when the run ends, through the done it returns. A run as another user
+// (u, agents.run_as) gets the file handed to it, still 0600.
+func privateMCPConfig(args []string, servers map[string]MCPServer, done func(), u *runUser) ([]string, func(), error) {
 	i := slices.Index(args, "--mcp-config")
 	if i < 0 || !slices.ContainsFunc(slices.Collect(maps.Values(servers)), func(s MCPServer) bool {
 		return len(s.Headers) > 0 || len(s.Env) > 0
@@ -80,6 +88,9 @@ func privateMCPConfig(args []string, servers map[string]MCPServer, done func()) 
 	f, err := os.CreateTemp("", "ahto-mcp-*.json") // mode 0600
 	if err == nil {
 		_, err = f.WriteString(args[i+1])
+		if err == nil && u != nil {
+			err = u.chown(f.Name())
+		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}

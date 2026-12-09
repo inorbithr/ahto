@@ -40,7 +40,8 @@ type proc struct {
 	path    string
 	args    []string
 	env     []string
-	dir     string // empty: a new empty folder, removed after the run
+	runAs   *runUser // when not nil, the CLI runs as this user (agents.run_as)
+	dir     string   // empty: a new empty folder, removed after the run
 	stdin   string
 	timeout time.Duration
 	setting string   // the agent's settings key, named when the timeout ends the run
@@ -74,6 +75,12 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 			return nil, err
 		}
 		dir, cleanup = d, func() { _ = os.RemoveAll(d); done() }
+		if p.runAs != nil { // the empty folder is the CLI's working folder, so it is the CLI's
+			if err := p.runAs.chown(d); err != nil {
+				cleanup()
+				return nil, fmt.Errorf("agent: run_as: %w", err)
+			}
+		}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	if p.timeout > 0 {
@@ -83,6 +90,13 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
 	cmd.Stdin = strings.NewReader(p.stdin)
 	procgroup.Kill(cmd)
+	if p.runAs != nil {
+		if err := procgroup.RunAs(cmd, p.runAs.uid, p.runAs.gid); err != nil {
+			cancel()
+			cleanup()
+			return nil, fmt.Errorf("agent: run_as: %w", err)
+		}
+	}
 	errTail := &tail.Buffer{Max: stderrTail}
 	cmd.Stderr = errTail
 	out, err := cmd.StdoutPipe()

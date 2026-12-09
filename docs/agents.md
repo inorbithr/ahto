@@ -30,9 +30,35 @@ others are off until you set them.
 | `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen3-coder:30b`, or `qwen3:1.7b` on a small machine), needs no key |
 | `deepseek` | on, ready once a key is set | the DeepSeek API through its Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-flash`), run by the `claude` program; needs `api_key` or `AHTO_AGENTS_DEEPSEEK_API_KEY` |
 
+### Agents in a container
+
+The image `ahto` has no agent program. The image target `claude-release` (or `claude-source`) is
+the same image plus the vendor's `claude` program, pinned to one version and checked by SHA-256
+when the image is built, about 300 MB larger. It sets `AHTO_AGENTS_RUN_AS=agent`: `agents.run_as`
+names the user the agents' programs run as, so a run cannot read what the gateway's user owns
+(its node key, write token and sessions, all mode 0600 in 0700 folders). The gateway starts the
+program as that user, needs CAP_SETUID, CAP_SETGID and CAP_CHOWN for it (the image gives them to
+the `ahto` file), and refuses the run when it cannot; it never falls back to its own user. The
+program's home is `/data/agent`, on the data volume, owned by `agent` and mode 0700: the sign-in
+(`~/.claude/.credentials.json`) lives there and survives a container swap that keeps the volume.
+Start the container with the default capabilities (not `--cap-drop ALL`, and not
+`--security-opt no-new-privileges`, which switches the file capabilities off).
+
+Sign in once, inside the running container, as the `agent` user (the CLI prints a link and asks
+for the code the browser shows, so no browser is needed in the container):
+
+```sh
+docker exec -it -u agent <container> claude auth login
+docker exec -u agent <container> claude auth status --text
+```
+
+Then `GET /v1/agents` shows `claude` ready. A subscription sign-in ends after a while;
+`claude auth status --text` shows when. Sign in again the same way.
+
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
 `api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
+`agents.run_as` (`AHTO_AGENTS_RUN_AS`) is one key for all agents, not one per agent: the user their programs run as, a name or a uid, never root or the gateway's own user (Unix only; empty runs them as the gateway's user).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
