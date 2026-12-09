@@ -2883,6 +2883,63 @@ reconnect after a restart.
 The `needs_attention_count` of 1 seen after the restart is explained above (a sync of one
 repository failing after the restart); it is not a protocol matter.
 
+
+## A `fix` task family for the bench harness (2026-12-08, issue #1220)
+
+Asked: let `bench history` measure an agent that repairs a real bug, not only one that
+answers a history question, so a smaller local model can be compared with the hosted one on
+work that has a pass or fail an outside party wrote.
+
+Found (2026-12-08): the harness already has everything but the edit. Tasks are one JSON
+family each, `LoadTasks` embeds the files and `selectTasks` drops families that need extra
+set-up unless named with `-only`, `Task.Pins`, `mirrorOf`, `cloneAt` and `execute` give the
+clone and the run, and `Record.Pass` is the grade. No second runner was needed. A bug fix has
+no reply to compare: the grade is a test command, so it cannot go through `GradeReply`.
+
+Decided and built:
+
+- Family `fix` (`src/bench/history/fix.go`, `fix.json`). `Commit` is the parent of the
+  upstream fix, `Fix` the fix commit, `Tests` the files the fix commit adds or changes,
+  `TestCmd` the command that runs them, `Text` the whole prompt, `Category` one-file,
+  multi-file or iterate. Prompts never ask for a test edit.
+- Each run works in its own copy of the clean clone (the run changes it), with Edit and Write
+  added to the tools the git arms have. After the run, the fix commit's test files are
+  written over the copy, so an agent's own version of a test does not count, and `TestCmd`
+  runs there. Exit zero is a pass. The copy is removed after the run.
+- Fix tasks run only when named with `-only` (a family name or a task id): they need Go and
+  Python toolchains and are the only family that edits.
+- `bench history run -base-url` points the claude agent at a local server that speaks the
+  Anthropic Messages API (llama.cpp's server, Ollama), with `-model` naming its model.
+- 12 tasks, picked by hand from three small public repositories (go-humanize, pflag,
+  python-humanize): 4 one-file, 4 multi-file, 4 iterate (a first fix is not enough and the
+  test shows it). For each, the tests failed at the parent plus the fix's tests, passed at the
+  fix, and the whole suite passed at the fix. Dropped: repositories whose fixes touch one file
+  only, fixes that need compiled translation catalogues, and very large diffs.
+- `repo_id` of a fix task is `owner-name`, not a lake id (those are random per lake). A bench
+  lake needs `git/<owner-name>.git`, a bare clone of the public repository, before a run. The
+  ahto arm scopes its MCP URL with that value, so it needs the repository crawled under the
+  same name.
+- `TestCmd` is self-contained. Go tasks run `go test` on the package. Python tasks run
+  `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable .
+  --with pytest --with freezegun pytest ...`: uv builds a throwaway environment from the
+  clone, and the pretend version stands in for the git tags the build would read. The runner
+  needs `uv` and a Go toolchain on PATH, nothing else. Checked on 2026-12-08 on one task at
+  its fix commit (395 passed).
+
+Tests: `TestGradeFix` (an agent's own copy of a test is overwritten; a wrong edit fails; a
+right one passes), `TestSelectTasksFixOptIn`, and the embedded-set checks of the package.
+Not run: any model or agent run; this change is code and task data only.
+
+### Fix family, with-ahto arm on a peer (2026-12-09, issue 1220, RFC 0031)
+
+Asked: run the with-ahto arm of the fix family through the dispatch (RFC 0030 chain, RFC 0031 leak
+guard) and keep the host run as the without-ahto arm. Found: `DispatchFix` and `CutLake` (issue 1350)
+are exactly the pieces; the only missing part was the wiring. Decided: one flag set picks the arm's
+place (`-peer`, `-gateway`, `-peer-lake`); `files_git_ahto` goes to the peer, `files_git` stays on the
+host, and both grade with `gradeFix`. Built: `setupFixPeer`, `dispatchFix` in `fix.go` and
+`fixpeer_test.go`. Not run: any model, peer or server. Revised after review: the peer lake is cut once per task
+(its own base, its own lake), so all 12 tasks can run; refusals are recorded as `refused` rows.
+
 ## Round 2 of the Qwen4 trial: the plan for the with-ahto arm (2026-12-09, issue #1220)
 
 Plan only. Nothing was run on the build server for this section, and PR #1250 (the `fix` task
@@ -2908,10 +2965,9 @@ gate (#1301), a per-run credential read on one repository (#1307), and the opt-i
    fix task (clone URL plus commit, `--patch` out) and grades the returned patch with
    `gradeFix` on a clean copy. That is new code and is a follow-up (below); this plan does not
    write it. Until it exists, the arm can be run by hand with the CLI for a smoke test.
-2. **#1314 is open.** The credential's end by itself (ttl = run timeout + 2 x 5 min setup + 5
-   min margin, 25 min at the default timeout) is the open PR #1314. The plan sets the run
-   timeout to 20 min, so the ttl is 35 min. Check that #1314 is merged before the start; if it
-   is not, the revoke at the run's end is the only end, and the plan is unchanged.
+2. **#1314 is merged (2026-12-09 09:06 UTC).** The credential ends by itself (ttl = run timeout
+   + 2 x 5 min setup + 5 min margin, 25 min at the default timeout). The plan sets the run
+   timeout to 20 min, so the ttl is 35 min; the revoke at the run's end stays the first end.
 3. **The MCP can show the answer.** The lake of a repository holds its whole history, the fix
    commit included. The agent's `git log`-style tools through the MCP could read the upstream
    fix. The history bench only asks the model, in words, to count nothing newer than the
@@ -3061,8 +3117,9 @@ Peak 77 GB plus the demo's 21 GB is 98 GB against 140 GB available with `llama-d
 (more with it stopped), so it fits; the unknown is the other tenants, so the runner also stops
 when `MemAvailable` falls under 30 GB.
 
-**Order of events.** The run waits on #1347 (the dispatch path and the mirror cut). No ask is
-filed before it is merged, and the smoke run is part of that ask.
+**Order of events.** #1347 (the dispatch path and the mirror cut) was closed on 2026-12-09 at
+09:05 UTC; that work is in PR 1250 (`DispatchFix`, `CutLake`). The run waits on PR 1250. No ask
+is filed before it is merged, and the smoke run is part of that ask.
 
 ### Not decided here, needs the owner or an approved ask
 

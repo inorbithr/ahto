@@ -19,11 +19,12 @@ const (
 	HotSpot     = "hot_spot"     // which file changed most in a window
 	Lookup      = "lookup"       // Study 0009's first test: one fact a grep or a git log finds
 	Cross       = "cross_repo"   // a question that needs two or more repositories (RFC 0031, 2026-12-01)
+	Fix         = "fix"          // a real upstream bug fix: the agent edits the clone, the fix commit's tests grade it (fix.go)
 	// Hard and HeldOut are in hard.go.
 )
 
 // Families in report order.
-var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup, Cross, Hard, HeldOut}
+var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup, Cross, Hard, HeldOut, Fix}
 
 // Kinds of ownership task.
 const (
@@ -75,6 +76,14 @@ type Task struct {
 	Max   int    `json:"max,omitempty"`  // hard co_change: commits that change more files than this do not count
 
 	With []RepoAt `json:"with,omitempty"` // cross_repo: the other repositories, each at its pin
+
+	// fix: Commit is the parent of the fix, Text is the whole prompt, Fix is the fix commit,
+	// Tests are the files the fix commit adds or changes (copied in after the run), TestCmd
+	// runs them from the repository root and exits non-zero when they fail.
+	Fix      string   `json:"fix,omitempty"`
+	Tests    []string `json:"tests,omitempty"`
+	TestCmd  string   `json:"test_cmd,omitempty"`
+	Category string   `json:"category,omitempty"` // one-file, multi-file or iterate
 
 	// FoldCase (shared_people): the question says two author emails that differ only in
 	// letter case are one person, the rule the truth already applies (it lower-cases every
@@ -168,6 +177,9 @@ func (t Task) Question() string {
 	case Hard, HeldOut:
 		q, _, _ := strings.Cut(t.setQuestion(), "\n")
 		return q
+	case Fix:
+		q, _, _ := strings.Cut(t.Text, "\n")
+		return q
 	case Cross:
 		if t.Kind == SharedPeople {
 			q := fmt.Sprintf("How many people authored at least one non-merge commit in each of the repositories %s?", t.repoNames())
@@ -191,6 +203,9 @@ func (t Task) setQuestion() string {
 
 // Prompt is what every arm is asked, word for word: the pin, the Question, and how to answer.
 func (t Task) Prompt() string {
+	if t.Family == Fix {
+		return t.Text
+	}
 	var b strings.Builder
 	if len(t.With) > 0 {
 		b.WriteString("Repositories:")
@@ -256,9 +271,14 @@ var embeddedHard []byte
 //go:embed heldout.json
 var embeddedHeldOut []byte
 
+// fix.json is picked by hand (fix.go): real upstream fixes graded by their tests.
+//
+//go:embed fix.json
+var embeddedFix []byte
+
 // LoadTasks reads tasks from a file, or the embedded sets when path is empty.
 func LoadTasks(path string) ([]Task, error) {
-	raws := [][]byte{embedded, embeddedLookup, embeddedCross, embeddedHard, embeddedHeldOut}
+	raws := [][]byte{embedded, embeddedLookup, embeddedCross, embeddedHard, embeddedHeldOut, embeddedFix}
 	if path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -298,6 +318,7 @@ func selectTasks(ts []Task, only []string) []Task {
 	for _, t := range ts {
 		switch {
 		case old[t.ID] != "" && !keep[t.ID]:
+		case t.Family == Fix && !keep[t.ID] && !keep[Fix]: // needs toolchains and edits the clone: only when named
 		case len(only) == 0 || keep[t.ID] || keep[t.Family]:
 			out = append(out, t)
 		}
