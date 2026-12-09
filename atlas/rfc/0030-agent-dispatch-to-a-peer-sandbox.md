@@ -1083,7 +1083,7 @@ is the guest. The route still accepts only the per-run token and the `/v1/` pref
 Built: `src/egress/egress.go`, `gate.go`, `src/sandbox/firecracker/provider.go`,
 `src/agent/{claude,sandboxed,settings,dispatch}.go`, `docs/agents.md`.
 
-Tests, run on nevio-server 2026-12-04: `go test -tags=duckdb_arrow ./src/egress ./src/agent
+Tests, run on a Linux test host 2026-12-04: `go test -tags=duckdb_arrow ./src/egress ./src/agent
 ./src/sandbox/...` ok, including `TestRouteLoopbackHTTP`, `TestGateWithOnlyARoute`,
 `TestSandboxedRunLocalModel`, `TestClaudeCostOnlyForAnthropic`.
 
