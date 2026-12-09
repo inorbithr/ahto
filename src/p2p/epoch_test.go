@@ -229,7 +229,7 @@ func TestEpochEntry(t *testing.T) {
 	}
 
 	// The certificate is part of the log: a restore rebuilds it.
-	r := NewLogV2("acme", nil, testMethods)
+	r := NewLogV2("acme", nil)
 	if err := r.Restore(f.log.Encode()); err != nil {
 		t.Fatal(err)
 	}
@@ -253,11 +253,11 @@ func TestGenesisGuardians(t *testing.T) {
 		"a key cut short":    {Kind: KindGenesis, Arg: 1, F: [][]byte{caKey, gpub[:40]}},
 		"the c2 form, no F1": {Kind: KindGenesis, F: [][]byte{caKey}},
 	} {
-		if _, err := NewLogV2("acme", nil, testMethods).Add(ca, d); !errors.Is(err, ErrBadEntry) {
+		if _, err := NewLogV2("acme", nil).Add(ca, d); !errors.Is(err, ErrBadEntry) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
-	if _, err := NewLogV2("acme", nil, testMethods).Add(ca, Draft{Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, gpub}}); err != nil {
+	if _, err := NewLogV2("acme", nil).Add(ca, Draft{Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, gpub}}); err != nil {
 		t.Fatal(err)
 	}
 }

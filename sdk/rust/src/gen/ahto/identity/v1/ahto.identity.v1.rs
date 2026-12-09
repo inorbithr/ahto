@@ -365,6 +365,9 @@ pub struct Grant {
     /// grant it gives, so a grant of tasks.write alone shows here and not in role.
     #[prost(string, repeated, tag="5")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// When the grant stops giving its roles; unset for a grant that lasts.
+    #[prost(message, optional, tag="6")]
+    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// ListPersonsRequest is the input of ListPersons.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -763,6 +766,12 @@ pub struct GrantRoleRequest {
     /// gives role and these together. A write grant does not imply read: name both.
     #[prost(string, repeated, tag="4")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How long the grant lasts from now; 0 or unset for ever. At most 365 days, and never with
+    /// network.admin. The first grant with a ttl writes the minimum reader 7 to the log, which
+    /// stops nodes older than that from authorizing (atlas/rfc/0047, D9). The grant stops
+    /// giving its roles at its end, on every node that has the entry; the entry stays in the log.
+    #[prost(message, optional, tag="5")]
+    pub ttl: ::core::option::Option<::prost_types::Duration>,
 }
 /// GrantRoleResponse is the output of GrantRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

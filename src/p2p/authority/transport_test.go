@@ -132,7 +132,7 @@ func clusterOf(tb testing.TB, n, voters int, real bool) (p2p.Network, []*member)
 // bootstrapped with servers, or none for a member that joins once the leader adds it.
 func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []raft.Server) {
 	tb.Helper()
-	m.log = p2p.NewLogV2("acme", nil, methods)
+	m.log = p2p.NewLogV2("acme", nil)
 	ly, err := Listen(m.nd.Host(), network, m.log, boot...)
 	if err != nil {
 		tb.Fatal(err)
@@ -227,7 +227,7 @@ func TestGroupOverLibp2p(t *testing.T) {
 			fr, id := frames(t)
 			_, ms := cluster(t, n, n)
 			apply(t, leader(t, ms...), fr...)
-			want := p2p.NewLogV2("acme", nil, methods)
+			want := p2p.NewLogV2("acme", nil)
 			for _, f := range fr {
 				if _, err := want.Append(f); err != nil {
 					t.Fatal(err)
@@ -235,7 +235,7 @@ func TestGroupOverLibp2p(t *testing.T) {
 			}
 			converge(t, want, ms...)
 			for _, m := range ms {
-				if !m.log.Authorize(id, "read") {
+				if !reads(m.log, id) {
 					t.Fatal("the granted node is denied")
 				}
 			}

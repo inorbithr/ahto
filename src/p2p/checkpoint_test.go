@@ -18,7 +18,7 @@ import (
 // restoreFrom restores raws into a new log with the given trust and checkpoint.
 func restoreFrom(t testing.TB, raws [][]byte, tr *Trust, cp *Checkpoint) (*LogV2, error) {
 	t.Helper()
-	l := NewLogV2("acme", nil, testMethods)
+	l := NewLogV2("acme", nil)
 	l.TrustNext(tr)
 	l.CheckpointNext(cp)
 	return l, l.Restore(frames(raws))
@@ -194,7 +194,7 @@ func TestCheckpointFallsBack(t *testing.T) {
 		}
 	})
 	t.Run("used once", func(t *testing.T) {
-		l := NewLogV2("acme", nil, testMethods)
+		l := NewLogV2("acme", nil)
 		l.TrustNext(&tr)
 		l.CheckpointNext(&cp)
 		if err := l.Restore(frames(raws)); err != nil || l.Started() == 0 {
@@ -224,7 +224,7 @@ func signedLog(t *testing.T, seed uint64) (f *v2Fixture, cp Checkpoint, ca []byt
 
 func signedRestore(t *testing.T, raws [][]byte, ca []byte, cp *Checkpoint) (*LogV2, error) {
 	t.Helper()
-	l := NewLogV2("acme", ca, testMethods)
+	l := NewLogV2("acme", ca)
 	l.SignedNext(cp)
 	return l, l.Restore(frames(raws))
 }
@@ -326,7 +326,7 @@ func TestOnSigned(t *testing.T) {
 	f := newV2(t)
 	ca, _ := KeyV2(f.ca)
 	randomRun(t, f, 16, 200, func(int) {})
-	l := NewLogV2("acme", ca, testMethods)
+	l := NewLogV2("acme", ca)
 	var got []Checkpoint
 	l.OnSigned(func(c Checkpoint) { got = append(got, c) })
 	for _, raw := range f.log.raws() {
@@ -416,7 +416,7 @@ func FuzzDecodeState(f *testing.F) {
 		if err != nil {
 			return
 		}
-		snapView(s.snapshot(nil))
+		snapView(s.snapshot())
 		c := s.encode()
 		s2, err := decodeState(c, "acme", nil)
 		if err != nil {
@@ -433,13 +433,15 @@ func FuzzDecodeState(f *testing.F) {
 // workloads included. A change that moves it changes the checkpoint bytes, which the disk
 // format allows only with a new checkpointVersion. It was taken before #488 changed how the
 // state is held, and again on 2026-12-03 when the CA rekey added its fields and moved
-// checkpointVersion to 2 (the bytes held across #488, which is what the pin proved).
-const pinnedState = "1bdc378852c5e6478bf6c6881b63c83aa21b7f916dd21b1966eb0e2046f7fae8"
+// checkpointVersion to 2 (the bytes held across #488, which is what the pin proved). On
+// 2026-12-08 a grant gained its expiry (atlas/rfc/0047, D9), one number per grant, and
+// checkpointVersion became 3; the log has no expiring grant, so that number is 0 throughout.
+const pinnedState = "d411be217346ef784113f88ce7e20ea089edd9f61b805c5e2d972ad648abe7b3"
 
 // TestCheckpointBytesPinned: the checkpoint bytes of a fixed log do not move, both from a
 // full apply and from a decode of those bytes (#488).
 func TestCheckpointBytesPinned(t *testing.T) {
-	l, err := LoadLogV2(filepath.Join("testdata", "checkpoint-pinned.v2"), "acme", nil, testMethods)
+	l, err := LoadLogV2(filepath.Join("testdata", "checkpoint-pinned.v2"), "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +476,7 @@ func TestCheckpointV1FallsBackToReplay(t *testing.T) {
 	if _, _, err := ParseCheckpoint(old); !errors.Is(err, ErrCheckpoint) {
 		t.Fatalf("a format 1 checkpoint parsed as format %d: %v", checkpointVersion, err)
 	}
-	l, err := LoadLogV2(filepath.Join("testdata", "checkpoint-pinned.v2"), "acme", nil, testMethods)
+	l, err := LoadLogV2(filepath.Join("testdata", "checkpoint-pinned.v2"), "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
