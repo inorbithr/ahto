@@ -2,6 +2,7 @@ package safego
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -74,5 +75,24 @@ func TestGoEndsProcessWithExit2(t *testing.T) {
 	// "panic: kaput" for a re-panic, and "all goroutines are asleep" for a deadlock.
 	if !strings.Contains(s, "panic: kaput") || strings.Contains(s, "all goroutines are asleep") {
 		t.Errorf("the process did not end through the panic: %s", s)
+	}
+}
+
+func TestBoundedAnswersAtContextAndReleasesLate(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	proceed := make(chan struct{})
+	released := make(chan int, 1)
+	cancel()
+	_, err := Bounded(ctx, "test", func() (int, error) { <-proceed; return 7, nil }, func(v int) { released <- v })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	close(proceed)
+	if v := <-released; v != 7 {
+		t.Errorf("released %d, want 7", v)
+	}
+	v, err := Bounded(context.Background(), "test", func() (int, error) { return 3, nil }, nil)
+	if v != 3 || err != nil {
+		t.Errorf("got %d, %v", v, err)
 	}
 }
