@@ -41,6 +41,14 @@ type Input struct {
 	runner *git.Runner
 }
 
+// WithIdentity is in filed under n, another repository's normalized URL, while git still
+// fetches from in's own: a copy of a repository, such as a cut of its history, kept as the
+// repository the URL names (the bench's cut lake, issue 1347).
+func (in Input) WithIdentity(n git.Normalized) Input {
+	in.Remote.IdentityKey, in.Remote.Scheme, in.Remote.Host, in.Remote.Path = n.IdentityKey, n.Scheme, n.Host, n.Path
+	return in
+}
+
 // ResolveInputs checks and normalizes every argument before any git call: a crawl with
 // one bad argument runs nothing. It reports every bad argument at once.
 func ResolveInputs(s lake.Settings, args []string) ([]Input, error) {

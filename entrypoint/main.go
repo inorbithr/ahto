@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
 	"syscall"
@@ -29,6 +28,7 @@ import (
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/inorbithr/ahto/src/upgrade"
+	"github.com/rs/zerolog/log"
 )
 
 // version is set at build time with -ldflags "-X main.version=...". The listing cache is
@@ -53,16 +53,44 @@ func main() {
 			return
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := cli.Run(ctx, os.Args, version)
+	os.Exit(run())
+}
+
+// run is cli.Run with the end of the process logged: the signal that stopped it, the exit
+// code, or a panic with its stack (issue 1334). A worker child never gets here.
+func run() int {
+	return runWith(os.Args, func(ctx context.Context) error { return cli.Run(ctx, os.Args, version) })
+}
+
+// runWith runs fn under the signal context and returns the exit code, logging the end.
+func runWith(args []string, fn func(context.Context) error) (code int) {
+	defer func() {
+		if v := recover(); v != nil {
+			code = cli.LogPanic(log.Logger, v)
+		}
+	}()
+	ctx, stop := cli.SignalContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := fn(ctx)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ahto:", err)
-		if errors.Is(err, lake.ErrLocked) {
-			os.Exit(75) // EX_TEMPFAIL: another crawl holds the lake (atlas/rfc/0004, CLI)
-		}
-		os.Exit(1)
 	}
+	if !cli.IsServe(args[1:]) {
+		return exitCode(err)
+	}
+	return cli.Ended(ctx, log.Logger, err, errors.Is(err, lake.ErrLocked))
+}
+
+// exitCode is the exit code of a command that is not the gateway: 75 (EX_TEMPFAIL) when
+// another crawl holds the lake (atlas/rfc/0004, CLI), 1 for any other error.
+func exitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, lake.ErrLocked):
+		return 75
+	}
+	return 1
 }
 
 // request is a `files` command the cache may answer.

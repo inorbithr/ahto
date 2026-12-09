@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 // taskRpc is a TaskService rpc as the gateway would serve it: a read with its GET route,
@@ -671,5 +672,33 @@ func TestScopedAddTaskPinsRepositoryID(t *testing.T) {
 	}
 	if got := field(req, "repository_id"); got != "2" {
 		t.Errorf("repository_id is %q after the check, want the resolved id 2", got)
+	}
+}
+
+// A scoped caller cannot clear a task's repository with UpdateTask, and a repository it moves
+// the task to is pinned to the resolved id like AddTask's; a network-wide writer may clear
+// (issue #1326, atlas/adr/0066).
+func TestScopedUpdateTaskRepositoryID(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.TaskRepo = func(string) (string, bool) { return "1", true }
+	scoped := caller(t, f.session(t, f.person(t, "p1", RoleTasksWrite, "github.com/acme/*")))
+	whole := caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, "")))
+	mask := &fieldmaskpb.FieldMask{Paths: []string{"repository_id"}}
+	clear := func() proto.Message {
+		return dyn(t, &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{}, UpdateMask: mask})
+	}
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "UpdateTask"), clear()); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("scoped clear: %v, want PermissionDenied", err)
+	}
+	if _, err := f.svc.Authorize(whole, taskRpc(t, "UpdateTask"), clear()); err != nil {
+		t.Errorf("network-wide clear: %v, want allowed", err)
+	}
+	req := dyn(t, &taskv1.UpdateTaskRequest{Id: "t1", Task: &taskv1.Task{RepositoryId: "github.com/acme/api"}, UpdateMask: mask})
+	if _, err := f.svc.Authorize(scoped, taskRpc(t, "UpdateTask"), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := nestedField(req, "task", "repository_id"); got != "2" {
+		t.Errorf("task.repository_id is %q after the check, want the resolved id 2", got)
 	}
 }

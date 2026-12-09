@@ -332,17 +332,12 @@ func benchSync(ctx context.Context, cmd *ucli.Command, cfg Settings, raw string)
 	view := newCrawlView(cmd.Root().ErrWriter)
 	defer view.close()
 	o.Progress = view.report
-	res, err := syncer.Run(ctx, l, in, o, syncer.RefreshOptions{Progress: view.report}, log.Logger)
+	_, row, err := syncer.RunRow(ctx, l, in, o, syncer.RefreshOptions{Progress: view.report}, log.Logger)
 	if err != nil {
 		return cfg, lake.RepositoryRow{}, fmt.Errorf("syncing %s: %w", raw, err)
 	}
 	view.close()
-	c, err := crawl.LoadCatalog(l)
-	if err != nil {
-		return cfg, lake.RepositoryRow{}, err
-	}
-	row, err := c.Find(res.RepoID)
-	return cfg, row, err
+	return cfg, row, nil
 }
 
 // benchHead is the commit at the head of row's default branch, as the query engine reads
