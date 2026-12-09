@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,19 +14,23 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/source"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	settingsv1 "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/testwait"
@@ -607,4 +612,208 @@ func TestSettingsAdminIsNetworkWideOnly(t *testing.T) {
 	if adminOf(nil) != nil {
 		t.Error("without sign-in the check must be nil")
 	}
+}
+
+// A custom agent and an MCP server with a header, added, restarted, asked, and removed through the
+// settings API of a gateway built as `ahto serve` builds it (issue 1311). The stubs are httptest
+// servers: an OpenAI-compatible chat API that wants the saved key, and an MCP server that wants the
+// saved header. Nothing waits for a restart that the caller did not save, no answer carries a secret,
+// and an unset entry leaves the saved file whole.
+func TestSettingsCustomAgentAndMCPRoundTrip(t *testing.T) {
+	const apiKey, token = "sk-roundtrip-aaaa1111", "Bearer mcp-roundtrip-bbbb2222"
+	var mu sync.Mutex
+	var keys, headers []string
+	var withTools int
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		keys = append(keys, r.Header.Get("Authorization"))
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		case "/v1/chat/completions":
+			var req struct {
+				Tools []json.RawMessage `json:"tools"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			withTools = len(req.Tools)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok from the stub\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":3}}\n\n")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(chat.Close)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, nil)
+	type in struct{}
+	mcp.AddTool(srv, &mcp.Tool{Name: "ping", Description: "Answers pong."},
+		func(context.Context, *mcp.CallToolRequest, in) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "pong"}}}, nil, nil
+		})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers = append(headers, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Header.Get("Authorization") != token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(docs.Close)
+
+	saved := filepath.Join(t.TempDir(), "ahto", "settings.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	t.Setenv(EnvPrefix+"ENV", "development")
+	t.Setenv(EnvPrefix+"PUBLIC", "")
+	t.Setenv(EnvPrefix+"LOG_LEVEL", "")
+	t.Setenv(EnvPrefix+"AGENTS_ENABLED", "true")
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+
+	// shows lists the settings and fails when a secret is in the answer.
+	shows := func(h http.Handler) *settingsv1.ListSettingsResponse {
+		t.Helper()
+		var list settingsv1.ListSettingsResponse
+		r := loopback(t, h, http.MethodGet, "/v1/settings", "")
+		decode(t, r, &list)
+		if s := string(r.body); strings.Contains(s, apiKey) || strings.Contains(s, "mcp-roundtrip") {
+			t.Errorf("a secret is in the settings answer: %s", s)
+		}
+		return &list
+	}
+	rowOf := func(l *settingsv1.ListSettingsResponse, key string) *settingsv1.Setting {
+		for _, s := range l.GetSettings() {
+			if s.GetKey() == key {
+				return s
+			}
+		}
+		return &settingsv1.Setting{}
+	}
+	pending := func(l *settingsv1.ListSettingsResponse, prefix string) (n int) {
+		for _, s := range l.GetSettings() {
+			if strings.HasPrefix(s.GetKey(), prefix) && s.GetPending() {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Add both, one field a row.
+	serveSettings(t, []string{"--listen", "127.0.0.1:0"}, func(h http.Handler) {
+		body, _ := json.Marshal(map[string]any{"values": map[string]string{
+			"agents.custom.stubai.enabled": "true", "agents.custom.stubai.protocol": "openai", "agents.custom.stubai.base_url": chat.URL + "/v1",
+			"agents.custom.stubai.model": "m1", "agents.custom.stubai.api_key": apiKey,
+			"agents.mcp.servers.stubdocs.url": docs.URL, "agents.mcp.servers.stubdocs.headers.Authorization": token,
+		}})
+		var up settingsv1.UpdateSettingsResponse
+		r := loopback(t, h, http.MethodPost, "/v1/settings", string(body))
+		decode(t, r, &up)
+		if strings.Contains(string(r.body), apiKey) || strings.Contains(string(r.body), "mcp-roundtrip") {
+			t.Errorf("a secret is in the save answer: %s", r.body)
+		}
+		if len(up.GetRestart()) != 7 || len(up.GetApplied()) != 0 {
+			t.Errorf("restart %v applied %v", up.GetRestart(), up.GetApplied())
+		}
+		// Only what was saved waits: not the defaults the new agent gets (ask_model, timeout, ...).
+		if n := pending(up.GetSettings(), "agents.custom.stubai."); n != 5 {
+			t.Errorf("%d rows of the new agent wait for a restart, want the 5 saved", n)
+		}
+		if key := rowOf(up.GetSettings(), "agents.custom.stubai.api_key"); !key.GetSecret() || !strings.HasPrefix(key.GetNextValue(), "sha256:") || !key.GetPending() {
+			t.Errorf("key row: %+v", key)
+		}
+		if hdr := rowOf(up.GetSettings(), "agents.mcp.servers.stubdocs.headers.Authorization"); !hdr.GetSecret() || !strings.HasPrefix(hdr.GetNextValue(), "sha256:") {
+			t.Errorf("header row: %+v", hdr)
+		}
+		// Not running yet: the agent list does not have it.
+		var agents agentv1.ListAgentsResponse
+		decode(t, loopback(t, h, http.MethodGet, "/v1/agents", ""), &agents)
+		if slices.ContainsFunc(agents.GetAgents(), func(a *agentv1.Agent) bool { return a.GetName() == "stubai" }) {
+			t.Error("the agent runs before a restart")
+		}
+	})
+	if data := readFile(t, saved); !strings.Contains(data, "stubai:") || !strings.Contains(data, apiKey) || !strings.Contains(data, "mcp-roundtrip") {
+		t.Fatalf("saved file: %s", data)
+	}
+
+	// After a restart: listed and ready, nothing waits, Test (an ask) reaches the stubs with the saved key and
+	// header, and the chat request carries the MCP server's tool.
+	serveSettings(t, []string{"--listen", "127.0.0.1:0"}, func(h http.Handler) {
+		l := shows(h)
+		if l.GetRestartNeeded() || pending(l, "agents.") != 0 {
+			t.Errorf("after a restart: restart_needed %v, %d rows wait", l.GetRestartNeeded(), pending(l, "agents."))
+		}
+		if m := rowOf(l, "agents.custom.stubai.model"); m.GetValue() != "m1" || m.GetSource() != "saved" || !m.GetEditable() {
+			t.Errorf("model row: %+v", m)
+		}
+		var agents agentv1.ListAgentsResponse
+		decode(t, loopback(t, h, http.MethodGet, "/v1/agents", ""), &agents)
+		var ready bool
+		for _, a := range agents.GetAgents() {
+			if a.GetName() == "stubai" {
+				ready = a.GetReady()
+				if a.GetKind() != "custom" || a.GetReason() != "" {
+					t.Errorf("agent: %v", a)
+				}
+			}
+		}
+		if !ready {
+			t.Fatalf("stubai is not ready: %v", agents.GetAgents())
+		}
+		var ask agentv1.AskResponse
+		decode(t, loopback(t, h, http.MethodPost, "/v1/agents/stubai/ask", `{"prompt":"Reply with the single word ok.","max_turns":1}`), &ask)
+		if ask.GetText() != "ok from the stub" {
+			t.Errorf("ask: %q", ask.GetText())
+		}
+	})
+	mu.Lock()
+	if len(keys) == 0 || slices.ContainsFunc(keys, func(k string) bool { return k != "Bearer "+apiKey }) {
+		t.Errorf("the chat stub saw keys %q, want only the saved one", keys)
+	}
+	if len(headers) == 0 || slices.ContainsFunc(headers, func(h string) bool { return h != token }) || withTools != 1 {
+		t.Errorf("the MCP stub saw headers %q, chat request had %d tools", headers, withTools)
+	}
+	mu.Unlock()
+
+	// Take both out: the file is gone with them, and so is every secret in it and in the answers.
+	serveSettings(t, []string{"--listen", "127.0.0.1:0"}, func(h http.Handler) {
+		var up settingsv1.UpdateSettingsResponse
+		r := loopback(t, h, http.MethodPost, "/v1/settings", `{"unset":["agents.custom.stubai","agents.mcp.servers.stubdocs"]}`)
+		decode(t, r, &up)
+		for _, s := range up.GetSettings().GetSettings() {
+			if strings.HasPrefix(s.GetKey(), "agents.custom.stubai") || strings.HasPrefix(s.GetKey(), "agents.mcp.servers.stubdocs") {
+				t.Errorf("%s is listed after the unset", s.GetKey())
+			}
+		}
+		if code := loopback(t, h, http.MethodPost, "/v1/settings", `{"unset":["agents.custom.stubai"]}`).code; code != http.StatusBadRequest {
+			t.Errorf("unsetting an entry twice answered %d", code)
+		}
+	})
+	if data := readFile(t, saved); data != "" {
+		t.Errorf("saved file after the last entry went: %s", data)
+	}
+	serveSettings(t, nil, func(h http.Handler) {
+		var agents agentv1.ListAgentsResponse
+		decode(t, loopback(t, h, http.MethodGet, "/v1/agents", ""), &agents)
+		if slices.ContainsFunc(agents.GetAgents(), func(a *agentv1.Agent) bool { return a.GetName() == "stubai" }) {
+			t.Error("the removed agent runs after a restart")
+		}
+		if n := len(rowsWith(shows(h), "agents.custom.stubai")) + len(rowsWith(shows(h), "agents.mcp.servers.stubdocs")); n != 0 {
+			t.Errorf("%d rows of the removed entries after a restart", n)
+		}
+	})
+}
+
+// rowsWith lists the rows whose key starts with prefix.
+func rowsWith(l *settingsv1.ListSettingsResponse, prefix string) (out []string) {
+	for _, s := range l.GetSettings() {
+		if strings.HasPrefix(s.GetKey(), prefix) {
+			out = append(out, s.GetKey())
+		}
+	}
+	return out
 }
