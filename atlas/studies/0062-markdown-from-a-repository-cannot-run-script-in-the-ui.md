@@ -53,3 +53,5 @@ No change to `markdown-render.ts`, `diagram.ts` or `markdown.tsx`: nothing got t
 ## Not shown
 
 A run against the live demo's own bundle (the Vite dev server is the same source, not the deployed build); Safari and Firefox; the prerendered `/docs` HTML (project text, not repository text); the gateway's `/raw` response headers (a separate question: it serves the file as text, and `rawHref` is used only for images and Download).
+
+- 2026-12-09: the HTML escaper is now single (issue 1394): `html-escape.ts` replaces the copies in `markdown-render.ts`, `diagram.ts` and `seo.ts`, and diagram text now escapes `'` too. PRD 0002 chunk 120.

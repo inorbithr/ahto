@@ -3,6 +3,7 @@
 // the module comment of markdown.tsx.
 import { codeLang, codeLines, fenceLang, isMermaid, pieceCss, type Lang } from "./code-highlight.ts";
 import { DiagramError, mermaidFigure } from "./diagram.ts";
+import { esc } from "./html-escape.ts";
 import { slugify } from "./slug.ts";
 
 /** A heading in the contents: `line` is its 1-based line in the file (the Outline links to it). */
@@ -20,7 +21,6 @@ export type ImageAt = (src: string) => string | null;
 
 // ── Renderer ────────────────────────────────────────────────────────────────
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 /** The named entities prose uses; any other name stays as written (the browser shows it as text too). */
 const NAMED: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…",

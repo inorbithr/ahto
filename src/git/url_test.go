@@ -65,3 +65,22 @@ func TestNormalizeURL(t *testing.T) {
 		}
 	}
 }
+
+// A host that starts with a dash is an ssh option (ssh://-oProxyCommand=...), and a control
+// character in the user info is a line injected into git credential's input.
+func TestNormalizeURLRefusesOptionHostsAndControlCharacters(t *testing.T) {
+	for _, raw := range []string{
+		"ssh://-oProxyCommand=touch%20x/repo",
+		"https://-host.example/a/b",
+		"https://me%0Ahost=github.com@evil.example/x/y",
+		"https://me:pw%0Dx@evil.example/x/y",
+		"ssh://me%00@evil.example/x/y",
+	} {
+		if n, err := NormalizeURL(raw); err == nil {
+			t.Errorf("NormalizeURL(%q) = %+v, want an error", raw, n)
+		}
+	}
+	if _, err := NormalizeURL("https://me:pw@host.example/x/y"); err != nil {
+		t.Errorf("a plain user name and password: %v", err)
+	}
+}

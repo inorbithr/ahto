@@ -222,6 +222,13 @@ func fromHelper(ctx context.Context, s Settings, t Target) []Found {
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
+	if t.User != nil {
+		pw, _ := t.User.Password()
+		if hasControl(t.User.Username()) || hasControl(pw) || hasControl(t.Host) || hasControl(t.Path) {
+			// Each is a line of what git credential fill reads: a newline would add one.
+			return []Found{{Source: src, Note: "the address holds a control character"}}
+		}
+	}
 	base := (&url.URL{Scheme: t.Scheme, Host: t.Host, Path: t.Path}).String()
 	check := exec.CommandContext(ctx, bin, "config", "--get-urlmatch", "credential.helper", base) //nolint:gosec // the git binary is from the settings
 	check.Env, check.Dir = userGitEnv(), neutralDir()
