@@ -1,6 +1,8 @@
 package query
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 	"time"
 )
@@ -58,6 +60,75 @@ func TestPostureStatusText(t *testing.T) {
 	for s, want := range map[PostureStatus]string{StatusLooksSafe: "Looks safe", StatusNeedsAttention: "Needs attention", StatusNotChecked: "Not checked yet"} {
 		if s.Text() != want {
 			t.Errorf("%s: %q", s, s.Text())
+		}
+	}
+}
+
+// postureCase is a row of testdata/posture-status-cases.json, the table the UI's copy of the rule
+// (ui/app/src/security-data.ts) is held to as well (#1419 removes that copy).
+type postureCase struct {
+	Name  string `json:"name"`
+	Grade string `json:"grade"`
+	Code  struct {
+		Files, Secrets, Sensitive int
+		Truncated                 bool
+	} `json:"code"`
+	Upkeep *struct {
+		MonthsIdle    int     `json:"months_idle"`
+		ActiveCommits []int64 `json:"active_commits"`
+	} `json:"upkeep"`
+	Feeds       string `json:"feeds"`
+	FailedFeeds int    `json:"failed_feeds"`
+	Status      string `json:"status"`
+	StatusCheck string `json:"status_check"`
+}
+
+func TestPostureOfCaseTable(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/posture-status-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct{ Cases []postureCase }
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Cases) < 20 {
+		t.Fatalf("only %d cases", len(table.Cases))
+	}
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	worst := map[string]Finding{"B": {Severity: "low"}, "C": {Severity: "medium"}, "D": {Severity: "high"}, "E": {Severity: "critical"}, "F": {Severity: "critical", KEV: true}}
+	for _, c := range table.Cases {
+		a := &Analysis{}
+		if f, ok := worst[c.Grade]; ok {
+			a.Findings = append(a.Findings, f)
+		}
+		for i := 0; i < c.Code.Secrets; i++ {
+			a.Findings = append(a.Findings, Finding{Kind: KindSecret, Severity: "low"})
+		}
+		for i := 0; i < c.Code.Sensitive; i++ {
+			a.Findings = append(a.Findings, Finding{Kind: KindSensitive, Severity: "low"})
+		}
+		a = a.WithCode(&CodeScan{Files: c.Code.Files, Truncated: c.Code.Truncated})
+		if g, _ := a.Grade(); g != c.Grade {
+			t.Fatalf("%s: the case's findings grade %s, not %s", c.Name, g, c.Grade)
+		}
+		f := PostureFacts{Feeds: map[string]FeedState{"synced": FeedSynced, "stale": FeedStale, "never": FeedNeverSynced}[c.Feeds], FeedsAt: now, FeedCount: 3, Now: now}
+		if c.Feeds == "never" {
+			f.FeedsAt = time.Time{}
+		}
+		for i := 0; i < c.FailedFeeds; i++ {
+			f.FailedFeeds = append(f.FailedFeeds, "osv")
+		}
+		if c.Upkeep != nil {
+			if c.Upkeep.MonthsIdle < 0 {
+				f.Upkeep = &Upkeep{Active: []Owner{}}
+			} else {
+				f.Upkeep = upkeepOf(now, c.Upkeep.MonthsIdle, c.Upkeep.ActiveCommits...)
+			}
+		}
+		p := PostureOf(a, f)
+		if string(p.Status) != c.Status || p.Driver != c.StatusCheck {
+			t.Errorf("%s: status %s check %q, want %s %q: %+v", c.Name, p.Status, p.Driver, c.Status, c.StatusCheck, p.Checks)
 		}
 	}
 }
