@@ -14,6 +14,7 @@ import {
   folderCounts,
   int,
   kindCounts,
+  recordsNote,
   severityCounts,
   severityKey,
   valueCounts,
@@ -339,6 +340,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   if (CODE_KINDS.includes(f.kind)) return <CodeFindingRow f={f} here={here} />;
   const a = f.advisory;
   const published = ms(a?.published);
+  const note = recordsNote(f.records);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} /> : <SevBadge sev="unknown" />}</td>
@@ -353,6 +355,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
           <span className="text-muted-foreground shrink-0">@{f.version}</span>
         </span>
         <span className="text-muted-foreground mt-1 line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
+        {note ? <span className="text-muted-foreground mt-0.5 block text-[11.5px] whitespace-normal">{note}</span> : null}
       </td>
       <td className={GRID.td}>
         {f.fixedVersion || f.fixedCommit ? (

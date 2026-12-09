@@ -5927,6 +5927,16 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `ui/app/src/html-escape.ts`, the three copies deleted, one test in `test/diagram.test.ts` for `'` in a diagram label. **Proven:** type check and the UI tests, including the 82 hostile-input tests. Not run against the live demo.
 
+### Chunk 121: the Security findings table names the advisory record that matched and shows a disagreeing range (issue 1390, 2026-12-09)
+
+**Asked:** issue 1390, UI half (the gateway half is #1395): a finding matched through an alias names the record that matched and, when the records' ranges differ, both ranges, so the reader sees why advisories disagree.
+
+**Found:** `Finding.records` (field 24, `FindingRecord{id, range, matched}`) was already in `ui/app/src/gen` after #1395, so no regeneration. The range arrives as the gateway's text ("introduced 0, last_affected 0.20.0"; parts joined by "; "; explicit versions as "versions a, b"). `rangeSpans` in `security-data.ts` already turns OSV events into spans and is reused; the advisory drawer's `SpanChip` words spans for its own chips and was left as it is (different shape: chips with fixed-in text).
+
+**Decided:** one pure helper pair in `security-data.ts`: `rangeWords` (a range in words: "all versions", "up to 0.20.0", "before 1.2.3") and `recordsNote` (the line shown). One matched record or all ranges agreeing shows only "Matched <id>"; differing ranges show "Matched GO-2024-3218 (all versions). GHSA-mqr9-hjr8-2m9w says up to 0.20.0."; no records or no matched one shows nothing. No second model: the generated `Finding.records` is read directly.
+
+**Built:** `recordsNote` and `rangeWords` in `ui/app/src/security-data.ts`; one muted line under the summary in `FindingRow` (`security-findings.tsx`); 5 tests in `test/security-data.test.ts`. **Proven:** type check and UI tests; headless Chrome on the dev server with the demo's API, the records of the kad-dht example added by a route override (the demo did not serve records yet), in light, dark and 390 px. Not run against a gateway that serves records. Follow-up: set-aside findings (suppressed_in_code vs reviewed, aside_reason) once #1392 and #1401 are on main.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6350,3 +6360,4 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 - 2026-12-09: chunk 116 (#1260): Home shows its search card as soon as the repository list arrives (about 0.9 s on the demo, from 6 to 19 s), the per-repository reads fill the numbers after it and run three repositories at a time through one `mapLimit` (see chunk 116).
 - 2026-12-09: chunk 118 (#1383): a refused add or sync shows the folder text only for a folder; a Git URL refused by the write gate (#1382) shows the server's own line (see chunk 118, study 0036).
 - 2026-12-09: chunk 119 (issue 1389): hostile Markdown, 82 tests and a browser run; nothing got through, no source change (see chunk 119, study 0062).
+- 2026-12-09: chunk 121 (issue 1390): the findings table names the matched advisory record and shows a disagreeing range (see chunk 121).

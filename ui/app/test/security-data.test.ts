@@ -8,6 +8,8 @@ import {
   codeCheck,
   gradedCount,
   kindCounts,
+  rangeWords,
+  recordsNote,
   ageBands,
   busFactor,
   valueCounts,
@@ -346,4 +348,31 @@ test("feedFailed: ok and unchanged (a 304) are healthy, failed or an error is no
   assert.equal(feedsCheck(rows, now, { feeds: FeedState.SYNCED }).level, "good");
   const bad = feedsCheck([...rows, { name: "osv:npm", status: "failed", error: "timeout", fetched: now }], now);
   assert.deepEqual([bad.level, bad.answer, bad.why], ["watch", "1 of 4 feeds failed", "failed: osv:npm"]);
+});
+
+// ── Finding.records: the matched advisory record and a disagreeing range (issue 1390) ──
+const GHSA = { id: "GHSA-mqr9-hjr8-2m9w", range: "introduced 0, last_affected 0.20.0", matched: false };
+const GO = { id: "GO-2024-3218", range: "introduced 0", matched: true };
+
+test("recordsNote names only the matched record when it is the only one", () => {
+  assert.equal(recordsNote([GO]), "Matched GO-2024-3218");
+});
+
+test("recordsNote shows both ranges when they differ", () => {
+  assert.equal(recordsNote([GHSA, GO]), "Matched GO-2024-3218 (all versions). GHSA-mqr9-hjr8-2m9w says up to 0.20.0.");
+});
+
+test("recordsNote adds nothing when the ranges agree", () => {
+  assert.equal(recordsNote([{ ...GHSA, range: GO.range }, GO]), "Matched GO-2024-3218");
+});
+
+test("recordsNote is null with no records or no matched one", () => {
+  assert.equal(recordsNote([]), null);
+  assert.equal(recordsNote([GHSA]), null);
+});
+
+test("rangeWords reads fixed, limit, a later start and listed versions", () => {
+  assert.equal(rangeWords("introduced 0, fixed 1.2.3"), "before 1.2.3");
+  assert.equal(rangeWords("introduced 2.0.0"), "2.0.0 and later");
+  assert.equal(rangeWords("introduced 1.0.0, last_affected 1.5.0; versions 3.0.0, 3.1.0"), "1.0.0 to 1.5.0, only 3.0.0, 3.1.0");
 });

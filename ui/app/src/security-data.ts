@@ -517,6 +517,44 @@ export function rangeSpans(events: readonly { kind: string; value: string }[]): 
   return out;
 }
 
+/** A record's range as the gateway writes it ("introduced 0, last_affected 0.20.0"; parts joined by "; ", explicit
+ *  versions as "versions a, b") in words: "all versions", "up to 0.20.0", "before 1.2.3", "2.0.0 and later". */
+export function rangeWords(range: string): string {
+  const out: string[] = [];
+  for (const part of range.split("; ")) {
+    const t = part.trim();
+    if (!t) continue;
+    if (t.startsWith("versions ")) {
+      out.push(`only ${t.slice(9)}`);
+      continue;
+    }
+    const events = t.split(", ").map((e) => {
+      const i = e.indexOf(" ");
+      return { kind: i < 0 ? e : e.slice(0, i), value: i < 0 ? "" : e.slice(i + 1) };
+    });
+    for (const s of rangeSpans(events)) {
+      const start = s.from === "0";
+      if (s.end === "open") out.push(start ? "all versions" : `${s.from} and later`);
+      else {
+        const end = s.end === "last_affected" ? `up to ${s.to}` : `before ${s.to}`;
+        out.push(start ? end : `${s.from} ${s.end === "last_affected" ? "to" : "until before"} ${s.to}`);
+      }
+    }
+  }
+  return out.join(", ") || range;
+}
+
+/** What a finding says about its advisory records (Finding.records): which one matched, and, when the records'
+ *  ranges differ, each range, so a reader sees why the advisories disagree. Null when there is no matched record;
+ *  just the matched id when there is one record or every range agrees. */
+export function recordsNote(records: readonly { id: string; range: string; matched: boolean }[]): string | null {
+  const hit = records.find((r) => r.matched);
+  if (!hit) return null;
+  const others = records.filter((r) => r !== hit);
+  if (!others.some((r) => r.range !== hit.range)) return `Matched ${hit.id}`;
+  return `Matched ${hit.id} (${rangeWords(hit.range)}). ${others.map((r) => `${r.id} says ${rangeWords(r.range)}.`).join(" ")}`;
+}
+
 /** A link only when it is http(s): an advisory's references come from the feeds, never trusted as code. */
 export const safeUrl = (url: string): string | null => (/^https?:\/\/[^\s]+$/i.test(url.trim()) ? url.trim() : null);
 
