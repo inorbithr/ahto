@@ -386,3 +386,13 @@ run was made, so it is unverified.
   server that lists none is not blamed). Limit, found live: `/api/show` lists `tools` for `qwen2.5-coder:7b` too, so the check cannot catch that model; only the live test (`TestLiveOllama`) does. Proved live 2026-12-04 (Ollama 0.40.21, CPU): `TestLiveOllama` passes for `qwen3-coder:30b` (tool_call, tool_result, answer 42, 2 turns, 56 s) and `qwen3:1.7b`, fails for `qwen2.5-coder:7b`. Overlap: PR 789 edits `chat.go` (the stream loop,
   `turn`) and PR 793 edits `claude.go`, `dispatch.go`, `settings.go` (`httpsURL`); this change
   touches `Check` and the `defaults` map only, so the hunks do not meet.
+- 2026-12-09 (issue 1329, gateway half): `AgentService.TestMCPServer` (NEED_ADMIN) tests one
+  server of `agents.mcp.servers`. Found: the Settings MCP card says "On" without checking the
+  server, and there was no agent Test rpc (the agent card's Test is an Ask); the chat driver's
+  `openTools` already connects, initializes and lists tools, so the call reuses it with one
+  server. Decided: a failing server is an answer (`ok` false, `error`), not a gRPC error;
+  unknown name is NOT_FOUND; public and remote-without-person use the service's `Refuse`; 10 s
+  bound; `openTools` now follows `redirect.Policy{}` (same host only), which also hardens the
+  chat agent. Secrets: every header and env value, and the words of a value (a bearer token),
+  are replaced by `***` before `redact.Text`. Follow-up: switch to `redact.Values` once PR 1325
+  is on main. The Test button is the UI half (issue 1329).

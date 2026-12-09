@@ -34,6 +34,22 @@ class Agent(_message.Message):
     version: str
     def __init__(self, name: _Optional[str] = ..., kind: _Optional[str] = ..., auth: _Optional[str] = ..., model: _Optional[str] = ..., sandbox: _Optional[str] = ..., enabled: _Optional[bool] = ..., ready: _Optional[bool] = ..., reason: _Optional[str] = ..., version: _Optional[str] = ...) -> None: ...
 
+class TestMCPServerRequest(_message.Message):
+    __slots__ = ("name",)
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    def __init__(self, name: _Optional[str] = ...) -> None: ...
+
+class TestMCPServerResponse(_message.Message):
+    __slots__ = ("ok", "tool_count", "error")
+    OK_FIELD_NUMBER: _ClassVar[int]
+    TOOL_COUNT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    tool_count: int
+    error: str
+    def __init__(self, ok: _Optional[bool] = ..., tool_count: _Optional[int] = ..., error: _Optional[str] = ...) -> None: ...
+
 class ListAgentsRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...

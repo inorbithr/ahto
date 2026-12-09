@@ -27,6 +27,7 @@ type Registry struct {
 	order    []string // Names, then the custom agents by name
 	fallback string
 	dispatch Dispatch
+	mcp      map[string]MCPServer // every server of agents.mcp.servers, enabled or not
 }
 
 // NewRegistry builds the agents of s.
@@ -68,7 +69,7 @@ func (r *Registry) Reload(s Settings) {
 		order = append(order, n)
 	}
 	r.mu.Lock()
-	r.agents, r.order, r.fallback, r.dispatch = agents, order, s.Default, s.Dispatch
+	r.agents, r.order, r.fallback, r.dispatch, r.mcp = agents, order, s.Default, s.Dispatch, s.MCP.Servers
 	r.mu.Unlock()
 }
 
@@ -90,6 +91,14 @@ func (r *Registry) Dispatch() Dispatch {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.dispatch
+}
+
+// MCPServer is the server of that name under agents.mcp.servers, enabled or not.
+func (r *Registry) MCPServer(name string) (MCPServer, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	m, ok := r.mcp[name]
+	return m, ok
 }
 
 // Default is the name of the agent "default" means.

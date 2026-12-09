@@ -31,6 +31,26 @@ pub struct Agent {
     #[prost(string, tag="9")]
     pub version: ::prost::alloc::string::String,
 }
+/// TestMCPServerRequest is the input of TestMCPServer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMcpServerRequest {
+    /// The server's name under agents.mcp.servers.
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+}
+/// TestMCPServerResponse is the output of TestMCPServer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMcpServerResponse {
+    /// True when the server answered initialize and tools/list.
+    #[prost(bool, tag="1")]
+    pub ok: bool,
+    /// How many tools the server lists; 0 when ok is false.
+    #[prost(int32, tag="2")]
+    pub tool_count: i32,
+    /// What the server or the transport gave when ok is false, headers and env values masked.
+    #[prost(string, tag="3")]
+    pub error: ::prost::alloc::string::String,
+}
 /// ListAgentsRequest is the input of ListAgents. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListAgentsRequest {
