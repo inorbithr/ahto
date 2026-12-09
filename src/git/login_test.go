@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/cgi" //nolint:gosec // a test server on loopback; httpoxy is fixed since Go 1.6.3
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -385,5 +386,30 @@ func TestSettingsToken(t *testing.T) {
 	s.Credentials = nil
 	if tok, _ := s.Token(t.Context(), "github.com"); tok != "" {
 		t.Errorf("local_logins off still found %q", tok)
+	}
+}
+
+// A remote URL's user name is attacker text (a stored user name such as "me" is a guess away): one with a newline must not add a line to
+// what fromHelper writes to `git credential fill` (a second host= line made the helper
+// answer for another host, and ahto then sent that login to this URL's host).
+func TestHelperInputHoldsNoInjectedLine(t *testing.T) {
+	home := isolateUser(t, nil)
+	userGit(t, "", "config", "--global", "credential.helper", "store")
+	if err := os.WriteFile(filepath.Join(home, ".git-credentials"), []byte("https://me:"+goodToken+"@github.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The same helper answers a plain github.com target: the setup is live.
+	if f := fromHelper(t.Context(), loginSettings(), Target{Scheme: "https", Host: "github.com", Path: "/a/b"}); len(f) != 1 || f[0].Login == nil {
+		t.Fatalf("the helper does not answer for github.com: %+v", f)
+	}
+	if _, err := NormalizeURL("https://a%0Ahost=github.com@evil.example/x/y"); err == nil {
+		t.Errorf("a URL whose user name holds a newline was taken")
+	}
+	// Not through NormalizeURL: a Target built by hand with the same user name.
+	evil := Target{Scheme: "https", Host: "evil.example", Path: "/x/y", User: url.User("me\nhost=github.com")}
+	for _, f := range fromHelper(t.Context(), loginSettings(), evil) {
+		if f.Login != nil {
+			t.Errorf("a login for github.com came out for evil.example: source %q", f.Source)
+		}
 	}
 }
