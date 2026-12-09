@@ -241,6 +241,7 @@ ORDER BY f.path`, args, func(row []any) error {
 		if f.role == filerole.Test {
 			x.Severity = "low"
 		}
+		x.AsideReason = h.Reason
 		switch {
 		case h.Reviewed:
 			x.Aside = AsideReviewed // a triage note: listed on request, not counted
