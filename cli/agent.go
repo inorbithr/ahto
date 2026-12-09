@@ -58,7 +58,7 @@ func agentRun() *ucli.Command {
 			&ucli.StringFlag{Name: "commit", Usage: "with --on, the full commit hash to check out; default the folder's HEAD"},
 			&ucli.StringSliceFlag{Name: "egress-host", Usage: "with --on, a host the sandbox may reach besides the model API; repeat for more"},
 			&ucli.StringSliceFlag{Name: "edit-path", Usage: "with --on, a file or folder (relative to the repository's top) the run may change; a patch that changes others is refused by --apply; repeat for more"},
-			&ucli.BoolFlag{Name: "mcp", Usage: "with --on, also give the run ahto's MCP at the peer, read-only on the run's repository (the peer's agents.claude.sandbox_mcp does it for every run)"},
+			&ucli.BoolFlag{Name: "mcp", Usage: "with --on, also give the run ahto's MCP at the peer, read-only on the run's repository (the peer must allow it with agents.claude.sandbox_mcp, else the run is refused)"},
 			&ucli.StringFlag{Name: "model", Usage: "a full model id from the agent's models; default the agent's for the job"},
 			&ucli.IntFlag{Name: "max-turns", Usage: "stop after this many rounds; 0 is the agent's default"},
 			&ucli.StringFlag{Name: "patch", Usage: "with --on, write the run's diff to this file"},

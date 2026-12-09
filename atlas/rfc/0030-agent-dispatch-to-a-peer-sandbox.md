@@ -1342,6 +1342,15 @@ Adding one is a log format change with a reader-version fence, a decision for th
 then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
 `newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.
 
+Decision (2026-12-09, supervisor): the opt-in is AND, not OR. MCP is on only when the run asks
+(`--mcp`, `RunRequest.mcp`, `AskRequest.mcp`) and the peer allows it (`agents.claude.sandbox_mcp`).
+Run asks, peer off: refused `FAILED_PRECONDITION` before any sandbox, "the peer does not allow
+ahto MCP for sandboxed runs (agents.claude.sandbox_mcp is off)". Peer allows, run does not ask:
+no MCP, no error. Why: a peer's own default-off protects that peer from someone else's flag; with
+OR, any caller could switch on a tool route at a peer that never agreed. The "run.Mcp ||
+cfg.SandboxMCP" wording and the "setting gives every run MCP" test cases below are superseded.
+Tests: `TestDispatchMCPOptIn` cases "off by default", "peer only", "run only", "both".
+
 Built (2026-12-09, chunk 4): the opt-in that wires chunks 1 to 3, off by default. A run asks
 with `ahto agent run --on <peer> --mcp` (new `mcp` field, 13, on `RunRequest` and `AskRequest`,
 refused without `on`) or the peer's `agents.claude.sandbox_mcp` (a `Config` key beside

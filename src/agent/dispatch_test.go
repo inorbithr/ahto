@@ -1524,8 +1524,9 @@ func TestSandboxedMCPCredentialLife(t *testing.T) {
 	}
 }
 
-// ahto's MCP in the sandbox is opt in (RFC 0030, issue 1253, chunk 4): the run's mcp flag or
-// the peer's agents.claude.sandbox_mcp asks for it. Off, the run is exactly as before: the
+// ahto's MCP in the sandbox needs both sides (RFC 0030, issue 1253, chunk 4): the run's mcp
+// flag asks and the peer's agents.claude.sandbox_mcp allows. Neither or the peer alone: no
+// MCP, no error. The run alone: refused FAILED_PRECONDITION naming the peer setting. Off, the run is exactly as before: the
 // gate has the model route alone, no credential is made and the guest has no MCP config.
 // On, the gate has the /ahto/ route, the credential is made for the run's repository (none
 // with identity off: the pin alone), and the guest's config names /ahto/mcp with the route's
@@ -1541,13 +1542,15 @@ func TestDispatchMCPOptIn(t *testing.T) {
 		noBase   bool
 		on       bool
 		refused  bool
+		peerOff  bool
 	}{
 		{name: "off by default"},
 		{name: "off with identity", identity: true},
-		{name: "flag, identity on", flag: true, identity: true, on: true},
-		{name: "setting, identity on", setting: true, identity: true, on: true},
-		{name: "flag, identity off", flag: true, on: true},
-		{name: "flag, no gateway address", flag: true, noBase: true, refused: true},
+		{name: "peer only", setting: true, identity: true},
+		{name: "run only", flag: true, identity: true, refused: true, peerOff: true},
+		{name: "both, identity on", flag: true, setting: true, identity: true, on: true},
+		{name: "both, identity off", flag: true, setting: true, on: true},
+		{name: "both, no gateway address", flag: true, setting: true, noBase: true, refused: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := peerSettings()
@@ -1571,8 +1574,11 @@ func TestDispatchMCPOptIn(t *testing.T) {
 				_, err = drain[*agentv1.DispatchResponse](stream)
 			}
 			if c.refused {
-				if code(err) != codes.FailedPrecondition || box.spec.Egress != nil {
+				if code(err) != codes.FailedPrecondition || box.spec.Egress != nil || len(made) != 0 {
 					t.Fatalf("error %v, sandbox made %v", err, box.spec.Egress != nil)
+				}
+				if c.peerOff && !strings.Contains(err.Error(), "agents.claude.sandbox_mcp is off") {
+					t.Errorf("error %v does not name the peer setting", err)
 				}
 				return
 			}

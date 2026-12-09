@@ -163,9 +163,9 @@ type Config struct {
 	Sandbox string `yaml:"sandbox"`
 	// Timeout bounds one run. Default 10m.
 	Timeout time.Duration `yaml:"timeout"`
-	// SandboxMCP gives every run this peer takes in a sandbox ahto's MCP (claude only),
-	// read-only on the run's one repository, through the gate. Default false: a run can
-	// still ask for it with the dispatch flag --mcp.
+	// SandboxMCP lets a run this peer takes in a sandbox have ahto's MCP (claude only),
+	// read-only on the run's one repository, through the gate. Default false. The run must
+	// also ask with --mcp; a run that asks of a peer with this off is refused.
 	SandboxMCP bool `yaml:"sandbox_mcp"`
 }
 

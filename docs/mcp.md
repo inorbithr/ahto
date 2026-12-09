@@ -191,9 +191,9 @@ such as an agent in a sandbox on a gateway with identity off. What the pin cover
 `describe_tools` still works. `pin=1` without `repo` is refused with 400, as is any `pin`
 value but `1`, `true`, `0` or `false`.
 
-A dispatched run in a sandbox reaches this pinned view only when it asks:
-`ahto agent run --on <peer> --mcp`, or `agents.claude.sandbox_mcp: true` on the peer (see
-[agents.md](agents.md)). Off by default.
+A dispatched run in a sandbox reaches this pinned view only when the run asks
+(`ahto agent run --on <peer> --mcp`) and the peer allows (`agents.claude.sandbox_mcp: true`;
+see [agents.md](agents.md)). Off by default; a run that asks of a peer that does not allow is refused.
 
 A tool's name starts with its group.
 

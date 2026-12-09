@@ -428,8 +428,12 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
-	// ahto's MCP in the sandbox is opt in: the caller's flag, or this peer's own setting.
-	wantMCP := run.GetMcp() || ca.cfg.SandboxMCP
+	// ahto's MCP in the sandbox needs both sides: the run asks and this peer allows. A peer's
+	// own default-off protects it from another caller's flag, so a flag alone is refused.
+	if run.GetMcp() && !ca.cfg.SandboxMCP {
+		return status.Error(codes.FailedPrecondition, "the peer does not allow ahto MCP for sandboxed runs (agents.claude.sandbox_mcp is off)")
+	}
+	wantMCP := run.GetMcp() && ca.cfg.SandboxMCP
 	if wantMCP && s.dispatch.MCPBase == "" {
 		return status.Error(codes.FailedPrecondition, "this peer cannot give a run ahto's MCP: its gateway is not on a loopback http address")
 	}
