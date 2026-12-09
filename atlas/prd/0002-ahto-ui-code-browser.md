@@ -5877,6 +5877,26 @@ started 4 reads each at once (28 in flight; the browser and the gateway share th
 Main's run 1 was cold (the slowest reads took 17.7 s); this change's run 1 came minutes later and was cold again (a 10.5 s files
 summary), so the whole-board time of that run is the gateway's, not the page's. Peak requests in flight: 28 on main, 12 here.
 
+### Chunk 117: the task board shows there is more, says why a column is empty and remembers its scope (2026-12-09)
+
+**Asked:** issue #1222: the board opened on "Children", which lists the roots, so a tree with one root (22 tasks inside) looked like one
+task and five empty columns. Open on something that shows more, say why a column is empty, remember Children or Whole subtree per browser.
+
+**Found:** the board already had the scope control (`mode`, "Children" and "Whole subtree"), the child count on a card (`roll`, "12/22",
+which drills into the card) and `rollups`; the choice lived in component state only and was not in the address. `useHashQuery` and
+`local.ts` (`localStore`) exist and were reused; no duplicate of either was found.
+
+**Decided:** open on the whole subtree when the level below the scope has at most 3 cards and one of them has tasks inside
+(`defaultScope`). Chosen over a clearer child count on the card because the card count is already there and was not noticed: a
+board that shows the 22 tasks needs no extra click and no new control, and the cards say which parent they sit under. More than 3 cards
+is a board already, so those keep opening on Children. The order is: `?show=children|tree` in the address, then the browser's last choice
+(`ahto.tasks.scope`), then the default. An empty column in Children says "12 done inside <card>" (or "N done below" when they sit in several
+cards) and is a button that opens the whole subtree.
+
+**Built:** `defaultScope`, `emptyText`, `parseScope`, `storedScope` and `rememberScope` in `ui/app/src/tasks.ts`; `Empty` and the choice in
+`ui/app/src/views/tasks.tsx`; three tests in `ui/app/test/tasks.test.ts`. **Proven:** headless Chrome against Vite with a faked task
+tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node --test`.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.

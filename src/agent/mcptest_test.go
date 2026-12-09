@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/secscan"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc/codes"
 
@@ -40,6 +42,17 @@ func TestTestMCPServer(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":%q}}`, in.ID, msg)
 	}))
 	t.Cleanup(echo.Close)
+	// A server that fails with a body echoing a header value URL-encoded.
+	encoded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		msg := "bad key " + url.QueryEscape(r.Header.Get("X-Key"))
+		var in struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":%q}}`, in.ID, msg)
+	}))
+	t.Cleanup(encoded.Close)
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
@@ -59,6 +72,7 @@ func TestTestMCPServer(t *testing.T) {
 		"echo":     {URL: echo.URL, Headers: hdr, Env: map[string]string{"K": "env-secret-9"}},
 		"dead":     {URL: deadURL, Headers: hdr},
 		"redirect": {URL: hop.URL, Headers: hdr},
+		"encoded":  {URL: encoded.URL, Headers: map[string]string{"X-Key": "k/s3 cr+t=9"}},
 		"off":      {URL: guard.URL, Headers: hdr, Enabled: new(false)},
 	}
 	srv := NewServer(NewRegistry(s, Options{Version: "test"}))
@@ -83,8 +97,11 @@ func TestTestMCPServer(t *testing.T) {
 		}
 		t.Logf("%s: %s", name, r.GetError())
 	}
-	if r, _ := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "echo"}); !strings.Contains(r.GetError(), "***") {
+	if r, _ := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "echo"}); !strings.Contains(r.GetError(), secscan.Mask) {
 		t.Errorf("echo error shows no mask: %s", r.GetError())
+	}
+	if r, _ := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "encoded"}); !strings.Contains(r.GetError(), secscan.Mask) || strings.Contains(r.GetError(), "s3") {
+		t.Errorf("a URL-encoded header value in the error is not masked: %s", r.GetError())
 	}
 	if r, _ := c.TestMCPServer(ctx, &agentv1.TestMCPServerRequest{Name: "redirect"}); !strings.Contains(r.GetError(), "another host") && !strings.Contains(r.GetError(), "redirect") {
 		t.Errorf("redirect error: %s", r.GetError())
@@ -158,7 +175,7 @@ func TestTestMCPServerMasksToolNames(t *testing.T) {
 				t.Errorf("%s: the answer leaks %q: %v", name, leak, r)
 			}
 		}
-		if !strings.Contains(r.GetTools()[0], "***") {
+		if !strings.Contains(r.GetTools()[0], secscan.Mask) {
 			t.Errorf("%s: the tool name shows no mask: %q", name, r.GetTools()[0])
 		}
 	}

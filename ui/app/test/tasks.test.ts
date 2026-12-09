@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../src/api.ts";
-import { closed, columns, conflictOf, dueTone, fieldGuards, missText, moveSettled, moveTask, opLine, planNote, planTasks, prLabel, refusalOf, reordered, reorderArgs, rollups, siblingBeside, stateEnum, stateKey, type Task } from "../src/tasks.ts";
+import { closed, columns, defaultScope, emptyText, parseScope, rememberScope, storedScope, conflictOf, dueTone, fieldGuards, missText, moveSettled, moveTask, opLine, planNote, planTasks, prLabel, refusalOf, reordered, reorderArgs, rollups, siblingBeside, stateEnum, stateKey, type Task } from "../src/tasks.ts";
 
 const task = (o: Partial<Task>): Task => ({
   id: "", parent_id: "", rank: "", title: "", body: "", state: "STATE_BACKLOG", size: "", hours: 0, start_on: "", due_on: "",
@@ -208,4 +208,44 @@ test("a refused move gives the notice, a lost race is retried once, and a failed
   assert.equal(planNote(null, "boom"), "The plan did not load: boom");
   assert.equal(planNote(null, ""), "Planning the open tasks…");
   assert.equal(planNote({ days: [], misses: [], planned: 0, unestimated: 0, ends_on: "" }, ""), "");
+});
+
+test("the board opens on the whole subtree when the level below has few cards with tasks inside", () => {
+  const root = task({ id: "r", parent_id: "" });
+  const kids = (n: number) => Array.from({ length: n }, (_, i) => task({ id: `c${i}`, parent_id: "r" }));
+  assert.equal(defaultScope([root, ...kids(22)], ""), "tree", "one root with 22 inside");
+  assert.equal(defaultScope([root], ""), "children", "a lone task has nothing inside");
+  assert.equal(defaultScope([root, ...kids(2)], "r"), "children", "a level of leaves");
+  const wide = ["a", "b", "c", "d"].map((id) => task({ id, parent_id: "" }));
+  assert.equal(defaultScope([...wide, task({ id: "x", parent_id: "a" })], ""), "children", "four roots is a board already");
+  assert.equal(defaultScope([], ""), "children");
+});
+
+test("an empty column says how many tasks sit one level down, and inside which card", () => {
+  const all = [task({ id: "r", title: "Supervisor" }), ...Array.from({ length: 12 }, (_, i) => task({ id: `d${i}`, parent_id: "r", state: "STATE_DONE" }))];
+  assert.deepEqual(emptyText(all, "", "done"), { text: "12 done inside Supervisor", deeper: true });
+  assert.deepEqual(emptyText(all, "", "doing"), { text: "Nothing here", deeper: false });
+  assert.deepEqual(emptyText(all, "r", "done"), { text: "Nothing here", deeper: false }, "at their own level they are cards");
+  const deep = [...all, task({ id: "g", parent_id: "d0", state: "STATE_DROPPED" })];
+  assert.equal(emptyText(deep, "", "dropped").text, "1 dropped inside Supervisor", "a grandchild counts under the card of the level");
+  const two = [...deep, task({ id: "s", title: "Other" }), task({ id: "e", parent_id: "s", state: "STATE_DONE" })];
+  assert.equal(emptyText(two, "", "done").text, "13 done below", "several cards: no single name");
+  assert.deepEqual(emptyText([], "", "done"), { text: "Nothing here", deeper: false });
+});
+
+test("the Children or Whole subtree choice is kept per browser and a bad value is ignored", () => {
+  const mem = new Map<string, string>();
+  const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
+  assert.equal(storedScope(st), null);
+  rememberScope("tree", st);
+  assert.equal(storedScope(st), "tree");
+  rememberScope("children", st);
+  assert.equal(storedScope(st), "children");
+  mem.set("ahto.tasks.scope", "sideways");
+  assert.equal(storedScope(st), null);
+  assert.equal(storedScope(null), null);
+  assert.doesNotThrow(() => rememberScope("tree", null));
+  assert.equal(parseScope("tree"), "tree");
+  assert.equal(parseScope(null), null);
+  assert.equal(storedScope({ ...st, getItem: () => { throw new Error("blocked"); } }), null);
 });
