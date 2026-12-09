@@ -3039,8 +3039,7 @@ was read, so it is not computed here.
 | gpt-oss-20b (`llama-fast`) | under 14 GB (resident not recorded; GPU 12.1 GB) | assumption |
 
 Peak = 70 (120b) + 2.1 (one microVM, 2048 MiB plus the jail's 128 MiB) + 4 (scratch gateway scope)
-+ 1 (bench, `go test`, uv) = **77 GB**; the Qwen4 block is 47 GB. The earlier 48 GB figure was the
-Qwen4 block only and is replaced. If `llama-qwen4` stays loaded (owner, E of the round 2 text)
++ 1 (bench, `go test`, uv) = **77 GB**; the Qwen4 block is 47 GB. If `llama-qwen4` stays loaded (owner, E of the round 2 text)
 while another block runs, add 21 to 40 GB: 98 to 117 GB. The plan therefore stops
 `llama-qwen4` for the 120b block, or does not run that block while it is up.
 
