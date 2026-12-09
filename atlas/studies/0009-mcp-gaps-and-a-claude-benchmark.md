@@ -2936,6 +2936,5 @@ guard) and keep the host run as the without-ahto arm. Found: `DispatchFix` and `
 are exactly the pieces; the only missing part was the wiring. Decided: one flag set picks the arm's
 place (`-peer`, `-gateway`, `-peer-lake`); `files_git_ahto` goes to the peer, `files_git` stays on the
 host, and both grade with `gradeFix`. Built: `setupFixPeer`, `dispatchFix` in `fix.go` and
-`fixpeer_test.go`. Not run: any model, peer or server. Limit: the peer lake is cut once per repository
-at its oldest task commit, so later tasks of the same repository are refused until a cut per base is
-added.
+`fixpeer_test.go`. Not run: any model, peer or server. Revised after review: the peer lake is cut once per task
+(its own base, its own lake), so all 12 tasks can run; refusals are recorded as `refused` rows.

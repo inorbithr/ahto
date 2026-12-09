@@ -95,9 +95,15 @@ type Record struct {
 	Error   string         `json:"error,omitempty"`
 	Answer  string         `json:"answer"`
 	Pass    bool           `json:"pass"`
-	Trace   []Step         `json:"trace,omitempty"` // the tool calls, cut short, to audit a miss
-	Reply   string         `json:"reply,omitempty"` // the reply's last part
+	// Outcome is "refused" for a run the bench would not start (the peer's lake leaks the fix):
+	// neither a pass nor a fail, left out of the report's stats. Empty is a graded run.
+	Outcome string `json:"outcome,omitempty"`
+	Trace   []Step `json:"trace,omitempty"` // the tool calls, cut short, to audit a miss
+	Reply   string `json:"reply,omitempty"` // the reply's last part
 }
+
+// OutcomeRefused is Record.Outcome of a refused run.
+const OutcomeRefused = "refused"
 
 // Step is one tool call in a run's trace.
 type Step struct {
@@ -183,7 +189,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.IntVar(&o.MaxTurns, "max-turns", defaultMaxTurns, "tool rounds per run")
 	fs.DurationVar(&o.Timeout, "timeout", defaultTimeout, "per run")
 	fs.StringVar(&o.Claude.BaseURL, "base-url", "", "a model server that speaks the Anthropic Messages API, such as llama-server or Ollama, instead of the claude login; -model names its model")
-	fs.StringVar(&o.FixPeer.Peer, "peer", "", "fix tasks: run the files_git_ahto arm on this peer's sandbox with ahto's MCP (needs -gateway and -peer-lake); files_git stays on this host")
+	fs.StringVar(&o.FixPeer.Peer, "peer", "", "fix tasks: run the files_git_ahto arm on this peer's sandbox with ahto's MCP (needs -gateway and -peer-lake, one lake per task is cut inside it); files_git stays on this host")
 	fs.StringVar(&o.FixPeer.Gateway, "gateway", protocol.DefaultListen, "the gateway that dispatches to -peer (gRPC address)")
 	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new lake the peer's runs read, cut before each fix; never the -lake")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
@@ -420,6 +426,15 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 					line, _ := json.Marshal(rec)
 					_, _ = out.Write(append(line, '\n'))
 					stop(infra)
+					mu.Unlock()
+					continue
+				}
+				if errors.Is(infra, ErrRefusedRun) {
+					line, _ := json.Marshal(rec)
+					if _, err := out.Write(append(line, '\n')); err != nil {
+						stop(err)
+					}
+					_, _ = fmt.Fprintf(stderr, "%s: refused: %v\n", rec.key(), infra)
 					mu.Unlock()
 					continue
 				}

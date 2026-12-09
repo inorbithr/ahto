@@ -76,75 +76,101 @@ func (b *bench) gradeFix(ctx context.Context, t Task, dir string) (string, bool)
 type FixPeer struct {
 	Peer    string      // a peer of agents.dispatch.peers: the choice of the arm's place
 	Gateway string      // the gateway that dispatches to the peer (gRPC address)
-	LakeDir string      // the new lake the peer's run reads: cut at each repository's base, never the bench's own
+	LakeDir string      // a new folder: one lake per task inside it, each cut at that task's base; never the bench's own
 	Client  RunStreamer // tests set it; empty dials Gateway
-	Lake    *lake.Lake  // tests set it; empty opens LakeDir
+	// OpenLake gives the lake of a task; tests set it, empty opens LakeDir/<task id>.
+	OpenLake func(ctx context.Context, taskID string) (*lake.Lake, error)
 }
 
-// fixPeerRun is FixPeer once set up: the lake cut once per repository.
+// fixCut is the peer's lake of one task: cut at the task's base, so the base is in it and the
+// fix and everything after it is not (a shared lake cut at a newer base would hold an older
+// task's fix). err is why the cut was refused, as a leak: the task is then recorded as refused.
+type fixCut struct {
+	lake   *lake.Lake
+	mirror string
+	err    error
+}
+
+// fixPeerRun is FixPeer once set up: one cut per task.
 type fixPeerRun struct {
 	FixPeer
-	mirrors map[string]string // repo id to the mirror CutLake answered
-	close   func()
+	cuts  map[string]fixCut // task id to its cut
+	close func()
 }
 
-// setupFixPeer cuts the peer's lake once per repository of the fix tasks, at the oldest task
-// commit of the repository (RFC 0031): a task newer than that cut has no base in the lake and
-// is refused by dispatchFix. It does nothing when no peer is set or no fix task is selected.
+// ErrRefusedRun marks a run the bench refused to start: the lake leaks the fix or holds no
+// base. It is recorded with outcome "refused", is neither a pass nor a fail, and does not
+// count toward the stop after three failures.
+var ErrRefusedRun = errors.New("run refused")
+
+// setupFixPeer cuts one lake per fix task, each with CutLake at the task's own base commit, so
+// every task has its base in the peer's lake and none has its fix. It does nothing when no peer
+// is set or no fix task is selected. A leak found while cutting is kept and refuses that task's
+// runs (a refused row); any other failure stops the setup.
 func (b *bench) setupFixPeer(ctx context.Context, ts []Task) error {
 	fp := b.f.FixPeer
 	if fp.Peer == "" {
 		return nil
 	}
-	oldest := map[string]Task{}
+	var fixes []Task
 	for _, t := range ts {
-		if t.Family != Fix {
-			continue
-		}
-		if o, ok := oldest[t.RepoID]; !ok || t.Date < o.Date {
-			oldest[t.RepoID] = t
+		if t.Family == Fix {
+			fixes = append(fixes, t)
 		}
 	}
-	if len(oldest) == 0 {
+	if len(fixes) == 0 {
 		return nil
 	}
 	if !contains(b.f.Arms, FilesGitAhto) {
 		return errors.New("-peer sends the files_git_ahto arm of the fix family to the peer: add that arm")
 	}
-	r := &fixPeerRun{FixPeer: fp, mirrors: map[string]string{}, close: func() {}}
-	if r.Lake == nil {
+	r := &fixPeerRun{FixPeer: fp, cuts: map[string]fixCut{}, close: func() {}}
+	open := fp.OpenLake
+	if open == nil {
 		if fp.LakeDir == "" {
-			return errors.New("-peer needs -peer-lake: a new lake for the peer's runs, cut before the fixes")
+			return errors.New("-peer needs -peer-lake: a new folder for the peer's lakes, cut before the fixes")
 		}
 		if abs, _ := filepath.Abs(fp.LakeDir); abs == b.lakeAbs {
 			return errors.New("-peer-lake is the bench's lake, which holds the fix commits: use a new one")
 		}
-		var s lake.Settings
-		s.SetDefaults()
-		s.Dir = fp.LakeDir
-		l, err := lake.Open(ctx, s, lake.Write)
-		if err != nil {
-			return err
+		open = func(ctx context.Context, id string) (*lake.Lake, error) {
+			var s lake.Settings
+			s.SetDefaults()
+			s.Dir = filepath.Join(fp.LakeDir, id)
+			return lake.Open(ctx, s, lake.Write)
 		}
-		r.Lake, r.close = l, func() { _ = l.Close() }
 	}
 	if r.Client == nil {
 		conn, err := protocol.Dial(fp.Gateway, nil)
 		if err != nil {
-			r.close()
 			return err
 		}
 		r.Client = runStreamer{conn}
-		c := r.close
-		r.close = func() { _ = conn.Close(); c() }
+		r.close = func() { _ = conn.Close() }
 	}
-	for id, t := range oldest {
-		m, err := CutLake(ctx, r.Lake, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: mirrorOf(b.f.Lake, t).dir, Base: t.Commit, Fix: t.Fix})
-		if err != nil {
-			r.close()
-			return fmt.Errorf("cutting the peer's lake for %s: %w", t.Repo, err)
+	conn := r.close
+	r.close = func() {
+		for _, c := range r.cuts {
+			if c.lake != nil {
+				_ = c.lake.Close()
+			}
 		}
-		r.mirrors[id] = m
+		conn()
+	}
+	closeAll := r.close
+	for _, t := range fixes {
+		l, err := open(ctx, t.ID)
+		if err != nil {
+			closeAll()
+			return err
+		}
+		m, err := CutLake(ctx, l, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: mirrorOf(b.f.Lake, t).dir, Base: t.Commit, Fix: t.Fix})
+		if err != nil && !errors.Is(err, ErrLeak) {
+			_ = l.Close()
+			closeAll()
+			return fmt.Errorf("cutting the peer's lake for %s: %w", t.ID, err)
+		}
+		r.cuts[t.ID] = fixCut{lake: l, mirror: m, err: err}
 	}
 	b.peer = r
 	return nil
@@ -164,9 +190,16 @@ func (s runStreamer) Run(ctx context.Context, in *agentv1.RunRequest, opts ...gr
 // gradeFix as the grader, and rec filled from what came back. An error is infra (not recorded),
 // a leak and a peer without sandbox_mcp included.
 func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, error) {
-	mirror := b.peer.mirrors[t.RepoID]
-	if out, err := exec.CommandContext(ctx, "git", "-C", mirror, "cat-file", "-e", t.Commit+"^{commit}").CombinedOutput(); err != nil { //nolint:gosec // git with the bench's own paths
-		return rec, fmt.Errorf("%s: its base %s is newer than the cut of the peer's lake: %s", t.ID, t.Commit, shorten(string(out), 120))
+	refuse := func(err error) (Record, error) {
+		rec.Outcome, rec.Error = OutcomeRefused, err.Error()
+		return rec, fmt.Errorf("%w: %w", ErrRefusedRun, err)
+	}
+	cut, ok := b.peer.cuts[t.ID]
+	if !ok {
+		return refuse(fmt.Errorf("%s has no cut of the peer's lake", t.ID))
+	}
+	if cut.err != nil {
+		return refuse(cut.err)
 	}
 	if b.f.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -179,10 +212,13 @@ func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, er
 	start := time.Now()
 	res, err := DispatchFix(ctx, FixDispatch{
 		Client: b.peer.Client, Peer: b.peer.Peer, Model: b.f.Model, MaxTurns: b.f.MaxTurns,
-		Lake: b.peer.Lake, Mirror: mirror, Clone: b.clones[t.RepoID], Work: b.f.Work, Git: b.peer.Lake.Settings().Git,
-	}, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: mirror, Base: t.Commit, Fix: t.Fix, Prompt: t.Prompt()},
+		Lake: cut.lake, Mirror: cut.mirror, Clone: b.clones[t.RepoID], Work: b.f.Work, Git: cut.lake.Settings().Git,
+	}, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: cut.mirror, Base: t.Commit, Fix: t.Fix, Prompt: t.Prompt()},
 		func(ctx context.Context, dir string) (string, bool) { return b.gradeFix(ctx, t, dir) })
 	rec.Seconds, rec.Usage, rec.Reply = time.Since(start).Seconds(), res.Usage, tail(res.Summary, 600)
+	if errors.Is(err, ErrLeak) {
+		return refuse(err)
+	}
 	if err != nil {
 		return rec, err
 	}

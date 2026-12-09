@@ -366,3 +366,15 @@ cut at the same base or one run per base (follow-up). A leak, a missing base or 
 (`fixpeer_test.go`, fake peer, tiny repository): the peer arm sends `mcp` and grades the returned patch
 with the fix's own tests; a leak is refused in setup before any peer call; the without-ahto arm runs the
 host agent and calls no peer. No model, peer or server was run.
+
+Revised in PR 1250 (2026-12-09, after review): the cut is per base commit, not per repository. One cut at
+the oldest task left a repository's newer tasks without a base, and one cut at a newer base holds an older
+task's fix. `setupFixPeer` now calls `CutLake` once per fix task into its own lake, `-peer-lake/<task id>`,
+so every task has its base and no task has its fix (`NoLeakLake` stays true per task). Cost: 12 cuts for
+the 12 tasks instead of 3. Measured on the Mac with a two-commit repository: 1.2 s and 160 KB a cut
+(mostly fixed cost). Estimated for the real repositories (go-humanize, pflag, python-humanize, each a few
+thousand commits): a crawl and parse of that history per cut, seconds to tens of seconds and tens of MB,
+so under 10 minutes and under 1 GB for 12 cuts; not measured. A refusal (a lake that leaks the fix, or
+no cut) is a row with `outcome: refused`: not a pass or a fail, left out of the report's stats, and not
+counted toward the stop after three failures. Real failures (a peer error, a peer without
+`sandbox_mcp`) are still unrecorded infra errors and still stop the run after three in a row.
