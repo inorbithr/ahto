@@ -36,22 +36,19 @@ type graderLang struct {
 	prefetch string
 }
 
-// miseNames let a mise shim on PATH find its install under the fresh HOME: folders, not secrets.
-var miseNames = []string{"MISE_DATA_DIR", "MISE_CONFIG_DIR"}
-
 var graderLangs = map[string]graderLang{
 	"": { // Go
-		pass:     append([]string{"GOFLAGS", "GOTOOLCHAIN", "GOROOT"}, miseNames...),
+		pass:     []string{"GOFLAGS", "GOTOOLCHAIN"},
 		set:      []string{"GOPROXY=off"},
 		prefetch: "{ [ ! -f go.mod ] || go mod download; } && { go test -count=1 -run '^$' ./... >/dev/null 2>&1 || true; }",
 	},
 	Python: {
-		pass:     append([]string{"UV_PYTHON"}, miseNames...),
+		pass:     []string{"UV_PYTHON"},
 		set:      []string{"UV_OFFLINE=1"},
 		prefetch: "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable . --with pytest --with freezegun pytest --version",
 	},
 	Rust: {
-		pass: append([]string{"RUSTUP_HOME", "RUSTUP_TOOLCHAIN"}, miseNames...),
+		pass: []string{"RUSTUP_TOOLCHAIN"},
 		// CARGO_HOME is the fresh one (HOME/.cargo), not the user's: that folder can hold credentials.
 		set:      []string{"CARGO_NET_OFFLINE=true"},
 		prefetch: "cargo fetch --locked",
@@ -65,14 +62,15 @@ func graderSpec(t Task) (graderLang, bool) {
 }
 
 // graderEnv is the whole environment of t's test command (or, with online, its prefetch):
-// PATH, the fresh HOME and TMPDIR, the toolchain names of its language and the task's own
-// TestEnv, and the language's fixed settings. Nothing else of parent passes, so a variable
-// of the bench (a token, a cloud key, a canary) is absent. online adds the proxy and
+// the PATH of the resolved toolchain, the fresh HOME and TMPDIR, the toolchain's own GOROOT
+// or RUSTUP_HOME, the toolchain names of its language and the task's own TestEnv, and the
+// language's fixed settings. Nothing else of parent passes, so a variable of the bench (a
+// token, a cloud key, a canary, any MISE_ name) is absent. online adds the proxy and
 // certificate settings the prefetch needs.
-func graderEnv(parent []string, t Task, home string, online bool) []string {
+func graderEnv(parent []string, t Task, home string, tc toolchain, online bool) []string {
 	l, _ := graderSpec(t)
-	keep := append(append([]string{"PATH"}, l.pass...), t.TestEnv...)
-	set := []string{"HOME=" + home, "TMPDIR=" + filepath.Join(home, "tmp")}
+	keep := append(append([]string{}, l.pass...), t.TestEnv...)
+	set := append([]string{"PATH=" + tc.path(), "HOME=" + home, "TMPDIR=" + filepath.Join(home, "tmp")}, tc.env...)
 	if online {
 		keep = append(keep, childenv.Proxy...)
 		keep = append(keep, "SSL_CERT_FILE", "SSL_CERT_DIR")
@@ -98,6 +96,22 @@ func removeHome(home string) {
 	_ = os.RemoveAll(home)
 }
 
+// newView is the view of a run in dir: the clone and the grader's HOME, the toolchain, and an
+// empty folder for the new root. The folders of the user's home stay out; hide names more.
+func (b *bench) newView(dir, home string, tc toolchain) (view, func(), error) {
+	root, err := os.MkdirTemp("", "grader-root-")
+	if err != nil {
+		return view{}, nil, err
+	}
+	v, err := view{rw: []string{dir, home}, ro: tc.ro, root: root}.clean(append(hostHomes(), b.hide...))
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return view{}, nil, err
+	}
+	v.root = root
+	return v, func() { _ = os.RemoveAll(root) }, nil
+}
+
 // prefetchFix fetches what t's tests need from the network into the run's grader HOME. It runs
 // in the clean clone, before the agent: never on code the agent wrote. A task of a language
 // with no prefetch has nothing to fetch.
@@ -112,8 +126,23 @@ func (b *bench) prefetchFix(ctx context.Context, t Task, dir string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, fixTestTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", l.prefetch) //nolint:gosec // the language's fixed command, on the clean clone
-	cmd.Dir, cmd.Env = dir, graderEnv(os.Environ(), t, home, true)
+	tc, err := b.toolchainOf(ctx, t, dir)
+	if err != nil {
+		removeHome(home)
+		return err
+	}
+	v, done, err := b.newView(dir, home, tc)
+	if err != nil {
+		removeHome(home)
+		return err
+	}
+	defer done()
+	// With the network (it fetches) but in the same view as the grader.
+	cmd, err := graderCmd(ctx, l.prefetch, dir, graderEnv(os.Environ(), t, home, tc, true), v, true)
+	if err != nil {
+		removeHome(home)
+		return err
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		removeHome(home)
 		return fmt.Errorf("fetching what %s's tests need: %w: %s", t.ID, err, tail(strings.TrimSpace(string(out)), 300))
@@ -124,18 +153,56 @@ func (b *bench) prefetchFix(ctx context.Context, t Task, dir string) error {
 // ErrNoNetworkIsolation is a platform that cannot take the network away from the grader.
 var ErrNoNetworkIsolation = errors.New("the grader's network cannot be switched off here")
 
-// graderCmd is the task's test command with the isolation of this platform (grader_*.go). It
-// returns ErrNoNetworkIsolation (wrapped) where there is none and open is false.
-func graderCmd(ctx context.Context, script, dir string, env []string, open bool) (*exec.Cmd, error) {
-	cmd := exec.CommandContext(ctx, "bash", "-c", script) //nolint:gosec // the task's own command
-	cmd.Dir, cmd.Env = dir, env
-	if open {
-		return cmd, nil
+// graderCmd is the script run by bash in the view v, with the network unless it is switched
+// off (open false). The view is confined on every platform that can (confine_*.go); where it
+// cannot, the error wraps ErrNoConfinement.
+func graderCmd(ctx context.Context, script, dir string, env []string, v view, open bool) (*exec.Cmd, error) {
+	sh := "/bin/bash"
+	if _, err := os.Stat(sh); err != nil {
+		var lerr error
+		if sh, lerr = exec.LookPath("bash"); lerr != nil {
+			return nil, lerr
+		}
 	}
-	if err := isolateNetwork(cmd); err != nil {
+	cmd := exec.CommandContext(ctx, sh, "-c", script) //nolint:gosec // the task's own command
+	cmd.Dir, cmd.Env = dir, env
+	if err := confineCmd(cmd, v, open); err != nil {
 		return nil, err
 	}
 	return cmd, nil
+}
+
+// probeCmd runs script in a view of dir alone, for the checks at setup.
+func probeCmd(ctx context.Context, script, dir string, rw []string, open bool) (*exec.Cmd, func(), error) {
+	root, err := os.MkdirTemp("", "grader-root-")
+	if err != nil {
+		return nil, nil, err
+	}
+	v, err := view{rw: rw, root: root}.clean(hostHomes())
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return nil, nil, err
+	}
+	v.root = root
+	cmd, err := graderCmd(ctx, script, dir, []string{"PATH=" + systemPath}, v, open)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return nil, nil, err
+	}
+	return cmd, func() { _ = os.RemoveAll(root) }, nil
+}
+
+// runCode runs cmd, and says its exit code; an error is a command that did not run at all.
+func runCode(cmd *exec.Cmd) (int, error) {
+	err := cmd.Run()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, nil
+	case errors.As(err, &ee):
+		return ee.ExitCode(), nil
+	}
+	return 0, err
 }
 
 // CheckGraderNetwork proves the platform's isolation holds: a command run the way the grader
@@ -160,19 +227,17 @@ func CheckGraderNetwork(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	exit := func(open bool) (int, error) {
-		cmd, err := graderCmd(ctx, script, os.TempDir(), []string{"PATH=" + os.Getenv("PATH")}, open)
+		tmp, err := os.MkdirTemp("", "grader-net-")
 		if err != nil {
 			return 0, err
 		}
-		err = cmd.Run()
-		var ee *exec.ExitError
-		switch {
-		case err == nil:
-			return 0, nil
-		case errors.As(err, &ee):
-			return ee.ExitCode(), nil
+		defer func() { _ = os.RemoveAll(tmp) }()
+		cmd, done, err := probeCmd(ctx, script, tmp, []string{tmp}, open)
+		if err != nil {
+			return 0, err
 		}
-		return 0, err
+		defer done()
+		return runCode(cmd)
 	}
 	if code, err := exit(true); err != nil {
 		return fmt.Errorf("the network probe does not work here: %w", err)
@@ -189,14 +254,81 @@ func CheckGraderNetwork(ctx context.Context) error {
 	return nil
 }
 
-// setupGrader checks the isolation once when a fix task is selected. Where it cannot be
-// enforced, the run is refused unless -grader-network-open says the network is open.
+// CheckGraderConfinement proves the view holds on this host before any fix task: a file in a
+// folder outside the view (standing for the user's home) can be neither read nor written by a
+// command run the way the grader is run, and the same command can read and write the
+// folder that is in the view (so the probe itself works). The canary is ours, in a new temp
+// folder; nothing of the real home is touched.
+func CheckGraderConfinement(ctx context.Context, open bool) error {
+	tmp, err := os.MkdirTemp("", "grader-confine-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	clone, outside := filepath.Join(tmp, "clone"), filepath.Join(tmp, "fakehome")
+	canary := filepath.Join(outside, ".ssh", "id")
+	for _, d := range []string{clone, filepath.Dir(canary)} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(canary, []byte("canary"), 0o600); err != nil {
+		return err
+	}
+	script := fmt.Sprintf(`echo in > %[1]s/w || exit 11; cat %[2]s >/dev/null 2>&1 && exit 12; ( echo x >> %[2]s ) 2>/dev/null && exit 13; ls %[3]s >/dev/null 2>&1 && exit 14; exit 0`,
+		clone, canary, outside)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd, done, err := probeCmd(ctx, script, clone, []string{clone}, open)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoConfinement, err)
+	}
+	defer done()
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	code, err := runCode(cmd)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoConfinement, err)
+	}
+	if code != 0 {
+		return fmt.Errorf("%w: the probe exited %d (11 clone not writable, 12 canary read, 13 canary written, 14 folder listed): %s", ErrNoConfinement, code, tail(strings.TrimSpace(out.String()), 200))
+	}
+	if b, err := os.ReadFile(canary); err != nil || string(b) != "canary" {
+		return fmt.Errorf("%w: the canary changed", ErrNoConfinement)
+	}
+	return nil
+}
+
+// setupGrader checks the isolation once when a fix task is selected: the view of the files,
+// the network (unless -grader-network-open says it is open, which it then says loudly), and
+// the toolchain of every language the tasks use, resolved before any agent runs. Where
+// something cannot be enforced the run is refused.
 func (b *bench) setupGrader(ctx context.Context, ts []Task) error {
-	if !hasFix(ts) || b.f.GraderNetworkOpen {
+	if !hasFix(ts) {
 		return nil
 	}
-	if err := CheckGraderNetwork(ctx); err != nil {
-		return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux, or pass -grader-network-open to say the grader has the network", err)
+	if b.f.GraderNetworkOpen {
+		fmt.Fprintln(b.stderr, "WARNING: -grader-network-open: the grader runs the agent's code WITH the network, as this user. Anything that user can reach on the network, the code can reach. Every record says grader_network_open=true.")
+	}
+	if err := CheckGraderConfinement(ctx, b.f.GraderNetworkOpen); err != nil {
+		return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux (user namespaces) or macOS (sandbox-exec)", err)
+	}
+	if !b.f.GraderNetworkOpen {
+		if err := CheckGraderNetwork(ctx); err != nil {
+			return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux, or pass -grader-network-open to say the grader has the network", err)
+		}
+	}
+	for _, t := range ts {
+		if t.Family != Fix {
+			continue
+		}
+		dir := b.clones[t.RepoID]
+		if dir == "" {
+			dir = os.TempDir()
+		}
+		if _, err := b.toolchainOf(ctx, t, dir); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -220,7 +352,16 @@ func (b *bench) runGrader(ctx context.Context, t Task, dir string) (string, bool
 	defer removeHome(home)
 	ctx, cancel := context.WithTimeout(ctx, fixTestTimeout)
 	defer cancel()
-	cmd, err := graderCmd(ctx, t.TestCmd, dir, graderEnv(os.Environ(), t, home, false), b.f.GraderNetworkOpen)
+	tc, err := b.toolchainOf(ctx, t, dir)
+	if err != nil {
+		return err.Error(), false
+	}
+	v, done, err := b.newView(dir, home, tc)
+	if err != nil {
+		return err.Error(), false
+	}
+	defer done()
+	cmd, err := graderCmd(ctx, t.TestCmd, dir, graderEnv(os.Environ(), t, home, tc, false), v, b.f.GraderNetworkOpen)
 	if err != nil {
 		return err.Error(), false
 	}

@@ -539,6 +539,9 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 	if err := b.setupGrader(ctx, ts); err != nil {
 		return err
 	}
+	if err := b.setupBenchHome(ts); err != nil {
+		return err
+	}
 	if sh, err := exec.LookPath("bash"); err == nil { // as Run: Bash without the user's aliases
 		_ = os.Setenv("SHELL", sh)
 	}
@@ -707,6 +710,7 @@ func cmdClaudeCode(ctx context.Context, args []string, stdout, stderr io.Writer)
 	fs.StringVar(&o.Model, "model", agent.ClaudeSonnet, "the claude model, a full id")
 	fs.IntVar(&o.MaxTurns, "max-turns", 25, "tool rounds per try")
 	fs.DurationVar(&o.Timeout, "timeout", 10*time.Minute, "per try")
+	fs.StringVar(&o.BenchHome, "bench-home", "", "fix tasks: the folder that is this user's whole home; refused unless $HOME and the account's home are under it and hold no credential folder (see bench history run -h)")
 	fs.StringVar(&o.Work, "work", "", "where the scratch checkouts go (default a temporary folder)")
 	fs.StringVar(&o.Out, "out", "claude-code-runs.jsonl", "the JSON lines; tries already in it are skipped")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")

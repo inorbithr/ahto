@@ -100,6 +100,8 @@ type Record struct {
 	Error   string         `json:"error,omitempty"`
 	Answer  string         `json:"answer"`
 	Pass    bool           `json:"pass"`
+	// GraderNetworkOpen is true when the run's grader had the network (-grader-network-open).
+	GraderNetworkOpen bool `json:"grader_network_open,omitempty"`
 	// Outcome is "refused" for a run the bench would not start (the peer's lake leaks the fix):
 	// neither a pass nor a fail, left out of the report's stats. Empty is a graded run.
 	Outcome string `json:"outcome,omitempty"`
@@ -168,6 +170,11 @@ type RunOptions struct {
 	// GraderNetworkOpen says the fix family's grader may use the network. Without it the
 	// grader runs with no network (grader.go) and the bench refuses where that cannot be enforced.
 	GraderNetworkOpen bool
+	// BenchHome is the folder that is the bench user's whole home. A fix task starts the
+	// agent on this host, as this user, so the run is refused unless $HOME and the account
+	// database's home are both under it and no credential folder of the user's is in it
+	// (checkBenchHome).
+	BenchHome string
 }
 
 // writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
@@ -208,6 +215,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&o.ScratchLake, "scratch-lake", "", "fix tasks: a folder of your own (mode 0700) where each files_git_ahto run gets its own scratch gateway on this host, with p2p off and no node key, serving the task's cut and nothing else; its folder and process are removed after the run (RFC 0031, issue 1355)")
 	fs.StringVar(&o.ScratchBin, "scratch-bin", "", "the ahto binary the scratch gateways run (default this one)")
 	fs.BoolVar(&o.GraderNetworkOpen, "grader-network-open", false, "fix tasks: the grader's test command keeps the network; without this it runs with none, and the bench refuses where that cannot be enforced")
+	fs.StringVar(&o.BenchHome, "bench-home", "", "fix tasks: the folder that is this user's whole home; the run is refused unless $HOME and the account's home are under it and the home holds no .ssh, .aws, .gnupg, .netrc, .claude or other credential folder, and CLAUDE_CONFIG_DIR is under it")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -337,6 +345,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		return err
 	}
 	if err := b.setupGrader(ctx, ts); err != nil {
+		return err
+	}
+	if err := b.setupBenchHome(ts); err != nil {
 		return err
 	}
 	if err := b.setupScratch(ts); err != nil {
@@ -550,6 +561,9 @@ type bench struct {
 	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
 	// newAgent makes an agent with the MCP servers given; the scratch arm gives each run its own.
 	newAgent func(map[string]agent.MCPServer) (agent.Agent, error)
+	toolMu   sync.Mutex
+	tools    map[string]toolchain // a fix task's language to the toolchain resolved for its grader
+	hide     []string             // folders besides the user's home the grader's view must never hold (tests)
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -613,7 +627,7 @@ func (b *bench) ahtoDenied() []string {
 // run does one run. A run that failed before the model answered (no reply and no usage:
 // a limit, a crash, the network) is infra and is not recorded, so it is run again later.
 func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, error) {
-	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC()}
+	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC(), GraderNetworkOpen: b.f.GraderNetworkOpen}
 	at, a := b.task(t, arm)
 	var check func() error
 	if t.Family == Fix {

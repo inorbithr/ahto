@@ -59,6 +59,9 @@ func TestFixPeerWithAhtoArmDispatchesAndGrades(t *testing.T) {
 	if !rec.Pass || rec.Reply != "fixed it" || len(plain.Tasks) != 0 {
 		t.Errorf("record %+v, host agent runs %d; want a pass from the peer and no host run", rec, len(plain.Tasks))
 	}
+	if !rec.GraderNetworkOpen {
+		t.Error("the record does not say the grader's network was open")
+	}
 	q := peer.got[0]
 	if !q.GetMcp() || q.GetOn() != "box" || q.GetRepoUrl() != "https://github.com/acme/f.git" || q.GetCommit() != task.Commit || q.GetPrompt() != task.Text {
 		t.Errorf("the run asked for %v", q)

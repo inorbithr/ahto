@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -40,6 +41,8 @@ func TestGraderEnvIsAnAllowList(t *testing.T) {
 	t.Setenv("GOFLAGS", "-count=1")
 	t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
 	t.Setenv("MISE_GITHUB_TOKEN", "mise")
+	t.Setenv("MISE_DATA_DIR", "/real/mise/data")
+	t.Setenv("MISE_CONFIG_DIR", "/real/mise/config")
 	realHome := os.Getenv("HOME")
 	work := t.TempDir()
 	dir := filepath.Join(work, "fix-1")
@@ -52,7 +55,7 @@ func TestGraderEnvIsAnAllowList(t *testing.T) {
 		t.Fatalf("grader failed: %s", ans)
 	}
 	got := envNames(t, filepath.Join(dir, "env.out"))
-	for _, n := range []string{"AHTO_TEST_CANARY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "MISE_GITHUB_TOKEN", "HTTPS_PROXY", "USER", "SSH_AUTH_SOCK"} {
+	for _, n := range []string{"AHTO_TEST_CANARY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "MISE_GITHUB_TOKEN", "MISE_DATA_DIR", "MISE_CONFIG_DIR", "HTTPS_PROXY", "USER", "SSH_AUTH_SOCK"} {
 		if _, ok := got[n]; ok {
 			t.Errorf("%s reached the grader", n)
 		}
@@ -63,7 +66,7 @@ func TestGraderEnvIsAnAllowList(t *testing.T) {
 	if got["GOFLAGS"] != "-count=1" || got["GOPROXY"] != "off" {
 		t.Errorf("toolchain names: GOFLAGS=%q GOPROXY=%q", got["GOFLAGS"], got["GOPROXY"])
 	}
-	allowed := []string{"PATH", "HOME", "TMPDIR", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "GOROOT", "MISE_DATA_DIR", "MISE_CONFIG_DIR", "PWD", "OLDPWD", "SHLVL", "_"}
+	allowed := []string{"PATH", "HOME", "TMPDIR", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "GOROOT", "PWD", "OLDPWD", "SHLVL", "_"}
 	for n := range got {
 		if !slices.Contains(allowed, n) {
 			t.Errorf("unexpected %s in the grader's environment", n)
@@ -78,11 +81,11 @@ func TestGraderEnvIsAnAllowList(t *testing.T) {
 func TestGraderEnvPerLanguage(t *testing.T) {
 	parent := []string{"PATH=/bin", "HOME=/real", "CARGO_HOME=/real/.cargo", "RUSTUP_HOME=/r", "UV_PYTHON=3.13", "MY_TOOL=1", "TOKEN=t"}
 	has := func(env []string, kv string) bool { return slices.Contains(env, kv) }
-	rust := graderEnv(parent, Task{Lang: Rust}, "/h", false)
-	if has(rust, "CARGO_HOME=/real/.cargo") || has(rust, "HOME=/real") || !has(rust, "RUSTUP_HOME=/r") || !has(rust, "CARGO_NET_OFFLINE=true") || !has(rust, "HOME=/h") {
+	rust := graderEnv(parent, Task{Lang: Rust}, "/h", toolchain{bins: []string{"/tc/bin"}, env: []string{"RUSTUP_HOME=/tc/rustup"}}, false)
+	if has(rust, "CARGO_HOME=/real/.cargo") || has(rust, "HOME=/real") || has(rust, "RUSTUP_HOME=/r") || !has(rust, "RUSTUP_HOME=/tc/rustup") || !has(rust, "PATH=/tc/bin:"+systemPath) || !has(rust, "CARGO_NET_OFFLINE=true") || !has(rust, "HOME=/h") {
 		t.Errorf("rust env %v", rust)
 	}
-	py := graderEnv(parent, Task{Lang: Python, TestEnv: []string{"MY_TOOL"}}, "/h", false)
+	py := graderEnv(parent, Task{Lang: Python, TestEnv: []string{"MY_TOOL"}}, "/h", toolchain{}, false)
 	if !has(py, "UV_PYTHON=3.13") || !has(py, "UV_OFFLINE=1") || !has(py, "MY_TOOL=1") || has(py, "TOKEN=t") {
 		t.Errorf("python env %v", py)
 	}
@@ -186,7 +189,8 @@ func TestGraderHasNoNetwork(t *testing.T) {
 
 // Where the isolation does not work the bench refuses a fix task, and the flag lifts it.
 func TestSetupGraderRefusesWithoutIsolation(t *testing.T) {
-	b := &bench{f: RunOptions{}}
+	var warned bytes.Buffer
+	b := &bench{f: RunOptions{}, stderr: &warned}
 	fix := []Task{{ID: "f", Family: Fix}}
 	if err := b.setupGrader(context.Background(), []Task{{ID: "l", Family: Lookup}}); err != nil {
 		t.Errorf("no fix task, no check: %v", err)
@@ -194,6 +198,9 @@ func TestSetupGraderRefusesWithoutIsolation(t *testing.T) {
 	b.f.GraderNetworkOpen = true
 	if err := b.setupGrader(context.Background(), fix); err != nil {
 		t.Errorf("-grader-network-open: %v", err)
+	}
+	if !strings.Contains(warned.String(), "WARNING: -grader-network-open") {
+		t.Errorf("no loud warning: %q", warned.String())
 	}
 	b.f.GraderNetworkOpen = false
 	err := b.setupGrader(context.Background(), fix)

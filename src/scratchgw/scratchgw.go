@@ -109,14 +109,17 @@ func Start(ctx context.Context, o Options) (*Gateway, error) {
 	procgroup.Kill(cmd) // cancelling cctx kills the whole group
 	procgroup.DieWithParent(cmd)
 	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Start(); err != nil {
+	// Started from a goroutine that holds its thread while the child runs: Pdeathsig fires
+	// when that thread exits.
+	waited, err := procgroup.StartHeld(cmd)
+	if err != nil {
 		cancel()
 		return nil, err
 	}
 	pidFile := filepath.Join(o.Dir, PIDFile)
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 	g := &Gateway{URL: "http://" + addr, Addr: addr, cancel: cancel, done: make(chan struct{}), out: out, pidFile: pidFile}
-	go func() { _ = cmd.Wait(); close(g.done) }()
+	go func() { <-waited; close(g.done) }()
 	if err := g.waitReady(ctx, o.Wait); err != nil {
 		g.Stop()
 		return nil, fmt.Errorf("%w; the last lines of the gateway log (peer ids masked):\n%s", err, LogTail(out.String(), 5))
