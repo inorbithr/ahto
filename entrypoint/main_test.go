@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,5 +95,13 @@ func TestNamesLocations(t *testing.T) {
 	}
 	if namesLocations("") || namesLocations(filepath.Join(dir, "none.yaml")) {
 		t.Error("namesLocations is true with no file")
+	}
+}
+
+// A panic in the command ends the process with code 2 and no crash: runWith recovers it.
+func TestRunWithPanicExitsTwo(t *testing.T) {
+	code := runWith([]string{"ahto", "serve"}, func(context.Context) error { panic("kaput") })
+	if code != 2 {
+		t.Errorf("code = %d", code)
 	}
 }

@@ -49,7 +49,7 @@ func beginRestarts(ctx context.Context, cfg Settings, listen string) (context.Co
 	case rep.Loop:
 		log.Error().Int("restarts_recent", rep.Recent).Str("last_unclean_stop", rep.LastUncleanText()).Msg(rep.Message())
 	case rep.Unclean():
-		log.Warn().Int("restarts_recent", rep.Recent).Str("last_unclean_stop", rep.LastUncleanText()).Msg("startup: the last run ended with no clean stop")
+		log.Warn().Int("restarts_recent", rep.Recent).Str("last_unclean_stop", rep.LastUncleanText()).Str("cause", rep.Cause()).Msg("startup: the last run ended with no clean stop")
 	}
 	run.Beat()
 	return context.WithValue(ctx, restartsKey{}, rep), run
