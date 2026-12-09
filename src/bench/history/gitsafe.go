@@ -49,7 +49,21 @@ func safeGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
 var cloneConfigKeys = []string{
 	"core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
 	"core.ignorecase", "core.precomposeunicode", "core.symlinks", "extensions.objectformat",
+	// what `git clone` of the bench's own clone adds (runFix, gradePatch): the source's path. No
+	// git of the bench fetches from it; a url.*.insteadOf rewrite is still refused.
+	"remote.origin.url", "remote.origin.fetch",
 }
+
+// cloneEntries are the entries of .git that git init, git clone, a fetch and a checkout write.
+// Anything else (commondir, gitdir, worktrees, modules, shallow, config.worktree) points git at
+// files outside the clone or changes how it reads its objects, and is refused.
+var cloneEntries = []string{
+	"HEAD", "config", "description", "hooks", "info", "objects", "refs", "branches", "index",
+	"packed-refs", "logs", "FETCH_HEAD", "ORIG_HEAD", "COMMIT_EDITMSG",
+}
+
+// objectsRedirects are files under .git/objects that make git read objects from elsewhere.
+var objectsRedirects = []string{"info/alternates", "info/http-alternates"}
 
 // checkCloneConfig refuses a clone whose .git is not a plain folder or whose config holds a key
 // git init does not write: a filter, a textconv, an include, an fsmonitor, a hook path, a URL
@@ -59,6 +73,20 @@ func checkCloneConfig(ctx context.Context, dir string) error {
 	if fi, err := os.Lstat(gd); err != nil || !fi.IsDir() {
 		return fmt.Errorf("%s: .git is not a plain folder", dir)
 	}
+	es, err := os.ReadDir(gd)
+	if err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	for _, e := range es {
+		if !slices.Contains(cloneEntries, e.Name()) {
+			return fmt.Errorf("%s: .git holds %q, which git init does not write", dir, e.Name())
+		}
+	}
+	for _, r := range objectsRedirects {
+		if _, err := os.Lstat(filepath.Join(gd, "objects", filepath.FromSlash(r))); err == nil {
+			return fmt.Errorf("%s: .git/objects/%s names objects elsewhere", dir, r)
+		}
+	}
 	cmd := exec.CommandContext(ctx, "git", "config", "--file", filepath.Join(gd, "config"), "--list", "--name-only") //nolint:gosec // our own fixed arguments
 	cmd.Env = safeGitEnv(os.Environ())
 	out, err := cmd.Output()
@@ -66,9 +94,19 @@ func checkCloneConfig(ctx context.Context, dir string) error {
 		return fmt.Errorf("%s: reading the clone's config: %w", dir, err)
 	}
 	for k := range strings.FieldsSeq(string(out)) {
-		if !slices.Contains(cloneConfigKeys, strings.ToLower(k)) {
+		if !allowedConfigKey(k) {
 			return fmt.Errorf("%s: the clone's config holds %q, which git init does not write", dir, k)
 		}
 	}
 	return nil
+}
+
+// allowedConfigKey is true for a key git init or git clone writes: cloneConfigKeys, and the
+// branch.<name>.remote and branch.<name>.merge of a clone of a source that has a branch.
+func allowedConfigKey(k string) bool {
+	k = strings.ToLower(k)
+	if slices.Contains(cloneConfigKeys, k) {
+		return true
+	}
+	return strings.HasPrefix(k, "branch.") && (strings.HasSuffix(k, ".remote") || strings.HasSuffix(k, ".merge"))
 }

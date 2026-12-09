@@ -50,8 +50,25 @@ func (b *bench) runFix(ctx context.Context, rec Record, t Task, at agent.Task, a
 // gradeFix puts the fix commit's test files over the run's copy (writeUnder: the agent made
 // that folder, so no link in it is followed) and runs the task's test command there. It passes when the command exits zero; the answer is what it printed last.
 func (b *bench) gradeFix(ctx context.Context, t Task, dir string) (string, bool) {
+	// First that no process of the account is left (a setsid leftover of the agent could plant
+	// after the walks), then the account again, then the walks of everything the grader binds
+	// read-write: the clone and the run's HOME folders.
+	if err := refuseOtherProcesses(); err != nil {
+		return err.Error(), false
+	}
+	if err := b.recheckHome(); err != nil {
+		return err.Error(), false
+	}
 	if err := refuseHardLinks(dir); err != nil {
 		return err.Error(), false
+	}
+	b.homeMu.Lock()
+	root := b.homes[dir]
+	b.homeMu.Unlock()
+	if root != "" {
+		if err := refuseHardLinks(root); err != nil {
+			return err.Error(), false
+		}
 	}
 	mirror := mirrorOf(b.f.Lake, t).dir
 	for _, p := range t.Tests {
@@ -277,16 +294,19 @@ func writeUnder(root, rel string, data []byte) error {
 	return f.Close()
 }
 
-// refuseHardLinks walks the clone and refuses any regular file with more than one name. The
+// refuseHardLinks walks dir and refuses any regular file with more than one name, and anything
+// that is not a regular file, a folder or a symbolic link (a socket, a FIFO, a device). The
 // agent's Bash can hard-link a file of the account into the clone (link(2) needs no write access
 // to the file), and the grader binds the clone read-write, so the file could then be changed
-// through its second name. Symbolic links are not followed (the walk does not enter them).
+// through its second name; a socket or FIFO in it could be a way back to a process of the agent.
+// Symbolic links are not followed (the walk does not enter them).
 func refuseHardLinks(dir string) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.Type().IsRegular() {
+		switch t := d.Type(); {
+		case t.IsRegular():
 			fi, err := d.Info()
 			if err != nil {
 				return err
@@ -294,6 +314,9 @@ func refuseHardLinks(dir string) error {
 			if hardLinked(fi) {
 				return fmt.Errorf("%s has more than one name (a hard link): the clone is not graded", p)
 			}
+		case t.IsDir(), t&fs.ModeSymlink != 0:
+		default:
+			return fmt.Errorf("%s is a socket, pipe or device (%s): the clone is not graded", p, t.Type())
 		}
 		return nil
 	})

@@ -225,6 +225,9 @@ func (b *bench) newView(dir, home string, tc toolchain) (confine.View, error) {
 // in the clean clone, before the agent: never on code the agent wrote. A task of a language
 // with no prefetch has nothing to fetch.
 func (b *bench) prefetchFix(ctx context.Context, t Task, dir string) error {
+	if err := b.recheckHome(); err != nil { // before each task: the agent of the last one ran as this user
+		return err
+	}
 	l, ok := graderSpec(t)
 	if !ok || l.prefetch == "" {
 		return nil

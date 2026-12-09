@@ -580,7 +580,7 @@ under it; and none of `.ssh`, `.aws`, `.gnupg`, `.netrc`, `.git-credentials`, `.
 `.config/git/credentials`, `.docker`, `.kube`, `.npmrc`, `.azure`, `.claude`, `.claude.json`, `.codex`,
 `.config/claude`, `.local/share/keyrings` exists in either home (a `CLAUDE_CONFIG_DIR` that is itself
 `~/.claude` is the bench's own and allowed). The other option, giving the claude child the grader's view, was
-not built: on nevio-server a `bwrap` started inside a `bwrap` view fails ("No permissions to create new
+not built: on a Linux test host a `bwrap` started inside a `bwrap` view fails ("No permissions to create new
 namespace", 2026-12-09), and the CLI's Linux sandbox is bubblewrap; the subscription sign-in with only
 `CLAUDE_CONFIG_DIR` visible was not tried. The claude child still gets the filtered environment of before
 (`childenv`, minus `SSH_AUTH_SOCK` and `CLAUDE_CODE_OAUTH_TOKEN` through `agent.Task.DropEnv`). `Edit` and
@@ -595,11 +595,11 @@ Not confined:
   `sysctl`) is open; `sandbox-exec` is deprecated by Apple.
 - Linux needs `bwrap`; without it the grader is refused. On hosts that restrict unprivileged user
   namespaces with AppArmor, `bwrap` works only if the distribution's profile for it is present (it is on
-  nevio-server).
+  a Linux test host).
 - The toolchain's own files are readable to the grader (read-only), and `mise which` runs once with the
   bench's environment at setup, before any agent code.
 
-Decided: the first build called the namespaces directly (clone flags, mount, `pivot_root`). On nevio-server
+Decided: the first build called the namespaces directly (clone flags, mount, `pivot_root`). On a Linux test host
 (Ubuntu, `apparmor_restrict_unprivileged_userns=1`) it failed twice: exec of `/proc/self/exe` with a new mount
 namespace returned EACCES, and `mount` in the new namespace returned EACCES even with capabilities set.
 `bwrap` works there under its own AppArmor profile, so the Linux view is `bwrap`; the direct code was removed.
@@ -609,7 +609,7 @@ the scratch gateway from a goroutine that holds its OS thread until the child en
 
 Proof:
 
-- Package tests, Linux, nevio-server, 2026-12-09, `go test -tags=duckdb_arrow -race -count=1 -p 2
+- Package tests, Linux test host, 2026-12-09, `go test -tags=duckdb_arrow -race -count=1 -p 2
   ./src/bench/history/ ./src/scratchgw/ ./src/internal/confine/ ./src/internal/procgroup/`: all pass in 65 s
   with 53 MB in a scratch folder of its own (deleted) and 154 MB added to the existing Go build cache; loopback
   only; `-race` over a fresh build cache did not fit 2 GB (a build stopped by the run's own disk watch at 1.9 to 2.06 GB, four times, before any test ran).
@@ -837,7 +837,7 @@ Proof, Mac, 2026-12-09: `go test -tags=duckdb_arrow -race -count=2 ./src/bench/h
 `checkAccount` as a real dedicated account (no such account exists; the tests use fake homes); the Linux
 confinement job at this head.
 
-Draft owner steps for nevio-server (nothing is created; it needs an approved ask first):
+Draft owner steps for the Linux bench host (nothing is created; it needs an approved ask first):
 1. Create user `ahtobench`: `useradd --create-home --home-dir /home/ahtobench --shell /bin/bash
    --user-group ahtobench` (no `-G`), `chmod 0700 /home/ahtobench`, `passwd -l ahtobench`, no sudoers entry, no
    ssh keys. Check `id ahtobench` shows only its own group.
@@ -853,3 +853,88 @@ Draft owner steps for nevio-server (nothing is created; it needs an approved ask
    any run).
 5. Remove afterwards: end its processes (`pkill -u ahtobench`), `userdel -r ahtobench`, delete `/opt/ahtobench`,
    check `find / -xdev -nouser` and `getent passwd ahtobench` are empty.
+
+## Update 2026-12-09: the fourth security read (PR 1373)
+
+Asked: a fourth read found the code close (pass with narrow fixes) and the owner ask not ready. Six points,
+one head. Each line is a fact from the code or a test run on the Mac.
+
+1. Privilege (`benchguard.go`, `checkPrivilege`, called by `checkAccount` in `benchhome.go`): the account is
+   refused when its uid or euid is 0, when `CapEff` in `/proc/self/status` is not zero (a status with no
+   `CapEff` line is refused too), or when `sudo -n true` succeeds (`sudoSucceeds`; no `sudo` on PATH is
+   fine). Tests `TestCheckPrivilege`, `TestSudoSucceedsRunsSudo` (a fake `sudo` that checks its arguments).
+2. What the bench runs outside a view (`checkExecPaths`, `execPaths`, `recheckHome`): every PATH entry, the
+   bench binary, `-scratch-bin` and the programs found for `git`, `bwrap`, `bash`, `mise` and the claude
+   binary are refused when the running user owns or may write the file or any folder above it, and a
+   relative or empty PATH entry is refused. Install them root-owned. The allowed home entries `.local/bin`,
+   `.local/share/mise` and `.config/mise` are walked in full (`checkTree`): no socket, FIFO or device, no
+   set-uid or set-gid file, no link that does not resolve inside the home; under `.config/mise` a config
+   with `exec(`, `[hooks`, `_.source`, `_.file`, `_.path` or `[plugins` is refused (a denylist, best
+   effort). At setup the bench also snapshots `.local/bin`, `.config/mise`, `.bashrc`, `.bash_logout` and
+   `.profile` (content hash, mode, link target). Before each task (`prefetchFix`, which runs first for
+   every fix task, the scratch gateway start in `runFixScratch`, and `gradeFix`) `recheckHome` repeats the
+   account and executable checks and compares the snapshot: a planted `git`, `bwrap` or `mise`, or a changed
+   binary or config, refuses the task. Tests `TestCheckExecPaths`, `TestExecPathsNamesWhatTheBenchRuns`,
+   `TestHomeExecEntriesAreWalked`, `TestRecheckHomeCatchesAPlant`.
+3. Grading (`fix.go`): `refuseHardLinks` also refuses a socket, FIFO or device, and `gradeFix` walks the
+   run's HOME root (prefetch and grader HOME) as well as the clone. Before any walk, `gradeFix` calls
+   `refuseOtherProcesses` (`scanLeftovers`, reads `/proc/<pid>/status`): any process of the uid that is not
+   the bench, a descendant of it (the scratch gateway) or a zombie refuses the grading, so a `setsid`
+   leftover cannot plant after the walk; an unreadable or empty `/proc` refuses. Tests
+   `TestRefuseHardLinksSpecialFilesAndHome`, `TestScanLeftovers` (a fake `/proc`), `TestScanLeftoversReadsTheRealProc`
+   (Linux only; skipped on the Mac).
+4. Clone config (`gitsafe.go`, `checkCloneConfig`): refuses any top-level entry of `.git` that git does not
+   write (`cloneEntries`: so `commondir`, `gitdir`, `worktrees`, `modules`, `shallow` are refused) and
+   `objects/info/alternates` and `http-alternates`. `GIT_COMMON_DIR`, `GIT_DIR`, `GIT_OBJECT_DIRECTORY` and
+   `GIT_ALTERNATE_OBJECT_DIRECTORIES` never reach a bench git: `safeGitEnv` is an allow list of `PATH`,
+   `LANG`, `LC_*`. A real `git clone` writes `remote.origin.url` and `remote.origin.fetch` (and
+   `branch.<n>.remote`/`merge` for a source with a branch): they are now allowed and a test makes a real
+   `git clone` of both kinds of source and passes it. Call sites of `checkCloneConfig`: `checkClone` and
+   `gitOut` (`run.go`), which see the clones made by `git init` + fetch (`cloneAt`) and the claude-code arms'
+   clones; the fix run's `git clone` copies (`runFix`, `gradePatch`) are not passed through it today.
+   Test `TestCheckCloneConfigAcceptsGitCloneAndRefusesRedirects`.
+5. Validity: can the agent read the fix commits it is graded on? In the clone it works in, no: the clone is
+   made at the base (`cloneAt` fetches the base only) and copied with `git clone --no-hardlinks`; the fix
+   commit is not in either, there are no refs and no alternates. In the lake's mirror (`<lake>/git/<id>.git`),
+   yes for any process of the same account that can read the lake folder: the test reads the fix from the
+   mirror with a plain `git`. Evidence: `TestFixCommitIsNotInTheCloneButIsInTheMirrorTheAccountCanRead`
+   (`git cat-file -e <fix>` fails in the pin clone and the run copy; `cat-file -p <fix>` works in the
+   mirror). The plain arm's only guard is the CLI's `Read(/<lake>/**)` deny rule (`files`, `run.go`), which this
+   code does not test against a real `claude`; the scratch and peer arms serve a lake cut at the base
+   (`CutLake`, `ProbeServed`), but the full lake still sits on the host. So the owner step "the account
+   cannot read the full lake" is what makes the result valid; until then the bench result is not proof.
+   Also: `childenv.Tools` is an allow list (`childenv.go:44`: `Build(parent, keep)` keeps only the names in
+   `Base` and `Toolchain`, then drops names that read as a secret); `GO*` and `MISE_*` are prefix patterns, so
+   any `GO...` or `MISE_...` variable of the bench passes.
+
+Accepted risk, additions (the earlier list stays):
+- the write-token file beside the lake is readable by the account;
+- the open network reaches the LAN and cloud metadata addresses;
+- set-uid binaries of the host and the kernel's user-namespace surface are available to the account;
+- no CPU, memory or disk limit for the account;
+- processes, cron and `at` jobs the agent starts may outlive a task (the bench refuses to grade while one
+  is alive, but does not stop it from being made);
+- `/tmp` is shared with other users of the host;
+- whatever the agent reads from the lake goes to the model provider;
+- `/proc/<bench pid>/mem` is readable by the same uid where `ptrace_scope` is 0;
+- the toolchains under `.local/share/mise` and the caches `.cache/go-build`, `.cache/uv`, `.cache/mise` are
+  writable by the account; only their shape (toolchains) is checked, not their content;
+- the validity point above: the plain arm relies on a deny rule for the full lake.
+
+Owner steps, additions (R = needs root; N = no root):
+- R: an nftables rule blocking the account's loopback egress except the scratch gateway's port (the owner's
+  gateway and the model server listen on 127.0.0.1).
+- R: `hidepid=2` on `/proc` (or the equivalent), so the account does not see other users' processes.
+- R: a size-limited filesystem or a quota for the home and work folders.
+- R: start the bench with `systemd-run` with `MemoryMax`, `CPUQuota` and `TasksMax` set.
+- R: linger off for the account (`loginctl disable-linger`), the account in `/etc/cron.deny` and
+  `/etc/at.deny`.
+- R: a private `/tmp` for the unit (`PrivateTmp=yes`); a private primary group (`useradd --user-group`).
+- R: `sudo -l -U ahtobench` must show nothing; check and report it.
+- R: the home mounted `nosuid`.
+- R: a root-owned PATH: the bench and scratch binaries, claude, `git`, `bwrap`, `mise` and every PATH folder
+  owned by root and not writable by the account (the bench now refuses otherwise).
+- R: the lake readable by root only, if the bench can be given a copy for the account (the validity point);
+  until it is, say so in the ask.
+- N: run the bench as that account only through a system unit, not a login shell, so there is no user manager
+  or other process of the account besides the bench.

@@ -10,11 +10,12 @@ package history
 // rounds showed an unconfined agent on a shared account cannot be made safe by a denylist. The claude
 // child can read the bench home, its CLAUDE_CONFIG_DIR (the subscription sign-in) included, and
 // what it reads goes to the model API: an accepted risk the owner sees in the run ask. The other
-// choice, confining the claude child with the grader's view, was not built: on nevio-server a
+// choice, confining the claude child with the grader's view, was not built: on a Linux test host a
 // bwrap started inside a bwrap view fails ("No permissions to create new namespace",
 // 2026-12-09), and the CLI's own sandbox on Linux is bubblewrap too.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -179,7 +180,8 @@ func relUnder(dir, p string) (string, bool) {
 
 // checkHomeAllowed lists home and refuses the first entry that is neither on the allowlist nor a
 // folder on the way to one. An entry on the allowlist must not be a link (a link to ~/.ssh
-// named .cache/mise would pass otherwise); what is under one is not looked at.
+// named .cache/mise would pass otherwise); what is under one is not looked at, except under
+// homeExecDirs (what the bench runs or reads as config), which checkTree walks.
 func checkHomeAllowed(home string, allow []string) error {
 	var walk func(rel string) error
 	walk = func(rel string) error {
@@ -198,6 +200,11 @@ func checkHomeAllowed(home string, allow []string) error {
 			case slices.Contains(allow, r):
 				if fi.Mode()&os.ModeSymlink != 0 {
 					return fmt.Errorf("%s is a symbolic link: an allowed entry of the bench home must be real", p)
+				}
+				if slices.Contains(homeExecDirs, r) { // what the bench later runs or reads as config
+					if err := checkTree(home, p); err != nil {
+						return err
+					}
 				}
 			case slices.ContainsFunc(allow, func(a string) bool { return strings.HasPrefix(a, r+string(filepath.Separator)) }):
 				if !fi.IsDir() {
@@ -261,10 +268,14 @@ func checkXDG(env []string, benchHome string) error {
 
 func pathExists(p string) bool { _, err := os.Lstat(p); return err == nil }
 
-// checkAccount is the whole refusal of a run as this account: its home (checkBenchHome), its
-// groups (checkBenchGroups) and its XDG variables (checkXDG). The flow tests swap it
+// checkAccount is the whole refusal of a run as this account: its privilege (checkPrivilege: not
+// root, no capability, no passwordless sudo), its home (checkBenchHome), its groups
+// (checkBenchGroups) and its XDG variables (checkXDG). The flow tests swap it
 // (unconfinedForTest); the tests about the checks never do.
 var checkAccount = func(benchHome string, own []string) error {
+	if err := checkPrivilegeNow(context.Background()); err != nil {
+		return err
+	}
 	var pw, primary string
 	var ids []string
 	if u, err := user.Current(); err == nil {
@@ -296,9 +307,15 @@ func (b *bench) setupBenchHome(ts []Task) error {
 	if !hasFix(ts) {
 		return nil
 	}
-	own := []string{b.f.Work, b.f.Out, b.f.ScratchLake, b.f.Lake, b.f.FixPeer.LakeDir}
-	if err := checkAccount(b.f.BenchHome, own); err != nil {
+	if err := b.checkRunAccount(); err != nil {
 		return fmt.Errorf("fix tasks: %w", err)
+	}
+	if bh, err := filepath.EvalSymlinks(b.f.BenchHome); err == nil && b.f.BenchHome != "" {
+		snap, err := snapshotHome(bh)
+		if err != nil {
+			return fmt.Errorf("fix tasks: the bench home: %w", err)
+		}
+		b.homeSnap, b.homeSnapRoot = snap, bh
 	}
 	return nil
 }

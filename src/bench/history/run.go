@@ -601,13 +601,15 @@ type bench struct {
 	guarded bool
 	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
 	// newAgent makes an agent with the MCP servers given; the scratch arm gives each run its own.
-	newAgent func(map[string]agent.MCPServer) (agent.Agent, error)
-	toolMu   sync.Mutex
-	tools    map[string]toolchain // a fix task's language to the toolchain resolved for its grader
-	sealed   atomic.Bool          // set once the toolchains are resolved (setupGrader) or an agent has run: nothing is resolved after
-	homeMu   sync.Mutex
-	homes    map[string]string // a clone folder to the private root of its run's HOME folders (grader.go)
-	hide     []string          // folders besides the user's home the grader's view must never hold (tests)
+	newAgent     func(map[string]agent.MCPServer) (agent.Agent, error)
+	toolMu       sync.Mutex
+	tools        map[string]toolchain // a fix task's language to the toolchain resolved for its grader
+	sealed       atomic.Bool          // set once the toolchains are resolved (setupGrader) or an agent has run: nothing is resolved after
+	homeSnap     homeSnapshot         // the executables and configs of the bench home at setup (recheckHome)
+	homeSnapRoot string
+	homeMu       sync.Mutex
+	homes        map[string]string // a clone folder to the private root of its run's HOME folders (grader.go)
+	hide         []string          // folders besides the user's home the grader's view must never hold (tests)
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.

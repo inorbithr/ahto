@@ -249,11 +249,15 @@ func unconfinedForTest(t *testing.T) *confineLog {
 	t.Helper()
 	l := &confineLog{}
 	oldCmd, oldFiles, oldNet, oldOS, oldHome := confineCmd, checkConfinement, checkNetwork, hostOS, checkAccount
+	oldExec, oldProcs := checkExecPaths, refuseOtherProcesses
 	t.Cleanup(func() {
 		confineCmd, checkConfinement, checkNetwork, hostOS, checkAccount = oldCmd, oldFiles, oldNet, oldOS, oldHome
+		checkExecPaths, refuseOtherProcesses = oldExec, oldProcs
 	})
 	hostOS = "linux"
 	checkAccount = func(string, []string) error { return nil }
+	checkExecPaths = func([]string) error { return nil }
+	refuseOtherProcesses = func() error { return nil }
 	confineCmd = func(cmd *exec.Cmd, _ confine.View, open bool) error {
 		l.mu.Lock()
 		defer l.mu.Unlock()

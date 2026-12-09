@@ -85,6 +85,9 @@ func (b *bench) runFixScratch(ctx context.Context, rec Record, t Task, at agent.
 	if err != nil {
 		return rec, fmt.Errorf("cutting the lake for %s: %w", t.ID, err)
 	}
+	if err := b.recheckHome(); err != nil { // the gateway binary runs outside every view
+		return rec, err
+	}
 	g, err := scratchgw.Start(ctx, scratchgw.Options{Bin: b.f.ScratchBin, Dir: dir})
 	if err != nil {
 		return rec, err
