@@ -57,3 +57,10 @@ func TestValues(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestValuesOverlap(t *testing.T) {
+	got := Values("x abcdefgh-ZZZZ y abcdefgh", []string{"abcdefgh", "abcdefgh-ZZZZ", "abcdefgh"})
+	if got != "x [secret] y [secret]" {
+		t.Errorf("got %q", got)
+	}
+}

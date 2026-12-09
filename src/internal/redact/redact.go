@@ -5,6 +5,7 @@ package redact
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -40,10 +41,7 @@ const MinSecret = 8
 // prefix is left, the value after it goes. It is the step for text that carries what a
 // provider or server said back, with the agent's configured keys and header values.
 func Values(s string, secrets []string) string {
-	for _, v := range secrets {
-		if len(v) < MinSecret {
-			continue
-		}
+	for _, v := range Longest(secrets) {
 		forms := []string{v, url.QueryEscape(v), url.PathEscape(v)}
 		if j, err := json.Marshal(v); err == nil {
 			forms = append(forms, string(j[1:len(j)-1]))
@@ -53,4 +51,30 @@ func Values(s string, secrets []string) string {
 		}
 	}
 	return s
+}
+
+// Longest is the secrets of at least MinSecret bytes, longest first and without
+// repeats: a secret that holds another is masked whole, not left half-shown.
+func Longest(secrets []string) []string {
+	var out []string
+	for _, v := range secrets {
+		for _, w := range []string{v, bare(v)} {
+			if len(w) >= MinSecret && !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return out
+}
+
+// bare is v without a leading Bearer, Basic or Token scheme: a provider may echo the
+// credential alone.
+func bare(v string) string {
+	for _, p := range []string{"Bearer ", "Basic ", "Token "} {
+		if len(v) > len(p) && strings.EqualFold(v[:len(p)], p) {
+			return v[len(p):]
+		}
+	}
+	return v
 }

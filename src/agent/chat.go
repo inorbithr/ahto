@@ -124,20 +124,7 @@ func (a *chatAgent) noTools(ctx context.Context) string {
 		a.cfg.Model, strings.Join(show.Capabilities, ", "), OllamaDefault)
 }
 
-// secrets are the values this agent holds that no text it returns may carry: its key
-// and the header values and env of its MCP servers.
-func (a *chatAgent) secrets() []string {
-	out := []string{a.cfg.APIKey}
-	for _, s := range a.mcp {
-		for _, v := range s.Headers {
-			out = append(out, v)
-		}
-		for _, v := range s.Env {
-			out = append(out, v)
-		}
-	}
-	return out
-}
+func (a *chatAgent) secrets() []string { return agentSecrets(a.cfg, a.mcp) }
 
 // do sends one request to the API. A status other than 200 is an error with the API's
 // own message; the key never appears in it.

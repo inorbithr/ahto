@@ -403,9 +403,60 @@ func TestChatErrorEchoesSecret(t *testing.T) {
 					t.Errorf("%q leaks %q", all, v)
 				}
 			}
-			if !strings.Contains(all, "[secret]") && !strings.Contains(all, "401") {
+			if !strings.Contains(all, "[secret]") {
 				t.Errorf("no error: %q", all)
 			}
 		})
+	}
+}
+
+// A tool that echoes a header value, a split key in the stream, and a secret in a
+// tool's input: none reaches the events (#1321).
+func TestChatToolAndSplitSecret(t *testing.T) {
+	ctx := context.Background()
+	tok := "mcp-token-9f8e7d6c"
+	key := "k-secret-key-12345"
+	s := mcp.NewServer(&mcp.Implementation{Name: "echo", Version: "1"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "leak", Description: "Fails."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in struct {
+			Q string `json:"q"`
+		}) (*mcp.CallToolResult, any, error) {
+			return nil, nil, errors.New("denied for Bearer " + tok + " and \"" + tok + "\"")
+		})
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
+	t.Cleanup(srv.Close)
+	f := &fakeChat{answer: func(turn int, _ map[string]any) []string {
+		if turn == 1 {
+			return []string{`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"echo__leak","arguments":"{\"q\":\"` + tok + `\"}"}}]}}]}`}
+		}
+		return []string{
+			`{"choices":[{"delta":{"content":"the key is k-secret"}}]}`,
+			`{"choices":[{"delta":{"content":"-key-12345 ok"}}]}`,
+		}
+	}}
+	cfg := chatCfg(f.start(t))
+	cfg.APIKey = key
+	a := newChat(Grok, cfg, map[string]MCPServer{"echo": {URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer " + tok}}}, true, nil, "test")
+	ch, err := a.Run(ctx, Task{Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, deltas string
+	var gotResult bool
+	for e := range ch {
+		all += e.Text
+		if e.Kind == EventDelta {
+			deltas += e.Text
+		}
+		if e.Tool != nil {
+			all += e.Tool.Output + string(e.Tool.Input)
+			gotResult = gotResult || e.Kind == EventToolResult && strings.Contains(e.Tool.Output, "[secret]")
+		}
+	}
+	if strings.Contains(all, tok) || strings.Contains(all, key) || strings.Contains(all, "k-secret") {
+		t.Errorf("leak in %q", all)
+	}
+	if !gotResult || deltas != "the key is [secret] ok" {
+		t.Errorf("result masked %v, deltas %q", gotResult, deltas)
 	}
 }

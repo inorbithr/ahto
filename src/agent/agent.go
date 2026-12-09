@@ -11,6 +11,7 @@ import (
 	"errors"
 	"github.com/inorbithr/ahto/src/internal/redact"
 	"time"
+	"unicode/utf8"
 
 	"github.com/inorbithr/ahto/src/runs"
 )
@@ -221,15 +222,93 @@ type emitter struct {
 	ch  chan Event
 	// secrets are the agent's configured values; none reaches an event (redact.Values).
 	secrets []string
+	// held is the end of the answer streamed so far, kept back until the next delta
+	// shows it is not the start of a secret split across two deltas.
+	held string
 }
 
 func newEmitter(ctx context.Context, secrets ...string) *emitter {
-	return &emitter{ctx: ctx, ch: make(chan Event, 64), secrets: secrets}
+	return &emitter{ctx: ctx, ch: make(chan Event, 64), secrets: redact.Longest(secrets)}
+}
+
+// agentSecrets are the values an agent holds that no text it returns may carry: its key,
+// the MCP servers' header and env values, and extra (a run's proxy token).
+func agentSecrets(cfg Config, mcp map[string]MCPServer, extra ...string) []string {
+	out := append([]string{cfg.APIKey}, extra...)
+	for _, s := range mcp {
+		for _, v := range s.Headers {
+			out = append(out, v)
+		}
+		for _, v := range s.Env {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// clean masks the secrets in the text of ev, and in its tool's input and output. The
+// tool is copied: the caller keeps the original.
+func (e *emitter) clean(ev Event) Event {
+	ev.Text = redact.Values(ev.Text, e.secrets)
+	if t := ev.Tool; t != nil {
+		c := *t
+		c.Output = redact.Values(c.Output, e.secrets)
+		if len(c.Input) > 0 {
+			if in := redact.Values(string(c.Input), e.secrets); in != string(c.Input) {
+				c.Input = scrubbedJSON(in)
+			}
+		}
+		ev.Tool = &c
+	}
+	return ev
+}
+
+// flush sends the held end of the answer as a delta.
+func (e *emitter) flush() bool {
+	if e.held == "" {
+		return true
+	}
+	h := e.held
+	e.held = ""
+	return e.put(Event{Kind: EventDelta, Text: h})
+}
+
+// keep is the part of a delta text to send now: all but the last bytes that could begin
+// a secret, held until the next delta. It cuts on a character boundary.
+func (e *emitter) keep(text string) (send string) {
+	if len(e.secrets) == 0 {
+		return text
+	}
+	cut := len(text) - (len(e.secrets[0]) - 1)
+	if cut <= 0 {
+		e.held = text
+		return ""
+	}
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	e.held = text[cut:]
+	return text[:cut]
 }
 
 // send delivers one event; false once nobody listens any more.
 func (e *emitter) send(ev Event) bool {
-	ev.Text = redact.Values(ev.Text, e.secrets)
+	if ev.Kind == EventDelta {
+		ev.Text = redact.Values(e.held+ev.Text, e.secrets)
+		e.held = ""
+		if ev.Text = e.keep(ev.Text); ev.Text == "" {
+			return true
+		}
+		return e.put(ev)
+	}
+	if !e.flush() {
+		return false
+	}
+	return e.put(e.clean(ev))
+}
+
+// put delivers one event as it is.
+func (e *emitter) put(ev Event) bool {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
@@ -246,6 +325,7 @@ func (e *emitter) send(ev Event) bool {
 // code is the program's exit status, or nil.
 func (e *emitter) finish(text string, err error, code *int) {
 	defer close(e.ch)
+	e.flush()
 	now := time.Now()
 	if err != nil {
 		ev := Event{Kind: EventError, Text: redact.Values(err.Error(), e.secrets), Time: now}
