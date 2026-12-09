@@ -193,6 +193,18 @@ the SDK lets it go, so it ends at the SDK's own 5 s bound and nothing leaks. Bui
 the test now asserts 2 s (passes `-race -count=20`). Other MCP connects (src/bench/history
 `serveTools`, `claudecode.go`) are bench code against ahto's own gateway and are left alone.
 
+### Follow-up: the same bound for the bench's `mcpCall` (2026-12-09, issue #1376)
+
+Asked: `TestProbeTimesOut` (src/bench/history/probe_test.go) took about 5.2 s on the Mac.
+Found: `mcpCall` (src/bench/history/claudecode.go) had the same cause as #1363: its 200 ms
+context ended, but the SDK's 5 s cancel and close waits held the return. The earlier note left
+bench code alone; the test shows it is not free to.
+Decided: one helper, `safego.Bounded` (src/safego), runs a call on a goroutine and answers at
+`ctx.Done()`, handing a late success to a release func. `openTools` and `mcpCall` both use it
+(src/safego is a leaf package, so the bench may import it; src/agent keeps no private copy).
+Built: that, a unit test for it, and the probe test now asserts 2 s. `-race -count=20` on
+`TestProbe` runs in 6.5 s in total on the Mac.
+
 ## Status log
 
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
@@ -202,3 +214,4 @@ the test now asserts 2 s (passes `-race -count=20`). Other MCP connects (src/ben
   next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the
   name only, never an address, and answers no header value. No change to `SettingsService`.
 - 2026-12-09: the MCP Test and the agent run answer at the context bound; the SDK's 5 s cancel wait runs detached (note above, #1363).
+- 2026-12-09: `mcpCall` answers at its bound too; `openTools` and `mcpCall` share `safego.Bounded` (#1376).

@@ -16,6 +16,8 @@
 package safego
 
 import (
+	"context"
+
 	"github.com/inorbithr/ahto/src/restartlog"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -27,6 +29,37 @@ func Go(name string, fn func()) {
 		defer Recover(name)
 		fn()
 	}()
+}
+
+// Bounded runs fn on its own goroutine under Recover(name) and answers when fn returns or
+// ctx ends, whichever is first. It is for calls that hold on past their context, such as the
+// MCP SDK's 5 s wait to cancel and close against a server that never answers (issues 1363,
+// 1376). When ctx ends first it answers the zero value and context.Cause(ctx), and the same
+// goroutine hands a late success to release, so nothing leaks. release may be nil.
+func Bounded[T any](ctx context.Context, name string, fn func() (T, error), release func(T)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	done := make(chan result, 1)
+	Go(name, func() {
+		v, err := fn()
+		done <- result{v, err}
+	})
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-ctx.Done():
+		if release != nil {
+			Go(name+": release late result", func() {
+				if r := <-done; r.err == nil {
+					release(r.v)
+				}
+			})
+		}
+		var zero T
+		return zero, context.Cause(ctx)
+	}
 }
 
 // Recover is for `defer safego.Recover(name)` at the top of a goroutine (it must be the
