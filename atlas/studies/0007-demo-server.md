@@ -2587,3 +2587,28 @@ Not proven: the failing lake itself, and no peak memory was measured. The proof 
 gateway after it updates to a build with this fix: its crawl log should stop showing "could not
 compact the small files ... Out of Memory". The gateway's exit 0 at 01:35:52Z is not explained
 (#1334).
+
+## The image ran `ahto serve` as PID 1 with no init (#1338, 2026-12-09)
+
+Found: while investigating the local gateway's exit 0 at 01:35:52Z (#1334), `docker inspect`
+of the owner's local gateway container (2026-12-09, read only) showed `ahto serve` running as
+PID 1 with no init. Source: the `ENTRYPOINT ["ahto"]` line of deploy/docker/Dockerfile before
+#1340.
+
+What PID 1 without an init means:
+
+- Signals: the kernel does not apply default signal actions to PID 1. A signal that has no
+  handler in the process is ignored, so only the signals Go installs a handler for take effect.
+- Zombies: PID 1 adopts every orphaned process. Without an init that waits on them, the
+  zombie children of the query workers, the sandbox helpers and git are never reaped. They
+  stay in the process table until the container restarts.
+
+Decided and built (PR #1340, closes #1338): tini is PID 1 (`ENTRYPOINT ["/sbin/tini", "--",
+"ahto"]`, pinned Alpine package), in the ahto image and the query-service image. It forwards
+SIGTERM and SIGINT to ahto, reaps orphans, and passes ahto's exit code through. This covers
+docker run, compose and helm, not only `docker run --init`.
+
+Relation to the exit 0 at 01:35:52Z (#1334): no link was found. The #1334 investigation ruled
+out the worker child and found no exit-0 path in ahto. Tini makes PID 1 behaviour standard,
+but it is not shown to be the cause of that exit, and this change is not claimed to fix it.
+That exit stays unexplained and is tracked in #1334.
