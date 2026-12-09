@@ -53,3 +53,8 @@ Why the attack does not reach ahto's DHT (`src/p2p`, RFC 0008 chunk 3):
 ## Status log
 
 - 2026-11-30: accepted with RFC 0008 chunk 3 (PR #93).
+- 2026-12-09: issue #1390. The security page found GHSA-mqr9-hjr8-2m9w (ends at 0.20.0)
+  and GO-2024-3218 (no end) disagreeing for v0.43.1; the match is right, through
+  GO-2024-3218. A finding now carries each record's range and which one matched. The VEX
+  note names both ids. `TestDHTKeepsNoProviderOrValueRecords` (src/p2p/dht_test.go) fails
+  when the DHT is built without `DisableProviders` or `DisableValues`.

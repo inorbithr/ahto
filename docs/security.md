@@ -77,6 +77,12 @@ counted and not part of the status; `posture` and the list say how many (`aside`
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 
+A flaw is often in two feeds (a GO- and a GHSA- record of one CVE). The records are folded into
+one finding, and it counts when any record's range holds the pinned version. The finding's
+`records` list every record that names the package with its range and `matched`, so a reader sees
+which record matched and where the ranges disagree (for example `introduced 0, last_affected
+0.20.0` against `introduced 0`).
+
 ## Recording why a finding does not apply
 
 A repository can commit `.ahto/security.vex.yaml` with justified records. A finding that has a
