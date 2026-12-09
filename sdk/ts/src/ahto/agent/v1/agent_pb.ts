@@ -250,9 +250,10 @@ export type RunRequest = Message<"ahto.agent.v1.RunRequest"> & {
   editPaths: string[];
 
   /**
-   * With on set: also give the run ahto's MCP at the peer, read-only on the run's one
-   * repository (RFC 0030, issue 1253). Off by default; the peer's agents.claude.sandbox_mcp
-   * turns it on for every run there.
+   * With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+   * (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+   * peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+   * refused with FAILED_PRECONDITION naming the peer setting.
    *
    * @generated from field: bool mcp = 13;
    */

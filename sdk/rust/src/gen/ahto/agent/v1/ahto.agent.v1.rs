@@ -89,9 +89,10 @@ pub struct RunRequest {
     /// declares nothing and holds the run to nothing.
     #[prost(string, repeated, tag="12")]
     pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// With on set: also give the run ahto's MCP at the peer, read-only on the run's one
-    /// repository (RFC 0030, issue 1253). Off by default; the peer's agents.claude.sandbox_mcp
-    /// turns it on for every run there.
+    /// With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+    /// (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+    /// peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+    /// refused with FAILED_PRECONDITION naming the peer setting.
     #[prost(bool, tag="13")]
     pub mcp: bool,
 }
