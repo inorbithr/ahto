@@ -585,8 +585,8 @@ func (s Settings) Validate() error {
 	if s.Limits.StageMemory != "" && !memorySize.MatchString(s.Limits.StageMemory) {
 		errs = append(errs, fmt.Errorf("lake.limits.stage_memory: %q is not a size such as 2GB or a share such as 25%%", s.Limits.StageMemory))
 	}
-	if s.Limits.SpillMax != "" && !memorySize.MatchString(s.Limits.SpillMax) {
-		errs = append(errs, fmt.Errorf("lake.limits.spill_max: %q is not a size such as 4GB", s.Limits.SpillMax))
+	if v := s.Limits.SpillMax; v != "" && v != "0" && (!memorySize.MatchString(v) || strings.HasSuffix(v, "%")) {
+		errs = append(errs, fmt.Errorf("lake.limits.spill_max: %q is not a size such as 4GB, or 0 for DuckDB's own cap", v))
 	}
 	if s.Limits.QueryThreads < 0 {
 		errs = append(errs, fmt.Errorf("lake.limits.query_threads: %d is negative", s.Limits.QueryThreads))

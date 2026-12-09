@@ -633,3 +633,16 @@ func TestSpillLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSpillMax(t *testing.T) {
+	for v, ok := range map[string]bool{"": true, "0": true, "0GB": true, "4GB": true, "-1GB": false, "4": false, "5%": false} {
+		var s Settings
+		s.SetDefaults()
+		s.Dir = t.TempDir()
+		s.Limits.SpillMax = v
+		err := s.Validate()
+		if bad := err != nil && strings.Contains(err.Error(), "spill_max"); bad == ok {
+			t.Errorf("spill_max %q: error %v, want ok=%v", v, err, ok)
+		}
+	}
+}
