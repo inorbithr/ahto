@@ -86,7 +86,7 @@ func TestViewCommandHasNoPrivilegesAndNoHostProcesses(t *testing.T) {
 	w := newWorld(t)
 	script := `grep -q '^CapEff:\s0*$' /proc/self/status && grep -q '^CapBnd:\s0*$' /proc/self/status && grep -q '^NoNewPrivs:\s1' /proc/self/status || exit 11
 test "$(id -u)" = "$WANT_UID" || exit 12
-n=$(ls /proc | grep -c '^[0-9]'); test "$n" -le 4 || exit 13
+n=$(ls /proc | grep -c '^[0-9]'); test "$n" -le 10 && test "$$" -lt 50 || exit 13
 test ! -e /run && test ! -e /root && test ! -e /var && test ! -e /mnt || exit 14
 touch /tmp/probe-file || exit 15
 exit 0`
