@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"io"
 	"net"
 	"net/http"
@@ -18,8 +16,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
@@ -584,7 +586,16 @@ func TestReadyzReportsLoading(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	FromError(status.Error(codes.Unavailable, "ahto is still reading x; ask again in a minute")).Write(rec)
-	if rec.Code != 503 || rec.Header().Get("Retry-After") != RetryAfterUnavailable {
-		t.Errorf("unavailable problem: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "" {
+		t.Errorf("a plain unavailable problem: %d, Retry-After %q, want none", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	wait, err := status.New(codes.Unavailable, "still reading x").WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(10 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	FromError(wait.Err()).Write(rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "10" {
+		t.Errorf("a still-reading problem: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }

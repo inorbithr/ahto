@@ -43,11 +43,13 @@ Two more paths: `/healthz` says the process is up, and `/readyz` lists the backe
 (the default branch head and its history, a minute or two for a lake with large
 repositories), `/healthz` answers 200, the agent card, OpenAPI, settings and the repositories
 that are loaded answer as usual, `/readyz` answers 503 with the reason in the `source`
-backend's `error` (`reading the heads of the repositories (3 of 7)`), and a call that names a
+backend's `error` (`loading: reading the heads of the repositories (3 of 7)`), and a call that names a
 repository still loading answers 503 Unavailable with `Retry-After` (gRPC: `Unavailable`,
 "still reading ... ask again in a minute"). `/readyz` answers 200 once every head is in, so a
-proxy, a probe or `scripts/wait-ready.sh` that waits on it never sends a first request to a
-cold repository. `--warm-wait 2m` (`AHTO_WARM_WAIT`) keeps the old behaviour instead: the
+proxy, a probe or `scripts/wait-ready.sh` (default wait 300 s) that waits on it never sends a
+first request to a cold repository. A call that reads every repository (a search or a path or symbol
+lookup with no `repo`, `SyncVersions`) answers Unavailable too until all are loaded, and the repository
+board lists a loading repository without stats. `--warm-wait 2m` (`AHTO_WARM_WAIT`) keeps the old behaviour instead: the
 port stays closed up to that long.
 
 ### The web app

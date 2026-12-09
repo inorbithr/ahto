@@ -295,16 +295,21 @@ func (s *Server) Loading() string {
 	if !s.warming.Load() {
 		return "" // not started, or a one-shot command that never warms
 	}
+	st := s.peek()
+	if st != nil && st.engine != nil && st.cold.Load() {
+		// The serving state gates calls while it is cold, so readiness follows it: a second
+		// manifest that arrives during the first load is cold too, and /readyz stays 503.
+		return fmt.Sprintf("loading: reading the heads of the repositories (%d of %d)", st.headsLoaded.Load(), len(st.repos))
+	}
 	select {
 	case <-s.warmed:
 		return ""
 	default:
 	}
-	st := s.peek()
 	if st == nil || st.engine == nil {
-		return "the lake is opening"
+		return "loading: the lake is opening"
 	}
-	return fmt.Sprintf("reading the heads of the repositories (%d of %d)", st.headsLoaded.Load(), len(st.repos))
+	return "" // the state is warm; Warmed closes as its warm-up ends
 }
 
 // Close stops the polling, waits for the calls in flight and closes the engine and the
@@ -634,6 +639,31 @@ func (st *state) reposOf() []*query.Repo {
 	return repos
 }
 
+// liveRepos is the repositories with a snapshot that a read of every repository may use, by
+// name, and whether some are still cold: while the first heads of a start load, only the
+// repositories whose head is in are returned, and cold is true. A caller that answers for
+// every repository (a search, a holder lookup) answers stillReading while cold rather than
+// give a complete-looking answer from some, and never keeps a result computed then; the
+// board lists the others without reading them. cold is false once the heads are loaded,
+// and then every repository with a snapshot is returned.
+func (st *state) liveRepos() (repos []*query.Repo, cold bool) {
+	isCold := st.cold.Load()
+	for _, row := range st.live {
+		r, ok := st.repos[row.RepoID]
+		if !ok {
+			continue
+		}
+		if isCold {
+			if _, ok := st.loaded.Load(row.RepoID); !ok {
+				cold = true
+				continue
+			}
+		}
+		repos = append(repos, r)
+	}
+	return repos, cold
+}
+
 // untilGone returns a context that ends when the state is replaced or cancel is called.
 func (st *state) untilGone() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -766,12 +796,20 @@ func (st *state) repo(name string) (*query.Repo, error) {
 		}
 		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), map[string]string{"repo": name})
 	}
-	if st.cold.Load() {
-		if _, ok := st.loaded.Load(row.RepoID); !ok {
-			return nil, stillReading("the head of " + row.DisplayName)
-		}
+	if err := st.warmOf(row.RepoID, row.DisplayName); err != nil {
+		return nil, err
 	}
 	return r, nil
+}
+
+// warmOf is stillReading while the state is cold and the head of repository id is not in.
+func (st *state) warmOf(id, name string) error {
+	if st.cold.Load() {
+		if _, ok := st.loaded.Load(id); !ok {
+			return stillReading("the head of " + name)
+		}
+	}
+	return nil
 }
 
 // repoAt is repo, except that a request that names no repository but a commit id while
@@ -791,6 +829,9 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 		return nil, ambiguousStatus(fmt.Sprintf("commit %s is in more than one repository; name one with repo", commit), map[string]string{"rev": commit}, ids)
 	}
 	if h, ok := st.repos[ids[0]]; ok {
+		if err := st.warmOf(ids[0], h.Row.DisplayName); err != nil {
+			return nil, err
+		}
 		return h, nil
 	}
 	return nil, err
@@ -804,7 +845,10 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
-	repos := st.reposOf()
+	repos, cold := st.liveRepos()
+	if cold {
+		return nil, stillReading("the repositories") // not read, not kept
+	}
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() != nil {
 		return nil, err
 	}
@@ -825,7 +869,10 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
-	repos := st.reposOf()
+	repos, cold := st.liveRepos()
+	if cold {
+		return nil, stillReading("the repositories") // not read, not kept
+	}
 	tm := &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}
 	// The search matches container.name, so a container is searched with it: the plain
 	// name of a method (Close) has more definitions in a repository than the limit keeps.

@@ -78,9 +78,9 @@ run || fail "a wildcard listen address failed"
 fake_ahto ":$port"
 run || fail "an empty listen host failed"
 
-# The default wait covers the 120 s the heads may take to load plus a margin: the script names
+# The default wait covers the 270 s the heads may take to load plus a margin: the script names
 # both numbers, and READY_TIMEOUT still overrides the sum.
-grep -q '^WARM_WAIT=120$' scripts/wait-ready.sh || fail "WARM_WAIT is not 120 s"
+grep -q '^WARM_WAIT=270$' scripts/wait-ready.sh || fail "WARM_WAIT is not 270 s"
 grep -Eq '^timeout=\$\{READY_TIMEOUT:-\$\(\(WARM_WAIT \+ MARGIN\)\)\}$' scripts/wait-ready.sh || fail "the default is not WARM_WAIT + MARGIN"
 
 # Never ready: fails after the timeout with the last answer.

@@ -127,10 +127,15 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	if req.GetTotals() {
 		statsOf(everyRow(len(rows)))
 		got := make([]*repoStats, len(rows))
+		cold := false
 		for i := range rows {
 			got[i] = rows[i].stats
+			_, snap := st.repos[rows[i].RepoID]
+			cold = cold || (snap && rows[i].stats == nil && st.warmOf(rows[i].RepoID, "") != nil)
 		}
-		out.Totals = totals(got)
+		if !cold { // totals of some repositories would look like the lake's
+			out.Totals = totals(got)
+		}
 	}
 	hide := s.public.Load()
 	for _, i := range page {
@@ -225,8 +230,8 @@ func (*statsEntry) cacheSize() int64 { return 2048 }
 // tries again.
 func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoStats {
 	r, ok := st.repos[repo]
-	if !ok {
-		return nil
+	if !ok || st.warmOf(repo, "") != nil {
+		return nil // no snapshot, or its head is still loading after a start: not read cold
 	}
 	now := time.Now().UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

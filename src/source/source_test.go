@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	depsv1 "github.com/inorbithr/ahto/sdk/go/ahto/deps/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -175,6 +176,9 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 	}
 	srv.Start()
 	t.Cleanup(func() { _ = srv.Close() })
+	// Start answers at once and gates a cold repository (#1422): the fixtures read the lake,
+	// so they wait for the heads as `--warm-wait` used to.
+	<-srv.Warmed()
 	local, err := srv.Local()
 	if err != nil {
 		t.Fatal(err)
@@ -1273,9 +1277,85 @@ func TestColdRepositoryAnswersUnavailable(t *testing.T) {
 	if got := f.srv.Loading(); !strings.Contains(got, "1 of 1") {
 		t.Fatalf("Loading = %q, want 1 of 1", got)
 	}
+	st.cold.Store(false) // what warmHeads does as it ends
 	f.srv.warmDone(st)
 	if got := f.srv.Loading(); got != "" {
 		t.Fatalf("Loading after the heads are in = %q, want empty", got)
+	}
+}
+
+// TestColdReadsOfEveryRepository: while the heads load, a call that names no repository but
+// reads every one does not read a cold repository (#1422, review of #1424): the board lists
+// it without stats or totals, a search and the path and symbol lookups answer stillReading
+// with a Retry hint and keep nothing, ListOutdated lists it as skipped and SyncVersions
+// does not run; once the head is in each answers.
+func TestColdReadsOfEveryRepository(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	st, r := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	st.cold.Store(true)
+	kept := func() int { return f.srv.kept.c.Stats().Entries + st.cache.c.Stats().Entries }
+	base := kept()
+	wantWait := func(what string, err error) {
+		t.Helper()
+		if status.Code(err) != codes.Unavailable || !isStillReading(err) {
+			t.Errorf("%s while cold: err = %v, want stillReading", what, err)
+		}
+	}
+
+	out, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{Stats: true, Totals: true})
+	if err != nil || len(out.GetRepositories()) != 1 {
+		t.Fatalf("board while cold: %v, %v", out, err)
+	}
+	if out.GetTotals() != nil || out.GetRepositories()[0].GetStats().GetHeadCommit() != "" || out.GetRepositories()[0].GetDefaultBranch() != "" {
+		t.Errorf("board read a cold repository: totals %v, repo %v", out.GetTotals(), out.GetRepositories()[0])
+	}
+	if n := kept(); n != base {
+		t.Errorf("the board kept %d entries read while cold", n-base)
+	}
+
+	_, err = f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "main"})
+	wantWait("search of every repository", err)
+	_, err = f.srv.repoOf(ctx, "", "", "README.md")
+	wantWait("path lookup", err)
+	_, err = f.srv.repoOfSymbol(ctx, "", "Main")
+	wantWait("symbol lookup", err)
+	if n := kept(); n != base {
+		t.Errorf("%d results computed while cold were kept", n-base)
+	}
+
+	plan, err := f.srv.Deps().ListOutdated(ctx, &depsv1.ListOutdatedRequest{})
+	if err != nil || len(plan.GetRepos()) != 1 || len(plan.GetRepos()[0].GetSkipped()) != 1 {
+		t.Errorf("ListOutdated while cold: %v, %v", plan, err)
+	}
+	_, err = f.srv.Deps().SyncVersions(ctx, &depsv1.SyncVersionsRequest{})
+	wantWait("SyncVersions", err)
+
+	st.loaded.Store(r.Row.RepoID, struct{}{})
+	st.headsLoaded.Add(1)
+	if _, err := f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "main"}); err != nil {
+		t.Errorf("search once the head is in: %v", err)
+	}
+	if out, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{Stats: true, Totals: true}); err != nil || out.GetTotals() == nil {
+		t.Errorf("board once the head is in: %v, %v", out, err)
+	}
+}
+
+// TestReadyzFollowsServingState: Loading is on while the serving state is cold even after
+// Warmed closed (a second manifest arrived during the first load), and its text starts with
+// "loading:" for a probe.
+func TestReadyzFollowsServingState(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	st, _ := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	f.srv.warmDone(st) // the first state's warm-up ended: Warmed is closed
+	if got := f.srv.Loading(); got != "" {
+		t.Fatalf("Loading with a warm state = %q", got)
+	}
+	st.cold.Store(true) // the state now serving is cold again
+	if got := f.srv.Loading(); !strings.HasPrefix(got, "loading:") {
+		t.Fatalf("Loading with a cold serving state = %q, want a loading: reason", got)
 	}
 }
 

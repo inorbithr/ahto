@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +33,6 @@ const MaxLocalMsgBytes = 80 << 20
 //
 //	GET /healthz   the process is up; ?verbose adds the start time and the restart record
 //	GET /readyz    200 when every backend is ready, else 503; the body lists them, with the
-//	               reason in the error of one that is connected but still loading, with the
 //	               reason in the error of one that is connected but still loading
 //
 // and every surface that is on, at its path (see Surfaces). By default:
@@ -271,14 +272,12 @@ func WriteJSON(w http.ResponseWriter, code int, body []byte) {
 	_, _ = w.Write(body) //nolint:gosec // G705: the body is JSON, served as JSON with nosniff
 }
 
-// RetryAfterUnavailable is the Retry-After, in seconds, of every 503 problem.
-const RetryAfterUnavailable = "10"
-
 func writeProblem(w http.ResponseWriter, p Problem) {
-	if p.Status == http.StatusServiceUnavailable {
-		// Unavailable says the work goes on (a repository still being read, a lake not open
-		// yet): the client asks again soon, and a proxy or an agent knows when.
-		w.Header().Set("Retry-After", RetryAfterUnavailable)
+	if p.RetryAfter > 0 {
+		// The backend said the work goes on (a repository still being read): the client asks
+		// again then, and a proxy or an agent knows when. A 503 that says nothing (a refusal
+		// that will not change) carries no Retry-After.
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(p.RetryAfter.Seconds()))))
 	}
 	WriteJSON(w, p.Status, p.JSON())
 }

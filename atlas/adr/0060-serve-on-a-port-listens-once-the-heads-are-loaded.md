@@ -70,8 +70,8 @@ Decided (smallest change that keeps "never a cold first request"):
 - `--warm-wait` defaults to 0: the port opens at once. The flag stays; `--warm-wait 2m`
   gives the closed-port behaviour of this ADR for those who want it.
 - Not-ready is told, not hidden. `/healthz` stays 200 (alive). `/readyz` answers 503 until
-  `Warmed` closes, with the reason in the `source` backend's `error` (`reading the heads of
-  the repositories (3 of 7)`), through `protocol.Options.NotReady` and
+  `Warmed` closes, with the reason in the `source` backend's `error` (`loading: reading the heads of
+  the repositories (3 of 7)`; the text always starts with `loading:`, so a probe tells a start from a failure), through `protocol.Options.NotReady` and
   `source.Server.Loading`. Probes, `scripts/wait-ready.sh`, `scripts/deploy.sh` and the Helm
   readiness probe already wait on `/readyz`, so they now wait for the heads exactly as the
   closed port made them; the Docker HEALTHCHECK, the Helm startup and liveness probes and
@@ -79,11 +79,24 @@ Decided (smallest change that keeps "never a cold first request"):
 - A call that names a repository whose head and default branch chain are not loaded yet
   answers `Unavailable` with the existing "ahto is still reading ... ask again in a minute"
   message (`state.repo`, on the first manifest of a start only), and every 503 problem
-  carries `Retry-After: 10` (`protocol.writeProblem`). Repositories whose head is loaded,
+  carries `Retry-After: 10` only when it is that answer (a `google.rpc.RetryInfo` detail, `stillReading`, read by `protocol.FromError`); a permanent 503 (a refused client SQL, a rate limit) carries none. Repositories whose head is loaded,
   the agent card, OpenAPI, settings and health answer meanwhile. A later manifest never
   gates: it inherits the heads of unchanged repositories.
-- Not gated: a read that names no repository and reads all of them (a lake-wide search) runs
-  as before and meets the existing work timeout, which also answers Unavailable.
+- Reads that name no repository are gated too (review of #1424, 2026-12-10), by one helper,
+  `state.liveRepos` (the repositories whose head is in, and whether some are cold). While
+  any is cold: a search of every repository, and the path or symbol lookups that pick the one
+  repository of a call (`holdersOfPath`, `holdersOfName`), answer `stillReading("the
+  repositories")` and keep nothing. Chosen over answering from the loaded repositories
+  marked Partial, because Partial means a budget cut a repository short, so an answer from
+  some would look complete, and a holder lookup from some can name the wrong repository.
+  The board (`ListRepositories`) lists a cold repository without stats and default branch
+  and gives no totals, reading nothing cold. `ListOutdated` with no repository lists a cold
+  one as skipped; `SyncVersions` (it writes the lake) answers `stillReading`. `/readyz`
+  follows the serving state's cold flag, so a second manifest during the load keeps it 503.
+  `scripts/wait-ready.sh` waits 300 s by default (the demo's heads took 129 s).
+- Probes: PR #1421's `scripts/health-probe.sh` treats a refused connection as "starting";
+  with this change the port is open, so the probe must read a `/readyz` 503 whose body
+  says `loading:` as "starting" too, and alert on any other 503.
 
 Built: `state.cold`, `state.loaded`, `Server.Loading`, `Options.NotReady`, the Retry-After.
 Tests: `TestColdRepositoryAnswersUnavailable`, `TestStartMarksReposLoaded`,

@@ -5,9 +5,14 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
+
+// readingRetry is how long a caller is asked to wait after a stillReading answer.
+const readingRetry = 10 * time.Second
 
 // workTimeout bounds one shared computation (an analysis or a code scan of a commit). It
 // runs past the call that started it, so a visitor who leaves or times out does not throw
@@ -127,7 +132,27 @@ func (f *flight) wait(ctx context.Context, what string, follow func(any) error) 
 }
 
 // stillReading is the Unavailable a call gets while ahto reads what it asked for: the work
-// goes on and is kept, so the caller asks again. The HTTP surfaces add Retry-After.
+// goes on and is kept, so the caller asks again. It carries a RetryInfo detail, which the
+// HTTP surfaces turn into Retry-After: no other Unavailable answer does (a refusal that
+// will not change is not a wait).
 func stillReading(what string) error {
-	return status.Errorf(codes.Unavailable, "ahto is still reading %s; the work goes on and is kept, ask again in a minute", what)
+	st := status.Newf(codes.Unavailable, "ahto is still reading %s; the work goes on and is kept, ask again in a minute", what)
+	if d, err := st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(readingRetry)}); err == nil {
+		st = d
+	}
+	return st.Err()
+}
+
+// isStillReading says whether err is a stillReading answer.
+func isStillReading(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.Unavailable {
+		return false
+	}
+	for _, d := range st.Details() {
+		if _, ok := d.(*errdetails.RetryInfo); ok {
+			return true
+		}
+	}
+	return false
 }
