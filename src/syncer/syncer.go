@@ -276,6 +276,21 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	return res, nil
 }
 
+// RunRow is Run that also answers the repository's row, as the catalog holds it after the
+// crawl: the tail the bench's sync and its cut lake share.
+func RunRow(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro RefreshOptions, logger zerolog.Logger) (crawl.Result, lake.RepositoryRow, error) {
+	res, err := Run(ctx, l, in, o, ro, logger)
+	if err != nil {
+		return res, lake.RepositoryRow{}, err
+	}
+	c, err := crawl.LoadCatalog(l)
+	if err != nil {
+		return res, lake.RepositoryRow{}, err
+	}
+	row, err := c.Find(res.RepoID)
+	return res, row, err
+}
+
 // refreshMarked is Refresh for the crawl res, and marks the snapshot as parsed when the
 // parse ran to its end: not yielded, not failed, not cut short by ctx, parsing on.
 func refreshMarked(ctx context.Context, l *lake.Lake, ro RefreshOptions, res crawl.Result, logger zerolog.Logger) (bool, error) {

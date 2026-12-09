@@ -102,7 +102,7 @@ func (b *cliAgentBase) keyVersion(ctx context.Context) error {
 
 // start resolves the binary and starts one run of it. done, when not nil, is called once
 // when the run ends, or at once when it cannot start.
-func (b *cliAgentBase) start(ctx context.Context, t Task, args []string, env []string, stdin string, ps parser, done func()) (<-chan Event, error) {
+func (b *cliAgentBase) start(ctx context.Context, t Task, args []string, env []string, stdin string, ps parser, done func(), token string) (<-chan Event, error) {
 	if done == nil {
 		done = func() {}
 	}
@@ -119,7 +119,7 @@ func (b *cliAgentBase) start(ctx context.Context, t Task, args []string, env []s
 		done()
 		return nil, fmt.Errorf("%w: %s is not installed", ErrNotReady, b.cfg.Binary)
 	}
-	return runProcess(ctx, proc{path: path, args: args, env: env, dir: t.Dir, stdin: stdin, timeout: b.cfg.Timeout, setting: settingKey(b.name, b.kind), done: done}, ps)
+	return runProcess(ctx, proc{path: path, args: args, env: env, dir: t.Dir, stdin: stdin, timeout: b.cfg.Timeout, setting: settingKey(b.name, b.kind), done: done, secrets: agentSecrets(b.cfg, b.mcp, token)}, ps)
 }
 
 // keyProxy starts the run's credential proxy in API key mode: a Route to b.api whose

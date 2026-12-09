@@ -1,0 +1,54 @@
+---
+kind: adr
+number: 68
+title: Every way the gateway ends logs its cause, and a panic leaves the run unclean
+status: accepted
+date: 2026-12-09
+public: false
+summary: "The gateway logs the signal that stops it, one end line with the exit code and signal, and a main-goroutine panic with its redacted, truncated value and stack. A panic or a return nobody asked for leaves the restart record unclean, and every unclean start logs its likely cause."
+---
+
+## Context
+
+On 2026-12-09 at 01:35:52 UTC the local Docker gateway ended with, as reported, exit 0 and no
+clean stop (issue #1334). Its log ended at 01:35:46 with no shutdown line, and the next start only
+said "the last run ended with no clean stop", with no cause: the cause text existed only for a loop
+of three restarts. Read-only evidence (docker inspect and logs, 2026-12-09): `ahto serve` is PID 1
+with no init, the restart policy is `unless-stopped`, the memory limit is 4.5 GiB, and the
+healthcheck only reports. The restart overwrote the earlier exit code, so "exit 0" could not be
+checked. The query worker's `os.Exit(0)` runs only in a child started with the exact worker
+argument and a parent-death signal, so it cannot end the gateway. The cause of this end was not
+found.
+
+## Decision
+
+- **The signal is logged.** `cli.SignalContext` logs the signal (SIGINT, SIGTERM) that stops the
+  process and keeps it as the context cause.
+- **One end line.** For `serve`, `cli.Ended` logs one line with the exit code and the signal: an
+  error (1), a locked lake (75), or a clean return (0).
+- **A panic is logged.** A panic of the main goroutine logs its value, redacted of secrets and cut
+  to 512 bytes (`restartlog.PanicText`), with its stack, and the process exits 2.
+- **The marker follows the end.** A clean stop is recorded only for a return after a signal. A
+  panic (`finishRun` re-panics to main) or a `serve` that returns with no error and no signal
+  leaves the restart record unclean; the second logs a warning. A failed clean-stop write is logged.
+- **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
+  when the cgroup did not do it (no out-of-memory kill counted, memory below the limit).
+
+## Alternatives
+
+- **An init process in the container** (tini or `docker run --init`): reaps zombies and forwards
+  signals, but does not log why the gateway ended. Separate work, issue #1338.
+- **Recover every goroutine**: a panic in a goroutine other than main still ends the process with
+  Go's stderr trace only. Separate work, issue #1339.
+- **Guess the cause of #1334**: the evidence does not support one.
+
+## Consequences
+
+- The next unexplained end leaves a signal, an exit code or a stack in the log, or, for a kill
+  from outside and for Go fatal runtime errors, which the process cannot log, a cause line at the
+  next start that names those cases.
+- A panic value is never logged whole: it is redacted and cut.
+- Every `serve` run now ends through `runWith` in the entrypoint. The light build
+  (`main_light.go`) is unchanged.
+- Tests cover the signal path, the end lines, the panic leaving the run unclean, the redaction and
+  the gateway never being the query worker.

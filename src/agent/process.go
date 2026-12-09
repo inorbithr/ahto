@@ -43,8 +43,9 @@ type proc struct {
 	dir     string // empty: a new empty folder, removed after the run
 	stdin   string
 	timeout time.Duration
-	setting string // the agent's settings key, named when the timeout ends the run
-	done    func() // when not nil, called once when the run ends or fails to start
+	setting string   // the agent's settings key, named when the timeout ends the run
+	secrets []string // masked in every event and error (redact.Values)
+	done    func()   // when not nil, called once when the run ends or fails to start
 }
 
 // timeoutError is the error of a run the agent's timeout ended. It names the setting, so a
@@ -95,7 +96,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		cleanup()
 		return nil, fmt.Errorf("agent: starting %s: %w", p.path, err)
 	}
-	em := newEmitter(ctx)
+	em := newEmitter(ctx, p.secrets...)
 	go func() {
 		defer cleanup()
 		defer cancel()

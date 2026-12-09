@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 // service is IdentityService's full name, as a method's parent names it.
@@ -202,6 +204,12 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 	if s.TaskRepo == nil || s.Resolve == nil || req == nil {
 		return 0
 	}
+	// A scoped caller may not clear a task's repository: UpdateTask naming repository_id in
+	// its mask with an empty one would move the task out of every scope. PermissionDenied
+	// (the caller lacks the right for this write), so only a network-wide writer may.
+	if maskNames(req, "repository_id") && nestedField(req, "task", "repository_id") == "" {
+		return 0
+	}
 	var repos []string
 	for _, name := range []protoreflect.Name{"id", "task_id", "from_id", "to_id", "parent_id"} {
 		if v := field(req, name); v != "" {
@@ -242,14 +250,12 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 		}
 		common &= held
 	}
-	// The write is then served for the repository that was checked: AddTask's repository_id
-	// becomes its id, as a repo field does, so a later alias change cannot move the task's scope.
+	// The write is then served for the repository that was checked: the repository_id of
+	// AddTask or of UpdateTask's task becomes its id, as a repo field does, so a later alias
+	// change cannot move the task's scope.
 	if common != 0 {
-		if v := field(req, "repository_id"); v != "" {
-			if id, _, ok := s.Resolve(v); ok {
-				pin(req, "repository_id", id)
-			}
-		}
+		s.pinRepository(req, "repository_id")
+		s.pinRepository(nestedMsg(req, "task"), "repository_id")
 	}
 	return common
 }
@@ -474,6 +480,51 @@ func flag(req proto.Message, name protoreflect.Name) bool {
 	m := req.ProtoReflect()
 	fd := m.Descriptor().Fields().ByName(name)
 	return fd != nil && fd.Kind() == protoreflect.BoolKind && !fd.IsList() && m.Get(fd).Bool()
+}
+
+// maskNames says whether the update_mask of req names path.
+func maskNames(req proto.Message, path string) bool {
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName("update_mask")
+	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
+		return false
+	}
+	mask, ok := m.Get(fd).Message().Interface().(*fieldmaskpb.FieldMask)
+	if !ok {
+		var b []byte
+		var err error
+		if b, err = proto.Marshal(m.Get(fd).Message().Interface()); err != nil {
+			return false
+		}
+		mask = &fieldmaskpb.FieldMask{}
+		if proto.Unmarshal(b, mask) != nil {
+			return false
+		}
+	}
+	return slices.Contains(mask.GetPaths(), path)
+}
+
+// nestedMsg is the message field name of req, nil when there is none.
+func nestedMsg(req proto.Message, name protoreflect.Name) proto.Message {
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName(name)
+	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsList() || !m.Has(fd) {
+		return nil
+	}
+	return m.Get(fd).Message().Interface()
+}
+
+// pinRepository sets the repository field name of req, when it names one that resolves, to
+// its id: the one place a scoped write's repository is pinned.
+func (s *Service) pinRepository(req proto.Message, name protoreflect.Name) {
+	if req == nil {
+		return
+	}
+	if v := field(req, name); v != "" {
+		if id, _, ok := s.Resolve(v); ok {
+			pin(req, name, id)
+		}
+	}
 }
 
 // pin sets the string field name of req to v.
