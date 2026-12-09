@@ -1,6 +1,6 @@
 //go:build linux
 
-package history
+package confine
 
 import (
 	"encoding/json"
@@ -46,16 +46,16 @@ type confineSpec struct {
 	Dir  string
 }
 
-// confineCmd runs cmd in the view v: new user (the caller's uid only, no root), mount, pid,
+// Cmd runs cmd in the view v: new user (the caller's uid only, no root), mount, pid,
 // IPC and UTS namespaces, and a new network namespace unless open. The new root is a tmpfs
 // with the system's folders, the toolchain and the clone and HOME bound into it, a fresh
 // /proc, a /dev of six nodes and an empty /tmp; the old root is gone after pivot_root.
 // Pathname unix sockets outside the view do not exist there, abstract ones belong to the
 // network namespace, and no host process is in the pid namespace. Where the kernel or an
 // AppArmor rule forbids this, the command does not start and CheckGraderConfinement says so.
-func confineCmd(cmd *exec.Cmd, v view, open bool) error {
-	spec := confineSpec{Root: v.root, RW: v.rw, RO: v.ro, Argv: cmd.Args, Dir: cmd.Dir}
-	if len(spec.Argv) == 0 || !filepath.IsAbs(spec.Argv[0]) || v.root == "" {
+func Cmd(cmd *exec.Cmd, v View, open bool) error {
+	spec := confineSpec{Root: v.Root, RW: v.RW, RO: v.RO, Argv: cmd.Args, Dir: cmd.Dir}
+	if len(spec.Argv) == 0 || !filepath.IsAbs(spec.Argv[0]) || v.Root == "" {
 		return fmt.Errorf("%w: no absolute command or root folder", ErrNoConfinement)
 	}
 	b, err := json.Marshal(spec)

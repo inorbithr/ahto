@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/childenv"
+	"github.com/inorbithr/ahto/src/internal/confine"
 )
 
 // Python is the Lang of a fix task whose tests run through uv and pytest; an empty Lang is Go.
@@ -98,18 +99,8 @@ func removeHome(home string) {
 
 // newView is the view of a run in dir: the clone and the grader's HOME, the toolchain, and an
 // empty folder for the new root. The folders of the user's home stay out; hide names more.
-func (b *bench) newView(dir, home string, tc toolchain) (view, func(), error) {
-	root, err := os.MkdirTemp("", "grader-root-")
-	if err != nil {
-		return view{}, nil, err
-	}
-	v, err := view{rw: []string{dir, home}, ro: tc.ro, root: root}.clean(append(hostHomes(), b.hide...))
-	if err != nil {
-		_ = os.RemoveAll(root)
-		return view{}, nil, err
-	}
-	v.root = root
-	return v, func() { _ = os.RemoveAll(root) }, nil
+func (b *bench) newView(dir, home string, tc toolchain) (confine.View, func(), error) {
+	return confine.View{RW: []string{dir, home}, RO: tc.ro}.Prepare(append(confine.HostHomes(), b.hide...))
 }
 
 // prefetchFix fetches what t's tests need from the network into the run's grader HOME. It runs
@@ -155,8 +146,8 @@ var ErrNoNetworkIsolation = errors.New("the grader's network cannot be switched 
 
 // graderCmd is the script run by bash in the view v, with the network unless it is switched
 // off (open false). The view is confined on every platform that can (confine_*.go); where it
-// cannot, the error wraps ErrNoConfinement.
-func graderCmd(ctx context.Context, script, dir string, env []string, v view, open bool) (*exec.Cmd, error) {
+// cannot, the error wraps confine.ErrNoConfinement.
+func graderCmd(ctx context.Context, script, dir string, env []string, v confine.View, open bool) (*exec.Cmd, error) {
 	sh := "/bin/bash"
 	if _, err := os.Stat(sh); err != nil {
 		var lerr error
@@ -166,7 +157,7 @@ func graderCmd(ctx context.Context, script, dir string, env []string, v view, op
 	}
 	cmd := exec.CommandContext(ctx, sh, "-c", script) //nolint:gosec // the task's own command
 	cmd.Dir, cmd.Env = dir, env
-	if err := confineCmd(cmd, v, open); err != nil {
+	if err := confine.Cmd(cmd, v, open); err != nil {
 		return nil, err
 	}
 	return cmd, nil
@@ -174,22 +165,16 @@ func graderCmd(ctx context.Context, script, dir string, env []string, v view, op
 
 // probeCmd runs script in a view of dir alone, for the checks at setup.
 func probeCmd(ctx context.Context, script, dir string, rw []string, open bool) (*exec.Cmd, func(), error) {
-	root, err := os.MkdirTemp("", "grader-root-")
+	v, done, err := confine.View{RW: rw}.Prepare(confine.HostHomes())
 	if err != nil {
 		return nil, nil, err
 	}
-	v, err := view{rw: rw, root: root}.clean(hostHomes())
+	cmd, err := graderCmd(ctx, script, dir, []string{"PATH=" + confine.SystemPath}, v, open)
 	if err != nil {
-		_ = os.RemoveAll(root)
+		done()
 		return nil, nil, err
 	}
-	v.root = root
-	cmd, err := graderCmd(ctx, script, dir, []string{"PATH=" + systemPath}, v, open)
-	if err != nil {
-		_ = os.RemoveAll(root)
-		return nil, nil, err
-	}
-	return cmd, func() { _ = os.RemoveAll(root) }, nil
+	return cmd, done, nil
 }
 
 // runCode runs cmd, and says its exit code; an error is a command that did not run at all.
@@ -281,20 +266,20 @@ func CheckGraderConfinement(ctx context.Context, open bool) error {
 	defer cancel()
 	cmd, done, err := probeCmd(ctx, script, clone, []string{clone}, open)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNoConfinement, err)
+		return fmt.Errorf("%w: %w", confine.ErrNoConfinement, err)
 	}
 	defer done()
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	code, err := runCode(cmd)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNoConfinement, err)
+		return fmt.Errorf("%w: %w", confine.ErrNoConfinement, err)
 	}
 	if code != 0 {
-		return fmt.Errorf("%w: the probe exited %d (11 clone not writable, 12 canary read, 13 canary written, 14 folder listed): %s", ErrNoConfinement, code, tail(strings.TrimSpace(out.String()), 200))
+		return fmt.Errorf("%w: the probe exited %d (11 clone not writable, 12 canary read, 13 canary written, 14 folder listed): %s", confine.ErrNoConfinement, code, tail(strings.TrimSpace(out.String()), 200))
 	}
 	if b, err := os.ReadFile(canary); err != nil || string(b) != "canary" {
-		return fmt.Errorf("%w: the canary changed", ErrNoConfinement)
+		return fmt.Errorf("%w: the canary changed", confine.ErrNoConfinement)
 	}
 	return nil
 }
@@ -308,7 +293,7 @@ func (b *bench) setupGrader(ctx context.Context, ts []Task) error {
 		return nil
 	}
 	if b.f.GraderNetworkOpen {
-		fmt.Fprintln(b.stderr, "WARNING: -grader-network-open: the grader runs the agent's code WITH the network, as this user. Anything that user can reach on the network, the code can reach. Every record says grader_network_open=true.")
+		_, _ = fmt.Fprintln(b.stderr, "WARNING: -grader-network-open: the grader runs the agent's code WITH the network, as this user. Anything that user can reach on the network, the code can reach. Every record says grader_network_open=true.")
 	}
 	if err := CheckGraderConfinement(ctx, b.f.GraderNetworkOpen); err != nil {
 		return fmt.Errorf("fix tasks run the agent's code in the grader: %w; run on Linux (user namespaces) or macOS (sandbox-exec)", err)

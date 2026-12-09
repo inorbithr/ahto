@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/internal/confine"
 )
 
 // envNames reads the NAME=value lines of a saved `env` into names.
@@ -82,7 +83,7 @@ func TestGraderEnvPerLanguage(t *testing.T) {
 	parent := []string{"PATH=/bin", "HOME=/real", "CARGO_HOME=/real/.cargo", "RUSTUP_HOME=/r", "UV_PYTHON=3.13", "MY_TOOL=1", "TOKEN=t"}
 	has := func(env []string, kv string) bool { return slices.Contains(env, kv) }
 	rust := graderEnv(parent, Task{Lang: Rust}, "/h", toolchain{bins: []string{"/tc/bin"}, env: []string{"RUSTUP_HOME=/tc/rustup"}}, false)
-	if has(rust, "CARGO_HOME=/real/.cargo") || has(rust, "HOME=/real") || has(rust, "RUSTUP_HOME=/r") || !has(rust, "RUSTUP_HOME=/tc/rustup") || !has(rust, "PATH=/tc/bin:"+systemPath) || !has(rust, "CARGO_NET_OFFLINE=true") || !has(rust, "HOME=/h") {
+	if has(rust, "CARGO_HOME=/real/.cargo") || has(rust, "HOME=/real") || has(rust, "RUSTUP_HOME=/r") || !has(rust, "RUSTUP_HOME=/tc/rustup") || !has(rust, "PATH=/tc/bin:"+confine.SystemPath) || !has(rust, "CARGO_NET_OFFLINE=true") || !has(rust, "HOME=/h") {
 		t.Errorf("rust env %v", rust)
 	}
 	py := graderEnv(parent, Task{Lang: Python, TestEnv: []string{"MY_TOOL"}}, "/h", toolchain{}, false)

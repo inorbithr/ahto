@@ -1,10 +1,10 @@
-package history
-
-// The grader runs code the agent wrote, so it sees a view of the host and not the host: its
-// clone and its own HOME (read-write), its toolchain (read-only) and the system's read-only
-// folders, nothing of the user's home (RFC 0031, issue 1355, PR 1373). confine_linux.go builds
-// the view with user, mount, pid, IPC and UTS namespaces; confine_darwin.go with a sandbox-exec
-// profile. Where neither works the grader is refused.
+// Package confine runs a command with a view of the host and not the host. The fix
+// family's grader runs code the agent wrote, so it sees: its clone and its own HOME
+// (read-write), its toolchain (read-only) and the system's read-only folders, nothing of the
+// user's home (RFC 0031, issue 1355, PR 1373). confine_linux.go builds the view with user,
+// mount, pid, IPC and UTS namespaces; confine_darwin.go with a sandbox-exec profile. Where
+// neither works the command is refused.
+package confine
 
 import (
 	"errors"
@@ -12,22 +12,26 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 )
+
+// SystemPath is the PATH folders every view holds (the system's, read-only).
+const SystemPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 // ErrNoConfinement is a platform that cannot hide the host's files from the grader.
 var ErrNoConfinement = errors.New("the grader's view of the files cannot be restricted here")
 
-// view is what the grader can see of the host's files, beside the system's read-only folders.
-type view struct {
-	rw   []string // the clone and the grader's HOME
-	ro   []string // the toolchain
-	root string   // Linux: an empty folder of ours the new root is built on
+// View is what the grader can see of the host's files, beside the system's read-only folders.
+type View struct {
+	RW   []string // the clone and the grader's HOME
+	RO   []string // the toolchain
+	Root string   // Linux: an empty folder of ours the new root is built on (Prepare makes it)
 }
 
-// hostHomes are the folders that must stay hidden: the home of this process's user, from
+// HostHomes are the folders that must stay hidden: the home of this process's user, from
 // $HOME and from the account database, each as given and with its symlinks resolved.
-func hostHomes() []string {
+func HostHomes() []string {
 	var out []string
 	add := func(p string) {
 		if p == "" || !filepath.IsAbs(p) {
@@ -45,16 +49,16 @@ func hostHomes() []string {
 	return out
 }
 
-// covers says whether parent is p or a folder above it.
-func covers(parent, p string) bool {
+// Covers says whether parent is p or a folder above it.
+func Covers(parent, p string) bool {
 	rel, err := filepath.Rel(parent, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// clean makes every path absolute with its symlinks resolved, refuses a path that does not
+// Clean makes every path absolute with its symlinks resolved, refuses a path that does not
 // exist, is the root, or is (or holds) a folder of forbid, drops a read-only path another one
 // already holds, and keeps the order parents first.
-func (v view) clean(forbid []string) (view, error) {
+func (v View) Clean(forbid []string) (View, error) {
 	fix := func(ps []string) ([]string, error) {
 		var out []string
 		for _, p := range ps {
@@ -76,7 +80,7 @@ func (v view) clean(forbid []string) (view, error) {
 				return nil, errors.New("the grader's view: the root cannot be bound")
 			}
 			for _, f := range forbid {
-				if covers(r, f) {
+				if Covers(r, f) {
 					return nil, fmt.Errorf("the grader's view: %s holds %s, which must stay hidden", r, f)
 				}
 			}
@@ -84,11 +88,11 @@ func (v view) clean(forbid []string) (view, error) {
 		}
 		return out, nil
 	}
-	rw, err := fix(v.rw)
+	rw, err := fix(v.RW)
 	if err != nil {
 		return v, err
 	}
-	ro, err := fix(v.ro)
+	ro, err := fix(v.RO)
 	if err != nil {
 		return v, err
 	}
@@ -96,14 +100,29 @@ func (v view) clean(forbid []string) (view, error) {
 	for _, p := range ro {
 		covered := false
 		for _, q := range ro {
-			if q != p && covers(q, p) {
+			if q != p && Covers(q, p) {
 				covered = true
 			}
 		}
-		if !covered && !contains(kept, p) {
+		if !covered && !slices.Contains(kept, p) {
 			kept = append(kept, p)
 		}
 	}
-	v.rw, v.ro = rw, kept
+	v.RW, v.RO = rw, kept
 	return v, nil
+}
+
+// Prepare is Clean and a new empty folder for Root. done removes the folder.
+func (v View) Prepare(forbid []string) (View, func(), error) {
+	root, err := os.MkdirTemp("", "confine-root-")
+	if err != nil {
+		return View{}, nil, err
+	}
+	c, err := v.Clean(forbid)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return View{}, nil, err
+	}
+	c.Root = root
+	return c, func() { _ = os.RemoveAll(root) }, nil
 }

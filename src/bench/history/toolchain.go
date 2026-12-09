@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/inorbithr/ahto/src/internal/confine"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,9 +31,6 @@ var toolNames = map[string]struct{ need, optional []string }{
 	Python: {need: []string{"uv"}},
 	Rust:   {need: []string{"cargo", "rustc"}, optional: []string{"rustup"}},
 }
-
-// systemPath is the grader's PATH after its tools: the folders every view holds.
-const systemPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 // which is where name really is, resolved the way `mise which` does when mise is installed
 // (in dir, so the project's pinned version is the one), else by PATH. A mise shim is no answer:
@@ -149,7 +147,7 @@ func envValue(env []string, name string) string {
 
 // path is the grader's PATH.
 func (tc toolchain) path() string {
-	return strings.Join(append(append([]string{}, tc.bins...), systemPath), string(os.PathListSeparator))
+	return strings.Join(append(append([]string{}, tc.bins...), confine.SystemPath), string(os.PathListSeparator))
 }
 
 // toolchainOf is the language's toolchain, resolved at first use and kept for the run.

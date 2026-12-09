@@ -10,6 +10,7 @@ package history
 import (
 	"errors"
 	"fmt"
+	"github.com/inorbithr/ahto/src/internal/confine"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -55,7 +56,7 @@ func checkBenchHome(benchHome, envHome, passwdHome, claudeConfig string) error {
 		if err != nil {
 			return err
 		}
-		if !covers(bh, r) {
+		if !confine.Covers(bh, r) {
 			return fmt.Errorf("%s is %s, which is not under -bench-home %s: run the bench as the user whose home it is", what, r, bh)
 		}
 		homes[what] = r
@@ -64,7 +65,7 @@ func checkBenchHome(benchHome, envHome, passwdHome, claudeConfig string) error {
 	if err != nil {
 		return fmt.Errorf("%w (set it to a folder under -bench-home: the bench's own sign-in)", err)
 	}
-	if !covers(bh, cfg) {
+	if !confine.Covers(bh, cfg) {
 		return fmt.Errorf("CLAUDE_CONFIG_DIR is %s, which is not under -bench-home %s", cfg, bh)
 	}
 	for _, h := range homes {
@@ -88,7 +89,8 @@ func (b *bench) needsHostAgent(ts []Task) bool {
 	if !hasFix(ts) || b.f.NewAgent != nil {
 		return false
 	}
-	return !(len(b.f.Arms) == 1 && b.f.Arms[0] == FilesGitAhto && b.f.FixPeer.Peer != "")
+	peerOnly := len(b.f.Arms) == 1 && b.f.Arms[0] == FilesGitAhto && b.f.FixPeer.Peer != ""
+	return !peerOnly
 }
 
 // setupBenchHome refuses a run that starts claude for a fix task as a user whose home is not

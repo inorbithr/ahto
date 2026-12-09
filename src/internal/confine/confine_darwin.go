@@ -1,6 +1,6 @@
 //go:build darwin
 
-package history
+package confine
 
 import (
 	"fmt"
@@ -24,7 +24,7 @@ var systemReads = []string{
 // the system folders and the view. File names and sizes stay visible (file-read-metadata),
 // contents and folder listings do not, but the root folder itself can be listed (every program
 // reads it).
-func (v view) profile(open bool) string {
+func (v View) profile(open bool) string {
 	var p strings.Builder
 	p.WriteString("(version 1)(allow default)")
 	if open {
@@ -40,14 +40,14 @@ func (v view) profile(open bool) string {
 		}
 		return b.String()
 	}
-	fmt.Fprintf(&p, `(allow file-read-data (literal "/") %s %s %s)`, subs(systemReads), subs(v.ro), subs(v.rw))
-	fmt.Fprintf(&p, "(allow file-write* %s)", subs(v.rw))
+	fmt.Fprintf(&p, `(allow file-read-data (literal "/") %s %s %s)`, subs(systemReads), subs(v.RO), subs(v.RW))
+	fmt.Fprintf(&p, "(allow file-write* %s)", subs(v.RW))
 	p.WriteString(`(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))`)
 	return p.String()
 }
 
-// confineCmd runs cmd under sandbox-exec with the profile of v.
-func confineCmd(cmd *exec.Cmd, v view, open bool) error {
+// Cmd runs cmd under sandbox-exec with the profile of v.
+func Cmd(cmd *exec.Cmd, v View, open bool) error {
 	cmd.Args = append([]string{sandboxExec, "-p", v.profile(open)}, cmd.Args...)
 	cmd.Path = sandboxExec
 	return nil
