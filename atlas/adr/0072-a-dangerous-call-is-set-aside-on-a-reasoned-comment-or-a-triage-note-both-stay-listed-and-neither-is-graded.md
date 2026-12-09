@@ -1,0 +1,32 @@
+---
+kind: adr
+number: 72
+title: A dangerous call is set aside on a reasoned comment or a triage note, both stay listed and neither is graded
+status: accepted
+date: 2026-12-09
+public: false
+summary: "A dangerous call is set aside as suppressed_in_code on the author's reasoned linter comment, or as reviewed on an ahto-scan note after a per-call triage. Both stay listed with the reason and neither is graded. Set-aside stays allowed for high severity; showing such a finding in the default list is follow-up #1405."
+---
+
+## Context
+
+Issue #1389 (PR #1392): ahto's own security page graded C on findings that were false positives or calls its authors had already judged (study 0036). The 44 of 48 go-exec-variable hits carry a reasoned `//nolint:gosec // why`. Counting them again makes the grade say nothing; hiding them makes the page say less than the code does.
+
+## Decision
+
+- A Go hit with `//nolint:gosec` and a reason after `//` or `--` is set aside as `suppressed_in_code` (`query.AsideSuppressedInCode`). A bare `//nolint:gosec` does not count.
+- A hit with `ahto-scan: reviewed <reason>` in a comment on the line, or on a comment-only line above, is set aside as `reviewed` (`query.AsideReviewed`), in any language. It is added after a per-call triage.
+- Both are listed with the reason on request (the aside list) and are out of the counts and the grade. They are named differently on purpose: the first is the author's claim read from a linter comment, the second is a triage result.
+- Set-aside is not refused for high severity. The rule is the same for every dangerous-call rule. The supervisor's view, kept here: such a finding is shown with its reason even in the default list. That needs a filter change in the posture list, the CLI and the UI, which is more than a few lines, so it is follow-up #1405 and is not in #1392.
+
+## Alternatives rejected
+
+- Count them anyway: the grade keeps blaming calls whose author gave a reason.
+- Hide them: nothing tells a reader the call exists.
+- Refuse set-aside for high severity: no rule says which severity is too high, and a refusal makes a reasoned comment pointless on the rules that matter most. The cost is below.
+
+## Consequences
+
+- A repository's author can lower their own count with comments, on any rule, including high severity (for example TLS verification turned off). That is why the reason must be visible (#1401) and why the two states have different names. Until #1405 lands, a high-severity set-aside finding is visible only in the aside list.
+- The go-math-rand-secret rule needs a `rand.X(` call with a secret-like name on the same line in a file that imports math/rand. It misses an aliased import (for example `mrand.Int`), and it can flag crypto/rand when a file imports both. A math/rand flow over several lines is not seen.
+- Tests: TestReasonedNolint, TestReviewedNote, TestMathRandNeedsASecret in src/secscan/secscan_test.go.

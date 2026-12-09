@@ -408,7 +408,7 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 
 ## TestKeyFixtures hung on the real advisory feeds, 2026-12-04 (#824)
 
-**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on nevio-server).
+**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on a Linux test host).
 
 **Found.** A goroutine dump at `-timeout 3m` (host load 8 to 23) shows the sync handler in `advisory.Sync`, inside `httpcache.Fetch` / `download`, reading an HTTP response body. No lock, no channel, no deadlock: the test had no `osvFeed`, so `advisory.Feeds` was the real list (Go, crates.io, PyPI, Maven, npm 222 MB, Linux, KEV, EPSS) and the sync downloaded it from the internet. The five other tests that sync call `osvFeed` or set their own feeds. The same test passed once on 9f3825a only because the download then finished in time or was cached.
 
@@ -416,7 +416,7 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 
 **Built.** `src/source/codescan_test.go` (`osvFeed` in `TestKeyFixtures`), `src/source/main_test.go` (the default feed guard).
 
-**Proof.** On nevio-server, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
+**Proof.** On a Linux test host, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
 
 **Not proven live.** CI was not run before the PR; the test never touched the network on a host with it off, so offline CI runs behave as the guard does.
 
@@ -474,7 +474,9 @@ With a per-statement baseline, total worker memory is bounded by RLIMIT_AS (1.5n
 - a small repository;
 - killed, and its folder deleted, at the end;
 - nothing already running on the host is touched (not the installed binary, not a running gateway, no install step in a checkout);
-- the run is named on its pull request: what ran, when, and for how long.
+- the run is reported to the coordinator (what ran, when, and for how long), not named in public text.
+
+2026-12-09 (owner): public text never names the build server or any private host; write 'a Linux test host' or leave it out.
 
 Anything longer or bigger, detached, downloading, or that installs or stops something needs an approved ask that states a disk budget, and the job enforces that budget itself (it stops when its own folder passes the budget or the host's free space falls under a floor). A passed size estimate is a stop signal, and a long job keeps a disk watch.
 

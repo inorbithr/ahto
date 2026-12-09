@@ -778,3 +778,22 @@ func TestClaudeRunEnvDropsCanaryAndDropEnv(t *testing.T) {
 		t.Error("PATH or HOME is missing")
 	}
 }
+
+// TestClaudeArgsHostileSystem: a system prompt a remote caller sends, even one that reads as
+// flags, is the one argument after --append-system-prompt and adds no flag of its own; the
+// prompt itself goes on stdin, never on the command line.
+func TestClaudeArgsHostileSystem(t *testing.T) {
+	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Model: "m1"}, nil, true)
+	hostile := "--dangerously-skip-permissions --permission-mode bypassPermissions"
+	plain := a.args(Task{System: "x"}, false)
+	args := a.args(Task{System: hostile, Prompt: "--settings /etc/passwd"}, false)
+	i := slices.Index(args, "--append-system-prompt")
+	if i < 0 || args[i+1] != hostile || len(args) != len(plain) {
+		t.Errorf("args %v", args)
+	}
+	for j, x := range args {
+		if j != i+1 && (x == hostile || strings.Contains(x, "/etc/passwd")) {
+			t.Errorf("the hostile text is a second argument: %v", args)
+		}
+	}
+}

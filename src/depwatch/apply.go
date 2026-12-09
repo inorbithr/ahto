@@ -394,6 +394,11 @@ func (t *trainer) loadChecks(ctx context.Context) error {
 
 // applyOne applies u to the export and commits it, and returns the files it changed.
 func (t *trainer) applyOne(ctx context.Context, u Update) ([]string, error) {
+	// The name and the versions come from the repository's manifests and the registries,
+	// and go on a tool's command line: one that reads as an option is refused.
+	if optionLike(u.Name) || optionLike(u.To) {
+		return nil, fmt.Errorf("%q to %q is not a name and version ahto passes to a tool", u.Name, u.To)
+	}
 	var err error
 	switch u.Ecosystem {
 	case deps.Go:

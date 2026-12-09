@@ -2687,7 +2687,7 @@ of the host. The change, all in that one script:
   `DEADLINE_MIN` sits in the same loops.
 - **A pre-flight**: refuse to start unless the volume's free space is at least `FLOOR_GB +
   BUDGET_GB`; `WORK` defaults to the volume with the most free space the operator names
-  (on nevio-server `/mnt/build`, 395 GB free on 2026-12-08), not the home folder on `/`.
+  (on a Linux test host, a scratch disk with 395 GB free on 2026-12-08), not the home folder on `/`.
 - **The crawl in a loop**, one `crawl` call per repository, smallest first, instead of one call
   with all of them. Before each: the estimate of the method above (high end) must fit in
   `BUDGET_GB` minus what is used; after each: print objects and lake bytes. `used` over 1.5 x the
@@ -2738,7 +2738,7 @@ alone, 33 to 52 GB.
 The rates of this host with the shipped code (step 2 of the method is the first thing to run).
 The five-repository lake of 2026-12-08 may no longer be on that host and may or may not include
 the parse of every file; if it is gone, S1 is crawled, about 5 to 9 GB by the table. The size of the
-host's other tenants on `/mnt/build`.
+host's other tenants on the scratch disk.
 
 ### Follow-ups
 
