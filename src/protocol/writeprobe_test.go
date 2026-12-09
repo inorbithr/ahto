@@ -2,11 +2,9 @@ package protocol
 
 import (
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +12,7 @@ import (
 
 	"github.com/mochi-mqtt/server/v2/packets"
 
-	"github.com/inorbithr/ahto/src/testwait"
+	"github.com/inorbithr/ahto/src/scratchgw"
 )
 
 // probeBinEnv names the built ahto binary TestWriteGateProbe runs. Unset, a local run
@@ -146,63 +144,17 @@ func startProbeGateway(t *testing.T, bin string, env ...string) string {
 // never logs it, so the probe cannot pass against another gateway.
 func launchProbeGateway(t *testing.T, bin, addr string, env ...string) (string, error) {
 	t.Helper()
-	dir := t.TempDir()
-	cmd := exec.CommandContext(t.Context(), bin, "serve", "--listen", addr, "--otlp-listen", "off") //nolint:gosec // the binary under test
-	cmd.Dir = dir
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_DATA_HOME=" + dir}, env...)
-	out := &testwait.Buffer{}
-	cmd.Stdout, cmd.Stderr = out, out
-	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Start(); err != nil {
+	g, err := scratchgw.Start(t.Context(), scratchgw.Options{Bin: bin, Dir: t.TempDir(), Addr: addr, Env: env})
+	if err != nil {
 		return "", err
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
 	t.Cleanup(func() {
 		if t.Failed() {
-			t.Logf("gateway log:\n%s", out.String())
+			t.Logf("gateway log:\n%s", g.Log())
 		}
+		g.Stop()
 	})
-	alive := func() bool {
-		select {
-		case <-exited:
-			return false
-		default:
-			return true
-		}
-	}
-	listening := "gateway is listening address=" + addr
-	deadline := time.Now().Add(30 * time.Second)
-	for !strings.Contains(out.String(), listening) {
-		if !alive() {
-			return "", errors.New("the gateway exited before it listened on " + addr + ":\n" + out.String())
-		}
-		if time.Now().After(deadline) {
-			return "", errors.New("the gateway did not log that it listens on " + addr + ":\n" + out.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	url := "http://" + addr
-	deadline = time.Now().Add(30 * time.Second)
-	for {
-		if !alive() {
-			return "", errors.New("the gateway exited:\n" + out.String())
-		}
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/v1/base/ping", nil)
-		if err != nil {
-			return "", err
-		}
-		if res, err := http.DefaultClient.Do(req); err == nil {
-			_ = res.Body.Close()
-			if res.StatusCode == http.StatusOK {
-				return url, nil
-			}
-		}
-		if time.Now().After(deadline) {
-			return "", errors.New("the gateway does not answer a read on " + addr + ":\n" + out.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	return g.URL, nil
 }
 
 // TestIngestGateProbe is the monitor of the remote debug intake (issue #785, RFC 0021): it

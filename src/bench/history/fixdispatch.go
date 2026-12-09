@@ -81,6 +81,7 @@ type FixDispatch struct {
 	MaxTurns  int
 	EditPaths []string
 	Lake      *lake.Lake   // the lake the peer serves the run's repository from (its commits table is checked)
+	Served    bool         // the caller probed the gateway that serves the cut (ProbeServed), so no open lake is checked
 	Mirror    string       // the lake mirror of the run's repository, as CutLake answered it
 	Clone     string       // a clean clone at Base: each grading works in a copy of it
 	Work      string       // where the copies go ("" the temp folder)
@@ -192,11 +193,13 @@ func DispatchFix(ctx context.Context, d FixDispatch, ft FixTask, grade FixGrader
 	if err := NoLeak(ctx, d.Mirror, ft.Fix); err != nil {
 		return res, err
 	}
-	if d.Lake == nil {
+	switch {
+	case d.Lake != nil:
+		if err := NoLeakLake(ctx, d.Lake, ft.Fix); err != nil {
+			return res, err
+		}
+	case !d.Served:
 		return res, errors.New("no lake to check for the fix commit")
-	}
-	if err := NoLeakLake(ctx, d.Lake, ft.Fix); err != nil {
-		return res, err
 	}
 	stream, err := d.Client.Run(ctx, &agentv1.RunRequest{
 		Name: agent.Claude, Prompt: ft.Prompt, Model: d.Model, MaxTurns: int32(d.MaxTurns), //nolint:gosec // a small flag value

@@ -354,7 +354,7 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
 
 Wiring in PR 1250: for a task t, `DispatchFix(ctx, FixDispatch{Client: agentClient, Peer: peer, Model: m, Mirror: cutMirror, Clone: b.clones[t.RepoID], Git: lakeSettings.Git}, FixTask{RepoURL: the repository's https URL, Source: lake mirror or clone, Base: t.Commit, Fix: t.Fix, Prompt: t.Text}, func(ctx, dir) { return b.gradeFix(ctx, t, dir) })`, after `CutLake` for each repository once.
 
-Wired in PR 1250 (2026-12-09): `bench history run -peer <peer> -gateway <addr> -peer-lake <dir>` sends the
+Wired in PR 1250 (2026-12-09): `bench history run -peer <peer> -peer-lake <dir> (the first launcher flags; see issue 1355 below)` sends the
 `files_git_ahto` arm of the fix family through `DispatchFix`; `files_git` keeps the host `runFix`. With no
 `-peer` both arms take the host path as before. `setupFixPeer` (fix.go) opens the new peer lake (it
 refuses the bench's own lake, which holds the fixes) and calls `CutLake` once per repository, at the oldest
@@ -435,11 +435,35 @@ Built (this PR, Mac-quick tests with a fake gateway):
   that `mcpRoute` and the probe both call, so the probe cannot drift from what the sandbox reads.
   Touches `src/agent`, which every gateway links; the URL it builds is byte for byte the old one.
 
-Not built, and why: the scratch-peer launcher and the removal of `-peer-lake-served` live in
-`cli/bench.go` and the fix family of PR 1250, which is still a draft and not on main. Wiring there: per
-task (or per repository batch, at the oldest base) run `CutLake` into a fresh data dir, start the scratch
-gateway (own data dir, free loopback port, memory limits as for any local serve, `agents.dispatch` and
-`agents.claude.sandbox_mcp` as the real peer), call `ProbeServed(ctx, "http://127.0.0.1:<port>", repoID,
-t.Commit, t.Fix)` before `DispatchFix`, then stop the gateway and wait and delete the dir. `-peer` then
-names the scratch gateway, and `-peer-lake-served` goes. Not proven live: a real run through a scratch
-peer (needs a Linux KVM host and the owner's model key).
+Built (issue 1355, 2026-12-09, stacked on 1250 and then on main): the scratch-peer launcher.
+
+- `src/scratchgw` (new, one package): `Start` runs `ahto serve` as a child on a free loopback port with
+  `HOME` and `XDG_DATA_HOME` of its own, waits until the child logs that it listens on that address and
+  `/readyz` answers 200, and `Stop` kills its process group and waits. It is the helper that
+  `src/protocol/writeprobe_test.go` had inline; that test now calls it, so there is one scratch-gateway
+  starter, not two.
+- `history.startScratch` (`src/bench/history/scratchpeer.go`), per run of the with-ahto arm: copy the peer's
+  node keys (`-peer-p2p`) into the cut's data folder, write an overlay config that names the scratch gateway
+  itself as peer `-peer` (its own loopback URL and `-peer-id`) on top of `-peer-config` (the real peer's
+  agents settings), start the gateway with query memory 2GB and search memory 512MiB, run `ProbeServed` on
+  its address, dial it, return. A failed probe or dial kills and waits for the process before returning.
+- The cut of each task is built at `-peer-lake/<task id>/ahto/lake`, which is that gateway's lake. The bench
+  closes it after `CutLake` (which already refuses a lake with the fix) because DuckDB allows one process on
+  it; one run per cut at a time. `dispatchFix` launches, dispatches to the scratch gateway, and stops it with
+  a defer, so it ends on an error or panic too; the end of the bench deletes the cut folders.
+  `ErrNotServed` is a refused row; any other launch error is infra and is not recorded.
+- Removed: `-peer-lake-served` and `-gateway` (the scratch gateway is the dispatcher). New flags:
+  `-peer-bin` (default this binary), `-peer-config`, `-peer-id` (required), `-peer-p2p`.
+- `serveTools` now has the same 30 s bound as `mcpCall`. The other unbounded connect reported earlier is
+  gone: `claudecode.go` has only `mcpCall`. `serveTools` lists tools and cannot use `mcpCall`, which calls one.
+
+Proven (Mac, no model, no sandbox): `TestScratchPeerLaunchesProbesAndTearsDown` runs the real `startScratch`
+and `scratchgw` with the test binary as the gateway: it listens on a loopback port, got the 2GB and 512MiB
+limits and the overlay naming the peer, was probed and used, and its pid is gone and the cut folder deleted
+afterwards. `TestScratchPeerRefusesAWrongCutAndStopsIt` (fix present, base absent) refuses with `ErrNotServed`,
+sends no run and leaves no process. `TestScratchPeerBadBinary` is an infra error. Refusals: no `-peer-id`, no
+`-peer-lake`.
+
+Not proven live: that a real scratch gateway accepts a run dispatched to itself. That needs the peer's node
+keys and membership, `agents.dispatch.accept` and `sandbox_mcp` on, and a Linux KVM host, and has not been
+run. Self-dispatch with copied node keys is the design's assumption, not a tested fact.

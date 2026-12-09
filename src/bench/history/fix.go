@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -21,6 +22,7 @@ import (
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -74,14 +76,20 @@ func (b *bench) gradeFix(ctx context.Context, t Task, dir string) (string, bool)
 // through DispatchFix (RFC 0031, issue 1347) instead of running claude on this host. The
 // without-ahto arm (files_git) keeps runFix. Zero Peer is the host path for both arms.
 type FixPeer struct {
-	Peer    string      // a peer of agents.dispatch.peers: the choice of the arm's place
-	Gateway string      // the gateway that dispatches to the peer (gRPC address)
-	LakeDir string      // a new folder: one lake per task inside it, each cut at that task's base; never the bench's own
-	Client  RunStreamer // tests set it; empty dials Gateway
-	// LakeServed is the operator's promise that the peer's MCP reads the per-task cut and
-	// nothing else. RunRequest names no lake and no query goes through the peer's route, so
-	// the bench cannot check it (issue 1355); without the promise -peer is refused.
-	LakeServed bool
+	Peer    string // a peer of agents.dispatch.peers: the choice of the arm's place
+	LakeDir string // a new folder: one lake per task inside it, each cut at that task's base; never the bench's own
+	// The scratch peer (RFC 0031, issue 1355): for each run the bench starts `Bin serve` on a free
+	// loopback port with its own data folder, whose lake is the task's cut and nothing else, proves
+	// it with ProbeServed, sends the run to it, and kills it and waits for it afterwards. Config is
+	// a config file of the real peer's agents settings (sandbox_mcp on, firecracker); PeerID is the
+	// node id the scratch gateway answers to, and P2PDir holds its node keys and membership, copied
+	// into the scratch data folder. Bin empty is this very binary; without a launcher -peer is refused.
+	Bin    string
+	Config string
+	P2PDir string
+	PeerID string
+	Dial   func(addr string) (RunStreamer, func(), error)                     // tests set it; empty dials the scratch gateway's gRPC
+	Launch func(ctx context.Context, dir string, t Task) (*servedPeer, error) // tests set it; empty is startScratch
 	// OpenLake gives the lake of a task; tests set it, empty opens LakeDir/<task id>.
 	OpenLake func(ctx context.Context, taskID string) (*lake.Lake, error)
 }
@@ -93,12 +101,14 @@ type fixCut struct {
 	lake   *lake.Lake
 	mirror string
 	err    error
+	dir    string      // the scratch peer's data folder for this cut
+	mu     *sync.Mutex // one scratch gateway per cut at a time: it holds the lake
 }
 
 // fixPeerRun is FixPeer once set up: one cut per task.
 type fixPeerRun struct {
 	FixPeer
-	cuts  map[string]fixCut // task id to its cut
+	cuts  map[string]*fixCut // task id to its cut
 	close func()
 }
 
@@ -125,13 +135,21 @@ func (b *bench) setupFixPeer(ctx context.Context, ts []Task) error {
 	if len(fixes) == 0 {
 		return nil
 	}
-	if !fp.LakeServed {
-		return errors.New("-peer is refused: the peer must serve the per-task cut, or its MCP could read the fix commit, and the bench cannot check what the peer serves (see #1355); set -peer-lake-served only when the peer serves the cut of each task")
+	if fp.Launch == nil && fp.Bin == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("-peer needs a scratch gateway to serve the per-task cut (issue 1355): %w", err)
+		}
+		fp.Bin = exe
+		b.f.FixPeer.Bin = exe
+	}
+	if fp.Launch == nil && fp.PeerID == "" {
+		return errors.New("-peer needs -peer-id: the node id the scratch gateway answers to, as `ahto p2p id` prints it on the peer")
 	}
 	if !contains(b.f.Arms, FilesGitAhto) {
 		return errors.New("-peer sends the files_git_ahto arm of the fix family to the peer: add that arm")
 	}
-	r := &fixPeerRun{FixPeer: fp, cuts: map[string]fixCut{}, close: func() {}}
+	r := &fixPeerRun{FixPeer: fp, cuts: map[string]*fixCut{}, close: func() {}}
 	open := fp.OpenLake
 	if open == nil {
 		if fp.LakeDir == "" {
@@ -143,26 +161,19 @@ func (b *bench) setupFixPeer(ctx context.Context, ts []Task) error {
 		open = func(ctx context.Context, id string) (*lake.Lake, error) {
 			var s lake.Settings
 			s.SetDefaults()
-			s.Dir = filepath.Join(fp.LakeDir, id)
+			s.Dir = filepath.Join(fp.LakeDir, id, "ahto", "lake") // the scratch gateway's own XDG_DATA_HOME is LakeDir/<id>
 			return lake.Open(ctx, s, lake.Write)
 		}
 	}
-	if r.Client == nil {
-		conn, err := protocol.Dial(fp.Gateway, nil)
-		if err != nil {
-			return err
-		}
-		r.Client = runStreamer{conn}
-		r.close = func() { _ = conn.Close() }
-	}
-	conn := r.close
 	r.close = func() {
 		for _, c := range r.cuts {
 			if c.lake != nil {
 				_ = c.lake.Close()
 			}
+			if c.dir != "" {
+				_ = os.RemoveAll(c.dir)
+			}
 		}
-		conn()
 	}
 	closeAll := r.close
 	for _, t := range fixes {
@@ -177,7 +188,16 @@ func (b *bench) setupFixPeer(ctx context.Context, ts []Task) error {
 			closeAll()
 			return fmt.Errorf("cutting the peer's lake for %s: %w", t.ID, err)
 		}
-		r.cuts[t.ID] = fixCut{lake: l, mirror: m, err: err}
+		c := &fixCut{lake: l, mirror: m, err: err, mu: &sync.Mutex{}}
+		if fp.OpenLake == nil {
+			c.dir = filepath.Join(fp.LakeDir, t.ID)
+		}
+		// The scratch gateway holds the lake while it runs (one process on a DuckDB file), so the
+		// bench lets go of it: CutLake has already refused a lake that holds the fix, and
+		// ProbeServed checks what the gateway serves before every run.
+		_ = l.Close()
+		c.lake = nil
+		r.cuts[t.ID] = c
 	}
 	b.peer = r
 	return nil
@@ -213,13 +233,30 @@ func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, er
 		ctx, cancel = context.WithTimeout(ctx, b.f.Timeout)
 		defer cancel()
 	}
+	cut.mu.Lock()
+	defer cut.mu.Unlock()
+	launch := b.peer.Launch
+	if launch == nil {
+		launch = func(ctx context.Context, dir string, t Task) (*servedPeer, error) {
+			return startScratch(ctx, b.peer.FixPeer, dir, t)
+		}
+	}
+	// The probe runs inside launch, before any run, on the address the run's route is built from.
+	sp, err := launch(ctx, cut.dir, t)
+	if errors.Is(err, ErrNotServed) {
+		return refuse(err)
+	}
+	if err != nil {
+		return rec, err
+	}
+	defer sp.stop()
 	if tok := writeToken(b.f); tok != "" {
 		ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, tok)
 	}
 	start := time.Now()
 	res, err := DispatchFix(ctx, FixDispatch{
-		Client: b.peer.Client, Peer: b.peer.Peer, Model: b.f.Model, MaxTurns: b.f.MaxTurns,
-		Lake: cut.lake, Mirror: cut.mirror, Clone: b.clones[t.RepoID], Work: b.f.Work, Git: cut.lake.Settings().Git,
+		Client: sp.client, Peer: b.peer.Peer, Model: b.f.Model, MaxTurns: b.f.MaxTurns,
+		Served: true, Mirror: cut.mirror, Clone: b.clones[t.RepoID], Work: b.f.Work, Git: b.gitSettings(),
 	}, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: cut.mirror, Base: t.Commit, Fix: t.Fix, Prompt: t.Prompt()},
 		func(ctx context.Context, dir string) (string, bool) { return b.gradeFix(ctx, t, dir) })
 	rec.Seconds, rec.Usage, rec.Reply = time.Since(start).Seconds(), res.Usage, tail(res.Summary, 600)
@@ -231,4 +268,11 @@ func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, er
 	}
 	rec.Answer, rec.Pass = res.Answer, res.Pass
 	return rec, nil
+}
+
+// gitSettings is how the cut's patch is applied: the lake defaults, as the cut lake had.
+func (b *bench) gitSettings() git.Settings {
+	var s lake.Settings
+	s.SetDefaults()
+	return s.Git
 }
