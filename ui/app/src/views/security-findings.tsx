@@ -332,7 +332,7 @@ export function FindingsTab({ here }: { here: At }) {
             </table>
           </div>
         ) : null}
-        <MoreFooter m={m} size={PAGE} />
+        <MoreFooter m={m} shown={rows.length} total={total} size={PAGE} unit="findings" />
       </Panel>
     </div>
   );
@@ -632,7 +632,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
             </table>
           </div>
         ) : null}
-        <MoreFooter m={m} size={PAGE} />
+        <MoreFooter m={m} shown={rows.length} total={shown ? int(shown.total) : undefined} size={PAGE} unit="dependencies" />
       </Panel>
 
       <Panel title="Manifests" description={posture ? `${num(manifests.length)} read at this commit${posture.manifestsTruncated ? " (more not read)" : ""}` : "Reading…"}>
