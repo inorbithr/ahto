@@ -981,3 +981,17 @@ same call from `warm` and a client was not added.
   call `ListTree`.
 - **Gateway latency.** Measure the same queries through the gateway, where the engine
   stays open.
+
+## On the demo after #1371 (2026-12-09)
+
+Measured from a client over HTTPS, so each time includes the network round trip (about 0.2 s here). The demo was deployed at 9dbfbbfd (main with #1371) and the calls ran right after the deploy script's restart reported ready, on github.com/rust-lang/rust, the repository with the slowest first call in the #1260 report:
+
+| Call | First call | Second call |
+|---|---|---|
+| files/summary | 0.20 s | 0.21 s |
+| history | 0.21 s | 0.23 s |
+| authors | 0.58 s | 0.45 s |
+
+Before #1371, the #1260 report measured these calls on the demo at 10.5 s (torvalds/linux) to 17.7 s (rust-lang/rust) on a cold first call, and the #1368 work read 0.5 to 3.8 s first and 0.2 to 1.0 s second across the repositories (both 2026-12-09, main without #1371).
+
+Not shown: whether the warm-up had already finished before the first call. The deploy script waits for readyz, and readyz answered at once, so these first calls may have been served from the warmed answers. That is the case the change was made for (a visitor after a start), but it is not a measurement of a call racing the warm-up.
