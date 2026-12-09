@@ -234,6 +234,9 @@ func (s *Server) warm(st *state) {
 			if aerr == nil {
 				_, aerr = x.codeScan(s.ctx, row.RepoID, a.Commit, false, nil)
 			}
+			if aerr == nil {
+				_, aerr = x.upkeep(s.ctx, row.RepoID, a.Commit) // the posture's maintenance and ownership checks
+			}
 			err = aerr
 			return nil
 		}) != nil {
@@ -392,9 +395,14 @@ func checkMsgs(cs []query.PostureCheck) []*securityv1.PostureCheck {
 	return out
 }
 
-// upkeep is the upkeep of the whole repository at commit as of now, for the maintenance and
-// ownership checks (query.Repo.Upkeep, as GetUpkeep reads it); nil when it cannot be read (the
-// checks then say so), so a posture never fails over it.
+// upkeep is the upkeep of the whole repository at commit as of now (to the hour), for the
+// maintenance and ownership checks (query.Repo.Upkeep, as GetUpkeep reads it); nil when it
+// cannot be read (the checks then say so), so a posture never fails over it. It reads the
+// commit history once per snapshot: the answer is kept in s.kept like the analysis and the
+// code scan, and the warm-up reads it with them, so a posture asks the history only when
+// nothing warmed it. Reading it is per commit (query.Repo.Upkeep walks every commit
+// reachable from commit; the commit graph and each commit's author are the repository's own
+// cached reads, shared with ownership and history).
 func (x *Security) upkeep(ctx context.Context, repo string, commit git.OID) (*query.Upkeep, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
@@ -405,13 +413,19 @@ func (x *Security) upkeep(ctx context.Context, repo string, commit git.OID) (*qu
 	if err != nil {
 		return nil, nil
 	}
-	u, err := r.Upkeep(ctx, commit, "", time.Now().UTC().Truncate(time.Minute))
+	asOf := time.Now().UTC().Truncate(time.Hour)
+	key := strings.Join([]string{"security.upkeep", st.lakeID, r.Row.RepoID, r.Snapshot, string(commit), asOf.Format(time.RFC3339)}, "\x00")
+	if v, ok := x.s.kept.get(key); ok {
+		return v.(*query.Upkeep), nil
+	}
+	u, err := r.Upkeep(ctx, commit, "", asOf)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, nil
 	}
+	x.s.kept.add(key, &u)
 	return &u, nil
 }
 

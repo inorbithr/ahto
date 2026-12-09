@@ -336,3 +336,23 @@ func TestFirstSync(t *testing.T) {
 		t.Fatalf("already synced: ran=%v err=%v", ran, err)
 	}
 }
+
+// TestPostureUpkeepKept: the upkeep the posture's maintenance and ownership checks read is
+// kept per snapshot and commit, so a second posture does not read the history again (the
+// warm-up reads it with the analysis and the code scan).
+func TestPostureUpkeepKept(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	_, r := f.onlyRepo(t)
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := f.srv.Security()
+	u1, err := x.upkeep(t.Context(), r.Row.RepoID, head)
+	if err != nil || u1 == nil || u1.Last == nil {
+		t.Fatalf("upkeep = %v, %v", u1, err)
+	}
+	if u2, _ := x.upkeep(t.Context(), r.Row.RepoID, head); u2 != u1 {
+		t.Fatal("the second upkeep was read again, not kept")
+	}
+}
