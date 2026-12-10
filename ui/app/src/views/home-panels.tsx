@@ -8,7 +8,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, Plus, Settings2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { MANAGE_AGENTS, providerOf, stateOf } from "../agents.ts";
-import { RPC, useLoad, readError } from "../api.ts";
+import { RPC, useLoad, readError, couldNot, READ_FAILED } from "../api.ts";
 import { Fill, HBars, Kpi, LEVEL_TEXT_CLASS, Trend } from "../charts.tsx";
 import { formatCode, overviewOf, withQuery } from "../code-route.ts";
 import { crashAt, debugOff, debuggerAt, listCrashes, listRuns, runPageAt, runStateText } from "../debug.ts";
@@ -35,6 +35,7 @@ import {
   GRADED_KINDS,
   postureNumbers,
   sumGraded,
+  unreadNote,
   postureView,
   badgeText,
   NO_REPOSITORIES_TEXT,
@@ -96,7 +97,7 @@ export function DocsCallout() {
 const HOW_MANY_POSTURES = 12;
 
 /** `g` is the graded findings (ListFindings over GRADED_KINDS): the one count the Security page's Overview shows. */
-type RepoPosture = { repo: string; p: Awaited<ReturnType<typeof getPosture>> | null; g: ListFindingsResponse | null; error: string };
+type RepoPosture = { repo: string; p: Awaited<ReturnType<typeof getPosture>> | null; g: ListFindingsResponse | null; error: string; gError: string };
 
 /** The graded findings of one repository, one row read: only the totals and facets are used (as the Overview's). */
 const HOME_GRADED = (repo: string): FindingQuery => ({ repo, kinds: GRADED_KINDS, pageSize: 1 });
@@ -116,6 +117,7 @@ function usePostures(repos: RepoLake[]) {
             p: x.status === "fulfilled" ? x.value : null,
             g: graded[i].status === "fulfilled" ? graded[i].value : null,
             error: x.status === "rejected" ? (readError(x.reason)) : "",
+            gError: graded[i].status === "rejected" ? readError(graded[i].reason) : "",
           }),
         );
       }),
@@ -133,12 +135,15 @@ function postureSum(all: RepoPosture[] | null) {
   const graded = (all ?? []).filter((x) => x.p && gradeLetter(x.p.grade));
   // One unit for the headline, the fixable count and the bar: the graded findings (every kind but the dangerous
   // call), as the Security page's Overview counts them.
-  const { findings, kev, fixable, counts } = sumGraded(graded.flatMap((x) => x.g ?? []));
+  // A repository whose graded read failed is left out of the sum and counted in `unread`, never dropped silently.
+  const read = graded.filter((x) => x.g);
+  const unread = graded.filter((x) => !x.g);
+  const { findings, kev, fixable, counts } = sumGraded(read.flatMap((x) => (x.g ? [x.g] : [])));
   // The gateway's own findings check (GetPosture checks, key vulns) per repository, the worst of them.
   // None when no repository's gateway sends checks (an older server): no level, never "not checked".
   const levels = graded.flatMap((x) => vulnsLevel(x.p) ?? []);
   const level = graded.length ? (levels.length ? worstOf(levels) : undefined) : "unchecked";
-  return { graded, counts, findings, kev, fixable, level };
+  return { graded, read, unread, counts, findings, kev, fixable, level };
 }
 
 /** Whether this gateway serves the Debugger to this browser; unknown counts as off. */
@@ -232,7 +237,7 @@ function KFindings({ repos }: { repos: RepoLake[] }) {
       label="Findings"
       value={all.data ? num(s.findings) : "…"}
       level={all.data ? s.level : undefined}
-      sub={all.data ? `${num(s.fixable)} fixable · ${s.graded.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories checked` : "Reading the postures"}
+      sub={all.data ? `${num(s.fixable)} fixable · ${s.read.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories checked` : "Reading the postures"}
       chart={s.findings ? <SeverityBar counts={s.counts} height={6} what="findings" /> : null}
       onOpen={go(securityAt(repos))}
     />
@@ -374,12 +379,19 @@ function PSecurity({ repos }: { repos: RepoLake[] }) {
         <Quiet>Reading the postures…</Quiet>
       ) : !s.graded.length ? (
         <Quiet>No repository checked yet. Security checks one from its manifests once the advisory feeds are in.</Quiet>
+      ) : !s.read.length ? (
+        <Quiet>{couldNot("read the findings", s.unread[0]?.gError ?? READ_FAILED)}</Quiet>
       ) : (
         <div className="flex flex-col gap-3">
           <p className="text-[12.5px]">
             <b className="text-[20px] font-semibold tabular-nums">{num(s.findings)}</b>
-            <span className="text-muted-foreground"> findings in {plural(s.graded.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
+            <span className="text-muted-foreground"> findings in {plural(s.read.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
           </p>
+          {s.unread.length ? (
+            <p role="status" className="text-[11.5px]">
+              {unreadNote(s.read.length, s.graded.length, s.unread.length, s.unread[0].gError)}
+            </p>
+          ) : null}
           <SeverityBar counts={s.counts} what="findings" />
           <SeverityLegend counts={s.counts} />
           <p className="text-muted-foreground text-[11.5px]">

@@ -135,18 +135,18 @@ export function errorReason(e: unknown): string {
 }
 
 /** The one mapping from a refusal's reason to words (docs/gateway.md, "A refused write"): the cause and the next step. */
-const REFUSALS: Record<string, string> = {
+const REFUSALS: ReadonlyMap<string, string> = new Map(Object.entries({
   folder_on_remote:
     "A folder can be added only on the machine the gateway runs on, and only while it does not accept remote clients (protocol.allow_remote): it would be read on the server's disk. Add a Git URL instead.",
   remote_write:
     "This gateway is open to the network and sign-in is off, so it refuses writes from other machines. Turn sign-in on, set protocol.write_token, or make the change from the machine that runs the gateway.",
   write_token_required:
     "This write needs the gateway's write token, and none was sent. Run `ahto write-token` on the machine that runs the gateway and send it in the Ahto-Write header.",
-};
+}));
 
 /** What a refused write says in words of the page's own, from its reason; "" for no reason or one this page does not know,
  *  so the caller keeps its wording from before. */
-export const refusalReason = (e: unknown): string => REFUSALS[errorReason(e)] ?? "";
+export const refusalReason = (e: unknown): string => REFUSALS.get(errorReason(e)) ?? "";
 
 /** The codes (and, with none, the statuses) of a failure a person can act on: the server's own line says what
  *  to change, as a write's refusal does (#1384). Every other failure of a read is the gateway's own trouble. */
