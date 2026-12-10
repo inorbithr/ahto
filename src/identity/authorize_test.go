@@ -42,7 +42,8 @@ func (f *fixture) gateway(t testing.TB) (*protocol.Gateway, string) {
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
 		Local:     []protocol.Local{f.svc.Local()},
-		Authorize: f.svc.Authorize,
+		Authorize: f.svc.Authorize, NamesVisible: f.svc.MayListRepositories,
+		Builds: f.builds.Builds, SpillHits: f.builds.SpillCapHits,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -680,5 +681,53 @@ func TestAuthorizeNonVoter(t *testing.T) {
 	// Loopback never waits on a lease: it is refused for its missing session, not its lease.
 	if _, err := f.svc.Authorize(&protocol.Caller{Loopback: true}, ping, nil); errors.Is(err, errNotVoter) || errors.Is(err, errLease) {
 		t.Errorf("loopback on a non-voter: %v", err)
+	}
+}
+
+// The build record names repositories, so the names go only to a caller who may list them:
+// /healthz?verbose and GetInfo answer anonymous callers too. An anonymous caller of a
+// sign-in gateway, a signed-in caller with no read grant and one with a scoped grant only
+// see kinds, counts, times and outcomes; a member sees the names; a public gateway lists
+// repositories to everyone, so it shows them too.
+func TestBuildRecordNamesFollowListRepositories(t *testing.T) {
+	f := newFixture(t)
+	f.builds.Record("search_index", "acme/secret-repo", errors.New("boom"))
+	f.builds.Record("search_index", "acme/other-repo", errors.New("boom"))
+	_, url := f.gateway(t)
+	member := f.session(t, f.person(t, "p1", RoleMember, ""))
+	scoped := f.session(t, f.person(t, "p3", RoleAdmin, "github.com/acme/*"))
+	none := f.session(t, f.person(t, "p4", 0, ""))
+	const name = "acme/secret-repo"
+	for _, c := range []struct {
+		who    string
+		cookie string
+		names  bool
+	}{{"anonymous", "", false}, {"no grant", none, false}, {"scoped only", scoped, false}, {"member", member, true}} {
+		for _, path := range []string{"/healthz?verbose", "/v1/base/info"} {
+			r := send(t, http.MethodGet, url+path, "", url, c.cookie)
+			if path == "/v1/base/info" && !c.names {
+				// GetInfo needs read on a sign-in gateway: refused to the rest, so it names nothing.
+				if r.code == 200 || strings.Contains(r.body, name) {
+					t.Errorf("%s %s: %d %s", c.who, path, r.code, r.body)
+				}
+				continue
+			}
+			if r.code != 200 || !strings.Contains(r.body, "search_index") || !strings.Contains(r.body, "other") {
+				t.Fatalf("%s %s: %d %s", c.who, path, r.code, r.body)
+			}
+			// Without names the repositories are merged per kind: two repositories, one entry.
+			if n := strings.Count(r.body, `"kind":"search_index"`) + strings.Count(r.body, `"kind": "search_index"`); !c.names && path == "/healthz?verbose" && n != 1 {
+				t.Errorf("%s %s: %d search_index entries, want 1: %s", c.who, path, n, r.body)
+			}
+			if got := strings.Contains(r.body, name); got != c.names {
+				t.Errorf("%s %s: names shown = %v, want %v: %s", c.who, path, got, c.names, r.body)
+			}
+		}
+	}
+	f.svc.Public = true
+	for _, path := range []string{"/healthz?verbose", "/v1/base/info"} {
+		if r := send(t, http.MethodGet, url+path, "", url, ""); r.code != 200 || !strings.Contains(r.body, name) {
+			t.Errorf("public %s: %d %s", path, r.code, r.body)
+		}
 	}
 }

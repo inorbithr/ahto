@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/base/v1/base.proto.
  */
 export const file_ahto_base_v1_base: GenFile = /*@__PURE__*/
-  fileDesc("ChdhaHRvL2Jhc2UvdjEvYmFzZS5wcm90bxIMYWh0by5iYXNlLnYxIh4KC1BpbmdSZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAkiLQoMUGluZ1Jlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkSDAoEdGltZRgCIAEoCSIQCg5HZXRJbmZvUmVxdWVzdCKpAwoPR2V0SW5mb1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSEgoKZ29fdmVyc2lvbhgDIAEoCRIKCgJvcxgEIAEoCRIMCgRhcmNoGAUgASgJEhIKCnN0YXJ0ZWRfYXQYBiABKAkSDgoGY29tbWl0GAcgASgJEhIKCmJ1aWxkX3RpbWUYCCABKAkSDgoGbGlzdGVuGAkgASgJEhQKDGFsbG93X3JlbW90ZRgKIAEoCBILCgN0bHMYCyABKAgSJwoIc3VyZmFjZXMYDCADKAsyFS5haHRvLmJhc2UudjEuU3VyZmFjZRIOCgZwdWJsaWMYDSABKAgSDQoFbG9jYWwYDiABKAgSEwoLZGVuaWVkX3JwY3MYDyADKAkSNgoQcGFyc2VkX2xhbmd1YWdlcxgQIAMoCzIcLmFodG8uYmFzZS52MS5QYXJzZWRMYW5ndWFnZRIXCg9yZXN0YXJ0c19yZWNlbnQYESABKAUSGQoRbGFzdF91bmNsZWFuX3N0b3AYEiABKAkSDgoGZ3JhbnRzGBMgAygJIkIKDlBhcnNlZExhbmd1YWdlEgwKBG5hbWUYASABKAkSDgoGcGFyc2VyGAIgASgJEhIKCmV4dGVuc2lvbnMYAyADKAkiJQoHU3VyZmFjZRIMCgRuYW1lGAEgASgJEgwKBHBhdGgYAiABKAkiFQoTTGlzdFNlcnZpY2VzUmVxdWVzdCI/ChRMaXN0U2VydmljZXNSZXNwb25zZRInCghiYWNrZW5kcxgBIAMoCzIVLmFodG8uYmFzZS52MS5CYWNrZW5kIlgKB0JhY2tlbmQSDAoEbmFtZRgBIAEoCRIPCgdhZGRyZXNzGAIgASgJEhAKCHNlcnZpY2VzGAMgAygJEg0KBXJlYWR5GAQgASgIEg0KBWVycm9yGAUgASgJIjIKDFdhdGNoUmVxdWVzdBINCgVjb3VudBgBIAEoBRITCgtpbnRlcnZhbF9tcxgCIAEoBSIvCg1XYXRjaFJlc3BvbnNlEhAKCHNlcXVlbmNlGAEgASgFEgwKBHRpbWUYAiABKAkiFAoSV2F0Y2hTdGF0dXNSZXF1ZXN0IqwBChNXYXRjaFN0YXR1c1Jlc3BvbnNlEisKBGluZm8YASABKAsyHS5haHRvLmJhc2UudjEuR2V0SW5mb1Jlc3BvbnNlEicKCGJhY2tlbmRzGAIgAygLMhUuYWh0by5iYXNlLnYxLkJhY2tlbmQSPwoJYXV0aG9yaXR5GAMgASgLMiwuYWh0by5pZGVudGl0eS52MS5HZXRBdXRob3JpdHlTdGF0dXNSZXNwb25zZSIlChJDaGVja1VwZGF0ZVJlcXVlc3QSDwoHcmVmcmVzaBgBIAEoCCKqAQoTQ2hlY2tVcGRhdGVSZXNwb25zZRIPCgdjdXJyZW50GAEgASgJEg4KBmxhdGVzdBgCIAEoCRITCgtsYXRlc3RfdGltZRgDIAEoCRIYChB1cGRhdGVfYXZhaWxhYmxlGAQgASgIEg0KBWtub3duGAUgASgIEg8KB2luc3RhbGwYBiABKAkSFAoMY2hlY2tlZF90aW1lGAcgASgJEg0KBWVycm9yGAggASgJMpAFCgtCYXNlU2VydmljZRJYCgRQaW5nEhkuYWh0by5iYXNlLnYxLlBpbmdSZXF1ZXN0GhouYWh0by5iYXNlLnYxLlBpbmdSZXNwb25zZSIZyPMYA4LT5JMCDxINL3YxL2Jhc2UvcGluZxJhCgdHZXRJbmZvEhwuYWh0by5iYXNlLnYxLkdldEluZm9SZXF1ZXN0Gh0uYWh0by5iYXNlLnYxLkdldEluZm9SZXNwb25zZSIZyPMYA4LT5JMCDxINL3YxL2Jhc2UvaW5mbxJ0CgxMaXN0U2VydmljZXMSIS5haHRvLmJhc2UudjEuTGlzdFNlcnZpY2VzUmVxdWVzdBoiLmFodG8uYmFzZS52MS5MaXN0U2VydmljZXNSZXNwb25zZSIdyPMYA4LT5JMCExIRL3YxL2Jhc2Uvc2VydmljZXMSbwoLQ2hlY2tVcGRhdGUSIC5haHRvLmJhc2UudjEuQ2hlY2tVcGRhdGVSZXF1ZXN0GiEuYWh0by5iYXNlLnYxLkNoZWNrVXBkYXRlUmVzcG9uc2UiG8jzGAOC0+STAhESDy92MS9iYXNlL3VwZGF0ZRJ3CgtXYXRjaFN0YXR1cxIgLmFodG8uYmFzZS52MS5XYXRjaFN0YXR1c1JlcXVlc3QaIS5haHRvLmJhc2UudjEuV2F0Y2hTdGF0dXNSZXNwb25zZSIhyPMYA4LT5JMCFxIVL3YxL2Jhc2Uvc3RhdHVzL3dhdGNoMAESZAoFV2F0Y2gSGi5haHRvLmJhc2UudjEuV2F0Y2hSZXF1ZXN0GhsuYWh0by5iYXNlLnYxLldhdGNoUmVzcG9uc2UiIJACAcjzGAOC0+STAhM6ASoiDi92MS9iYXNlL3dhdGNoMAFCNlo0Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9iYXNlL3YxO2Jhc2V2MWIGcHJvdG8z", [file_ahto_options_v1_options, file_ahto_identity_v1_identity, file_google_api_annotations]);
+  fileDesc("ChdhaHRvL2Jhc2UvdjEvYmFzZS5wcm90bxIMYWh0by5iYXNlLnYxIh4KC1BpbmdSZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAkiLQoMUGluZ1Jlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkSDAoEdGltZRgCIAEoCSIQCg5HZXRJbmZvUmVxdWVzdCKOBAoPR2V0SW5mb1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSEgoKZ29fdmVyc2lvbhgDIAEoCRIKCgJvcxgEIAEoCRIMCgRhcmNoGAUgASgJEhIKCnN0YXJ0ZWRfYXQYBiABKAkSDgoGY29tbWl0GAcgASgJEhIKCmJ1aWxkX3RpbWUYCCABKAkSDgoGbGlzdGVuGAkgASgJEhQKDGFsbG93X3JlbW90ZRgKIAEoCBILCgN0bHMYCyABKAgSJwoIc3VyZmFjZXMYDCADKAsyFS5haHRvLmJhc2UudjEuU3VyZmFjZRIOCgZwdWJsaWMYDSABKAgSDQoFbG9jYWwYDiABKAgSEwoLZGVuaWVkX3JwY3MYDyADKAkSNgoQcGFyc2VkX2xhbmd1YWdlcxgQIAMoCzIcLmFodG8uYmFzZS52MS5QYXJzZWRMYW5ndWFnZRIXCg9yZXN0YXJ0c19yZWNlbnQYESABKAUSGQoRbGFzdF91bmNsZWFuX3N0b3AYEiABKAkSDgoGZ3JhbnRzGBMgAygJEikKBmJ1aWxkcxgUIAMoCzIZLmFodG8uYmFzZS52MS5CdWlsZEhlYWx0aBIWCg5zcGlsbF9jYXBfaGl0cxgVIAEoBRIgChhzcGlsbF9jYXBfaGl0c19sYXN0X2hvdXIYFiABKAUiogEKC0J1aWxkSGVhbHRoEgwKBGtpbmQYASABKAkSDAoEbmFtZRgCIAEoCRIcChRmYWlsdXJlc19zaW5jZV9zdGFydBgDIAEoBRIcChRjb25zZWN1dGl2ZV9mYWlsdXJlcxgEIAEoBRIPCgdsYXN0X29rGAUgASgJEhQKDGxhc3RfZmFpbHVyZRgGIAEoCRIUCgxsYXN0X291dGNvbWUYByABKAkiQgoOUGFyc2VkTGFuZ3VhZ2USDAoEbmFtZRgBIAEoCRIOCgZwYXJzZXIYAiABKAkSEgoKZXh0ZW5zaW9ucxgDIAMoCSIlCgdTdXJmYWNlEgwKBG5hbWUYASABKAkSDAoEcGF0aBgCIAEoCSIVChNMaXN0U2VydmljZXNSZXF1ZXN0Ij8KFExpc3RTZXJ2aWNlc1Jlc3BvbnNlEicKCGJhY2tlbmRzGAEgAygLMhUuYWh0by5iYXNlLnYxLkJhY2tlbmQiWAoHQmFja2VuZBIMCgRuYW1lGAEgASgJEg8KB2FkZHJlc3MYAiABKAkSEAoIc2VydmljZXMYAyADKAkSDQoFcmVhZHkYBCABKAgSDQoFZXJyb3IYBSABKAkiMgoMV2F0Y2hSZXF1ZXN0Eg0KBWNvdW50GAEgASgFEhMKC2ludGVydmFsX21zGAIgASgFIi8KDVdhdGNoUmVzcG9uc2USEAoIc2VxdWVuY2UYASABKAUSDAoEdGltZRgCIAEoCSIUChJXYXRjaFN0YXR1c1JlcXVlc3QirAEKE1dhdGNoU3RhdHVzUmVzcG9uc2USKwoEaW5mbxgBIAEoCzIdLmFodG8uYmFzZS52MS5HZXRJbmZvUmVzcG9uc2USJwoIYmFja2VuZHMYAiADKAsyFS5haHRvLmJhc2UudjEuQmFja2VuZBI/CglhdXRob3JpdHkYAyABKAsyLC5haHRvLmlkZW50aXR5LnYxLkdldEF1dGhvcml0eVN0YXR1c1Jlc3BvbnNlIiUKEkNoZWNrVXBkYXRlUmVxdWVzdBIPCgdyZWZyZXNoGAEgASgIIqoBChNDaGVja1VwZGF0ZVJlc3BvbnNlEg8KB2N1cnJlbnQYASABKAkSDgoGbGF0ZXN0GAIgASgJEhMKC2xhdGVzdF90aW1lGAMgASgJEhgKEHVwZGF0ZV9hdmFpbGFibGUYBCABKAgSDQoFa25vd24YBSABKAgSDwoHaW5zdGFsbBgGIAEoCRIUCgxjaGVja2VkX3RpbWUYByABKAkSDQoFZXJyb3IYCCABKAkykAUKC0Jhc2VTZXJ2aWNlElgKBFBpbmcSGS5haHRvLmJhc2UudjEuUGluZ1JlcXVlc3QaGi5haHRvLmJhc2UudjEuUGluZ1Jlc3BvbnNlIhnI8xgDgtPkkwIPEg0vdjEvYmFzZS9waW5nEmEKB0dldEluZm8SHC5haHRvLmJhc2UudjEuR2V0SW5mb1JlcXVlc3QaHS5haHRvLmJhc2UudjEuR2V0SW5mb1Jlc3BvbnNlIhnI8xgDgtPkkwIPEg0vdjEvYmFzZS9pbmZvEnQKDExpc3RTZXJ2aWNlcxIhLmFodG8uYmFzZS52MS5MaXN0U2VydmljZXNSZXF1ZXN0GiIuYWh0by5iYXNlLnYxLkxpc3RTZXJ2aWNlc1Jlc3BvbnNlIh3I8xgDgtPkkwITEhEvdjEvYmFzZS9zZXJ2aWNlcxJvCgtDaGVja1VwZGF0ZRIgLmFodG8uYmFzZS52MS5DaGVja1VwZGF0ZVJlcXVlc3QaIS5haHRvLmJhc2UudjEuQ2hlY2tVcGRhdGVSZXNwb25zZSIbyPMYA4LT5JMCERIPL3YxL2Jhc2UvdXBkYXRlEncKC1dhdGNoU3RhdHVzEiAuYWh0by5iYXNlLnYxLldhdGNoU3RhdHVzUmVxdWVzdBohLmFodG8uYmFzZS52MS5XYXRjaFN0YXR1c1Jlc3BvbnNlIiHI8xgDgtPkkwIXEhUvdjEvYmFzZS9zdGF0dXMvd2F0Y2gwARJkCgVXYXRjaBIaLmFodG8uYmFzZS52MS5XYXRjaFJlcXVlc3QaGy5haHRvLmJhc2UudjEuV2F0Y2hSZXNwb25zZSIgkAIByPMYA4LT5JMCEzoBKiIOL3YxL2Jhc2Uvd2F0Y2gwAUI2WjRnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2Jhc2UvdjE7YmFzZXYxYgZwcm90bzM", [file_ahto_options_v1_options, file_ahto_identity_v1_identity, file_google_api_annotations]);
 
 /**
  * PingRequest is the input of Ping.
@@ -244,6 +244,29 @@ export type GetInfoResponse = Message<"ahto.base.v1.GetInfoResponse"> & {
    * @generated from field: repeated string grants = 19;
    */
   grants: string[];
+
+  /**
+   * The record of background builds since start: one entry per kind of build or warm-up
+   * that has run, and one per repository for the search and code indexes. Public-safe: a
+   * kind, a repository's display name, counts, times and an outcome, never an error text.
+   * Empty until a build has run.
+   *
+   * @generated from field: repeated ahto.base.v1.BuildHealth builds = 20;
+   */
+  builds: BuildHealth[];
+
+  /**
+   * How many index builds or warm-ups hit the spill cap (lake.limits.spill_max) since start,
+   * and how many of those in the last hour.
+   *
+   * @generated from field: int32 spill_cap_hits = 21;
+   */
+  spillCapHits: number;
+
+  /**
+   * @generated from field: int32 spill_cap_hits_last_hour = 22;
+   */
+  spillCapHitsLastHour: number;
 };
 
 /**
@@ -252,6 +275,68 @@ export type GetInfoResponse = Message<"ahto.base.v1.GetInfoResponse"> & {
  */
 export const GetInfoResponseSchema: GenMessage<GetInfoResponse> = /*@__PURE__*/
   messageDesc(file_ahto_base_v1_base, 3);
+
+/**
+ * BuildHealth is what one kind of background build (a search index, a code index, a
+ * warm-up) has done since the process started. It carries no error text, path or size.
+ *
+ * @generated from message ahto.base.v1.BuildHealth
+ */
+export type BuildHealth = Message<"ahto.base.v1.BuildHealth"> & {
+  /**
+   * The kind: "search_index", "code_index", "warm_heads", "warm_chain", "warm_head_reach",
+   * "warm_rust", "warm_head_files", "warm_head_uses", "warm_authors", "warm_search_indexes".
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * The repository's display name for an index; empty for a warm-up of every repository.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * Failures since start, and in a row since the last success.
+   *
+   * @generated from field: int32 failures_since_start = 3;
+   */
+  failuresSinceStart: number;
+
+  /**
+   * @generated from field: int32 consecutive_failures = 4;
+   */
+  consecutiveFailures: number;
+
+  /**
+   * RFC 3339 in UTC; empty when it never happened.
+   *
+   * @generated from field: string last_ok = 5;
+   */
+  lastOk: string;
+
+  /**
+   * @generated from field: string last_failure = 6;
+   */
+  lastFailure: string;
+
+  /**
+   * The outcome of the last run: "ok", "spill_cap" (the spill cap), "memory" (out of
+   * memory) or "other".
+   *
+   * @generated from field: string last_outcome = 7;
+   */
+  lastOutcome: string;
+};
+
+/**
+ * Describes the message ahto.base.v1.BuildHealth.
+ * Use `create(BuildHealthSchema)` to create a new message.
+ */
+export const BuildHealthSchema: GenMessage<BuildHealth> = /*@__PURE__*/
+  messageDesc(file_ahto_base_v1_base, 4);
 
 /**
  * ParsedLanguage is one language the build parses.
@@ -288,7 +373,7 @@ export type ParsedLanguage = Message<"ahto.base.v1.ParsedLanguage"> & {
  * Use `create(ParsedLanguageSchema)` to create a new message.
  */
 export const ParsedLanguageSchema: GenMessage<ParsedLanguage> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 4);
+  messageDesc(file_ahto_base_v1_base, 5);
 
 /**
  * Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.
@@ -316,7 +401,7 @@ export type Surface = Message<"ahto.base.v1.Surface"> & {
  * Use `create(SurfaceSchema)` to create a new message.
  */
 export const SurfaceSchema: GenMessage<Surface> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 5);
+  messageDesc(file_ahto_base_v1_base, 6);
 
 /**
  * ListServicesRequest is the input of ListServices.
@@ -331,7 +416,7 @@ export type ListServicesRequest = Message<"ahto.base.v1.ListServicesRequest"> & 
  * Use `create(ListServicesRequestSchema)` to create a new message.
  */
 export const ListServicesRequestSchema: GenMessage<ListServicesRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 6);
+  messageDesc(file_ahto_base_v1_base, 7);
 
 /**
  * ListServicesResponse is the output of ListServices.
@@ -352,7 +437,7 @@ export type ListServicesResponse = Message<"ahto.base.v1.ListServicesResponse"> 
  * Use `create(ListServicesResponseSchema)` to create a new message.
  */
 export const ListServicesResponseSchema: GenMessage<ListServicesResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 7);
+  messageDesc(file_ahto_base_v1_base, 8);
 
 /**
  * Backend is one gRPC server the gateway forwards to.
@@ -401,7 +486,7 @@ export type Backend = Message<"ahto.base.v1.Backend"> & {
  * Use `create(BackendSchema)` to create a new message.
  */
 export const BackendSchema: GenMessage<Backend> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 8);
+  messageDesc(file_ahto_base_v1_base, 9);
 
 /**
  * WatchRequest is the input of Watch.
@@ -429,7 +514,7 @@ export type WatchRequest = Message<"ahto.base.v1.WatchRequest"> & {
  * Use `create(WatchRequestSchema)` to create a new message.
  */
 export const WatchRequestSchema: GenMessage<WatchRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 9);
+  messageDesc(file_ahto_base_v1_base, 10);
 
 /**
  * WatchResponse is one tick of Watch.
@@ -457,7 +542,7 @@ export type WatchResponse = Message<"ahto.base.v1.WatchResponse"> & {
  * Use `create(WatchResponseSchema)` to create a new message.
  */
 export const WatchResponseSchema: GenMessage<WatchResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 10);
+  messageDesc(file_ahto_base_v1_base, 11);
 
 /**
  * WatchStatusRequest is the input of WatchStatus.
@@ -472,7 +557,7 @@ export type WatchStatusRequest = Message<"ahto.base.v1.WatchStatusRequest"> & {
  * Use `create(WatchStatusRequestSchema)` to create a new message.
  */
 export const WatchStatusRequestSchema: GenMessage<WatchStatusRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 11);
+  messageDesc(file_ahto_base_v1_base, 12);
 
 /**
  * WatchStatusResponse is the whole status of the gateway, sent first and on each change.
@@ -509,7 +594,7 @@ export type WatchStatusResponse = Message<"ahto.base.v1.WatchStatusResponse"> & 
  * Use `create(WatchStatusResponseSchema)` to create a new message.
  */
 export const WatchStatusResponseSchema: GenMessage<WatchStatusResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 12);
+  messageDesc(file_ahto_base_v1_base, 13);
 
 /**
  * CheckUpdateRequest is the input of CheckUpdate.
@@ -530,7 +615,7 @@ export type CheckUpdateRequest = Message<"ahto.base.v1.CheckUpdateRequest"> & {
  * Use `create(CheckUpdateRequestSchema)` to create a new message.
  */
 export const CheckUpdateRequestSchema: GenMessage<CheckUpdateRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 13);
+  messageDesc(file_ahto_base_v1_base, 14);
 
 /**
  * CheckUpdateResponse is the output of CheckUpdate.
@@ -603,7 +688,7 @@ export type CheckUpdateResponse = Message<"ahto.base.v1.CheckUpdateResponse"> & 
  * Use `create(CheckUpdateResponseSchema)` to create a new message.
  */
 export const CheckUpdateResponseSchema: GenMessage<CheckUpdateResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_base_v1_base, 14);
+  messageDesc(file_ahto_base_v1_base, 15);
 
 /**
  * BaseService answers questions about the running gateway.

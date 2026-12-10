@@ -641,3 +641,80 @@ each for memory and roles; the `?` and `??` and context lines are gone. No priva
 needed: the paragraph names only a public tool and says it is optional.
 
 Built: edits to `IO.md` and `AGENTS.md`. `grep -n '??' IO.md AGENTS.md` finds nothing.
+
+## Tenth pass (2026-12-10): the README example re-measured on v0.2.2
+
+### Asked
+
+The owner, via the coordinator, 2026-12-10: the README said the "One call, not ten" example
+was measured with v0.1.4-31-gc1e364c, but v0.2.2 is released. Re-measure it on the released
+code, rewrite the section from the real answer, and read the whole README against v0.2.2.
+
+### Found
+
+- The README and ADR 0040 held the v0.1.4-31 numbers (55 to 88 ms, 22 rows in 7 sections).
+  `docs/` held no copy of the answer (grep of `docs/` for `cleanListing` found only the
+  Quick start line's command).
+- In v0.2.2 `explain_symbol`, `explain_change`, `impact`, `relevant_tests` and `hot_files` are
+  tools of their own in the default `/mcp` list (docs/mcp.md); `function_call` with the same
+  name still answers the same rows.
+- `ahto setup --help` lists Antigravity; the README, `docs/commands.md`, `docs/mcp.md` and
+  `docs/getting-started.md` still named six agents.
+
+### Measured (2026-12-10, a Mac, ahto v0.2.2)
+
+Method, as in the sixth pass: a worktree at tag v0.2.2 (3adc7f9b), built with
+`scripts/build.sh` (`ahto --version` printed `v0.2.2`, no `-dirty`); `ahto crawl
+https://github.com/golang/example` into a fresh lake (1 ref, 76 commits, snapshot
+480ac9e41e15); `ahto serve --no-ui` on a free loopback port, own data directory, query
+memory 2GB and search memory 512MiB, OTLP and agent tap off; then `curl` (`time_total`) of
+the MCP `tools/call` for six symbols, one first call each. The Mac was busy with other
+sessions: load average 125 to 160 during the runs. Both runs below used a fresh gateway.
+
+| Symbol | `function_call` first call (ms) | `explain_symbol` tool, first call (ms) |
+|---|---|---|
+| `cleanListing` | 187 | 219 |
+| `leadingTabs` | 218 | 170 |
+| `queryHandler` | 248 | 183 |
+| `addDocumentsHandler` | 462 | 164 |
+| `include` | 178 | 106 |
+| `ServeHTTP` | 398 | 251 |
+
+- `function_call`: 178 to 462 ms. The `explain_symbol` tool: 106 to 251 ms
+  (load average 125 to 160). The answer's own `duration_ms` for `cleanListing` was 177 and 201. Five repeats of
+  `cleanListing` took 1 to 3 ms in both runs.
+- The old range (55 to 88 ms) was measured on an idle machine, so the two ranges are not a
+  speed regression measurement; a run on an idle machine was not made.
+- The answer for `cleanListing` has 22 rows in 7 sections: 1 definition, 1 doc, 1 caller,
+  5 callees, 7 history, 3 owner, 4 co_change; no `test`, `reference` or `security` rows.
+  The section names the code can return are `definition`, `doc`, `caller`, `callee`,
+  `reference`, `test`, `history`, `owner`, `co_change` and `security`
+  (`src/source/agenttools.go`); a cut answer ends in a `more` row (seen for `queryHandler`).
+  Same 22 rows and 7 sections as v0.1.4-31, plus nothing new in the kinds.
+- A second call, `relevant_tests` with `paths` `hello/reverse/reverse.go`: 2 rows
+  (`ExampleString`, `TestString`, each with its `go test` command), 104 ms on a first call; for
+  `slog-handler-guide/indenthandler3/indent_handler.go` 2 rows, 87 ms.
+
+### Decided
+
+- The README shows the direct `explain_symbol` tool, which is what an agent sees in the
+  default list. It gives no v0.2.2 timing, because the run was at load average 125 to 160
+  (coordinator, 2026-12-10); it keeps the v0.1.4-31 range and says so. One more example,
+  `relevant_tests`, sits under it: it answers the next question an agent has (what to run),
+  in two rows.
+- Every row in the README is a row of the measured answer, with the history message cut to its
+  subject; no row was written by hand.
+
+### Built
+
+- `README.md`: the section rewritten; the setup line names Antigravity. `docs/commands.md`,
+  `docs/mcp.md` and `docs/getting-started.md`: the same agent list. ADR 0040: the new range.
+- Checked, no change: the install line, the quick start commands (`ahto --help` of v0.2.2
+  prints the same first steps), `security sync` and `posture`, `history`, `serve` address and
+  `--stdio`, the API table paths against `docs/gateway.md`, the language table against
+  `src/parse/languages.go`, every relative link and anchor, the eight screenshot files.
+
+### Open
+
+- Re-measure `explain_symbol` and `relevant_tests` on an idle machine with v0.2.2 and put the
+  numbers back in the README (and ADR 0040).

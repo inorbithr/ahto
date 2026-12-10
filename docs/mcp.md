@@ -31,7 +31,7 @@ ahto serve     # the gateway: http://127.0.0.1:8080
 ahto setup     # register it as "ahto" with every coding agent it finds, and install the skill
 ```
 
-`ahto setup` finds Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code, registers the server with each one, with its write token, and installs the `ahto-mcp` skill, which tells the agent which tool to call when. It leaves what is already there alone. `ahto setup --dry-run` says what it would do. Run it again after an upgrade.
+`ahto setup` finds Claude Code, Codex, Grok Build, Gemini CLI, Antigravity, Cursor and VS Code, registers the server with each one, with its write token, and installs the `ahto-mcp` skill, which tells the agent which tool to call when. It leaves what is already there alone. `ahto setup --dry-run` says what it would do. Run it again after an upgrade.
 
 The endpoint is `http://127.0.0.1:8080/mcp` (streamable HTTP). Check that the gateway is up with `curl -s 127.0.0.1:8080/healthz`.
 
