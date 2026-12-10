@@ -6,6 +6,7 @@ import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts"
 import {
   advisoryDots,
   asideLabel,
+  codeFindingAction,
   asideReasonText,
   codeCheck,
   gradedCount,
@@ -408,4 +409,12 @@ test("badgeCause names the checks at risk or watch", () => {
   assert.deepEqual(badgeCause([good, own]), { label: "Ownership", full: "Ownership: Bus factor 1 of 4" });
   const mnt = c("Maintenance", "risk", "Unmaintained");
   assert.deepEqual(badgeCause([mnt, good, own]), { label: "2 checks", full: "Maintenance: Unmaintained · Ownership: Bus factor 1 of 4" });
+});
+
+test("codeFindingAction asks a counted finding to be fixed and a set-aside one (also in the default list) to have its reason checked", () => {
+  assert.equal(codeFindingAction("dangerous_call", ""), "Review it");
+  assert.equal(codeFindingAction("secret", ""), "Rotate, then remove");
+  assert.equal(codeFindingAction("sensitive_file", ""), "Remove it");
+  for (const a of ["suppressed_in_code", "reviewed"]) assert.equal(codeFindingAction("dangerous_call", a), "Not counted: check the reason holds");
+  assert.equal(codeFindingAction("secret", "tests"), "Not counted");
 });

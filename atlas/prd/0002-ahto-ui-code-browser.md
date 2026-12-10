@@ -5953,6 +5953,16 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `userError` and `readError` in `api.ts`; `ReadFailed` (no Details now); the explorer's folder row uses `ReadFailed` with Try again; ten files print `readError(e)` for reads. `test/user-error.test.ts` (each code group, a network error, a long DuckDB message, a kept permission_denied line). **Trade-off:** the Debugger's `readFailure` patterns (`conflicting lock`, `store is not open`) read the string a hook holds, so on an internal or unavailable failure they now fall to their generic title; the Debugger runs on a local gateway. **Left:** see the pull request.
 
+### Chunk 123: a set-aside call in the default findings list reads as set aside, not as an ordinary finding (issue 1390, after #1415, 2026-12-09)
+
+**Asked:** after #1415 a high or critical call set aside with a reason (`suppressed_in_code`, `reviewed`) is in the default findings list with `aside` and `aside_reason`. Draw it there with the same chip and reason as in the set-aside view, never as an ordinary finding; fix the `badgeCause` doc comment.
+
+**Found:** the default list and the set-aside view render rows through the one `CodeFindingRow`, and the chip and reason were already drawn whenever `aside` is set, not only under the set-aside filter. So the chip and reason needed no change (proved on the running UI before the change: they show on main). Two things still read as an ordinary finding: a solid red-coloured severity swatch with a foreground-coloured "High", and the action column saying "Review it" (the word for a counted call). The Findings tab count and the grade are the gateway's and already exclude the call. The `badgeCause` comment said the label is " · Name", but the helper returns the bare name or "N checks" and the view adds " · ".
+
+**Decided:** no second chip. Reuse `asideLabel` and `asideReasonText`. A set-aside row gets a hollow severity swatch (outline in the severity colour, muted word, title "Set aside: not counted"; `SevBadge` takes `notCounted`, the one badge) and the pure `codeFindingAction(kind, aside)`, which says "Not counted: check the reason holds" for an author's set-aside call ("Not counted" for another aside), and the old words for a counted one. The severity itself stays visible: an author lowering their own count with comments is why the row is listed.
+
+**Built:** `codeFindingAction` in `ui/app/src/security-data.ts`; `SevBadge` `notCounted` in `security-charts.tsx`; `CodeFindingRow` uses both; `badgeCause` comment corrected; one node test. **Proved:** type check and UI tests; headless Chrome on the dev server with the demo's API and a route override adding one HIGH `suppressed_in_code` call to the default findings response, in light, dark and 390 px, against main. **Not proven live:** the demo did not serve #1415 and ahto's own set-aside calls are medium, so no real row was seen.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.

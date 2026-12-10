@@ -278,8 +278,8 @@ export function safety(checks: readonly Check[], feeds?: FeedState): { level: Le
   return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
 }
 
-/** What the badge names beside its word: the checks at risk or watch. `label` is " · Name" for one, " · N checks"
- *  for several, empty for none; `full` lists every one as "Name: answer" for the title and the aria-label. */
+/** What the badge names beside its word: the checks at risk or watch. `label` is the bare check name for one,
+ *  "N checks" for several, empty for none (the view adds the " · " before it); `full` lists every one as "Name: answer" for the title and the aria-label. */
 export function badgeCause(checks: readonly Check[]): { label: string; full: string } {
   const hot = checks.filter((c) => c.level === "risk" || c.level === "watch");
   const label = hot.length === 1 ? hot[0].name : hot.length > 1 ? `${hot.length} checks` : "";
@@ -578,6 +578,14 @@ export function asideLabel(aside: string): { label: string; hint: string } | nul
  *  empty when the finding is not set aside or gave no reason. Plain text: the caller renders it as a React child. */
 export function asideReasonText(aside: string, reason: string): string {
   return aside ? (reason ?? "").replace(/\s+/g, " ").trim() : "";
+}
+
+/** What a code finding asks of the reader, by kind. A finding set aside (any `aside`) is not an issue to fix: it
+ *  asks the reader to check that the author's reason holds, so a set-aside call listed by default (a high or
+ *  critical one, ADR 0072) never reads as "Review it" like a counted one. */
+export function codeFindingAction(kind: string, aside: string): string {
+  if (aside) return aside === "suppressed_in_code" || aside === "reviewed" ? "Not counted: check the reason holds" : "Not counted";
+  return kind === "dangerous_call" ? "Review it" : kind === "secret" ? "Rotate, then remove" : "Remove it";
 }
 
 /** A link only when it is http(s): an advisory's references come from the feeds, never trusted as code. */
