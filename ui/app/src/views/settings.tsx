@@ -12,7 +12,7 @@ import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useStat
 import type { Gateway } from "../api.ts";
 import { agentsOf, inCards, labelOf as agentName, listSettings, readOnlyReason, rowLock, saveSettings, serversOf, type Setting, unquote } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
-import { READ_ONLY, RPC, serverText, useLoad } from "../api.ts";
+import { READ_ONLY, refusalReason, RPC, serverText, useLoad } from "../api.ts";
 import { bytesText, plural } from "../format.ts";
 import { type SettingsList } from "../agents-settings.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
@@ -119,7 +119,7 @@ export function SettingsPage({ pane }: { pane: string }) {
         setSaid({ ok: true, text: `${done ? `${done} ` : ""}${savedText(r.applied ?? [], r.restart ?? [])}` });
         return true;
       } catch (e) {
-        setSaid({ ok: false, text: serverText(e) });
+        setSaid({ ok: false, text: refusalReason(e) || serverText(e) });
         return false;
       } finally {
         setBusy(false);

@@ -3,7 +3,8 @@ import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ApiError } from "../src/api.ts";
+import { ApiError, refusalReason } from "../src/api.ts";
+import { refusalText } from "../src/functions.ts";
 import { RepositorySchema, SyncJobSchema, SyncResultSchema } from "../src/gen/ahto/source/v1/source_pb.ts";
 import {
   crawlCommand,
@@ -194,4 +195,31 @@ test("syncRefusal explains the refusals the server gives, and keeps its own line
   assert.equal(syncRefusal(new ApiError("full", 429), true), "The server is busy with other syncs. full");
   assert.equal(syncRefusal(new ApiError("rpc error: code = InvalidArgument desc = invalid: bad depth", 400), false), "bad depth");
   assert.equal(syncRefusal(new Error("offline"), false), "offline");
+});
+
+const info = (reason: string, domain = "ahto") => [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain }];
+const refused = (msg: string, details?: unknown[]) => new ApiError(msg, 403, "permission_denied", undefined, details);
+
+test("a refused write says its cause from the ErrorInfo reason, never from the message", () => {
+  const folder = syncRefusal(refused("any text", info("folder_on_remote")), true);
+  assert.match(folder, /only on the machine the gateway runs on/);
+  assert.match(folder, /Git URL/);
+  assert.match(syncRefusal(refused("any text", info("remote_write")), true), /open to the network and sign-in is off/);
+  assert.match(syncRefusal(refused("any text", info("write_token_required")), false), /ahto write-token/);
+  // The message does not matter: a folder text with the remote-write reason is the remote-write words.
+  assert.equal(syncRefusal(refused("adding a folder on the server is off", info("remote_write")), true), refusalReason(refused("", info("remote_write"))));
+  // Settings and functions use the same mapping.
+  assert.equal(refusalText(refused("x", info("remote_write"))), refusalReason(refused("", info("remote_write"))));
+});
+
+test("an unknown reason, no details, or another domain falls back to today's wording", () => {
+  const own = "sign in, use the write token, or call from this machine";
+  assert.equal(syncRefusal(refused(own, info("something_new")), false), own);
+  assert.match(syncRefusal(refused("folders are refused", info("something_new")), true), /Git URLs only/);
+  assert.equal(syncRefusal(refused(own), false), own);
+  assert.match(syncRefusal(refused("folders are refused", []), true), /Git URLs only/);
+  assert.equal(syncRefusal(refused(own, info("remote_write", "other")), false), own);
+  assert.match(syncRefusal(refused("folders are refused", info("folder_on_remote", "other")), true), /Git URLs only/);
+  assert.equal(refusalReason(new Error("x")), "");
+  assert.match(refusalText(refused("x", info("nope"))), /does not add functions from a folder/);
 });

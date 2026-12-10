@@ -2,7 +2,7 @@
 // what a crawl wrote, and a repository's sync times (proto/ahto/source/v1/source.proto, commit e5fb68b).
 // The calls themselves are in source.ts. Written for ahto on 2026-11-24 (atlas/prd/0002, chunk 20).
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { ApiError, serverText } from "./api.ts";
+import { ApiError, refusalReason, serverText } from "./api.ts";
 import type { AddRequest, Repository, SyncJob, SyncResult, WatchSyncJobsResponse } from "./source.ts";
 
 /** SetSyncSchedule's bounds: 0 is off, else one minute to 30 days. */
@@ -122,6 +122,8 @@ export const refsFrom = (text: string): string[] =>
  *  token), and the server's own line names it. */
 export function syncRefusal(e: unknown, folder: boolean): string {
   const own = serverText(e);
+  const said = refusalReason(e);
+  if (said) return said;
   if (e instanceof ApiError) {
     if ((e.code === "permission_denied" || e.status === 403) && folder)
       return "This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server's disk.";
