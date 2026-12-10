@@ -2,7 +2,8 @@
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
 import { CheckLevel, FeedState, PostureStatus, Severity, type GetPostureResponse } from "./gen/ahto/security/v1/security_pb.ts";
-import { dayText } from "./format.ts";
+import { withQuery } from "./code-route.ts";
+import { dayText, num } from "./format.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
 /** Files that name a project's dependencies, by file name, with the package ecosystem they belong to. Seen in
@@ -555,12 +556,48 @@ export function recordsNote(records: readonly { id: string; range: string; match
 /** How a set-aside finding reads, by the kind the gateway gives (Finding.aside): a reasoned linter comment in the
  *  code and an `ahto-scan: reviewed` note are the repository author's word, so each says so and is never hidden. Any
  *  other reason (tests, examples, vendored) keeps the existing "set aside · reason" form; empty is not set aside. */
-export function asideLabel(aside: string): { label: string; hint: string } | null {
+export function asideLabel(aside: string): { label: string; hint: string; words: string } | null {
   if (!aside) return null;
-  if (aside === "suppressed_in_code") return { label: "Set aside in code", hint: "A linter comment with a reason covers this line. Not counted as an issue." };
-  if (aside === "reviewed") return { label: "Reviewed", hint: "An ahto-scan note says a person read this call and why it is safe. Not counted as an issue." };
-  return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}` };
+  if (aside === "suppressed_in_code") return { label: "Set aside in code", hint: "A linter comment with a reason covers this line. Not counted as an issue.", words: "in code with a reason" };
+  if (aside === "reviewed") return { label: "Reviewed", hint: "An ahto-scan note says a person read this call and why it is safe. Not counted as an issue.", words: "reviewed" };
+  const where: Record<string, string> = { tests: "in tests", examples: "in examples", tooling: "in generator folders", vendored: "in vendored code" };
+  return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}`, words: where[aside] ?? `as ${aside}` };
 }
+
+/** The set-aside note of the default Findings view, from GetPosture's total and `aside_by_reason` (the largest
+ *  first): "60 findings are set aside, not counted: 9 in tests, 46 in code with a reason, 5 reviewed." Each reason's
+ *  words are `asideLabel`'s, and its count links to its own list, so the parts keep the reason. Null when the
+ *  gateway sent no breakdown (an older one: the caller keeps its note) or nothing is set aside. */
+export function asideNote(total: number, byReason: readonly { value: string; count: bigint | string | number }[]): { lead: string; parts: { reason: string; count: number; words: string }[] } | null {
+  const parts = byReason.flatMap((f) => (int(f.count) > 0 && asideLabel(f.value) ? [{ reason: f.value, count: int(f.count), words: asideLabel(f.value)!.words }] : []));
+  if (total <= 0 || !parts.length) return null;
+  return { lead: `${num(total)} ${total === 1 ? "finding is" : "findings are"} set aside, not counted:`, parts };
+}
+
+/** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the six it
+ *  has) read as `asideLabel` says; any other value, which anyone can type into the address, reads neutrally. */
+export function asideReasonWords(reason: string, byReason: readonly { value: string }[] | undefined): string {
+  const known = ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed"].includes(reason) || !!byReason?.some((f) => f.value === reason);
+  return (known && asideLabel(reason)?.words) || "for a reason this page does not know";
+}
+
+/** Whether a list asked for one set-aside reason was really filtered by it. A gateway that sends `aside_by_reason`
+ *  but ignores `aside_reason` returns every set-aside finding, so the filter counts as applied only when every row
+ *  returned is set aside for `reason` and, when the posture counts that reason, the list's total equals the count.
+ *  The caller names the reason only when this is true; it never filters a page itself to fake a count. */
+export function asideFilterApplied(
+  reason: string,
+  rows: readonly { aside: string }[],
+  total: number,
+  byReason: readonly { value: string; count: bigint | string | number }[] | undefined,
+): boolean {
+  if (rows.some((r) => r.aside !== reason)) return false;
+  const known = byReason?.find((f) => f.value === reason);
+  return !known || int(known.count) === total;
+}
+
+/** The note as one sentence (the parts joined by commas, ending with a stop). */
+export const asideNoteText = (n: NonNullable<ReturnType<typeof asideNote>>): string => `${n.lead} ${n.parts.map((p) => `${num(p.count)} ${p.words}`).join(", ")}.`;
 
 /** The author's reason for a set-aside finding (Finding.aside_reason), shown after the chip so a set-aside finding
  *  never reads as hiding. Whitespace is collapsed; the whole text is kept (the row wraps it, nothing is cut);
@@ -652,3 +689,16 @@ export function advisoryDots(
   }
   return { dots, missing };
 }
+
+// ── Findings addresses ─────────────────────────────────────────────────────────────────────────────────
+
+export const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder", "fkind", "faside", "fasider"] as const;
+export const DEP_KEYS = ["dq", "deco", "ddirect", "dvuln"] as const;
+export const none = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, null])) as Record<string, null>;
+
+/** The Findings tab with only `patch`'s filters (the other findings filters cleared, no advisory open). */
+export const findingsHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "findings", id: null, ...none(FINDING_KEYS), ...patch });
+/** The Findings tab at the findings set aside for one reason, of every kind: what a count of the set-aside note opens. */
+export const asideHref = (hash: string, reason: string) => findingsHref(hash, { fkind: "all", faside: "1", fasider: reason });
+/** The Dependencies tab with only `patch`'s filters. */
+export const dependenciesHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "dependencies", id: null, ...none(DEP_KEYS), ...patch });

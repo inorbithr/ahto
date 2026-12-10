@@ -577,7 +577,7 @@ class ListDependenciesResponse(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., aside: _Optional[int] = ...) -> None: ...
 
 class ListFindingsRequest(_message.Message):
-    __slots__ = ("repo", "commit", "severity_min", "kev_only", "fixable_only", "direct_only", "ecosystem", "query", "order", "page_size", "page_token", "kinds", "aside")
+    __slots__ = ("repo", "commit", "severity_min", "kev_only", "fixable_only", "direct_only", "ecosystem", "query", "order", "page_size", "page_token", "kinds", "aside", "aside_reason")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     SEVERITY_MIN_FIELD_NUMBER: _ClassVar[int]
@@ -591,6 +591,7 @@ class ListFindingsRequest(_message.Message):
     PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     ASIDE_FIELD_NUMBER: _ClassVar[int]
+    ASIDE_REASON_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     severity_min: Severity
@@ -604,7 +605,8 @@ class ListFindingsRequest(_message.Message):
     page_token: str
     kinds: _containers.RepeatedScalarFieldContainer[str]
     aside: bool
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., severity_min: _Optional[_Union[Severity, str]] = ..., kev_only: _Optional[bool] = ..., fixable_only: _Optional[bool] = ..., direct_only: _Optional[bool] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., order: _Optional[_Union[FindingOrder, str]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ..., aside: _Optional[bool] = ...) -> None: ...
+    aside_reason: str
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., severity_min: _Optional[_Union[Severity, str]] = ..., kev_only: _Optional[bool] = ..., fixable_only: _Optional[bool] = ..., direct_only: _Optional[bool] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., order: _Optional[_Union[FindingOrder, str]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ..., aside: _Optional[bool] = ..., aside_reason: _Optional[str] = ...) -> None: ...
 
 class Finding(_message.Message):
     __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint", "vex", "aside", "records", "aside_reason")

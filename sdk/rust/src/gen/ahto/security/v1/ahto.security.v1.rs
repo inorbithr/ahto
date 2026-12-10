@@ -728,6 +728,11 @@ pub struct ListFindingsRequest {
     /// copies) instead of the product's.
     #[prost(bool, tag="13")]
     pub aside: bool,
+    /// With aside set: only the findings set aside for this reason, one of the values of
+    /// Finding.aside and GetPostureResponse.aside_by_reason (tests, examples, tooling, vendored,
+    /// suppressed_in_code, reviewed). Empty means every reason. Ignored when aside is not set.
+    #[prost(string, tag="14")]
+    pub aside_reason: ::prost::alloc::string::String,
 }
 /// Finding is one thing wrong in a repository at a commit.
 #[derive(Clone, PartialEq, ::prost::Message)]
