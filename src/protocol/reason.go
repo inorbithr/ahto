@@ -19,7 +19,7 @@ const (
 	ReasonRemoteWrite = "REMOTE_WRITE"
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with
 	// identity off.
-	ReasonWriteToken = "WRITE_TOKEN_REQUIRED"
+	ReasonWriteToken = "WRITE_TOKEN_REQUIRED" //nolint:gosec // a reason code, not a credential
 )
 
 // ReasonStatus is a status of code with an ErrorInfo detail: the reason and the metadata a
