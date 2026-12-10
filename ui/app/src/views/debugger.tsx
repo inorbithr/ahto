@@ -209,8 +209,8 @@ export function DebuggerPage({ rest }: { rest: string }) {
 }
 
 /** What a read gave: the failure card, "Loading…", or the data drawn by `children`. */
-function Loaded<T>({ r, children }: { r: { data: T | null; error: string | null; reload: () => void }; children: (d: T) => ReactNode }) {
-  if (r.error && !r.data) return <Failed error={r.error} retry={r.reload} />;
+function Loaded<T>({ r, children }: { r: { data: T | null; error: string | null; detail?: string; reload: () => void }; children: (d: T) => ReactNode }) {
+  if (r.error && !r.data) return <Failed error={r.error} detail={r.detail} retry={r.reload} />;
   if (!r.data) return <Note>Loading…</Note>;
   return <>{children(r.data)}</>;
 }
@@ -354,10 +354,21 @@ const PreviewLogs = () => (
 );
 
 /** A failed read, as a card that says what went wrong and what to do (readFailure), with the gateway's text
- *  under Details. A gateway with no debug service has nothing to try again. Runs read their failures with
+ *  under Details when the page may show it (a failure a person can act on); the text a hook hides arrives as `detail`
+ *  and only picks the title, never shown. A gateway with no debug service has nothing to try again. Runs read their failures with
  *  runFailure: they come from another service. */
-function Failed({ error, retry, read = readFailure }: { error: string; retry: () => void; read?: (error: string) => { title: string; text: string; detail: string } }) {
-  const f = read(error);
+function Failed({
+  error,
+  detail,
+  retry,
+  read = readFailure,
+}: {
+  error: string;
+  detail?: string;
+  retry: () => void;
+  read?: (error: string, detail?: string) => { title: string; text: string; detail: string };
+}) {
+  const f = read(error, detail);
   const none = unserved(error);
   return <ErrorCard title={f.title} text={f.text} detail={none ? undefined : f.detail} action={none ? undefined : "Try again"} onAction={retry} />;
 }
@@ -445,7 +456,7 @@ function Lists() {
         <>
           <DebugSide d={t.data} current={service} href={swap("service")} rows={targetRows(ts, Date.now())} all />
           {t.error && !t.data ? (
-            <Failed error={t.error} retry={t.reload} />
+            <Failed error={t.error} detail={t.detail} retry={t.reload} />
           ) : tab === "traces" ? (
             <Traces targets={ts} params={params} set={set} />
           ) : tab === "logs" ? (
@@ -767,6 +778,7 @@ function Recent({ now }: { now: number }) {
   const e = useLoad((s) => findTraces({ errors_only: true, page_size: 6 }, s), "debug:recent:errors", EVERY);
   const events = useMemo(() => recentOf(c.data?.crashes ?? [], e.data?.traces ?? []), [c.data, e.data]);
   const error = (!c.data && c.error) || (!e.data && e.error);
+  const detail = (!c.data && c.error ? c.detail : "") || (!e.data && e.error ? e.detail : "");
   return (
     <section className={cn(CARD, "min-w-0")} aria-label="Recent">
       <div className="px-4 pt-3.5 pb-2.5">
@@ -787,7 +799,7 @@ function Recent({ now }: { now: number }) {
       </div>
       {error ? (
         <div className="px-4 pb-4">
-          <Failed error={error} retry={() => (c.reload(), e.reload())} />
+          <Failed error={error} detail={detail} retry={() => (c.reload(), e.reload())} />
         </div>
       ) : !c.data || !e.data ? (
         <p className="text-muted-foreground border-t px-4 py-3 text-[13px]">Loading…</p>
@@ -1087,7 +1099,7 @@ function Traces(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -1159,7 +1171,7 @@ function Logs(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -1260,7 +1272,7 @@ function Probes(p: ListProps) {
       {/* relative: the table's sr-only header is placed in this card, not on the page */}
       <section className={cn(CARD, "relative overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !rows.length ? (
@@ -1438,7 +1450,7 @@ function RecordButton({ p }: { p: Probe }) {
 function ProbeHits({ probe }: { probe: Probe }) {
   const now = useNow();
   const r = useLoad((s) => listLogs({ probe_id: probe.id, page_size: PAGE }, s), `debug:probe-hits:${probe.id}:${probe.hits}`);
-  if (r.error && !r.data) return <Failed error={r.error} retry={r.reload} />;
+  if (r.error && !r.data) return <Failed error={r.error} detail={r.detail} retry={r.reload} />;
   if (!r.data) return <div className="text-muted-foreground text-[12.5px]">Loading the hits…</div>;
   const hits = r.data.logs;
   if (!hits.length) {
@@ -1520,7 +1532,7 @@ function ProbeView({ id }: { id: string }) {
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("probes", p?.service ? { service: p.service } : {})} text={p?.service ? `Probes on ${p.service}` : "Probes"} />
       {r.error && !r.data ? (
-        <Failed error={r.error} retry={r.reload} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} />
       ) : !r.data ? (
         <Note>Loading…</Note>
       ) : !p ? (
@@ -1638,7 +1650,7 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
           </span>
         </div>
         {h.error && !h.data ? (
-          <Failed error={h.error} retry={h.reload} />
+          <Failed error={h.error} detail={h.detail} retry={h.reload} />
         ) : !h.data ? (
           <Note>Loading…</Note>
         ) : !hits.length ? (
@@ -1800,7 +1812,7 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
           </span>
         </div>
         {h.error && !h.data ? (
-          <Failed error={h.error} retry={h.reload} />
+          <Failed error={h.error} detail={h.detail} retry={h.reload} />
         ) : !h.data ? (
           <Note>Loading…</Note>
         ) : !rec ? (
@@ -2499,7 +2511,7 @@ function Crashes(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -2618,7 +2630,7 @@ function Runs({ params, set, peers }: Pick<ListProps, "params" | "set"> & { peer
       </p>
       <section className={cn(CARD, "relative overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} read={runFailure} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} read={runFailure} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -2737,7 +2749,7 @@ function RunView({ id }: { id: string }) {
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("runs")} text="Agent runs" />
       {r.error && !x ? (
-        <Failed error={r.error} retry={r.reload} read={runFailure} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} read={runFailure} />
       ) : !x ? (
         <Note>Loading…</Note>
       ) : (
@@ -3328,7 +3340,7 @@ function AgentSessions() {
       </p>
       <section className={cn(CARD, "relative overflow-x-auto")}>
         {r.error && !d ? (
-          <Failed error={r.error} retry={r.reload} read={agentFailure} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} read={agentFailure} />
         ) : !d ? (
           <Note>Loading…</Note>
         ) : !d.enabled ? (
@@ -3386,7 +3398,7 @@ function AgentView({ id }: { id: string }) {
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("agents")} text="Agent sessions" />
       {r.error && !r.data ? (
-        <Failed error={r.error} retry={r.reload} read={agentFailure} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} read={agentFailure} />
       ) : !r.data ? (
         <Note>Loading…</Note>
       ) : (
@@ -3735,7 +3747,7 @@ function TraceView({ id }: { id: string }) {
         />
       ) : null}
       {r.error && !r.data ? (
-        <Failed error={r.error} retry={r.reload} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} />
       ) : !r.data || !s ? (
         <Note>Loading…</Note>
       ) : (
@@ -4069,7 +4081,7 @@ function CrashView({ id }: { id: string }) {
       <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text={s?.service ? `Crashes from ${s.service}` : "Crashes"} />
       {s?.service ? <CrashList service={s.service} current={s} now={now} /> : null}
       {r.error && !c ? (
-        <Failed error={r.error} retry={r.reload} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} />
       ) : !c ? (
         <Note>Loading…</Note>
       ) : (
@@ -4112,7 +4124,7 @@ function CrashList({ service, current, now }: { service: string; current: CrashS
         <h3 className="text-[13px] font-semibold">Crashes</h3>
         <span className="text-muted-foreground font-mono text-[11px]">last 24 h</span>
       </div>
-      {r.error && !r.data ? <p className="text-muted-foreground px-3.5 text-[12px]">{readFailure(r.error).title}</p> : null}
+      {r.error && !r.data ? <p className="text-muted-foreground px-3.5 text-[12px]">{readFailure(r.error, r.detail).title}</p> : null}
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
         {rows.map((k) => (
           <li key={k.id}>
@@ -4262,7 +4274,7 @@ function Excerpt({
       </div>
       {r.error && !r.data ? (
         <p className="text-muted-foreground px-4 py-3 text-[12.5px]">
-          The lake could not read {placeText(code.path, 0)} at {shortRef(code.commit)}: {readFailure(r.error).title}
+          The lake could not read {placeText(code.path, 0)} at {shortRef(code.commit)}: {readFailure(r.error, r.detail).title}
         </p>
       ) : !r.data ? (
         <p className="text-muted-foreground px-4 py-3 text-[12.5px]">Reading the file…</p>
