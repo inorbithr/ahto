@@ -38,10 +38,19 @@ var repoTables = []string{
 }
 
 // Engine is an in-memory DuckDB with a view per lake table.
+// WarmObserver is told how long one step of the head load took for one repository: step is
+// "chain", "head_reach" or "rust", name the repository's display name.
+type WarmObserver func(step, name string, took time.Duration)
+
 type Engine struct {
-	db  *duckdb.DB
-	m   lake.Manifest
-	dir string // the lake directory, absolute
+	// warmObs, if set, hears each per-repository step of the head load (SetWarmObserver).
+	warmObs WarmObserver
+	// names are the display names of the repositories Repo was called for, by id, for the
+	// timing lines (the head load opens every repository before head_reach).
+	names sync.Map
+	db    *duckdb.DB
+	m     lake.Manifest
+	dir   string // the lake directory, absolute
 	// snapshot is lake.Position of the lakes the engine reads; empty for the run views alone.
 	snapshot string
 	// spill is the temporary spill folder open made, removed on Close; empty when the
@@ -861,4 +870,32 @@ func Tables(ms ...lake.Manifest) []Table {
 		out = append(out, t)
 	}
 	return out
+}
+
+// SetWarmObserver sets the observer of the head-load steps; call it before the warm-up starts.
+func (e *Engine) SetWarmObserver(f WarmObserver) { e.warmObs = f }
+
+// observe reports one finished step of one repository, if there is an observer.
+func (e *Engine) observe(step, name string, start time.Time) {
+	if e.warmObs != nil {
+		e.warmObs(step, name, time.Since(start))
+	}
+}
+
+// observeDur is observe for a step whose time is already measured.
+func (e *Engine) observeDur(step, name string, d time.Duration) {
+	if e.warmObs != nil {
+		e.warmObs(step, name, d)
+	}
+}
+
+// unnamedRepo labels a repository no Repo call has named yet; never its internal id.
+const unnamedRepo = "(unnamed repository)"
+
+// nameOf is the display name Repo was given for id, or unnamedRepo.
+func (e *Engine) nameOf(id string) string {
+	if n, ok := e.names.Load(id); ok {
+		return n.(string)
+	}
+	return unnamedRepo
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filerole"
@@ -186,14 +187,32 @@ SELECT tree_oid, '', '' FROM roots
 // while the crawl parses: a sync paid 0.23 s for it on one changed .rs file (2026-12-03).
 // A tree with no .rs file has no rows; ready is false while the tree has no tree_files rows or a
 // .rs file is not parsed yet (a snapshot can show the crawl before the derive and the parse), and then nothing is kept for the tree.
-func (r *Repo) rustHiddenFor(ctx context.Context, tree string) (rows [][2]string, ready bool, err error) {
-	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE `+filerole.EndsWith("path", filerole.RustExts)+`),
-  count(*) FILTER (WHERE `+filerole.EndsWith("path", filerole.RustExts)+` AND oid NOT IN (SELECT blob_oid FROM parse_status))
+func (r *Repo) rustHiddenFor(ctx context.Context, tree string, tm *rustTimes) (rows [][2]string, ready bool, err error) {
+	t0 := time.Now()
+	// The first read touches tree_files alone: a tree with no .rs file stops here and never
+	// reads parse_status (a mark join against all of it ran for every file of the tree, and
+	// its cost followed the size of the lake, not the Rust in the tree, 2026-12-10).
+	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE `+filerole.EndsWith("path", filerole.RustExts)+`)
 FROM tree_files WHERE tree_oid = $1`, tree)
 	if err != nil || len(res.Rows) == 0 {
 		return nil, false, err
 	}
-	total, n, unparsed := res.Rows[0][0].(int64), res.Rows[0][1].(int64), res.Rows[0][2].(int64)
+	total, n := res.Rows[0][0].(int64), res.Rows[0][1].(int64)
+	var unparsed int64
+	if total > 0 && n > 0 {
+		// The blobs of the tree's .rs files, joined to parse_status from the small side, so
+		// only their rows are read.
+		res, err = r.e.SQL(ctx, `WITH rs AS MATERIALIZED (
+  SELECT DISTINCT oid FROM tree_files WHERE tree_oid = $1 AND `+filerole.EndsWith("path", filerole.RustExts)+`
+) SELECT (SELECT count(*) FROM rs) - (SELECT count(DISTINCT p.blob_oid) FROM parse_status p JOIN rs ON rs.oid = p.blob_oid)`, tree)
+		if err != nil || len(res.Rows) == 0 {
+			return nil, false, err
+		}
+		unparsed = res.Rows[0][0].(int64)
+	}
+	if tm != nil {
+		tm.count = time.Since(t0)
+	}
 	// A tree tree_files does not have yet (a sync shows the new head before its files are
 	// derived) is not a tree with no .rs file: nothing is kept for it, or its hidden items
 	// would be served as exported for the rest of the snapshot.
@@ -202,6 +221,9 @@ FROM tree_files WHERE tree_oid = $1`, tree)
 	}
 	if n == 0 {
 		return nil, true, nil
+	}
+	if tm != nil {
+		defer func(t time.Time) { tm.derive = time.Since(t) }(time.Now())
 	}
 	defer perf.Span(ctx, "rust.derive")()
 	out, err := r.e.SQL(ctx, fmt.Sprintf(rustHiddenSQL, duckdb.QuoteText(tree)))
@@ -258,7 +280,7 @@ func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, err
 	if v, ok := r.rustTree.Get(key); ok {
 		return v, nil
 	}
-	all, ready, err := r.rustAll(ctx, tree)
+	all, ready, err := r.rustAll(ctx, tree, nil)
 	if err != nil || !ready {
 		return nil, err
 	}
@@ -290,13 +312,17 @@ func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, err
 
 // rustAll is the rows of rustHiddenFor of tree, derived once per tree (when ready): the mutex makes a
 // second caller wait for the first instead of running the rules again.
-func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, error) {
+func (r *Repo) rustAll(ctx context.Context, tree string, tm *rustTimes) ([][2]string, bool, error) {
+	t0 := time.Now()
 	r.rustMu.Lock()
 	defer r.rustMu.Unlock()
+	if tm != nil {
+		tm.wait = time.Since(t0)
+	}
 	if v, ok := r.rustFull.Get(tree); ok {
 		return v, true, nil
 	}
-	all, ready, err := r.rustHiddenFor(ctx, tree)
+	all, ready, err := r.rustHiddenFor(ctx, tree, tm)
 	if err != nil || !ready {
 		return nil, false, err
 	}
@@ -317,6 +343,7 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
 	return WarmEach(ctx, repos, func(r *Repo) error {
+		defer e.observe("rust", r.Row.DisplayName, time.Now())
 		var tree string
 		if hf := r.hf.Load(); hf != nil {
 			if !hf.hasExt(filerole.RustExts) {
@@ -332,12 +359,23 @@ func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 				return nil //nolint:nilerr // a read of the tree says why
 			}
 		}
-		if _, _, err := r.rustAll(ctx, tree); err != nil {
+		// The time waiting for the repository's lock, reading tree_files and parse_status, and
+		// deriving, as steps of their own: a slow 'rust' line says which of the three it was.
+		var tm rustTimes
+		_, _, err := r.rustAll(ctx, tree, &tm)
+		e.observeDur("rust_lock_wait", r.Row.DisplayName, tm.wait)
+		e.observeDur("rust_count", r.Row.DisplayName, tm.count)
+		e.observeDur("rust_derive", r.Row.DisplayName, tm.derive)
+		if err != nil {
 			return fmt.Errorf("%s: %w", r.Row.DisplayName, err)
 		}
 		return nil
 	})
 }
+
+// rustTimes are the parts of one WarmRust step: the wait for the repository's Rust lock, the
+// count reads of the tree (tree_files and parse_status), and the derive itself.
+type rustTimes struct{ wait, count, derive time.Duration }
 
 // rustKeySep joins a path and an item in a key; a path holds no unit separator.
 const rustKeySep = "\x1f"

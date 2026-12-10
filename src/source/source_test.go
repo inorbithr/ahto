@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1241,5 +1243,94 @@ func TestKeptFollowsSnapshot(t *testing.T) {
 	id = r.Row.RepoID
 	if a, fl, l := ask(); a != 5 || fl != 1 || l != "a file" {
 		t.Errorf("after a new commit: %d authors, %d files, last %q; want 5, 1, \"a file\"", a, fl, l)
+	}
+}
+
+// syncBuf is a log sink the warm-up goroutines and the test share.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// TestHeadLoadStepsLogged: the head load logs one info line per repository and step
+// (resolve_heads, chain, head_reach, rust) and one summary line, with names and times only
+// (#1427).
+func TestHeadLoadStepsLogged(t *testing.T) {
+	t.Parallel()
+	w := fixture(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	var buf syncBuf
+	srv, err := New(s, "test", zerolog.New(&buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	t.Cleanup(func() { _ = srv.Close() })
+	select {
+	case <-srv.Warmed():
+	case <-time.After(30 * time.Second):
+		t.Fatal("Warmed did not close")
+	}
+	out := buf.String()
+	for _, step := range []string{"resolve_heads", "chain", "head_reach", "rust"} {
+		if !strings.Contains(out, `"step":"`+step+`"`) {
+			t.Errorf("no %q head load step line in:\n%s", step, out)
+		}
+	}
+	for _, want := range []string{`"message":"source: head load step"`, `"message":"source: head load steps"`, `"repository":`, `"took":`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, w) {
+		t.Error("a head load line holds a path")
+	}
+	// The total covers every step (it runs from the start of the head load, not of the last
+	// phase), and each line names a repository by its display name, never an id.
+	idLike := regexp.MustCompile(`^[0-9a-f-]{16,}$`)
+	var sum, total time.Duration
+	names := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		switch rec["message"] {
+		case "source: head load step":
+			took, _ := rec["took"].(float64) // zerolog logs a Dur in ms
+			sum += time.Duration(took * float64(time.Millisecond))
+			if n, _ := rec["repository"].(string); n != "" {
+				names[n] = true
+			}
+		case "source: head load steps":
+			took, _ := rec["took"].(float64)
+			total = time.Duration(took * float64(time.Millisecond))
+		}
+	}
+	if total < sum {
+		t.Errorf("summary took %v is below the sum of the steps %v", total, sum)
+	}
+	if len(names) == 0 {
+		t.Fatal("no repository named in the step lines")
+	}
+	for n := range names {
+		if idLike.MatchString(n) || strings.HasPrefix(n, "(unnamed") {
+			t.Errorf("a step line names %q, not a display name", n)
+		}
 	}
 }

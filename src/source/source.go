@@ -497,11 +497,37 @@ func (s *Server) warmHeads(st *state) {
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
 	start := time.Now()
+	loadStart := start // the summary's total runs from here; start is reused per phase below
 	repos := st.reposOf()
-	if err := st.engine.ResolveHeads(ctx, repos); s.recordWarm(ctx, "warm_heads", "", err) {
+	// One info line per repository and step, then one summary line (name and time only), so
+	// a restart shows which step of which repository costs the most (#1427, #1422). Nothing
+	// here changes the order or the work of the load.
+	sums := map[string]time.Duration{}
+	var sumMu sync.Mutex
+	step := func(step, name string, took time.Duration) {
+		sumMu.Lock()
+		sums[step] += took
+		sumMu.Unlock()
+		s.logger.Info().Str("step", step).Str("repository", name).Dur("took", took).Msg("source: head load step")
+	}
+	st.engine.SetWarmObserver(step)
+	defer func() {
+		sumMu.Lock()
+		defer sumMu.Unlock()
+		s.logger.Info().Int("repositories", len(repos)).Dur("took", time.Since(loadStart)).
+			Dur("resolve_heads", sums["resolve_heads"]).Dur("chain", sums["chain"]).
+			Dur("head_reach", sums["head_reach"]).Dur("rust", sums["rust"]).
+			Dur("rust_lock_wait", sums["rust_lock_wait"]).Dur("rust_count", sums["rust_count"]).Dur("rust_derive", sums["rust_derive"]).
+			Msg("source: head load steps")
+	}()
+	err := st.engine.ResolveHeads(ctx, repos)
+	step("resolve_heads", "", time.Since(start))
+	if s.recordWarm(ctx, "warm_heads", "", err) {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
 	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
+		t0 := time.Now()
+		defer func() { step("chain", r.Row.DisplayName, time.Since(t0)) }()
 		if err := r.WarmChain(ctx); s.recordWarm(ctx, "warm_chain", r.Row.DisplayName, err) {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
 		}

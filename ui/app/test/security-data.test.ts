@@ -6,6 +6,11 @@ import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts"
 import {
   advisoryDots,
   asideLabel,
+  asideNote,
+  asideFilterApplied,
+  asideReasonWords,
+  asideNoteText,
+  asideHref,
   codeFindingAction,
   asideReasonText,
   gradedCount,
@@ -331,4 +336,52 @@ test("codeFindingAction asks a counted finding to be fixed and a set-aside one (
   assert.equal(codeFindingAction("sensitive_file", ""), "Remove it");
   for (const a of ["suppressed_in_code", "reviewed"]) assert.equal(codeFindingAction("dangerous_call", a), "Not counted: check the reason holds");
   assert.equal(codeFindingAction("secret", "tests"), "Not counted");
+});
+
+test("asideHref: each count opens its own list: every kind, aside on, that reason, other filters and an open advisory cleared", () => {
+  const at = "#/code/inorbithr/ahto?tab=overview&fq=x&fsev=high&id=GHSA-1&fasider=tests";
+  for (const reason of ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed"]) {
+    const q = new URLSearchParams(asideHref(at, reason).split("?")[1]);
+    assert.deepEqual(Object.fromEntries(q), { tab: "findings", fkind: "all", faside: "1", fasider: reason });
+  }
+});
+
+test("asideNote: the total and each reason's count, the plural agreeing, in asideLabel's words", () => {
+  const f = (value: string, count: number) => ({ value, count: BigInt(count) });
+  const mix = asideNote(60, [f("suppressed_in_code", 46), f("tests", 9), f("reviewed", 5)])!;
+  assert.equal(asideNoteText(mix), "60 findings are set aside, not counted: 46 in code with a reason, 9 in tests, 5 reviewed.");
+  assert.deepEqual(mix.parts.map((p) => p.reason), ["suppressed_in_code", "tests", "reviewed"]);
+  for (const p of mix.parts) assert.equal(p.words, asideLabel(p.reason)?.words); // one mapping
+  assert.equal(asideNoteText(asideNote(1, [f("reviewed", 1)])!), "1 finding is set aside, not counted: 1 reviewed.");
+  assert.equal(asideNoteText(asideNote(1234, [f("examples", 1000), f("tooling", 200), f("vendored", 34)])!), "1,234 findings are set aside, not counted: 1,000 in examples, 200 in generator folders, 34 in vendored code.");
+});
+
+test("asideNote: an older gateway (no breakdown) or nothing set aside gives no note, so the caller keeps its own", () => {
+  assert.equal(asideNote(60, []), null);
+  assert.equal(asideNote(0, [{ value: "tests", count: 0n }]), null);
+});
+
+test("asideLabel words: one per reason", () => {
+  assert.equal(asideLabel("tests")?.words, "in tests");
+  assert.equal(asideLabel("odd")?.words, "as odd");
+  assert.equal(asideLabel(""), null);
+});
+
+test("asideFilterApplied: names a reason only when the gateway filtered by it", () => {
+  const by = [{ value: "tests", count: 2n }, { value: "reviewed", count: 1n }];
+  const t = { aside: "tests" };
+  assert.equal(asideFilterApplied("tests", [t, t], 2, by), true);
+  assert.equal(asideFilterApplied("tests", [t, { aside: "reviewed" }], 3, by), false, "a row of another reason");
+  assert.equal(asideFilterApplied("tests", [t], 3, by), false, "total differs from the posture count, rows match");
+  assert.equal(asideFilterApplied("tests", [], 0, by), false, "zero rows, but the posture counts 2");
+  assert.equal(asideFilterApplied("nothing", [], 0, by), true, "zero rows, total 0, no count for it");
+  assert.equal(asideFilterApplied("tests", [t], 5, undefined), true, "no posture: the row check only");
+  assert.equal(asideFilterApplied("tests", [], 0, []), true);
+});
+
+test("asideReasonWords: an unknown value in the address is never printed", () => {
+  assert.equal(asideReasonWords("tests", undefined), "in tests");
+  assert.equal(asideReasonWords("<b>x</b>", [{ value: "tests" }]), "for a reason this page does not know");
+  assert.equal(asideReasonWords("secret-token", undefined).includes("secret-token"), false);
+  assert.equal(asideReasonWords("newthing", [{ value: "newthing" }]), "as newthing");
 });

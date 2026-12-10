@@ -443,3 +443,43 @@ gateway (own data dir, free loopback port, memory limits as for any local serve,
 t.Commit, t.Fix)` before `DispatchFix`, then stop the gateway and wait and delete the dir. `-peer` then
 names the scratch gateway, and `-peer-lake-served` goes. Not proven live: a real run through a scratch
 peer (needs a Linux KVM host and the owner's model key).
+
+## A local sandbox run, no peer identity (2026-12-10)
+
+Asked: the design answer for the host arm of PR 1373 (the account that runs the agent can read the
+fix commit in the lake) recommends a smallest first step: one fix run in the local sandbox, graded by
+the existing grader, to measure real time.
+
+Found (source, 2026-12-10): `DispatchFix` already runs the arm in a microVM (base tree in, patch out,
+graded outside), but its only client is a peer's gateway, and a run there needs a p2p identity
+(`Server.Dispatch` checks the signed-in admin and the lease). The only provider is Firecracker. The
+guest image has the claude CLI and git but no go, uv or cargo, so a task whose tests need a toolchain is
+graded outside, on the host, as `gradePatch` already does. The model credential stays on the host and
+reaches the guest through the gate's route only.
+
+Decided and built:
+
+- `agent.LocalRunner` (`src/agent/localrun.go`) is the sandbox half of `Server.Dispatch` without the p2p
+  half: it starts the same `sandboxed` run (one copy) in a given `sandbox.Provider` and streams the same
+  events. It is a `RunStreamer`, so `DispatchFix` calls it where it called a peer's gateway.
+  `NewLocalRunner` refuses first, with `ErrNoSandbox` (a Linux host with KVM and a running sandbox
+  host), when there is no provider or its readiness check fails.
+- `history.RunFixLocal` (`src/bench/history/fixlocal.go`) is `DispatchFix` with `Local: true`: no
+  lake leak check (no lake and no MCP reach the guest, which holds the base tree and nothing else) and
+  no `mcp` in the request. The patch is checked and graded by the same `gradePatch` and grader. Only the
+  patch crosses back.
+- `ahto bench run -local-sandbox <sandbox host socket>` runs the `files_git_ahto` arm of fix tasks that
+  way (it excludes `-peer`). Each record carries `phases`: seconds for fetch (the tree's making), boot,
+  copy_in (copies and unpack), agent, patch_out and grade.
+
+Hardening, 2026-12-10 (an independent security read of #1454, follow-up PR): `localFix` always
+derives a cancelable context and cancels it on return, so a reader that stops with `Timeout` 0 cannot
+hold the VM; `LocalRunner.Run` resets its last phases at the start, so a failed run does not report the
+one before it; `OpenLocalRunner` requires the sandbox host socket to be a Unix socket owned by root
+(`Lstat`: a symlink, a non-socket or another owner is refused with a clear error). The root-owned
+positive case is tested only when the test runs as root.
+
+Not proven: the real measurement needs a Linux host with KVM and runs only when the coordinator allows
+host runs (through `scripts/scratch-run.sh`). Whether a real model run inside the VM is within the
+subscription terms is open with the owner; the run needs `CLAUDE_CODE_OAUTH_TOKEN` or an API key.
+Tests use a fake provider: no VM and no model.
