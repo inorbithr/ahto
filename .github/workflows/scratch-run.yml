@@ -72,15 +72,19 @@ jobs:
           SCRATCH_EXPECT_MEM: cgroup-v2
         run: |
           export RUNNER_UID="$(id -u)" RUNNER_GID="$(id -g)" RUNNER_HOME="$HOME"
+          # The inner script is a file: systemd-run expands $ in its arguments.
+          cat >"$RUNNER_TEMP/cg.sh" <<'INNER'
+          set -eu
+          own=/sys/fs/cgroup$(awk -F: '$1 == "0" {print $3}' /proc/self/cgroup)
+          echo "scope cgroup: $own"; cat "$own/cgroup.controllers"
+          mkdir "$own/leaf"
+          echo $$ >"$own/leaf/cgroup.procs"
+          echo +memory >"$own/cgroup.subtree_control"
+          cat "$own/cgroup.subtree_control"
+          chown -R "$RUNNER_UID:$RUNNER_GID" "$own"
+          cd "$GITHUB_WORKSPACE"
+          HOME=$RUNNER_HOME exec setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --init-groups \
+            scripts/scratch-run-test.sh
+          INNER
           sudo --preserve-env=SCRATCH_EXPECT_MEM,GITHUB_WORKSPACE,PATH,RUNNER_UID,RUNNER_GID,RUNNER_HOME \
-            systemd-run --scope --quiet -p Delegate=yes -- bash -euc '
-            own=/sys/fs/cgroup$(awk -F: "\$1 == \"0\" {print \$3}" /proc/self/cgroup)
-            echo "scope cgroup: $own"; cat "$own/cgroup.controllers"
-            mkdir "$own/leaf"
-            echo $$ >"$own/leaf/cgroup.procs"
-            echo +memory >"$own/cgroup.subtree_control"
-            cat "$own/cgroup.subtree_control"
-            chown -R "$RUNNER_UID:$RUNNER_GID" "$own"
-            cd "$GITHUB_WORKSPACE"
-            HOME=$RUNNER_HOME exec setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --init-groups \
-              scripts/scratch-run-test.sh'
+            systemd-run --scope --quiet -p Delegate=yes -- bash "$RUNNER_TEMP/cg.sh"

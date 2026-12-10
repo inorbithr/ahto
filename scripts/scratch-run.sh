@@ -370,7 +370,12 @@ set -m
     # A real per-file bound on Linux: RLIMIT_FSIZE at the disk cap (units of 1024 bytes).
     [ "$os" != Linux ] || ulimit -f "$disk_kb" 2>/dev/null || true
     [ "$memmode" != ulimit-v ] || ulimit -v "$((mem_kb * 2))" 2>/dev/null || true
-    exec "${runner[@]}" "$@"
+    # systemd-run expands $VAR, ${VAR} and $$ in the arguments it is given; $$ is the escape for $.
+    args=("$@")
+    if [ "$memmode" = systemd-scope ]; then
+        for i in "${!args[@]}"; do args[i]=${args[i]//\$/\$\$}; done
+    fi
+    exec "${runner[@]}" "${args[@]}"
 ) </dev/null &
 pid=$!
 set +m

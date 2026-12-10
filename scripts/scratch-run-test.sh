@@ -133,6 +133,10 @@ else
 fi
 [ -z "${SCRATCH_EXPECT_MEM:-}" ] || [ "$mempath" = "$SCRATCH_EXPECT_MEM" ] || fail "expected mem path $SCRATCH_EXPECT_MEM, got $mempath"
 
+# A dollar sign in an argument reaches the command as it is (systemd-run would expand it unescaped).
+run dollar -- bash -c 'want=\$HOME\ \${X}\ \$\$\ \$\(id\); if [ "$1" = "$want" ]; then exit 0; fi; echo "got: $1" >&2; exit 9' _ '$HOME ${X} $$ $(id)'
+want "status=0"
+
 # The command's own failure keeps its status and is not a cap.
 run bad -- bash -c 'exit 7'
 want "status=7"; want "cap=none"; [ "$rc" -eq 7 ] || fail "bad: exit $rc"
