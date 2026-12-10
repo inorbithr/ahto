@@ -84,6 +84,24 @@ type sandboxRun struct {
 	// off, and then the pin is the only protection.
 	mcpCred RunCredential
 	mcpSess string // the credential's session, set by run; scrubbed from events like the tokens
+	// phases, when set, is filled with the time of each step of run (LocalRunner reads it).
+	phases *Phases
+}
+
+// Phases is the wall time of each step of one sandboxed run. Fetch is the tree's making on
+// the host, Boot the provider's Create, CopyIn the copies into the guest and the unpack,
+// Agent the CLI, PatchOut the diff's collection and copy out. Done is when the run ended.
+type Phases struct {
+	Fetch, Boot, CopyIn, Agent, PatchOut time.Duration
+	Done                                 time.Time
+}
+
+// lap adds the time since *t to d (when ph is set) and restarts *t.
+func (ph *Phases) lap(d *time.Duration, t *time.Time) {
+	if ph != nil {
+		*d += time.Since(*t)
+	}
+	*t = time.Now()
 }
 
 // RunCredential makes a credential for one run's reads of repo at the gateway: the session
@@ -131,7 +149,16 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 	if maxCopy <= 0 {
 		maxCopy = wire.MaxCopy
 	}
+	lapAt := time.Now()
+	defer func() {
+		if r.phases != nil {
+			r.phases.Done = time.Now()
+		}
+	}()
 	tree, err := r.fetch(ctx, r.repo, r.commit)
+	if r.phases != nil {
+		r.phases.lap(&r.phases.Fetch, &lapAt)
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("fetching %s at %s: %w", git.Redact(r.repo), r.commit, err)
 	}
@@ -199,6 +226,9 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 			}
 		},
 	}})
+	if r.phases != nil {
+		r.phases.lap(&r.phases.Boot, &lapAt)
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("sandbox: %w", err)
 	}
@@ -233,7 +263,13 @@ git rev-parse HEAD`
 		return "", nil, fmt.Errorf("unpacking the tree: no base commit: %w", err)
 	}
 
+	if r.phases != nil {
+		r.phases.lap(&r.phases.CopyIn, &lapAt)
+	}
 	text, code, commands, runErr := r.agentRun(ctx, sb, em)
+	if r.phases != nil {
+		r.phases.lap(&r.phases.Agent, &lapAt)
+	}
 	if ctx.Err() != nil {
 		return "", nil, ctx.Err()
 	}
@@ -293,6 +329,9 @@ sha256sum ` + guestPatch
 	p.Hosts, p.RefusedHosts = r.scrubAll(slices.Sorted(maps.Keys(reached))), r.scrubAll(slices.Sorted(maps.Keys(refused)))
 	p.ListsCut = p.ListsCut || cut
 	mu.Unlock()
+	if r.phases != nil {
+		r.phases.lap(&r.phases.PatchOut, &lapAt)
+	}
 	em.send(Event{Kind: EventPatch, Patch: p})
 	return text, code, runErr
 }

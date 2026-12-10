@@ -497,6 +497,7 @@ func (s *Server) warmHeads(st *state) {
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
 	start := time.Now()
+	loadStart := start // the summary's total runs from here; start is reused per phase below
 	repos := st.reposOf()
 	// One info line per repository and step, then one summary line (name and time only), so
 	// a restart shows which step of which repository costs the most (#1427, #1422). Nothing
@@ -513,7 +514,7 @@ func (s *Server) warmHeads(st *state) {
 	defer func() {
 		sumMu.Lock()
 		defer sumMu.Unlock()
-		s.logger.Info().Int("repositories", len(repos)).Dur("took", time.Since(start)).
+		s.logger.Info().Int("repositories", len(repos)).Dur("took", time.Since(loadStart)).
 			Dur("resolve_heads", sums["resolve_heads"]).Dur("chain", sums["chain"]).
 			Dur("head_reach", sums["head_reach"]).Dur("rust", sums["rust"]).
 			Dur("rust_lock_wait", sums["rust_lock_wait"]).Dur("rust_count", sums["rust_count"]).Dur("rust_derive", sums["rust_derive"]).
