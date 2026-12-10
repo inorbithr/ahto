@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filerole"
@@ -317,6 +318,7 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
 	return WarmEach(ctx, repos, func(r *Repo) error {
+		defer e.observe("rust", r.Row.DisplayName, time.Now())
 		var tree string
 		if hf := r.hf.Load(); hf != nil {
 			if !hf.hasExt(filerole.RustExts) {
