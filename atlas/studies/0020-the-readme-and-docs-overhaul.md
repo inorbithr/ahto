@@ -680,8 +680,8 @@ sessions: load average 125 to 160 during the runs. Both runs below used a fresh 
 | `include` | 178 | 106 |
 | `ServeHTTP` | 398 | 251 |
 
-- `function_call`: 178 to 462 ms. The `explain_symbol` tool: 106 to 251 ms (the README's
-  range). The answer's own `duration_ms` for `cleanListing` was 177 and 201. Five repeats of
+- `function_call`: 178 to 462 ms. The `explain_symbol` tool: 106 to 251 ms
+  (load average 125 to 160). The answer's own `duration_ms` for `cleanListing` was 177 and 201. Five repeats of
   `cleanListing` took 1 to 3 ms in both runs.
 - The old range (55 to 88 ms) was measured on an idle machine, so the two ranges are not a
   speed regression measurement; a run on an idle machine was not made.
@@ -698,7 +698,8 @@ sessions: load average 125 to 160 during the runs. Both runs below used a fresh 
 ### Decided
 
 - The README shows the direct `explain_symbol` tool, which is what an agent sees in the
-  default list, and the range from that run. It names the load. One more example,
+  default list. It gives no v0.2.2 timing, because the run was at load average 125 to 160
+  (coordinator, 2026-12-10); it keeps the v0.1.4-31 range and says so. One more example,
   `relevant_tests`, sits under it: it answers the next question an agent has (what to run),
   in two rows.
 - Every row in the README is a row of the measured answer, with the history message cut to its
@@ -712,3 +713,8 @@ sessions: load average 125 to 160 during the runs. Both runs below used a fresh 
   prints the same first steps), `security sync` and `posture`, `history`, `serve` address and
   `--stdio`, the API table paths against `docs/gateway.md`, the language table against
   `src/parse/languages.go`, every relative link and anchor, the eight screenshot files.
+
+### Open
+
+- Re-measure `explain_symbol` and `relevant_tests` on an idle machine with v0.2.2 and put the
+  numbers back in the README (and ADR 0040).

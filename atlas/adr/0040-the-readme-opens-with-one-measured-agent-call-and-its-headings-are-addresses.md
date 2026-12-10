@@ -34,7 +34,7 @@ summary: "The README's first screen shows one real MCP call and the time it took
 
 - A reader sees what an agent gets before the install steps.
 - The README's time is the small-repository first call (55 to 88 ms on golang/example with
-  v0.1.4-31; 106 to 251 ms with v0.2.2 on 2026-12-10, study 0020). It
+  v0.1.4-31; a v0.2.2 run on 2026-12-10 was taken on a loaded machine and is kept in study 0020 only). It
   says nothing about large histories; `scripts/speed.sh` and its studies stay the source for
   those.
 - Renaming a heading needs a matching change in `ui/app/src/docs-data.ts` and every link to

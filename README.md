@@ -55,7 +55,8 @@ used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
 }
 ```
 
-One answer, 22 rows in 7 sections (shortened here), measured at 106 to 251 ms on a first call:
+One answer, 22 rows in 7 sections on v0.2.2 (shortened here). The first call took 55 to 88 ms,
+measured on an Apple M4 Pro with v0.1.4 ([study 0020](atlas/studies/0020-the-readme-and-docs-overhaul.md)):
 
 ```text
 definition  internal/cmd/weave/weave.go:243  function (text string) string (33 lines)
@@ -71,8 +72,7 @@ The full answer has 5 callees, 7 history rows, 3 owners and 4 co-changes. A symb
 has tests, references or a security fix in its file also gets `test`, `reference` and
 `security` rows; this one has none.
 
-The same way, the tests to run for a changed file are one call, `relevant_tests`
-(measured at 104 ms on a first call):
+The same way, the tests to run for a changed file are one call, `relevant_tests`:
 
 ```json
 {
@@ -89,8 +89,8 @@ hello/reverse/example_test.go:14  ExampleString  calls String  go test ./hello/r
 hello/reverse/reverse_test.go:17  TestString     calls String  go test ./hello/reverse -run '^TestString$'
 ```
 
-Measured on `golang/example` (76 commits), loopback, on a Mac that was busy with other work
-(load average about 125), with ahto v0.2.2 ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
+The answers are from ahto v0.2.2, measured on `golang/example` (76 commits), loopback
+([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
 
 Status: open source and in active development. Commands, tables and settings can still
 change between releases.
