@@ -76,15 +76,17 @@ func TestWarmRustContinuesAfterAFailingRepository(t *testing.T) {
 
 // The Rust derive reads the imports and symbols of the tree's own .rs blobs, not of the lake:
 // a lake with a large Rust repository beside a small one derives the small tree to the same
-// rows as the lake-wide SQL did, and a read of another repository's rows (the views are
-// replaced by ones that fail on them) shows as an error, for the old SQL and not the new
-// (2026-12-10: 32 to 42 s a repository in the head load for trees with little Rust).
+// rows as the lake-wide SQL did. The lake holds a third repository ("twin") with the same
+// module names as "small" and one .rs blob (src/api.rs) shared with it, same content and same
+// blob id, so a derive that leaked rows across repositories or trees would differ from the
+// lake-wide rows (2026-12-10: 32 to 42 s a repository in the head load for trees with little Rust).
 func TestRustDeriveReadsOnlyTheTreesOwnBlobs(t *testing.T) {
 	w := laketest.TempLake(t)
 	s := w.Settings()
 	trees := map[string]string{}
 	for name, files := range map[string]map[string]string{
 		"small": {"src/lib.rs": "mod hidden;\npub mod api;\npub use hidden::Leak;\nstruct Priv;\nimpl Priv { pub fn m(&self) {} }\n", "src/hidden.rs": "pub struct Leak;\n", "src/api.rs": "pub fn open() {}\n"},
+		"twin":  {"src/lib.rs": "mod hidden;\npub mod api;\npub use hidden::Other;\nstruct Twin;\nimpl Twin { pub fn t(&self) {} }\n", "src/hidden.rs": "pub struct Other;\n", "src/api.rs": "pub fn open() {}\n"},
 		"big":   {"src/lib.rs": "mod inner;\nmod other;\npub use inner::*;\n", "src/inner.rs": "pub struct Big;\nimpl Big { pub fn go(&self) {} }\n", "src/other.rs": "pub struct Other;\n"},
 	} {
 		src := gittest.Init(t)

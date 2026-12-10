@@ -105,6 +105,8 @@ func modTarget(i, tree, col string) string {
 // rsb is the blob ids of the trees' .rs files; rimp and rsym are the rows of imports and symbols
 // of those blobs only, cut before any join: the cost follows the Rust in the tree, not the
 // lake (the demo head load derive cost 111 s, 32 to 42 s on trees with little Rust, 2026-12-10).
+// rimp and rsym stay MATERIALIZED: rsym is read three times (mitok, rty, cand), and inlined it was
+// 14% slower on the Mac (median 82 ms against 72 ms, 1,500-file tree, 2026-12-10).
 var rustHiddenSQL = `WITH RECURSIVE roots(tree_oid) AS (SELECT unnest([%s])),
 rsb AS MATERIALIZED (
   SELECT DISTINCT t.oid FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid
