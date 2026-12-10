@@ -938,3 +938,116 @@ Owner steps, additions (R = needs root; N = no root):
   until it is, say so in the ask.
 - N: run the bench as that account only through a system unit, not a login shell, so there is no user manager
   or other process of the account besides the bench.
+
+## Why not the microVM (design answer, 2026-12-10)
+
+Asked (coordinator, for PR 1373, held five times on host confinement): why does the agent arm not run in
+the Firecracker microVM that ahto already has for dispatched runs (RFC 0030), with a lake cut at the base
+copied in and the grader outside reading only the patch? What does it cost, and do the host checks then
+shrink to a few? Read on branch head 370ff1b7, 2026-12-10. Docs only; nothing was run, no model, no host.
+
+### (a) Can the existing sandbox run the agent arm as is?
+
+Mostly yes. The VM arm already exists for the with-ahto arm (`dispatchFix`, `fix.go:212`; `DispatchFix`,
+`fixdispatch.go:203`): the VM gets the base tree, the CLI runs there, a patch comes back, and the bench
+applies it to a clean clone and grades outside (`gradePatch`, `fixdispatch.go:272`). What is missing:
+
+- Entry needs an identity. A run with `on` set goes through `dispatchTo` (`service.go:148-157`); the peer's
+  `Dispatch` refuses a call with no signed-in person (`dispatch.go:356`); with `on` empty there is no
+  sandbox (`service.go:148-157`). So the VM needs a peer identity (p2p, node key), which review 3 of this PR
+  rejected for the scratch gateway (section "The scratch gateway for the host arm"). The smallest missing
+  piece is a local, identity-free sandbox run (same `sandboxRun`, `sandboxed.go:129`, no `on`); it is not
+  built and is a new surface on the gateway.
+- Agent CLI in the guest: `scripts/sandbox-npm/package.json` pins `@anthropic-ai/claude-code` 2.1.332 and
+  `scripts/sandbox-npm/bin` puts `claude` on PATH; `scripts/sandbox-image.sh:3` says the root has git, node,
+  npm and the guest agent. Present when the image is built with `AHTO_SANDBOX_NPM`.
+- Toolchains are NOT in the guest: no go, uv or cargo (`sandbox-image.sh:3`), and the guest reaches the model
+  API only (`sandboxed.go:185-186`, `dispatch.go:168`). The fix agent "edits the clone and runs the tests
+  itself" on the host (`run.go:623`, with a prefetched HOME, `grader.go:227`). In the VM it could not run
+  `go test`, `pytest` or `cargo test`, so the task changes. Both arms must run in one environment or the
+  comparison is not fair; this is the largest cost.
+- Sign-in: the credential never enters the VM. The peer's gateway holds an API key or the `setup-token`
+  OAuth token (`dispatch.go:607-624`) and the egress route adds it on the host; the guest gets a per-run
+  token (`sandboxed.go:304-309`; RFC 0030 "The real claude run", 2026-12-01: checked live). No sign-in
+  flow runs in the VM. Terms risk of using a subscription token this way: this repo holds no study or
+  document on it (searched atlas and docs for terms, setup-token, usage policy: none), so it is not assessed
+  here; ask Legal before a published run. An API key avoids the question.
+- Egress to the model API: done. The gate allows `api.anthropic.com` plus the peer's `egress_hosts`, no
+  wildcards, no IPs (`sandboxed.go:185-186`, `dispatch.go:168`, RFC 0030 "The peer's checks").
+- Lake cut at the base commit: `CutLake` (`fixdispatch.go:157`) cuts a bare mirror at the base, crawls and
+  derives it, and `NoLeak`/`NoLeakLake` (`fixdispatch.go:121,136`) refuse a cut that holds the fix. A lake
+  is not copied into the VM: the guest reaches the cut through the gate's `/ahto/` MCP route to a gateway
+  on the host (`sandboxed.go:595-614`; RFC 0031 "Serving the per-task lake"), because the image has no ahto
+  gateway or DuckDB. The plain git tree comes from `fetchTree` (`sandboxed.go:535`): depth-1 fetch by URL at
+  the base commit, `git archive`, so no later commit exists in the guest by construction.
+- Return only the patch: yes. `git diff --cached --binary <base>` in the guest (`sandboxed.go:245`),
+  `Patch.Check` for sha256 and base (`sandboxed.go:490`), `ApplyIn` on a clean clone (`fixdispatch.go:294`).
+  `ApplyIn` refuses special modes and checks symbolic links (`src/workspace/check.go:49-66,108`).
+
+### (b) Cost
+
+- Boot: 199 ms median (198 to 205 ms, 5 boots) and 204 ms (194 to 226 ms) with the real image (RFC 0030
+  "Timings", "The real claude run", 2026-12-01). A trivial real run took 5.36 s queued to finished, 2.89 s to
+  the first tool call, with the GitHub fetch on the peer included. No number exists for a real fix task in a
+  VM or for a go-sized tree. Defaults are 512 MiB, 1 vCPU, 1 GiB work (`provider.go:17-19`); a copy-in is
+  capped at 64 MiB (`wire.go:40`).
+- Cuts: 1.2 s and 160 KB for a two-commit repository (section "A fix task through the dispatch"); real
+  repositories not measured. A per-task cut is already what the scratch arm does.
+- KVM: the provider needs `/dev/kvm` and a Linux host (`preflight.go:39,56-79`); RFC 0030 records a Linux
+  test host with KVM (lines 341, 876). The owner's Mac cannot run it (RFC 0031 option (c), "the Mac cannot
+  run it"). Whether the bench host is that host is not stated in the repo.
+- Plain-git arm in the same VM: not possible as built. The tar has no `.git`; the guest runs `git init` and one
+  `base` commit (`sandboxed.go:217-226`), so `git log` shows one commit, but the plain arm is "a clean clone
+  at the pin and read-only git" with its history (`run.go:31-32`, `79-83`). It needs a history bundle of the
+  base and its ancestors copied in (the 64 MiB cap applies) and a setup step that unpacks it; not built. The
+  with-ahto arm in the VM today also has less git history than the host arm, which biases the comparison; a
+  point against moving only one arm.
+
+### (c) Which host checks go and which stay (from the code)
+
+Gone, because no agent code runs as the bench's user (about 790 lines plus tests):
+
+- `checkAccount`, the home allowlist, groups, XDG, `checkBenchHome` (`benchhome.go:79,185,228,247,306`);
+- `checkPrivilege` (`benchguard.go:64`); `checkExecPaths`/`execPaths` for the agent's PATH, claude and the
+  bench's own binaries (`benchguard.go:93,137`), `recheckHome` and the home snapshot (`benchguard.go:224,298`);
+- `refuseOtherProcesses`/`scanLeftovers` (`benchguard.go:396`), the hard-link and special-file walks
+  (`fix.go:303`), `scrubOwnEnv` (`benchenv.go:41`), the claude `DropEnv`, the Pdeathsig pin for the CLI.
+- `safeGit` and `checkCloneConfig` (`gitsafe.go:41,71`) for fix tasks: the clone is never touched by an
+  agent. They stay while the other families run the agent on the host.
+
+Stay:
+
+- The grader view: it runs the patched repo's tests on the host (`grader.go:290,381,424`, `confine` package),
+  the env allowlist and toolchain resolution (`grader.go:72`, `toolchain.go:100,193`), the network check.
+  Unless grading also moves into a VM with a toolchain image, which does not exist.
+- `writeUnder` for the fix's test files (`fix.go:255`): cheap, keep.
+- `NoLeak`, `NoLeakLake`, `CutLake`, `ProbeServed`, the scratch gateway lifecycle (`scratchgw`).
+
+So the checks shrink to about three groups: grader view, leak and probe guards, and the scratch gateway. The
+PATH, toolchain-of-the-agent, hard-link, leftover and exec-path classes go away; the grader's own toolchain
+class stays.
+
+### (d) The validity hole
+
+Confirmed, with a caveat. `TestFixCommitIsNotInTheCloneButIsInTheMirrorTheAccountCanRead`
+(`benchguard_test.go:457`) shows the fix is absent from the clone and readable in the lake mirror with a
+plain `git`. The only lake guard for the plain arm is `Read(/<lake>/**)` (`run.go:630`); `filesDeny`
+(`run.go:79-83`) denies git subcommands only, so `cat`, `git --git-dir=<mirror> show` and `find` in Bash are
+not covered by this code. Whether the CLI applies a Read deny to Bash is not tested here (RFC 0031, fourth
+read, point 5); the reviewer's reading is plausible and not refuted. In the VM design the guest holds the
+base tree only (`sandboxed.go:535`, depth 1), the MCP route is pinned to the cut and probed
+(`ProbeServed`, `agent.MCPUpstream`), and no host path is mounted (RFC 0030 "The run on the peer"), so the
+hole closes for the VM arm. It stays open for any arm left on the host.
+
+### (e) Recommendation
+
+Both, in this order. Keep the host arm for PR 1373 (it is built, and the other families need it), but state
+that a host result is not proof of validity until the lake is unreadable to the account (already the
+fourth-read owner step). Build the VM arm next as the arm that can be proven. Smallest first step: one
+identity-free local sandbox run of the fix task (no `on`, no MCP), plain tree at base, no tests inside, patch
+out, graded by the existing `gradePatch`, to measure the real per-task time; then decide on the toolchain
+image (go first: one pinned toolchain tar in `sandbox-image.sh`, egress to the module proxy off, prefetched
+module cache copied in) and a history bundle for the plain arm. Until both exist the VM arm answers a
+different question (a fix without running tests), so it cannot replace the host arm. Open owner decisions:
+a local identity-free sandbox entry (a new gateway surface, security read first), the subscription-terms
+question for Legal, and whether both arms move together.
