@@ -35,7 +35,6 @@ type keptKind struct {
 type keptWriter struct{ buf bytes.Buffer }
 
 func (w *keptWriter) put(v any)    { _ = binary.Write(&w.buf, binary.LittleEndian, v) }
-func (w *keptWriter) u8(v uint8)   { w.put(v) }
 func (w *keptWriter) u32(v uint32) { w.put(v) }
 func (w *keptWriter) str(s string) { w.u32(uint32(len(s))); w.buf.WriteString(s) }
 
@@ -210,13 +209,6 @@ func (d *keptReader) take(n int) []byte {
 	out := d.b[:n]
 	d.b = d.b[n:]
 	return out
-}
-
-func (d *keptReader) u8() uint8 {
-	if b := d.take(1); b != nil {
-		return b[0]
-	}
-	return 0
 }
 
 func (d *keptReader) u32() uint32 {
