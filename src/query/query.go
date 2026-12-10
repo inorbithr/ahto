@@ -882,6 +882,13 @@ func (e *Engine) observe(step, name string, start time.Time) {
 	}
 }
 
+// observeDur is observe for a step whose time is already measured.
+func (e *Engine) observeDur(step, name string, d time.Duration) {
+	if e.warmObs != nil {
+		e.warmObs(step, name, d)
+	}
+}
+
 // unnamedRepo labels a repository no Repo call has named yet; never its internal id.
 const unnamedRepo = "(unnamed repository)"
 
