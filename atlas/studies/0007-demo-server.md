@@ -3132,3 +3132,27 @@ Not proven: the demo's 111 s. The Mac lake is 474 MB, not the demo's, so a 30 pe
 not how much of 111 s it removes; the next demo restart's `rust_derive` lines decide it. Nothing else in `rustmod.go` reads a
 lake-wide table (`tree_files` is cut by tree). If the demo's derive is still slow, the next step is to move `WarmRust` off
 the head-load path (#1427).
+
+### The first demo restart with #1424 and #1460 (2026-12-10, 16:26 UTC, main d8271963)
+
+Measured from outside every second (public `/api/readyz` and `/api/openapi.json`) and on the host every 2 s (the unit's
+memory), with the head-load lines from the journal.
+
+| | before (eba14560, 14:11) | after (d8271963, 16:26) |
+| --- | --- | --- |
+| public API errors during the restart | about 126 s of 502 | 1 s of 502 (the stop itself) |
+| head load (`heads ready`) | 128.8 s | 36.5 s |
+| Rust step | 112.6 s | 18.2 s |
+| `rust_derive` | 111.4 s | 16.8 s |
+| `rust_count` | 1.1 s | 1.4 s |
+| linux / ahto / node Rust step | 42.4 / 38.1 / 31.6 s | 5.0 / 2.0 / 10.8 s |
+
+- `/api/readyz` answered 503 from 16:26:24 to 16:26:59 while the heads loaded and 200 after; `/api/openapi.json` answered
+  200 throughout once the new process was up (#1424).
+- "Still reading" went only to the gateway's own security warm-up at 16:26:25 (all seven repositories, a warning; it retries).
+  No visitor-facing "still reading" line and no error-level line in the journal from the start to 16:28.
+- Memory: the unit's `memory.peak` reached its `MemoryMax` of 10240 MiB, but after the load the cgroup held 4452 MiB of
+  process memory (anon) and 5725 MiB of page cache (file); `oom` and `oom_kill` stayed 0. The cap was filled by page cache,
+  which the kernel reclaims, not by the process.
+- So the derive's cost did follow the lake (#1460), and the restart outage is gone (#1424). The remaining Rust cost is
+  node at 10.8 s; whether a kept-rows cache (#1441) is still worth it waits for a second restart's lines.
