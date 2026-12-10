@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { create } from "@bufbuild/protobuf";
 import { CheckLevel, GetPostureResponseSchema, PostureStatus } from "../src/gen/ahto/security/v1/security_pb.ts";
-import { badgeText, feedsTile, feedsTileText, gatewayChecks, OLDER_SERVER_TEXT, postureView, statusPhrases, UNKNOWN_STATUS_TEXT, type Level } from "../src/security-data.ts";
+import { badgeText, feedsTile, feedsTileText, gatewayChecks, NO_REPOSITORIES_TEXT, OLDER_SERVER_TEXT, postureView, statusPhrases, UNKNOWN_STATUS_TEXT, type Level } from "../src/security-data.ts";
 
 type Case = { name: string; status: "looks_safe" | "needs_attention" | "not_checked"; status_check: string };
 const table: { cases: Case[] } = JSON.parse(readFileSync(new URL("../../../testdata/posture-status-cases.json", import.meta.url), "utf8"));
@@ -183,4 +183,13 @@ test("a row's visible cause is the badge's: one check by name, several as a coun
   assert.equal(badgeText(view({ ownership: CheckLevel.WATCH })), "Needs attention · Ownership");
   assert.equal(badgeText(view({ ownership: CheckLevel.WATCH, vulns: CheckLevel.RISK })), "Needs attention · 2 checks");
   assert.equal(badgeText(view({})), "Needs attention");
+});
+
+test("a gateway with no repository is neither an error nor a level: feedsTile says none, and the words are the empty-lake words", () => {
+  assert.deepEqual(feedsTile([]), { kind: "none" });
+  assert.equal(feedsTileText({ kind: "none" }, false), "No repositories yet");
+  assert.equal(NO_REPOSITORIES_TEXT, "No repositories yet");
+  assert.deepEqual(statusPhrases([]), []);
+  // every posture failed to read is still an error, not none
+  assert.deepEqual(feedsTile([null]), { kind: "error" });
 });

@@ -35,6 +35,7 @@ import {
   postureNumbers,
   postureView,
   badgeText,
+  NO_REPOSITORIES_TEXT,
   statusPhrases,
   underFeeds,
   SEVERITIES,
@@ -327,12 +328,13 @@ function KStatus({ repos }: { repos: RepoLake[] }) {
   const levels = known.map((v) => v.level);
   const notice = feedPosture(all.data);
   const [headline, ...rest] = statusPhrases(levels);
-  const word = headline ? headline : allFailed ? "Not read" : older ? OLDER_SERVER_TEXT : unknown ? UNKNOWN_STATUS_TEXT : "—";
+  const empty = !!all.data && !all.data.length;
+  const word = headline ? headline : empty ? NO_REPOSITORIES_TEXT : allFailed ? "Not read" : older ? OLDER_SERVER_TEXT : unknown ? UNKNOWN_STATUS_TEXT : "—";
   return (
     <Kpi
       label="Security status"
       value={all.data ? word : "…"}
-      sub={[headline ? rest.join(" · ") : all.data ? (allFailed ? failed[0].error : older || unknown ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", unknown ? `${unknown} with a status this page does not know` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
+      sub={[headline ? rest.join(" · ") : empty ? "" : all.data ? (allFailed ? failed[0].error : older || unknown ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", unknown ? `${unknown} with a status this page does not know` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
