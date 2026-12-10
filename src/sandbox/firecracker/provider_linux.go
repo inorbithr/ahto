@@ -155,6 +155,14 @@ func (h *host) claim(cfg Config) error {
 		return err
 	}
 	h.locks = append(h.locks, cg)
+	// Checked under the lock, so no other provider changes the group between the check and
+	// the limits written below.
+	if err := checkParentGroup(h.cgroups, h.jails); err != nil {
+		return err
+	}
+	if err := writeParentLimits(h.cgroups, cfg); err != nil {
+		return err
+	}
 	ids, err := lockIDs(idLockFile, cfg.UIDBase, cfg.MaxSandboxes)
 	if err != nil {
 		return err
@@ -255,6 +263,13 @@ func (h *host) tidy() error {
 		left = append(left, dir)
 		return false
 	}
+	// claim wrote the parent's limit files. On real cgroupfs they are the kernel's: this
+	// removes nothing there, the limits stay set until the group is removed, and the
+	// rmdir below succeeds only for a group with no process and no group below it. In a
+	// test directory they are plain files that would make it non-empty, so they go.
+	for _, f := range []string{"memory.max", "pids.max"} {
+		_ = os.Remove(filepath.Join(h.cgroups, f))
+	}
 	gone(h.cgroups)
 	if gone(h.jails) && h.madeBase && removeEmpty(filepath.Join(h.base, ".lock"), h.base) != nil {
 		left = append(left, h.base)
@@ -346,6 +361,15 @@ func (h *host) reserve(v *vm, s size) error {
 	}
 	if free < 0 {
 		return fmt.Errorf("firecracker: all %d sandboxes are in use", len(h.slots))
+	}
+	running := make([]int, 0, len(h.slots))
+	for _, o := range h.slots {
+		if o != nil {
+			running = append(running, o.j.machine.MemMiB)
+		}
+	}
+	if err := admit(v.p.cfg.ParentMemoryMiB, v.p.cfg.ParentPIDs, s.machine.MemMiB, running); err != nil {
+		return err
 	}
 	v.slot = free
 	v.j = jail{

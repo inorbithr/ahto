@@ -109,7 +109,7 @@ func TestIDsFree(t *testing.T) {
 func TestSweepSparesASandboxCreatedMeanwhile(t *testing.T) {
 	d := isolate(t)
 	h := &host{jails: filepath.Join(d, "jails"), cgroups: filepath.Join(d, "nocgroup"), slots: make([]*vm, 4), sweeping: map[string]bool{}}
-	p := &Provider{cfg: Config{UIDBase: 900000, MaxSandboxes: 4}, h: h}
+	p := &Provider{cfg: Config{UIDBase: 900000, MaxSandboxes: 4, ParentMemoryMiB: 2048, ParentPIDs: 256}, h: h}
 	for _, id := range []string{"old"} {
 		if err := os.MkdirAll(filepath.Join(h.jails, id, "root"), 0o700); err != nil {
 			t.Fatal(err)
@@ -177,7 +177,7 @@ func claimed(t *testing.T, d string) *Provider {
 	if err := os.MkdirAll(h.jails, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{ParentCgroup: "ahto-sandbox", UIDBase: 900000, MaxSandboxes: 2}
+	cfg := Config{ParentCgroup: "ahto-sandbox", UIDBase: 900000, MaxSandboxes: 2, ParentMemoryMiB: 2048, ParentPIDs: 256}
 	if err := h.claim(cfg); err != nil {
 		t.Fatal(err)
 	}

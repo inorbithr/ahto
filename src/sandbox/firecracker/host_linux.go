@@ -393,7 +393,13 @@ func reply(c net.Conn, rep hostReply) error {
 }
 
 // fail replies with err.
-func fail(c net.Conn, err error) { _ = reply(c, hostReply{Error: err.Error()}) }
+func fail(c net.Conn, err error) {
+	rep := hostReply{Error: err.Error()}
+	if errors.Is(err, sandbox.ErrHostFull) {
+		rep.Reason = sandbox.ReasonHostFull
+	}
+	_ = reply(c, rep)
+}
 
 // serve checks the peer is the host's user, reads its request and runs it.
 func (h *Host) serve(log zerolog.Logger, c *hostConn) {
