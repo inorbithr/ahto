@@ -487,3 +487,13 @@ What failed: on PR #1371 (head bffc9168, run 48336572258, 2026-12-09 about 15:30
 Why: `ahto check` runs tasks in parallel. In the same run, `build`, `ingest-gate:probe` and `write-gate:probe` each ran `scripts/build.sh` into the shared `dist/` (the log shows their `building dist/ahto` lines around the failure). The race test ended with `ls dist/*.tmp.*` and saw a temporary file from one of those in-flight builds, so it failed on another task's work, not on a leak of its own.
 
 Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default `dist`, unchanged for every other caller). `build:race:test` builds, runs its exec loops and checks for leftover `*.tmp.*` files only in its own scratch directory, so a parallel task cannot trip it. The script proves its own check on every run: quiet on an empty directory, failing on a planted `.tmp.` file. `mise.toml` and `ci/checks.json` are unchanged.
+
+### scratch-run.sh: exit 75 is tested and the kill cause comes from the kernel (2026-12-10, #1442)
+
+**Asked.** Two follow-ups from the reviews of #1440 and #1426. The exit 75 path of `scripts/scratch-run.sh` (no kernel memory limit holds and `--mem-watch-only` not given) had no test, and the summary named a memory kill from exit status 137 instead of from the kernel.
+
+**Found.** On a system that is not Linux the script never probes, so the decision could only be tested on a Linux host with every probe failing. A systemd scope loses its cgroup with its last process, so `memory.events` cannot be read after the command ends from outside the scope.
+
+**Decided.** `SCRATCH_RUN_NO_KERNEL_LIMIT=1` (a test hook, like `SCRATCH_RUN_NO_SYSTEMD`) makes every probe fail on any system; the test then proves exit 75, that the command did not start, and that `--mem-watch-only` lets the same run through. On the cgroup v2 path the script reads `memory.events` of its own cgroup after the command and its processes are stopped. On the systemd path a small wrapper inside the scope runs the command as its child and reads `memory.events` before the scope goes. `oom_kill` above 0 gives `cap=memory`; a stderr line says `kernel memory.events oom_kill=<n>`. Status 137 stands in only when the count cannot be read. The summary line format is unchanged.
+
+**Built.** `scripts/scratch-run.sh`, `scripts/scratch-run-test.sh` (the nolimit, watchonly and nooom cases, and an `oom_kill >= 1` assertion on the two kernel paths, which the CI cgroup and systemd jobs of `.github/workflows/scratch-run.yml` run through `SCRATCH_EXPECT_MEM`), `docs/development.md`. Also `scripts/gate-test.sh` (see ADR 0008). Not run on a Linux host: the two kernel paths are proven only by those CI jobs.

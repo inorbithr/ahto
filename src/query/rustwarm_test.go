@@ -147,7 +147,7 @@ func TestRustRowsKeptAcrossRestart(t *testing.T) {
 	if len(want) == 0 {
 		t.Fatal("no Rust rows derived: the test lake has hidden items")
 	}
-	path, _ := query.KeptPathsForTest(e1, id)
+	path := query.KeptPathsForTest(e1, id)
 	good, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("no kept file after the first start: %v", err)

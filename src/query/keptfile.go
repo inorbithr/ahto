@@ -15,8 +15,8 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 )
 
-// The files the gateway keeps in <lake>/warm/ across a restart (atlas/adr/0060): the commit
-// graph (graphcache.go) and the Rust rows (rustmod.go). They share one layout, written and
+// The files the gateway keeps in <lake>/warm/ across a restart (atlas/adr/0060): the Rust
+// rows (rustmod.go). They share one layout, written and
 // read here: a magic naming the kind, a format version, the lake schema version, the
 // repository id and the snapshot id, the kind's body, and a CRC32 of all of it. One file per
 // kind and repository, named by a hash of the repository id, written through a temporary file
@@ -119,7 +119,7 @@ func (e *Engine) readKept(k keptKind, r *Repo) *keptReader {
 // removeKeptTmp deletes the temporary files a crash between create and rename left in the warm
 // folder; one an hour old cannot be a write in progress.
 func (e *Engine) removeKeptTmp() {
-	p := e.keptPath(graphKind, "")
+	p := e.keptPath(rustKind, "")
 	if p == "" {
 		return
 	}
@@ -138,7 +138,7 @@ func (e *Engine) removeKeptTmp() {
 // other name stays. It returns how many files it removed. Call it after the warm-up, when
 // every kept file of a present repository has been written.
 func (e *Engine) PruneKept(keep []string) int {
-	p := e.keptPath(graphKind, "")
+	p := e.keptPath(rustKind, "")
 	if p == "" {
 		return 0
 	}
@@ -185,7 +185,7 @@ func (e *Engine) PruneKept(keep []string) int {
 }
 
 // keptKinds are the kinds of kept file this package writes.
-var keptKinds = []keptKind{graphKind, rustKind}
+var keptKinds = []keptKind{rustKind}
 
 func isKeptHash(h string) bool {
 	if len(h) != 16 {

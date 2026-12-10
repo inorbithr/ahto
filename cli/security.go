@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,24 +247,28 @@ func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analy
 }
 
 type postureDoc struct {
-	Repo       string                 `json:"repo"`
-	Commit     string                 `json:"commit"`
-	Grade      string                 `json:"grade"`
-	Reason     string                 `json:"grade_reason"`
-	Findings   int                    `json:"findings"`
-	BySeverity map[string]int         `json:"by_severity"`
-	ByKind     map[string]int         `json:"by_kind"`
-	KEV        int                    `json:"kev"`
-	Fixable    int                    `json:"fixable"`
-	Packages   int                    `json:"packages"`
-	Direct     int                    `json:"direct"`
-	Manifests  []query.ManifestStatus `json:"manifests"`
-	Truncated  bool                   `json:"manifests_truncated"`
-	Exposure   []query.Exposure       `json:"exposure"`
-	Code       *query.CodeScan        `json:"code"`
-	VEX        query.VEXReport        `json:"vex"`
-	Aside      int                    `json:"aside"`      // findings in tests, examples, generator folders or vendored code, not counted
-	NotGraded  map[string]int         `json:"not_graded"` // findings a VEX record keeps out of the grade, by status
+	Repo        string                 `json:"repo"`
+	Commit      string                 `json:"commit"`
+	Grade       string                 `json:"grade"`
+	Status      string                 `json:"status"`       // looks_safe, needs_attention or not_checked, as GetPosture says
+	StatusCheck string                 `json:"status_check"` // the check that sets it: vulns, code, maintenance, ownership or feeds
+	Checks      []query.PostureCheck   `json:"checks"`
+	Reason      string                 `json:"grade_reason"`
+	Findings    int                    `json:"findings"`
+	BySeverity  map[string]int         `json:"by_severity"`
+	ByKind      map[string]int         `json:"by_kind"`
+	KEV         int                    `json:"kev"`
+	Fixable     int                    `json:"fixable"`
+	Packages    int                    `json:"packages"`
+	Direct      int                    `json:"direct"`
+	Manifests   []query.ManifestStatus `json:"manifests"`
+	Truncated   bool                   `json:"manifests_truncated"`
+	Exposure    []query.Exposure       `json:"exposure"`
+	Code        *query.CodeScan        `json:"code"`
+	VEX         query.VEXReport        `json:"vex"`
+	Aside       int                    `json:"aside"`           // findings set aside for any reason, not counted
+	AsideBy     map[string]int         `json:"aside_by_reason"` // the same, by Finding.aside (tests, examples, tooling, vendored, suppressed_in_code, reviewed)
+	NotGraded   map[string]int         `json:"not_graded"`      // findings a VEX record keeps out of the grade, by status
 }
 
 func securityPosture(ctx context.Context, cmd *ucli.Command) error {
@@ -275,22 +281,34 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings), Code: cs,
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
 			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}}
-		d.Grade, d.Reason = a.Grade()
 		rows, err := s.engine.AdvisorySources(ctx)
 		if err != nil {
 			return err
 		}
 		fs, at := query.FeedStateOf(rows, s.lakes[0].Settings().Security.FeedMaxAge, time.Now())
-		d.Grade, d.Reason = query.FeedGrade(d.Grade, d.Reason, fs, at) // the gateway's rule
+		up, err := s.repo.Upkeep(ctx, a.Commit, "", time.Now().UTC().Truncate(time.Minute))
+		var upkeep *query.Upkeep
+		if err == nil {
+			upkeep = &up
+		} else {
+			fmt.Fprintf(os.Stderr, "ahto: upkeep not read, maintenance and ownership are not checked: %v\n", err)
+		}
+		// The gateway's rule, the same function GetPosture answers with.
+		pst := query.PostureOf(a, query.PostureFacts{Feeds: fs, FeedsAt: at, FailedFeeds: query.FailedFeeds(rows), FeedCount: len(rows),
+			Upkeep: upkeep, Now: time.Now()})
+		d.Grade, d.Reason, d.Status, d.StatusCheck, d.Checks = pst.Grade, pst.Reason, string(pst.Status), pst.Driver, pst.Checks
 		for _, sev := range advisory.Severities() {
 			d.BySeverity[sev] = 0
 		}
 		for _, k := range query.Kinds {
 			d.ByKind[k] = 0
 		}
+		d.AsideBy = query.AsideByReason(a.Findings) // the gateway's helper, so the split is the same
+		for _, n := range d.AsideBy {
+			d.Aside += n
+		}
 		for _, f := range a.Findings {
 			if f.Aside != "" { // set aside: not counted, as in the gateway's posture
-				d.Aside++
 				d.Findings--
 				continue
 			}
@@ -315,9 +333,16 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		add := func(k, v string) { t.Rows = append(t.Rows, []string{k, v}) }
 		add("repo", d.Repo)
 		add("commit", d.Commit)
-		add("status", postureStatus(d.Grade)+": "+d.Reason)
+		add("status", query.PostureStatus(d.Status).Text()+": "+d.statusLine())
+		for _, c := range d.Checks {
+			add("check "+c.Key, c.Name+" "+string(c.Level)+": "+c.Answer)
+		}
 		if d.Aside > 0 {
-			add("set aside", strconv.Itoa(d.Aside)+" in tests, examples, generator folders or vendored code, not counted (findings --aside)")
+			var by []string
+			for _, r := range slices.Sorted(maps.Keys(d.AsideBy)) {
+				by = append(by, r+" "+strconv.Itoa(d.AsideBy[r]))
+			}
+			add("set aside", strconv.Itoa(d.Aside)+" not counted ("+strings.Join(by, ", ")+"; findings --aside)")
 		}
 		var sev []string
 		for _, s := range advisory.Severities() {
@@ -448,17 +473,22 @@ func findingRow(f *query.Finding) []string {
 	return []string{id, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), where, version, fixed, yes(f.Direct), clip(summary, 60)}
 }
 
-// postureStatus is the words a person reads for a grade letter, the UI's own (LEVEL_TEXT in
-// ui/app/src/security-data.ts): A and B look safe, C to F need attention, and "unknown" (feeds
-// never synced or stale) is not checked yet. The letter stays in the JSON, not in the text.
-func postureStatus(grade string) string {
-	switch grade {
-	case "A", "B":
-		return "Looks safe"
-	case "C", "D", "E", "F":
-		return "Needs attention"
+// statusLine says what drives the status: the check at the worst level and its answer, or
+// the grade's reason when no check ran.
+func (d postureDoc) statusLine() string {
+	for _, c := range d.Checks {
+		if c.Key == d.StatusCheck {
+			if c.Key == query.CheckFindings || c.Key == query.CheckFeeds {
+				return c.Name + ": " + c.Answer + "; " + d.Reason
+			}
+			line := c.Name + ": " + c.Answer + " (" + c.Why + ")"
+			if d.Grade == "unknown" { // the feeds' state matters as much: say how to fix it
+				line += "; " + d.Reason
+			}
+			return line
+		}
 	}
-	return "Not checked yet"
+	return d.Reason
 }
 
 // notGraded says in a few words that a record keeps a finding out of the count.

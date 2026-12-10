@@ -350,6 +350,7 @@ func TestAsideReason(t *testing.T) {
 	if p.GetAside() != 3 {
 		t.Errorf("posture aside = %d, want 3", p.GetAside())
 	}
+	assertAsideAgrees(t, f, repo, map[string]int64{"suppressed_in_code": 2, "reviewed": 1})
 	if p.GetFindings() != 1 {
 		t.Errorf("posture counts the shown call: findings %d, want 1 (the bare nolint)", p.GetFindings())
 	}

@@ -198,7 +198,10 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 	if snap == "" {
 		return nil, notFound("%s has no snapshot yet; crawl it first", row.DisplayName)
 	}
-	e.names.LoadOrStore(row.RepoID, row.DisplayName)
+	// A call that only has the id (revOids passes it as the name) must not replace a real name.
+	if row.DisplayName != row.RepoID {
+		e.names.Store(row.RepoID, row.DisplayName)
+	}
 	return &Repo{e: e, Row: row, Snapshot: snap,
 		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
 }
@@ -1265,7 +1268,6 @@ func (r *Repo) chain(ctx context.Context, head git.OID) (*chain, int, func(), er
 // for them: 41 to 77 ms of a 300 ms first read with a path and no repository on a local
 // lake (#644, 2026-12-03). A repository with no head is left alone.
 func (r *Repo) WarmChain(ctx context.Context) error {
-	start := time.Now()
 	head, err := r.Head(ctx, "commit")
 	if err != nil {
 		return nil //nolint:nilerr // no head: nothing to warm, and a read says why
@@ -1275,19 +1277,7 @@ func (r *Repo) WarmChain(ctx context.Context) error {
 		return err
 	}
 	release()
-	r.e.observe("chain", r.Row.DisplayName, start)
 	return nil
-}
-
-// WarmChains is WarmChain on every repository of repos, at most SetWarmParallel of them at a
-// time (WarmEachN).
-func (e *Engine) WarmChains(ctx context.Context, repos []*Repo) error {
-	return warmEach(ctx, e, repos, func(r *Repo) error {
-		if err := r.WarmChain(ctx); err != nil {
-			return fmt.Errorf("%s: %w", r.Row.DisplayName, err)
-		}
-		return nil
-	})
 }
 
 // WarmAuthors reads the .mailmap and the authors it maps, which the counts of a file's

@@ -31,6 +31,7 @@ import (
 	"github.com/inorbithr/ahto/sdk/go"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/git"
@@ -101,10 +102,13 @@ type Server struct {
 	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
+	// clock is the time the upkeep of a posture is measured at; nil is time.Now (tests set it).
+	clock func() time.Time
 	// codeIndexes are the code indexes of Search (codeindex.go), by repository and commit,
 	// bounded by lake.limits.search_memory; nil when that is 0. codeIndexLimit is the
 	// most text one index takes.
 	codeIndexes    *lru
+	builds         buildhealth.Log // failed builds and warm-ups, public-safe (#1418)
 	slotMu         sync.Mutex
 	slots          map[string]string // the key each slot of codeIndexes holds (index)
 	codeIndexLimit int64
@@ -204,6 +208,23 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	return srv, nil
 }
+
+// recordWarm notes the end of one warm-up of kind in the build record and says whether it
+// failed for a reason to log: a warm-up that ended because the state went away (ctx) is
+// neither recorded nor logged. name is the repository (its display name) of a step that
+// runs once per repository, "" for a step that is global: repositories must not share an
+// entry, or one that works would reset the consecutive failures of one that always fails.
+func (s *Server) recordWarm(ctx context.Context, kind, name string, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	s.builds.Record(kind, name, err)
+	return err != nil
+}
+
+// BuildLog is the record of this server's index builds and warm-ups (buildhealth), which
+// GetInfo and /healthz?verbose report.
+func (s *Server) BuildLog() *buildhealth.Log { return &s.builds }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
 // `ahto serve` turns it on unless the gateway accepts remote clients.
@@ -476,22 +497,43 @@ func (s *Server) warmHeads(st *state) {
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
 	start := time.Now()
+	loadStart := start // the summary's total runs from here; start is reused per phase below
 	repos := st.reposOf()
-	// One line per repository and step (name and time only), so a restart shows which step of
-	// which repository costs the most (#1427). The steps of different repositories run at once
-	// (SetWarmParallel): warmKeptParallel names the bound and why it is safe.
-	st.engine.SetWarmObserver(func(step, name string, took time.Duration) {
+	// One info line per repository and step, then one summary line (name and time only), so
+	// a restart shows which step of which repository costs the most (#1427, #1422). Nothing
+	// here changes the order or the work of the load.
+	sums := map[string]time.Duration{}
+	var sumMu sync.Mutex
+	step := func(step, name string, took time.Duration) {
+		sumMu.Lock()
+		sums[step] += took
+		sumMu.Unlock()
 		s.logger.Info().Str("step", step).Str("repository", name).Dur("took", took).Msg("source: head load step")
-	})
-	st.engine.SetWarmParallel(min(warmKeptParallel, authorWarmers()))
-	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
+	}
+	st.engine.SetWarmObserver(step)
+	defer func() {
+		sumMu.Lock()
+		defer sumMu.Unlock()
+		s.logger.Info().Int("repositories", len(repos)).Dur("took", time.Since(loadStart)).
+			Dur("resolve_heads", sums["resolve_heads"]).Dur("chain", sums["chain"]).
+			Dur("head_reach", sums["head_reach"]).Dur("rust", sums["rust"]).
+			Dur("rust_lock_wait", sums["rust_lock_wait"]).Dur("rust_count", sums["rust_count"]).Dur("rust_derive", sums["rust_derive"]).
+			Msg("source: head load steps")
+	}()
+	err := st.engine.ResolveHeads(ctx, repos)
+	step("resolve_heads", "", time.Since(start))
+	if s.recordWarm(ctx, "warm_heads", "", err) {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
-	s.logger.Info().Str("step", "resolve_heads").Dur("took", time.Since(start)).Msg("source: head load step")
-	if err := st.engine.WarmChains(ctx, repos); ctx.Err() != nil {
+	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
+		t0 := time.Now()
+		defer func() { step("chain", r.Row.DisplayName, time.Since(t0)) }()
+		if err := r.WarmChain(ctx); s.recordWarm(ctx, "warm_chain", r.Row.DisplayName, err) {
+			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
+		}
+		return nil
+	}) != nil {
 		return // ctx ended
-	} else if err != nil {
-		s.logger.Warn().Err(err).Msg("source: chain warm-up")
 	}
 	// The head files are built once the rest of the warm-up is done, off the path the
 	// warm-up wait measures: a read never waits for them (it takes ResolveHeads and the
@@ -507,7 +549,7 @@ func (s *Server) warmHeads(st *state) {
 	start = time.Now()
 	// A repository whose walk fails leaves only its own rows to the first query; the
 	// others and the Rust rows are still warmed.
-	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
+	if err := st.engine.WarmHeads(ctx); s.recordWarm(ctx, "warm_head_reach", "", err) {
 		s.logger.Warn().Err(err).Msg("source: head_reach warm-up")
 	}
 	if ctx.Err() != nil {
@@ -517,7 +559,7 @@ func (s *Server) warmHeads(st *state) {
 	// The Rust rows of each head tree last, so head_reach is not delayed: a query that comes
 	// first derives the same rows itself and this finds them (query.WarmRust).
 	start = time.Now()
-	// Once every repository has had its chance to write its kept files, the files of a
+	// Once every repository has had its chance to write its kept Rust rows, the files of a
 	// repository the lake no longer holds go (#1430).
 	defer func() {
 		if ctx.Err() == nil {
@@ -530,7 +572,7 @@ func (s *Server) warmHeads(st *state) {
 			}
 		}
 	}()
-	if err := st.engine.WarmRust(ctx, repos); err != nil && ctx.Err() == nil {
+	if err := st.engine.WarmRust(ctx, repos); s.recordWarm(ctx, "warm_rust", "", err) {
 		s.logger.Warn().Err(err).Msg("source: rust warm-up")
 		return
 	}
@@ -553,7 +595,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 		defer close(warmed)
 		s.warmAuthors(ctx, repos, authorWarmers(), s.heavily((*query.Repo).WarmAuthors))
 	}()
-	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
+	if err := s.buildHeadIndex(ctx, st, repos); s.recordWarm(ctx, "warm_head_files", "", err) {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
 	// The head files are ready: a read waiting on them goes on now, not after the author
@@ -570,7 +612,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	// references (#1174).
 	_ = s.withHeavy(ctx, func() error {
 		start := time.Now()
-		if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
+		if err := st.engine.IndexHeadUses(ctx, repos); s.recordWarm(ctx, "warm_head_uses", "", err) {
 			s.logger.Warn().Err(err).Msg("source: head uses warm-up")
 		}
 		s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
@@ -959,18 +1001,6 @@ func PublicStatusOf(err error) error {
 	return st
 }
 
-// warmKeptParallel is how many repositories the head load (warmHeads) takes at once. The
-// graph of a repository costs per commit an object id string (16 bytes of header and 40 hex
-// characters, 64 bytes allocated), a map entry (about 50 bytes with growth), a slice slot and
-// the first parent (4 bytes each), about 150 bytes: 200 to 250 MB for the 1.5 million commits
-// of Linux, the head_reach walk adds a set of 1 bit a commit, and rows are streamed, not
-// held. Reading the graph from the lake, the cold path, is one at a time (query.graphOf),
-// and the DuckDB read is under query_memory. What runs at once is the kept files read back,
-// the chain, the head_reach walk and the Rust rows, so the bound is 2 until a measurement on
-// the demo's host exists. The heavy slot is not taken: it holds one job, which would make
-// the load serial again, and the security warm that uses it already runs beside it.
-const warmKeptParallel = 2
-
 // authorWarmers is how many repositories warm their authors at once: one per CPU, at most
 // four, so a host with many repositories does not start them all together (#1090).
 func authorWarmers() int { return max(1, min(runtime.GOMAXPROCS(0), 4)) }
@@ -982,7 +1012,7 @@ func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int
 	g.SetLimit(limit)
 	for _, r := range repos {
 		g.Go(func() error {
-			if err := warm(r, ctx); err != nil && ctx.Err() == nil {
+			if err := warm(r, ctx); s.recordWarm(ctx, "warm_authors", r.Row.DisplayName, err) {
 				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
 			}
 			return nil
@@ -1011,4 +1041,12 @@ func openLocked(ctx context.Context, open func() (*query.Engine, error)) (*query
 		return nil, err
 	}
 	return e, nil
+}
+
+// now is the current time, from clock when a test set one.
+func (s *Server) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }

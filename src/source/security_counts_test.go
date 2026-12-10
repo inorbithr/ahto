@@ -1,6 +1,7 @@
 package source
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -110,4 +111,47 @@ func TestFeedRecordsVersusFacet(t *testing.T) {
 	if facet["Go"] != 4 || facet["npm"] != 2 || page.GetTotal() != 5 {
 		t.Fatalf("facet = %v total %d", facet, page.GetTotal())
 	}
+}
+
+// assertAsideAgrees (#1425): GetPosture's aside_by_reason is what ListFindings returns with
+// aside set, grouped by Finding.aside, and sums to the posture's aside.
+func assertAsideAgrees(t *testing.T, f *fixtureServer, repo string, want map[string]int64) {
+	t.Helper()
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	got := map[string]int64{}
+	var sum int64
+	for _, a := range p.GetAsideByReason() {
+		got[a.GetValue()] = a.GetCount()
+		sum += a.GetCount()
+	}
+	var fl securityv1.ListFindingsResponse
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "aside": {"true"}, "page_size": {"500"}}, &fl)
+	listed := map[string]int64{}
+	for _, x := range fl.GetFindings() {
+		listed[x.GetAside()]++
+	}
+	if !maps.Equal(got, listed) || !maps.Equal(got, want) || sum != p.GetAside() || fl.GetTotal() != p.GetAside() {
+		t.Fatalf("posture by reason %v (sum %d, aside %d), list by aside %v (total %d), want %v",
+			got, sum, p.GetAside(), listed, fl.GetTotal(), want)
+	}
+	// Each reason's count is the total ListFindings gives for that reason, every kind, through the server.
+	for reason, n := range got {
+		var one securityv1.ListFindingsResponse
+		f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "aside": {"true"}, "aside_reason": {reason}, "page_size": {"500"}}, &one)
+		if one.GetTotal() != n {
+			t.Fatalf("aside_reason=%s lists a total of %d, posture counts %d", reason, one.GetTotal(), n)
+		}
+		for _, x := range one.GetFindings() {
+			if x.GetAside() != reason {
+				t.Fatalf("aside_reason=%s lists a finding set aside as %q", reason, x.GetAside())
+			}
+		}
+	}
+}
+
+// TestPostureAsideByReason (#1425): a dependency set aside as tooling is counted under its reason.
+func TestPostureAsideByReason(t *testing.T) {
+	f, repo := countsFixture(t)
+	assertAsideAgrees(t, f, repo, map[string]int64{"tooling": 2})
 }

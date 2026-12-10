@@ -2,9 +2,9 @@
 // version this commit's manifests pin) and the dependencies, both read by ahto through SecurityService at one
 // commit. Filters live in the address with their own names (f… for findings, d… for dependencies), so a link
 // opens the same view; the charts are over what ahto answered, and every number is ahto's.
+import { Fragment } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
-import { withQuery } from "../code-route.ts";
 import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import {
   CODE_KINDS,
@@ -15,6 +15,15 @@ import {
   int,
   kindCounts,
   asideLabel,
+  asideNote,
+  asideFilterApplied,
+  asideReasonWords,
+  asideHref,
+  dependenciesHref,
+  DEP_KEYS,
+  FINDING_KEYS,
+  findingsHref,
+  none,
   codeFindingAction,
   asideReasonText,
   recordsNote,
@@ -78,14 +87,7 @@ export const kindsFrom = (fkind: string | null): readonly string[] | undefined =
 /** Whether the kinds include a dependency finding, the only kind that is direct or transitive. */
 export const hasDependencies = (kinds: readonly string[] | undefined) => !kinds || kinds.includes("vulnerable_dependency");
 
-const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder", "fkind", "faside"] as const;
-const DEP_KEYS = ["dq", "deco", "ddirect", "dvuln"] as const;
-const none = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, null])) as Record<string, null>;
-
-/** The Findings tab with only `patch`'s filters (the other findings filters cleared, no advisory open). */
-export const findingsHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "findings", id: null, ...none(FINDING_KEYS), ...patch });
-/** The Dependencies tab with only `patch`'s filters. */
-export const dependenciesHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "dependencies", id: null, ...none(DEP_KEYS), ...patch });
+export { asideHref, dependenciesHref, findingsHref } from "../security-data.ts";
 
 // ── Findings ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -110,6 +112,7 @@ export function findingQueryFrom(here: At, p: URLSearchParams): FindingQuery {
     fixableOnly: p.get("ffix") === "1",
     directOnly,
     aside: p.get("faside") === "1",
+    asideReason: p.get("faside") === "1" ? (p.get("fasider") ?? undefined) : undefined,
     ecosystem: p.get("feco") ?? undefined,
     order: p.get("forder") || "epss",
     pageSize: PAGE,
@@ -175,7 +178,13 @@ export function FindingsTab({ here }: { here: At }) {
   const byKind = kindCounts(shown?.kinds ?? []);
   const sum = (keys: readonly string[]) => keys.reduce((n, k) => n + (byKind[k] ?? 0), 0);
   // Findings in tests, examples and generator folders are not counted as issues; the server says how many it set aside.
-  const aside = int(shown?.aside);
+  // The default view's own count covers the kinds it shows; the posture's total and its split by reason cover every kind.
+  const posture = usePosture(here).data;
+  const note = posture ? asideNote(int(posture.aside), posture.asideByReason) : null;
+  const aside = note ? int(posture?.aside) : int(shown?.aside);
+  // A reason in the address names the list only when the gateway applied it (an older one ignores aside_reason).
+  const reasonWords = asideReasonWords(q.asideReason ?? "", posture?.asideByReason);
+  const reasonApplied = !!q.asideReason && !!shown && asideFilterApplied(q.asideReason, rows, total, posture?.asideByReason);
   const counted = (n: number) => (shown ? ` (${num(n)})` : "");
   // Exploited, fixed and direct are facts about a dependency's advisory, so they are shares of the dependency
   // findings (the kinds facet keeps the other filters); a secret, a risky call or a sensitive file has none of
@@ -227,8 +236,8 @@ export function FindingsTab({ here }: { here: At }) {
         {aside || q.aside ? (
           <SwitchField
             on={!!q.aside}
-            label={`In tests and examples${counted(aside)}`}
-            onChange={(v) => set({ faside: v ? "1" : null })}
+            label={`Set aside${counted(aside)}`}
+            onChange={(v) => set({ faside: v ? "1" : null, fasider: null })}
           />
         ) : null}
         {deps ? <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ fdirect: v ? "1" : null })} /> : null}
@@ -248,9 +257,31 @@ export function FindingsTab({ here }: { here: At }) {
 
       {aside > 0 ? (
         <p className="text-muted-foreground text-[12.5px]">
-          {q.aside
-            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted.`
-            : `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`}
+          {q.aside ? (
+            q.asideReason && reasonApplied ? (
+              `These ${num(total)} findings are set aside (${reasonWords}): not counted as issues of what the project ships.`
+            ) : q.asideReason ? (
+              `These ${num(total)} findings are set aside, not counted as issues of what the project ships. This server cannot list one reason yet; showing every set-aside finding. Update the gateway to filter by reason.`
+            ) : (
+              `These ${num(total)} findings are in tests, examples or generator folders, or are calls the code sets aside or marks reviewed: real in the file, not issues of what the project ships, so they are not counted.`
+            )
+          ) : note ? (
+            <>
+              {note.lead}{" "}
+              {note.parts.map((p, i) => (
+                <Fragment key={p.reason}>
+                  {i ? ", " : null}
+                  <a href={asideHref(hash, p.reason)} className="text-foreground underline underline-offset-2">
+                    {num(p.count)}
+                  </a>{" "}
+                  {p.words}
+                </Fragment>
+              ))}
+              .
+            </>
+          ) : (
+            `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`
+          )}
         </p>
       ) : null}
 
@@ -413,7 +444,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
         <a href={blobHref(here, f.path, f.line)} className="font-mono text-[12px] [overflow-wrap:anywhere] whitespace-normal hover:underline" title={`Open ${where}`}>
           {where}
         </a>
-        <span className="text-muted-foreground mt-1 block text-[11.5px]">
+        <span className="text-muted-foreground mt-1 block text-[11.5px] whitespace-normal">
           {kind ? `A ${kind.one}` : f.kind}
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
@@ -426,7 +457,9 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           </span>
         ) : null}
       </td>
-      <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{codeFindingAction(f.kind, f.aside)}</td>
+      <td className={cn(GRID.td, "text-muted-foreground min-w-[7.5rem] text-[11.5px]")}>
+        <span className="block whitespace-normal">{codeFindingAction(f.kind, f.aside)}</span>
+      </td>
       <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden text-right @2xl:table-cell")}>—</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden @4xl:table-cell")}>—</td>

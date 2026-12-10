@@ -51,6 +51,14 @@ ahto security search --ecosystem Go --kev   # search the advisories themselves
 ahto security show CVE-2024-1086            # one advisory, with the lake commits it names
 ```
 
+The status of `posture` is the worst of five checks: findings, risky code, maintenance, ownership and
+advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
+that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
+commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
+`GET /v1/security/posture`); `-o json` prints the same fields.
+
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)
 and `--at` (`HEAD`, a ref, or a commit or tag id). `deps` reads the manifests and lockfiles
 at that commit. `findings` has five kinds, chosen with `--kind`:
@@ -75,6 +83,8 @@ counted and not part of the status; `posture` and the list say how many (`aside`
 `filerole.NonProduct`, and a key or certificate file (`.pem`, `.key`, `.crt`, `.p12`, `id_rsa`) is set aside too when it is under a `testdata/` or `fixtures/` folder or a test file in the same folder names it and no other file in that folder does; a key that shipped code in its folder also names stays counted. Dangerous calls and audit rules in tests are counted, not listed.
 
 A dangerous call its author set aside (`suppressed_in_code`, a reasoned linter comment, or `reviewed`, an `ahto-scan: reviewed` note) is not counted or graded either, and `findings --aside` lists it with its reason (`aside_reason`). One of severity `high` or `critical` is also in the default list, marked with its `aside` kind and `aside_reason`, because an author can lower their own count with comments; a medium or low one is only in the aside list. The posture counts and the grade do not change (ADR 0072, #1405).
+
+`posture` answers the set-aside count once, for every reason: `aside` is the total and `aside_by_reason` (a list of value and count, the values `Finding.aside` has: `tests`, `examples`, `tooling`, `vendored`, `suppressed_in_code`, `reviewed`) splits it. Each count equals what `findings --aside` (`aside=true`) lists with that `aside` value on the same commit (#1425); the CLI's `posture` prints the same split. `aside_reason` (field 14 of the list request) narrows `aside=true` to one of those values: it applies only with `aside`, an unknown value gives an empty list, and a gateway older than it ignores it and lists every set-aside finding.
 
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.

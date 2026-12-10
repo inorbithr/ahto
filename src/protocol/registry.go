@@ -62,6 +62,14 @@ type Options struct {
 	// report (internal/restartlog).
 	RestartsRecent  int
 	LastUncleanStop string
+	// Builds and SpillHits are the build record GetInfo and /healthz?verbose report
+	// (buildhealth.Log.Builds and SpillCapHits). Nil reports none.
+	Builds    func() []*basev1.BuildHealth
+	SpillHits func() (total, lastHour int)
+	// NamesVisible says whether the caller of ctx may see repository names in the build record,
+	// as it may list repositories (identity.Service.MayListRepositories). Nil shows them (identity
+	// off); a caller it refuses sees kinds, counts, times and outcomes only.
+	NamesVisible func(ctx context.Context) bool
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -217,6 +225,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
+			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,
 	}}, opts.Local...)

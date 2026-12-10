@@ -38,7 +38,5 @@ func RustRowsForTest(r *Repo, tree string) [][2]string {
 	return v
 }
 
-// KeptPathsForTest are the kept rust and graph files of a repository.
-func KeptPathsForTest(e *Engine, repoID string) (rust, graph string) {
-	return e.keptPath(rustKind, repoID), e.keptPath(graphKind, repoID)
-}
+// KeptPathsForTest is the kept Rust file of a repository.
+func KeptPathsForTest(e *Engine, repoID string) string { return e.keptPath(rustKind, repoID) }

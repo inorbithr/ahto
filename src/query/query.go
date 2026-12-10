@@ -38,10 +38,19 @@ var repoTables = []string{
 }
 
 // Engine is an in-memory DuckDB with a view per lake table.
+// WarmObserver is told how long one step of the head load took for one repository: step is
+// "chain", "head_reach" or "rust", name the repository's display name.
+type WarmObserver func(step, name string, took time.Duration)
+
 type Engine struct {
-	db  *duckdb.DB
-	m   lake.Manifest
-	dir string // the lake directory, absolute
+	// warmObs, if set, hears each per-repository step of the head load (SetWarmObserver).
+	warmObs WarmObserver
+	// names are the display names of the repositories Repo was called for, by id, for the
+	// timing lines (the head load opens every repository before head_reach).
+	names sync.Map
+	db    *duckdb.DB
+	m     lake.Manifest
+	dir   string // the lake directory, absolute
 	// snapshot is lake.Position of the lakes the engine reads; empty for the run views alone.
 	snapshot string
 	// spill is the temporary spill folder open made, removed on Close; empty when the
@@ -76,28 +85,10 @@ type Engine struct {
 	headWalks  int                 // repositories whose graph was walked, not reused
 	argFilled  map[string]bool     // the names repo_arg has been asked for
 
-	// warmObs, if set, hears how long each warm-up step took per repository (SetWarmObserver);
-	// warmPar is how many repositories a warm-up step takes at once (SetWarmParallel).
-	warmObs WarmObserver
-	warmPar int
-
-	// names are the display names of the repositories Repo was called for, by id, for the
-	// warm-up's timing lines (nameOf).
-	names sync.Map
-
-	// graphs are the commit graphs, one per repository and snapshot, shared by every Repo of
-	// the engine (graphcache.go); graphLoads counts the ones read from the lake, graphFiles
-	// the ones read from the kept file.
-	graphMu sync.Mutex
-	graphs  map[string]*graphSlot
-	// graphBuild lets one graph at a time be read from the lake (graphOf); keptTmpOnce
-	// removes the temporary files an earlier crash left in warm/, once (keptfile.go).
-	graphBuild  sync.Mutex
+	// keptTmpOnce removes the temporary files an earlier crash left in warm/, once
+	// (keptfile.go). rustDerives counts the Rust row derivations (rustAll), rustFiles the kept
+	// files read instead (WarmRust).
 	keptTmpOnce sync.Once
-	graphLoads  atomic.Int64
-	graphFiles  atomic.Int64
-	// rustDerives counts the Rust row derivations (rustAll), rustFiles the kept files read
-	// instead (WarmRust).
 	rustDerives atomic.Int64
 	rustFiles   atomic.Int64
 
@@ -886,4 +877,32 @@ func Tables(ms ...lake.Manifest) []Table {
 		out = append(out, t)
 	}
 	return out
+}
+
+// SetWarmObserver sets the observer of the head-load steps; call it before the warm-up starts.
+func (e *Engine) SetWarmObserver(f WarmObserver) { e.warmObs = f }
+
+// observe reports one finished step of one repository, if there is an observer.
+func (e *Engine) observe(step, name string, start time.Time) {
+	if e.warmObs != nil {
+		e.warmObs(step, name, time.Since(start))
+	}
+}
+
+// observeDur is observe for a step whose time is already measured.
+func (e *Engine) observeDur(step, name string, d time.Duration) {
+	if e.warmObs != nil {
+		e.warmObs(step, name, d)
+	}
+}
+
+// unnamedRepo labels a repository no Repo call has named yet; never its internal id.
+const unnamedRepo = "(unnamed repository)"
+
+// nameOf is the display name Repo was given for id, or unnamedRepo.
+func (e *Engine) nameOf(id string) string {
+	if n, ok := e.names.Load(id); ok {
+		return n.(string)
+	}
+	return unnamedRepo
 }

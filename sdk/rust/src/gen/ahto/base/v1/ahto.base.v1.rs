@@ -104,6 +104,44 @@ pub struct GetInfoResponse {
     /// denied_rpcs stays the operator's list.
     #[prost(string, repeated, tag="19")]
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The record of background builds since start: one entry per kind of build or warm-up
+    /// that has run, and one per repository for the search and code indexes. Public-safe: a
+    /// kind, a repository's display name, counts, times and an outcome, never an error text.
+    /// Empty until a build has run.
+    #[prost(message, repeated, tag="20")]
+    pub builds: ::prost::alloc::vec::Vec<BuildHealth>,
+    /// How many index builds or warm-ups hit the spill cap (lake.limits.spill_max) since start,
+    /// and how many of those in the last hour.
+    #[prost(int32, tag="21")]
+    pub spill_cap_hits: i32,
+    #[prost(int32, tag="22")]
+    pub spill_cap_hits_last_hour: i32,
+}
+/// BuildHealth is what one kind of background build (a search index, a code index, a
+/// warm-up) has done since the process started. It carries no error text, path or size.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BuildHealth {
+    /// The kind: "search_index", "code_index", "warm_heads", "warm_chain", "warm_head_reach",
+    /// "warm_rust", "warm_head_files", "warm_head_uses", "warm_authors", "warm_search_indexes".
+    #[prost(string, tag="1")]
+    pub kind: ::prost::alloc::string::String,
+    /// The repository's display name for an index; empty for a warm-up of every repository.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// Failures since start, and in a row since the last success.
+    #[prost(int32, tag="3")]
+    pub failures_since_start: i32,
+    #[prost(int32, tag="4")]
+    pub consecutive_failures: i32,
+    /// RFC 3339 in UTC; empty when it never happened.
+    #[prost(string, tag="5")]
+    pub last_ok: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub last_failure: ::prost::alloc::string::String,
+    /// The outcome of the last run: "ok", "spill_cap" (the spill cap), "memory" (out of
+    /// memory) or "other".
+    #[prost(string, tag="7")]
+    pub last_outcome: ::prost::alloc::string::String,
 }
 /// ParsedLanguage is one language the build parses.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
