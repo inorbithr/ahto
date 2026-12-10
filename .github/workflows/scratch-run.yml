@@ -64,20 +64,23 @@ jobs:
         with:
           persist-credentials: false
       # No user manager here, so the script takes its cgroup v2 path. A cgroup cannot hold
-      # processes and hand out a controller at once, so a root-made scope delegated to the runner
-      # user holds the test in a leaf and has the memory controller on the scope itself; the script
-      # then makes its child cgroup next to the leaf, under the scope.
+      # processes and hand out a controller at once, so a root-made scope, delegated, puts the
+      # test in a leaf, turns the memory controller on for the scope itself and hands the scope to
+      # the runner user. The script then makes its child cgroup next to the leaf, under the scope.
       - name: test (expects cgroup-v2, in a delegated scope)
         env:
           SCRATCH_EXPECT_MEM: cgroup-v2
         run: |
-          sudo --preserve-env=SCRATCH_EXPECT_MEM,GITHUB_WORKSPACE,PATH systemd-run --scope --quiet \
-            --uid="$(id -u)" --gid="$(id -g)" -p Delegate=yes -- bash -euc '
+          export RUNNER_UID="$(id -u)" RUNNER_GID="$(id -g)" RUNNER_HOME="$HOME"
+          sudo --preserve-env=SCRATCH_EXPECT_MEM,GITHUB_WORKSPACE,PATH,RUNNER_UID,RUNNER_GID,RUNNER_HOME \
+            systemd-run --scope --quiet -p Delegate=yes -- bash -euc '
             own=/sys/fs/cgroup$(awk -F: "\$1 == \"0\" {print \$3}" /proc/self/cgroup)
             echo "scope cgroup: $own"; cat "$own/cgroup.controllers"
             mkdir "$own/leaf"
             echo $$ >"$own/leaf/cgroup.procs"
             echo +memory >"$own/cgroup.subtree_control"
             cat "$own/cgroup.subtree_control"
+            chown -R "$RUNNER_UID:$RUNNER_GID" "$own"
             cd "$GITHUB_WORKSPACE"
-            scripts/scratch-run-test.sh'
+            HOME=$RUNNER_HOME exec setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --init-groups \
+              scripts/scratch-run-test.sh'

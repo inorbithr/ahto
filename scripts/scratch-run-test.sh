@@ -39,7 +39,7 @@ run() {
     [ -n "$line" ] || fail "$name: no summary line: $(cat "$base/err")"
     [ ! -e "$base/$name" ] || fail "$name: folder still exists"
 }
-want() { case "$line" in *"$1"*) ;; *) fail "$name: want '$1' in: $line" ;; esac; }
+want() { case "$line" in *"$1"*) ;; *) fail "$name: want '$1' in: $line (stderr: $(head -c 600 "$base/err"))" ;; esac; }
 # alldead: every pid the command wrote to $P is gone (a zombie counts as gone), and there was one.
 alldead() {
     [ -s "$base/pids" ] || fail "$name: the command recorded no pid"
