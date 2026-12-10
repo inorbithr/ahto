@@ -102,7 +102,7 @@ func TestRunsAreRecorded(t *testing.T) {
 		t.Errorf("tool calls on the row: %d, failed %d", r.GetToolCalls(), r.GetFailedToolCalls())
 	}
 	kinds, evs := eventKinds(t, c, id)
-	want := "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,answer,state:finished"
+	want := "state:queued,state:assigned,state:running,prompt,usage,tool_call,tool_result,usage,text,answer,state:finished"
 	if kinds != want {
 		t.Fatalf("events %s\nwant   %s", kinds, want)
 	}

@@ -661,7 +661,7 @@ func TestDispatchTwoPeers(t *testing.T) {
 		t.Fatalf("caller row %+v %v", r, err)
 	}
 	k, evs := eventKinds(t, c, id)
-	if k != "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,tool_call,answer,patch,state:finished" {
+	if k != "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,tool_call,usage,answer,patch,state:finished" {
 		t.Errorf("caller log %s", k)
 	}
 	if last := evs[len(evs)-2]; !strings.HasPrefix(last.GetText(), "files: key.txt, main.go\ncommands: echo [secret] > key.txt; go test ./...\nhosts: api.anthropic.com\nrefused hosts: evil.example\nbase: "+testCommit) {

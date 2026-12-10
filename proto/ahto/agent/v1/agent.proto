@@ -37,7 +37,7 @@ service AgentService {
   // results, usage, and one done event at the end (after an error event when it failed).
   // Pass name and prompt; dir, model, system and max_turns are optional. The agent may
   // change files in dir, as its sandbox allows. Server stream: the first message may
-  // take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+  // take a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an
   // empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
   // unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
   // PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
@@ -211,6 +211,15 @@ message RunRequest {
   // peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
   // refused with FAILED_PRECONDITION naming the peer setting.
   bool mcp = 13;
+  // Keep the run going when this call ends (RFC 0030): the run is no longer bound to the
+  // call. Its row, text, usage, patch and answer are kept in the run table for as long
+  // as runs.keep, so a client reads them with GetRun and ListRunEvents. The agent's
+  // timeout still bounds it. Needs a run table (FAILED_PRECONDITION, reason
+  // keep_running_needs_run_table). At most agents.max_detached_per_person runs per person
+  // and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
+  // too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
+  // Off, ending the call stops the run.
+  bool keep_running = 14;
 }
 
 // RunResponse is one message of the Run stream.
@@ -435,6 +444,23 @@ message Run {
   // run's tool_call and tool_result events; set when the run ends.
   int32 tool_calls = 22;
   int32 failed_tool_calls = 23;
+  // Until when the server keeps the run, its events, answer and patch: its end (or, while
+  // it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
+  // up to an hour.
+  google.protobuf.Timestamp kept_until = 24;
+  // GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
+  // of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
+  // runs.max_answer_kib is 0.
+  string answer = 25;
+  // Whether answer was cut at runs.max_answer_kib; answer_bytes is its length before.
+  bool answer_truncated = 26;
+  int64 answer_bytes = 27;
+  // GetRun only: the run's patch diff against its base commit, as git diff --binary
+  // writes it, when the server kept it (runs.max_diff_mib, runs.diff_budget_mib).
+  bytes patch_diff = 28;
+  // Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
+  // the run's patch event still names it by its hash.
+  bool patch_diff_dropped = 29;
 }
 
 // RunEvent is one entry of a run's log.
@@ -445,7 +471,7 @@ message RunEvent {
   int64 seq = 2;
   // When it happened, on the server.
   google.protobuf.Timestamp time = 3;
-  // state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
+  // state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
   // what the agent did; late_finish for how a run ended after it was marked lost.
   string kind = 4;
   // The states of a state event: from is empty for the first.
@@ -456,6 +482,10 @@ message RunEvent {
   string peer = 7;
   // What happened, cut to 8 KiB.
   string text = 8;
+  // Whether text was cut: then full_bytes is its length in bytes before the cut. A row
+  // that was not cut has neither.
+  bool truncated = 9;
+  int64 full_bytes = 10;
 }
 
 // ListRunsRequest is the input of ListRuns.
@@ -480,6 +510,20 @@ message ListRunsResponse {
   repeated Run runs = 1;
   // Pass it as page_token for the next page; empty on the last.
   string next_page_token = 2;
+  // The runs that were started with keep_running and still live, and the caps on them.
+  Detached detached = 3;
+}
+
+// Detached is how many runs live on after their call ended, and how many may.
+message Detached {
+  // The caller's own detached runs that still live.
+  int32 mine = 1;
+  // agents.max_detached_per_person; 0 means detaching is off.
+  int32 per_person_limit = 2;
+  // The gateway's detached runs, of everyone, as a bare number.
+  int32 gateway = 3;
+  // agents.max_detached; 0 means detaching is off.
+  int32 gateway_limit = 4;
 }
 
 // GetRunRequest is the input of GetRun.

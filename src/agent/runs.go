@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,6 +37,22 @@ type Runs struct {
 	Lease time.Duration
 	// Log hears the table writes that failed while a run went on; nil drops them.
 	Log func(runID string, err error)
+	// Keep is runs.keep, how long a run stays in the table: kept_until reads it. 0 is
+	// runs.DefaultKeep.
+	Keep time.Duration
+	// MaxDiff is the most bytes of one run's diff the table keeps, DiffBudget the most of
+	// all diffs, MaxAnswer the most of a final answer its row keeps (runs.max_diff_mib,
+	// runs.diff_budget_mib, runs.max_answer_kib); 0 keeps none of it.
+	MaxDiff, DiffBudget int64
+	MaxAnswer           int
+}
+
+// RunsFrom is Runs for a table opened with s, the peer id and the log of the node.
+func RunsFrom(st *runs.Store, s runs.Settings, peer string, log func(runID string, err error)) Runs {
+	return Runs{
+		Store: st, Peer: peer, Lease: s.Lease, Log: log, Keep: s.Keep,
+		MaxDiff: int64(s.MaxDiffMiB) << 20, DiffBudget: int64(s.DiffBudgetMiB) << 20, MaxAnswer: s.MaxAnswerKiB << 10,
+	}
 }
 
 // SetRuns records every run in the run table from now on. Call it before serving.
@@ -47,7 +64,7 @@ func (s *Server) SetRuns(r Runs) {
 }
 
 // The kinds of event the service adds to a run's log, beside the state changes and the
-// agent's own EventToolCall, EventToolResult, EventUsage (the last one, at the end) and
+// agent's own EventText, EventToolCall, EventToolResult, EventUsage, EventError and
 // EventPatch (after the answer).
 const (
 	RunEventPrompt = "prompt" // what the agent was asked
@@ -98,6 +115,20 @@ type recorder struct {
 	// model is set when the run's model is learned after begin (a dispatched run); the
 	// move to running records it.
 	model string
+	// reader is the caller's context, which decides whether follow still sends it events;
+	// nil sends to whoever reads. onEnd runs once the row ended, before the channel closes.
+	reader context.Context
+	onEnd  func()
+	// noDiff keeps the run's diff out of the table: a peer's own row of a dispatched run
+	// holds none, the caller's row does.
+	noDiff bool
+}
+
+// hold ties the recorder to the caller it serves (h from start).
+func (r *recorder) hold(h *hold) {
+	if r != nil && h != nil {
+		r.reader, r.onEnd = h.reader, h.release
+	}
 }
 
 // begin makes the run's row and assigns it to peer. With no table it returns nil.
@@ -175,6 +206,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		return ch
 	}
 	bg := context.WithoutCancel(ctx)
+	reader := cmp.Or(r.reader, ctx)
 	peer := r.peer
 	_, err := r.st.Transition(bg, r.id, runs.Change{
 		From: runs.Assigned, To: runs.Running, Peer: peer, Lease: r.cfg.Lease, Model: r.model, Reason: started(agent, t),
@@ -197,6 +229,11 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 	out := make(chan Event, cap(ch))
 	go func() {
 		defer close(out)
+		defer func() {
+			if r.onEnd != nil {
+				r.onEnd()
+			}
+		}()
 		var (
 			usage   *Usage
 			errText string
@@ -207,6 +244,8 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		)
 		for e := range ch {
 			switch e.Kind {
+			case EventText:
+				r.add(bg, EventText, e.Text)
 			case EventToolCall:
 				if e.Tool != nil {
 					tools.ToolCalls++
@@ -225,35 +264,41 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 				}
 			case EventUsage:
 				usage = e.Usage
+				if u := e.Usage; u != nil {
+					r.add(bg, EventUsage, fmt.Sprintf("input %d, output %d, cached %d, cost $%.4f, turns %d", u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns))
+				}
 			case EventPatch:
 				patch = e.Patch
 			case EventError:
 				errText = e.Text
+				r.add(bg, EventError, e.Text)
 			case EventDone:
 				answer, code = e.Text, e.ExitCode
 			}
 			select {
 			case out <- e:
-			case <-ctx.Done():
+			case <-reader.Done():
 			}
 		}
 		close(stop)
 		renew.Wait()
 		if answer != "" {
 			r.add(bg, RunEventAnswer, answer)
+			r.log(r.st.SetAnswer(bg, r.id, answer, r.cfg.MaxAnswer))
 		}
 		if patch != nil {
 			// The event and the run_changes row land together (runs.Store.AddPatch).
 			_, err := r.st.AddPatch(bg, r.id, PatchText(patch), patch.Patch)
 			r.log(err)
+			if !r.noDiff && !patch.Truncated {
+				_, err := r.st.KeepDiff(bg, r.id, patch.Diff, r.cfg.MaxDiff, r.cfg.DiffBudget)
+				r.log(err)
+			}
 			r.refusePaths(bg, t, patch)
 		}
 		if r.held != nil && !r.held() {
 			// The peer stopped answering: it may still run the agent, so the run is not
 			// over here. Its lease runs out and the table marks it lost.
-			if errText != "" {
-				r.add(bg, EventError, errText)
-			}
 			return
 		}
 		c := runs.Change{From: runs.Running, To: runs.Finished, Peer: peer}
@@ -430,13 +475,13 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	resp := &agentv1.ListRunsResponse{}
+	resp := &agentv1.ListRunsResponse{Detached: s.detachedPB(ctx)}
 	if len(list) == f.Limit {
 		list = list[:len(list)-1]
 		resp.NextPageToken = paging.Encode(paging.KindAfter, scope, list[len(list)-1].ID)
 	}
 	for _, r := range list {
-		resp.Runs = append(resp.Runs, runPB(r))
+		resp.Runs = append(resp.Runs, s.runPB(r))
 	}
 	return resp, nil
 }
@@ -460,7 +505,15 @@ func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agent
 	if err := readable(own, req.GetId(), r); err != nil {
 		return nil, err
 	}
-	return &agentv1.GetRunResponse{Run: runPB(r)}, nil
+	out := s.runPB(r)
+	// The whole answer and the diff are read here, not in a list.
+	if out.Answer, out.AnswerTruncated, out.AnswerBytes, err = st.Answer(ctx, r.ID); err != nil {
+		return nil, runErr(r.ID, err)
+	}
+	if out.PatchDiff, out.PatchDiffDropped, err = st.Diff(ctx, r.ID); err != nil {
+		return nil, runErr(r.ID, err)
+	}
+	return &agentv1.GetRunResponse{Run: out}, nil
 }
 
 func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRequest) (*agentv1.ListRunEventsResponse, error) {
@@ -495,7 +548,7 @@ func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRe
 	for _, e := range evs {
 		resp.Events = append(resp.Events, &agentv1.RunEvent{
 			RunId: e.RunID, Seq: e.Seq, Time: timestamppb.New(e.At), Kind: e.Kind,
-			From: string(e.From), To: string(e.To), Peer: e.Peer, Text: e.Text,
+			From: string(e.From), To: string(e.To), Peer: e.Peer, Text: e.Text, Truncated: e.Truncated, FullBytes: e.FullBytes,
 		})
 	}
 	return resp, nil
@@ -506,6 +559,21 @@ func runErr(id string, err error) error {
 		return status.Errorf(codes.NotFound, "no run %q", id)
 	}
 	return status.Error(codes.Internal, err.Error())
+}
+
+// keep is how long the table keeps a run.
+func (s *Server) keep() time.Duration {
+	if s.runs != nil && s.runs.Keep > 0 {
+		return s.runs.Keep
+	}
+	return runs.DefaultKeep
+}
+
+// runPB is r as the API shows it; keep is runs.keep, for kept_until.
+func (s *Server) runPB(r runs.Run) *agentv1.Run {
+	out := runPB(r)
+	out.KeptUntil = protocol.Stamp(r.KeptUntil(s.keep()))
+	return out
 }
 
 func runPB(r runs.Run) *agentv1.Run {
@@ -537,4 +605,12 @@ func stateEvent(rec *recorder, state runs.State, st *State) Event {
 		st.State = string(state)
 	}
 	return Event{Kind: EventState, State: st, Time: time.Now()}
+}
+
+// detachedPB is the caps on detached runs and how many are used: the caller's own count and
+// the gateway's as a bare number.
+func (s *Server) detachedPB(ctx context.Context) *agentv1.Detached {
+	person, gateway := s.reg.DetachLimits()
+	mine, all := s.kept.count(protocol.FromGateway(ctx, protocol.MDPerson))
+	return &agentv1.Detached{Mine: int32(mine), PerPersonLimit: int32(person), Gateway: int32(all), GatewayLimit: int32(gateway)} //nolint:gosec // G115: counts
 }

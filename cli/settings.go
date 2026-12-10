@@ -420,12 +420,9 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		})
 	})
 	dec.SetLog(st, func(err error) { log.Warn().Err(err).Msg("the run table missed a decision") })
-	ags.SetRuns(agent.Runs{
-		Store: st, Peer: peer, Lease: cfg.Runs.Lease,
-		Log: func(id string, err error) {
-			log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
-		},
-	})
+	ags.SetRuns(agent.RunsFrom(st, cfg.Runs, peer, func(id string, err error) {
+		log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
+	}))
 	// A network admin reads the table with SQL and the run built-ins (RFC 0033): the
 	// agent service's own check, and with identity on a fresh admin session. A member
 	// reads the runs it started through the two run built-ins only (RFC 0042, G23).

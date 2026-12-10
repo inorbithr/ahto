@@ -144,6 +144,33 @@ not assign ends `failed`. When the table cannot open (another process holds the 
 runs and asks answer `UNAVAILABLE` with the reason. Other commands that build the gateway keep
 no run table: their runs are not recorded, and the three run calls answer `UNAVAILABLE`.
 
+### A run that outlives its call
+
+Ending a `Run` call stops the run. Set `keep_running` on the request and the run goes on
+without the call: the table keeps its events, its answer and its diff, and the caller reads
+them with `GetRun` and `ListRunEvents`. The agent's `timeout` (10 minutes by default) still
+bounds the run. `keep_running` needs the run table (`FAILED_PRECONDITION`, reason
+`keep_running_needs_run_table`).
+
+A person may have `agents.max_detached_per_person` kept runs live (default 2) and the
+gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused with
+`RESOURCE_EXHAUSTED` and the reason `too_many_detached_runs`. The `ErrorInfo` metadata has
+`cap` (`person` or `gateway`), `limit` and `count`, and for the gateway cap also
+`person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
+gateway's count and both limits. A run without `keep_running` is not counted.
+
+What the table keeps, per run, for `runs.keep` (`kept_until` on every run says until when):
+
+- Event rows are cut at 8 KiB. A cut row has `truncated` and `full_bytes`, its length before
+  the cut. The table also keeps the agent's `text`, `usage` and `error` events.
+- `GetRun` returns the whole final answer (`answer`), up to `runs.max_answer_kib` (default
+  256). A longer one is cut and has `answer_truncated` and `answer_bytes`. 0 keeps none.
+- `GetRun` returns the patch diff (`patch_diff`), kept in the caller's table, for a run on a
+  peer. A diff over `runs.max_diff_mib` (default 16) is not kept; its hash and size are in the
+  patch event. When all kept diffs pass `runs.diff_budget_mib` (default 512), the oldest
+  are dropped first and `patch_diff_dropped` is set; their rows stay. 0 for either keeps no
+  diff. The peer's own table keeps no diff.
+
 ## Run on another peer
 
 A laptop can hand a run to a Linux peer of the same network, which runs the agent in a
