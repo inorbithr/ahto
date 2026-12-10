@@ -3,7 +3,8 @@
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
 import { CheckLevel, FeedState, PostureStatus, Severity, type GetPostureResponse } from "./gen/ahto/security/v1/security_pb.ts";
 import { withQuery } from "./code-route.ts";
-import { dayText, num } from "./format.ts";
+import { couldNot } from "./api.ts";
+import { dayText, num, plural } from "./format.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
 /** Files that name a project's dependencies, by file name, with the package ecosystem they belong to. Seen in
@@ -720,3 +721,10 @@ export const findingsHref = (hash: string, patch: Record<string, string>) => wit
 export const asideHref = (hash: string, reason: string) => findingsHref(hash, { fkind: "all", faside: "1", fasider: reason });
 /** The Dependencies tab with only `patch`'s filters. */
 export const dependenciesHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "dependencies", id: null, ...none(DEP_KEYS), ...patch });
+
+/** The line under Home's "Findings by severity" card when some repositories' graded reads failed: how many were read, and
+ *  why the others were not (the status tile's wording: `couldNot` over the read-error text). "" when all were read. */
+export function unreadNote(read: number, total: number, unread: number, error: string): string {
+  if (!unread) return "";
+  return `${read} of ${total} repositories read. ${couldNot(`read the findings of ${plural(unread, "repository", "repositories")}`, error)} Their findings are not in these counts.`;
+}
