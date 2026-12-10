@@ -692,6 +692,7 @@ func TestAuthorizeNonVoter(t *testing.T) {
 func TestBuildRecordNamesFollowListRepositories(t *testing.T) {
 	f := newFixture(t)
 	f.builds.Record("search_index", "acme/secret-repo", errors.New("boom"))
+	f.builds.Record("search_index", "acme/other-repo", errors.New("boom"))
 	_, url := f.gateway(t)
 	member := f.session(t, f.person(t, "p1", RoleMember, ""))
 	scoped := f.session(t, f.person(t, "p3", RoleAdmin, "github.com/acme/*"))
@@ -713,6 +714,10 @@ func TestBuildRecordNamesFollowListRepositories(t *testing.T) {
 			}
 			if r.code != 200 || !strings.Contains(r.body, "search_index") || !strings.Contains(r.body, "other") {
 				t.Fatalf("%s %s: %d %s", c.who, path, r.code, r.body)
+			}
+			// Without names the repositories are merged per kind: two repositories, one entry.
+			if n := strings.Count(r.body, `"kind":"search_index"`) + strings.Count(r.body, `"kind": "search_index"`); !c.names && path == "/healthz?verbose" && n != 1 {
+				t.Errorf("%s %s: %d search_index entries, want 1: %s", c.who, path, n, r.body)
 			}
 			if got := strings.Contains(r.body, name); got != c.names {
 				t.Errorf("%s %s: names shown = %v, want %v: %s", c.who, path, got, c.names, r.body)

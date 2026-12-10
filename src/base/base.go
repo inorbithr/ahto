@@ -139,20 +139,46 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	return out, nil
 }
 
-// WithoutNames is builds as they are when names is true; otherwise copies with the repository
-// name left out (the kind, counts, times and outcome stay), for a caller that may not list
-// repositories: /healthz?verbose and GetInfo answer anonymous callers.
+// WithoutNames is builds as they are when names is true. Otherwise it is one entry per kind
+// with no repository name: the counts added, the latest times and the worst outcome (spill
+// cap, then memory, then other, then ok), so a caller that may not list repositories cannot
+// count them from the number of entries. /healthz?verbose and GetInfo answer such callers.
 func WithoutNames(builds []*basev1.BuildHealth, names bool) []*basev1.BuildHealth {
 	if names {
 		return builds
 	}
-	out := make([]*basev1.BuildHealth, len(builds))
-	for i, b := range builds {
-		c := proto.Clone(b).(*basev1.BuildHealth)
-		c.Name = ""
-		out[i] = c
+	var out []*basev1.BuildHealth
+	at := map[string]*basev1.BuildHealth{}
+	for _, b := range builds {
+		m := at[b.GetKind()]
+		if m == nil {
+			m = &basev1.BuildHealth{Kind: b.GetKind(), LastOutcome: b.GetLastOutcome()}
+			at[m.Kind] = m
+			out = append(out, m)
+		}
+		m.FailuresSinceStart += b.GetFailuresSinceStart()
+		m.ConsecutiveFailures += b.GetConsecutiveFailures()
+		// RFC 3339 UTC strings of one layout order as text; "" (never) is the least.
+		m.LastOk = max(m.LastOk, b.GetLastOk())
+		m.LastFailure = max(m.LastFailure, b.GetLastFailure())
+		if outcomeRank(b.GetLastOutcome()) > outcomeRank(m.LastOutcome) {
+			m.LastOutcome = b.GetLastOutcome()
+		}
 	}
 	return out
+}
+
+// outcomeRank orders the outcomes of buildhealth by how bad they are.
+func outcomeRank(o string) int {
+	switch o {
+	case "spill_cap":
+		return 3
+	case "memory":
+		return 2
+	case "ok", "":
+		return 0
+	}
+	return 1
 }
 
 // ListServices returns the backends of the gateway and whether each is ready.

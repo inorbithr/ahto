@@ -1039,3 +1039,57 @@ func TestSearchIndexServedFromCacheClearsAFailure(t *testing.T) {
 		t.Errorf("after a cached success: %v", b)
 	}
 }
+
+// The record is per repository, so a cache hit for an older commit must not clear a failure
+// of the head build; a successful head build or a cache hit at the head does.
+func TestCacheHitForAnOlderCommitKeepsTheHeadFailure(t *testing.T) {
+	w := gittest.Init(t)
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(w, "a.go"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "-A")
+		gittest.Git(t, w, "commit", "-q", "-m", body)
+	}
+	write("package a\n\nfunc One() int { return 1 }\n")
+	old := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	write("package a\n\nfunc Two() int { return 2 }\n")
+	gittest.Git(t, w, "tag", "v1")
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	f := serveSettings(t, w, parsedLake(t, w))
+	f.srv.warming.Store(false)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, r = range st.repos {
+	}
+	consecutive := func() int32 {
+		for _, b := range f.srv.BuildLog().Builds() {
+			if b.GetKind() == "search_index" {
+				return b.GetConsecutiveFailures()
+			}
+		}
+		return -1
+	}
+	fail := func() {
+		f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+		f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, old, true); err != nil || x == nil { // cached under the old commit
+		t.Fatalf("old build: %v %v", x != nil, err)
+	}
+	fail()
+	if x, err := f.srv.searchIndex(t.Context(), st, r, old, true); err != nil || x == nil || consecutive() != 2 {
+		t.Fatalf("a cache hit for an older commit: index %v, err %v, consecutive failures %d, want 2 (still failed)", x != nil, err, consecutive())
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil || consecutive() != 0 {
+		t.Fatalf("a successful head build: index %v, err %v, consecutive failures %d, want 0", x != nil, err, consecutive())
+	}
+	fail()
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil || consecutive() != 0 {
+		t.Fatalf("a head-key cache hit: index %v, err %v, consecutive failures %d, want 0", x != nil, err, consecutive())
+	}
+}

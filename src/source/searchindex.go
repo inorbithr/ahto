@@ -86,13 +86,27 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 		return nil, err
 	}
 	if !built.Load() {
-		// Served from the cache (or from another caller's build, which recorded itself): the
-		// index works, so an earlier failure of this repository's entry is over.
-		s.builds.Record("search_index", r.Row.DisplayName, nil)
+		s.recordServed(ctx, st, r, commit, "search_index")
 	}
 	x := v.(searchIndex).SearchIndex
 	if x.TooBig {
 		return nil, nil
 	}
 	return x, nil
+}
+
+// recordServed notes an ok for kind when an index was served without a build of this call, but
+// only when it is the head's index of the current state: the record is per repository, so a
+// cache hit for an older commit or an older state must not clear a failure of the head build
+// (a build that ran records itself).
+func (s *Server) recordServed(ctx context.Context, st *state, r *query.Repo, commit git.OID, kind string) {
+	s.mu.RLock()
+	cur := s.cur
+	s.mu.RUnlock()
+	if cur != st {
+		return
+	}
+	if head, err := r.Head(ctx, "commit"); err == nil && head == commit {
+		s.builds.Record(kind, r.Row.DisplayName, nil)
+	}
 }

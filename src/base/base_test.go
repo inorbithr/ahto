@@ -119,3 +119,26 @@ func TestGetInfoBuildNames(t *testing.T) {
 		t.Error("the source record was changed")
 	}
 }
+
+// With names hidden the entries are merged per kind, so the number of entries does not count
+// repositories: counts added, latest times, worst outcome.
+func TestWithoutNamesMergesPerKind(t *testing.T) {
+	in := []*basev1.BuildHealth{
+		{Kind: "search_index", Name: "a", FailuresSinceStart: 2, ConsecutiveFailures: 1, LastOk: "2026-12-10T10:00:00Z", LastFailure: "2026-12-10T11:00:00Z", LastOutcome: "other"},
+		{Kind: "warm_chain", Name: "a", LastOutcome: "ok"},
+		{Kind: "search_index", Name: "b", FailuresSinceStart: 3, ConsecutiveFailures: 3, LastOk: "2026-12-10T09:00:00Z", LastFailure: "2026-12-10T12:00:00Z", LastOutcome: "spill_cap"},
+		{Kind: "search_index", Name: "c", LastOk: "2026-12-10T10:30:00Z", LastOutcome: "ok"},
+	}
+	got := WithoutNames(in, false)
+	if len(got) != 2 || got[0].GetKind() != "search_index" || got[1].GetKind() != "warm_chain" {
+		t.Fatalf("entries = %v, want one per kind", got)
+	}
+	m := got[0]
+	if m.GetName() != "" || m.GetFailuresSinceStart() != 5 || m.GetConsecutiveFailures() != 4 || m.GetLastOk() != "2026-12-10T10:30:00Z" ||
+		m.GetLastFailure() != "2026-12-10T12:00:00Z" || m.GetLastOutcome() != "spill_cap" {
+		t.Errorf("merged = %v", m)
+	}
+	if len(in) != 4 || in[0].GetName() != "a" || in[0].GetFailuresSinceStart() != 2 {
+		t.Error("the source record was changed")
+	}
+}

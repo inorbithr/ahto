@@ -2946,3 +2946,12 @@ An independent read held the PR again. Found, decided, built:
   after the grace), a plain 503 (no wait), a hung host (ends near the grace), unix socket forms
   and a dead socket.
 - **Not run.** The full `-race` suites; no live run.
+
+Third pass (2026-12-10, #1421): a cache hit now clears a failure only when the served index is
+the head's of the current state (`recordServed`), so a hit for an older commit or an older state
+leaves a failed head build failed (`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`). With names
+hidden, `base.WithoutNames` merges entries per kind (counts added, latest times, worst outcome),
+so the number of entries does not count repositories (`TestWithoutNamesMergesPerKind`); the
+probe, which has no session on a sign-in gateway, therefore sees per-kind sums. The Ansible
+unit leaves a listen value with a scheme (`http://`, `https://`) or a unix socket as it is and
+prefixes `http://` only to a bare host and port (checked in `scripts/health-probe-test.sh`).

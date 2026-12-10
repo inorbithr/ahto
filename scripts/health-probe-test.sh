@@ -169,5 +169,20 @@ verbose ",\"index_builds\":[$(build search_index demo 2 2 "$(ago 1)" "$(ago 0)" 
 expect "a rule alerts over the unix socket too" 1 "search_index demo (2 in a row, spill_cap)" "" "unix:$sock"
 kill "$usrv" 2>/dev/null; wait "$usrv" 2>/dev/null
 AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a dead unix socket alerts" 1 "/healthz answered 000 twice" "" "unix:$sock"
+# The Ansible unit passes AHTO_PROBE_URL as http://<listen> only for a bare host:port; a listen
+# value that has a scheme (http://, https://) or is a unix socket (unix:, /path) goes unchanged.
+# The test reads the pattern out of the template, so the template is what is checked.
+tpl=deploy/ansible/roles/ahto/templates/ahto-health-probe.service.j2
+pat=$(sed -n "s/.*is match('\(.*\)') else.*/\1/p" "$tpl")
+if [[ -z $pat ]]; then
+	echo "health-probe-test: FAIL no scheme pattern in $tpl" >&2; fails=$((fails + 1))
+else
+	for l in "http://127.0.0.1:8080:keep" "https://ahto.example:443:keep" "unix:/run/ahto.sock:keep" "unix:///run/ahto.sock:keep" "/run/ahto.sock:keep" "127.0.0.1:8080:prefix" ":8080:prefix" "[::]:8080:prefix"; do
+		v=${l%:*}; want=${l##*:}; got=prefix
+		[[ $v =~ $pat ]] && got=keep
+		[[ $got == "$want" ]] && echo "health-probe-test: ok unit URL for listen $v is $want" \
+			|| { echo "health-probe-test: FAIL unit URL for listen $v: $got, want $want" >&2; fails=$((fails + 1)); }
+	done
+fi
 ((fails == 0)) || { echo "health-probe-test: $fails failed" >&2; exit 1; }
 echo "health-probe-test: all passed"

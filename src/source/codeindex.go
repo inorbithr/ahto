@@ -531,8 +531,8 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	if v == nil || err != nil {
 		return nil, err
 	}
-	if !built.Load() { // served from the cache: the index works, so an earlier failure is over
-		s.builds.Record("code_index", r.Row.DisplayName, nil)
+	if !built.Load() {
+		s.recordServed(ctx, st, r, commit, "code_index")
 	}
 	return v.(*codeIndex), nil
 }
