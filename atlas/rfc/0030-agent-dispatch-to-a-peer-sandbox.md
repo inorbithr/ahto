@@ -1684,3 +1684,16 @@ within `memory.max`), checks that a second guest of 512 MiB is refused with `san
 (2 x (512 + 128) MiB is over 1024), then sends SIGTERM to the host with the first guest alive and
 checks that it stops within `HostStopTimeout` and leaves no guest group, parent group, folder or
 VMM process. `TestLiveHost` and it share `liveHostOptions`.
+
+Added 2026-12-11, same update: the live test `TestLiveHostKilledSweep`
+(`src/sandbox/firecracker/live_host_kill_linux_test.go`) covers the SIGKILLed host. The host runs
+as a child process (a copy of the test binary running `TestLiveHostKillChild`, so the kill does not
+take the test with it) with one live guest held by the same user gateway as `TestLiveHostParentCap`
+(`startLiveCapGateway`, now shared). The test records the VMM processes, kills the host with
+SIGKILL, sets the parent group's `memory.max` and `pids.max` to `max`, starts a new host on the
+same folder and parent group, and checks that the guest group, the jail folder and the VMM process
+are gone and the parent limits are written again; then it stops the new host and checks nothing is
+left. Open item: it is written and lint-clean but has not run yet, since no Linux test host with
+KVM was available in this session; the first run is the CI job `firecracker root tests`. The CI
+PASS loop in `sandbox.yml` does not name it, so it will not count until a separate workflow
+change adds `TestLiveHostKilledSweep` and `TestLiveHostParentCap` to it.

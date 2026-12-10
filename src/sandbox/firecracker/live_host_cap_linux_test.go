@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -95,60 +96,8 @@ func TestLiveHostParentCap(t *testing.T) {
 		t.Fatalf("pids.max of the parent group is %d, the default says %d", got, want)
 	}
 
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := filepath.Join(img.Dir, "gateway-cap.test")
-	b, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(gw, b, 0o755); err != nil { //nolint:gosec // the test binary, run by the user
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, gw, "-test.run=^TestLiveHostCapGateway$", "-test.v", "-test.count=1")
-	cmd.Dir = img.Dir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + img.Dir, liveGatewaySocket + "=" + o.Socket, liveCapGroup + "=" + pdir}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	out := &syncBuf{}
-	ready := make(chan bool, 1)
-	var scanned sync.WaitGroup
-	scanned.Add(1)
-	go func() {
-		defer scanned.Done()
-		sc := bufio.NewScanner(pipe)
-		ok := false
-		for sc.Scan() {
-			_, _ = out.Write([]byte(sc.Text() + "\n"))
-			if !ok && strings.Contains(sc.Text(), liveCapReady) {
-				ok = true
-				ready <- true
-			}
-		}
-		if !ok {
-			ready <- false
-		}
-	}()
-	if !<-ready {
-		scanned.Wait()
-		_ = cmd.Wait()
-		t.Fatalf("the gateway failed before its guest was ready:\n%s", out.String())
-	}
+	gw := startLiveCapGateway(t, img, o.Socket, pdir, uid, gid)
+	cmd, in, out, scanned := gw.cmd, gw.in, gw.out, gw.scanned
 
 	// One guest group under the parent while the guest runs.
 	es, err := os.ReadDir(pdir)
@@ -208,6 +157,77 @@ func TestLiveHostParentCap(t *testing.T) {
 			t.Errorf("a process of the host is left: %s: %q", p, bytes.ReplaceAll(b, []byte{0}, []byte(" ")))
 		}
 	}
+}
+
+// liveCapGateway is a running TestLiveHostCapGateway child: its guest is up and it holds
+// it until in closes.
+type liveCapGateway struct {
+	cmd     *exec.Cmd
+	in      io.WriteCloser
+	out     *syncBuf
+	scanned *sync.WaitGroup
+}
+
+// startLiveCapGateway copies the test binary into img.Dir, runs TestLiveHostCapGateway
+// from it as uid, and returns once it printed liveCapReady. It fails t if it did not.
+func startLiveCapGateway(t *testing.T, img fctest.Image, socket, pdir string, uid, gid int) liveCapGateway {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := filepath.Join(img.Dir, "gateway-cap.test")
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gw, b, 0o755); err != nil { //nolint:gosec // the test binary, run by the user
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, gw, "-test.run=^TestLiveHostCapGateway$", "-test.v", "-test.count=1")
+	cmd.Dir = img.Dir
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + img.Dir, liveGatewaySocket + "=" + socket, liveCapGroup + "=" + pdir}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	out := &syncBuf{}
+	ready := make(chan bool, 1)
+	scanned := &sync.WaitGroup{}
+	scanned.Add(1)
+	go func() {
+		defer scanned.Done()
+		sc := bufio.NewScanner(pipe)
+		ok := false
+		for sc.Scan() {
+			_, _ = out.Write([]byte(sc.Text() + "\n"))
+			if !ok && strings.Contains(sc.Text(), liveCapReady) {
+				ok = true
+				ready <- true
+			}
+		}
+		if !ok {
+			ready <- false
+		}
+	}()
+	if !<-ready {
+		scanned.Wait()
+		_ = cmd.Wait()
+		t.Fatalf("the gateway failed before its guest was ready:\n%s", out.String())
+	}
+
+	return liveCapGateway{cmd: cmd, in: in, out: out, scanned: scanned}
 }
 
 // TestLiveHostCapGateway is the gateway half of TestLiveHostParentCap, run as an ordinary

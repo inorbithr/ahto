@@ -238,12 +238,12 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 
 ## Live Firecracker tests
 
-Four tests boot real microVMs and are skipped unless `AHTO_FIRECRACKER_LIVE=1`:
-`TestLive`, `TestLiveHost` and `TestLiveHostParentCap` (the parent cgroup's caps, a refused
-second guest and the host's SIGTERM stop) in `src/sandbox/firecracker`, and `TestDispatchLive` in
+Five tests boot real microVMs and are skipped unless `AHTO_FIRECRACKER_LIVE=1`:
+`TestLive`, `TestLiveHost`, `TestLiveHostParentCap` (the parent cgroup's caps, a refused
+second guest and the host's SIGTERM stop) and `TestLiveHostKilledSweep` (a SIGKILLed host and the next start's sweep) in `src/sandbox/firecracker`, and `TestDispatchLive` in
 `src/agent` (another package, so a `-run` on the first one skips it). They need a Linux host
 with KVM, root and the image from `mise run sandbox:image`
-([host requirements](agents.md#host-requirements)). Run all four with:
+([host requirements](agents.md#host-requirements)). Run all five with:
 
 ```sh
 AHTO_SANDBOX_NPM=scripts/sandbox-npm mise run sandbox:image
