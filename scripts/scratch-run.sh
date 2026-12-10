@@ -335,7 +335,8 @@ unset GOBIN
 if [ "$os" = Linux ]; then
     probe="scratch-run-probe-$runid"
     v=
-    if command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+    # SCRATCH_RUN_NO_SYSTEMD=1 skips the user scope, so a test can reach the cgroup v2 path on a host that has both.
+    if [ -z "${SCRATCH_RUN_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
         v=$(systemd-run --user --scope --quiet --unit="$probe" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -- \
             systemctl --user show "$probe.scope" -p MemoryMax --value 2>/dev/null)
     fi

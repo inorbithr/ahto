@@ -70,6 +70,7 @@ jobs:
       - name: test (expects cgroup-v2, in a delegated scope)
         env:
           SCRATCH_EXPECT_MEM: cgroup-v2
+          SCRATCH_RUN_NO_SYSTEMD: "1" # the runner has a user manager; this job is for the path below it
         run: |
           export RUNNER_UID="$(id -u)" RUNNER_GID="$(id -g)" RUNNER_HOME="$HOME"
           # The inner script is a file: systemd-run expands $ in its arguments.
@@ -86,5 +87,5 @@ jobs:
           HOME=$RUNNER_HOME exec setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --init-groups \
             scripts/scratch-run-test.sh
           INNER
-          sudo --preserve-env=SCRATCH_EXPECT_MEM,GITHUB_WORKSPACE,PATH,RUNNER_UID,RUNNER_GID,RUNNER_HOME \
+          sudo --preserve-env=SCRATCH_RUN_NO_SYSTEMD,SCRATCH_EXPECT_MEM,GITHUB_WORKSPACE,PATH,RUNNER_UID,RUNNER_GID,RUNNER_HOME \
             systemd-run --scope --quiet -p Delegate=yes -- bash "$RUNNER_TEMP/cg.sh"
