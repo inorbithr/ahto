@@ -24,7 +24,8 @@ import { homeRepos, usePins } from "../pins.ts";
 import {
   feedNotice,
   feedsState,
-  feedsCheck,
+  feedsTile,
+  feedsTileText,
   feedFailed,
   gradeLetter,
   LEVELS,
@@ -305,11 +306,11 @@ const feedPosture = (all: readonly RepoPosture[] | null | undefined) => {
   return (state && feedNotice(state) && all?.find((x) => x.p?.feeds === state)?.p) || null;
 };
 
-/** The repositories' feeds state as one, the same one the Security lens reads (the postures are cached, so no
- *  new request): what the feeds tiles, Security status and Known exploited agree on. */
-function useFeedState(repos: RepoLake[]) {
+/** The gateway's feeds check for the lake's advisory feeds, read from the postures the other tiles read (cached,
+ *  so no new request): the tile and panel show its level and answer as they are. */
+function useFeedsTile(repos: RepoLake[]) {
   const all = usePostures(repos);
-  return feedsState((all.data ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds, synced: ms(x.p.feedsSynced) }] : [])));
+  return feedsTile(all.data ? all.data.map((x) => x.p) : null);
 }
 
 function KStatus({ repos }: { repos: RepoLake[] }) {
@@ -340,17 +341,16 @@ function KStatus({ repos }: { repos: RepoLake[] }) {
 }
 
 function KSources({ repos }: { repos: RepoLake[] }) {
-  const now = useNow(60_000);
   const { feeds, error } = useFeeds();
-  const state = useFeedState(repos);
-  const check = feeds ? feedsCheck(feeds, now, state) : null;
+  const tile = useFeedsTile(repos);
+  const check = tile.kind === "check" ? tile.check : null;
   const ok = feeds?.filter((f) => f.status !== "failed").length ?? 0;
   return (
     <Kpi
       label="Advisory feeds"
       value={feeds ? `${ok}/${feeds.length}` : error ? "—" : "…"}
       level={check?.level}
-      sub={check ? check.answer : error ? "Could not read the feeds" : "Reading the feeds"}
+      sub={feedsTileText(tile, !!error && !feeds)}
       onOpen={go(advisoriesAt(repos))}
     />
   );
@@ -692,10 +692,9 @@ function PKev({ repos }: { repos: RepoLake[] }) {
 function PSources({ repos }: { repos: RepoLake[] }) {
   const now = useNow(60_000);
   const { feeds, error } = useFeeds();
-  const state = useFeedState(repos);
-  const check = feeds ? feedsCheck(feeds, now, state) : null;
+  const tile = useFeedsTile(repos);
   return (
-    <Panel title="Advisory feeds" description={check?.answer} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
+    <Panel title="Advisory feeds" description={tile.kind === "check" || tile.kind === "older" ? feedsTileText(tile, false) : undefined} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
       {error && !feeds ? (
         <Quiet>Could not read the feeds. Reload the page to try again.</Quiet>
       ) : !feeds ? (

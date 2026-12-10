@@ -22,7 +22,6 @@ import {
   epssBands,
   feedFailed,
   feedNotice,
-  feedsCheck,
   feedsState,
   underFeeds,
   foldersLine,
@@ -157,17 +156,6 @@ test("parseCvss: v3.1 and v4.0 base metrics in words, the worst values flagged, 
   assert.equal(parseCvss("CVSS:3.1/XX:Q"), null);
 });
 
-test("feedsCheck: the row limits (older gateway), fresh within a week, watch past it, at risk past a month", () => {
-  const now = Date.UTC(2026, 10, 25);
-  const day = 86_400_000;
-  const feeds = feedsCheck([{ name: "osv:Go", status: "ok", fetched: now - day / 2 }, { name: "kev", status: "ok", fetched: now - 2 * day }], now);
-  assert.deepEqual([feeds.level, feeds.answer], ["good", "Oldest feed 2 d old"]);
-  assert.equal(feedsCheck([{ name: "kev", status: "error", fetched: now }], now).level, "watch");
-  assert.equal(feedsCheck([{ name: "kev", status: "ok", fetched: now - 8 * day }], now).level, "watch");
-  assert.equal(feedsCheck([{ name: "kev", status: "ok", fetched: now - 31 * day }], now).level, "risk");
-  assert.equal(feedsCheck([], now).level, "unchecked");
-});
-
 test("epssBands: each EPSS band is its floor's counts less the floor above's, never below 0", () => {
   const z = { critical: 0, high: 0, medium: 0, low: 0, none: 0, unknown: 0 };
   const got = epssBands([
@@ -264,19 +252,6 @@ test("underFeeds: never green under never-synced or stale feeds", () => {
   assert.equal(underFeeds("risk", FeedState.NEVER_SYNCED), "risk");
 });
 
-test("feedsCheck: the posture's feeds state is the rule, the rows only add failures; no state falls back to the row limits", () => {
-  const ok = [{ name: "osv:Go", status: "ok", fetched: 0 }];
-  const now = 100 * 86_400_000;
-  const never = feedsCheck([], now, { feeds: FeedState.NEVER_SYNCED });
-  assert.deepEqual([never.level, never.answer], ["unchecked", "Never synced"]);
-  assert.equal(feedsCheck(ok, now, { feeds: FeedState.STALE, synced: now - 9 * 86_400_000 }).level, "watch");
-  assert.match(feedsCheck([{ name: "kev", status: "failed", fetched: 0 }], now, { feeds: FeedState.STALE }).why, /failed: kev/);
-  // 100 days old by the rows, but the server says synced (its own feed_max_age): the server wins.
-  assert.equal(feedsCheck(ok, now, { feeds: FeedState.SYNCED }).level, "good");
-  assert.equal(feedsCheck(ok, now, { feeds: FeedState.UNSPECIFIED }).level, "risk");
-  assert.equal(feedsCheck(ok, now).level, "risk");
-});
-
 test("feedsState: one state for many postures, never synced first, none when no posture says", () => {
   const S = FeedState;
   assert.equal(feedsState([]), undefined);
@@ -286,21 +261,11 @@ test("feedsState: one state for many postures, never synced first, none when no 
   assert.deepEqual(feedsState([{ feeds: S.SYNCED, synced: 7 }, { feeds: S.UNSPECIFIED }]), { feeds: S.SYNCED, synced: 7 });
 });
 
-test("feedFailed: ok and unchanged (a 304) are healthy, failed or an error is not; feedsCheck counts only those", () => {
+test("feedFailed: ok and unchanged (a 304) are healthy, failed or an error is not", () => {
   assert.deepEqual(
     [{ status: "ok" }, { status: "unchanged", error: "" }, { status: "failed" }, { status: "unchanged", error: "boom" }, { status: "ok", error: "late" }, { status: "" }].map(feedFailed),
     [false, false, true, true, true, false],
   );
-  const now = 10 * 86_400_000;
-  const rows = [
-    { name: "epss", status: "unchanged", error: "", fetched: now },
-    { name: "kev", status: "unchanged", fetched: now },
-    { name: "osv:Go", status: "ok", fetched: now },
-  ];
-  assert.deepEqual([feedsCheck(rows, now).level, feedsCheck(rows, now).answer], ["good", "3 feeds fresh"]);
-  assert.equal(feedsCheck(rows, now, { feeds: FeedState.SYNCED }).level, "good");
-  const bad = feedsCheck([...rows, { name: "osv:npm", status: "failed", error: "timeout", fetched: now }], now);
-  assert.deepEqual([bad.level, bad.answer, bad.why], ["watch", "1 of 4 feeds failed", "failed: osv:npm"]);
 });
 
 // ── Finding.records: the matched advisory record and a disagreeing range (issue 1390) ──

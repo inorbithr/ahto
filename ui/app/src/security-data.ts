@@ -255,7 +255,7 @@ export function underFeeds(level: Level, feeds: FeedState | undefined): Level {
 
 /** The feeds state of a set of postures (one per repository) as one: never synced beats stale beats synced,
  *  with the latest check the stale or synced ones name; undefined when no posture says (none read, or an older
- *  gateway that sends no state), so the row-based rule of `feedsCheck` applies. */
+ *  gateway that sends no state), so the tile reads it as an older server (`feedsTile`). */
 export function feedsState(list: readonly { feeds: FeedState; synced?: number }[]): { feeds: FeedState; synced?: number } | undefined {
   for (const state of [FeedState.NEVER_SYNCED, FeedState.STALE, FeedState.SYNCED]) {
     const of = list.filter((x) => x.feeds === state);
@@ -336,46 +336,33 @@ export function postureView(p: GetPostureResponse | null, error?: string | null)
   }
 }
 
+/** The words under the feeds tile: the gateway's answer, or why there is none. `feedsUnread` is the feed rows' own read failing. */
+export const feedsTileText = (t: FeedsTile, feedsUnread: boolean): string =>
+  t.kind === "check" ? t.check.answer : t.kind === "older" ? OLDER_SERVER_TEXT : t.kind === "error" ? "Could not read the security checks" : feedsUnread ? "Could not read the feeds" : "Reading the feeds";
+
 /** Whether a feed's last sync failed. GetSources says `ok`, `unchanged` (the feed answered 304 Not Modified:
  *  fetched fine, nothing new) or `failed`; an unchanged feed is healthy, and a row with an error is not. */
 export const feedFailed = (s: { status: string; error?: string }): boolean =>
   !!s.error || (s.status !== "" && s.status !== "ok" && s.status !== "unchanged");
 
-const DAY = 86_400_000;
-/** Whether the advisory data can be trusted: every feed synced without an error and none older than 7 days
- *  (older than 30 days is at risk). `fetched` is each feed's last sync, ms. */
-export function feedsCheck(
-  feeds: readonly { name: string; status: string; error?: string; fetched?: number }[],
-  now: number,
-  state?: { feeds: FeedState; synced?: number },
-): Check {
-  const base = { key: "feeds", name: "Advisory data" };
-  // The server's feeds state (lake.security.feed_max_age) is the rule when the gateway sends it; the rows
-  // only add which feed failed. Without it (an older gateway) the row-based limits below apply.
-  const n = state && feedNotice(state.feeds, state.synced);
-  const failedNames = feeds.filter(feedFailed).map((f) => f.name);
-  if (n) {
-    const answer = state.feeds === FeedState.STALE ? "Stale" : "Never synced";
-    return { ...base, level: n.level, answer, why: [n.title, `run ${n.command}`, failedNames.length ? `failed: ${failedNames.join(", ")}` : ""].filter(Boolean).join(" · ") };
+/** What Home's Advisory feeds tile says about the advisory data, from the postures read for the repositories
+ *  (null while they are read). The feeds check is lake-wide: the gateway builds it from the lake's feed
+ *  table (src/source/posture.go, feedInfo), so every repository's posture carries the same one and the first
+ *  that has it is used. The level, answer and words are the gateway's, never recomputed:
+ *  - reading: the postures are not read yet; error: none could be read;
+ *  - older: a posture was read but has no feeds check (a gateway older than the page): the state `postureView` calls older;
+ *  - check: the gateway's feeds check. */
+export type FeedsTile = { kind: "reading" | "error" | "older" } | { kind: "check"; check: Check };
+
+export function feedsTile(postures: readonly (GetPostureResponse | null)[] | null): FeedsTile {
+  if (!postures) return { kind: "reading" };
+  const read = postures.filter((p): p is GetPostureResponse => !!p);
+  if (!read.length) return { kind: "error" };
+  for (const p of read) {
+    const check = gatewayChecks(p).find((c) => c.key === "feeds");
+    if (check) return { kind: "check", check };
   }
-  if (state?.feeds === FeedState.SYNCED && feeds.length) {
-    const days = Math.floor((now - Math.min(...feeds.map((f) => f.fetched ?? 0))) / DAY);
-    const ago = days >= 1 ? `${days} days` : "less than a day";
-    return failedNames.length
-      ? { ...base, level: "watch", answer: `${failedNames.length} of ${feeds.length} feeds failed`, why: `failed: ${failedNames.join(", ")}` }
-      : { ...base, level: "good", answer: days >= 1 ? `Oldest feed ${days} d old` : `${feeds.length} feeds fresh`, why: `${feeds.length} feeds synced, the oldest ${ago} ago` };
-  }
-  if (!feeds.length) return { ...base, level: "unchecked", answer: "No feeds synced", why: "ahto has not synced OSV, KEV or EPSS yet" };
-  const failed = feeds.filter(feedFailed);
-  const oldest = Math.min(...feeds.map((f) => f.fetched ?? 0));
-  const age = now - oldest;
-  const days = Math.floor(age / DAY);
-  const level: Level = age > 30 * DAY ? "risk" : failed.length || age > 7 * DAY ? "watch" : "good";
-  const answer = failed.length ? `${failed.length} of ${feeds.length} feeds failed` : days >= 1 ? `Oldest feed ${days} d old` : `${feeds.length} feeds fresh`;
-  const why = failed.length
-    ? `failed: ${failed.map((f) => f.name).join(", ")}`
-    : `${feeds.length} feeds synced, the oldest ${days >= 1 ? `${days} days` : "less than a day"} ago`;
-  return { ...base, level, answer, why };
+  return { kind: "older" };
 }
 
 /** What the security views say when the advisory feeds cannot back a grade: never synced is grey (unchecked),
