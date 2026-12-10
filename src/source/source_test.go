@@ -1452,6 +1452,62 @@ func TestWarmedWaitsForServingState(t *testing.T) {
 	}
 }
 
+// TestWarmedNotClosedUnderColdSwap: the warm-up of the serving state ends between swap's
+// look at Warmed and the publish of the new state. Warmed may close (the serving state was
+// warm), but then the new state must not be cold: a cold state published with Warmed already
+// closed would open the gate while its heads load (#1424). The hook forces that window.
+func TestWarmedNotClosedUnderColdSwap(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	f.srv.warming.Store(true)
+	old := f.srv.peek()
+	old.users.Add(1)
+	swapHook = func() {
+		swapHook = nil
+		f.srv.warmHeads(old) // the old state's warm-up ends here
+	}
+	t.Cleanup(func() { swapHook = nil })
+	gittest.Commit(t, f.w, "race.txt", "race\n", "a file mid-swap")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if swapHook != nil {
+		t.Fatal("the hook did not run: no swap")
+	}
+	cur := f.srv.peek()
+	if cur == old {
+		t.Fatal("the crawl made no new manifest")
+	}
+	select {
+	case <-f.srv.Warmed():
+		if cur.cold.Load() {
+			t.Fatal("Warmed closed while the published state is cold")
+		}
+	default:
+	}
+}
+
+// TestHeadLoadRestartsCounted: each manifest that replaces a state whose heads still load
+// counts one restart (logged as "source: head load restarted by a new manifest").
+func TestHeadLoadRestartsCounted(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	f.srv.warming.Store(true)
+	old := f.srv.peek()
+	old.cold.Store(true)
+	old.users.Add(1) // holds old's retire: the next warm-ups wait, so the states stay cold
+	t.Cleanup(old.users.Done)
+	for i := 1; i <= 2; i++ {
+		gittest.Commit(t, f.w, fmt.Sprintf("r%d.txt", i), "x\n", "restart")
+		crawlInto(t, f.s, f.w, true)
+		if err := f.srv.refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.srv.restarts.Load(); got != int64(i) {
+			t.Fatalf("restarts after manifest %d = %d", i, got)
+		}
+	}
+}
+
 // TestColdSQLOverHeads: client SQL that reads head_reach or commits_of answers stillReading
 // while the heads load (the table holds rows for the repositories filled so far only); SQL
 // over the crawled tables answers.

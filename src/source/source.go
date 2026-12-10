@@ -120,6 +120,8 @@ type Server struct {
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
+	// restarts counts the manifests that replaced a state whose heads were still loading.
+	restarts atomic.Int64
 	// warmed closes once the heads of the first manifest are loaded (warmHeads), or at once
 	// when Start finds no lake: `ahto serve` opens its port after it, so the first calls
 	// find every default branch head ready (Warmed).
@@ -473,44 +475,62 @@ func (s *Server) feedsVersion() string {
 	return ""
 }
 
+// swapHook, when set by a test, runs in swap before the new state is published.
+var swapHook func()
+
 // swap makes st current and retires the state it replaces once its calls are done.
 func (s *Server) swap(st *state) {
 	if st.engine != nil {
 		// Repositories whose refs did not change keep the head_reach rows the state
 		// being replaced filled: the warm-up walks only the rest.
-		old := s.peek()
-		if old != nil {
+		if old := s.peek(); old != nil {
 			st.engine.InheritHeads(old.engine)
 		}
-		// A one-shot command (ahto function call, query sql) opens the lake on its first call
-		// and never Starts: it reads one repository and exits, so walking the heads of every
-		// repository beside its query only slows it (a CPU profile of explain_symbol
-		// section=definition, 2026-12-07, Study 0058). Only Start warms.
-		if s.warming.Load() {
-			select {
-			case <-s.warmed:
-			default:
-				st.cold.Store(true) // the first heads of this start are still loading
-			}
-			st.users.Add(1) // retire waits for the warm-up as for a call
-			go func() {
-				// The warm-up is what fills the new engine's memory: it starts once the
-				// engine it replaces is closed, so the two do not both count against
-				// query_memory (#1089).
-				if old != nil && old.retired != nil {
-					select {
-					case <-old.retired:
-					case <-st.gone:
-					}
-				}
-				s.warmHeads(st)
-			}()
-		}
 	}
+	// cold, the publish and warmHeads' "is this the serving state" check are one step under
+	// s.mu: a warm-up of the state being replaced that ends between the two would close Warmed
+	// while the new, cold state is published (#1424). swapHook is a test seam for that window.
+	if swapHook != nil {
+		swapHook()
+	}
+	// A one-shot command (ahto function call, query sql) opens the lake on its first call
+	// and never Starts: it reads one repository and exits, so walking the heads of every
+	// repository beside its query only slows it (a CPU profile of explain_symbol
+	// section=definition, 2026-12-07, Study 0058). Only Start warms.
+	warm := st.engine != nil && s.warming.Load()
+	restarted := false
 	s.mu.Lock()
 	old := s.cur
+	if warm {
+		select {
+		case <-s.warmed:
+		default:
+			st.cold.Store(true) // the first heads of this start are still loading
+			restarted = old != nil && old.cold.Load()
+		}
+		st.users.Add(1) // retire waits for the warm-up as for a call
+	}
 	s.cur = st
 	s.mu.Unlock()
+	if restarted {
+		// No cap: a sync loop that keeps postponing readiness shows in this line (#1424).
+		s.logger.Info().Int64("restarts", s.restarts.Add(1)).Int64("manifest_seq", st.seq).
+			Msg("source: head load restarted by a new manifest")
+	}
+	if warm {
+		go func() {
+			// The warm-up is what fills the new engine's memory: it starts once the
+			// engine it replaces is closed, so the two do not both count against
+			// query_memory (#1089).
+			if old != nil && old.retired != nil {
+				select {
+				case <-old.retired:
+				case <-st.gone:
+				}
+			}
+			s.warmHeads(st)
+		}()
+	}
 	if st.engine == nil && s.warming.Load() {
 		s.warmDone(nil) // no engine to warm: nothing left for Warmed to wait for
 	}
@@ -533,7 +553,10 @@ func (s *Server) warmHeads(st *state) {
 		// serving may close warmed: a warm-up that was replaced by a second manifest (cold
 		// itself) must not release the callers that wait for Warmed (queryservice.Serve,
 		// serve --stdio, the bench) while the serving state is still reading its heads.
-		if s.warming.Load() && s.peek() == st {
+		// The check and the close are one step under s.mu, as swap's publish is (#1424).
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.warming.Load() && s.cur == st {
 			s.warmDone(st)
 		}
 	}()
