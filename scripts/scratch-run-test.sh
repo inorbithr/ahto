@@ -66,13 +66,20 @@ over=$(($(peak peak_disk) - 50))
 echo "disk overshoot: ${over} MB past a 50 MB cap (writer ~100 MB/s, poll 0.5 s)"
 [ "$over" -le 150 ] || fail "disk: overshoot $over MB is more than 3 ticks of the writer"
 alldead
-# Linux only: one huge file hits RLIMIT_FSIZE (the per-file bound) at the cap, long before 300 MB.
-# dd is the command itself (exec), so its own death by SIGXFSZ is the status: 128 + 25 = 153.
+# Linux only, two parts. (1) The script applies RLIMIT_FSIZE at the disk cap on every path: the
+# command prints its own limit (`ulimit -f`, in KB, and /proc/self/limits, in bytes) from inside the
+# scope or cgroup. (2) A write that hits a per-file limit dies of SIGXFSZ: status 128 + 25 = 153,
+# cap=disk. The limit in part 2 is set by the command itself (20 MB) and is far below the disk cap
+# (200 MB), so the 0.5 s disk watcher can never fire first; with the limit equal to the cap the
+# directory's own blocks push du over the cap and the watcher races SIGXFSZ (status 137 or 153).
 if [ "$os" = Linux ]; then
-    run fsize --disk 50M --time 30s -- bash -c 'echo $$ >>"$P"; exec dd if=/dev/zero of="$TMPDIR/big" bs=1048576 count=300 2>/dev/null'
+    rm -f "$P.lim"
+    run fsizeset --disk 50M --time 30s -- bash -c 'echo $$ >>"$P"; { ulimit -f; awk "/^Max file size/ {print \$4}" /proc/self/limits; } >"$P.lim"'
+    [ "$(sed -n 1p "$P.lim")" = 51200 ] || fail "fsizeset: ulimit -f is '$(sed -n 1p "$P.lim")', want 51200 (KB)"
+    [ "$(sed -n 2p "$P.lim")" = 52428800 ] || fail "fsizeset: /proc/self/limits has '$(sed -n 2p "$P.lim")', want 52428800"
+    run fsize --disk 200M --time 30s -- bash -c 'echo $$ >>"$P"; ulimit -f 20480; exec dd if=/dev/zero of="$TMPDIR/big" bs=1048576 count=100 2>/dev/null'
     want "status=153"; want "cap=disk"; [ "$rc" -eq 71 ] || fail "fsize: exit $rc"
-    echo "fsize overshoot: $(($(peak peak_disk) - 50)) MB"
-    [ "$(peak peak_disk)" -le 51 ] || fail "fsize: the per-file limit did not hold: $line"
+    [ "$(peak peak_disk)" -le 21 ] || fail "fsize: the per-file limit did not hold: $line"
 fi
 
 # Memory: allocates 300 MB in 10 MB steps with no pause, against a 100 MB cap, then writes the
