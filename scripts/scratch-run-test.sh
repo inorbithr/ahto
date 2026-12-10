@@ -88,7 +88,7 @@ try:
     for _ in range(30):
         b.append(b"x" * 10_000_000)
 except MemoryError:
-    b = []
+    pass  # keep what was allocated: the watcher must still see it
 open(os.environ["P"] + ".reached", "w").write("1")
 time.sleep(60)'
 want "cap=memory"; want "folder=deleted"; [ "$rc" -eq 72 ] || fail "mem: exit $rc"
