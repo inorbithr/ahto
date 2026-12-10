@@ -120,6 +120,8 @@ type Server struct {
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
+	// restarts counts the manifests that replaced a state whose heads were still loading.
+	restarts atomic.Int64
 	// warmed closes once the heads of the first manifest are loaded (warmHeads), or at once
 	// when Start finds no lake: `ahto serve` opens its port after it, so the first calls
 	// find every default branch head ready (Warmed).
@@ -162,6 +164,13 @@ type state struct {
 	snaps string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
+	// cold is on while this state is the first one of a start and its heads are loading:
+	// a call that names a repository not yet in loaded answers Unavailable (repo) rather
+	// than reading it cold beside the warm-up. loaded holds the ids of the repositories
+	// whose head and default branch chain are in; headsLoaded counts them.
+	cold        atomic.Bool
+	loaded      sync.Map
+	headsLoaded atomic.Int32
 	// indexed is closed when the background build of the head files and authors is done.
 	indexed     chan struct{}
 	indexedOnce sync.Once
@@ -298,6 +307,32 @@ func (s *Server) warmDone(st *state) {
 		}
 		close(s.warmed)
 	})
+}
+
+// Loading says why the server cannot yet answer every call: "" once the heads of the first
+// manifest are loaded (Warmed), else how far the load is. A repository whose head is in
+// answers meanwhile; one that is not answers Unavailable (state.repo). /readyz reports it
+// (protocol.Options.NotReady), so `ahto serve` can open its port at once and a proxy or a
+// health check still waits for the heads.
+func (s *Server) Loading() string {
+	if !s.warming.Load() {
+		return "" // not started, or a one-shot command that never warms
+	}
+	st := s.peek()
+	if st != nil && st.engine != nil && st.cold.Load() {
+		// The serving state gates calls while it is cold, so readiness follows it: a second
+		// manifest that arrives during the first load is cold too, and /readyz stays 503.
+		return fmt.Sprintf("loading: reading the heads of the repositories (%d of %d)", st.headsLoaded.Load(), len(st.repos))
+	}
+	select {
+	case <-s.warmed:
+		return ""
+	default:
+	}
+	if st == nil || st.engine == nil {
+		return "loading: the lake is opening"
+	}
+	return "" // the state is warm; Warmed closes as its warm-up ends
 }
 
 // Close stops the polling, waits for the calls in flight and closes the engine and the
@@ -440,39 +475,65 @@ func (s *Server) feedsVersion() string {
 	return ""
 }
 
+// swapHook, when set by a test, runs in swap before the new state is published.
+var swapHook func()
+
 // swap makes st current and retires the state it replaces once its calls are done.
 func (s *Server) swap(st *state) {
 	if st.engine != nil {
 		// Repositories whose refs did not change keep the head_reach rows the state
 		// being replaced filled: the warm-up walks only the rest.
-		old := s.peek()
-		if old != nil {
+		if old := s.peek(); old != nil {
 			st.engine.InheritHeads(old.engine)
 		}
-		// A one-shot command (ahto function call, query sql) opens the lake on its first call
-		// and never Starts: it reads one repository and exits, so walking the heads of every
-		// repository beside its query only slows it (a CPU profile of explain_symbol
-		// section=definition, 2026-12-07, Study 0058). Only Start warms.
-		if s.warming.Load() {
-			st.users.Add(1) // retire waits for the warm-up as for a call
-			go func() {
-				// The warm-up is what fills the new engine's memory: it starts once the
-				// engine it replaces is closed, so the two do not both count against
-				// query_memory (#1089).
-				if old != nil && old.retired != nil {
-					select {
-					case <-old.retired:
-					case <-st.gone:
-					}
-				}
-				s.warmHeads(st)
-			}()
-		}
 	}
+	// cold, the publish and warmHeads' "is this the serving state" check are one step under
+	// s.mu: a warm-up of the state being replaced that ends between the two would close Warmed
+	// while the new, cold state is published (#1424). swapHook is a test seam for that window.
+	if swapHook != nil {
+		swapHook()
+	}
+	// A one-shot command (ahto function call, query sql) opens the lake on its first call
+	// and never Starts: it reads one repository and exits, so walking the heads of every
+	// repository beside its query only slows it (a CPU profile of explain_symbol
+	// section=definition, 2026-12-07, Study 0058). Only Start warms.
+	warm := st.engine != nil && s.warming.Load()
+	restarted := false
 	s.mu.Lock()
 	old := s.cur
+	if warm {
+		select {
+		case <-s.warmed:
+		default:
+			st.cold.Store(true) // the first heads of this start are still loading
+			restarted = old != nil && old.cold.Load()
+		}
+		st.users.Add(1) // retire waits for the warm-up as for a call
+	}
 	s.cur = st
 	s.mu.Unlock()
+	if restarted {
+		// No cap: a sync loop that keeps postponing readiness shows in this line (#1424).
+		s.logger.Info().Int64("restarts", s.restarts.Add(1)).Int64("manifest_seq", st.seq).
+			Msg("source: head load restarted by a new manifest")
+	}
+	if warm {
+		go func() {
+			// The warm-up is what fills the new engine's memory: it starts once the
+			// engine it replaces is closed, so the two do not both count against
+			// query_memory (#1089).
+			if old != nil && old.retired != nil {
+				select {
+				case <-old.retired:
+				case <-st.gone:
+				}
+			}
+			s.warmHeads(st)
+		}()
+	}
+	if st.engine == nil && s.warming.Load() {
+		s.warmDone(nil) // no engine to warm: nothing left for Warmed to wait for
+	}
 	if old != nil {
 		close(old.gone)
 		go old.retire()
@@ -487,7 +548,15 @@ func (s *Server) swap(st *state) {
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
 	defer func() {
-		if s.warming.Load() { // under Start: the first heads loaded open `ahto serve`'s port
+		st.cold.Store(false) // done, failed or replaced: no repository waits any longer
+		// Under Start: the first heads loaded open `ahto serve`'s port. Only the state that is
+		// serving may close warmed: a warm-up that was replaced by a second manifest (cold
+		// itself) must not release the callers that wait for Warmed (queryservice.Serve,
+		// serve --stdio, the bench) while the serving state is still reading its heads.
+		// The check and the close are one step under s.mu, as swap's publish is (#1424).
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.warming.Load() && s.cur == st {
 			s.warmDone(st)
 		}
 	}()
@@ -530,6 +599,9 @@ func (s *Server) warmHeads(st *state) {
 		defer func() { step("chain", r.Row.DisplayName, time.Since(t0)) }()
 		if err := r.WarmChain(ctx); s.recordWarm(ctx, "warm_chain", r.Row.DisplayName, err) {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
+		}
+		if _, dup := st.loaded.LoadOrStore(r.Row.RepoID, struct{}{}); !dup {
+			st.headsLoaded.Add(1)
 		}
 		return nil
 	}) != nil {
@@ -642,6 +714,31 @@ func (st *state) reposOf() []*query.Repo {
 		repos = append(repos, r)
 	}
 	return repos
+}
+
+// liveRepos is the repositories with a snapshot that a read of every repository may use, by
+// name, and whether some are still cold: while the first heads of a start load, only the
+// repositories whose head is in are returned, and cold is true. A caller that answers for
+// every repository (a search, a holder lookup) answers stillReading while cold rather than
+// give a complete-looking answer from some, and never keeps a result computed then; the
+// board lists the others without reading them. cold is false once the heads are loaded,
+// and then every repository with a snapshot is returned.
+func (st *state) liveRepos() (repos []*query.Repo, cold bool) {
+	isCold := st.cold.Load()
+	for _, row := range st.live {
+		r, ok := st.repos[row.RepoID]
+		if !ok {
+			continue
+		}
+		if isCold {
+			if _, ok := st.loaded.Load(row.RepoID); !ok {
+				cold = true
+				continue
+			}
+		}
+		repos = append(repos, r)
+	}
+	return repos, cold
 }
 
 // untilGone returns a context that ends when the state is replaced or cancel is called.
@@ -776,7 +873,20 @@ func (st *state) repo(name string) (*query.Repo, error) {
 		}
 		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), map[string]string{"repo": name})
 	}
+	if err := st.warmOf(row.RepoID, row.DisplayName); err != nil {
+		return nil, err
+	}
 	return r, nil
+}
+
+// warmOf is stillReading while the state is cold and the head of repository id is not in.
+func (st *state) warmOf(id, name string) error {
+	if st.cold.Load() {
+		if _, ok := st.loaded.Load(id); !ok {
+			return stillReading("the head of " + name)
+		}
+	}
+	return nil
 }
 
 // repoAt is repo, except that a request that names no repository but a commit id while
@@ -796,6 +906,9 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 		return nil, ambiguousStatus(fmt.Sprintf("commit %s is in more than one repository; name one with repo", commit), map[string]string{"rev": commit}, ids)
 	}
 	if h, ok := st.repos[ids[0]]; ok {
+		if err := st.warmOf(ids[0], h.Row.DisplayName); err != nil {
+			return nil, err
+		}
 		return h, nil
 	}
 	return nil, err
@@ -809,7 +922,10 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
-	repos := st.reposOf()
+	repos, cold := st.liveRepos()
+	if cold {
+		return nil, stillReading("the repositories") // not read, not kept
+	}
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() != nil {
 		return nil, err
 	}
@@ -830,7 +946,10 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
-	repos := st.reposOf()
+	repos, cold := st.liveRepos()
+	if cold {
+		return nil, stillReading("the repositories") // not read, not kept
+	}
 	tm := &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}
 	// The search matches container.name, so a container is searched with it: the plain
 	// name of a method (Close) has more definitions in a repository than the limit keeps.

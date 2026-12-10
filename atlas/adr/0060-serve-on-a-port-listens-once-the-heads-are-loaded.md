@@ -56,6 +56,80 @@ Repeat calls answered in 1 to 5 ms in every setup.
   the error as a warning and goes on to the Rust rows.
   `TestWarmHeadsFailingRepoDoesNotStopOthers` fails on the old code and passes on the new.
 
+## Update 2026-12-09 (#1422): the port opens at once, readiness waits for the heads
+
+Asked: a restart of the public demo closed the API for two minutes. Found: the new process
+logged `waiting for the heads before listening` at 22:15:26Z, hit the cap and listened at
+22:17:26Z, and the heads were ready at 22:17:36Z (129 s, seven repositories, the Linux kernel
+among them); the reverse proxy answered 502 for every call in between. The cap is not a fix:
+a lake whose heads take longer than `--warm-wait` gets the closed port and then cold first
+requests anyway.
+
+Decided (smallest change that keeps "never a cold first request"):
+
+- `--warm-wait` defaults to 0: the port opens at once. The flag stays; `--warm-wait 2m`
+  gives the closed-port behaviour of this ADR for those who want it.
+- Not-ready is told, not hidden. `/healthz` stays 200 (alive). `/readyz` answers 503 until
+  `Warmed` closes, with the reason in the `source` backend's `error` (`loading: reading the heads of
+  the repositories (3 of 7)`; the text always starts with `loading:`, so a probe tells a start from a failure), through `protocol.Options.NotReady` and
+  `source.Server.Loading`. Probes, `scripts/wait-ready.sh`, `scripts/deploy.sh` and the Helm
+  readiness probe already wait on `/readyz`, so they now wait for the heads exactly as the
+  closed port made them; the Docker HEALTHCHECK, the Helm startup and liveness probes and
+  `serve -b` use `/healthz` and are satisfied at once.
+- A call that names a repository whose head and default branch chain are not loaded yet
+  answers `Unavailable` with the existing "ahto is still reading ... ask again in a minute"
+  message (`state.repo`, on the first manifest of a start only), and every 503 problem
+  carries `Retry-After: 10` only when it is that answer (a `google.rpc.RetryInfo` detail, `stillReading`, read by `protocol.FromError`); a permanent 503 (a refused client SQL, a rate limit) carries none. Repositories whose head is loaded,
+  the agent card, OpenAPI, settings and health answer meanwhile. A later manifest never
+  gates: it inherits the heads of unchanged repositories.
+- Reads that name no repository are gated too (review of #1424, 2026-12-10), by one helper,
+  `state.liveRepos` (the repositories whose head is in, and whether some are cold). While
+  any is cold: a search of every repository, and the path or symbol lookups that pick the one
+  repository of a call (`holdersOfPath`, `holdersOfName`), answer `stillReading("the
+  repositories")` and keep nothing. Chosen over answering from the loaded repositories
+  marked Partial, because Partial means a budget cut a repository short, so an answer from
+  some would look complete, and a holder lookup from some can name the wrong repository.
+  The board (`ListRepositories`) lists a cold repository without stats and default branch
+  and gives no totals, reading nothing cold. `ListOutdated` with no repository lists a cold
+  one as skipped; `SyncVersions` (it writes the lake) answers `stillReading`. `/readyz`
+  follows the serving state's cold flag, so a second manifest during the load keeps it 503.
+  `scripts/wait-ready.sh` waits 300 s by default (the demo's heads took 129 s).
+- Probes: PR #1421's `scripts/health-probe.sh` treats a refused connection as "starting";
+  with this change the port is open, so the probe must read a `/readyz` 503 whose body
+  carries a backend whose `error` starts with `loading:` as "starting" too, and alert on any other 503.
+  The `/readyz` body is JSON (`{"backends":[{"name":"base","ready":false,"error":"loading: ..."}]}`), so the
+  probe reads it with `jq`; a check on the first characters of the body never matched it (found in the merge
+  of #1424 with main, 2026-12-10, and fixed in `scripts/health-probe.sh`).
+
+Built: `state.cold`, `state.loaded`, `Server.Loading`, `Options.NotReady`, the Retry-After.
+Tests: `TestColdRepositoryAnswersUnavailable`, `TestStartMarksReposLoaded`,
+`TestReadyzReportsLoading`.
+
+Repeat work in the 129 s (not built, not measured): `warmHeads` rebuilds on every start what
+the lake already determines: the heads, then per repository the commit graph and the
+first-parent chain of the default branch (`WarmChain`, serial over the repositories by
+`WarmEach`), then `head_reach` and the Rust rows. None of it is kept across a restart (only
+across manifests of one process, `InheritHeads`). Keeping the chain and `head_reach` rows
+by snapshot id in the lake, and running `WarmChain` with bounded parallelism, are the two
+candidates; a `debug` timing per step (the log already has them) on the demo says which
+part of the 129 s is which.
+
+Review follow-up (2026-12-10): the still-reading answer is for the network surface of
+`ahto serve`, whose port opens at once and has `/readyz`. Callers that have no probe and call
+at once now wait for the heads (`Warmed`) instead of being answered Unavailable:
+`ahto query-service` (`queryservice.Serve` takes calls only after `Warmed`; its connections
+wait in the listener backlog; ahto-light is its client, and TestLightTypedCalls and
+TestLightTypedReadRpcs failed on it), `ahto serve --stdio` and the bench's local gateway
+(`awaitWarm`, 2 minutes, the old `--warm-wait` default). Not a test-only fixture issue.
+The get_file benches wait for `Warmed` before the timed read.
+
+Second review fixes (2026-12-10):
+- `Warmed` closes only from the warm-up of the state that is serving (`warmHeads` checks `s.peek() == st`; `swap` closes it when the new state has no engine). A second manifest during the load replaces the first state, whose ended warm-up used to close `Warmed` while the new, cold state still read its heads, so `queryservice.Serve`, `serve --stdio` and the bench could take calls and answer still-reading. Test: `TestWarmedWaitsForServingState`.
+- Client SQL (`RunQuery`, `StreamQuery`) that names `head_reach` or `commits_of` answers still-reading while the serving state is cold (`gateColdSQL`, `src/source/workbench.go`): the table holds rows only for the repositories filled so far, so `commits_of(NULL, 'head')` would answer short and look complete. SQL over the crawled tables is complete and runs at once. A public gateway runs client SQL in an isolated query worker, under the caps of one (`isolates`, `src/source/isolate.go:262-269`); it is not refused. It refuses only when the program cannot start a worker (`errNoWorker`, `src/source/isolate.go:255-257`). The cold gate answers before that, so it is what keeps a short head_reach answer from looking complete. Test: `TestColdSQLOverHeads`.
+- `repo_summary` lists a repository whose head is loading with empty counts and `loading: ...` in `last_subject` (the existing shape; a new column would change the documented columns). Test: `TestRepoSummaryColdRowSaysLoading`.
+- `scripts/health-probe.sh` stops with `jq is required` when `jq` is missing (the `loading:` 503 is read with it); `jq` is already in the deploy role's package list (`deploy/ansible/roles/ahto/defaults/main.yml`). Tested in `scripts/health-probe-test.sh`.
+- What a client sees on still-reading: the MCP handler returns a tool result with `IsError` whose text is the problem JSON (`src/protocol/mcp.go`, `FromError`): status 503, code `unavailable`, message "ahto is still reading ...; ask again in a minute". The web UI retries a 503 read on its shared outage wait and shows "The server is restarting. Retrying..." (`ui/app/src/outage.ts`, `api.ts`), then the panel's failure once the tries are spent.
+
 ## Status log
 
 - 2026-12-10: `warmHeads` logs one info line per repository and step (`source: head load step`: `step` is
@@ -79,3 +153,8 @@ Repeat calls answered in 1 to 5 ms in every setup.
   blob ids of the tree's `.rs` files (`rsb`, `rimp`, `rsym`) before any join; the derived rows are equal. Mac, three starts
   each, six repositories, 474 MB lake: summed `rust_derive` 914, 575, 590 ms before; 512, 393, 410 ms after
   (small-Rust trees about half). The demo's own number is for the next restart to say (Study 0007, #1427).
+
+
+## Update 2026-12-10 (#1424)
+
+Found by an independent check: `swap` read Warmed and set the state cold before it published the state, so a warm-up of the state being replaced that ended in between closed Warmed while the new, cold state was published. Now cold, the publish and the warm-up's "am I serving" check run under `s.mu` (`src/source/source.go`, `swap`, `warmHeads`). Test: `TestWarmedNotClosedUnderColdSwap` (a test-only `swapHook` forces the window; it fails on the old order). Every manifest that replaces a state whose heads still load logs `source: head load restarted by a new manifest` with `restarts` (count since start) and `manifest_seq`; there is no cap, so a sync loop that postpones readiness shows in the log. Test: `TestHeadLoadRestartsCounted`.
