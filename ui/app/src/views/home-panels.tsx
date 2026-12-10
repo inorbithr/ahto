@@ -25,12 +25,15 @@ import {
   feedNotice,
   feedsState,
   feedsCheck,
-  findingsCheck,
   feedFailed,
   gradeLetter,
   LEVELS,
   LEVEL_TEXT,
+  OLDER_SERVER_TEXT,
+  UNKNOWN_STATUS_TEXT,
+  gatewayChecks,
   postureNumbers,
+  postureView,
   underFeeds,
   SEVERITIES,
   severityCounts,
@@ -38,6 +41,7 @@ import {
   type SeverityKey,
 } from "../security-data.ts";
 import { getPosture, postureAddress } from "../source.ts";
+import type { GetPostureResponse } from "../gen/ahto/security/v1/security_pb.ts";
 import { intervalText, untilText } from "../sync.ts";
 import { closed, listTree, STATES, stateKey } from "../tasks.ts";
 import { AgentMark, useAgentAvailability } from "./agent-picker.tsx";
@@ -113,6 +117,8 @@ function usePostures(repos: RepoLake[]) {
 const WORST: Level[] = ["risk", "watch", "good", "unchecked"];
 const worstOf = (levels: Level[]): Level => WORST.find((l) => levels.includes(l)) ?? "unchecked";
 
+const vulnsLevel = (p: GetPostureResponse | null): Level | undefined => gatewayChecks(p).find((c) => c.key === "vulns")?.level;
+
 /** The postures added up: graded findings, known-exploited and fixable ones, findings by severity, and the
  *  worst level among them. */
 function postureSum(all: RepoPosture[] | null) {
@@ -130,7 +136,10 @@ function postureSum(all: RepoPosture[] | null) {
     const c = severityCounts(x.p?.bySeverity ?? []);
     for (const k of SEVERITIES) counts[k] += c[k];
   }
-  const level = graded.length ? worstOf(graded.map((x) => findingsCheck(postureNumbers(x.p)).level)) : "unchecked";
+  // The gateway's own findings check (GetPosture checks, key vulns) per repository, the worst of them.
+  // None when no repository's gateway sends checks (an older server): no level, never "not checked".
+  const levels = graded.flatMap((x) => vulnsLevel(x.p) ?? []);
+  const level = graded.length ? (levels.length ? worstOf(levels) : undefined) : "unchecked";
   return { graded, counts, findings, kev, fixable, level };
 }
 
@@ -305,17 +314,26 @@ function useFeedState(repos: RepoLake[]) {
 
 function KStatus({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
-  const levels = (all.data ?? []).filter((x) => x.p && gradeLetter(x.p.grade)).map((x) => findingsCheck(postureNumbers(x.p)).level);
+  const views = (all.data ?? []).filter((x) => x.p).map((x) => postureView(x.p));
+  // The gateway's status per repository; the worst across repositories is the only thing decided here. A
+  // repository on an older server has no status: counted apart, never as "not checked".
+  const older = views.filter((v) => v.kind === "older").length;
+  const unknown = views.filter((v) => v.kind === "unknown").length;
+  // Every repository's read failed: say so, never "No repository checked yet" (the read-failed text, api.ts readError).
+  const failed = (all.data ?? []).filter((x) => x.error);
+  const allFailed = !!all.data?.length && failed.length === all.data.length;
+  const known = views.filter((v) => v.kind === "status");
+  const levels = known.map((v) => v.level);
   const notice = feedPosture(all.data);
-  const worst = levels.length ? worstOf(levels) : "unchecked";
-  const level: Level = worst === "good" && notice ? "watch" : worst;
+  const level: Level = levels.length ? worstOf(levels) : "unchecked";
   const spread = LEVELS.map((l) => [l, levels.filter((x) => x === l).length] as const).filter(([, n]) => n);
+  const word = levels.length ? LEVEL_TEXT[level] : allFailed ? "Not read" : older ? OLDER_SERVER_TEXT : unknown ? UNKNOWN_STATUS_TEXT : "—";
   return (
     <Kpi
       label="Security status"
-      value={all.data ? (levels.length ? LEVEL_TEXT[level] : "—") : "…"}
+      value={all.data ? word : "…"}
       level={all.data ? level : undefined}
-      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? "No repository checked yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
+      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? (allFailed ? failed[0].error : older || unknown ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", unknown ? `${unknown} with a status this page does not know` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
@@ -387,16 +405,17 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
           <ul className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
             {rows.map(({ repo, p, error }) => {
               const n = postureNumbers(p);
-              const check = findingsCheck(n);
-              const checked = !!p && !!gradeLetter(p.grade);
+              const view = postureView(p, error);
+              const check = view.checks.find((c) => c.key === "vulns");
+              const checked = view.kind === "status" && view.level !== "unchecked";
               return (
                 <li key={repo}>
-                  <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
-                    {checked ? <StatusMark level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
+                  <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || view.cause.full || check?.why}>
+                    {checked ? <StatusMark level={view.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
-                        {error ? "Not read" : checked ? LEVEL_TEXT[check.level] : check.answer}
+                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")}>
+                        {error ? "Not read" : view.kind === "older" ? view.word : checked ? view.word : check?.answer ?? view.word}
                       </span>
                     </span>
                     {n && checked ? (

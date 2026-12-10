@@ -138,7 +138,18 @@ export function userError(e: unknown): { text: string; retry: boolean; detail: s
   if (typeof e === "string") return { text: serverText(e), retry: false, detail: "" };
   const raw = serverText(e);
   if (e instanceof ApiError && (e.code ? ACTIONABLE.has(e.code) : ACTIONABLE_STATUS.has(e.status))) return { text: raw, retry: false, detail: "" };
-  return { text: "ahto could not read this right now.", retry: true, detail: raw };
+  return { text: READ_FAILED, retry: true, detail: raw };
+}
+
+/** The one short line of a read the gateway failed on (see `userError`). */
+export const READ_FAILED = "ahto could not read this right now.";
+
+/** One sentence for a failed read inside a sentence of the page's own: "ahto could not <what>: <the server's line>."
+ *  or, for the short internal line, "ahto could not <what> right now." The error's own "ahto could not" is not
+ *  repeated and the sentence ends in exactly one full stop, whether or not the error's text ended in one. */
+export function couldNot(what: string, error: string): string {
+  if (error === READ_FAILED) return `ahto could not ${what} right now.`;
+  return `ahto could not ${what}: ${error.replace(/[.\s]+$/, "")}.`;
 }
 
 /** `userError(e).text` for a read's `error` string; the server's text of a failure it hides goes to console.debug. */

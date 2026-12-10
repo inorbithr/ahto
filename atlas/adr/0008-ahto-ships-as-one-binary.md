@@ -975,3 +975,10 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Asked.** The #1440 check could be satisfied by a comment that names `!contains(github.ref_name, '-')`.
 - **Decided.** `scripts/gate-test.sh` finds the `apt` job, takes its one `    if:` line with a trailing comment cut off, and requires the dash check and `'push'` there. It also runs on three fixtures that must fail: a comment inside the job, a trailing comment, and the condition on the winget job instead.
 - **Built.** The check and the fixtures in `scripts/gate-test.sh`. No `.github` change.
+
+### The formula states its version (2026-12-10)
+
+- **Asked.** Issue #1436: the formula test failed for a pre-release.
+- **Found.** The formula had no `version` line. For v0.2.2-rc.1 (tap PR #60) Homebrew read the version from the URL `.../v0.2.2-rc.1/ahto-linux-arm64.tar.gz` as `64`, so `assert_match version.to_s` failed. v0.2.1-rc.1 (tap PR #58) did the same; final tags parsed correctly.
+- **Decided.** The template writes `version "<tag without v>"` itself, so Homebrew never guesses. No workflow change: the tap job already runs `scripts/formula.sh`.
+- **Built.** `version "@VERSION@"` in `scripts/ahto.rb.in`; `scripts/tap-test.sh` builds the formula for v0.2.2-rc.1 and v0.2.2 and checks one version line equal to the tag without the v, and `ruby -c`.

@@ -7,6 +7,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowRight, GitBranch, ShieldAlert, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
+import { couldNot } from "../api.ts";
 import { withQuery } from "../code-route.ts";
 import { Note, Panel, useHashQuery } from "../parts.tsx";
 import {
@@ -18,15 +19,14 @@ import {
   EPSS_FLOORS,
   epssBands,
   feedNotice,
-  feedsCheck,
   FINDING_KINDS,
-  findingsCheck,
-  postureNumbers,
+  OLDER_SERVER_TEXT,
+  UNKNOWN_STATUS_TEXT,
+  type PostureView,
   int,
   kindCounts,
   LEVEL_TEXT,
   monthFacets,
-  safety,
   underFeeds,
   severityCounts,
   severityKey,
@@ -36,7 +36,7 @@ import {
 } from "../security-data.ts";
 import type { Finding, GetPostureResponse, ListFindingsResponse } from "../source.ts";
 import { num } from "./lenses.tsx";
-import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useSources } from "./security-advisories.tsx";
+import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories } from "./security-advisories.tsx";
 import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";
 import { FeedsBanner, StatusMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
@@ -48,29 +48,18 @@ const go = (href: string) => () => {
   location.hash = href;
 };
 
-/** The safety level's checks this tab answers itself (the repository's flaws, the advisory data), after the
- *  ones the lens passes in (maintenance, ownership, the code scan). */
-export function useChecks(posture: GetPostureResponse | null, more: readonly Check[], now: number): Check[] {
-  const sources = useSources();
-  const feeds = (sources.data?.sources ?? []).map((s) => ({ name: s.name, status: s.status, error: s.error, fetched: ms(s.fetched) }));
-  const feedCheck: Check = sources.data
-    ? feedsCheck(feeds, now, posture ? { feeds: posture.feeds, synced: ms(posture.feedsSynced) } : undefined)
-    : { key: "feeds", name: "Advisory data", level: "unchecked", answer: sources.error ? "Could not ask" : "Reading…", why: sources.error ?? "GetSources" };
-  return [findingsCheck(postureNumbers(posture)), ...more, feedCheck];
-}
-
 export function OverviewTab({
   here,
   posture,
   postureError,
-  checks,
+  view,
   now,
   fallback,
 }: {
   here: At;
   posture: GetPostureResponse | null;
   postureError: string | null;
-  checks: readonly Check[];
+  view: PostureView;
   now: number;
   /** What the lens shows when ahto cannot grade this commit (the manifests it found in the tree). */
   fallback: ReactNode;
@@ -97,7 +86,7 @@ export function OverviewTab({
   if (postureError && !p) {
     return (
       <div className="flex flex-col gap-3">
-        <Note>ahto could not check this commit: {postureError}. What the tree shows is below.</Note>
+        <Note>{couldNot("check this commit", postureError)} What the tree shows is below.</Note>
         {fallback}
       </div>
     );
@@ -145,8 +134,8 @@ export function OverviewTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <Verdict posture={p} checks={checks} base={hash} />
-      <PostureKpis posture={p} graded={graded ?? null} checks={checks} vulnDeps={vulnDeps} now={now} base={hash} />
+      <Verdict posture={p} view={view} base={hash} />
+      <PostureKpis posture={p} graded={graded ?? null} checks={view.checks} vulnDeps={vulnDeps} now={now} base={hash} />
 
       {/* What, where, how likely. */}
       <div className="grid gap-3 @2xl:grid-cols-2 @6xl:grid-cols-4">
@@ -229,7 +218,7 @@ export function OverviewTab({
               ))}
             </ul>
           ) : (
-            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? `ahto could not list the findings: ${findings.error}` : "Reading…"}</Note>
+            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? couldNot("list the findings", findings.error) : "Reading…"}</Note>
           )}
         </Panel>
         <Panel title="Exposure by ecosystem" description="Packages this commit uses, and the advisories on them" pad>
@@ -299,30 +288,36 @@ export function checkHref(base: string, key: string, byKind: Record<string, numb
 
 /** The verdict: the safety status over every check, and each check's answer, each opening its
  *  evidence in the Security lens at `base`. Shared by this tab and the code lens's Security summary. */
-export function Verdict({ posture: p, checks, base }: { posture: GetPostureResponse | null; checks: readonly Check[]; base: string }) {
-  const s = safety(checks, p?.feeds);
+export function Verdict({ posture: p, view, base }: { posture: GetPostureResponse | null; view: PostureView; base: string }) {
+  const { checks } = view;
+  const s = { level: view.level, ran: view.ran, total: checks.length, counts: view.counts };
   const byKind = kindCounts(p?.byKind ?? []);
   return (
     <>
     <FeedsBanner posture={p} />
       <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="flex items-center gap-4">
-          <StatusMark level={s.level} size={84} />
-          <SafetyRing checks={checks} level={s.level} size={118} />
+          <StatusMark level={s.level} size={84} label={view.kind === "older" || view.kind === "unknown" ? view.word : undefined} />
+          {checks.length ? <SafetyRing checks={checks} level={s.level} size={118} /> : null}
         </div>
         <div className="flex min-w-0 flex-col justify-center gap-1.5">
           <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
             <LevelIcon level={s.level} className="size-5" />
-            {verdict(s.level, s.counts)}
+            {verdict(view)}
           </span>
           <span className="text-[13px] text-pretty">
-            {!p ? "Reading this commit's manifests…" : p.gradeReason ? `${p.gradeReason}.` : null}
+            {!p ? (view.kind === "error" ? view.cause.full : "Reading this commit's manifests…") : view.kind === "older" || view.kind === "unknown" ? view.cause.full : p.gradeReason ? `${p.gradeReason}.` : null}
           </span>
           <span className="text-muted-foreground text-[12px]">
-            {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
+            {view.kind === "reading" || view.kind === "error" ? null : (
+              <>
+                {view.kind === "older" || !s.total ? "no checks sent" : view.kind === "unknown" ? `${s.ran} of ${s.total} checks ran` : `${s.ran} of ${s.total} checks ran · the gateway's status is the worst of them`} ·{" "}
+              </>
+            )}
+            {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
           </span>
         </div>
-        <ul className="flex flex-col divide-y overflow-hidden rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
+        {checks.length ? <ul className="flex flex-col divide-y overflow-hidden rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
           {checks.map((c) => (
             <li key={c.key}>
               <a
@@ -342,7 +337,7 @@ export function Verdict({ posture: p, checks, base }: { posture: GetPostureRespo
               </a>
             </li>
           ))}
-        </ul>
+        </ul> : null}
       </section>
     </>
   );
@@ -386,7 +381,7 @@ export function PostureKpis({
       <Kpi
         label="Open findings"
         value={g ? num(total) : "…"}
-        level={g && p ? (checks[0]?.level ?? "unchecked") : undefined}
+        level={g && p ? checks.find((c) => c.key === "vulns")?.level : undefined}
         sub={g && p ? `${num(inDeps)} in dependencies · ${num(Math.max(0, total - inDeps))} in the code` : "ListFindings"}
         chart={g ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
         onOpen={go(findingsHref(base, {}))}
@@ -430,7 +425,12 @@ export function PostureKpis({
   );
 }
 
-function verdict(level: Level, counts: Record<Level, number>) {
+function verdict(view: PostureView) {
+  const { level, counts } = view;
+  if (view.kind === "older") return OLDER_SERVER_TEXT;
+  if (view.kind === "unknown") return UNKNOWN_STATUS_TEXT;
+  if (view.kind === "reading") return "Checking…";
+  if (view.kind === "error") return view.word;
   if (level === "risk") return `Needs attention: ${counts.risk} ${counts.risk === 1 ? "check fails" : "checks fail"}`;
   if (level === "watch") return `Needs attention: ${counts.watch} ${counts.watch === 1 ? "check" : "checks"} to look at`;
   if (level === "good") return "Looks safe on every check that ran";
@@ -504,7 +504,7 @@ function Landscape({ ecosystem, hash }: { ecosystem: string; hash: string }) {
         <h2 className="text-[14px] font-semibold">Threat landscape: {ecosystem}</h2>
         <Scope>Every {ecosystem} advisory ahto keeps, not only this repository's: the weather the code lives in.</Scope>
       </div>
-      {all.error && !d ? <Note>ahto could not search the advisories: {all.error}</Note> : null}
+      {all.error && !d ? <Note>{couldNot("search the advisories", all.error)}</Note> : null}
       <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-3">
         <Panel title="Advisories published per month" description={d ? `${num(int(d.total))} ${ecosystem} advisories in all` : "Reading…"} pad>
           {published.length ? <Columns months={published} what={`${ecosystem} advisories`} /> : <p className="text-muted-foreground py-6 text-center text-[12.5px]">{d ? "No dates." : "Reading…"}</p>}

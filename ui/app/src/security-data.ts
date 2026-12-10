@@ -1,7 +1,7 @@
 // The Security posture lens's data (views/security.tsx; atlas/prd/0002-ahto-ui-code-browser.md, chunk 49):
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
-import { FeedState, Severity } from "./gen/ahto/security/v1/security_pb.ts";
+import { CheckLevel, FeedState, PostureStatus, Severity, type GetPostureResponse } from "./gen/ahto/security/v1/security_pb.ts";
 import { dayText } from "./format.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
@@ -269,15 +269,6 @@ export function feedsState(list: readonly { feeds: FeedState; synced?: number }[
 /** One check behind the safety level: its answer in a few words and why. */
 export type Check = { key: string; name: string; level: Level; answer: string; why: string };
 
-/** The safety level: the worst level among the checks that ran ("unchecked" when none did), how many ran
- *  of how many there are, and how many checks are at each level. */
-export function safety(checks: readonly Check[], feeds?: FeedState): { level: Level; ran: number; total: number; counts: Record<Level, number> } {
-  const counts: Record<Level, number> = { risk: 0, watch: 0, good: 0, unchecked: 0 };
-  for (const c of checks) counts[c.level]++;
-  const level = underFeeds(LEVELS.find((l) => l !== "unchecked" && counts[l] > 0) ?? "unchecked", feeds);
-  return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
-}
-
 /** What the badge names beside its word: the checks at risk or watch. `label` is the bare check name for one,
  *  "N checks" for several, empty for none (the view adds the " · " before it); `full` lists every one as "Name: answer" for the title and the aria-label. */
 export function badgeCause(checks: readonly Check[]): { label: string; full: string } {
@@ -286,24 +277,63 @@ export function badgeCause(checks: readonly Check[]): { label: string; full: str
   return { label, full: hot.map((c) => `${c.name}: ${c.answer}`).join(" · ") };
 }
 
-/** Maintenance from the path's upkeep (null while it is read). */
-export function maintenanceCheck(state: UpkeepState | null, why: string): Check {
-  const level: Level = state === "unmaintained" ? "risk" : state === "slowing" ? "watch" : state === "active" ? "good" : "unchecked";
-  return { key: "maintenance", name: "Maintenance", level, answer: state ? UPKEEP_TEXT[state] : "Reading…", why };
+/** GetPosture's checks (the gateway's rule, src/query/posture_status.go) as the page's rows. The level is the
+ *  gateway's: nothing here decides or recomputes one. */
+export function gatewayChecks(p: { checks: readonly { key: string; name: string; level: CheckLevel; answer: string; why: string }[] } | null): Check[] {
+  const level = (l: CheckLevel): Level => (l === CheckLevel.RISK ? "risk" : l === CheckLevel.WATCH ? "watch" : l === CheckLevel.GOOD ? "good" : "unchecked");
+  return (p?.checks ?? []).map((c) => ({ key: c.key, name: c.name, level: level(c.level), answer: c.answer, why: c.why }));
 }
 
-/** Ownership from the bus factor of the people who changed the path in the last 12 months (GetUpkeep's commits are
- *  each one's in all, not those of the year): one person making half of their commits or more needs
- *  attention; nobody changing it is not judged here (maintenance says so). */
-export function ownershipCheck(bus: { n: number; total: number; top: number }, active: number): Check {
-  if (!bus.total) return { key: "ownership", name: "Ownership", level: "unchecked", answer: "No changes in 12 months", why: "nobody to judge: maintenance covers it" };
-  const level: Level = bus.n === 1 ? "watch" : "good";
-  const answer = bus.n === 1 ? (active === 1 ? "One person" : `Bus factor 1 of ${active}`) : `Bus factor ${bus.n} of ${active}`;
-  const why =
-    bus.n === 1
-      ? `${Math.round(bus.top * 100)}% of the commits of the people still changing it come from one person`
-      : `${bus.n} people make half of the commits of those still changing it`;
-  return { key: "ownership", name: "Ownership", level, answer, why };
+/** What the page says about GetPosture's status. `kind` tells four states apart:
+ *  - reading: no answer yet; error: the read failed;
+ *  - older: the gateway answered but sends no status (absent, or POSTURE_STATUS_UNSPECIFIED, the zero value): never read as "Not checked yet";
+ *  - unknown: a status value this page does not know (a newer gateway): neutral, never "Looks safe";
+ *  - status: the gateway's own status (looks safe, needs attention, or its own "not checked"). */
+export type PostureView = {
+  kind: "reading" | "error" | "older" | "unknown" | "status";
+  level: Level;
+  word: string;
+  /** The bare name of the check behind a needs-attention status ("Ownership", "2 checks"), and the title and aria text. */
+  cause: { label: string; full: string };
+  checks: Check[];
+  ran: number;
+  counts: Record<Level, number>;
+};
+
+export const OLDER_SERVER_TEXT = "Status not available";
+const OLDER_SERVER_CAUSE = {
+  label: "older server",
+  full: "This server is older than the page: it does not send the security status. Update the gateway to see it.",
+};
+
+export const UNKNOWN_STATUS_TEXT = "Status not recognised";
+const UNKNOWN_STATUS_CAUSE = { label: "", full: "This page does not know this status yet; update the page." };
+
+/** The badge's text: the word, then " · " and the cause when there is one. */
+export const badgeText = (v: Pick<PostureView, "word" | "cause">): string => (v.cause.label ? `${v.word} · ${v.cause.label}` : v.word);
+
+export function postureView(p: GetPostureResponse | null, error?: string | null): PostureView {
+  const checks = gatewayChecks(p);
+  const counts: Record<Level, number> = { risk: 0, watch: 0, good: 0, unchecked: 0 };
+  for (const c of checks) counts[c.level]++;
+  const base = { checks, ran: checks.length - counts.unchecked, counts };
+  const none = { label: "", full: "" };
+  if (!p) return error ? { ...base, kind: "error", level: "unchecked", word: "Not read", cause: { label: "", full: error } } : { ...base, kind: "reading", level: "unchecked", word: "Checking…", cause: none };
+  switch (p.status) {
+    case PostureStatus.LOOKS_SAFE:
+      return { ...base, kind: "status", level: "good", word: LEVEL_TEXT.good, cause: none };
+    case PostureStatus.NEEDS_ATTENTION: {
+      // The colour is the level of the check the gateway names; risk when the gateway names none that we hold.
+      const driver = checks.find((c) => c.key === p.statusCheck);
+      return { ...base, kind: "status", level: driver?.level === "risk" ? "risk" : "watch", word: LEVEL_TEXT.watch, cause: badgeCause(checks) };
+    }
+    case PostureStatus.NOT_CHECKED:
+      return { ...base, kind: "status", level: "unchecked", word: LEVEL_TEXT.unchecked, cause: none };
+    case PostureStatus.UNSPECIFIED:
+      return { ...base, kind: "older", level: "unchecked", word: OLDER_SERVER_TEXT, cause: OLDER_SERVER_CAUSE };
+    default:
+      return { ...base, kind: "unknown", level: "unchecked", word: UNKNOWN_STATUS_TEXT, cause: UNKNOWN_STATUS_CAUSE };
+  }
 }
 
 /** Whether a feed's last sync failed. GetSources says `ok`, `unchanged` (the feed answered 304 Not Modified:
@@ -347,9 +377,6 @@ export function feedsCheck(
     : `${feeds.length} feeds synced, the oldest ${days >= 1 ? `${days} days` : "less than a day"} ago`;
   return { ...base, level, answer, why };
 }
-
-/** A check ahto cannot answer yet: shown in the safety level as not checked, with what it waits for. */
-export const pendingCheck = (key: string, name: string, why: string): Check => ({ key, name, level: "unchecked", answer: "Not checked yet", why });
 
 /** What the security views say when the advisory feeds cannot back a grade: never synced is grey (unchecked),
  *  stale is amber (watch). SYNCED and UNSPECIFIED (an older gateway that does not say) show nothing. */
@@ -415,51 +442,6 @@ export const postureNumbers = (
   p: { grade: number; gradeReason: string; findings: Count; byKind: readonly { value: string; count: Count }[]; kev: Count; fixable: Count; feeds?: FeedState } | null,
 ) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable), feeds: p.feeds };
 type Count = bigint | string | number;
-
-/** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
- *  level, A and B good, C and D needing attention, E and F at risk. `findings` is the graded count. */
-export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number; feeds?: FeedState } | null): Check {
-  const base = { key: "vulns", name: "Findings" };
-  const g = p ? gradeLetter(p.grade) : "";
-  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not checked" : "Feeds never synced") : "Not checked yet") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
-  // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
-  const level: Level = underFeeds(g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good", p.feeds);
-  const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
-  const why = [p.gradeReason, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
-  return { ...base, level, answer, why };
-}
-
-const counted = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
-
-/** What ahto's code scan found at this commit: committed secrets put it at risk, sensitive files (keys,
- *  credential stores) or a scan that stopped at its bound need attention. Dangerous calls are counted for review
- *  but do not set the level, as they do not set the grade. Unchecked until the scan has read a file. */
-export function codeCheck(
-  p: {
-    byKind: readonly { value: string; count: bigint | string | number }[];
-    code?: { files: bigint | string | number; skipped: bigint | string | number; truncated: boolean };
-  } | null,
-): Check {
-  const base = { key: "code", name: "Risky code" };
-  if (!p) return { ...base, level: "unchecked", answer: "Reading…", why: "ahto scans the code at this commit" };
-  const code = p.code;
-  const files = int(code?.files);
-  if (!code || !files) return { ...base, level: "unchecked", answer: "Not checked yet", why: "ahto's code scan has not read this commit" };
-  const k = kindCounts(p.byKind);
-  const secrets = k.secret ?? 0;
-  const sensitive = k.sensitive_file ?? 0;
-  const calls = k.dangerous_call ?? 0;
-  const level: Level = secrets ? "risk" : sensitive || code.truncated ? "watch" : "good";
-  const found = [secrets ? counted(secrets, "secret") : "", sensitive ? counted(sensitive, "sensitive file") : ""].filter(Boolean);
-  const answer = found.length ? found.join(", ") : "No secrets found";
-  const skipped = int(code.skipped);
-  const why = [
-    calls ? `${counted(calls, "dangerous call")} to review, not counted` : "",
-    `${counted(files, "file")} scanned${skipped ? `, ${skipped.toLocaleString("en")} skipped` : ""}`,
-    code.truncated ? "the scan stopped at its bound, so some files were not read" : "",
-  ].filter(Boolean).join(" · ");
-  return { ...base, level, answer, why };
-}
 
 /** A month facet (value "YYYY-MM") as the month's start, ms UTC, and its count; junk values left out. */
 export function monthFacets(facets: readonly { value: string; count: bigint | string | number }[]): { start: number; count: number }[] {
