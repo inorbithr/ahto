@@ -261,6 +261,11 @@ func (h *host) tidy() error {
 		left = append(left, dir)
 		return false
 	}
+	// claim wrote the parent's limit files. In cgroupfs they are the kernel's and go with
+	// the folder; in a test directory they are plain files that would make it non-empty.
+	for _, f := range []string{"memory.max", "pids.max"} {
+		_ = os.Remove(filepath.Join(h.cgroups, f))
+	}
 	gone(h.cgroups)
 	if gone(h.jails) && h.madeBase && removeEmpty(filepath.Join(h.base, ".lock"), h.base) != nil {
 		left = append(left, h.base)
