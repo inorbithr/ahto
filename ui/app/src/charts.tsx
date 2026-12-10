@@ -469,8 +469,8 @@ export function Kpi({
   const Icon = level ? LEVEL_ICON[level] : null;
   const body = (
     <>
-      <span className="text-muted-foreground flex items-center justify-between gap-2 text-[11.5px] font-medium">
-        <span className="truncate">{label}</span>
+      <span className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-[11.5px] font-medium">
+        <span className="min-w-0 truncate" title={label}>{label}</span>
         {Icon && level ? (
           <span className={cn("flex shrink-0 items-center gap-1 text-[11px]", LEVEL_TEXT_CLASS[level])}>
             <Icon className="size-3.5" />
@@ -483,7 +483,7 @@ export function Kpi({
       {chart ? <span className="mt-auto block pt-1.5">{chart}</span> : null}
     </>
   );
-  const cls = cn("bg-card flex min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left", className);
+  const cls = cn("bg-card flex w-full min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left", className);
   return onOpen ? (
     <button type="button" onClick={onOpen} className={cn(cls, "hover:border-foreground/30 transition-colors")}>
       {body}

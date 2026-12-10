@@ -409,12 +409,12 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
               const check = view.checks.find((c) => c.key === "vulns");
               const checked = view.kind === "status" && view.level !== "unchecked";
               return (
-                <li key={repo}>
+                <li key={repo} className="min-w-0">
                   <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || view.cause.full || check?.why}>
                     {checked ? <StatusMark level={view.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")} title={error ? undefined : view.cause.full || undefined}>
+                      <span className={cn("line-clamp-2 text-[11.5px] break-words", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")} title={error ? undefined : view.cause.full || undefined}>
                         {error ? "Not read" : view.kind === "older" ? view.word : checked ? badgeText(view) : check?.answer ?? view.word}
                       </span>
                     </span>
