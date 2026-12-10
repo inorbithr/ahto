@@ -55,3 +55,10 @@ Repeat calls answered in 1 to 5 ms in every setup.
   repository, returns their errors together and drops the inherited rows; `warmHeads` logs
   the error as a warning and goes on to the Rust rows.
   `TestWarmHeadsFailingRepoDoesNotStopOthers` fails on the old code and passes on the new.
+
+## Status log
+
+- 2026-12-10: `warmHeads` logs one info line per repository and step (`source: head load step`: `step` is
+  `resolve_heads`, `chain`, `head_reach` or `rust`, plus `repository` and `took`) and one `source: head load steps`
+  line per start with the total and the per-step sums. They measure where the demo's restart time goes before any
+  cache is built (#1427, #1422). No behaviour change; the graph load is inside `chain` and `head_reach`.

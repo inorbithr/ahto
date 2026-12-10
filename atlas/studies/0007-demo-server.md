@@ -3028,3 +3028,9 @@ delegated unit. New workflow `.github/workflows/scratch-run.yml` (a .github chan
 workflow audit): one job on the hosted runner with a lingering user manager for `systemd-scope`,
 one with a root-made delegated scope for `cgroup-v2`; the test fails unless that path ran and the
 kernel killed the memory test. Not proven until those jobs run: both Linux paths.
+
+## Head-load timing lines (2026-12-10)
+
+The head load after a restart now logs `source: head load step` for each repository and step (`resolve_heads`,
+`chain`, `head_reach`, `rust`) and a `source: head load steps` summary with the total and per-step sums. They are for
+measuring the demo restart before any cache is built (#1427, #1422); nothing else changed (ADR 0060 status log).
