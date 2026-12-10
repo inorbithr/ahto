@@ -328,7 +328,7 @@ func TestRunsReaderLeaves(t *testing.T) {
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "p"})
 	ctx, cancel := context.WithCancel(context.Background())
-	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk)
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestRunsLateFinish(t *testing.T) {
 	var logged []error
 	srv.SetRuns(Runs{Store: st, Peer: "p", Log: func(_ string, err error) { logged = append(logged, err) }})
 	ctx := context.Background()
-	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk)
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

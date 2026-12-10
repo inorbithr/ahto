@@ -132,6 +132,10 @@ const (
 	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
 	// EventDone, by a run dispatched to a peer (RFC 0030).
 	EventPatch = runs.KindPatch
+	// EventState says where the run is before the agent has said anything (State). Run
+	// sends it first, with the run's id; it is not an event of the run table, and Ask
+	// leaves it out.
+	EventState = runs.KindState
 )
 
 // Event is one thing that happened in a run.
@@ -146,6 +150,18 @@ type Event struct {
 	ExitCode *int
 	// Patch is set on an EventPatch.
 	Patch *Patch
+	// State is set on an EventState.
+	State *State
+}
+
+// State is what an EventState says (RFC 0030): the run's state and how far its start has
+// got. The state is empty when the server keeps no run table.
+type State struct {
+	State     string
+	Phase     string // starting, then accepted once a peer took the run
+	Peer      string // the peer the run goes to; "" for a run here
+	Model     string
+	PeerRunID string // the run's id in the peer's own table, once it took the run
 }
 
 // Patch is what a run in a sandbox changed: the summary the run table keeps

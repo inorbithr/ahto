@@ -193,7 +193,8 @@ pub struct AskResponse {
 /// Event is one thing an agent did.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
-    /// text, delta, tool_call, tool_result, usage, error or done.
+    /// state, text, delta, tool_call, tool_result, usage, patch, error or done. A state
+    /// event comes first on Run, before the agent has said anything; Ask leaves it out.
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
     /// The text of a text, delta, error or done event.
@@ -215,6 +216,31 @@ pub struct Event {
     /// What a dispatched run changed, on its patch event.
     #[prost(message, optional, tag="7")]
     pub patch: ::core::option::Option<Patch>,
+    /// Where the run is, on a state event.
+    #[prost(message, optional, tag="8")]
+    pub state: ::core::option::Option<State>,
+}
+/// State is what a state event says: where the run is before the agent has said anything.
+/// Run sends one as its first message, with the run's id, and a run on a peer sends a
+/// second when the peer takes it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct State {
+    /// The run's state: queued, assigned, running. Empty when the server keeps no run table.
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// Where in its start the run is: starting, then accepted once the peer took a run on
+    /// another peer. Free text for a client to show; do not branch on anything else.
+    #[prost(string, tag="2")]
+    pub phase: ::prost::alloc::string::String,
+    /// The peer the run goes to; empty for a run on this machine.
+    #[prost(string, tag="3")]
+    pub peer: ::prost::alloc::string::String,
+    /// The model, when known.
+    #[prost(string, tag="4")]
+    pub model: ::prost::alloc::string::String,
+    /// The run's id in the peer's own run table, once the peer took it.
+    #[prost(string, tag="5")]
+    pub peer_run_id: ::prost::alloc::string::String,
 }
 /// Patch is what a run in a sandbox changed: the summary its patch event carries.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

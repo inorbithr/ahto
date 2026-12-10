@@ -156,6 +156,31 @@ agents:
 			if n := len(list.GetRuns()); n != 3 || list.GetRuns()[0].GetId() != ask.GetRunId() {
 				t.Errorf("finished and lost runs, newest first: %v", list.GetRuns())
 			}
+			// The REST stream of a run starts with a state event that carries the run's id,
+			// the same JSON as every other message of the stream; Ask's events have none.
+			for _, e := range ask.GetEvents() {
+				if e.GetKind() == "state" {
+					t.Errorf("ask returned a state event: %v", e)
+				}
+			}
+			sse := string(loopback(t, h, http.MethodPost, "/v1/agents/ollama/runs", `{"prompt":"Say hello."}`).body)
+			first, _, _ := strings.Cut(sse, "\n\n")
+			var msg struct {
+				Event struct {
+					Kind  string `json:"kind"`
+					State struct {
+						State, Phase, Model string
+					} `json:"state"`
+				} `json:"event"`
+				RunID string `json:"run_id"`
+			}
+			if !strings.HasPrefix(first, "event: message\ndata: ") {
+				t.Fatalf("the first SSE event is %q", first)
+			}
+			decodeJSON(t, []byte(strings.TrimPrefix(first, "event: message\ndata: ")), &msg)
+			if msg.Event.Kind != "state" || msg.RunID == "" || msg.Event.State.State != "running" || msg.Event.State.Phase != "starting" || msg.Event.State.Model != "m1" {
+				t.Errorf("the first SSE event: %s", first)
+			}
 			if c := loopback(t, h, http.MethodGet, "/v1/agents/runs/nope", "").code; c != http.StatusNotFound {
 				t.Errorf("a missing run: %d", c)
 			}

@@ -145,7 +145,7 @@ class AskResponse(_message.Message):
     def __init__(self, text: _Optional[str] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., events: _Optional[_Iterable[_Union[Event, _Mapping]]] = ..., run_id: _Optional[str] = ...) -> None: ...
 
 class Event(_message.Message):
-    __slots__ = ("kind", "text", "tool", "usage", "time", "exit_code", "patch")
+    __slots__ = ("kind", "text", "tool", "usage", "time", "exit_code", "patch", "state")
     KIND_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     TOOL_FIELD_NUMBER: _ClassVar[int]
@@ -153,6 +153,7 @@ class Event(_message.Message):
     TIME_FIELD_NUMBER: _ClassVar[int]
     EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
     PATCH_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
     kind: str
     text: str
     tool: ToolCall
@@ -160,7 +161,22 @@ class Event(_message.Message):
     time: _timestamp_pb2.Timestamp
     exit_code: int
     patch: Patch
-    def __init__(self, kind: _Optional[str] = ..., text: _Optional[str] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., patch: _Optional[_Union[Patch, _Mapping]] = ...) -> None: ...
+    state: State
+    def __init__(self, kind: _Optional[str] = ..., text: _Optional[str] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., patch: _Optional[_Union[Patch, _Mapping]] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
+
+class State(_message.Message):
+    __slots__ = ("state", "phase", "peer", "model", "peer_run_id")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    PHASE_FIELD_NUMBER: _ClassVar[int]
+    PEER_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    PEER_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    phase: str
+    peer: str
+    model: str
+    peer_run_id: str
+    def __init__(self, state: _Optional[str] = ..., phase: _Optional[str] = ..., peer: _Optional[str] = ..., model: _Optional[str] = ..., peer_run_id: _Optional[str] = ...) -> None: ...
 
 class Patch(_message.Message):
     __slots__ = ("files", "commands", "hosts", "base_commit", "diff_sha256", "diff", "truncated", "refused_hosts", "lists_cut")

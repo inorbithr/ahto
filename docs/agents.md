@@ -110,6 +110,15 @@ with identity on. A coding agent's MCP connection signs in through `ahto mcp-hea
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
 
+The stream of `POST /v1/agents/{name}/runs` is server-sent events, one `event: message` per step with the message as JSON. Its first message is a `state` event, sent as soon as the run has an id and before the agent (or the peer) has done anything, so a client has the run id at once:
+
+```
+event: message
+data: {"event":{"kind":"state","time":"...","state":{"state":"running","phase":"starting","model":"m1"}},"run_id":"01JD..."}
+```
+
+`state.state` is the run's state (`running` here, `assigned` for a run on a peer; empty when the server keeps no run table, with an empty `run_id`). `phase` is `starting`, then `accepted` on a run on a peer: its second `state` event comes when the peer takes the run, with `peer`, the `model` the peer resolved and `peer_run_id`, the run's id in the peer's own table. Branch on `kind`, not on `phase`, which is for showing. `agent_ask` and `POST /v1/agents/{name}/ask` leave state events out of `events`. The MCP tool `agent_run` is not a stream: it returns the collected messages, so its first item is the `state` event.
+
 `ready` means the agent can run now: its program is installed and signed in, or its API answers.
 An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP servers named under
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.

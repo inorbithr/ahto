@@ -649,7 +649,7 @@ func TestDispatchTwoPeers(t *testing.T) {
 			t.Errorf("the caller saw the credential: %v", m)
 		}
 	}
-	if got := strings.Join(kinds, ","); got != "tool_call,tool_result,tool_call,usage,patch,done" {
+	if got := strings.Join(kinds, ","); got != "state,state,tool_call,tool_result,tool_call,usage,patch,done" {
 		t.Errorf("kinds %s", got)
 	}
 	if patch == nil || patch.GetBaseCommit() != testCommit || len(patch.GetFiles()) != 2 || string(patch.GetDiff()) != "+x\n" {
@@ -688,7 +688,7 @@ func TestDispatchDeclined(t *testing.T) {
 	s.Dispatch.Repos = []string{"example.com/other/*"}
 	peer, _ := newPeer(t, s, &fakeBox{})
 	caller, callerSt := newCaller(t, peer, 0)
-	_, _, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit}, JobRun)
+	_, _, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit}, JobRun, nil)
 	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "peer linux") {
 		t.Fatalf("%v", err)
 	}
@@ -711,7 +711,7 @@ func TestDispatchDeclined(t *testing.T) {
 		{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit, Dir: "/home/someone/app"},
 		{Name: Claude, Prompt: "x", RepoUrl: testRepo, Commit: testCommit},
 	} {
-		if _, _, err := caller.start(ctx, req, JobRun); err == nil {
+		if _, _, err := caller.start(ctx, req, JobRun, nil); err == nil {
 			t.Errorf("%v was taken", req)
 		}
 	}
@@ -741,7 +741,7 @@ func TestDispatchPeerDies(t *testing.T) {
 	const lease = 600 * time.Millisecond
 	caller, st := newCaller(t, deadPeer{}, lease)
 	start := time.Now()
-	ch, id, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit}, JobRun)
+	ch, id, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit}, JobRun, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1712,7 +1712,7 @@ func TestDispatchMCPOptIn(t *testing.T) {
 	}
 	// The flag is for a run on a peer: a local run refuses it.
 	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
-	if _, _, err := srv.start(context.Background(), &agentv1.RunRequest{Name: Claude, Prompt: "x", Mcp: true}, JobRun); code(err) != codes.InvalidArgument {
+	if _, _, err := srv.start(context.Background(), &agentv1.RunRequest{Name: Claude, Prompt: "x", Mcp: true}, JobRun, nil); code(err) != codes.InvalidArgument {
 		t.Errorf("a local run with mcp: %v, want INVALID_ARGUMENT", err)
 	}
 }
