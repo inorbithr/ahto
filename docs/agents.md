@@ -302,7 +302,9 @@ each), where up to 64 were allowed before the cap. The largest guest (8192 MiB) 
 default: raise `--parent-memory-mib` to run one. The host refuses to start when the cap is
 under one default guest (640 MiB) or `--parent-pids` is under 64, with a message naming the
 flag. It also refuses a `--parent-cgroup` that already exists with processes of its own, or
-with a folder that is not a sandbox's, so a typo cannot cap another runtime's group.
+with a folder below it that has no jail of this host under the same name, so a typo cannot
+cap, sweep or remove another runtime's group. An existing group with no group below it is
+accepted.
 
 The controllers must be enabled in the parent's parent (the host reports a clear error if
 memory.max cannot be written). A change takes effect at the host's next start.

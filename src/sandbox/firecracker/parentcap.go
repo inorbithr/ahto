@@ -72,12 +72,16 @@ func admit(capMiB, capPIDs, memMiB int, running []int) error {
 	return nil
 }
 
-// checkParentGroup refuses a parent cgroup dir that exists but does not look like one an
-// earlier ahto host made, so a typo in --parent-cgroup cannot cap or sweep another
-// runtime's group. cgroupfs holds no marker file, so it checks the shape: ahto's group has
-// no process of its own and only sandbox-id folders (letters, digits, dashes) below it.
-// A missing dir is fine: the host makes it.
-func checkParentGroup(dir string) error {
+// checkParentGroup refuses a parent cgroup dir that exists but that ahto cannot prove it
+// made, so a typo in --parent-cgroup cannot cap, sweep or remove another runtime's
+// group. cgroupfs holds no marker file, so the proof is the shape: the group has no
+// process of its own, and every group below it is a sandbox of this host, which means a
+// folder of the same name under jails (the jail ahto made for it). A group with no
+// group below it passes: Sweep has nothing to kill in it, and an empty group is what a
+// host that died after its sandboxes ended leaves. A missing dir is fine: the host makes
+// it. claim calls it with the lock on dir held, so the group cannot change between the
+// check and the writes.
+func checkParentGroup(dir, jails string) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -89,8 +93,14 @@ func checkParentGroup(dir string) error {
 		return fmt.Errorf("firecracker: the cgroup %s already exists and holds processes of its own, so ahto did not make it; use another --parent-cgroup", dir)
 	}
 	for _, e := range entries {
-		if e.IsDir() && !sandbox.ValidID(e.Name()) {
+		if !e.IsDir() {
+			continue
+		}
+		if !sandbox.ValidID(e.Name()) {
 			return fmt.Errorf("firecracker: the cgroup %s already exists with a group %q that is not a sandbox's, so ahto did not make it; use another --parent-cgroup", dir, e.Name())
+		}
+		if fi, err := os.Lstat(filepath.Join(jails, e.Name())); err != nil || !fi.IsDir() {
+			return fmt.Errorf("firecracker: the cgroup %s already exists with a group %q that has no jail of this host, so ahto did not make it; use another --parent-cgroup", dir, e.Name())
 		}
 	}
 	return nil

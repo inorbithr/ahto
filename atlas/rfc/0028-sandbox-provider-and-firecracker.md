@@ -771,8 +771,16 @@ each) would take the sum over the pids cap, with the reason `sandbox_host_full` 
 host socket (`hostReply.Reason`) and returned by the agent as ResourceExhausted with an
 ErrorInfo. A refusal beats an out-of-memory kill. The host refuses to start when a cap is under
 one default guest (640 MiB; 64 pids) and refuses an existing `--parent-cgroup` that holds
-processes or a folder that is no sandbox's (cgroupfs holds no marker file, so it checks the
-shape). The byte math is int64. The default allows three default guests where 64 were allowed
+processes or a group below it with no jail of the same name under the host's jails folder
+(cgroupfs holds no marker file; the jail is ahto's own proof that it made the group). Decided
+2026-12-10 after the security delta check: a foreign group whose children merely have sandbox-id
+shaped names (`burstable`, `besteffort`) was accepted, and Sweep killed and removed each child.
+The check now runs after the cgroup lock is taken, so the group cannot change before the limits
+are written. An existing group with no group below it is accepted (nothing for Sweep to kill;
+what a host that died after its sandboxes ended leaves); Close removes it when empty. Sweep
+killing by name alone predates this change; it now reaches only groups ahto can prove it made.
+On real cgroupfs `tidy` removes no limit file and resets no limit: the group's rmdir succeeds
+only when it has no process and no child. The byte math is int64. The default allows three default guests where 64 were allowed
 before; the largest guest never fits by default (docs/agents.md, docs/releases/README.md). No
 reload: the host reads its flags once.
 RFC 0030's run-lifecycle design (PR #1464) owns the wider lifecycle and is not edited here.

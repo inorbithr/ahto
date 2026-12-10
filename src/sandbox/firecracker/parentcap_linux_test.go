@@ -118,3 +118,83 @@ func TestClaimRefusesAForeignParentGroup(t *testing.T) {
 		t.Error("the foreign group was written")
 	}
 }
+
+func claimDocker(t *testing.T, d string) (*host, error) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(d, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := &host{base: filepath.Join(d, "a"), jails: filepath.Join(d, "a", "firecracker")}
+	if err := os.MkdirAll(h.jails, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := h.claim(Config{ParentCgroup: "docker", UIDBase: 900000, MaxSandboxes: 4, ParentMemoryMiB: 2048, ParentPIDs: 256})
+	return h, err
+}
+
+// A foreign group with no process of its own whose children have ValidID names is refused
+// and left as it was: no limit files, children still there.
+func TestClaimRefusesAForeignGroupOfShapedChildren(t *testing.T) {
+	d := isolate(t)
+	cg := filepath.Join(cgroupRoot, "docker")
+	for _, c := range []string{"burstable", "besteffort"} {
+		if err := os.MkdirAll(filepath.Join(cg, c), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := claimDocker(t, d)
+	_ = h.unlock()
+	if err == nil || !strings.Contains(err.Error(), "--parent-cgroup") {
+		t.Fatalf("claim: %v", err)
+	}
+	for _, f := range []string{"memory.max", "pids.max"} {
+		if _, err := os.Stat(filepath.Join(cg, f)); err == nil {
+			t.Errorf("the foreign group got %s", f)
+		}
+	}
+	for _, c := range []string{"burstable", "besteffort"} {
+		if _, err := os.Stat(filepath.Join(cg, c)); err != nil {
+			t.Errorf("child %s of the foreign group: %v", c, err)
+		}
+		if _, err := os.Stat(filepath.Join(cg, c, "cgroup.kill")); err == nil {
+			t.Errorf("child %s was killed", c)
+		}
+	}
+}
+
+// A restart over ahto's own leftovers (children with a jail of the same name) is accepted
+// and the next Sweep removes them; an empty existing group is accepted too.
+func TestClaimAcceptsItsOwnLeftoversAndAnEmptyGroup(t *testing.T) {
+	d := isolate(t)
+	cg := filepath.Join(cgroupRoot, "docker")
+	if err := os.MkdirAll(filepath.Join(cg, "old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(d, "a", "firecracker", "old", "root"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := claimDocker(t, d)
+	if err != nil {
+		_ = h.unlock()
+		t.Fatalf("own leftovers: %v", err)
+	}
+	h.slots, h.sweeping = make([]*vm, 2), map[string]bool{}
+	p := &Provider{cfg: Config{UIDBase: 900000, MaxSandboxes: 2}, h: h}
+	// cgroup2.Kill needs a real cgroupfs to finish; here it is enough that it was asked to
+	// kill the leftover group (cgroup.kill written), which Sweep does only for what it owns.
+	_ = p.Sweep(context.Background())
+	if b, err := os.ReadFile(filepath.Join(cg, "old", "cgroup.kill")); err != nil || string(b) != "1" {
+		t.Errorf("Sweep did not kill the leftover group: %q %v", b, err)
+	}
+	_ = h.unlock()
+
+	d2 := isolate(t) // an empty existing group
+	if err := os.MkdirAll(filepath.Join(cgroupRoot, "docker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h2, err := claimDocker(t, d2)
+	_ = h2.unlock()
+	if err != nil {
+		t.Fatalf("an empty group: %v", err)
+	}
+}

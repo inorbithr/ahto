@@ -113,17 +113,28 @@ func TestStartRefusesACapUnderOneGuest(t *testing.T) {
 
 func TestParentGroupOwnership(t *testing.T) {
 	d := t.TempDir()
-	if err := checkParentGroup(filepath.Join(d, "missing")); err != nil {
+	jails := filepath.Join(d, "jails")
+	if err := os.MkdirAll(filepath.Join(jails, "run-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkParentGroup(filepath.Join(d, "missing"), jails); err != nil {
 		t.Errorf("a missing group: %v", err)
 	}
-	mine := filepath.Join(d, "mine") // what a dead host left: sandbox folders, no process
+	empty := filepath.Join(d, "empty") // an existing group with no group below it is accepted
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkParentGroup(empty, jails); err != nil {
+		t.Errorf("an empty group: %v", err)
+	}
+	mine := filepath.Join(d, "mine") // what a dead host left: sandbox folders with jails, no process
 	if err := os.MkdirAll(filepath.Join(mine, "run-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(mine, "cgroup.procs"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkParentGroup(mine); err != nil {
+	if err := checkParentGroup(mine, jails); err != nil {
 		t.Errorf("a group of sandbox folders: %v", err)
 	}
 	withProc := filepath.Join(d, "proc")
@@ -133,15 +144,32 @@ func TestParentGroupOwnership(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(withProc, "cgroup.procs"), []byte("42\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkParentGroup(withProc); err == nil || !strings.Contains(err.Error(), "--parent-cgroup") {
+	if err := checkParentGroup(withProc, jails); err == nil || !strings.Contains(err.Error(), "--parent-cgroup") {
 		t.Errorf("a group with a process: %v", err)
 	}
 	foreign := filepath.Join(d, "foreign")
 	if err := os.MkdirAll(filepath.Join(foreign, "ssh.service"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkParentGroup(foreign); err == nil || !strings.Contains(err.Error(), "ssh.service") {
+	if err := checkParentGroup(foreign, jails); err == nil || !strings.Contains(err.Error(), "ssh.service") {
 		t.Errorf("a group of another runtime: %v", err)
+	}
+	// Children whose names pass ValidID but that have no jail here (docker's kubepods
+	// style groups) are not ahto's.
+	shaped := filepath.Join(d, "shaped")
+	for _, c := range []string{"burstable", "besteffort"} {
+		if err := os.MkdirAll(filepath.Join(shaped, c), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkParentGroup(shaped, jails); err == nil || !strings.Contains(err.Error(), "--parent-cgroup") {
+		t.Errorf("a group of ValidID-shaped children with no jails: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(shaped, "run-1"), 0o755); err != nil { // one with a jail does not save the rest
+		t.Fatal(err)
+	}
+	if err := checkParentGroup(shaped, jails); err == nil {
+		t.Error("one child with a jail made a mixed group pass")
 	}
 }
 

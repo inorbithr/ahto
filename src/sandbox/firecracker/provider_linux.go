@@ -150,14 +150,16 @@ func (h *host) claim(cfg Config) error {
 		return err
 	}
 	h.cgroups = filepath.Join(cgroupRoot, cfg.ParentCgroup)
-	if err := checkParentGroup(h.cgroups); err != nil {
-		return err
-	}
 	cg, err := lockCgroup(h.cgroups)
 	if err != nil {
 		return err
 	}
 	h.locks = append(h.locks, cg)
+	// Checked under the lock, so no other provider changes the group between the check and
+	// the limits written below.
+	if err := checkParentGroup(h.cgroups, h.jails); err != nil {
+		return err
+	}
 	if err := writeParentLimits(h.cgroups, cfg); err != nil {
 		return err
 	}
@@ -261,8 +263,10 @@ func (h *host) tidy() error {
 		left = append(left, dir)
 		return false
 	}
-	// claim wrote the parent's limit files. In cgroupfs they are the kernel's and go with
-	// the folder; in a test directory they are plain files that would make it non-empty.
+	// claim wrote the parent's limit files. On real cgroupfs they are the kernel's: this
+	// removes nothing there, the limits stay set until the group is removed, and the
+	// rmdir below succeeds only for a group with no process and no group below it. In a
+	// test directory they are plain files that would make it non-empty, so they go.
 	for _, f := range []string{"memory.max", "pids.max"} {
 		_ = os.Remove(filepath.Join(h.cgroups, f))
 	}
