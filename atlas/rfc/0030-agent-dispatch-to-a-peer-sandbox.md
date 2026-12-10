@@ -1673,3 +1673,14 @@ Tests: `TestHostSignalDestroysEveryGuestWithinTheBound`, `TestHostStopGivesUpAtT
 `TestDirUsedMiBCountsBlocksOnceAndSparseAsWritten`, `TestProviderAdmitDisk`, `TestCheckDisk`,
 `TestKillRemovesGroupsBelow`, `TestRunSandboxExec*`. Not run live: no real host, no real cgroupfs, no
 SIGKILLed real host; the Linux-only tests ran in CI only.
+
+Added 2026-12-11, same update: the live test `TestLiveHostParentCap`
+(`src/sandbox/firecracker/live_host_cap_linux_test.go`), run by the CI job `firecracker root tests`
+with the other root tests (the same `AHTO_FIRECRACKER_LIVE=1` gate, no workflow change). It starts
+the root host with `--parent-memory-mib 1024` and the default parent pids, reads the parent
+group's `memory.max` and `pids.max` back, makes a guest of 512 MiB through `Remote` (the client
+`sandbox exec` uses) and runs a command in it, reads `memory.current` of the parent (above 0 and
+within `memory.max`), checks that a second guest of 512 MiB is refused with `sandbox_host_full`
+(2 x (512 + 128) MiB is over 1024), then sends SIGTERM to the host with the first guest alive and
+checks that it stops within `HostStopTimeout` and leaves no guest group, parent group, folder or
+VMM process. `TestLiveHost` and it share `liveHostOptions`.
