@@ -28,7 +28,7 @@ class GetInfoRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class GetInfoResponse(_message.Message):
-    __slots__ = ("version", "environment", "go_version", "os", "arch", "started_at", "commit", "build_time", "listen", "allow_remote", "tls", "surfaces", "public", "local", "denied_rpcs", "parsed_languages", "restarts_recent", "last_unclean_stop", "grants")
+    __slots__ = ("version", "environment", "go_version", "os", "arch", "started_at", "commit", "build_time", "listen", "allow_remote", "tls", "surfaces", "public", "local", "denied_rpcs", "parsed_languages", "restarts_recent", "last_unclean_stop", "grants", "builds", "spill_cap_hits", "spill_cap_hits_last_hour")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_FIELD_NUMBER: _ClassVar[int]
     GO_VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -48,6 +48,9 @@ class GetInfoResponse(_message.Message):
     RESTARTS_RECENT_FIELD_NUMBER: _ClassVar[int]
     LAST_UNCLEAN_STOP_FIELD_NUMBER: _ClassVar[int]
     GRANTS_FIELD_NUMBER: _ClassVar[int]
+    BUILDS_FIELD_NUMBER: _ClassVar[int]
+    SPILL_CAP_HITS_FIELD_NUMBER: _ClassVar[int]
+    SPILL_CAP_HITS_LAST_HOUR_FIELD_NUMBER: _ClassVar[int]
     version: str
     environment: str
     go_version: str
@@ -67,7 +70,28 @@ class GetInfoResponse(_message.Message):
     restarts_recent: int
     last_unclean_stop: str
     grants: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, version: _Optional[str] = ..., environment: _Optional[str] = ..., go_version: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., started_at: _Optional[str] = ..., commit: _Optional[str] = ..., build_time: _Optional[str] = ..., listen: _Optional[str] = ..., allow_remote: _Optional[bool] = ..., tls: _Optional[bool] = ..., surfaces: _Optional[_Iterable[_Union[Surface, _Mapping]]] = ..., public: _Optional[bool] = ..., local: _Optional[bool] = ..., denied_rpcs: _Optional[_Iterable[str]] = ..., parsed_languages: _Optional[_Iterable[_Union[ParsedLanguage, _Mapping]]] = ..., restarts_recent: _Optional[int] = ..., last_unclean_stop: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
+    builds: _containers.RepeatedCompositeFieldContainer[BuildHealth]
+    spill_cap_hits: int
+    spill_cap_hits_last_hour: int
+    def __init__(self, version: _Optional[str] = ..., environment: _Optional[str] = ..., go_version: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., started_at: _Optional[str] = ..., commit: _Optional[str] = ..., build_time: _Optional[str] = ..., listen: _Optional[str] = ..., allow_remote: _Optional[bool] = ..., tls: _Optional[bool] = ..., surfaces: _Optional[_Iterable[_Union[Surface, _Mapping]]] = ..., public: _Optional[bool] = ..., local: _Optional[bool] = ..., denied_rpcs: _Optional[_Iterable[str]] = ..., parsed_languages: _Optional[_Iterable[_Union[ParsedLanguage, _Mapping]]] = ..., restarts_recent: _Optional[int] = ..., last_unclean_stop: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ..., builds: _Optional[_Iterable[_Union[BuildHealth, _Mapping]]] = ..., spill_cap_hits: _Optional[int] = ..., spill_cap_hits_last_hour: _Optional[int] = ...) -> None: ...
+
+class BuildHealth(_message.Message):
+    __slots__ = ("kind", "name", "failures_since_start", "consecutive_failures", "last_ok", "last_failure", "last_outcome")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    FAILURES_SINCE_START_FIELD_NUMBER: _ClassVar[int]
+    CONSECUTIVE_FAILURES_FIELD_NUMBER: _ClassVar[int]
+    LAST_OK_FIELD_NUMBER: _ClassVar[int]
+    LAST_FAILURE_FIELD_NUMBER: _ClassVar[int]
+    LAST_OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    name: str
+    failures_since_start: int
+    consecutive_failures: int
+    last_ok: str
+    last_failure: str
+    last_outcome: str
+    def __init__(self, kind: _Optional[str] = ..., name: _Optional[str] = ..., failures_since_start: _Optional[int] = ..., consecutive_failures: _Optional[int] = ..., last_ok: _Optional[str] = ..., last_failure: _Optional[str] = ..., last_outcome: _Optional[str] = ...) -> None: ...
 
 class ParsedLanguage(_message.Message):
     __slots__ = ("name", "parser", "extensions")

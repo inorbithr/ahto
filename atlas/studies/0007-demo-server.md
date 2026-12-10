@@ -2844,6 +2844,125 @@ deleted (config backed up first) and the deploy of 709e3265 restarted the gatewa
 0 spill-cap warnings and 0 failed index builds or warm-ups in the 30 minutes and in the hour after
 readyz (23:21Z to 00:21Z on 2026-12-10). The demo's config has no `spill_max` line again.
 
+## Failed index builds visible over HTTP, and a probe (2026-12-09, #1418)
+
+- **Asked.** #1410 (a spill cap too small, from #1345) failed 155 search-index builds in two
+  hours on 2026-12-09 and only a person who saw an error in the UI found it. Make a failed
+  build, a failed warm-up and a spill cap hit visible through `GetInfo` and `/healthz?verbose`
+  with nothing private in them, and add alert rules and a probe (#1418).
+- **Found.** The failure was only a Warn log (`src/source/searchindex.go`, `codeindex.go`,
+  `posture.go`, `source.go`); no counter or last-result state existed, and search falls back to
+  SQL so answers stayed correct. The failing step in the test of #1410 is the index stamp (a
+  query on the engine), not only the build, so both count. `/healthz?verbose` already carried the
+  restart record (`restarts_recent`, `last_unclean_stop`), `GetInfo` the same two fields; the
+  repository keeps its monitors as systemd timers with `ahto-failed@` (`apt-probe`,
+  `bench-fresh`), not as a monitoring service or a workflow.
+- **Decided.** One small package, `src/buildhealth`, records per kind and repository: failures
+  since start, in a row, last ok, last failure and the outcome (`ok`, `spill_cap`, `memory`,
+  `other`), plus the spill cap hit times for the last hour. It is bounded (512 entries, 256
+  hit times) and keeps no error text, so public mode shows exactly the same. The outcome is
+  classified from the error's own text (`max_temp_directory_size`, `Out of Memory`), the way
+  `query.isOutOfMemory` does. The probe is `scripts/health-probe.sh`, a stateless curl and jq
+  script (the start-time history is the one optional file), run by a new
+  `ahto-health-probe.timer` through the role's existing `ahto-failed@` alert, in step with
+  `apt-probe`; an outside monitor can run the same script. Not added: a scheduled GitHub
+  workflow (a `.github/` change needs a workflow audit, so it stays a proposal in the issue) and
+  the issue comment's `/healthz?index` 503 mode, which the script makes unnecessary.
+- **Built.** `src/buildhealth`; `GetInfo` fields `builds`, `spill_cap_hits`,
+  `spill_cap_hits_last_hour` (proto, SDKs regenerated); `/healthz?verbose` fields
+  `index_builds`, `spill_cap_hits_since_start`, `spill_cap_hits_last_hour`; record sites at the
+  search and code index builds, the search-index stamp, the search-index warm-up and the heads,
+  chain, head_reach, rust, head files, head uses and authors warm-ups. Tests:
+  `TestSearchIndexUnderTinySpillCapSurfacesTheError` (the count and `spill_cap` read back, then
+  `ok` after a success), `TestHealthzVerboseBuildRecord` (public and not: no error text, no
+  path), `src/buildhealth` unit tests, `scripts/health-probe-test.sh` (every rule).
+- **Not proven.** The probe on the live demo, and the warm-up kinds against a real failure (only
+  the search index is proven by a test); the per-kind warm-ups keep one entry for all repositories (changed by the review below).
+  Add the probe to the per-deploy list: after a deploy `scripts/health-probe.sh` against the
+  public URL must say `ok`.
+
+### Review of the probe and the record (2026-12-09, #1421)
+
+A review gate held the PR. What it found, what was decided, what was built:
+
+- **A shared warm-up entry hid a failing repository.** The chain and authors warm-ups run once
+  per repository but recorded under one entry, so an `ok` from repository B reset the
+  consecutive failures of repository A and the probe never saw A. `recordWarm` now takes the
+  repository's display name for those two kinds; the global steps (heads, head_reach, rust,
+  head files, head uses) keep `""`. Test: `TestRecordWarmKeepsRepositoriesApart`.
+- **One failed build counted two spill hits.** The search index build (or its stamp) recorded
+  the failure, and the search-index warm-up recorded the same error again, so rule 3 (3 hits an
+  hour) fired after about 1.5 real events. `Log.RecordRepeat` records the outcome on the
+  warm-up's entry without a hit. Test: `TestRecordRepeatDoesNotCountASecondHit`.
+- **One classifier.** `src/query` matched "Out of Memory Error" in its own `isOutOfMemory`,
+  `src/buildhealth` matched "Out of Memory". `buildhealth.IsOutOfMemory` and `IsSpillCap` are
+  now the only matches and the compaction in `src/query` calls them (buildhealth imports only
+  the SDK, so there is no cycle). The match is now the shorter text, which holds every DuckDB
+  out of memory error.
+- **Probe.** `curl` is in the role's package list (it only had `jq`). A listen address (`:8080`,
+  `0.0.0.0:8080`, `[::]:8080`, with or without `http://`) is probed on `127.0.0.1` or `[::1]`.
+  Boot: the finding that `/readyz` answers 503 while the heads load is not what the code does.
+  `ahto serve` keeps the port closed until the heads are loaded (`--warm-wait`, 2 minutes by
+  default), so the probe sees a refused connection, not a 503; `/readyz` 503 means a backend is
+  not ready, with its own error in the body. The probe therefore waits for a refused connection
+  for `AHTO_PROBE_STARTUP` seconds (default 150: the warm-wait plus 30 s), polling every 5 s,
+  and then fails; a 503 still alerts after the recheck. The unit's start timeout is 5 minutes.
+  Tests: `scripts/health-probe-test.sh` (listen forms, a gateway that starts late, one that
+  never listens, a real 503).
+- **Not changed.** The options structs (out of scope). The restart-loop case where a crash loop
+  keeps the port closed is still caught by `restarts_recent` once it answers, and by the
+  startup window ending.
+
+### Second review: names, bounds, cache, probe (2026-12-10, #1421)
+
+An independent read held the PR again. Found, decided, built:
+
+- **Repository names reached anonymous callers.** `/healthz?verbose` is mounted without
+  `Authorize`, so on a gateway with sign-in `index_builds[].name` gave repository names to
+  anyone. `GetInfo` is not open there (it needs read: an anonymous call is 401, a credential
+  without a network-wide read grant is 403), so the leak was the HTTP path; `GetInfo` is
+  filtered the same way as a second guard. Decision: names follow `ListRepositories`. A public
+  gateway lists repositories to everyone, so it shows them (unchanged); identity off shows them
+  (unchanged); with sign-in only a live session whose credential holds admin or member
+  network-wide sees them (`identity.Service.MayListRepositories`, wired as
+  `protocol.Options.NamesVisible`; `base.WithoutNames` drops the name and keeps kind, counts,
+  times and outcome). Test: `TestBuildRecordNamesFollowListRepositories` (anonymous, no grant,
+  scoped only: no names in either; member: names; public: names), `TestGetInfoBuildNames`.
+- **The 512-entry bound dropped hits.** `Log.record` returned before counting a spill cap hit
+  when a new pair did not fit. The hit is now counted first; only the new entry is dropped.
+  Test: `TestRecordPastTheBoundStillCountsHits`.
+- **A failed entry never cleared from the cache.** An index served from the cache runs no build,
+  so nothing recorded `ok`. `searchIndex` and `codeIndex` record `ok` when a non-nil index is
+  served without a build of their own. Test: `TestSearchIndexServedFromCacheClearsAFailure`.
+- **Probe time was counted in polls.** A blackholed host made each curl hang, so the loop ran
+  past the unit's 5 minutes. The startup grace is now elapsed wall time since the probe began
+  (`SECONDS`), every request has `--max-time` (`AHTO_PROBE_MAXTIME`, default 10). A unix socket
+  listen value (`unix:/p`, `unix:///p`, `/p`) is probed on the socket with `curl --unix-socket`
+  (not skipped: a dead socket still alerts); the Ansible unit passes such a value unchanged.
+- **Interplay with #1424** (not merged: `/readyz` 503 with a body starting `loading:` while the
+  heads load, port open at once). The probe treats that answer as starting within the same grace,
+  so it is right whichever of #1421 and #1424 merges first; any other 503 still alerts at once.
+  Tests in `scripts/health-probe-test.sh`: loading then ready, loading that never ends (fails
+  after the grace), a plain 503 (no wait), a hung host (ends near the grace), unix socket forms
+  and a dead socket.
+- **Not run.** The full `-race` suites; no live run.
+
+Third pass (2026-12-10, #1421): a cache hit now clears a failure only when the served index is
+the head's of the current state (`recordServed`), so a hit for an older commit or an older state
+leaves a failed head build failed (`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`). With names
+hidden, `base.WithoutNames` merges entries per kind (counts added, latest times, worst outcome),
+so the number of entries does not count repositories (`TestWithoutNamesMergesPerKind`); the
+probe, which has no session on a sign-in gateway, therefore sees per-kind sums. The Ansible
+unit leaves a listen value with a scheme (`http://`, `https://`) or a unix socket as it is and
+prefixes `http://` only to a bare host and port (checked in `scripts/health-probe-test.sh`).
+
+Correction (2026-12-10, #1421): the per-kind merge for callers without names took the longest
+streak (`consecutive_failures` is per repository), not the sum, because two repositories failing
+once each read as two in a row and tripped the probe's rule on every sign-in gateway. The failure
+count is still summed. Tests: `TestWithoutNamesStreakIsTheMaximum` and two merged-entry cases in
+`scripts/health-probe-test.sh`; a cache hit from an older state keeps the head failure
+(`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`).
+
 ## Scratch runs get limits the script enforces (2026-12-10)
 
 Asked (coordinator, 2026-12-10): four disk-limit breaches on 2026-12-09 on a shared Linux test

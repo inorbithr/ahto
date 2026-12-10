@@ -58,6 +58,13 @@ type Service struct {
 	// run was last seen alive (RFC 3339).
 	RestartsRecent  int
 	LastUncleanStop string
+	// Builds is the record of background builds and warm-ups, and SpillHits the spill cap
+	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
+	Builds    func() []*basev1.BuildHealth
+	SpillHits func() (total, lastHour int)
+	// NamesVisible says whether the caller of ctx may see repository names in Builds
+	// (Options.NamesVisible). Nil shows them.
+	NamesVisible func(ctx context.Context) bool
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Authority is the network authority WatchStatus reports (identity.Service.AuthorityStatus).
@@ -122,7 +129,58 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	if s.Grants != nil {
 		out.Grants = s.Grants(ctx)
 	}
+	if s.Builds != nil {
+		out.Builds = WithoutNames(s.Builds(), s.NamesVisible == nil || s.NamesVisible(ctx))
+	}
+	if s.SpillHits != nil {
+		total, hour := s.SpillHits()
+		out.SpillCapHits, out.SpillCapHitsLastHour = int32(total), int32(hour) //nolint:gosec // bounded record
+	}
 	return out, nil
+}
+
+// WithoutNames is builds as they are when names is true. Otherwise it is one entry per kind
+// with no repository name: the failure count added, the longest streak, the latest times and the worst outcome (spill
+// cap, then memory, then other, then ok), so a caller that may not list repositories cannot
+// count them from the number of entries. /healthz?verbose and GetInfo answer such callers.
+func WithoutNames(builds []*basev1.BuildHealth, names bool) []*basev1.BuildHealth {
+	if names {
+		return builds
+	}
+	var out []*basev1.BuildHealth
+	at := map[string]*basev1.BuildHealth{}
+	for _, b := range builds {
+		m := at[b.GetKind()]
+		if m == nil {
+			m = &basev1.BuildHealth{Kind: b.GetKind(), LastOutcome: b.GetLastOutcome()}
+			at[m.Kind] = m
+			out = append(out, m)
+		}
+		m.FailuresSinceStart += b.GetFailuresSinceStart()
+		// A streak belongs to one repository: the longest, never the sum, or two repositories
+		// failing once each would read as two in a row.
+		m.ConsecutiveFailures = max(m.ConsecutiveFailures, b.GetConsecutiveFailures())
+		// RFC 3339 UTC strings of one layout order as text; "" (never) is the least.
+		m.LastOk = max(m.LastOk, b.GetLastOk())
+		m.LastFailure = max(m.LastFailure, b.GetLastFailure())
+		if outcomeRank(b.GetLastOutcome()) > outcomeRank(m.LastOutcome) {
+			m.LastOutcome = b.GetLastOutcome()
+		}
+	}
+	return out
+}
+
+// outcomeRank orders the outcomes of buildhealth by how bad they are.
+func outcomeRank(o string) int {
+	switch o {
+	case "spill_cap":
+		return 3
+	case "memory":
+		return 2
+	case "ok", "":
+		return 0
+	}
+	return 1
 }
 
 // ListServices returns the backends of the gateway and whether each is ready.
