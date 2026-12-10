@@ -14,7 +14,7 @@ import (
 func TestWarmEach(t *testing.T) {
 	bad := errors.New("bad")
 	var seen []int
-	err := query.WarmEach(t.Context(), []int{1, 2, 3}, func(i int) error {
+	err := query.WarmEachN(t.Context(), []int{1, 2, 3}, 1, func(i int) error {
 		seen = append(seen, i)
 		if i == 1 {
 			return bad
@@ -27,7 +27,7 @@ func TestWarmEach(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	seen = nil
-	err = query.WarmEach(ctx, []int{1, 2, 3}, func(i int) error {
+	err = query.WarmEachN(ctx, []int{1, 2, 3}, 1, func(i int) error {
 		seen = append(seen, i)
 		cancel()
 		return bad

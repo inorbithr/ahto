@@ -1282,7 +1282,7 @@ func (r *Repo) WarmChain(ctx context.Context) error {
 // WarmChains is WarmChain on every repository of repos, at most SetWarmParallel of them at a
 // time (WarmEachN).
 func (e *Engine) WarmChains(ctx context.Context, repos []*Repo) error {
-	return WarmEachN(ctx, repos, e.warmPar, func(r *Repo) error {
+	return warmEach(ctx, e, repos, func(r *Repo) error {
 		if err := r.WarmChain(ctx); err != nil {
 			return fmt.Errorf("%s: %w", r.Row.DisplayName, err)
 		}

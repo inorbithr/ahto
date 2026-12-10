@@ -314,10 +314,10 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 // comes second waits for the first. A tree that is not a head, or whose Rust is not parsed yet,
 // is left to the lazy path. A repository whose derive fails does not stop the loop: the error is
 // kept, the next repository is warmed, and the errors come back joined (a context cancel still
-// stops the loop). WarmHeads and the chain warm-up share this loop (WarmEach).
+// stops the loop). WarmHeads and the chain warm-up share this loop (warmEach).
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
-	return WarmEachN(ctx, repos, e.warmPar, func(r *Repo) error {
+	return warmEach(ctx, e, repos, func(r *Repo) error {
 		start := time.Now()
 		var tree string
 		if hf := r.hf.Load(); hf != nil {

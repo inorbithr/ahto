@@ -157,12 +157,17 @@ func (e *Engine) headReachOne(ctx context.Context, arg string) error {
 		return nil
 	}
 	if k.snap != "" {
-		rows := make([][]any, 0, len(k.oids))
-		for _, oid := range k.oids {
-			rows = append(rows, []any{arg, id, oid})
+		// Streamed: one row at a time, never a [][]any of every commit (about 150 MB for
+		// the Linux history).
+		rows := func(yield func([]any) bool) {
+			for _, oid := range k.oids {
+				if !yield([]any{arg, id, oid}) {
+					return
+				}
+			}
 		}
-		if len(rows) > 0 {
-			if _, err := e.db.AppendRows(context.WithoutCancel(ctx), "", "head_reach", rows); err != nil {
+		if len(k.oids) > 0 {
+			if _, err := e.db.Append(context.WithoutCancel(ctx), "", "head_reach", rows); err != nil {
 				return fmt.Errorf("query: head_reach: %w", err)
 			}
 		}
@@ -359,7 +364,7 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	err := WarmEachN(ctx, ids, e.warmPar, func(id string) error { return e.headReachOne(ctx, id) })
+	err := warmEach(ctx, e, ids, func(id string) error { return e.headReachOne(ctx, id) })
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

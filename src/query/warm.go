@@ -34,18 +34,11 @@ func (e *Engine) observe(step, name string, start time.Time) {
 	}
 }
 
-// WarmEach is the loop every warm-up shares: it calls fn on each item of items in order, keeps
-// each error and goes on to the next item (one repository's fault is that repository's own,
-// #817, #827), and stops at once when ctx ends, returning the context's error. An error fn
-// returns while ctx is done is dropped: it is the shutdown, not a fault. Otherwise the kept
-// errors come back joined, nil when there are none. An item that has nothing to warm returns
-// nil from fn. Items are repositories or their ids.
-func WarmEach[T any](ctx context.Context, items []T, fn func(T) error) error {
-	return WarmEachN(ctx, items, 1, fn)
-}
-
-// WarmEachN is WarmEach with at most limit items in flight at once (limit below 2 is the
-// plain loop: in order, one at a time). The kept errors come back joined in item order.
+// WarmEachN is the loop every warm-up shares: it calls fn on each item of items, at most limit
+// at once (limit below 2: in order, one at a time), keeps each error and goes on to the next
+// item (one repository's fault is that repository's own, #817, #827), and stops at once when
+// ctx ends, returning the context's error. An error fn returns while ctx is done is dropped:
+// it is the shutdown, not a fault. Items are repositories or their ids. The kept errors come back joined in item order.
 func WarmEachN[T any](ctx context.Context, items []T, limit int, fn func(T) error) error {
 	errs := make([]error, len(items))
 	if limit < 2 {
@@ -85,4 +78,10 @@ func WarmEachN[T any](ctx context.Context, items []T, limit int, fn func(T) erro
 		return err
 	}
 	return errors.Join(errs...)
+}
+
+// warmEach is WarmEachN at the engine's bound (SetWarmParallel): the one call WarmChains,
+// WarmHeads and WarmRust make.
+func warmEach[T any](ctx context.Context, e *Engine, items []T, fn func(T) error) error {
+	return WarmEachN(ctx, items, e.warmPar, fn)
 }

@@ -99,13 +99,19 @@ Decided and built:
   on-disk cache of derived state in `src/source` or `src/query`.
 - The engine holds one graph per repository and snapshot (`graphOf`), shared by every
   `Repo`: the double read is gone.
-- `WarmEachN` bounds parallel warm-up; `WarmEach` is `WarmEachN` with one. The chain,
-  `head_reach` and Rust steps take `warmParallel()` repositories at once, the same bound as
-  the author warm-up: one per CPU, at most four. The memory that governs it is
-  `query_memory` for the DuckDB read and the Go heap for the graph (about 100 MB per 1.5
-  million commits), so four of the largest add about 400 MB, small on a 16 GB host. The heavy
-  slot is not taken: it holds one job, which would make the load serial again, and the
-  security warm that holds it already runs beside the head load.
+- `WarmEachN` bounds parallel warm-up (the old `WarmEach` wrapper is gone; `warmEach` is the
+  one call the chain, `head_reach` and Rust steps make). Review of #1431 (2026-12-10) found
+  the first memory estimate too low: per commit the graph holds an object id string (about 64
+  bytes allocated), a map entry (about 50 bytes with growth) and the slice slots, about 150
+  bytes, so 200 to 250 MB for the 1.5 million commits of Linux, and the `head_reach` rows were
+  built as a `[][]any` of every commit (about 150 MB more). Now the rows are streamed into the
+  appender, reading a graph from the lake is one at a time (`Engine.graphBuild`, as the load
+  was serial before, #1174), and what runs at once is the kept files read back, the chain, the
+  walk and the Rust rows, at most `min(2, authorWarmers())` repositories, until a measurement
+  on the demo's host exists. The heavy slot is not taken (it holds one job and the security
+  warm already runs beside the head load). `query_memory` bounds the DuckDB read only.
+- A graph file of another snapshot, lake schema or repository is rebuilt, and temporary
+  files a crash left (over an hour old) are removed at the first graph.
 
 Measured on the Mac, the ahto repository alone (1,220 commits), a gateway with query 2GB and
 search 512MiB limits, `heads ready` `took`, median of 3: first start (no kept file) 257 ms,
@@ -124,4 +130,4 @@ cost. Files of removed repositories stay in `warm/` until a prune is added.
 
 Tests: `TestGraphKeptAcrossRestart` (second start reads every graph from its file, a moved
 snapshot rebuilds only its repository, damaged, truncated, empty, old-version and
-newer-version files are ignored and rewritten), `TestWarmEachNBound`.
+newer-version files are ignored and rewritten), `TestWarmEachNBound`, `TestGraphColdPathOneAtATime` (reads from the lake do not overlap; crash leftovers removed).

@@ -88,10 +88,14 @@ type Engine struct {
 	// graphs are the commit graphs, one per repository and snapshot, shared by every Repo of
 	// the engine (graphcache.go); graphLoads counts the ones read from the lake, graphFiles
 	// the ones read from the kept file.
-	graphMu    sync.Mutex
-	graphs     map[string]*graphSlot
-	graphLoads atomic.Int64
-	graphFiles atomic.Int64
+	graphMu sync.Mutex
+	graphs  map[string]*graphSlot
+	// graphBuild lets one graph at a time be read from the lake (graphOf); graphTmpOnce
+	// removes the temporary files an earlier crash left, once.
+	graphBuild   sync.Mutex
+	graphTmpOnce sync.Once
+	graphLoads   atomic.Int64
+	graphFiles   atomic.Int64
 
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.

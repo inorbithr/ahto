@@ -139,15 +139,28 @@ func TestGraphKeptAcrossRestart(t *testing.T) {
 		binary.LittleEndian.PutUint32(b[len(b)-4:], crc32.ChecksumIEEE(b[:len(b)-4]))
 		return b
 	}
+	// patched changes the byte at off and makes the checksum right again, so only the field
+	// differs: a file of another lake schema or of another snapshot.
+	patched := func(off int) []byte {
+		b := append([]byte(nil), good...)
+		b[off] ^= 0x01
+		binary.LittleEndian.PutUint32(b[len(b)-4:], crc32.ChecksumIEEE(b[:len(b)-4]))
+		return b
+	}
+	repoLen := int(binary.LittleEndian.Uint32(good[12:]))
+	snapAt := 16 + repoLen + 4 // the first byte of the snapshot id
 	flipped := append([]byte(nil), good...)
 	flipped[len(flipped)/2] ^= 0xff
 	for name, bad := range map[string][]byte{
-		"flipped byte":  flipped,
-		"truncated":     good[:len(good)/2],
-		"empty":         {},
-		"old version":   withVersion(graphFileVersion - 1),
-		"newer version": withVersion(graphFileVersion + 1),
-		"not a graph":   []byte("hello, this is not a graph file"),
+		"flipped byte":   flipped,
+		"truncated":      good[:len(good)/2],
+		"empty":          {},
+		"old version":    withVersion(graphFileVersion - 1),
+		"newer version":  withVersion(graphFileVersion + 1),
+		"not a graph":    []byte("hello, this is not a graph file"),
+		"other schema":   patched(8),
+		"other snapshot": patched(snapAt),
+		"other repo":     patched(16),
 	} {
 		if err := os.WriteFile(pathB, bad, 0o600); err != nil {
 			t.Fatal(err)
@@ -163,5 +176,73 @@ func TestGraphKeptAcrossRestart(t *testing.T) {
 		if b, err := os.ReadFile(pathB); err != nil || len(b) != len(good) {
 			t.Errorf("%s: file not rewritten (%d bytes, err %v)", name, len(b), err)
 		}
+	}
+}
+
+// Reading graphs from the lake is one at a time however many repositories warm at once, and a
+// temporary file an earlier crash left is removed at the first graph.
+func TestGraphColdPathOneAtATime(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	var ids []string
+	for _, f := range []string{"a", "b", "c"} {
+		src := gittest.Init(t)
+		gittest.Commit(t, src, f, f+"\n", f)
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.RepoID)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	if err := e.LockDown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(e.dir, "warm", "graph-crash.tmp")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	e.SetWarmParallel(3)
+	var repos []*Repo
+	for _, id := range ids {
+		r, err := e.Repo(lake.RepositoryRow{RepoID: id, DisplayName: id[:4]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repos = append(repos, r)
+	}
+	e.graphBuild.Lock() // a graph is being read from the lake
+	done := make(chan error)
+	go func() { done <- e.WarmChains(t.Context(), repos) }()
+	time.Sleep(300 * time.Millisecond)
+	if n := e.graphLoads.Load(); n != 0 {
+		t.Errorf("%d graphs read from the lake while one read was in progress, want 0", n)
+	}
+	e.graphBuild.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := e.graphLoads.Load(); n != 3 {
+		t.Errorf("graphs read from the lake = %d, want 3", n)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the crash's temporary file is still there (err %v)", err)
 	}
 }

@@ -58,6 +58,7 @@ func (e *Engine) graphOf(ctx context.Context, r *Repo) (*graph, error) {
 	if slot.g != nil {
 		return slot.g, nil
 	}
+	e.graphTmpOnce.Do(e.removeGraphTmp)
 	start := time.Now()
 	if g := e.readGraphFile(r); g != nil {
 		e.graphFiles.Add(1)
@@ -65,7 +66,12 @@ func (e *Engine) graphOf(ctx context.Context, r *Repo) (*graph, error) {
 		slot.g = g
 		return g, nil
 	}
+	// Reading a graph from the lake is the heavy path (a Go-heap graph of tens of bytes a
+	// commit and a DuckDB read, outside the heavy slot this package cannot see): one at a time,
+	// as the load was before it ran in parallel (#1174). A kept file is read beside others.
+	e.graphBuild.Lock()
 	g, err := r.loadGraph(ctx)
+	e.graphBuild.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +83,21 @@ func (e *Engine) graphOf(ctx context.Context, r *Repo) (*graph, error) {
 		e.observe("graph_save", r.Row.DisplayName, start)
 	}
 	return g, nil
+}
+
+// removeGraphTmp deletes the temporary graph files a crash between create and rename left in
+// the warm folder; one an hour old cannot be a write in progress.
+func (e *Engine) removeGraphTmp() {
+	p := e.graphPath("")
+	if p == "" {
+		return
+	}
+	old, _ := filepath.Glob(filepath.Join(filepath.Dir(p), "graph-*.tmp"))
+	for _, f := range old {
+		if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) > time.Hour {
+			_ = os.Remove(f)
+		}
+	}
 }
 
 // graphPath is the kept file of a repository; "" when the engine has no lake directory.

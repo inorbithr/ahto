@@ -479,11 +479,11 @@ func (s *Server) warmHeads(st *state) {
 	repos := st.reposOf()
 	// One line per repository and step (name and time only), so a restart shows which step of
 	// which repository costs the most (#1427). The steps of different repositories run at once
-	// (SetWarmParallel): warmParallel names the bound and why it is safe.
+	// (SetWarmParallel): warmKeptParallel names the bound and why it is safe.
 	st.engine.SetWarmObserver(func(step, name string, took time.Duration) {
 		s.logger.Info().Str("step", step).Str("repository", name).Dur("took", took).Msg("source: head load step")
 	})
-	st.engine.SetWarmParallel(warmParallel())
+	st.engine.SetWarmParallel(min(warmKeptParallel, authorWarmers()))
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
@@ -946,14 +946,17 @@ func PublicStatusOf(err error) error {
 	return st
 }
 
-// warmParallel is how many repositories the head load (warmHeads) takes at once: the bound of
-// the author warm-up, one per CPU and at most four. The graph of one repository is about
-// 100 MB of Go memory for 1.5 million commits (query.graph) and its read is a DuckDB query
-// under query_memory, so four of the largest at once add about 400 MB to the engine's own
-// limit, small on a 16 GB host. The heavy slot (Server.heavy) is not taken: it holds one job
-// at a time, which would make the load serial again, and the security warm that takes it
-// already runs beside the head load as before.
-func warmParallel() int { return authorWarmers() }
+// warmKeptParallel is how many repositories the head load (warmHeads) takes at once. The
+// graph of a repository costs per commit an object id string (16 bytes of header and 40 hex
+// characters, 64 bytes allocated), a map entry (about 50 bytes with growth), a slice slot and
+// the first parent (4 bytes each), about 150 bytes: 200 to 250 MB for the 1.5 million commits
+// of Linux, the head_reach walk adds a set of 1 bit a commit, and rows are streamed, not
+// held. Reading the graph from the lake, the cold path, is one at a time (query.graphOf),
+// and the DuckDB read is under query_memory. What runs at once is the kept files read back,
+// the chain, the head_reach walk and the Rust rows, so the bound is 2 until a measurement on
+// the demo's host exists. The heavy slot is not taken: it holds one job, which would make
+// the load serial again, and the security warm that uses it already runs beside it.
+const warmKeptParallel = 2
 
 // authorWarmers is how many repositories warm their authors at once: one per CPU, at most
 // four, so a host with many repositories does not start them all together (#1090).
