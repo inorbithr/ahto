@@ -32,19 +32,18 @@ import {
   OLDER_SERVER_TEXT,
   UNKNOWN_STATUS_TEXT,
   gatewayChecks,
+  GRADED_KINDS,
   postureNumbers,
+  sumGraded,
   postureView,
   badgeText,
   NO_REPOSITORIES_TEXT,
   statusPhrases,
   underFeeds,
-  SEVERITIES,
-  severityCounts,
   type Level,
-  type SeverityKey,
 } from "../security-data.ts";
-import { getPosture, postureAddress } from "../source.ts";
-import type { GetPostureResponse } from "../gen/ahto/security/v1/security_pb.ts";
+import { findingsAddress, getPosture, listFindings, postureAddress, type FindingQuery } from "../source.ts";
+import type { GetPostureResponse, ListFindingsResponse } from "../gen/ahto/security/v1/security_pb.ts";
 import { intervalText, untilText } from "../sync.ts";
 import { closed, listTree, STATES, stateKey } from "../tasks.ts";
 import { AgentMark, useAgentAvailability } from "./agent-picker.tsx";
@@ -96,7 +95,11 @@ export function DocsCallout() {
 
 const HOW_MANY_POSTURES = 12;
 
-type RepoPosture = { repo: string; p: Awaited<ReturnType<typeof getPosture>> | null; error: string };
+/** `g` is the graded findings (ListFindings over GRADED_KINDS): the one count the Security page's Overview shows. */
+type RepoPosture = { repo: string; p: Awaited<ReturnType<typeof getPosture>> | null; g: ListFindingsResponse | null; error: string };
+
+/** The graded findings of one repository, one row read: only the totals and facets are used (as the Overview's). */
+const HOME_GRADED = (repo: string): FindingQuery => ({ repo, kinds: GRADED_KINDS, pageSize: 1 });
 
 /** The posture of each repository (the first twelve), read as the Security page reads it. */
 function usePostures(repos: RepoLake[]) {
@@ -104,15 +107,18 @@ function usePostures(repos: RepoLake[]) {
   const key = `home:postures:${list.join(",")}`;
   return useLoad(
     (s) =>
-      abortable(Promise.allSettled(list.map((repo) => cached(postureAddress({ repo }), () => getPosture({ repo })))), s).then((all) =>
-        all.map(
+      abortable(Promise.allSettled(list.map((repo) => cached(postureAddress({ repo }), () => getPosture({ repo })))), s).then(async (all) => {
+        // The severities of the graded findings only (GetPosture's by_severity also holds the dangerous calls).
+        const graded = await abortable(Promise.allSettled(list.map((repo) => cached(findingsAddress(HOME_GRADED(repo)), () => listFindings(HOME_GRADED(repo))))), s);
+        return all.map(
           (x, i): RepoPosture => ({
             repo: list[i],
             p: x.status === "fulfilled" ? x.value : null,
+            g: graded[i].status === "fulfilled" ? graded[i].value : null,
             error: x.status === "rejected" ? (readError(x.reason)) : "",
           }),
-        ),
-      ),
+        );
+      }),
     key,
   );
 }
@@ -125,19 +131,9 @@ const vulnsLevel = (p: GetPostureResponse | null): Level | undefined => gatewayC
  *  worst level among them. */
 function postureSum(all: RepoPosture[] | null) {
   const graded = (all ?? []).filter((x) => x.p && gradeLetter(x.p.grade));
-  const counts = Object.fromEntries(SEVERITIES.map((k) => [k, 0])) as Record<SeverityKey, number>;
-  let findings = 0;
-  let kev = 0;
-  let fixable = 0;
-  for (const x of graded) {
-    const n = postureNumbers(x.p);
-    if (!n) continue;
-    findings += n.findings;
-    kev += n.kev;
-    fixable += n.fixable;
-    const c = severityCounts(x.p?.bySeverity ?? []);
-    for (const k of SEVERITIES) counts[k] += c[k];
-  }
+  // One unit for the headline, the fixable count and the bar: the graded findings (every kind but the dangerous
+  // call), as the Security page's Overview counts them.
+  const { findings, kev, fixable, counts } = sumGraded(graded.flatMap((x) => x.g ?? []));
   // The gateway's own findings check (GetPosture checks, key vulns) per repository, the worst of them.
   // None when no repository's gateway sends checks (an older server): no level, never "not checked".
   const levels = graded.flatMap((x) => vulnsLevel(x.p) ?? []);
@@ -386,6 +382,9 @@ function PSecurity({ repos }: { repos: RepoLake[] }) {
           </p>
           <SeverityBar counts={s.counts} what="findings" />
           <SeverityLegend counts={s.counts} />
+          <p className="text-muted-foreground text-[11.5px]">
+            Findings in dependencies, commits, secrets and sensitive files, as the Security page counts them. Dangerous calls are not counted here.
+          </p>
         </div>
       )}
     </Panel>
