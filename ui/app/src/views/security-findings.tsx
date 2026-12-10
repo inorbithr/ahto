@@ -15,6 +15,7 @@ import {
   int,
   kindCounts,
   asideLabel,
+  codeFindingAction,
   asideReasonText,
   recordsNote,
   severityCounts,
@@ -400,7 +401,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>
-        <SevBadge sev={severityKey(f.severity)} />
+        <SevBadge sev={severityKey(f.severity)} notCounted={!!f.aside} />
       </td>
       <td className={cn(GRID.td, "max-w-[13rem]")}>
         <span className="flex flex-col gap-0.5 whitespace-normal">
@@ -425,7 +426,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           </span>
         ) : null}
       </td>
-      <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{f.kind === "dangerous_call" ? "Review it" : f.kind === "secret" ? "Rotate, then remove" : "Remove it"}</td>
+      <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{codeFindingAction(f.kind, f.aside)}</td>
       <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden text-right @2xl:table-cell")}>—</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden @4xl:table-cell")}>—</td>
