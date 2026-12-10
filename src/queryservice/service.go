@@ -112,6 +112,7 @@ type Service struct {
 	// (StartReader), answers the typed calls (actions.go) and gives the engine the SQL
 	// statements run on (acquire), so both read the same snapshot (#901).
 	src     *source.Server
+	warmed  <-chan struct{} // src.Warmed: Serve takes calls once it closes (a test sets its own)
 	workers *source.Workers // runs each query in a worker process (isolate.go); src's pool
 	slots   chan struct{}   // the queries that run at once (lake.limits.query_running)
 	parkCap int             // statements one peer may leave waiting
@@ -142,7 +143,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		return nil, err
 	}
 	src.StartReader()
-	s.src, s.workers = src, src.Workers()
+	s.src, s.workers, s.warmed = src, src.Workers(), src.Warmed()
 	return s, nil
 }
 
@@ -386,6 +387,15 @@ func (s *Service) Serve(ctx context.Context, lis net.Listener) error {
 	}
 	if s.opts.TLS != nil {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(s.opts.TLS)))
+	}
+	// The service has no readiness probe and its clients (ahto-light) call as soon as they
+	// connect, so it takes calls only once the heads are loaded (source.Server.Warmed): a
+	// connection made earlier waits in the listener's backlog and is not answered
+	// Unavailable (stillReading is for `ahto serve`, whose port opens at once, #1422).
+	select {
+	case <-s.warmed:
+	case <-ctx.Done():
+		return nil
 	}
 	g := grpc.NewServer(opts...)
 	flight.RegisterFlightServiceServer(g, actions{flightsql.NewFlightServer(s), s})

@@ -11,13 +11,18 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
@@ -560,6 +565,40 @@ func TestHealthzVerbose(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("verbose body %s lacks %s", body, want)
 		}
+	}
+}
+
+// TestReadyzReportsLoading: with Options.NotReady a connected backend that is still loading
+// makes /readyz answer 503 with the reason in its error while /healthz stays 200, and 200
+// once the reason is gone (#1422). Every 503 problem carries Retry-After.
+func TestReadyzReportsLoading(t *testing.T) {
+	var reason atomic.Value
+	reason.Store("reading the heads of the repositories (1 of 7)")
+	_, url := serveWith(t, Settings{}, Options{NotReady: func() (string, string) { return "base", reason.Load().(string) }})
+	if code, _ := do(t, "GET", url+"/healthz", ""); code != 200 {
+		t.Errorf("healthz while loading: %d", code)
+	}
+	code, body := do(t, "GET", url+"/readyz", "")
+	if code != 503 || !strings.Contains(body, "reading the heads of the repositories (1 of 7)") {
+		t.Errorf("readyz while loading: %d %s", code, body)
+	}
+	reason.Store("")
+	if code, body := do(t, "GET", url+"/readyz", ""); code != 200 {
+		t.Errorf("readyz once loaded: %d %s", code, body)
+	}
+	rec := httptest.NewRecorder()
+	FromError(status.Error(codes.Unavailable, "ahto is still reading x; ask again in a minute")).Write(rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "" {
+		t.Errorf("a plain unavailable problem: %d, Retry-After %q, want none", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	wait, err := status.New(codes.Unavailable, "still reading x").WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(10 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	FromError(wait.Err()).Write(rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "10" {
+		t.Errorf("a still-reading problem: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }
 

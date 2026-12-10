@@ -39,6 +39,19 @@ Every surface serves the same catalog of rpcs, on the same port.
 
 Two more paths: `/healthz` says the process is up, and `/readyz` lists the backends.
 
+`ahto serve` opens its port at once. While the heads of the repositories load after a start
+(the default branch head and its history, a minute or two for a lake with large
+repositories), `/healthz` answers 200, the agent card, OpenAPI, settings and the repositories
+that are loaded answer as usual, `/readyz` answers 503 with the reason in the `source`
+backend's `error` (`loading: reading the heads of the repositories (3 of 7)`), and a call that names a
+repository still loading answers 503 Unavailable with `Retry-After` (gRPC: `Unavailable`,
+"still reading ... ask again in a minute"). `/readyz` answers 200 once every head is in, so a
+proxy, a probe or `scripts/wait-ready.sh` (default wait 300 s) that waits on it never sends a
+first request to a cold repository. A call that reads every repository (a search or a path or symbol
+lookup with no `repo`, `SyncVersions`) answers Unavailable too until all are loaded, and the repository
+board lists a loading repository without stats. `--warm-wait 2m` (`AHTO_WARM_WAIT`) keeps the old behaviour instead: the
+port stays closed up to that long.
+
 ### Health and failed builds
 
 `/healthz?verbose` (and `GetInfo`, which `ahto serve --status` and the web app read) adds the
@@ -63,7 +76,7 @@ entries) and starts empty at every start. `GetInfo` carries the same as `builds`
 SQL and still answers, so a failed build shows only here and in the log.
 
 `scripts/health-probe.sh [url]` applies the alert rules to a gateway: `/healthz` or `/readyz`
-not 200 twice a minute apart (a refused or hung connection, or a 503 whose body starts with `loading:`, is a gateway still loading its heads: the probe waits for it up to 150 s of wall time, `AHTO_PROBE_STARTUP`, each request limited to `AHTO_PROBE_MAXTIME` seconds, before it fails; any other 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback, and a unix socket (`unix:/path`, `/path`) with `curl --unix-socket`; a build with 2 or more consecutive failures, or failing with no
+not 200 twice a minute apart (a refused or hung connection, or a 503 whose backend error starts with `loading:`, is a gateway still loading its heads: the probe waits for it up to 150 s of wall time, `AHTO_PROBE_STARTUP`, each request limited to `AHTO_PROBE_MAXTIME` seconds, before it fails; any other 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback, and a unix socket (`unix:/path`, `/path`) with `curl --unix-socket`; a build with 2 or more consecutive failures, or failing with no
 success for 15 minutes; 3 or more spill cap hits in an hour, or 1 with a build failing now; and
 a warning when the start time changes twice in an hour or `restarts_recent` is 3 or more. The
 Ansible role runs it every 5 minutes (`ahto-health-probe.timer`) and `ahto-failed@` alerts on a

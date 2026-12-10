@@ -101,10 +101,24 @@ func modTarget(i, tree, col string) string {
 //     because a pub use of another file names the module;
 //   - path ” and item ” for the tree itself (it is done), so a tree with nothing to say is
 //     not read again.
+//
+// rsb is the blob ids of the trees' .rs files; rimp and rsym are the rows of imports and symbols
+// of those blobs only, cut before any join: the cost follows the Rust in the tree, not the
+// lake (the demo head load derive cost 111 s, 32 to 42 s on trees with little Rust, 2026-12-10).
+// rimp and rsym stay MATERIALIZED: rsym is read three times (mitok, rty, cand), and inlined it was
+// 14% slower on the Mac (median 82 ms against 72 ms, 1,500-file tree, 2026-12-10).
 var rustHiddenSQL = `WITH RECURSIVE roots(tree_oid) AS (SELECT unnest([%s])),
+rsb AS MATERIALIZED (
+  SELECT DISTINCT t.oid FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid
+  WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + `
+), rimp AS MATERIALIZED (
+  SELECT blob_oid, name, kind, path, start_byte FROM imports WHERE blob_oid IN (SELECT oid FROM rsb)
+), rsym AS MATERIALIZED (
+  SELECT blob_oid, name, container, kind, exported, start_byte, end_byte FROM symbols WHERE blob_oid IN (SELECT oid FROM rsb)
+),
 ri AS MATERIALIZED (
   SELECT t.tree_oid, t.path AS fpath, t.oid, i.name, i.kind, i.path, i.start_byte
-  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN imports i ON i.blob_oid = t.oid
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN rimp i ON i.blob_oid = t.oid
   WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + ` AND (i.kind IN ('mod', 'pub_mod', 'pub_use', 'mod_item', 'impl_path')
     OR (i.kind IS NULL AND i.path LIKE '%%::%%'))
 ), pathkeys AS MATERIALIZED (
@@ -133,7 +147,7 @@ ri AS MATERIALIZED (
   WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + `
 ), mitok AS MATERIALIZED (
   SELECT DISTINCT mi.tree_oid, mi.fpath AS path, s.start_byte
-  FROM ri mi JOIN symbols s ON s.blob_oid = mi.oid AND ltrim(coalesce(s.container, s.name), '*') = mi.name
+  FROM ri mi JOIN rsym s ON s.blob_oid = mi.oid AND ltrim(coalesce(s.container, s.name), '*') = mi.name
     AND mi.start_byte BETWEEN s.start_byte AND s.end_byte
   JOIN rex ON rex.tree_oid = mi.tree_oid AND rex.mk = ` + ModKey("mi.fpath") + ` || '/' || replace(mi.path, '::', '/')
     AND (rex.item = '*' OR rex.item = mi.name)
@@ -143,12 +157,12 @@ ri AS MATERIALIZED (
     bool_or((s.exported AND ((t.tree_oid, ` + ModKey("t.path") + `) NOT IN (SELECT tree_oid, mk FROM hid)
       OR EXISTS (SELECT 1 FROM rex WHERE rex.tree_oid = t.tree_oid AND rex.mk = ` + ModKey("t.path") + ` AND (rex.item = '*' OR rex.item = s.name))))
       OR (t.tree_oid, t.path, s.start_byte) IN (SELECT tree_oid, path, start_byte FROM mitok)) AS ex
-  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN rsym s ON s.blob_oid = t.oid
   WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + ` AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
   GROUP BY ALL
 ), cand AS MATERIALIZED (
   SELECT DISTINCT t.tree_oid, t.path, t.oid, ` + SrcRoot("t.path") + ` AS root, ` + ModKey("t.path") + ` AS mk, ltrim(s.container, '*') AS name
-  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN rsym s ON s.blob_oid = t.oid
   WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + ` AND s.container IS NOT NULL
 ), near AS MATERIALIZED (
   SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN rty r
