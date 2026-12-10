@@ -55,3 +55,73 @@ Repeat calls answered in 1 to 5 ms in every setup.
   repository, returns their errors together and drops the inherited rows; `warmHeads` logs
   the error as a warning and goes on to the Rust rows.
   `TestWarmHeadsFailingRepoDoesNotStopOthers` fails on the old code and passes on the new.
+
+## Status log
+
+### 2026-12-10: the head load after a restart keeps what does not change (#1427, refs #1422)
+
+Asked: on the public demo (seven repositories, the Linux kernel among them) `heads ready`
+took 122,868 ms and 129,412 ms after the restarts of 2026-12-09, and a repository whose
+head is still loading answers "still reading" for that time. The load rebuilt on every start
+what the lake already holds, and logged no time per step.
+
+Found (code read 2026-12-10):
+
+- Per repository the load builds the commit graph from `repo_commits` joined to
+  `commit_parents` (`Repo.graphLocked`), the first-parent chain from it (`WarmChain`),
+  `head_reach` (a walk of the same graph) and the Rust rows. Nothing was kept across a
+  restart; `Engine.InheritHeads` keeps `head_reach` only from one lake state to the next
+  inside a running process.
+- The graph was read from the lake twice per repository: `WarmChain` used the state's `Repo`,
+  and the `head_reach` walk (`revOids`) made a second `Repo` with its own empty graph.
+- The chain, `head_reach` and Rust steps ran one repository after another (`WarmEach`), and
+  `head_reach` held the engine's lock through each walk.
+
+Decided and built:
+
+- One info line per repository and step, `source: head load step`, with `step` (`graph`,
+  `graph_kept`, `graph_save`, `chain`, `head_reach`, `rust`), `repository` (the display name,
+  no path) and `took` in milliseconds, plus one `resolve_heads` line. `query.WarmObserver`
+  carries it from the engine to the server's logger.
+- The commit graph is the one thing kept: one file per repository in `<lake>/warm/`, named by
+  a hash of the repository id, written after the first build and replaced when the
+  repository's last snapshot moves. A snapshot id names the refs and commits (a crawl that
+  finds no change keeps the last snapshot), so the same id means the same graph. The file
+  holds a magic, a format version (`graphFileVersion`), the lake schema version, the
+  repository id, the snapshot id, the object ids, first parents, merge parents and a CRC32.
+  A file that is missing, short, damaged, or of another format, schema, repository or
+  snapshot is ignored and rebuilt, and the lake's `warm/` folder is not touched by lake
+  recovery. A lake opened read-only keeps no file and pays the build as before. The chain and
+  the `head_reach` walk are in-memory work on the graph and are rebuilt from it; the
+  `head_reach` rows are a table of the engine's in-memory database, so they are appended
+  again on each start. This reused the in-process snapshot-keyed pattern of
+  `headKept` (heads.go) and the shared engine, not a new cache layer; there is no other
+  on-disk cache of derived state in `src/source` or `src/query`.
+- The engine holds one graph per repository and snapshot (`graphOf`), shared by every
+  `Repo`: the double read is gone.
+- `WarmEachN` bounds parallel warm-up; `WarmEach` is `WarmEachN` with one. The chain,
+  `head_reach` and Rust steps take `warmParallel()` repositories at once, the same bound as
+  the author warm-up: one per CPU, at most four. The memory that governs it is
+  `query_memory` for the DuckDB read and the Go heap for the graph (about 100 MB per 1.5
+  million commits), so four of the largest add about 400 MB, small on a 16 GB host. The heavy
+  slot is not taken: it holds one job, which would make the load serial again, and the
+  security warm that holds it already runs beside the head load.
+
+Measured on the Mac, the ahto repository alone (1,220 commits), a gateway with query 2GB and
+search 512MiB limits, `heads ready` `took`, median of 3: first start (no kept file) 257 ms,
+second start (kept file) 287 ms, the spread of each (215 to 284 ms, 251 to 374 ms) covers the
+difference. The graph step itself went from 11.3 ms (first) to 0.14 ms (kept); the chain step
+24 to 31 ms, `head_reach` 11 to 65 ms and the Rust step 123 to 215 ms were the same
+before and after, so on a repository this small the load is not the graph. The demo's large
+repositories are not measured, and no number here is a claim about them. A synthetic graph of
+1.3 million commits (the size of the Linux history) writes in 200 ms, reads back in 278 ms and
+takes 31 MB; what the lake read costs at that size is for the next demo restart's step lines
+to say (the timing lines exist for that).
+
+Not done: the Rust rows are derived from parsed tables on each start and are the largest step
+on the ahto repository; keeping them is a follow-up once the demo's step lines show their
+cost. Files of removed repositories stay in `warm/` until a prune is added.
+
+Tests: `TestGraphKeptAcrossRestart` (second start reads every graph from its file, a moved
+snapshot rebuilds only its repository, damaged, truncated, empty, old-version and
+newer-version files are ignored and rewritten), `TestWarmEachNBound`.

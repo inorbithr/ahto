@@ -61,6 +61,12 @@ Every crawl and sync compacts on its own the tables that have more than 64 files
 memory is rewritten in ranges of its first sort column, one range at a time, so it ends
 as a few files more than one range per file would; the rows and their order are the same.
 
+The gateway keeps one small file per repository in the lake's `warm/` folder: the commit graph
+of its last snapshot, so a restart reads it back instead of rebuilding it from the tables. The
+file is a cache: delete it, or let a new snapshot or a new ahto replace it, and the next start
+builds the graph again. The start logs one `source: head load step` line per repository and
+step, with the time each took.
+
 ## Reading it with other tools
 
 The tables are plain Parquet files under `data/`, so DuckDB, Python or any other Parquet
