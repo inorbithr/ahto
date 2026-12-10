@@ -1416,3 +1416,59 @@ func TestStartMarksReposLoaded(t *testing.T) {
 		t.Fatalf("headsLoaded = %d, want %d", st.headsLoaded.Load(), len(st.repos))
 	}
 }
+
+// syncBuf is a log sink the warm-up goroutines and the test share.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// TestHeadLoadStepsLogged: the head load logs one info line per repository and step
+// (resolve_heads, chain, head_reach, rust) and one summary line, with names and times only
+// (#1427).
+func TestHeadLoadStepsLogged(t *testing.T) {
+	t.Parallel()
+	w := fixture(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	var buf syncBuf
+	srv, err := New(s, "test", zerolog.New(&buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	t.Cleanup(func() { _ = srv.Close() })
+	select {
+	case <-srv.Warmed():
+	case <-time.After(30 * time.Second):
+		t.Fatal("Warmed did not close")
+	}
+	out := buf.String()
+	for _, step := range []string{"resolve_heads", "chain", "head_reach", "rust"} {
+		if !strings.Contains(out, `"step":"`+step+`"`) {
+			t.Errorf("no %q head load step line in:\n%s", step, out)
+		}
+	}
+	for _, want := range []string{`"message":"source: head load step"`, `"message":"source: head load steps"`, `"repository":`, `"took":`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, w) {
+		t.Error("a head load line holds a path")
+	}
+}

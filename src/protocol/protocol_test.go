@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
 
@@ -597,5 +599,34 @@ func TestReadyzReportsLoading(t *testing.T) {
 	FromError(wait.Err()).Write(rec)
 	if rec.Code != 503 || rec.Header().Get("Retry-After") != "10" {
 		t.Errorf("a still-reading problem: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+// The build record in /healthz?verbose and GetInfo carries a kind, a display name, counts, times
+// and an outcome, never the error text or a path in it, and it is the same on a public gateway
+// (#1418).
+func TestHealthzVerboseBuildRecord(t *testing.T) {
+	for _, public := range []bool{false, true} {
+		var l buildhealth.Log
+		l.Record("search_index", "demo/repo", errors.New("Out of Memory Error: /srv/lake/secret.duckdb: max_temp_directory_size 1 KiB"))
+		_, url := serveWith(t, Settings{}, Options{Public: public, Builds: l.Builds, SpillHits: l.SpillCapHits})
+		code, body := do(t, "GET", url+"/healthz?verbose", "")
+		if code != 200 {
+			t.Fatalf("public=%v: %d %s", public, code, body)
+		}
+		for _, want := range []string{`"kind":"search_index"`, `"name":"demo/repo"`, `"consecutive_failures":1`, `"last_outcome":"spill_cap"`, `"spill_cap_hits_since_start":1`, `"spill_cap_hits_last_hour":1`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("public=%v: body %s lacks %s", public, body, want)
+			}
+		}
+		for _, leak := range []string{"/srv", "secret", "Out of Memory", "max_temp_directory_size"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("public=%v: body %s leaks %q", public, body, leak)
+			}
+		}
+		_, info := do(t, "GET", url+"/v1/base/info", "")
+		if !strings.Contains(info, "spill_cap") || strings.Contains(info, "secret") {
+			t.Errorf("public=%v: GetInfo %s", public, info)
+		}
 	}
 }

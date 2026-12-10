@@ -26,7 +26,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/security/v1/security.proto.
  */
 export const file_ahto_security_v1_security: GenFile = /*@__PURE__*/
-  fileDesc("Ch9haHRvL3NlY3VyaXR5L3YxL3NlY3VyaXR5LnByb3RvEhBhaHRvLnNlY3VyaXR5LnYxItEBCgZTb3VyY2USDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWVycm9yGAQgASgJEg8KB3JlY29yZHMYBSABKAMSDQoFYnl0ZXMYBiABKAMSKwoHZmV0Y2hlZBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKwoHY2hhbmdlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fbXMYCSABKAMiEwoRR2V0U291cmNlc1JlcXVlc3QiZAoSR2V0U291cmNlc1Jlc3BvbnNlEikKB3NvdXJjZXMYASADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZRIUCgxtYW5pZmVzdF9zZXEYAiABKAMSDQoFa25vd24YAyADKAkiNwoVU3luY0Fkdmlzb3JpZXNSZXF1ZXN0Eg0KBWZlZWRzGAEgAygJEg8KB29mZmxpbmUYAiABKAgikwEKFlN5bmNBZHZpc29yaWVzUmVzcG9uc2USDAoEZmVlZBgBIAEoCRINCgVwaGFzZRgCIAEoCRIPCgdyZWNvcmRzGAMgASgDEg4KBnN0YXR1cxgEIAEoCRINCgVlcnJvchgFIAEoCRIsCgZyZXBvcnQYBiABKAsyHC5haHRvLnNlY3VyaXR5LnYxLlN5bmNSZXBvcnQihgEKClN5bmNSZXBvcnQSEgoKYWR2aXNvcmllcxgBIAEoAxISCgpkdXBsaWNhdGVzGAIgASgDEg8KB3NraXBwZWQYAyABKAMSFAoMbWFuaWZlc3Rfc2VxGAQgASgDEikKB3NvdXJjZXMYBSADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZSKMAgoXU2VhcmNoQWR2aXNvcmllc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSEQoJZWNvc3lzdGVtGAIgASgJEg8KB3BhY2thZ2UYAyABKAkSMAoMc2V2ZXJpdHlfbWluGAQgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgFIAEoCBIZChFpbmNsdWRlX3dpdGhkcmF3bhgGIAEoCBImCgVvcmRlchgHIAEoDjIXLmFodG8uc2VjdXJpdHkudjEuT3JkZXISEQoJcGFnZV9zaXplGAggASgFEhIKCnBhZ2VfdG9rZW4YCSABKAkSEAoIZXBzc19taW4YCiABKAEiygMKCEFkdmlzb3J5EgoKAmlkGAEgASgJEg8KB2FsaWFzZXMYAiADKAkSCwoDY3ZlGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSLAoIc2V2ZXJpdHkYBSABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EhIKBXNjb3JlGAYgASgBSACIAQESDgoGdmVjdG9yGAcgASgJEi0KCXB1Ymxpc2hlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIbW9kaWZpZWQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCXdpdGhkcmF3bhgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCwoDa2V2GAsgASgIEhEKBGVwc3MYDCABKAFIAYgBARIcCg9lcHNzX3BlcmNlbnRpbGUYDSABKAFIAogBARISCgplY29zeXN0ZW1zGA4gAygJEhAKCHBhY2thZ2VzGA8gAygJEgwKBGN3ZXMYECADKAkSDAoEZmVlZBgRIAEoCUIICgZfc2NvcmVCBwoFX2Vwc3NCEgoQX2Vwc3NfcGVyY2VudGlsZSIlCgVGYWNldBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyKpAwoYU2VhcmNoQWR2aXNvcmllc1Jlc3BvbnNlEi4KCmFkdmlzb3JpZXMYASADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg0KBXRvdGFsGAIgASgDEhcKD25leHRfcGFnZV90b2tlbhgDIAEoCRIrCgplY29zeXN0ZW1zGAQgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgpzZXZlcml0aWVzGAUgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYBiABKAMSFAoMbWFuaWZlc3Rfc2VxGAcgASgDEjMKEnB1Ymxpc2hlZF9ieV9tb250aBgIIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSLQoMa2V2X2J5X21vbnRoGAkgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBItCgxlcHNzX2J1Y2tldHMYCiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EiUKBGN3ZXMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IiUKEkdldEFkdmlzb3J5UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIiQKBUV2ZW50EgwKBGtpbmQYASABKAkSDQoFdmFsdWUYAiABKAkiTAoFUmFuZ2USDAoEdHlwZRgBIAEoCRIMCgRyZXBvGAIgASgJEicKBmV2ZW50cxgDIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRXZlbnQidwoIQWZmZWN0ZWQSEQoJZWNvc3lzdGVtGAEgASgJEg8KB3BhY2thZ2UYAiABKAkSDAoEcHVybBgDIAEoCRInCgZyYW5nZXMYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLlJhbmdlEhAKCHZlcnNpb25zGAUgAygJIjYKCVJlZmVyZW5jZRIMCgR0eXBlGAEgASgJEgsKA3VybBgCIAEoCRIOCgZjb21taXQYAyABKAkinAEKA0tldhIOCgZ2ZW5kb3IYASABKAkSDwoHcHJvZHVjdBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhcKD3JlcXVpcmVkX2FjdGlvbhgFIAEoCRISCgpkYXRlX2FkZGVkGAYgASgJEhAKCGR1ZV9kYXRlGAcgASgJEhIKCnJhbnNvbXdhcmUYCCABKAkiOgoMQ29tbWl0SW5MYWtlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHJvbGUYAyABKAkinwIKE0dldEFkdmlzb3J5UmVzcG9uc2USLAoIYWR2aXNvcnkYASABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg8KB2RldGFpbHMYAiABKAkSLAoIYWZmZWN0ZWQYAyADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFmZmVjdGVkEi8KCnJlZmVyZW5jZXMYBCADKAsyGy5haHRvLnNlY3VyaXR5LnYxLlJlZmVyZW5jZRIPCgdyZWxhdGVkGAUgAygJEigKCWtldl9lbnRyeRgGIAEoCzIVLmFodG8uc2VjdXJpdHkudjEuS2V2Ei8KB2NvbW1pdHMYByADKAsyHi5haHRvLnNlY3VyaXR5LnYxLkNvbW1pdEluTGFrZSIxChFHZXRQb3N0dXJlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSJQCghNYW5pZmVzdBIMCgRwYXRoGAEgASgJEhEKCWVjb3N5c3RlbRgCIAEoCRIUCgxkZXBlbmRlbmNpZXMYAyABKAMSDQoFZXJyb3IYBCABKAkifgoIRXhwb3N1cmUSEQoJZWNvc3lzdGVtGAEgASgJEhAKCHBhY2thZ2VzGAIgASgDEhIKCmFkdmlzb3JpZXMYAyABKAMSLAoLYnlfc2V2ZXJpdHkYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EgsKA2tldhgFIAEoAyJgChBEZXBlbmRlbmN5Q291bnRzEg0KBXRvdGFsGAEgASgDEg4KBmRpcmVjdBgCIAEoAxItCgxieV9lY29zeXN0ZW0YAyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0ItMFChJHZXRQb3N0dXJlUmVzcG9uc2USDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSJgoFZ3JhZGUYAyABKA4yFy5haHRvLnNlY3VyaXR5LnYxLkdyYWRlEhQKDGdyYWRlX3JlYXNvbhgEIAEoCRIQCghmaW5kaW5ncxgFIAEoAxIsCgtieV9zZXZlcml0eRgGIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSCwoDa2V2GAcgASgDEg8KB2ZpeGFibGUYCCABKAMSEgoKYWR2aXNvcmllcxgJIAEoAxI5ChVvbGRlc3Rfb3Blbl9wdWJsaXNoZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjgKDGRlcGVuZGVuY2llcxgLIAEoCzIiLmFodG8uc2VjdXJpdHkudjEuRGVwZW5kZW5jeUNvdW50cxIsCghleHBvc3VyZRgMIAMoCzIaLmFodG8uc2VjdXJpdHkudjEuRXhwb3N1cmUSLQoJbWFuaWZlc3RzGA0gAygLMhouYWh0by5zZWN1cml0eS52MS5NYW5pZmVzdBIbChNtYW5pZmVzdHNfdHJ1bmNhdGVkGA4gASgIEhQKDG1hbmlmZXN0X3NlcRgPIAEoAxIoCgdieV9raW5kGBAgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIoCgRjb2RlGBEgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbhIpCgN2ZXgYEiABKAsyHC5haHRvLnNlY3VyaXR5LnYxLlZleFN1bW1hcnkSDQoFYXNpZGUYEyABKAMSKgoFZmVlZHMYFCABKA4yGy5haHRvLnNlY3VyaXR5LnYxLkZlZWRTdGF0ZRIwCgxmZWVkc19zeW5jZWQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wInoKCENvZGVTY2FuEg0KBWZpbGVzGAEgASgDEg8KB3NraXBwZWQYAiABKAMSDQoFYnl0ZXMYAyABKAMSEQoJdHJ1bmNhdGVkGAQgASgIEiwKB2NvdW50ZWQYBSADKAsyGy5haHRvLnNlY3VyaXR5LnYxLkNvZGVDb3VudCJtCglDb2RlQ291bnQSDwoHcnVsZV9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRILCgNjd2UYAyABKAkSDQoFY291bnQYBCABKAMSEgoKZG9jdW1lbnRlZBgFIAEoAxIQCghpbl90ZXN0cxgGIAEoAyKuAQoXTGlzdERlcGVuZGVuY2llc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSEQoJZWNvc3lzdGVtGAMgASgJEg0KBXF1ZXJ5GAQgASgJEhMKC2RpcmVjdF9vbmx5GAUgASgIEhcKD3Z1bG5lcmFibGVfb25seRgGIAEoCBIRCglwYWdlX3NpemUYByABKAUSEgoKcGFnZV90b2tlbhgIIAEoCSK9AQoKRGVwZW5kZW5jeRIRCgllY29zeXN0ZW0YASABKAkSDAoEbmFtZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg4KBmRpcmVjdBgEIAEoCBINCgVwYXRocxgFIAMoCRIQCghmaW5kaW5ncxgGIAEoAxIwCgxtYXhfc2V2ZXJpdHkYByABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EgsKA2tldhgIIAEoCBINCgVhc2lkZRgJIAEoCSLQAQoYTGlzdERlcGVuZGVuY2llc1Jlc3BvbnNlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEjIKDGRlcGVuZGVuY2llcxgDIAMoCzIcLmFodG8uc2VjdXJpdHkudjEuRGVwZW5kZW5jeRINCgV0b3RhbBgEIAEoAxIXCg9uZXh0X3BhZ2VfdG9rZW4YBSABKAkSKwoKZWNvc3lzdGVtcxgGIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSDQoFYXNpZGUYByABKAMiuAIKE0xpc3RGaW5kaW5nc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSMAoMc2V2ZXJpdHlfbWluGAMgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgEIAEoCBIUCgxmaXhhYmxlX29ubHkYBSABKAgSEwoLZGlyZWN0X29ubHkYBiABKAgSEQoJZWNvc3lzdGVtGAcgASgJEg0KBXF1ZXJ5GAggASgJEi0KBW9yZGVyGAkgASgOMh4uYWh0by5zZWN1cml0eS52MS5GaW5kaW5nT3JkZXISEQoJcGFnZV9zaXplGAogASgFEhIKCnBhZ2VfdG9rZW4YCyABKAkSDQoFa2luZHMYDCADKAkSDQoFYXNpZGUYDSABKAgipwQKB0ZpbmRpbmcSCgoCaWQYASABKAkSDAoEa2luZBgCIAEoCRIsCghhZHZpc29yeRgDIAEoCzIaLmFodG8uc2VjdXJpdHkudjEuQWR2aXNvcnkSDAoEYWxzbxgEIAMoCRIRCgllY29zeXN0ZW0YBSABKAkSDwoHcGFja2FnZRgGIAEoCRIPCgd2ZXJzaW9uGAcgASgJEg0KBXBhdGhzGAggAygJEg4KBmRpcmVjdBgJIAEoCBIVCg1maXhlZF92ZXJzaW9uGAogASgJEhQKDGZpeGVkX2NvbW1pdBgLIAEoCRIMCgRydWxlGAwgASgJEhkKEWludHJvZHVjZWRfY29tbWl0GA0gASgJEhUKDWZpeGVkX2NvbW1pdHMYDiADKAkSLAoIc2V2ZXJpdHkYDyABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EgwKBHBhdGgYECABKAkSDAoEbGluZRgRIAEoBRIPCgdydWxlX2lkGBIgASgJEgsKA2N3ZRgTIAEoCRINCgV0aXRsZRgUIAEoCRITCgtmaW5nZXJwcmludBgVIAEoCRIiCgN2ZXgYFiABKAsyFS5haHRvLnNlY3VyaXR5LnYxLlZleBINCgVhc2lkZRgXIAEoCRIwCgdyZWNvcmRzGBggAygLMh8uYWh0by5zZWN1cml0eS52MS5GaW5kaW5nUmVjb3JkEhQKDGFzaWRlX3JlYXNvbhgZIAEoCSI7Cg1GaW5kaW5nUmVjb3JkEgoKAmlkGAEgASgJEg0KBXJhbmdlGAIgASgJEg8KB21hdGNoZWQYAyABKAgifAoDVmV4Eg4KBnN0YXR1cxgBIAEoCRIVCg1qdXN0aWZpY2F0aW9uGAIgASgJEhAKCGV2aWRlbmNlGAMgASgJEg4KBmF1dGhvchgEIAEoCRIMCgRkYXRlGAUgASgJEg4KBnNvdXJjZRgGIAEoCRIOCgZsYXBzZWQYByABKAgidQoKVmV4U3VtbWFyeRIOCgZzb3VyY2UYASABKAkSFAoMbm90X2FmZmVjdGVkGAIgASgDEhAKCGFjY2VwdGVkGAMgASgDEg4KBmxhcHNlZBgEIAEoAxINCgVlcnJvchgFIAEoCRIQCgh3YXJuaW5ncxgGIAMoCSL4AgoUTGlzdEZpbmRpbmdzUmVzcG9uc2USDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSKwoIZmluZGluZ3MYAyADKAsyGS5haHRvLnNlY3VyaXR5LnYxLkZpbmRpbmcSDQoFdG90YWwYBCABKAMSFwoPbmV4dF9wYWdlX3Rva2VuGAUgASgJEisKCnNldmVyaXRpZXMYBiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EisKCmVjb3N5c3RlbXMYByADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EgsKA2tldhgIIAEoAxIPCgdmaXhhYmxlGAkgASgDEhQKDG1hbmlmZXN0X3NlcRgKIAEoAxImCgVraW5kcxgLIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSKAoHZm9sZGVycxgMIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSDQoFYXNpZGUYDSABKAMi1QEKFVN0cmVhbUZpbmRpbmdzUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIwCgxzZXZlcml0eV9taW4YAyABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EhAKCGtldl9vbmx5GAQgASgIEhQKDGZpeGFibGVfb25seRgFIAEoCBITCgtkaXJlY3Rfb25seRgGIAEoCBIRCgllY29zeXN0ZW0YByABKAkSDQoFcXVlcnkYCCABKAkSDQoFa2luZHMYCSADKAkiqQEKFlN0cmVhbUZpbmRpbmdzUmVzcG9uc2USKgoHZmluZGluZxgBIAEoCzIZLmFodG8uc2VjdXJpdHkudjEuRmluZGluZxINCgVwaGFzZRgCIAEoCRIMCgRzZW50GAMgASgDEgwKBHJlcG8YBCABKAkSDgoGY29tbWl0GAUgASgJEigKBGNvZGUYBiABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkNvZGVTY2FuKp4BCghTZXZlcml0eRIYChRTRVZFUklUWV9VTlNQRUNJRklFRBAAEhQKEFNFVkVSSVRZX1VOS05PV04QARIRCg1TRVZFUklUWV9OT05FEAISEAoMU0VWRVJJVFlfTE9XEAMSEwoPU0VWRVJJVFlfTUVESVVNEAQSEQoNU0VWRVJJVFlfSElHSBAFEhUKEVNFVkVSSVRZX0NSSVRJQ0FMEAYqaAoFT3JkZXISFQoRT1JERVJfVU5TUEVDSUZJRUQQABISCg5PUkRFUl9NT0RJRklFRBABEg8KC09SREVSX1NDT1JFEAISDgoKT1JERVJfRVBTUxADEhMKD09SREVSX1BVQkxJU0hFRBAEKmwKBUdyYWRlEhUKEUdSQURFX1VOU1BFQ0lGSUVEEAASCwoHR1JBREVfQRABEgsKB0dSQURFX0IQAhILCgdHUkFERV9DEAMSCwoHR1JBREVfRBAEEgsKB0dSQURFX0UQBRILCgdHUkFERV9GEAYqcQoJRmVlZFN0YXRlEhoKFkZFRURfU1RBVEVfVU5TUEVDSUZJRUQQABIbChdGRUVEX1NUQVRFX05FVkVSX1NZTkNFRBABEhUKEUZFRURfU1RBVEVfU1lOQ0VEEAISFAoQRkVFRF9TVEFURV9TVEFMRRADKpcBCgxGaW5kaW5nT3JkZXISHQoZRklORElOR19PUkRFUl9VTlNQRUNJRklFRBAAEhYKEkZJTkRJTkdfT1JERVJfRVBTUxABEhsKF0ZJTkRJTkdfT1JERVJfUFVCTElTSEVEEAISGQoVRklORElOR19PUkRFUl9QQUNLQUdFEAMSGAoURklORElOR19PUkRFUl9ORVdFU1QQBDLRCAoPU2VjdXJpdHlTZXJ2aWNlEnkKCkdldFNvdXJjZXMSIy5haHRvLnNlY3VyaXR5LnYxLkdldFNvdXJjZXNSZXF1ZXN0GiQuYWh0by5zZWN1cml0eS52MS5HZXRTb3VyY2VzUmVzcG9uc2UiIMjzGAOC0+STAhYSFC92MS9zZWN1cml0eS9zb3VyY2VzEocBCg5TeW5jQWR2aXNvcmllcxInLmFodG8uc2VjdXJpdHkudjEuU3luY0Fkdmlzb3JpZXNSZXF1ZXN0GiguYWh0by5zZWN1cml0eS52MS5TeW5jQWR2aXNvcmllc1Jlc3BvbnNlIiDI8xgFgtPkkwIWOgEqIhEvdjEvc2VjdXJpdHkvc3luYzABEo4BChBTZWFyY2hBZHZpc29yaWVzEikuYWh0by5zZWN1cml0eS52MS5TZWFyY2hBZHZpc29yaWVzUmVxdWVzdBoqLmFodG8uc2VjdXJpdHkudjEuU2VhcmNoQWR2aXNvcmllc1Jlc3BvbnNlIiPI8xgDgtPkkwIZEhcvdjEvc2VjdXJpdHkvYWR2aXNvcmllcxKEAQoLR2V0QWR2aXNvcnkSJC5haHRvLnNlY3VyaXR5LnYxLkdldEFkdmlzb3J5UmVxdWVzdBolLmFodG8uc2VjdXJpdHkudjEuR2V0QWR2aXNvcnlSZXNwb25zZSIoyPMYA4LT5JMCHhIcL3YxL3NlY3VyaXR5L2Fkdmlzb3JpZXMve2lkfRJ5CgpHZXRQb3N0dXJlEiMuYWh0by5zZWN1cml0eS52MS5HZXRQb3N0dXJlUmVxdWVzdBokLmFodG8uc2VjdXJpdHkudjEuR2V0UG9zdHVyZVJlc3BvbnNlIiDI8xgDgtPkkwIWEhQvdjEvc2VjdXJpdHkvcG9zdHVyZRKQAQoQTGlzdERlcGVuZGVuY2llcxIpLmFodG8uc2VjdXJpdHkudjEuTGlzdERlcGVuZGVuY2llc1JlcXVlc3QaKi5haHRvLnNlY3VyaXR5LnYxLkxpc3REZXBlbmRlbmNpZXNSZXNwb25zZSIlyPMYA4LT5JMCGxIZL3YxL3NlY3VyaXR5L2RlcGVuZGVuY2llcxKAAQoMTGlzdEZpbmRpbmdzEiUuYWh0by5zZWN1cml0eS52MS5MaXN0RmluZGluZ3NSZXF1ZXN0GiYuYWh0by5zZWN1cml0eS52MS5MaXN0RmluZGluZ3NSZXNwb25zZSIhyPMYA4LT5JMCFxIVL3YxL3NlY3VyaXR5L2ZpbmRpbmdzEo8BCg5TdHJlYW1GaW5kaW5ncxInLmFodG8uc2VjdXJpdHkudjEuU3RyZWFtRmluZGluZ3NSZXF1ZXN0GiguYWh0by5zZWN1cml0eS52MS5TdHJlYW1GaW5kaW5nc1Jlc3BvbnNlIijI8xgDgtPkkwIeEhwvdjEvc2VjdXJpdHkvZmluZGluZ3Mvc3RyZWFtMAFCPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9zZWN1cml0eS92MTtzZWN1cml0eXYxYgZwcm90bzM", [file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
+  fileDesc("Ch9haHRvL3NlY3VyaXR5L3YxL3NlY3VyaXR5LnByb3RvEhBhaHRvLnNlY3VyaXR5LnYxItEBCgZTb3VyY2USDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWVycm9yGAQgASgJEg8KB3JlY29yZHMYBSABKAMSDQoFYnl0ZXMYBiABKAMSKwoHZmV0Y2hlZBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKwoHY2hhbmdlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fbXMYCSABKAMiEwoRR2V0U291cmNlc1JlcXVlc3QiZAoSR2V0U291cmNlc1Jlc3BvbnNlEikKB3NvdXJjZXMYASADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZRIUCgxtYW5pZmVzdF9zZXEYAiABKAMSDQoFa25vd24YAyADKAkiNwoVU3luY0Fkdmlzb3JpZXNSZXF1ZXN0Eg0KBWZlZWRzGAEgAygJEg8KB29mZmxpbmUYAiABKAgikwEKFlN5bmNBZHZpc29yaWVzUmVzcG9uc2USDAoEZmVlZBgBIAEoCRINCgVwaGFzZRgCIAEoCRIPCgdyZWNvcmRzGAMgASgDEg4KBnN0YXR1cxgEIAEoCRINCgVlcnJvchgFIAEoCRIsCgZyZXBvcnQYBiABKAsyHC5haHRvLnNlY3VyaXR5LnYxLlN5bmNSZXBvcnQihgEKClN5bmNSZXBvcnQSEgoKYWR2aXNvcmllcxgBIAEoAxISCgpkdXBsaWNhdGVzGAIgASgDEg8KB3NraXBwZWQYAyABKAMSFAoMbWFuaWZlc3Rfc2VxGAQgASgDEikKB3NvdXJjZXMYBSADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZSKMAgoXU2VhcmNoQWR2aXNvcmllc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSEQoJZWNvc3lzdGVtGAIgASgJEg8KB3BhY2thZ2UYAyABKAkSMAoMc2V2ZXJpdHlfbWluGAQgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgFIAEoCBIZChFpbmNsdWRlX3dpdGhkcmF3bhgGIAEoCBImCgVvcmRlchgHIAEoDjIXLmFodG8uc2VjdXJpdHkudjEuT3JkZXISEQoJcGFnZV9zaXplGAggASgFEhIKCnBhZ2VfdG9rZW4YCSABKAkSEAoIZXBzc19taW4YCiABKAEiygMKCEFkdmlzb3J5EgoKAmlkGAEgASgJEg8KB2FsaWFzZXMYAiADKAkSCwoDY3ZlGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSLAoIc2V2ZXJpdHkYBSABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EhIKBXNjb3JlGAYgASgBSACIAQESDgoGdmVjdG9yGAcgASgJEi0KCXB1Ymxpc2hlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIbW9kaWZpZWQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCXdpdGhkcmF3bhgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCwoDa2V2GAsgASgIEhEKBGVwc3MYDCABKAFIAYgBARIcCg9lcHNzX3BlcmNlbnRpbGUYDSABKAFIAogBARISCgplY29zeXN0ZW1zGA4gAygJEhAKCHBhY2thZ2VzGA8gAygJEgwKBGN3ZXMYECADKAkSDAoEZmVlZBgRIAEoCUIICgZfc2NvcmVCBwoFX2Vwc3NCEgoQX2Vwc3NfcGVyY2VudGlsZSIlCgVGYWNldBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyKpAwoYU2VhcmNoQWR2aXNvcmllc1Jlc3BvbnNlEi4KCmFkdmlzb3JpZXMYASADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg0KBXRvdGFsGAIgASgDEhcKD25leHRfcGFnZV90b2tlbhgDIAEoCRIrCgplY29zeXN0ZW1zGAQgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgpzZXZlcml0aWVzGAUgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYBiABKAMSFAoMbWFuaWZlc3Rfc2VxGAcgASgDEjMKEnB1Ymxpc2hlZF9ieV9tb250aBgIIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSLQoMa2V2X2J5X21vbnRoGAkgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBItCgxlcHNzX2J1Y2tldHMYCiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EiUKBGN3ZXMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IiUKEkdldEFkdmlzb3J5UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIiQKBUV2ZW50EgwKBGtpbmQYASABKAkSDQoFdmFsdWUYAiABKAkiTAoFUmFuZ2USDAoEdHlwZRgBIAEoCRIMCgRyZXBvGAIgASgJEicKBmV2ZW50cxgDIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRXZlbnQidwoIQWZmZWN0ZWQSEQoJZWNvc3lzdGVtGAEgASgJEg8KB3BhY2thZ2UYAiABKAkSDAoEcHVybBgDIAEoCRInCgZyYW5nZXMYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLlJhbmdlEhAKCHZlcnNpb25zGAUgAygJIjYKCVJlZmVyZW5jZRIMCgR0eXBlGAEgASgJEgsKA3VybBgCIAEoCRIOCgZjb21taXQYAyABKAkinAEKA0tldhIOCgZ2ZW5kb3IYASABKAkSDwoHcHJvZHVjdBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhcKD3JlcXVpcmVkX2FjdGlvbhgFIAEoCRISCgpkYXRlX2FkZGVkGAYgASgJEhAKCGR1ZV9kYXRlGAcgASgJEhIKCnJhbnNvbXdhcmUYCCABKAkiOgoMQ29tbWl0SW5MYWtlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHJvbGUYAyABKAkinwIKE0dldEFkdmlzb3J5UmVzcG9uc2USLAoIYWR2aXNvcnkYASABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg8KB2RldGFpbHMYAiABKAkSLAoIYWZmZWN0ZWQYAyADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFmZmVjdGVkEi8KCnJlZmVyZW5jZXMYBCADKAsyGy5haHRvLnNlY3VyaXR5LnYxLlJlZmVyZW5jZRIPCgdyZWxhdGVkGAUgAygJEigKCWtldl9lbnRyeRgGIAEoCzIVLmFodG8uc2VjdXJpdHkudjEuS2V2Ei8KB2NvbW1pdHMYByADKAsyHi5haHRvLnNlY3VyaXR5LnYxLkNvbW1pdEluTGFrZSIxChFHZXRQb3N0dXJlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSJQCghNYW5pZmVzdBIMCgRwYXRoGAEgASgJEhEKCWVjb3N5c3RlbRgCIAEoCRIUCgxkZXBlbmRlbmNpZXMYAyABKAMSDQoFZXJyb3IYBCABKAkifgoIRXhwb3N1cmUSEQoJZWNvc3lzdGVtGAEgASgJEhAKCHBhY2thZ2VzGAIgASgDEhIKCmFkdmlzb3JpZXMYAyABKAMSLAoLYnlfc2V2ZXJpdHkYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EgsKA2tldhgFIAEoAyJgChBEZXBlbmRlbmN5Q291bnRzEg0KBXRvdGFsGAEgASgDEg4KBmRpcmVjdBgCIAEoAxItCgxieV9lY29zeXN0ZW0YAyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IvwGChJHZXRQb3N0dXJlUmVzcG9uc2USDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSJgoFZ3JhZGUYAyABKA4yFy5haHRvLnNlY3VyaXR5LnYxLkdyYWRlEhQKDGdyYWRlX3JlYXNvbhgEIAEoCRIQCghmaW5kaW5ncxgFIAEoAxIsCgtieV9zZXZlcml0eRgGIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSCwoDa2V2GAcgASgDEg8KB2ZpeGFibGUYCCABKAMSEgoKYWR2aXNvcmllcxgJIAEoAxI5ChVvbGRlc3Rfb3Blbl9wdWJsaXNoZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjgKDGRlcGVuZGVuY2llcxgLIAEoCzIiLmFodG8uc2VjdXJpdHkudjEuRGVwZW5kZW5jeUNvdW50cxIsCghleHBvc3VyZRgMIAMoCzIaLmFodG8uc2VjdXJpdHkudjEuRXhwb3N1cmUSLQoJbWFuaWZlc3RzGA0gAygLMhouYWh0by5zZWN1cml0eS52MS5NYW5pZmVzdBIbChNtYW5pZmVzdHNfdHJ1bmNhdGVkGA4gASgIEhQKDG1hbmlmZXN0X3NlcRgPIAEoAxIoCgdieV9raW5kGBAgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIoCgRjb2RlGBEgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbhIpCgN2ZXgYEiABKAsyHC5haHRvLnNlY3VyaXR5LnYxLlZleFN1bW1hcnkSDQoFYXNpZGUYEyABKAMSKgoFZmVlZHMYFCABKA4yGy5haHRvLnNlY3VyaXR5LnYxLkZlZWRTdGF0ZRIwCgxmZWVkc19zeW5jZWQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KBnN0YXR1cxgWIAEoDjIfLmFodG8uc2VjdXJpdHkudjEuUG9zdHVyZVN0YXR1cxIUCgxzdGF0dXNfY2hlY2sYFyABKAkSLgoGY2hlY2tzGBggAygLMh4uYWh0by5zZWN1cml0eS52MS5Qb3N0dXJlQ2hlY2sSMAoPYXNpZGVfYnlfcmVhc29uGBkgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldCJzCgxQb3N0dXJlQ2hlY2sSCwoDa2V5GAEgASgJEgwKBG5hbWUYAiABKAkSKwoFbGV2ZWwYAyABKA4yHC5haHRvLnNlY3VyaXR5LnYxLkNoZWNrTGV2ZWwSDgoGYW5zd2VyGAQgASgJEgsKA3doeRgFIAEoCSJ6CghDb2RlU2NhbhINCgVmaWxlcxgBIAEoAxIPCgdza2lwcGVkGAIgASgDEg0KBWJ5dGVzGAMgASgDEhEKCXRydW5jYXRlZBgEIAEoCBIsCgdjb3VudGVkGAUgAygLMhsuYWh0by5zZWN1cml0eS52MS5Db2RlQ291bnQibQoJQ29kZUNvdW50Eg8KB3J1bGVfaWQYASABKAkSDQoFdGl0bGUYAiABKAkSCwoDY3dlGAMgASgJEg0KBWNvdW50GAQgASgDEhIKCmRvY3VtZW50ZWQYBSABKAMSEAoIaW5fdGVzdHMYBiABKAMirgEKF0xpc3REZXBlbmRlbmNpZXNSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEhEKCWVjb3N5c3RlbRgDIAEoCRINCgVxdWVyeRgEIAEoCRITCgtkaXJlY3Rfb25seRgFIAEoCBIXCg92dWxuZXJhYmxlX29ubHkYBiABKAgSEQoJcGFnZV9zaXplGAcgASgFEhIKCnBhZ2VfdG9rZW4YCCABKAkivQEKCkRlcGVuZGVuY3kSEQoJZWNvc3lzdGVtGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRIOCgZkaXJlY3QYBCABKAgSDQoFcGF0aHMYBSADKAkSEAoIZmluZGluZ3MYBiABKAMSMAoMbWF4X3NldmVyaXR5GAcgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRILCgNrZXYYCCABKAgSDQoFYXNpZGUYCSABKAki0AEKGExpc3REZXBlbmRlbmNpZXNSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIyCgxkZXBlbmRlbmNpZXMYAyADKAsyHC5haHRvLnNlY3VyaXR5LnYxLkRlcGVuZGVuY3kSDQoFdG90YWwYBCABKAMSFwoPbmV4dF9wYWdlX3Rva2VuGAUgASgJEisKCmVjb3N5c3RlbXMYBiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0Eg0KBWFzaWRlGAcgASgDIrgCChNMaXN0RmluZGluZ3NSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEjAKDHNldmVyaXR5X21pbhgDIAEoDjIaLmFodG8uc2VjdXJpdHkudjEuU2V2ZXJpdHkSEAoIa2V2X29ubHkYBCABKAgSFAoMZml4YWJsZV9vbmx5GAUgASgIEhMKC2RpcmVjdF9vbmx5GAYgASgIEhEKCWVjb3N5c3RlbRgHIAEoCRINCgVxdWVyeRgIIAEoCRItCgVvcmRlchgJIAEoDjIeLmFodG8uc2VjdXJpdHkudjEuRmluZGluZ09yZGVyEhEKCXBhZ2Vfc2l6ZRgKIAEoBRISCgpwYWdlX3Rva2VuGAsgASgJEg0KBWtpbmRzGAwgAygJEg0KBWFzaWRlGA0gASgIIqcECgdGaW5kaW5nEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSLAoIYWR2aXNvcnkYAyABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5EgwKBGFsc28YBCADKAkSEQoJZWNvc3lzdGVtGAUgASgJEg8KB3BhY2thZ2UYBiABKAkSDwoHdmVyc2lvbhgHIAEoCRINCgVwYXRocxgIIAMoCRIOCgZkaXJlY3QYCSABKAgSFQoNZml4ZWRfdmVyc2lvbhgKIAEoCRIUCgxmaXhlZF9jb21taXQYCyABKAkSDAoEcnVsZRgMIAEoCRIZChFpbnRyb2R1Y2VkX2NvbW1pdBgNIAEoCRIVCg1maXhlZF9jb21taXRzGA4gAygJEiwKCHNldmVyaXR5GA8gASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIMCgRwYXRoGBAgASgJEgwKBGxpbmUYESABKAUSDwoHcnVsZV9pZBgSIAEoCRILCgNjd2UYEyABKAkSDQoFdGl0bGUYFCABKAkSEwoLZmluZ2VycHJpbnQYFSABKAkSIgoDdmV4GBYgASgLMhUuYWh0by5zZWN1cml0eS52MS5WZXgSDQoFYXNpZGUYFyABKAkSMAoHcmVjb3JkcxgYIAMoCzIfLmFodG8uc2VjdXJpdHkudjEuRmluZGluZ1JlY29yZBIUCgxhc2lkZV9yZWFzb24YGSABKAkiOwoNRmluZGluZ1JlY29yZBIKCgJpZBgBIAEoCRINCgVyYW5nZRgCIAEoCRIPCgdtYXRjaGVkGAMgASgIInwKA1ZleBIOCgZzdGF0dXMYASABKAkSFQoNanVzdGlmaWNhdGlvbhgCIAEoCRIQCghldmlkZW5jZRgDIAEoCRIOCgZhdXRob3IYBCABKAkSDAoEZGF0ZRgFIAEoCRIOCgZzb3VyY2UYBiABKAkSDgoGbGFwc2VkGAcgASgIInUKClZleFN1bW1hcnkSDgoGc291cmNlGAEgASgJEhQKDG5vdF9hZmZlY3RlZBgCIAEoAxIQCghhY2NlcHRlZBgDIAEoAxIOCgZsYXBzZWQYBCABKAMSDQoFZXJyb3IYBSABKAkSEAoId2FybmluZ3MYBiADKAki+AIKFExpc3RGaW5kaW5nc1Jlc3BvbnNlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEisKCGZpbmRpbmdzGAMgAygLMhkuYWh0by5zZWN1cml0eS52MS5GaW5kaW5nEg0KBXRvdGFsGAQgASgDEhcKD25leHRfcGFnZV90b2tlbhgFIAEoCRIrCgpzZXZlcml0aWVzGAYgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgplY29zeXN0ZW1zGAcgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYCCABKAMSDwoHZml4YWJsZRgJIAEoAxIUCgxtYW5pZmVzdF9zZXEYCiABKAMSJgoFa2luZHMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EigKB2ZvbGRlcnMYDCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0Eg0KBWFzaWRlGA0gASgDItUBChVTdHJlYW1GaW5kaW5nc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSMAoMc2V2ZXJpdHlfbWluGAMgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgEIAEoCBIUCgxmaXhhYmxlX29ubHkYBSABKAgSEwoLZGlyZWN0X29ubHkYBiABKAgSEQoJZWNvc3lzdGVtGAcgASgJEg0KBXF1ZXJ5GAggASgJEg0KBWtpbmRzGAkgAygJIqkBChZTdHJlYW1GaW5kaW5nc1Jlc3BvbnNlEioKB2ZpbmRpbmcYASABKAsyGS5haHRvLnNlY3VyaXR5LnYxLkZpbmRpbmcSDQoFcGhhc2UYAiABKAkSDAoEc2VudBgDIAEoAxIMCgRyZXBvGAQgASgJEg4KBmNvbW1pdBgFIAEoCRIoCgRjb2RlGAYgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbiqeAQoIU2V2ZXJpdHkSGAoUU0VWRVJJVFlfVU5TUEVDSUZJRUQQABIUChBTRVZFUklUWV9VTktOT1dOEAESEQoNU0VWRVJJVFlfTk9ORRACEhAKDFNFVkVSSVRZX0xPVxADEhMKD1NFVkVSSVRZX01FRElVTRAEEhEKDVNFVkVSSVRZX0hJR0gQBRIVChFTRVZFUklUWV9DUklUSUNBTBAGKmgKBU9yZGVyEhUKEU9SREVSX1VOU1BFQ0lGSUVEEAASEgoOT1JERVJfTU9ESUZJRUQQARIPCgtPUkRFUl9TQ09SRRACEg4KCk9SREVSX0VQU1MQAxITCg9PUkRFUl9QVUJMSVNIRUQQBCpsCgVHcmFkZRIVChFHUkFERV9VTlNQRUNJRklFRBAAEgsKB0dSQURFX0EQARILCgdHUkFERV9CEAISCwoHR1JBREVfQxADEgsKB0dSQURFX0QQBBILCgdHUkFERV9FEAUSCwoHR1JBREVfRhAGKnEKCUZlZWRTdGF0ZRIaChZGRUVEX1NUQVRFX1VOU1BFQ0lGSUVEEAASGwoXRkVFRF9TVEFURV9ORVZFUl9TWU5DRUQQARIVChFGRUVEX1NUQVRFX1NZTkNFRBACEhQKEEZFRURfU1RBVEVfU1RBTEUQAyqSAQoNUG9zdHVyZVN0YXR1cxIeChpQT1NUVVJFX1NUQVRVU19VTlNQRUNJRklFRBAAEh0KGVBPU1RVUkVfU1RBVFVTX0xPT0tTX1NBRkUQARIiCh5QT1NUVVJFX1NUQVRVU19ORUVEU19BVFRFTlRJT04QAhIeChpQT1NUVVJFX1NUQVRVU19OT1RfQ0hFQ0tFRBADKocBCgpDaGVja0xldmVsEhsKF0NIRUNLX0xFVkVMX1VOU1BFQ0lGSUVEEAASFAoQQ0hFQ0tfTEVWRUxfUklTSxABEhUKEUNIRUNLX0xFVkVMX1dBVENIEAISFAoQQ0hFQ0tfTEVWRUxfR09PRBADEhkKFUNIRUNLX0xFVkVMX1VOQ0hFQ0tFRBAEKpcBCgxGaW5kaW5nT3JkZXISHQoZRklORElOR19PUkRFUl9VTlNQRUNJRklFRBAAEhYKEkZJTkRJTkdfT1JERVJfRVBTUxABEhsKF0ZJTkRJTkdfT1JERVJfUFVCTElTSEVEEAISGQoVRklORElOR19PUkRFUl9QQUNLQUdFEAMSGAoURklORElOR19PUkRFUl9ORVdFU1QQBDLRCAoPU2VjdXJpdHlTZXJ2aWNlEnkKCkdldFNvdXJjZXMSIy5haHRvLnNlY3VyaXR5LnYxLkdldFNvdXJjZXNSZXF1ZXN0GiQuYWh0by5zZWN1cml0eS52MS5HZXRTb3VyY2VzUmVzcG9uc2UiIMjzGAOC0+STAhYSFC92MS9zZWN1cml0eS9zb3VyY2VzEocBCg5TeW5jQWR2aXNvcmllcxInLmFodG8uc2VjdXJpdHkudjEuU3luY0Fkdmlzb3JpZXNSZXF1ZXN0GiguYWh0by5zZWN1cml0eS52MS5TeW5jQWR2aXNvcmllc1Jlc3BvbnNlIiDI8xgFgtPkkwIWOgEqIhEvdjEvc2VjdXJpdHkvc3luYzABEo4BChBTZWFyY2hBZHZpc29yaWVzEikuYWh0by5zZWN1cml0eS52MS5TZWFyY2hBZHZpc29yaWVzUmVxdWVzdBoqLmFodG8uc2VjdXJpdHkudjEuU2VhcmNoQWR2aXNvcmllc1Jlc3BvbnNlIiPI8xgDgtPkkwIZEhcvdjEvc2VjdXJpdHkvYWR2aXNvcmllcxKEAQoLR2V0QWR2aXNvcnkSJC5haHRvLnNlY3VyaXR5LnYxLkdldEFkdmlzb3J5UmVxdWVzdBolLmFodG8uc2VjdXJpdHkudjEuR2V0QWR2aXNvcnlSZXNwb25zZSIoyPMYA4LT5JMCHhIcL3YxL3NlY3VyaXR5L2Fkdmlzb3JpZXMve2lkfRJ5CgpHZXRQb3N0dXJlEiMuYWh0by5zZWN1cml0eS52MS5HZXRQb3N0dXJlUmVxdWVzdBokLmFodG8uc2VjdXJpdHkudjEuR2V0UG9zdHVyZVJlc3BvbnNlIiDI8xgDgtPkkwIWEhQvdjEvc2VjdXJpdHkvcG9zdHVyZRKQAQoQTGlzdERlcGVuZGVuY2llcxIpLmFodG8uc2VjdXJpdHkudjEuTGlzdERlcGVuZGVuY2llc1JlcXVlc3QaKi5haHRvLnNlY3VyaXR5LnYxLkxpc3REZXBlbmRlbmNpZXNSZXNwb25zZSIlyPMYA4LT5JMCGxIZL3YxL3NlY3VyaXR5L2RlcGVuZGVuY2llcxKAAQoMTGlzdEZpbmRpbmdzEiUuYWh0by5zZWN1cml0eS52MS5MaXN0RmluZGluZ3NSZXF1ZXN0GiYuYWh0by5zZWN1cml0eS52MS5MaXN0RmluZGluZ3NSZXNwb25zZSIhyPMYA4LT5JMCFxIVL3YxL3NlY3VyaXR5L2ZpbmRpbmdzEo8BCg5TdHJlYW1GaW5kaW5ncxInLmFodG8uc2VjdXJpdHkudjEuU3RyZWFtRmluZGluZ3NSZXF1ZXN0GiguYWh0by5zZWN1cml0eS52MS5TdHJlYW1GaW5kaW5nc1Jlc3BvbnNlIijI8xgDgtPkkwIeEhwvdjEvc2VjdXJpdHkvZmluZGluZ3Mvc3RyZWFtMAFCPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9zZWN1cml0eS92MTtzZWN1cml0eXYxYgZwcm90bzM", [file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * Source is one feed as the last sync left it.
@@ -1265,8 +1265,11 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
   vex?: VexSummary | undefined;
 
   /**
-   * How many findings were set aside, not counted in findings or the summary level, because they
-   * are in tests, examples or a generator folder. List them with ListFindings aside.
+   * How many findings were set aside, not counted in findings or the summary level: all of
+   * them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
+   * call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+   * them with ListFindings aside; a high or critical call set aside in code is also in the
+   * default list.
    *
    * @generated from field: int64 aside = 19;
    */
@@ -1286,6 +1289,41 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
    * @generated from field: google.protobuf.Timestamp feeds_synced = 21;
    */
   feedsSynced?: Timestamp | undefined;
+
+  /**
+   * The status of the repository: the worst of the five checks that ran. The one rule
+   * the web app's badge and `ahto security posture` both show (src/query/posture_status.go).
+   *
+   * @generated from field: ahto.security.v1.PostureStatus status = 22;
+   */
+  status: PostureStatus;
+
+  /**
+   * The key of the check that sets the status (vulns, code, maintenance, ownership or
+   * feeds) when the status is needs attention; empty otherwise.
+   *
+   * @generated from field: string status_check = 23;
+   */
+  statusCheck: string;
+
+  /**
+   * The five checks behind the status, in the order vulns, code, maintenance, ownership,
+   * feeds. Maintenance and ownership are read for the whole repository.
+   *
+   * @generated from field: repeated ahto.security.v1.PostureCheck checks = 24;
+   */
+  checks: PostureCheck[];
+
+  /**
+   * The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
+   * tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+   * are listed, the largest first. Each count is what ListFindings returns with aside set,
+   * grouped by Finding.aside, on the same commit.
+   * Field 22 to 24 are taken by status, status_check and checks (#1420).
+   *
+   * @generated from field: repeated ahto.security.v1.Facet aside_by_reason = 25;
+   */
+  asideByReason: Facet[];
 };
 
 /**
@@ -1294,6 +1332,53 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
  */
 export const GetPostureResponseSchema: GenMessage<GetPostureResponse> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 22);
+
+/**
+ * PostureCheck is one check behind the posture status.
+ *
+ * @generated from message ahto.security.v1.PostureCheck
+ */
+export type PostureCheck = Message<"ahto.security.v1.PostureCheck"> & {
+  /**
+   * vulns, code, maintenance, ownership or feeds.
+   *
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * The check's name for a person.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: ahto.security.v1.CheckLevel level = 3;
+   */
+  level: CheckLevel;
+
+  /**
+   * The answer in a few words.
+   *
+   * @generated from field: string answer = 4;
+   */
+  answer: string;
+
+  /**
+   * Why, in words.
+   *
+   * @generated from field: string why = 5;
+   */
+  why: string;
+};
+
+/**
+ * Describes the message ahto.security.v1.PostureCheck.
+ * Use `create(PostureCheckSchema)` to create a new message.
+ */
+export const PostureCheckSchema: GenMessage<PostureCheck> = /*@__PURE__*/
+  messageDesc(file_ahto_security_v1_security, 23);
 
 /**
  * CodeScan is how a scan of a commit's files for code findings went.
@@ -1347,7 +1432,7 @@ export type CodeScan = Message<"ahto.security.v1.CodeScan"> & {
  * Use `create(CodeScanSchema)` to create a new message.
  */
 export const CodeScanSchema: GenMessage<CodeScan> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 23);
+  messageDesc(file_ahto_security_v1_security, 24);
 
 /**
  * CodeCount is how often one counted rule matched in a commit's files.
@@ -1404,7 +1489,7 @@ export type CodeCount = Message<"ahto.security.v1.CodeCount"> & {
  * Use `create(CodeCountSchema)` to create a new message.
  */
 export const CodeCountSchema: GenMessage<CodeCount> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 24);
+  messageDesc(file_ahto_security_v1_security, 25);
 
 /**
  * ListDependenciesRequest is the input of ListDependencies.
@@ -1474,7 +1559,7 @@ export type ListDependenciesRequest = Message<"ahto.security.v1.ListDependencies
  * Use `create(ListDependenciesRequestSchema)` to create a new message.
  */
 export const ListDependenciesRequestSchema: GenMessage<ListDependenciesRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 25);
+  messageDesc(file_ahto_security_v1_security, 26);
 
 /**
  * Dependency is one package at one version that the repository pins.
@@ -1553,7 +1638,7 @@ export type Dependency = Message<"ahto.security.v1.Dependency"> & {
  * Use `create(DependencySchema)` to create a new message.
  */
 export const DependencySchema: GenMessage<Dependency> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 26);
+  messageDesc(file_ahto_security_v1_security, 27);
 
 /**
  * ListDependenciesResponse is one page of dependencies.
@@ -1619,7 +1704,7 @@ export type ListDependenciesResponse = Message<"ahto.security.v1.ListDependencie
  * Use `create(ListDependenciesResponseSchema)` to create a new message.
  */
 export const ListDependenciesResponseSchema: GenMessage<ListDependenciesResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 27);
+  messageDesc(file_ahto_security_v1_security, 28);
 
 /**
  * ListFindingsRequest is the input of ListFindings.
@@ -1726,7 +1811,7 @@ export type ListFindingsRequest = Message<"ahto.security.v1.ListFindingsRequest"
  * Use `create(ListFindingsRequestSchema)` to create a new message.
  */
 export const ListFindingsRequestSchema: GenMessage<ListFindingsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 28);
+  messageDesc(file_ahto_security_v1_security, 29);
 
 /**
  * Finding is one thing wrong in a repository at a commit.
@@ -1937,7 +2022,7 @@ export type Finding = Message<"ahto.security.v1.Finding"> & {
  * Use `create(FindingSchema)` to create a new message.
  */
 export const FindingSchema: GenMessage<Finding> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 29);
+  messageDesc(file_ahto_security_v1_security, 30);
 
 /**
  * FindingRecord is one advisory record of a flaw and its affected range for the package.
@@ -1973,7 +2058,7 @@ export type FindingRecord = Message<"ahto.security.v1.FindingRecord"> & {
  * Use `create(FindingRecordSchema)` to create a new message.
  */
 export const FindingRecordSchema: GenMessage<FindingRecord> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 30);
+  messageDesc(file_ahto_security_v1_security, 31);
 
 /**
  * Vex is a justified determination a repository committed about an advisory
@@ -2041,7 +2126,7 @@ export type Vex = Message<"ahto.security.v1.Vex"> & {
  * Use `create(VexSchema)` to create a new message.
  */
 export const VexSchema: GenMessage<Vex> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 31);
+  messageDesc(file_ahto_security_v1_security, 32);
 
 /**
  * VexSummary is what the repository's VEX file did to the findings counted.
@@ -2098,7 +2183,7 @@ export type VexSummary = Message<"ahto.security.v1.VexSummary"> & {
  * Use `create(VexSummarySchema)` to create a new message.
  */
 export const VexSummarySchema: GenMessage<VexSummary> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 32);
+  messageDesc(file_ahto_security_v1_security, 33);
 
 /**
  * ListFindingsResponse is one page of findings with counts for the whole result.
@@ -2207,7 +2292,7 @@ export type ListFindingsResponse = Message<"ahto.security.v1.ListFindingsRespons
  * Use `create(ListFindingsResponseSchema)` to create a new message.
  */
 export const ListFindingsResponseSchema: GenMessage<ListFindingsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 33);
+  messageDesc(file_ahto_security_v1_security, 34);
 
 /**
  * StreamFindingsRequest is the input of StreamFindings.
@@ -2285,7 +2370,7 @@ export type StreamFindingsRequest = Message<"ahto.security.v1.StreamFindingsRequ
  * Use `create(StreamFindingsRequestSchema)` to create a new message.
  */
 export const StreamFindingsRequestSchema: GenMessage<StreamFindingsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 34);
+  messageDesc(file_ahto_security_v1_security, 35);
 
 /**
  * StreamFindingsResponse is one finding, or, with phase done, the end of the stream.
@@ -2343,7 +2428,7 @@ export type StreamFindingsResponse = Message<"ahto.security.v1.StreamFindingsRes
  * Use `create(StreamFindingsResponseSchema)` to create a new message.
  */
 export const StreamFindingsResponseSchema: GenMessage<StreamFindingsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_security_v1_security, 35);
+  messageDesc(file_ahto_security_v1_security, 36);
 
 /**
  * Severity is a rating: the feed's own (GitHub's, for the ecosystems it reviews), else
@@ -2589,6 +2674,99 @@ export const FeedStateSchema: GenEnum<FeedState> = /*@__PURE__*/
   enumDesc(file_ahto_security_v1_security, 3);
 
 /**
+ * PostureStatus is what a person reads: the worst level among the checks that ran.
+ *
+ * @generated from enum ahto.security.v1.PostureStatus
+ */
+export const PostureStatus = {
+  /**
+   * @generated from enum value: POSTURE_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * Every check that ran is good, and the advisory feeds are fresh.
+   *
+   * @generated from enum value: POSTURE_STATUS_LOOKS_SAFE = 1;
+   */
+  LOOKS_SAFE: 1,
+
+  /**
+   * A check is at risk or to watch (for example one person makes half of the commits).
+   *
+   * @generated from enum value: POSTURE_STATUS_NEEDS_ATTENTION = 2;
+   */
+  NEEDS_ATTENTION: 2,
+
+  /**
+   * No check ran, or the feeds never synced so nothing was compared.
+   *
+   * @generated from enum value: POSTURE_STATUS_NOT_CHECKED = 3;
+   */
+  NOT_CHECKED: 3,
+} as const;
+
+/**
+ * PostureStatus is what a person reads: the worst level among the checks that ran.
+ *
+ * @generated from enum ahto.security.v1.PostureStatus
+ */
+export type PostureStatus = (typeof PostureStatus)[keyof typeof PostureStatus] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.security.v1.PostureStatus.
+ */
+export const PostureStatusSchema: GenEnum<PostureStatus> = /*@__PURE__*/
+  enumDesc(file_ahto_security_v1_security, 4);
+
+/**
+ * CheckLevel is how one check came out.
+ *
+ * @generated from enum ahto.security.v1.CheckLevel
+ */
+export const CheckLevel = {
+  /**
+   * @generated from enum value: CHECK_LEVEL_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * @generated from enum value: CHECK_LEVEL_RISK = 1;
+   */
+  RISK: 1,
+
+  /**
+   * @generated from enum value: CHECK_LEVEL_WATCH = 2;
+   */
+  WATCH: 2,
+
+  /**
+   * @generated from enum value: CHECK_LEVEL_GOOD = 3;
+   */
+  GOOD: 3,
+
+  /**
+   * The check could not run.
+   *
+   * @generated from enum value: CHECK_LEVEL_UNCHECKED = 4;
+   */
+  UNCHECKED: 4,
+} as const;
+
+/**
+ * CheckLevel is how one check came out.
+ *
+ * @generated from enum ahto.security.v1.CheckLevel
+ */
+export type CheckLevel = (typeof CheckLevel)[keyof typeof CheckLevel] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.security.v1.CheckLevel.
+ */
+export const CheckLevelSchema: GenEnum<CheckLevel> = /*@__PURE__*/
+  enumDesc(file_ahto_security_v1_security, 5);
+
+/**
  * FindingOrder is how findings are sorted.
  *
  * @generated from enum ahto.security.v1.FindingOrder
@@ -2641,7 +2819,7 @@ export type FindingOrder = (typeof FindingOrder)[keyof typeof FindingOrder] | Un
  * Describes the enum ahto.security.v1.FindingOrder.
  */
 export const FindingOrderSchema: GenEnum<FindingOrder> = /*@__PURE__*/
-  enumDesc(file_ahto_security_v1_security, 4);
+  enumDesc(file_ahto_security_v1_security, 6);
 
 /**
  * SecurityService searches and syncs the advisories.

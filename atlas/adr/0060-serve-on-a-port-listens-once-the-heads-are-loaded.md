@@ -96,7 +96,10 @@ Decided (smallest change that keeps "never a cold first request"):
   `scripts/wait-ready.sh` waits 300 s by default (the demo's heads took 129 s).
 - Probes: PR #1421's `scripts/health-probe.sh` treats a refused connection as "starting";
   with this change the port is open, so the probe must read a `/readyz` 503 whose body
-  says `loading:` as "starting" too, and alert on any other 503.
+  carries a backend whose `error` starts with `loading:` as "starting" too, and alert on any other 503.
+  The `/readyz` body is JSON (`{"backends":[{"name":"base","ready":false,"error":"loading: ..."}]}`), so the
+  probe reads it with `jq`; a check on the first characters of the body never matched it (found in the merge
+  of #1424 with main, 2026-12-10, and fixed in `scripts/health-probe.sh`).
 
 Built: `state.cold`, `state.loaded`, `Server.Loading`, `Options.NotReady`, the Retry-After.
 Tests: `TestColdRepositoryAnswersUnavailable`, `TestStartMarksReposLoaded`,
@@ -119,3 +122,10 @@ wait in the listener backlog; ahto-light is its client, and TestLightTypedCalls 
 TestLightTypedReadRpcs failed on it), `ahto serve --stdio` and the bench's local gateway
 (`awaitWarm`, 2 minutes, the old `--warm-wait` default). Not a test-only fixture issue.
 The get_file benches wait for `Warmed` before the timed read.
+
+## Status log
+
+- 2026-12-10: `warmHeads` logs one info line per repository and step (`source: head load step`: `step` is
+  `resolve_heads`, `chain`, `head_reach` or `rust`, plus `repository` and `took`) and one `source: head load steps`
+  line per start with the total and the per-step sums. They measure where the demo's restart time goes before any
+  cache is built (#1427, #1422). No behaviour change; the graph load is inside `chain` and `head_reach`.

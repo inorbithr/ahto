@@ -138,14 +138,34 @@ export function userError(e: unknown): { text: string; retry: boolean; detail: s
   if (typeof e === "string") return { text: serverText(e), retry: false, detail: "" };
   const raw = serverText(e);
   if (e instanceof ApiError && (e.code ? ACTIONABLE.has(e.code) : ACTIONABLE_STATUS.has(e.status))) return { text: raw, retry: false, detail: "" };
-  return { text: "ahto could not read this right now.", retry: true, detail: raw };
+  return { text: READ_FAILED, retry: true, detail: raw };
 }
+
+/** The one short line of a read the gateway failed on (see `userError`). */
+export const READ_FAILED = "ahto could not read this right now.";
+
+/** One sentence for a failed read inside a sentence of the page's own: "ahto could not <what>: <the server's line>."
+ *  or, for the short internal line, "ahto could not <what> right now." The error's own "ahto could not" is not
+ *  repeated and the sentence ends in exactly one full stop, whether or not the error's text ended in one. */
+export function couldNot(what: string, error: string): string {
+  if (error === READ_FAILED) return `ahto could not ${what} right now.`;
+  return `ahto could not ${what}: ${error.replace(/[.\s]+$/, "")}.`;
+}
+
+/** What a down gateway means for the person, in two sentences: why the read failed, and that it is tried again. */
+export const gatewayDownImpact = (error: string) => `${couldNot("reach the gateway", error)} It is tried again by itself; if it stays down, check that ahto is running.`;
 
 /** `userError(e).text` for a read's `error` string; the server's text of a failure it hides goes to console.debug. */
 export function readError(e: unknown): string {
+  return readFault(e).error;
+}
+
+/** `readError` with the server's text kept for the code that picks a title from it (the Debugger's readFailure,
+ *  runFailure, agentFailure), never for the page: `detail` is "" when `error` already is the server's line. */
+export function readFault(e: unknown): { error: string; detail: string } {
   const u = userError(e);
   if (u.detail) console.debug("[ahto] read failed:", u.detail);
-  return u.text;
+  return { error: u.text, detail: u.detail };
 }
 
 /** Fired on window when a call answers 401 outside the identity routes. */
@@ -229,6 +249,13 @@ export type Update = {
   checked_time: string;
   error: string;
 };
+/** The update check's failure in one sentence, or null when it has none: "ahto could not compare versions: <why>."
+ *  (the gateway's own line, or that this is a development build or the commit is not known). */
+export function compareNote(u: Update): string | null {
+  if (u.known || u.update_available) return null;
+  if (u.error) return `${couldNot("compare versions", u.error)} Press Check for updates to try again.`;
+  return couldNot("compare versions", u.current === "dev" ? "this is a development build with no commit stamped in" : "the running commit is not known");
+}
 export const getUpdate = (refresh = false, signal?: AbortSignal) => call<Update>(`/v1/base/update${refresh ? "?refresh=true" : ""}`, { signal });
 
 // ── What this gateway takes ─────────────────────────────────────────────────
@@ -313,6 +340,7 @@ export function readsSettled(quietMs = 80, capMs = 10_000, signal?: AbortSignal)
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string, everyMs?: number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState("");
   const [loading, setLoading] = useState(true);
   const [nudge, setNudge] = useState(0);
   const loader = useRef(load);
@@ -332,9 +360,13 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
         .then((d) => {
           setData(d);
           setError(null);
+          setDetail("");
         })
         .catch((e: unknown) => {
-          if (!c.signal.aborted) setError(readError(e));
+          if (c.signal.aborted) return;
+          const f = readFault(e);
+          setError(f.error);
+          setDetail(f.detail);
         })
         .finally(() => {
           if (!c.signal.aborted) setLoading(false);
@@ -354,7 +386,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
       ctl.abort();
     };
   }, [key, everyMs, nudge]);
-  return { data, error, loading, reload: () => setNudge((n) => n + 1) };
+  return { data, error, detail, loading, reload: () => setNudge((n) => n + 1) };
 }
 
 // ── Streams ──────────────────────────────────────────────────────────────────

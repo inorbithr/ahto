@@ -366,11 +366,21 @@ run = "scripts/build-race-test.sh"
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves scripts/health-probe.sh (#1418), the alert rules over /healthz?verbose, against a fake
+# gateway on loopback (python3, curl, jq). Run by the health:probe:test entry of ci/checks.json.
+[tasks."health:probe:test"]
+description = "Prove the health probe: each alert rule of #1418 against a fake gateway"
+run = "scripts/health-probe-test.sh"
+
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
 [tasks."dev:limits:test"]
 description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
 run = "scripts/dev-limits-test.sh"
+
+[tasks."scratch:run:test"]
+description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"
+run = "scripts/scratch-run-test.sh"
 
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"

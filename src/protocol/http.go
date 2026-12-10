@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +13,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -103,25 +106,63 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 	})
 }
 
-// healthz answers {"status":"ok"}; with ?verbose it adds the start time and the restart
-// record, so a restart loop shows in a plain curl.
+// healthz answers {"status":"ok"}; with ?verbose it adds the start time, the restart
+// record and the build record (index builds, warm-ups, spill cap hits), so a restart loop shows in a plain curl.
 func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 	if !r.URL.Query().Has("verbose") {
 		WriteJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
 		return
 	}
+	// The build record is public-safe by construction (buildhealth): kinds, display names,
+	// counts, times and an outcome, never an error text. The names go only to a caller who may
+	// list repositories (namesVisible); a public gateway lists them to everyone, so it shows them.
+	type build struct {
+		Kind                string `json:"kind"`
+		Name                string `json:"name,omitempty"`
+		FailuresSinceStart  int32  `json:"failures_since_start"`
+		ConsecutiveFailures int32  `json:"consecutive_failures"`
+		LastOK              string `json:"last_ok"`
+		LastFailure         string `json:"last_failure"`
+		LastOutcome         string `json:"last_outcome"`
+	}
+	builds := []build{}
+	if g.opts.Builds != nil {
+		for _, b := range base.WithoutNames(g.opts.Builds(), g.namesVisible(r)) {
+			builds = append(builds, build{b.GetKind(), b.GetName(), b.GetFailuresSinceStart(), b.GetConsecutiveFailures(), b.GetLastOk(), b.GetLastFailure(), b.GetLastOutcome()})
+		}
+	}
+	var spill, spillHour int
+	if g.opts.SpillHits != nil {
+		spill, spillHour = g.opts.SpillHits()
+	}
 	body, err := json.Marshal(struct {
-		Status          string `json:"status"`
-		Version         string `json:"version"`
-		StartedAt       string `json:"started_at"`
-		RestartsRecent  int    `json:"restarts_recent"`
-		LastUncleanStop string `json:"last_unclean_stop"`
-	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop})
+		Status                 string  `json:"status"`
+		Version                string  `json:"version"`
+		StartedAt              string  `json:"started_at"`
+		RestartsRecent         int     `json:"restarts_recent"`
+		LastUncleanStop        string  `json:"last_unclean_stop"`
+		IndexBuilds            []build `json:"index_builds"`
+		SpillCapHitsSinceStart int     `json:"spill_cap_hits_since_start"`
+		SpillCapHitsLastHour   int     `json:"spill_cap_hits_last_hour"`
+	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop, builds, spill, spillHour})
 	if err != nil {
 		writeProblem(w, FromError(err))
 		return
 	}
 	WriteJSON(w, http.StatusOK, body)
+}
+
+// namesVisible says whether the caller of r may see repository names: as ListRepositories
+// decides it (Options.NamesVisible), so an anonymous caller of a sign-in gateway gets none.
+func (g *Gateway) namesVisible(r *http.Request) bool {
+	if g.opts.NamesVisible == nil {
+		return true
+	}
+	ctx := r.Context()
+	if c := CallerOf(ctx); c != nil && c.HasSession {
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(MDSession, hex.EncodeToString(c.Session[:])))
+	}
+	return g.opts.NamesVisible(ctx)
 }
 
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
