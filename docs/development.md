@@ -207,8 +207,10 @@ built under `$RUNNER_TEMP`, never in the checkout) and `scripts/release-notes-te
 
 A pre-release tag (`v0.2.1-rc.1`) is published as a GitHub pre-release, never as "latest" (found
 2026-12-08): `get.sh`, `ahto upgrade` and the next release's generated notes read the latest
-release, so they keep the last stable one. The container image skips `:latest` and the MSI is skipped. The rc is a full trial, so the tap job
-(a formula pull request nobody merges), the apt job (`0.2.1~rc.1`, which sorts before `0.2.1`) and
+release, so they keep the last stable one. The container image skips `:latest`, the MSI is skipped, and so are winget and the apt job: the apt repository has one suite, `stable`, so
+a pre-release would replace the last final release for every `apt upgrade` (found 2026-12-10, #1438; v0.2.1-rc.1 and v0.2.2-rc.1 did).
+The rc is still a trial, so the tap job
+(a formula pull request nobody merges) and
 the crawl bundle job run for it; the bundle job moves the signed `latest.json`, and the final
 release's run moves it again.
 

@@ -105,6 +105,7 @@ project's GitHub releases page and in [`docs/releases/`](releases/README.md); re
 "Upgrade" and "Known limits" lines first. The Homebrew formula, the apt repository and the
 container image are published by steps of the release workflow after the release itself, so a
 package manager reaches you only once those steps have finished.
+Pre-release tags (`v0.2.2-rc.1`) do not reach apt: `stable` only ever serves a final release.
 
 | Installed with | See installed and newest | Upgrade | Go back or pin |
 |---|---|---|---|
