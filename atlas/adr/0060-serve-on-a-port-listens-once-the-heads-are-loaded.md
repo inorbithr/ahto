@@ -123,6 +123,13 @@ TestLightTypedReadRpcs failed on it), `ahto serve --stdio` and the bench's local
 (`awaitWarm`, 2 minutes, the old `--warm-wait` default). Not a test-only fixture issue.
 The get_file benches wait for `Warmed` before the timed read.
 
+Second review fixes (2026-12-10):
+- `Warmed` closes only from the warm-up of the state that is serving (`warmHeads` checks `s.peek() == st`; `swap` closes it when the new state has no engine). A second manifest during the load replaces the first state, whose ended warm-up used to close `Warmed` while the new, cold state still read its heads, so `queryservice.Serve`, `serve --stdio` and the bench could take calls and answer still-reading. Test: `TestWarmedWaitsForServingState`.
+- Client SQL (`RunQuery`, `StreamQuery`) that names `head_reach` or `commits_of` answers still-reading while the serving state is cold (`gateColdSQL`, `src/source/workbench.go`): the table holds rows only for the repositories filled so far, so `commits_of(NULL, 'head')` would answer short and look complete. SQL over the crawled tables is complete and runs at once. A public gateway does not refuse client SQL (it runs it in a worker, `isolates`, `src/source/isolate.go`), so the gate is what protects it. Test: `TestColdSQLOverHeads`.
+- `repo_summary` lists a repository whose head is loading with empty counts and `loading: ...` in `last_subject` (the existing shape; a new column would change the documented columns). Test: `TestRepoSummaryColdRowSaysLoading`.
+- `scripts/health-probe.sh` stops with `jq is required` when `jq` is missing (the `loading:` 503 is read with it); `jq` is already in the deploy role's package list (`deploy/ansible/roles/ahto/defaults/main.yml`). Tested in `scripts/health-probe-test.sh`.
+- What a client sees on still-reading: the MCP handler returns a tool result with `IsError` whose text is the problem JSON (`src/protocol/mcp.go`, `FromError`): status 503, code `unavailable`, message "ahto is still reading ...; ask again in a minute". The web UI retries a 503 read on its shared outage wait and shows "The server is restarting. Retrying..." (`ui/app/src/outage.ts`, `api.ts`), then the panel's failure once the tries are spent.
+
 ## Status log
 
 - 2026-12-10: `warmHeads` logs one info line per repository and step (`source: head load step`: `step` is

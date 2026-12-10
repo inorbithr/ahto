@@ -511,6 +511,9 @@ func (s *Server) swap(st *state) {
 	old := s.cur
 	s.cur = st
 	s.mu.Unlock()
+	if st.engine == nil && s.warming.Load() {
+		s.warmDone(nil) // no engine to warm: nothing left for Warmed to wait for
+	}
 	if old != nil {
 		close(old.gone)
 		go old.retire()
@@ -525,8 +528,12 @@ func (s *Server) swap(st *state) {
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
 	defer func() {
-		st.cold.Store(false)  // done, failed or replaced: no repository waits any longer
-		if s.warming.Load() { // under Start: the first heads loaded open `ahto serve`'s port
+		st.cold.Store(false) // done, failed or replaced: no repository waits any longer
+		// Under Start: the first heads loaded open `ahto serve`'s port. Only the state that is
+		// serving may close warmed: a warm-up that was replaced by a second manifest (cold
+		// itself) must not release the callers that wait for Warmed (queryservice.Serve,
+		// serve --stdio, the bench) while the serving state is still reading its heads.
+		if s.warming.Load() && s.peek() == st {
 			s.warmDone(st)
 		}
 	}()

@@ -422,6 +422,9 @@ var repoSummarySchema = arrow.NewSchema([]arrow.Field{
 	{Name: "last_subject", Type: arrow.BinaryTypes.String, Nullable: true},
 }, nil)
 
+// loadingNote is the last_subject of a repo_summary row whose repository is still loading.
+const loadingNote = "loading: ahto is still reading this repository's head; ask again in a minute"
+
 // repoSummary is the repo_summary built-in: one row per repository ListRepositories
 // lists, from the stats it reads (repoStats), so it sees exactly what the listing sees.
 // A call that names a repository answers that one only, and is refused as the other
@@ -430,7 +433,7 @@ func (s *Server) repoSummary() function.Builtin {
 	return function.Builtin{
 		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, OptionalRepository: true,
 		Description: "One row per repository the gateway lists, or the one named: commits and authors along the head's first-parent history, " +
-			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts.",
+			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts; one whose head is still loading after a start has empty counts and \"loading: ...\" as its subject.",
 		Tags:   []string{"repositories", "commits", "authors", "overview"},
 		Params: []function.Param{limitParam(100)},
 		Columns: []function.Col{{Name: "repo", Type: function.Text, Description: "the repository's name"}, {Name: "commits", Type: function.Int, Description: "commits along the head's first-parent history"}, {Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
@@ -460,8 +463,15 @@ func (s *Server) repoSummary() function.Builtin {
 				b.Field(0).(*array.StringBuilder).Append(row.DisplayName)
 				x := stats[i]
 				if x == nil {
-					for f := 1; f < len(repoSummarySchema.Fields()); f++ {
+					for f := 1; f < len(repoSummarySchema.Fields())-1; f++ {
 						b.Field(f).AppendNull()
+					}
+					// Empty counts mean "no snapshot" for the others: a repository whose head is
+					// still loading (#1422) says so in the one text column left.
+					if _, snap := st.repos[row.RepoID]; snap && st.warmOf(row.RepoID, "") != nil {
+						b.Field(6).(*array.StringBuilder).Append(loadingNote)
+					} else {
+						b.Field(6).AppendNull()
 					}
 					continue
 				}

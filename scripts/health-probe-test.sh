@@ -111,6 +111,14 @@ PATH="$w/bin:$PATH" AHTO_PROBE_STATE= scripts/health-probe.sh "[::]:8080" >/dev/
 grep -qxF "http://[::1]:8080/healthz" "$w/urls" && echo "health-probe-test: ok listen address [::]:8080 is [::1]" \
 	|| { echo "health-probe-test: FAIL [::]:8080 was probed as: $(head -1 "$w/urls")" >&2; fails=$((fails + 1)); }
 
+# jq missing: the probe fails at once and says so (it reads the readyz "loading:" errors with jq).
+mkdir "$w/nojq"
+printf '#!/bin/sh\nexit 0\n' >"$w/nojq/curl"
+chmod +x "$w/nojq/curl"
+out=$(PATH="$w/nojq" AHTO_PROBE_STATE= /bin/bash scripts/health-probe.sh 2>&1) && rc=0 || rc=$?
+if ((rc != 0)) && [[ $out == *"jq is required"* ]]; then echo "health-probe-test: ok no jq fails with a clear message"
+else echo "health-probe-test: FAIL no jq: rc=$rc out=$out" >&2; fails=$((fails + 1)); fi
+
 # Starting: the port is closed while the heads load, so a refused connection waits (up to
 # AHTO_PROBE_STARTUP) and is not an alert; a gateway that never listens still fails; a 503
 # answer is never forgiven.

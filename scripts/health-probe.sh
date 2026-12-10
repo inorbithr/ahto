@@ -49,7 +49,10 @@ poll=${AHTO_PROBE_POLL:-5}
 maxtime=${AHTO_PROBE_MAXTIME:-10}
 state=${AHTO_PROBE_STATE:-${STATE_DIRECTORY:+$STATE_DIRECTORY/starts}}
 fail() { echo "health-probe: $*" >&2; exit 1; }
-command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || fail "curl and jq are needed"
+command -v curl >/dev/null 2>&1 || fail "curl is required"
+# jq reads the readyz backend errors (the "loading:" 503 of a gateway that is starting, #1424):
+# without it that 503 cannot be told from a failure, so the probe stops here.
+command -v jq >/dev/null 2>&1 || fail "jq is required (apt-get install jq)"
 
 # fetch <path> sets code and body (the first line, at most 200 bytes). curl prints 000 itself
 # when nothing answers; the fallback is for a curl that prints nothing.
