@@ -882,10 +882,13 @@ func (e *Engine) observe(step, name string, start time.Time) {
 	}
 }
 
-// nameOf is the display name Repo was given for id, or id.
+// unnamedRepo labels a repository no Repo call has named yet; never its internal id.
+const unnamedRepo = "(unnamed repository)"
+
+// nameOf is the display name Repo was given for id, or unnamedRepo.
 func (e *Engine) nameOf(id string) string {
 	if n, ok := e.names.Load(id); ok {
 		return n.(string)
 	}
-	return id
+	return unnamedRepo
 }
