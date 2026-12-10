@@ -7,15 +7,21 @@
 # non-zero; an outside monitor can run it against the public URL the same way.
 #   health-probe.sh [base-url]        default http://127.0.0.1:8080 (AHTO_PROBE_URL)
 # The URL may be a listen address: no host, 0.0.0.0 or [::] (":8080", "0.0.0.0:8080",
-# "[::]:8080", with or without http://) probe 127.0.0.1 or [::1].
+# "[::]:8080", with or without http://) probe 127.0.0.1 or [::1]. A unix socket listen value
+# ("unix:/run/ahto.sock", "unix:///run/ahto.sock" or a bare "/run/ahto.sock") is probed on the
+# socket itself with curl --unix-socket (it is never skipped, so a dead socket still alerts).
 # The rules, each one line "health-probe: <reason>" on stderr and exit 1:
 #   1. /healthz or /readyz not 200 twice, AHTO_PROBE_RECHECK seconds apart (default 60). A
-#      gateway that is not listening yet is starting, not failing: `ahto serve` keeps its port
-#      closed while the heads of every repository load (--warm-wait, 2 minutes by default), so
-#      a refused connection is retried every AHTO_PROBE_POLL seconds (default 5) for
-#      AHTO_PROBE_STARTUP seconds (default 150: the warm-wait plus 30 s for the process to
-#      start) and only then fails. A 503 is never forgiven: it is an answer, a backend that
-#      is not ready, and the body names it;
+#      gateway that is still starting is not failing: `ahto serve` keeps its port closed while
+#      the heads of every repository load (--warm-wait, 2 minutes by default), and a gateway
+#      that opens the port at once answers 503 with a body that starts with "loading:" (#1424)
+#      until they are loaded. Both, a refused or hung connection and that 503, are retried
+#      every AHTO_PROBE_POLL seconds (default 5) until AHTO_PROBE_STARTUP seconds of wall
+#      time have passed since the probe began (default 150: the warm-wait plus 30 s for the
+#      process to start), whatever the number of polls, and only then fail. Every request has
+#      a limit of AHTO_PROBE_MAXTIME seconds (default 10), so a blackholed host cannot hold
+#      the probe past the unit's 5 minutes. Any other 503 is never forgiven: it is an answer,
+#      a backend that is not ready, and the body names it;
 #   2. a build in index_builds with 2 or more consecutive failures, or with failures and no
 #      success for 15 minutes (kind and repository name only, never an error text);
 #   3. spill_cap_hits_last_hour of 3 or more, or 1 with a build that is failing now.
@@ -27,6 +33,12 @@
 set -uo pipefail
 
 base=${1:-${AHTO_PROBE_URL:-http://127.0.0.1:8080}}
+# A unix socket is probed with curl --unix-socket; the URL then only carries the path.
+via=()
+if [[ $base =~ ^(unix:(//)?)?(/.*)$ ]]; then
+	via=(--unix-socket "${BASH_REMATCH[3]}")
+	base=http://localhost
+fi
 base=${base%/}
 [[ $base == *://* ]] || base=http://$base
 # A listen address that binds every interface is probed on loopback.
@@ -34,29 +46,39 @@ base=$(sed -E 's#^([a-z]+://)\[::\]#\1[::1]#; s#^([a-z]+://)0\.0\.0\.0#\1127.0.0
 recheck=${AHTO_PROBE_RECHECK:-60}
 startup=${AHTO_PROBE_STARTUP:-150}
 poll=${AHTO_PROBE_POLL:-5}
+maxtime=${AHTO_PROBE_MAXTIME:-10}
 state=${AHTO_PROBE_STATE:-${STATE_DIRECTORY:+$STATE_DIRECTORY/starts}}
 fail() { echo "health-probe: $*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || fail "curl and jq are needed"
 
-# curl prints 000 itself when nothing answers; the fallback is for a curl that prints nothing.
-code() { local c; c=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$base/$1" 2>/dev/null); echo "${c:-000}"; }
+# fetch <path> sets code and body (the first line, at most 200 bytes). curl prints 000 itself
+# when nothing answers; the fallback is for a curl that prints nothing.
+fetch() {
+	local out
+	out=$(curl -sS ${via[@]+"${via[@]}"} --max-time "$maxtime" -w '\n%{http_code}' "$base/$1" 2>/dev/null)
+	code=${out##*$'\n'}
+	[[ $code =~ ^[0-9]{3}$ ]] || code=000
+	body=${out%$'\n'*}
+	body=${body:0:200}
+}
+# starting: nothing answers yet, or the gateway says it is loading its heads (#1424).
+starting() { [[ $code == 000 ]] || { [[ $code == 503 ]] && [[ $body == loading:* ]]; }; }
+t0=$SECONDS
 for p in healthz readyz; do
-	c=$(code "$p")
-	# Not listening yet: the heads are loading before the port opens (see rule 1).
-	waited=0
-	while [[ $c == 000 ]] && ((waited < startup)); do
+	fetch "$p"
+	# Starting: the heads are loading (see rule 1). The wait is wall time, not a count of polls.
+	while starting && ((SECONDS - t0 < startup)); do
 		sleep "$poll"
-		waited=$((waited + poll))
-		c=$(code "$p")
+		fetch "$p"
 	done
-	if [[ $c != 200 ]]; then
+	if [[ $code != 200 ]]; then
 		sleep "$recheck"
-		c=$(code "$p")
-		[[ $c == 200 ]] || fail "/$p answered $c twice"
+		fetch "$p"
+		[[ $code == 200 ]] || fail "/$p answered $code twice"
 	fi
 done
 
-v=$(curl -fsS --max-time 10 "$base/healthz?verbose" 2>/dev/null) || fail "/healthz?verbose did not answer"
+v=$(curl -fsS ${via[@]+"${via[@]}"} --max-time "$maxtime" "$base/healthz?verbose" 2>/dev/null) || fail "/healthz?verbose did not answer"
 jq -e . >/dev/null 2>&1 <<<"$v" || fail "/healthz?verbose did not answer JSON"
 
 # A build is failing now when its last run failed (consecutive_failures > 0); it is stuck when

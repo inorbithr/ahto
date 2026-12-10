@@ -29,8 +29,13 @@ class H(http.server.BaseHTTPRequestHandler):
         body = open(f, "rb").read() if os.path.exists(f) else b"{}"
         self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
-s = http.server.HTTPServer(("127.0.0.1", 0), H)
-open(os.path.join(d, "port"), "w").write(str(s.server_port))
+if len(sys.argv) > 2:  # a unix socket
+    import socketserver
+    s = socketserver.UnixStreamServer(sys.argv[2], H)
+    open(os.path.join(d, "sock"), "w").write(sys.argv[2])
+else:
+    s = http.server.HTTPServer(("127.0.0.1", 0), H)
+    open(os.path.join(d, "port"), "w").write(str(s.server_port))
 s.serve_forever()
 P
 mkdir "$w/d"
@@ -118,5 +123,51 @@ AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a gateway that never listens fail
 echo 503 >"$w/d/readyz.status"
 AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=15 expect "a real /readyz 503 still alerts" 1 "/readyz answered 503 twice"
 rm -f "$w/d/readyz.status"
+# Starting, as #1424 will answer it: the port is open at once and /readyz is 503 with a body
+# that starts with "loading:" until the heads are loaded. It is starting within the startup
+# time, in wall time; once that has passed it is an alert; any other 503 body alerts at once.
+echo 503 >"$w/d/readyz.status"; echo 'loading: heads 3 of 40' >"$w/d/readyz"
+( sleep 2; rm -f "$w/d/readyz.status" "$w/d/readyz" ) & flip=$!
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=15 expect "a 503 loading: answer is starting, not an alert" 0 "health-probe: ok"
+wait "$flip"
+echo 503 >"$w/d/readyz.status"; echo 'loading: heads 3 of 40' >"$w/d/readyz"
+SECONDS=0
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a 503 loading: answer that never ends fails after the startup time" 1 "/readyz answered 503 twice"
+((SECONDS >= 2 && SECONDS < 8)) && echo "health-probe-test: ok the loading wait took $SECONDS s" || { echo "health-probe-test: FAIL the loading wait took $SECONDS s, want 2 to 7" >&2; fails=$((fails + 1)); }
+echo '{"backend":"search is down"}' >"$w/d/readyz"
+SECONDS=0
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=30 expect "a 503 with another body alerts without waiting" 1 "/readyz answered 503 twice"
+((SECONDS < 5)) && echo "health-probe-test: ok that took $SECONDS s" || { echo "health-probe-test: FAIL a plain 503 waited $SECONDS s" >&2; fails=$((fails + 1)); }
+rm -f "$w/d/readyz.status" "$w/d/readyz"
+
+# The startup time is wall time, not a count of polls: a host that accepts the connection and
+# never answers (a blackhole) makes every request hang until its limit, and the probe still
+# ends near AHTO_PROBE_STARTUP, not after STARTUP polls of (limit + poll) each.
+python3 - "$w/hang.port" <<'P' &
+import socket, sys, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+time.sleep(60)
+P
+hang=$!
+for _ in $(seq 1 50); do [[ -s $w/hang.port ]] && break; sleep 0.1; done
+SECONDS=0
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=4 AHTO_PROBE_MAXTIME=1 expect "a host that never answers fails" 1 "/healthz answered 000 twice" "" "http://127.0.0.1:$(cat "$w/hang.port")"
+((SECONDS >= 4 && SECONDS < 8)) && echo "health-probe-test: ok the hung host took $SECONDS s" || { echo "health-probe-test: FAIL the hung host took $SECONDS s, want 4 to 7 (wall time, not polls)" >&2; fails=$((fails + 1)); }
+kill "$hang" 2>/dev/null; wait "$hang" 2>/dev/null
+
+# A unix socket listen value is probed on the socket (curl --unix-socket), in the three forms,
+# and a socket that is not there is starting, then an alert: it is never skipped and never
+# probed as a TCP host name.
+sock="$w/ahto.sock"
+python3 "$w/srv.py" "$w/d" "$sock" & usrv=$!
+for _ in $(seq 1 50); do [[ -S $sock ]] && break; sleep 0.1; done
+for l in "unix:$sock" "unix://$sock" "$sock"; do
+	expect "unix socket $l" 0 "health-probe: ok" "" "$l"
+done
+verbose ",\"index_builds\":[$(build search_index demo 2 2 "$(ago 1)" "$(ago 0)" spill_cap)]"
+expect "a rule alerts over the unix socket too" 1 "search_index demo (2 in a row, spill_cap)" "" "unix:$sock"
+kill "$usrv" 2>/dev/null; wait "$usrv" 2>/dev/null
+AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a dead unix socket alerts" 1 "/healthz answered 000 twice" "" "unix:$sock"
 ((fails == 0)) || { echo "health-probe-test: $fails failed" >&2; exit 1; }
 echo "health-probe-test: all passed"

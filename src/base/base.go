@@ -62,6 +62,9 @@ type Service struct {
 	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
 	Builds    func() []*basev1.BuildHealth
 	SpillHits func() (total, lastHour int)
+	// NamesVisible says whether the caller of ctx may see repository names in Builds
+	// (Options.NamesVisible). Nil shows them.
+	NamesVisible func(ctx context.Context) bool
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Authority is the network authority WatchStatus reports (identity.Service.AuthorityStatus).
@@ -127,13 +130,29 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 		out.Grants = s.Grants(ctx)
 	}
 	if s.Builds != nil {
-		out.Builds = s.Builds()
+		out.Builds = WithoutNames(s.Builds(), s.NamesVisible == nil || s.NamesVisible(ctx))
 	}
 	if s.SpillHits != nil {
 		total, hour := s.SpillHits()
 		out.SpillCapHits, out.SpillCapHitsLastHour = int32(total), int32(hour) //nolint:gosec // bounded record
 	}
 	return out, nil
+}
+
+// WithoutNames is builds as they are when names is true; otherwise copies with the repository
+// name left out (the kind, counts, times and outcome stay), for a caller that may not list
+// repositories: /healthz?verbose and GetInfo answer anonymous callers.
+func WithoutNames(builds []*basev1.BuildHealth, names bool) []*basev1.BuildHealth {
+	if names {
+		return builds
+	}
+	out := make([]*basev1.BuildHealth, len(builds))
+	for i, b := range builds {
+		c := proto.Clone(b).(*basev1.BuildHealth)
+		c.Name = ""
+		out[i] = c
+	}
+	return out
 }
 
 // ListServices returns the backends of the gateway and whether each is ready.

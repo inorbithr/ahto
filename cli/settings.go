@@ -268,6 +268,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		m.svc.TaskRepo = ts.RepositoryOf // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
+		opts.NamesVisible = m.svc.MayListRepositories
 	}
 	// Without identity a loopback gateway has no caller to authorize, so it mints a write
 	// token: every write (a non-read-only rpc, on every surface) must carry it in the

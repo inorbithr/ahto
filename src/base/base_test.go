@@ -1,6 +1,7 @@
 package base
 
 import (
+	"context"
 	"runtime"
 	"testing"
 	"time"
@@ -92,5 +93,29 @@ func TestGetInfoBuildAndRuntime(t *testing.T) {
 	empty, _ := (&Service{}).GetInfo(t.Context(), &basev1.GetInfoRequest{})
 	if empty.GetStartedAt() != "" || len(empty.GetSurfaces()) != 0 {
 		t.Errorf("empty: %v", empty)
+	}
+}
+
+// GetInfo leaves repository names out of the build record for a caller who may not list
+// repositories, and keeps the kind, counts and outcome.
+func TestGetInfoBuildNames(t *testing.T) {
+	builds := func() []*basev1.BuildHealth {
+		return []*basev1.BuildHealth{{Kind: "search_index", Name: "acme/secret", ConsecutiveFailures: 2, LastOutcome: "spill_cap"}}
+	}
+	for _, c := range []struct {
+		visible func(context.Context) bool
+		name    string
+	}{{nil, "acme/secret"}, {func(context.Context) bool { return true }, "acme/secret"}, {func(context.Context) bool { return false }, ""}} {
+		s := &Service{Builds: builds, NamesVisible: c.visible}
+		info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
+		if err != nil || len(info.GetBuilds()) != 1 {
+			t.Fatalf("GetInfo: %v %v", info, err)
+		}
+		if b := info.GetBuilds()[0]; b.GetName() != c.name || b.GetKind() != "search_index" || b.GetConsecutiveFailures() != 2 || b.GetLastOutcome() != "spill_cap" {
+			t.Errorf("build = %v, want name %q", b, c.name)
+		}
+	}
+	if builds()[0].GetName() != "acme/secret" {
+		t.Error("the source record was changed")
 	}
 }

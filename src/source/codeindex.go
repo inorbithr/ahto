@@ -15,6 +15,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -508,7 +509,9 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	if err != nil {
 		return nil, err
 	}
+	var built atomic.Bool
 	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
+		built.Store(true)
 		start := time.Now()
 		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex", rebuild))
 		if ctx.Err() == nil {
@@ -527,6 +530,9 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	})
 	if v == nil || err != nil {
 		return nil, err
+	}
+	if !built.Load() { // served from the cache: the index works, so an earlier failure is over
+		s.builds.Record("code_index", r.Row.DisplayName, nil)
 	}
 	return v.(*codeIndex), nil
 }

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +11,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -108,7 +111,8 @@ func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The build record is public-safe by construction (buildhealth): kinds, display names,
-	// counts, times and an outcome, never an error text, so it is the same on a public gateway.
+	// counts, times and an outcome, never an error text. The names go only to a caller who may
+	// list repositories (namesVisible); a public gateway lists them to everyone, so it shows them.
 	type build struct {
 		Kind                string `json:"kind"`
 		Name                string `json:"name,omitempty"`
@@ -120,7 +124,7 @@ func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 	}
 	builds := []build{}
 	if g.opts.Builds != nil {
-		for _, b := range g.opts.Builds() {
+		for _, b := range base.WithoutNames(g.opts.Builds(), g.namesVisible(r)) {
 			builds = append(builds, build{b.GetKind(), b.GetName(), b.GetFailuresSinceStart(), b.GetConsecutiveFailures(), b.GetLastOk(), b.GetLastFailure(), b.GetLastOutcome()})
 		}
 	}
@@ -143,6 +147,19 @@ func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, body)
+}
+
+// namesVisible says whether the caller of r may see repository names: as ListRepositories
+// decides it (Options.NamesVisible), so an anonymous caller of a sign-in gateway gets none.
+func (g *Gateway) namesVisible(r *http.Request) bool {
+	if g.opts.NamesVisible == nil {
+		return true
+	}
+	ctx := r.Context()
+	if c := CallerOf(ctx); c != nil && c.HasSession {
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(MDSession, hex.EncodeToString(c.Session[:])))
+	}
+	return g.opts.NamesVisible(ctx)
 }
 
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {

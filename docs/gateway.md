@@ -52,13 +52,18 @@ started, so a failing search index or warm-up is visible without the log:
 | `spill_cap_hits_since_start`, `spill_cap_hits_last_hour` | builds that hit the spill cap |
 
 The record holds names, counts, times and the outcome only, never an error text, a path or a
-size, so it is the same on a public gateway; the error stays in the log. It is bounded (512
+size; the error stays in the log. The repository `name` goes only to a caller who may list
+repositories, as `ListRepositories` decides it: with sign-in on, an anonymous caller of
+`/healthz?verbose` (and anyone without a network-wide read grant) gets entries with the kind,
+counts, times and outcome and no `name`, and `GetInfo` already needs a session there; with
+sign-in off, and on a public gateway, which lists repositories to everyone, the names show as
+before. It is bounded (512
 entries) and starts empty at every start. `GetInfo` carries the same as `builds`,
 `spill_cap_hits` and `spill_cap_hits_last_hour`. A search that finds no index falls back to
 SQL and still answers, so a failed build shows only here and in the log.
 
 `scripts/health-probe.sh [url]` applies the alert rules to a gateway: `/healthz` or `/readyz`
-not 200 twice a minute apart (a refused connection is a gateway still loading its heads: the probe waits up to 150 s for it, `AHTO_PROBE_STARTUP`, before it fails; a 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback; a build with 2 or more consecutive failures, or failing with no
+not 200 twice a minute apart (a refused or hung connection, or a 503 whose body starts with `loading:`, is a gateway still loading its heads: the probe waits for it up to 150 s of wall time, `AHTO_PROBE_STARTUP`, each request limited to `AHTO_PROBE_MAXTIME` seconds, before it fails; any other 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback, and a unix socket (`unix:/path`, `/path`) with `curl --unix-socket`; a build with 2 or more consecutive failures, or failing with no
 success for 15 minutes; 3 or more spill cap hits in an hour, or 1 with a build failing now; and
 a warning when the start time changes twice in an hour or `restarts_recent` is 3 or more. The
 Ansible role runs it every 5 minutes (`ahto-health-probe.timer`) and `ahto-failed@` alerts on a

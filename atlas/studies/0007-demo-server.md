@@ -2913,3 +2913,36 @@ A review gate held the PR. What it found, what was decided, what was built:
   keeps the port closed is still caught by `restarts_recent` once it answers, and by the
   startup window ending.
 
+### Second review: names, bounds, cache, probe (2026-12-10, #1421)
+
+An independent read held the PR again. Found, decided, built:
+
+- **Repository names reached anonymous callers.** `/healthz?verbose` is mounted without
+  `Authorize`, so on a gateway with sign-in `index_builds[].name` gave repository names to
+  anyone. `GetInfo` is not open there (it needs read: an anonymous call is 401, a credential
+  without a network-wide read grant is 403), so the leak was the HTTP path; `GetInfo` is
+  filtered the same way as a second guard. Decision: names follow `ListRepositories`. A public
+  gateway lists repositories to everyone, so it shows them (unchanged); identity off shows them
+  (unchanged); with sign-in only a live session whose credential holds admin or member
+  network-wide sees them (`identity.Service.MayListRepositories`, wired as
+  `protocol.Options.NamesVisible`; `base.WithoutNames` drops the name and keeps kind, counts,
+  times and outcome). Test: `TestBuildRecordNamesFollowListRepositories` (anonymous, no grant,
+  scoped only: no names in either; member: names; public: names), `TestGetInfoBuildNames`.
+- **The 512-entry bound dropped hits.** `Log.record` returned before counting a spill cap hit
+  when a new pair did not fit. The hit is now counted first; only the new entry is dropped.
+  Test: `TestRecordPastTheBoundStillCountsHits`.
+- **A failed entry never cleared from the cache.** An index served from the cache runs no build,
+  so nothing recorded `ok`. `searchIndex` and `codeIndex` record `ok` when a non-nil index is
+  served without a build of their own. Test: `TestSearchIndexServedFromCacheClearsAFailure`.
+- **Probe time was counted in polls.** A blackholed host made each curl hang, so the loop ran
+  past the unit's 5 minutes. The startup grace is now elapsed wall time since the probe began
+  (`SECONDS`), every request has `--max-time` (`AHTO_PROBE_MAXTIME`, default 10). A unix socket
+  listen value (`unix:/p`, `unix:///p`, `/p`) is probed on the socket with `curl --unix-socket`
+  (not skipped: a dead socket still alerts); the Ansible unit passes such a value unchanged.
+- **Interplay with #1424** (not merged: `/readyz` 503 with a body starting `loading:` while the
+  heads load, port open at once). The probe treats that answer as starting within the same grace,
+  so it is right whichever of #1421 and #1424 merges first; any other 503 still alerts at once.
+  Tests in `scripts/health-probe-test.sh`: loading then ready, loading that never ends (fails
+  after the grace), a plain 503 (no wait), a hung host (ends near the grace), unix socket forms
+  and a dead socket.
+- **Not run.** The full `-race` suites; no live run.

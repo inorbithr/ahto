@@ -8,7 +8,7 @@ OnFailure=ahto-failed@%n.service
 Type=oneshot
 DynamicUser=yes
 StateDirectory=ahto-health-probe
-Environment=AHTO_PROBE_URL=http://{{ ahto_listen }}
+Environment=AHTO_PROBE_URL={{ ahto_listen if ahto_listen is match('^(unix:|/)') else 'http://' ~ ahto_listen }}
 ExecStart=/opt/ahto/src/scripts/health-probe.sh
 TimeoutStartSec=5min
 MemoryMax=128M

@@ -9,6 +9,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -62,7 +63,9 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 		}
 		return nil, err
 	}
+	var built atomic.Bool
 	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
+		built.Store(true)
 		start := time.Now()
 		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"), s.indexReserver(r.Row.RepoID, "searchindex", rebuild))
 		if ctx.Err() == nil {
@@ -81,6 +84,11 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 	})
 	if v == nil || err != nil {
 		return nil, err
+	}
+	if !built.Load() {
+		// Served from the cache (or from another caller's build, which recorded itself): the
+		// index works, so an earlier failure of this repository's entry is over.
+		s.builds.Record("search_index", r.Row.DisplayName, nil)
 	}
 	x := v.(searchIndex).SearchIndex
 	if x.TooBig {

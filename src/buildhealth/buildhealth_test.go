@@ -85,3 +85,26 @@ func TestClassifiersAreOne(t *testing.T) {
 		t.Error("spill cap is not classified")
 	}
 }
+
+// Past MaxEntries a new pair gets no entry, but its spill cap hit is still counted, and a
+// pair that has an entry keeps being updated.
+func TestRecordPastTheBoundStillCountsHits(t *testing.T) {
+	var l Log
+	for i := range MaxEntries {
+		l.Record("warm_chain", fmt.Sprintf("r%d", i), nil)
+	}
+	spill := errors.New("max_temp_directory_size")
+	l.Record("search_index", "one-too-many", spill)
+	l.Record("search_index", "another", spill)
+	l.Record("warm_chain", "r0", spill)
+	if total, hour := l.SpillCapHits(); total != 3 || hour != 3 {
+		t.Errorf("hits = %d, %d, want 3, 3 (a hit past the bound is lost)", total, hour)
+	}
+	builds := l.Builds()
+	if len(builds) != MaxEntries {
+		t.Errorf("%d entries, want the bound %d", len(builds), MaxEntries)
+	}
+	if b := builds[0]; b.GetName() != "r0" || b.GetConsecutiveFailures() != 1 {
+		t.Errorf("an entry under the bound is not updated: %v", b)
+	}
+}

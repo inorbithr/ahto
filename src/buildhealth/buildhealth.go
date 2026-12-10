@@ -23,7 +23,8 @@ const (
 	OutcomeOther    = "other"
 )
 
-// MaxEntries bounds the record: a kind and repository pair past it is not recorded.
+// MaxEntries bounds the record: a kind and repository pair past it gets no entry. Its spill
+// cap hits are still counted.
 const MaxEntries = 512
 
 // maxHits bounds the spill cap hit times kept for the last hour.
@@ -99,6 +100,15 @@ func (l *Log) record(kind, name string, err error, hit bool) {
 	at := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// A spill cap hit is counted first: the bound on entries drops a new kind and repository
+	// pair, never a hit, so the counts the probe alerts on are never lost.
+	if err != nil && out == OutcomeSpillCap && hit {
+		l.total++
+		l.hits = append(l.hits, at)
+		if len(l.hits) > maxHits {
+			l.hits = l.hits[len(l.hits)-maxHits:]
+		}
+	}
 	k := key{kind, name}
 	e := l.entries[k]
 	if e == nil {
@@ -120,13 +130,6 @@ func (l *Log) record(kind, name string, err error, hit bool) {
 	e.failures++
 	e.consecutive++
 	e.lastFailure = at
-	if out == OutcomeSpillCap && hit {
-		l.total++
-		l.hits = append(l.hits, at)
-		if len(l.hits) > maxHits {
-			l.hits = l.hits[len(l.hits)-maxHits:]
-		}
-	}
 }
 
 func stamp(t time.Time) string {

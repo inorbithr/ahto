@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -991,5 +992,50 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 	}
 	if b := record(); b == nil || b.GetLastOutcome() != "ok" || b.GetFailuresSinceStart() != 0 {
 		t.Errorf("build record after a success: %v", b)
+	}
+}
+
+// A failed entry clears when the index is later served from the cache: no build runs, so
+// the record learns of the recovery from the served index.
+func TestSearchIndexServedFromCacheClearsAFailure(t *testing.T) {
+	w := gittest.Init(t)
+	if err := os.WriteFile(filepath.Join(w, "a.go"), []byte("package a\n\nfunc Handler() int { return 1 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", "-A")
+	gittest.Git(t, w, "commit", "-q", "-m", "one")
+	gittest.Git(t, w, "tag", "v1")
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	f := serveSettings(t, w, parsedLake(t, w))
+	f.srv.warming.Store(false)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, r = range st.repos {
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil {
+		t.Fatalf("first build: %v %v", x != nil, err)
+	}
+	f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+	f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+	state := func() *basev1.BuildHealth {
+		for _, b := range f.srv.BuildLog().Builds() {
+			if b.GetKind() == "search_index" {
+				return b
+			}
+		}
+		return nil
+	}
+	if b := state(); b == nil || b.GetConsecutiveFailures() != 2 {
+		t.Fatalf("setup: %v", b)
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil {
+		t.Fatalf("cached: %v %v", x != nil, err)
+	}
+	if b := state(); b.GetConsecutiveFailures() != 0 || b.GetLastOutcome() != "ok" {
+		t.Errorf("after a cached success: %v", b)
 	}
 }
