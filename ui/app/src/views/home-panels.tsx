@@ -414,7 +414,7 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
                     {checked ? <StatusMark level={view.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")} title={error ? undefined : view.cause.full || undefined}>
+                      <span className={cn("line-clamp-2 text-[11.5px] break-words", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")} title={error ? undefined : view.cause.full || undefined}>
                         {error ? "Not read" : view.kind === "older" ? view.word : checked ? badgeText(view) : check?.answer ?? view.word}
                       </span>
                     </span>
