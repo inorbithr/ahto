@@ -33,3 +33,13 @@ Option B, decided by the owner (approval apr_01M9DRN21Z0NEMJ9BNBGNB1EV4, 2026-12
 - Who is affected: a gateway with `allow_remote` off is not (the owner's Mac gateway); a gateway bound to loopback behind a proxy is not (the demo binds 127.0.0.1 behind Caddy); a Docker published port or a same-host proxy with `allow_remote` on needs `trusted_proxies` (the bridge or proxy address).
 - `trusted_proxies` guards: an entry with 0 bits (`0.0.0.0/0`, `::/0`) fails validation, so the gateway does not start and the message says it would turn the rule off (security review, 2026-12-09). Any entry wider than /8 (IPv4) or /32 (IPv6) that is not inside a private or loopback range is logged as a warning at start.
 - Tests: cli/remote_write_test.go (TestRemoteWritesEveryRpc walks every non-read-only rpc of the registry over REST, 28 of 93, so a new write rpc is covered with no new row; every audit class over REST, gRPC and MCP, forged headers, the allowed cases, the trust list) and src/protocol/remotewrite_test.go (truth table, address matching).
+
+## Update 2026-12-10: each refusal has its own reason (issue 1387)
+
+Asked: the UI could not tell the folder refusal (`ErrLocalRefused`), this rule's refusal and the write-token refusal apart; all three were a plain `permission_denied` with the same shape, so a refused folder add showed the folder text for a remote-write refusal.
+
+Found: the gateway already sends `google.rpc.ErrorInfo` details (domain `ahto`, `reasonStatus` in src/source/source.go: `path_not_found`, `repository_not_found`, `ambiguous`), and `FromError` (src/protocol/problem.go) already puts every detail in the problem JSON `details`, which the MCP tool error text also carries. No new field was needed. The existing reasons are lower snake case; the three new ones follow the same lower snake case (issue 1387 first named them in upper case).
+
+Decided: reuse that convention. `protocol.ReasonStatus` (src/protocol/reason.go) is now the one builder (`reasonStatus` delegates to it). Reasons: `folder_on_remote` (`StatusOf` of `ErrLocalRefused`), `remote_write` (`errRemoteWrite`), `write_token_required` (`errWriteToken`). Messages are unchanged. Documented in docs/gateway.md.
+
+Built and tested: src/protocol/reason_test.go (each reason on gRPC and in the problem JSON, an unrelated `permission_denied` has none), src/protocol/remotewrite_test.go (reason per refusal in the rule's truth table), src/source/sync_test.go (folder refusal over REST and `StatusOf`). Not run live; the UI half (issue 1387) keys on `details[0].reason`.

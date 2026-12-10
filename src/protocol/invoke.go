@@ -113,11 +113,11 @@ func (g *Gateway) trustedPeer(addr string) bool {
 
 // errRemoteWrite is the refusal of a write on a gateway open to the network with sign-in
 // off, from a caller that is not on this machine and carries no write token.
-var errRemoteWrite = status.Error(codes.PermissionDenied, "this gateway is open to the network and sign-in is off, so it refuses writes from other machines. Fix one of: turn sign-in on, set protocol.write_token and send it in the Ahto-Write header, or make the call from the machine that runs the gateway (a proxy on that machine can be named in protocol.trusted_proxies)")
+var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network and sign-in is off, so it refuses writes from other machines. Fix one of: turn sign-in on, set protocol.write_token and send it in the Ahto-Write header, or make the call from the machine that runs the gateway (a proxy on that machine can be named in protocol.trusted_proxies)", nil)
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.
-var errWriteToken = status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"")
+var errWriteToken = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"", nil)
 
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
