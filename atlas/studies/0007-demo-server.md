@@ -2832,3 +2832,14 @@ reproduce the failure at a 1 KB cap and show the clean error.
 Not proven: the demo's numbers after this change (the largest repositories were not crawled on
 the Mac), and how much a single index build needs there; that is for the demo log after the
 deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises it per host.
+
+On the demo (2026-12-09, owner decision on the stopgap): before any fix the log held 705 warnings
+that day, about 150 failed index builds an hour in the evening. At 21:57Z `lake.limits.spill_max:
+40GB` went into the demo's config as a stopgap, marked to be removed once a build with #1413 ran.
+30 minutes later: 0 spill-cap warnings (2 warm-up lines at 22:15:25Z were the deploy stopping the
+old process). The deploy of 0b389525 (with #1413) listened at 22:17:26Z; with the stopgap still
+set, 0 warnings and 0 failures in 30 minutes and in the hour. At 23:18Z the stopgap line was
+deleted (config backed up first) and the deploy of 709e3265 restarted the gateway once, so the
+#1413 default (the lesser of 32 GB and a quarter of the free disk; 32 GB on this host) applies:
+0 spill-cap warnings and 0 failed index builds or warm-ups in the 30 minutes and in the hour after
+readyz (23:21Z to 00:21Z on 2026-12-10). The demo's config has no `spill_max` line again.
