@@ -4,7 +4,7 @@
 // reconnect logic for every watch (it was WatchSnapshots' alone until chunk 41, 2026-11-25).
 import type { DescMessage, MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
-import { serverText, streamOf, unserved, type StreamSpec } from "./api.ts";
+import { readError, streamOf, unserved, type StreamSpec } from "./api.ts";
 
 /** Opens one stream: `on` gets each message, `fail` is called once when it drops (with why, when known);
  *  returns its close. */
@@ -99,14 +99,14 @@ export function useWatch<T, S>(
       const c = (ctl = new AbortController());
       fns.current.load(c.signal).then(
         (d) => !c.signal.aborted && put({ data: (data = d), error: null }),
-        (e: unknown) => !c.signal.aborted && put({ error: serverText(e) }),
+        (e: unknown) => !c.signal.aborted && put({ error: readError(e) }),
       );
     };
     const stop = keepOpen(
       fns.current.connect(),
       (m) => put({ data: (data = fns.current.fold(data, m)), error: null, live: true }),
       {
-        onState: (s, e) => s === "retrying" && put({ error: serverText(e), live: false }),
+        onState: (s, e) => s === "retrying" && put({ error: readError(e), live: false }),
         onUnserved: () => {
           read();
           poll = setInterval(read, everyMs);
