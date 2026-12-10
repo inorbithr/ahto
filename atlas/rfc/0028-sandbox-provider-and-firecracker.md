@@ -749,3 +749,26 @@ Decided: no retry, skip or longer timeout. When TestLiveHost fails for any reaso
 the host's log (after the host has stopped), so the next failure names its cause.
 
 Built: a cleanup in `live_host_linux_test.go`. Not proven live (needs a KVM host and the flake).
+
+## Update 2026-12-10: a cap on all guests together (issue #1465)
+
+Asked: the host capped each guest (memory.max = guest RAM + 128 MiB, cpu.max, pids.max 64) but
+set no limit on the parent group, so up to 64 guests of 512 MiB (32 GiB and overhead) could run
+with no total cap.
+
+Found: `claim` in provider_linux.go made the parent group and wrote nothing to it; the host
+takes its configuration from `ahto sandbox host` flags, not from the gateway's settings. Two
+places computed a guest's memory.max (the jailer command and, now, the admission check); both
+use `guestLimitMiB`.
+
+Decided: two settings in the `firecracker` block, `parent_memory_mib` (default 2048) and
+`parent_pids` (default 256), also flags of the host. The host writes them to the parent's
+memory.max and pids.max at start, and `reserve` refuses a sandbox whose memory.max would take the
+sum of the running guests' over `parent_memory_mib`, with the reason SANDBOX_HOST_FULL carried
+over the host socket (`hostReply.Reason`) and returned by the agent as ResourceExhausted with an
+ErrorInfo. A refusal beats an out-of-memory kill. No reload: the host reads its flags once.
+RFC 0030's run-lifecycle design (PR #1464) owns the wider lifecycle and is not edited here.
+
+Built: parentcap.go (`guestLimitMiB`, `admit`, `writeParentLimits`), the Config fields and
+validation, the flags, the reason mapping in src/agent/sandboxed.go, docs/agents.md. Tests run on
+the Mac against a fake cgroup directory; not proven on a live host.

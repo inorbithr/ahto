@@ -56,6 +56,8 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 			str("mkfs", "mkfs.ext4 for the work disks (default: /usr/sbin/mkfs.ext4, then /sbin/mkfs.ext4)", ""),
 			str("parent-cgroup", "the cgroup v2 group that holds the sandboxes' groups (default: ahto-sandbox)", ""),
 			&ucli.IntFlag{Name: "uid-base", Usage: "the first uid the jails run as (default: 900000)"},
+			&ucli.IntFlag{Name: "parent-memory-mib", Usage: "memory.max of the parent group, the cap on all guests together (default: 2048; agents.dispatch.firecracker.parent_memory_mib)"},
+			&ucli.IntFlag{Name: "parent-pids", Usage: "pids.max of the parent group (default: 256; agents.dispatch.firecracker.parent_pids)"},
 			&ucli.IntFlag{Name: "max-sandboxes", Usage: "the most sandboxes alive at once (default: 64)"},
 			&ucli.DurationFlag{Name: "boot-timeout", Usage: "how long a sandbox may take to boot (default: 30s)"},
 			&ucli.DurationFlag{Name: "exit-when-idle", Usage: "stop after running no sandbox and holding no connection this long"},
@@ -90,6 +92,7 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 				Jailer: bin("jailer"), Firecracker: bin("firecracker"), Kernel: bin("kernel"), Rootfs: bin("rootfs"),
 				Provider: firecracker.Config{
 					Mkfs: cmd.String("mkfs"), ParentCgroup: cmd.String("parent-cgroup"),
+					ParentMemoryMiB: cmd.Int("parent-memory-mib"), ParentPIDs: cmd.Int("parent-pids"),
 					UIDBase: cmd.Int("uid-base"), MaxSandboxes: cmd.Int("max-sandboxes"),
 					BootTimeout: cmd.Duration("boot-timeout"),
 				},

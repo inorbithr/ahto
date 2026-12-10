@@ -278,6 +278,25 @@ sudo install -m 0755 -o root -g root dist/sandbox/{firecracker,jailer} /usr/loca
 sudo install -D -m 0644 -o root -g root dist/sandbox/{vmlinux,rootfs.ext4} -t /var/lib/ahto/
 ```
 
+### Cap all guests together
+
+The host caps each guest (memory.max is its RAM plus 128 MiB, a cpu.max and pids.max 64) and
+the whole group. Two settings of the `firecracker` block, or the `--parent-memory-mib` and
+`--parent-pids` flags of `ahto sandbox host` (the host reads flags, not the gateway's settings),
+set memory.max and pids.max of the parent cgroup when the host starts:
+
+| Setting | Default | What it caps |
+| --- | --- | --- |
+| `agents.dispatch.firecracker.parent_memory_mib` | 2048 | memory of all guests together |
+| `agents.dispatch.firecracker.parent_pids` | 256 | processes of all guests together |
+
+Before it makes a sandbox, the host adds the new guest's memory.max to those of the running
+guests and refuses the sandbox when the sum passes `parent_memory_mib`. The caller gets a
+refusal (ResourceExhausted, ErrorInfo reason `SANDBOX_HOST_FULL`) that names the setting, not an
+out-of-memory kill. A cap under one guest's memory.max refuses every sandbox of that size at
+once. The controllers must be enabled in the parent's parent (the host reports a clear error if
+memory.max cannot be written). A change takes effect at the host's next start.
+
 ### Start the host
 
 On the peer (Linux), start the sandbox host once with sudo, from that root-owned `ahto`. It

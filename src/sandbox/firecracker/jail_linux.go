@@ -173,7 +173,7 @@ func (p *Provider) jailerCmd(ctx context.Context, j jail) *exec.Cmd {
 		"--chroot-base-dir", p.h.base,
 		"--cgroup-version", "2",
 		"--parent-cgroup", p.cfg.ParentCgroup,
-		"--cgroup", "memory.max=" + strconv.Itoa((j.machine.MemMiB+128)<<20),
+		"--cgroup", "memory.max=" + strconv.Itoa(guestLimitMiB(j.machine.MemMiB)<<20),
 		"--cgroup", "cpu.max=" + strconv.Itoa(j.machine.VCPU*100000) + " 100000",
 		"--cgroup", "pids.max=" + strconv.Itoa(jailPIDs),
 		"--resource-limit", "fsize=" + strconv.Itoa(j.workMiB<<20),

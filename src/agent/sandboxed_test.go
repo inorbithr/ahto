@@ -6,6 +6,11 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/inorbithr/ahto/src/sandbox"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // TestSandboxCommandClip: a long shell command is cut at a rune boundary, so the patch
@@ -49,4 +54,18 @@ func TestSandboxScrubRunSecrets(t *testing.T) {
 	if strings.Contains(fmt.Sprint(p.claudeParser), "odd-chars") {
 		t.Errorf("a JSON-escaped token reached an event")
 	}
+}
+
+func TestHostFullStatus(t *testing.T) {
+	err := hostFullStatus(&sandbox.FullError{Msg: "full: parent_memory_mib"})
+	st, _ := status.FromError(err)
+	if st.Code() != codes.ResourceExhausted {
+		t.Fatalf("code %v", st.Code())
+	}
+	for _, d := range st.Details() {
+		if i, ok := d.(*errdetails.ErrorInfo); ok && i.Reason == "SANDBOX_HOST_FULL" {
+			return
+		}
+	}
+	t.Fatal("no ErrorInfo with reason SANDBOX_HOST_FULL")
 }

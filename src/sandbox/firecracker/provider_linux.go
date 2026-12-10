@@ -155,6 +155,9 @@ func (h *host) claim(cfg Config) error {
 		return err
 	}
 	h.locks = append(h.locks, cg)
+	if err := writeParentLimits(h.cgroups, cfg); err != nil {
+		return err
+	}
 	ids, err := lockIDs(idLockFile, cfg.UIDBase, cfg.MaxSandboxes)
 	if err != nil {
 		return err
@@ -346,6 +349,15 @@ func (h *host) reserve(v *vm, s size) error {
 	}
 	if free < 0 {
 		return fmt.Errorf("firecracker: all %d sandboxes are in use", len(h.slots))
+	}
+	running := make([]int, 0, len(h.slots))
+	for _, o := range h.slots {
+		if o != nil {
+			running = append(running, o.j.machine.MemMiB)
+		}
+	}
+	if err := admit(v.p.cfg.ParentMemoryMiB, s.machine.MemMiB, running); err != nil {
+		return err
 	}
 	v.slot = free
 	v.j = jail{

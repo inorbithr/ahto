@@ -23,6 +23,10 @@ const (
 
 	DefaultUIDBase      = 900000
 	DefaultMaxSandboxes = 64
+	// DefaultParentMemoryMiB and DefaultParentPIDs are the parent group's memory.max and
+	// pids.max: the cap on all guests of a host together.
+	DefaultParentMemoryMiB = 2048
+	DefaultParentPIDs      = 256
 )
 
 // Config says where the provider finds its programs and images, and where it keeps its
@@ -46,6 +50,12 @@ type Config struct {
 	// ParentCgroup is the cgroup v2 group, below the cgroup root, that holds one group
 	// per sandbox. Empty means "ahto-sandbox".
 	ParentCgroup string `yaml:"parent_cgroup"`
+	// ParentMemoryMiB is memory.max of the parent group: the most all guests together may
+	// use, and the sum of the guests' own memory.max a new sandbox is admitted under.
+	// Zero means 2048.
+	ParentMemoryMiB int `yaml:"parent_memory_mib"`
+	// ParentPIDs is pids.max of the parent group. Zero means 256.
+	ParentPIDs int `yaml:"parent_pids"`
 	// UIDBase is the first uid (and gid) the jails run as; sandbox slot n runs as
 	// UIDBase+n. The range must belong to no user or group of the host. Zero means
 	// 900000.
@@ -84,6 +94,12 @@ func (c Config) withDefaults() (Config, error) {
 	if c.ParentCgroup == "" {
 		c.ParentCgroup = "ahto-sandbox"
 	}
+	if c.ParentMemoryMiB == 0 {
+		c.ParentMemoryMiB = DefaultParentMemoryMiB
+	}
+	if c.ParentPIDs == 0 {
+		c.ParentPIDs = DefaultParentPIDs
+	}
 	if c.UIDBase == 0 {
 		c.UIDBase = DefaultUIDBase
 	}
@@ -105,6 +121,10 @@ func (c Config) withDefaults() (Config, error) {
 		return c, fmt.Errorf("firecracker: config Mkfs %q is not an absolute path", c.Mkfs)
 	case !sandbox.ValidID(c.ParentCgroup):
 		return c, fmt.Errorf("firecracker: config ParentCgroup %q is not 1 to 60 letters, digits and dashes", c.ParentCgroup)
+	case c.ParentMemoryMiB < 1 || c.ParentMemoryMiB > 1<<22:
+		return c, fmt.Errorf("firecracker: config parent_memory_mib %d is outside 1 to %d", c.ParentMemoryMiB, 1<<22)
+	case c.ParentPIDs < 1 || c.ParentPIDs > 1<<22:
+		return c, fmt.Errorf("firecracker: config parent_pids %d is outside 1 to %d", c.ParentPIDs, 1<<22)
 	case c.MaxSandboxes < 1 || c.MaxSandboxes > 4096:
 		return c, fmt.Errorf("firecracker: config MaxSandboxes %d is outside 1 to 4096", c.MaxSandboxes)
 	case c.UIDBase < 1000 || c.UIDBase+c.MaxSandboxes > 1<<31-2:
