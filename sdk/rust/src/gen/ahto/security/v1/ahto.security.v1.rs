@@ -496,8 +496,11 @@ pub struct GetPostureResponse {
     /// because a record says they are not affected or accepted, with its evidence.
     #[prost(message, optional, tag="18")]
     pub vex: ::core::option::Option<VexSummary>,
-    /// How many findings were set aside, not counted in findings or the summary level, because they
-    /// are in tests, examples or a generator folder. List them with ListFindings aside.
+    /// How many findings were set aside, not counted in findings or the summary level: all of
+    /// them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
+    /// call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+    /// them with ListFindings aside; a high or critical call set aside in code is also in the
+    /// default list.
     #[prost(int64, tag="19")]
     pub aside: i64,
     /// Whether any advisory feed has synced. While never synced, a repository with no
@@ -507,6 +510,12 @@ pub struct GetPostureResponse {
     /// When the most recent feed was last checked; unset when never synced.
     #[prost(message, optional, tag="21")]
     pub feeds_synced: ::core::option::Option<::prost_types::Timestamp>,
+    /// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
+    /// tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+    /// are listed, the largest first. Each count is what ListFindings returns with aside set,
+    /// grouped by Finding.aside, on the same commit.
+    #[prost(message, repeated, tag="22")]
+    pub aside_by_reason: ::prost::alloc::vec::Vec<Facet>,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.
 #[derive(Clone, PartialEq, ::prost::Message)]

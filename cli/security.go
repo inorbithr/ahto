@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -261,8 +262,9 @@ type postureDoc struct {
 	Exposure   []query.Exposure       `json:"exposure"`
 	Code       *query.CodeScan        `json:"code"`
 	VEX        query.VEXReport        `json:"vex"`
-	Aside      int                    `json:"aside"`      // findings in tests, examples, generator folders or vendored code, not counted
-	NotGraded  map[string]int         `json:"not_graded"` // findings a VEX record keeps out of the grade, by status
+	Aside      int                    `json:"aside"`           // findings set aside for any reason, not counted
+	AsideBy    map[string]int         `json:"aside_by_reason"` // the same, by Finding.aside (tests, examples, tooling, vendored, suppressed_in_code, reviewed)
+	NotGraded  map[string]int         `json:"not_graded"`      // findings a VEX record keeps out of the grade, by status
 }
 
 func securityPosture(ctx context.Context, cmd *ucli.Command) error {
@@ -274,7 +276,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		a = a.WithCode(cs)
 		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings), Code: cs,
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
-			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}}
+			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}, AsideBy: map[string]int{}}
 		d.Grade, d.Reason = a.Grade()
 		rows, err := s.engine.AdvisorySources(ctx)
 		if err != nil {
@@ -291,6 +293,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		for _, f := range a.Findings {
 			if f.Aside != "" { // set aside: not counted, as in the gateway's posture
 				d.Aside++
+				d.AsideBy[f.Aside]++
 				d.Findings--
 				continue
 			}
@@ -317,7 +320,11 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		add("commit", d.Commit)
 		add("status", postureStatus(d.Grade)+": "+d.Reason)
 		if d.Aside > 0 {
-			add("set aside", strconv.Itoa(d.Aside)+" in tests, examples, generator folders or vendored code, not counted (findings --aside)")
+			var by []string
+			for _, r := range slices.Sorted(maps.Keys(d.AsideBy)) {
+				by = append(by, r+" "+strconv.Itoa(d.AsideBy[r]))
+			}
+			add("set aside", strconv.Itoa(d.Aside)+" not counted ("+strings.Join(by, ", ")+"; findings --aside)")
 		}
 		var sev []string
 		for _, s := range advisory.Severities() {
