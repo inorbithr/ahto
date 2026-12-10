@@ -373,7 +373,7 @@ description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limit
 run = "scripts/dev-limits-test.sh"
 
 [tasks."scratch:run:test"]
-description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, cleanup of a read-only module cache, the summary line"
+description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"
 run = "scripts/scratch-run-test.sh"
 
 [tasks."deploy:wait:test"]

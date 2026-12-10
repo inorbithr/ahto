@@ -284,17 +284,41 @@ scripts/scratch-run.sh --dir ~/scratch/<task> [--disk 1.8G] [--mem 4G] [--time 1
 ```
 
 The defaults are the rule: at most 15 minutes, 1.8 GB of disk (the rule is 2 GB) and 4 GB of
-memory. The script puts the Go caches, `TMPDIR` and the XDG folders inside the folder, so they
-count against the disk cap, and deletes it at the end (also after a cap, Ctrl-C or a signal),
-including a read-only module cache. A watcher kills the command's process group at the disk cap
-(`du`), when free space falls under a floor of 10 GB, at the time cap, and at the memory cap (the
-resident memory of the process tree). On Linux the memory cap is also enforced by the kernel: a
-`systemd-run --user --scope` with `MemoryMax` and no swap, else a cgroup v2 child, else
-`ulimit -v`. It prints one line with the status, the cap that stopped it (none, disk, memory, time
-or signal), the peaks, the duration and whether the folder is deleted, and exits 71, 72 or 73 for
-disk, memory or time. Keeping a result: `--keep <path in the folder> --keep-to <dir>`, for a
-successful run only. Binding a gateway to loopback and turning p2p off stay the caller's job.
-`mise run scratch:run:test` proves it with small limits.
+memory. The script puts HOME, the Go caches, `TMPDIR` and the XDG folders inside the folder (the
+real HOME stays in `SCRATCH_REAL_HOME`), so they count against the disk cap, and deletes the
+folder at the end (also after a cap, Ctrl-C or a signal), including a read-only module cache.
+
+- Disk is best effort. A watcher runs `du` every 0.5 s from the start and kills the run at the
+  cap, so a fast writer overshoots by what it writes in one tick (the test measures and prints
+  it). On Linux the command also gets `RLIMIT_FSIZE` (`ulimit -f`) at the cap, which bounds each
+  single file, not the folder. `du` misses a file that was deleted but is still open, a
+  subfolder it cannot read (chmod 000) and anything written outside the folder. A size-limited
+  tmpfs, a loop mount or a quota would bound the folder for real, but they need root and are not
+  used. The watcher also stops the run when free space falls under 10 GB.
+- Memory: on Linux a kernel limit must hold, read back after it is set: a `systemd-run --user
+  --scope` with `MemoryMax` and no swap, else a cgroup v2 child with `memory.max`, else
+  `ulimit -v`. If none holds the run fails with 75 unless `--mem-watch-only` is passed. The
+  watcher also sums the resident memory of the process tree. On other systems that watcher is
+  the only limit and a warning says so. The summary names the path: `mem=systemd-scope`,
+  `cgroup-v2`, `ulimit-v` or `watch-only`.
+- Processes: each tick records every descendant of the command. At the end the script stops the
+  systemd scope, empties the cgroup, kills the process group, every recorded process and, on
+  Linux, every process that carries the run's id in its environment, and waits until none is
+  left before it deletes the folder. Without a cgroup (the Mac) a process that fully detaches
+  between two ticks may escape; a process that clears its environment escapes the Linux scan.
+- Safety: it refuses a symlink, a path ending in `.` or `..`, `/`, HOME, and any ancestor of HOME
+  or of the current folder. `--reuse` takes only a folder that holds the marker file the script
+  wrote. The delete never follows a symlink and stays on one filesystem.
+- Summary: one line with the status, the cap that stopped it (none, disk, memory, time or
+  signal), the memory path, the peaks, the duration, whether the folder is deleted and whether
+  every process is gone. Exit 71, 72, 73 for disk, memory, time; 74 folder not deleted; 75 no
+  kernel memory limit; 76 a `--keep` copy failed; 77 processes survived.
+
+Keeping a result: `--keep <path in the folder> --keep-to <dir>` (a path inside the folder, no `..`
+and no absolute path), for a successful run only; a failed copy fails the run. Binding a gateway
+to loopback and turning p2p off stay the caller's job. `mise run scratch:run:test` proves it with
+small limits (it writes under 400 MB, inside a capped folder). The Linux kernel paths are proven
+only by what CI shows.
 
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.

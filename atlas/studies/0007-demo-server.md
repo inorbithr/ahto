@@ -2850,3 +2850,36 @@ check, and the section in docs/development.md. Not proven: the Linux paths (syst
 cgroup v2, `ulimit -v`); the CI run shows which one the runner takes. The disk cap is a watcher
 bound: a writer can pass it by what it writes in half a second, hence the 1.8 GB default under
 the 2 GB rule.
+
+### Review of the scratch-run script, and what changed (2026-12-10)
+
+An independent review held the first version. Found, each fixed with a test in
+`scripts/scratch-run-test.sh`:
+
+1. Disk was not bounded: the watcher read `du` every 2 s below half the cap. Now it polls every
+   0.5 s from the start. The test runs a writer of about 100 MB/s against a 50 MB cap and prints
+   the overshoot (3 and 10 MB in two Mac runs, 2026-12-10); it fails past 150 MB. On Linux the
+   command also gets `RLIMIT_FSIZE` (`ulimit -f`) at the cap, a per-file bound only. A size-limited
+   tmpfs, a loop mount or a quota would bound the folder for real but need root, so they are not
+   used. `du` misses a file that is deleted but still open, a chmod 000 subfolder and writes
+   outside the folder; HOME and every cache now live inside the folder, the rest is stated in the
+   docs. The word is "best effort".
+2. A child that left the process group survived and lost its folder. Now each tick records every
+   descendant (pid and start time); the end stops the systemd scope, empties the cgroup, kills the
+   group, the recorded pids and, on Linux, every process whose environment carries the run id
+   (read from /proc), and waits until none is alive before the delete. The Mac cannot read other
+   processes' environments (checked 2026-12-10: `ps -E` shows none for a system `sleep`), so a
+   double fork that leaves the tree between two ticks may escape there; the tests cover a
+   setsid child and an orphan, and the double fork on Linux only (CI).
+3. Delete safety: it refuses a symlink, `.`/`..` endings, `/`, HOME and ancestors of HOME or the
+   current folder; `--reuse` needs the marker file the script wrote; chmod runs only on folders
+   (`find -xdev -type d`) and the delete is `rm -rf --one-file-system` or `find -xdev -delete`.
+4. Memory can be absent: on Linux each kernel limit is read back (MemoryMax, memory.max,
+   `ulimit -v`) and the run fails with 75 if none holds, unless `--mem-watch-only`. The summary
+   says which path ran (`mem=`).
+5. An EXIT trap runs the cleanup and the summary; traps are set before the probe; a failed `--keep`
+   copy fails the run (76); `--keep` refuses `..` and absolute paths.
+6. Every kill test asserts that every process it started is gone.
+
+Not proven: the Linux kernel paths (systemd scope, cgroup v2, `ulimit -v`, RLIMIT_FSIZE, the
+/proc scan); only what CI shows.
