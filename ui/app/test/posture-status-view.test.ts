@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { create } from "@bufbuild/protobuf";
 import { CheckLevel, GetPostureResponseSchema, PostureStatus } from "../src/gen/ahto/security/v1/security_pb.ts";
-import { badgeText, feedsTile, feedsTileText, gatewayChecks, OLDER_SERVER_TEXT, postureView, UNKNOWN_STATUS_TEXT } from "../src/security-data.ts";
+import { badgeText, feedsTile, feedsTileText, gatewayChecks, NO_REPOSITORIES_TEXT, OLDER_SERVER_TEXT, postureView, statusPhrases, UNKNOWN_STATUS_TEXT, type Level } from "../src/security-data.ts";
 
 type Case = { name: string; status: "looks_safe" | "needs_attention" | "not_checked"; status_check: string };
 const table: { cases: Case[] } = JSON.parse(readFileSync(new URL("../../../testdata/posture-status-cases.json", import.meta.url), "utf8"));
@@ -152,4 +152,44 @@ test("Home's feeds tile shows the gateway's feeds check: good, stale, and the ol
   assert.equal(postureView(create(GetPostureResponseSchema, {})).word, OLDER_SERVER_TEXT);
   assert.equal(feedsTile(null).kind, "reading");
   assert.equal(feedsTile([null]).kind, "error");
+});
+
+test("statusPhrases: the verb agrees with the count, worst first, risk and watch are one status", () => {
+  assert.deepEqual(statusPhrases([]), []);
+  assert.deepEqual(statusPhrases(["risk"]), ["1 needs attention"]);
+  assert.deepEqual(statusPhrases(["risk", "watch"]), ["2 need attention"]);
+  assert.deepEqual(statusPhrases(["good"]), ["1 looks safe"]);
+  assert.deepEqual(statusPhrases(["good", "good", "good"]), ["3 look safe"]);
+  assert.deepEqual(statusPhrases(["unchecked"]), ["1 not checked yet"]);
+  assert.deepEqual(statusPhrases(["unchecked", "unchecked"]), ["2 not checked yet"]);
+});
+
+test("the tile line for a mix: 4 need attention · 3 look safe, one headline and no repeated words", () => {
+  const levels: Level[] = ["risk", "risk", "watch", "watch", "good", "good", "good"];
+  const line = statusPhrases(levels);
+  assert.equal(line.join(" · "), "4 need attention · 3 look safe");
+  assert.equal(new Set(line.map((x) => x.replace(/^\d+ /, ""))).size, line.length);
+});
+
+test("a row's visible cause is the badge's: one check by name, several as a count, none as the bare word", () => {
+  const view = (levels: Partial<Record<string, CheckLevel>>) =>
+    postureView(
+      create(GetPostureResponseSchema, {
+        status: PostureStatus.NEEDS_ATTENTION,
+        statusCheck: "ownership",
+        checks: Object.keys(NAMES).map((key) => ({ key, name: NAMES[key], level: levels[key] ?? CheckLevel.GOOD, answer: `${key} answer`, why: "" })),
+      }),
+    );
+  assert.equal(badgeText(view({ ownership: CheckLevel.WATCH })), "Needs attention · Ownership");
+  assert.equal(badgeText(view({ ownership: CheckLevel.WATCH, vulns: CheckLevel.RISK })), "Needs attention · 2 checks");
+  assert.equal(badgeText(view({})), "Needs attention");
+});
+
+test("a gateway with no repository is neither an error nor a level: feedsTile says none, and the words are the empty-lake words", () => {
+  assert.deepEqual(feedsTile([]), { kind: "none" });
+  assert.equal(feedsTileText({ kind: "none" }, false), "No repositories yet");
+  assert.equal(NO_REPOSITORIES_TEXT, "No repositories yet");
+  assert.deepEqual(statusPhrases([]), []);
+  // every posture failed to read is still an error, not none
+  assert.deepEqual(feedsTile([null]), { kind: "error" });
 });

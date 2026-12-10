@@ -29,12 +29,14 @@ import {
   feedFailed,
   gradeLetter,
   LEVELS,
-  LEVEL_TEXT,
   OLDER_SERVER_TEXT,
   UNKNOWN_STATUS_TEXT,
   gatewayChecks,
   postureNumbers,
   postureView,
+  badgeText,
+  NO_REPOSITORIES_TEXT,
+  statusPhrases,
   underFeeds,
   SEVERITIES,
   severityCounts,
@@ -115,8 +117,7 @@ function usePostures(repos: RepoLake[]) {
   );
 }
 
-const WORST: Level[] = ["risk", "watch", "good", "unchecked"];
-const worstOf = (levels: Level[]): Level => WORST.find((l) => levels.includes(l)) ?? "unchecked";
+const worstOf = (levels: Level[]): Level => LEVELS.find((l) => levels.includes(l)) ?? "unchecked";
 
 const vulnsLevel = (p: GetPostureResponse | null): Level | undefined => gatewayChecks(p).find((c) => c.key === "vulns")?.level;
 
@@ -326,15 +327,14 @@ function KStatus({ repos }: { repos: RepoLake[] }) {
   const known = views.filter((v) => v.kind === "status");
   const levels = known.map((v) => v.level);
   const notice = feedPosture(all.data);
-  const level: Level = levels.length ? worstOf(levels) : "unchecked";
-  const spread = LEVELS.map((l) => [l, levels.filter((x) => x === l).length] as const).filter(([, n]) => n);
-  const word = levels.length ? LEVEL_TEXT[level] : allFailed ? "Not read" : older ? OLDER_SERVER_TEXT : unknown ? UNKNOWN_STATUS_TEXT : "—";
+  const [headline, ...rest] = statusPhrases(levels);
+  const empty = !!all.data && !all.data.length;
+  const word = headline ? headline : empty ? NO_REPOSITORIES_TEXT : allFailed ? "Not read" : older ? OLDER_SERVER_TEXT : unknown ? UNKNOWN_STATUS_TEXT : "—";
   return (
     <Kpi
       label="Security status"
       value={all.data ? word : "…"}
-      level={all.data ? level : undefined}
-      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? (allFailed ? failed[0].error : older || unknown ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", unknown ? `${unknown} with a status this page does not know` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
+      sub={[headline ? rest.join(" · ") : empty ? "" : all.data ? (allFailed ? failed[0].error : older || unknown ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", unknown ? `${unknown} with a status this page does not know` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
@@ -414,8 +414,8 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
                     {checked ? <StatusMark level={view.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")}>
-                        {error ? "Not read" : view.kind === "older" ? view.word : checked ? view.word : check?.answer ?? view.word}
+                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[view.level] : "text-muted-foreground")} title={error ? undefined : view.cause.full || undefined}>
+                        {error ? "Not read" : view.kind === "older" ? view.word : checked ? badgeText(view) : check?.answer ?? view.word}
                       </span>
                     </span>
                     {n && checked ? (

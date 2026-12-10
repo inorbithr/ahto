@@ -253,6 +253,21 @@ export function underFeeds(level: Level, feeds: FeedState | undefined): Level {
   return feeds === FeedState.NEVER_SYNCED ? "unchecked" : feeds === FeedState.STALE ? "watch" : level;
 }
 
+/** The count phrases under the Home Security status tile, worst first, from the gateway's status per repository
+ *  (a level is its colour: risk and watch are both "needs attention"). One for each status that has repositories:
+ *  "4 need attention", "1 looks safe", "3 not checked yet". The verb agrees with the count. */
+export function statusPhrases(levels: readonly Level[]): string[] {
+  const n = (...of: Level[]) => levels.filter((l) => of.includes(l)).length;
+  const attention = n("risk", "watch");
+  const safe = n("good");
+  const unchecked = n("unchecked");
+  return [
+    attention ? `${attention} ${attention === 1 ? "needs" : "need"} attention` : "",
+    safe ? `${safe} ${safe === 1 ? "looks" : "look"} safe` : "",
+    unchecked ? `${unchecked} not checked yet` : "",
+  ].filter(Boolean);
+}
+
 /** The feeds state of a set of postures (one per repository) as one: never synced beats stale beats synced,
  *  with the latest check the stale or synced ones name; undefined when no posture says (none read, or an older
  *  gateway that sends no state), so the tile reads it as an older server (`feedsTile`). */
@@ -336,9 +351,12 @@ export function postureView(p: GetPostureResponse | null, error?: string | null)
   }
 }
 
+/** What Home says when the gateway has no repository: not a failure, not a level. */
+export const NO_REPOSITORIES_TEXT = "No repositories yet";
+
 /** The words under the feeds tile: the gateway's answer, or why there is none. `feedsUnread` is the feed rows' own read failing. */
 export const feedsTileText = (t: FeedsTile, feedsUnread: boolean): string =>
-  t.kind === "check" ? t.check.answer : t.kind === "older" ? OLDER_SERVER_TEXT : t.kind === "error" ? "Could not read the security checks" : feedsUnread ? "Could not read the feeds" : "Reading the feeds";
+  t.kind === "check" ? t.check.answer : t.kind === "none" ? NO_REPOSITORIES_TEXT : t.kind === "older" ? OLDER_SERVER_TEXT : t.kind === "error" ? "Could not read the security checks" : feedsUnread ? "Could not read the feeds" : "Reading the feeds";
 
 /** Whether a feed's last sync failed. GetSources says `ok`, `unchanged` (the feed answered 304 Not Modified:
  *  fetched fine, nothing new) or `failed`; an unchanged feed is healthy, and a row with an error is not. */
@@ -350,12 +368,14 @@ export const feedFailed = (s: { status: string; error?: string }): boolean =>
  *  table (src/source/posture.go, feedInfo), so every repository's posture carries the same one and the first
  *  that has it is used. The level, answer and words are the gateway's, never recomputed:
  *  - reading: the postures are not read yet; error: none could be read;
+ *  - none: the gateway has no repository, so there is nothing to read (never an error, never a level);
  *  - older: a posture was read but has no feeds check (a gateway older than the page): the state `postureView` calls older;
  *  - check: the gateway's feeds check. */
-export type FeedsTile = { kind: "reading" | "error" | "older" } | { kind: "check"; check: Check };
+export type FeedsTile = { kind: "reading" | "error" | "older" | "none" } | { kind: "check"; check: Check };
 
 export function feedsTile(postures: readonly (GetPostureResponse | null)[] | null): FeedsTile {
   if (!postures) return { kind: "reading" };
+  if (!postures.length) return { kind: "none" };
   const read = postures.filter((p): p is GetPostureResponse => !!p);
   if (!read.length) return { kind: "error" };
   for (const p of read) {
