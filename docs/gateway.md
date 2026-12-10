@@ -302,6 +302,19 @@ A name that matches more than one repository, or a short commit id that matches 
 commit, answers `400` `invalid_argument` with an `ErrorInfo` reason `ambiguous`, not
 `not_found`. `metadata.candidates` lists the ids to choose from (up to two commit ids).
 
+A refused write answers `403` `permission_denied` for three different causes. Each carries an
+`ErrorInfo` (domain `ahto`) in `details[0]` with its own `reason`, on REST, gRPC, Connect and
+in the text of an MCP tool error (the same JSON body). A program tests the reason, never the
+message; a `permission_denied` with no reason, such as a read refused to a member, is none of these.
+
+- `folder_on_remote`: adding a folder (a path on the server's disk) while the gateway accepts
+  remote clients (`protocol.allow_remote`). Give a Git URL.
+- `remote_write`: a write from another machine on a gateway open to the network with sign-in off
+  and no write token (ADR 0071). Turn sign-in on, set `protocol.write_token`, or call from the
+  gateway's machine.
+- `write_token_required`: a write without the gateway's write token (`Ahto-Write` header) on a
+  gateway that has one. `ahto write-token` prints it.
+
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
 It reads `syntax_nodes` when the parse stage stored the blob's nodes (`stored` is true),

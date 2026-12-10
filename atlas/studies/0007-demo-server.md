@@ -3087,3 +3087,86 @@ gain is in what is no longer read, and shows on a lake whose `parse_status` is l
 Not proven: that the 38 to 48 s on the demo are the derive's reads (or the old mark join). The `rust_count` and `rust_derive`
 lines of the next demo restart decide it; if `rust_derive` is the cost, the next step is to scope the derive's joins by the
 tree's `.rs` blob ids (a literal list) instead of joining the lake's tables, or to move `WarmRust` off the head-load path.
+
+### The Rust derive reads only the tree's own Rust files (2026-12-10, #1427)
+
+What was asked: the demo restart on main eba14560 (2026-12-10) logged a head load of 128.8 s, of which the Rust step was
+112.6 s: `rust_lock_wait` 0.005 ms, `rust_count` 1.1 s, `rust_derive` 111.4 s. Per repository: linux 42.4 s, ahto 38.1 s,
+node 31.6 s; trees with no `.rs` file 50 to 280 ms. ahto and node hold little Rust yet cost 38 and 32 s, so the derive's cost
+follows the whole lake, not the tree. That settles the open question above: the cost is `rust_derive`, not the count.
+
+What was found: `rustHiddenSQL` (`src/query/rustmod.go`) joined `tree_files` (cut to the tree) to the lake-wide `imports`
+and `symbols` tables, and read `symbols` again in three more places (`mitok`, `rty`, `cand`). The tree cut only came after
+the scan, so the planner was free to scan and hash the lake's tables first.
+
+What was built: three CTEs at the top of the SQL. `rsb` is the blob ids of the tree's `.rs` files (the same set
+`rustHiddenFor` already uses for the count); `rimp` and `rsym` are the rows of `imports` and `symbols` with
+`blob_oid IN (SELECT oid FROM rsb)`, materialized before any join. Every later read uses `rimp` and `rsym`. The derived
+rows are unchanged.
+
+Tests (Mac, `-run`): `TestRustDeriveReadsOnlyTheTreesOwnBlobs` runs the SQL for two trees of one lake (a small Rust
+repository and a larger one) both scoped and with the cut removed (the old lake-wide read): (1) the rows are identical, and
+not empty; (2) the plan (`EXPLAIN ANALYZE`, JSON) shows a `blob_oid` filter on the `imports` and `symbols` scans only in the
+scoped SQL, and no more rows leave those scans than before; (3) `TestRustHiddenForNoRustTreeDoesNotReadParseStatus` still
+holds: a tree with no `.rs` file stops before the derive.
+
+Mac bench (same lake copied for every start, memory limits as in the serve rules, three starts each, summary lines;
+milliseconds summed over six repositories; lake of 474 MB: one 4,400-file Rust repository made from crates in the local
+cargo cache, ahto with full history, a core clone at depth 400, and three small repositories; no clone of rust-lang/rust
+exists on this Mac and none was fetched):
+
+| start | rust | rust_count | rust_derive | took |
+| --- | --- | --- | --- | --- |
+| main, 1 | 1266 | 352 | 914 | 2314 |
+| main, 2 | 686 | 111 | 575 | 1055 |
+| main, 3 | 785 | 194 | 590 | 1103 |
+| this change, 1 | 674 | 159 | 512 | 1182 |
+| this change, 2 | 526 | 131 | 393 | 936 |
+| this change, 3 | 551 | 136 | 410 | 925 |
+
+Per repository, start 2 (rust_derive, main then this change): ahto 128.4 then 55.9 ms; the three small repositories 90.9 then
+52.1, 84.7 then 71.4, 91.5 then 51.6 ms; the Rust-heavy crate repository 179.0 then 162.2 ms. The derive fell about 30
+percent in total and by about half on the small-Rust trees; the Rust-heavy tree is dominated by its own work, as expected.
+
+Not proven: the demo's 111 s. The Mac lake is 474 MB, not the demo's, so a 30 percent gain here says the scoping reads less,
+not how much of 111 s it removes; the next demo restart's `rust_derive` lines decide it. Nothing else in `rustmod.go` reads a
+lake-wide table (`tree_files` is cut by tree). If the demo's derive is still slow, the next step is to move `WarmRust` off
+the head-load path (#1427).
+
+### The first demo restart with #1424 and #1460 (2026-12-10, 16:26 UTC, main d8271963)
+
+Measured from outside every second (public `/api/readyz` and `/api/openapi.json`) and on the host every 2 s (the unit's
+memory), with the head-load lines from the journal.
+
+| | before (eba14560, 14:11) | after (d8271963, 16:26) |
+| --- | --- | --- |
+| public API errors during the restart | about 126 s of 502 | 1 s of 502 (the stop itself) |
+| head load (`heads ready`) | 128.8 s | 36.5 s |
+| Rust step | 112.6 s | 18.2 s |
+| `rust_derive` | 111.4 s | 16.8 s |
+| `rust_count` | 1.1 s | 1.4 s |
+| linux / ahto / node Rust step | 42.4 / 38.1 / 31.6 s | 5.0 / 2.0 / 10.8 s |
+
+- `/api/readyz` answered 503 from 16:26:24 to 16:26:59 while the heads loaded and 200 after; `/api/openapi.json` answered
+  200 throughout once the new process was up (#1424).
+- "Still reading" went only to the gateway's own security warm-up at 16:26:25 (all seven repositories, a warning; it retries).
+  No visitor-facing "still reading" line and no error-level line in the journal from the start to 16:28.
+- Memory: the unit's `memory.peak` reached its `MemoryMax` of 10240 MiB, but after the load the cgroup held 4452 MiB of
+  process memory (anon) and 5725 MiB of page cache (file); `oom` and `oom_kill` stayed 0. The cap was filled by page cache,
+  which the kernel reclaims, not by the process.
+- So the derive's cost did follow the lake (#1460), and the restart outage is gone (#1424). The remaining Rust cost is
+  node at 10.8 s; whether a kept-rows cache (#1441) is still worth it waits for a second restart's lines.
+
+### The second demo restart (2026-12-10, 17:23:55 UTC, main ca692edb)
+
+Measured the same way as the first one above (16:26, d8271963).
+
+- Public `/api/openapi.json` answered 502 for 1 s (the stop). `/api/readyz` answered 503 from 17:23:56 to 17:24:30.
+- Head load 35.7 s (first restart 36.5 s, the morning before #1424 and #1460 128.8 s): `resolve_heads` 647 ms, chain 6805 ms,
+  `head_reach` 10120 ms, Rust 17750 ms = `lock_wait` 0.001 + `count` 938 + `derive` 16809 ms.
+- Rust step per repository (first restart in brackets): node 12819 ms (10842), linux 4647 (5047), rust-lang/rust 243 (267),
+  php-src 40, ahto 0.1 (2001), go and go-ethereum about 0.1 ms.
+- Memory two minutes after: anon 3929 MiB, file 5759 MiB, `oom_kill` 0.
+- Conclusion: two restarts in a row agree, so the morning's two minutes were the lake-wide derive, not only a cold page cache.
+  What is left (low priority, #1427): node's derive at about 11 to 13 s and `head_reach` at about 10 s. #1441 is closed as
+  superseded.
