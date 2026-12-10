@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -426,6 +427,9 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	}
 	release = sync.OnceFunc(release)
 	defer release()
+	if err := s.gateColdSQL(req.GetSql()); err != nil {
+		return nil, err
+	}
 	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
 		return nil, s.queryError(ctx, err)
 	} else if ok {
@@ -465,6 +469,9 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	}
 	release = sync.OnceFunc(release)
 	defer release()
+	if err := s.gateColdSQL(req.GetSql()); err != nil {
+		return err
+	}
 	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
 		return s.queryError(ctx, err)
 	} else if ok {
@@ -476,6 +483,22 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 			return sent.err
 		}
 		return s.queryError(ctx, err)
+	}
+	return nil
+}
+
+// headViews finds the names in a client's SQL that read what the head load fills: the
+// head_reach table and the commits_of macro (its head forms read head_reach).
+var headViews = regexp.MustCompile(`(?i)\b(head_reach|commits_of)\b`)
+
+// gateColdSQL answers stillReading for client SQL that reads head_reach (or commits_of)
+// while the heads of the first manifest are loading (#1422): head_reach holds rows only for
+// the repositories filled so far, so a query over every repository (commits_of(NULL,
+// 'head')) would answer complete-looking and short. Other SQL reads tables the crawl
+// wrote, which are complete, and runs at once.
+func (s *Server) gateColdSQL(sql string) error {
+	if st := s.peek(); st != nil && st.cold.Load() && headViews.MatchString(sql) {
+		return stillReading("the heads of the repositories")
 	}
 	return nil
 }

@@ -180,13 +180,7 @@ func (s *Server) warm(st *state) {
 	// Every repository's head first, in two queries for all of them: a read or a search
 	// with no repository then starts from resolved heads (#644).
 	if s.hold(st) {
-		repos := make([]*query.Repo, 0, len(st.live))
-		for _, row := range st.live {
-			if r, ok := st.repos[row.RepoID]; ok {
-				repos = append(repos, r)
-			}
-		}
-		if err := st.engine.ResolveHeads(s.ctx, repos); err != nil {
+		if err := st.engine.ResolveHeads(s.ctx, st.reposOf()); err != nil {
 			s.logger.Warn().Err(err).Int64("manifest_seq", st.seq).Msg("source: heads not warmed")
 		}
 		st.users.Done()

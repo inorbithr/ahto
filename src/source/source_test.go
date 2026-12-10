@@ -34,6 +34,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	depsv1 "github.com/inorbithr/ahto/sdk/go/ahto/deps/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -177,6 +178,9 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 	}
 	srv.Start()
 	t.Cleanup(func() { _ = srv.Close() })
+	// Start answers at once and gates a cold repository (#1422): the fixtures read the lake,
+	// so they wait for the heads as `--warm-wait` used to.
+	<-srv.Warmed()
 	local, err := srv.Local()
 	if err != nil {
 		t.Fatal(err)
@@ -1243,6 +1247,320 @@ func TestKeptFollowsSnapshot(t *testing.T) {
 	id = r.Row.RepoID
 	if a, fl, l := ask(); a != 5 || fl != 1 || l != "a file" {
 		t.Errorf("after a new commit: %d authors, %d files, last %q; want 5, 1, \"a file\"", a, fl, l)
+	}
+}
+
+// TestColdRepositoryAnswersUnavailable: while the heads of the first manifest load (#1422),
+// a call that names a repository whose head is not in answers Unavailable ("still reading"),
+// the calls that need no repository head answer, Loading says how far the load is, and the
+// repository answers once its head is in.
+func TestColdRepositoryAnswersUnavailable(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	st, r := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	st.cold.Store(true)
+	if got := f.srv.Loading(); !strings.Contains(got, "0 of 1") {
+		t.Fatalf("Loading = %q, want the heads load at 0 of 1", got)
+	}
+	if _, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{}); err != nil {
+		t.Fatalf("a call that names no repository head must answer while loading: %v", err)
+	}
+	req := &sourcev1.GetFileRequest{Repo: r.Row.DisplayName, Path: "README.md"}
+	_, err := f.srv.GetFile(ctx, req)
+	if status.Code(err) != codes.Unavailable || !strings.Contains(err.Error(), "ask again in a minute") {
+		t.Fatalf("a repository still loading: err = %v, want Unavailable (ask again in a minute)", err)
+	}
+	st.loaded.Store(r.Row.RepoID, struct{}{})
+	st.headsLoaded.Add(1)
+	if _, err := f.srv.GetFile(ctx, req); err != nil {
+		t.Fatalf("a repository whose head is in must answer: %v", err)
+	}
+	if got := f.srv.Loading(); !strings.Contains(got, "1 of 1") {
+		t.Fatalf("Loading = %q, want 1 of 1", got)
+	}
+	st.cold.Store(false) // what warmHeads does as it ends
+	f.srv.warmDone(st)
+	if got := f.srv.Loading(); got != "" {
+		t.Fatalf("Loading after the heads are in = %q, want empty", got)
+	}
+}
+
+// TestColdReadsOfEveryRepository: while the heads load, a call that names no repository but
+// reads every one does not read a cold repository (#1422, review of #1424): the board lists
+// it without stats or totals, a search and the path and symbol lookups answer stillReading
+// with a Retry hint and keep nothing, ListOutdated lists it as skipped and SyncVersions
+// does not run; once the head is in each answers.
+func TestColdReadsOfEveryRepository(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	st, r := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	st.cold.Store(true)
+	kept := func() int { return f.srv.kept.c.Stats().Entries + st.cache.c.Stats().Entries }
+	base := kept()
+	wantWait := func(what string, err error) {
+		t.Helper()
+		if status.Code(err) != codes.Unavailable || !isStillReading(err) {
+			t.Errorf("%s while cold: err = %v, want stillReading", what, err)
+		}
+	}
+
+	out, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{Stats: true, Totals: true})
+	if err != nil || len(out.GetRepositories()) != 1 {
+		t.Fatalf("board while cold: %v, %v", out, err)
+	}
+	if out.GetTotals() != nil || out.GetRepositories()[0].GetStats().GetHeadCommit() != "" || out.GetRepositories()[0].GetDefaultBranch() != "" {
+		t.Errorf("board read a cold repository: totals %v, repo %v", out.GetTotals(), out.GetRepositories()[0])
+	}
+	if n := kept(); n != base {
+		t.Errorf("the board kept %d entries read while cold", n-base)
+	}
+
+	_, err = f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "main"})
+	wantWait("search of every repository", err)
+	_, err = f.srv.repoOf(ctx, "", "", "README.md")
+	wantWait("path lookup", err)
+	_, err = f.srv.repoOfSymbol(ctx, "", "Main")
+	wantWait("symbol lookup", err)
+	if n := kept(); n != base {
+		t.Errorf("%d results computed while cold were kept", n-base)
+	}
+
+	plan, err := f.srv.Deps().ListOutdated(ctx, &depsv1.ListOutdatedRequest{})
+	if err != nil || len(plan.GetRepos()) != 1 || len(plan.GetRepos()[0].GetSkipped()) != 1 {
+		t.Errorf("ListOutdated while cold: %v, %v", plan, err)
+	}
+	_, err = f.srv.Deps().SyncVersions(ctx, &depsv1.SyncVersionsRequest{})
+	wantWait("SyncVersions", err)
+
+	st.loaded.Store(r.Row.RepoID, struct{}{})
+	st.headsLoaded.Add(1)
+	if _, err := f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "main"}); err != nil {
+		t.Errorf("search once the head is in: %v", err)
+	}
+	if out, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{Stats: true, Totals: true}); err != nil || out.GetTotals() == nil {
+		t.Errorf("board once the head is in: %v, %v", out, err)
+	}
+}
+
+// TestReadyzFollowsServingState: Loading is on while the serving state is cold even after
+// Warmed closed (a second manifest arrived during the first load), and its text starts with
+// "loading:" for a probe.
+func TestReadyzFollowsServingState(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	st, _ := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	f.srv.warmDone(st) // the first state's warm-up ended: Warmed is closed
+	if got := f.srv.Loading(); got != "" {
+		t.Fatalf("Loading with a warm state = %q", got)
+	}
+	st.cold.Store(true) // the state now serving is cold again
+	if got := f.srv.Loading(); !strings.HasPrefix(got, "loading:") {
+		t.Fatalf("Loading with a cold serving state = %q, want a loading: reason", got)
+	}
+}
+
+// TestReadyzFollowsRealSwap: a manifest that arrives while the first heads still load goes
+// through the real swap, which marks the new state cold before it is published, so /readyz
+// (Loading) says loading from the moment it serves, and clears once its warm-up ends.
+func TestReadyzFollowsRealSwap(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	f.srv.warming.Store(true) // as Start sets it; Warmed stays open
+	old := f.srv.peek()
+	old.users.Add(1) // holds the old state's retire, so the new warm-up waits for it
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			old.users.Done()
+		}
+	}
+	defer release()
+	gittest.Commit(t, f.w, "swap.txt", "swap\n", "a file for the swap")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := f.srv.peek()
+	if st == old {
+		t.Fatal("the crawl made no new manifest")
+	}
+	if !st.cold.Load() {
+		t.Fatal("the swap published a state that is not cold while Warmed is open")
+	}
+	if got := f.srv.Loading(); !strings.HasPrefix(got, "loading:") {
+		t.Fatalf("Loading right after the swap = %q, want a loading: reason", got)
+	}
+	release()
+	select {
+	case <-f.srv.Warmed():
+	case <-time.After(time.Minute):
+		t.Fatal("the new state's warm-up never ended")
+	}
+	if st.cold.Load() || f.srv.Loading() != "" {
+		t.Fatalf("after the warm-up: cold %v, Loading %q", st.cold.Load(), f.srv.Loading())
+	}
+}
+
+// TestWarmedWaitsForServingState: a warm-up whose state a second manifest replaced during
+// the first load ends without closing Warmed, so queryservice.Serve, serve --stdio and the
+// bench do not take calls while the serving (cold) state still reads its heads (#1422);
+// Warmed closes when the serving state's own warm-up ends.
+func TestWarmedWaitsForServingState(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	f.srv.warming.Store(true)
+	old := f.srv.peek()
+	old.users.Add(1) // holds old's retire, so the new state's warm-up waits for it
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			old.users.Done()
+		}
+	}
+	defer release()
+	gittest.Commit(t, f.w, "mid.txt", "mid\n", "a file mid-load")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.srv.peek() == old {
+		t.Fatal("the crawl made no new manifest")
+	}
+	// The replaced state's warm-up ends (its context is gone): it must not close Warmed.
+	old.users.Add(1)
+	f.srv.warmHeads(old)
+	select {
+	case <-f.srv.Warmed():
+		t.Fatal("Warmed closed by a replaced warm-up while the serving state is cold")
+	default:
+	}
+	if got := f.srv.Loading(); !strings.HasPrefix(got, "loading:") {
+		t.Fatalf("Loading = %q, want a loading: reason", got)
+	}
+	release()
+	select {
+	case <-f.srv.Warmed():
+	case <-time.After(time.Minute):
+		t.Fatal("the serving state's warm-up never closed Warmed")
+	}
+	if f.srv.Loading() != "" {
+		t.Fatalf("Loading after warm = %q", f.srv.Loading())
+	}
+}
+
+// TestWarmedNotClosedUnderColdSwap: the warm-up of the serving state ends between swap's
+// look at Warmed and the publish of the new state. Warmed may close (the serving state was
+// warm), but then the new state must not be cold: a cold state published with Warmed already
+// closed would open the gate while its heads load (#1424). The hook forces that window.
+func TestWarmedNotClosedUnderColdSwap(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	f.srv.warming.Store(true)
+	old := f.srv.peek()
+	old.users.Add(1)
+	swapHook = func() {
+		swapHook = nil
+		f.srv.warmHeads(old) // the old state's warm-up ends here
+	}
+	t.Cleanup(func() { swapHook = nil })
+	gittest.Commit(t, f.w, "race.txt", "race\n", "a file mid-swap")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if swapHook != nil {
+		t.Fatal("the hook did not run: no swap")
+	}
+	cur := f.srv.peek()
+	if cur == old {
+		t.Fatal("the crawl made no new manifest")
+	}
+	select {
+	case <-f.srv.Warmed():
+		if cur.cold.Load() {
+			t.Fatal("Warmed closed while the published state is cold")
+		}
+	default:
+	}
+}
+
+// TestHeadLoadRestartsCounted: each manifest that replaces a state whose heads still load
+// counts one restart (logged as "source: head load restarted by a new manifest").
+func TestHeadLoadRestartsCounted(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	f.srv.warming.Store(true)
+	old := f.srv.peek()
+	old.cold.Store(true)
+	old.users.Add(1) // holds old's retire: the next warm-ups wait, so the states stay cold
+	t.Cleanup(old.users.Done)
+	for i := 1; i <= 2; i++ {
+		gittest.Commit(t, f.w, fmt.Sprintf("r%d.txt", i), "x\n", "restart")
+		crawlInto(t, f.s, f.w, true)
+		if err := f.srv.refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.srv.restarts.Load(); got != int64(i) {
+			t.Fatalf("restarts after manifest %d = %d", i, got)
+		}
+	}
+}
+
+// TestColdSQLOverHeads: client SQL that reads head_reach or commits_of answers stillReading
+// while the heads load (the table holds rows for the repositories filled so far only); SQL
+// over the crawled tables answers.
+func TestColdSQLOverHeads(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	st, _ := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	st.cold.Store(true)
+	for _, q := range []string{"SELECT count(*) FROM head_reach", "SELECT count(*) FROM commits_of(NULL, 'head')"} {
+		if _, err := f.srv.RunQuery(ctx, &sourcev1.RunQueryRequest{Sql: q}); !isStillReading(err) {
+			t.Errorf("%q while cold: err = %v, want stillReading", q, err)
+		}
+	}
+	if _, err := f.srv.RunQuery(ctx, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM commits"}); err != nil {
+		t.Errorf("SQL over the crawled tables while cold: %v", err)
+	}
+	st.cold.Store(false)
+	if _, err := f.srv.RunQuery(ctx, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM commits_of(NULL, 'head')"}); err != nil {
+		t.Errorf("head SQL once warm: %v", err)
+	}
+}
+
+// TestRepoSummaryColdRowSaysLoading: repo_summary lists a repository whose head is loading
+// with empty counts and "loading: ..." as last_subject, so it is not read as an empty one.
+func TestRepoSummaryColdRowSaysLoading(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	st, r := f.onlyRepo(t)
+	f.srv.warming.Store(true)
+	st.cold.Store(true)
+	rows, err := callBuiltin(t, f.srv.Builtins(), "", "repo_summary", nil)
+	if err != nil || len(rows) != 1 || !strings.HasPrefix(rows[0]["last_subject"], "loading:") || rows[0]["commits"] != "" {
+		t.Fatalf("repo_summary while cold: %v, %v", rows, err)
+	}
+	st.loaded.Store(r.Row.RepoID, struct{}{})
+	rows, err = callBuiltin(t, f.srv.Builtins(), "", "repo_summary", nil)
+	if err != nil || len(rows) != 1 || strings.HasPrefix(rows[0]["last_subject"], "loading:") || rows[0]["commits"] == "" {
+		t.Fatalf("repo_summary once its head is in: %v, %v", rows, err)
+	}
+}
+
+// TestStartMarksReposLoaded: a Started server loads every head, clears the gate and reports
+// nothing loading.
+func TestStartMarksReposLoaded(t *testing.T) {
+	t.Parallel()
+	f := serve(t, fixture(t))
+	<-f.srv.Warmed()
+	st := f.srv.peek()
+	if st.cold.Load() || f.srv.Loading() != "" {
+		t.Fatalf("cold = %v, Loading = %q after the heads loaded", st.cold.Load(), f.srv.Loading())
+	}
+	if int(st.headsLoaded.Load()) != len(st.repos) {
+		t.Fatalf("headsLoaded = %d, want %d", st.headsLoaded.Load(), len(st.repos))
 	}
 }
 

@@ -8,18 +8,20 @@
 #   scripts/wait-ready.sh [config]    the config as `ahto --config` takes it (none: the defaults)
 #
 # AHTO is the binary (default ahto on PATH), READY_TIMEOUT the seconds to wait (default: the
-# gateway's own start wait plus a margin, 150; see below).
+# the heads' load time plus a margin, 300; see below).
 # Exits 1 when the gateway never answers 200 in time, with the last answer. Proved by
 # scripts/wait-ready-test.sh.
 set -euo pipefail
 
 ahto=${AHTO:-ahto}
-# The gateway keeps its port closed until the heads of every repository are loaded, for at most
-# `ahto serve --warm-wait` (default 2m, cli/settings.go, ADR 0060), so a normal start on a big
-# lake takes up to that long. `ahto config` does not print it (it is a flag, AHTO_WARM_WAIT),
-# so it is named once here: keep WARM_WAIT equal to that default. The margin is the one
-# `ahto serve -b` adds to the same wait (cli/serve_background.go). READY_TIMEOUT overrides.
-WARM_WAIT=120
+# The gateway opens its port at once (`ahto serve --warm-wait` defaults to 0, ADR 0060) but
+# /readyz answers 503 with a reason until the heads of every repository are loaded, so a normal
+# start on a big lake is ready only after that load: 129 s on the public demo's seven large
+# repositories (2026-12-09), which left 21 s under the old 150 s. WARM_WAIT is the time the
+# script allows for the load (270 s, about twice what the demo needs); the margin is the one
+# `ahto serve -b` adds to --warm-wait (cli/serve_background.go). The default is 300 s. A host
+# with a bigger lake sets READY_TIMEOUT.
+WARM_WAIT=270
 MARGIN=30
 timeout=${READY_TIMEOUT:-$((WARM_WAIT + MARGIN))}
 args=()

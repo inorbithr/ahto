@@ -14,7 +14,7 @@
 #   1. /healthz or /readyz not 200 twice, AHTO_PROBE_RECHECK seconds apart (default 60). A
 #      gateway that is still starting is not failing: `ahto serve` keeps its port closed while
 #      the heads of every repository load (--warm-wait, 2 minutes by default), and a gateway
-#      that opens the port at once answers 503 with a body that starts with "loading:" (#1424)
+#      that opens the port at once answers 503 whose backends list has an error that starts with "loading:" (#1424)
 #      until they are loaded. Both, a refused or hung connection and that 503, are retried
 #      every AHTO_PROBE_POLL seconds (default 5) until AHTO_PROBE_STARTUP seconds of wall
 #      time have passed since the probe began (default 150: the warm-wait plus 30 s for the
@@ -49,7 +49,10 @@ poll=${AHTO_PROBE_POLL:-5}
 maxtime=${AHTO_PROBE_MAXTIME:-10}
 state=${AHTO_PROBE_STATE:-${STATE_DIRECTORY:+$STATE_DIRECTORY/starts}}
 fail() { echo "health-probe: $*" >&2; exit 1; }
-command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || fail "curl and jq are needed"
+command -v curl >/dev/null 2>&1 || fail "curl is required"
+# jq reads the readyz backend errors (the "loading:" 503 of a gateway that is starting, #1424):
+# without it that 503 cannot be told from a failure, so the probe stops here.
+command -v jq >/dev/null 2>&1 || fail "jq is required (apt-get install jq)"
 
 # fetch <path> sets code and body (the first line, at most 200 bytes). curl prints 000 itself
 # when nothing answers; the fallback is for a curl that prints nothing.
@@ -59,10 +62,15 @@ fetch() {
 	code=${out##*$'\n'}
 	[[ $code =~ ^[0-9]{3}$ ]] || code=000
 	body=${out%$'\n'*}
+	# The 503 of a gateway that is loading its heads lists its backends as JSON, one of them with
+	# an error that starts with "loading:" (what /readyz answers, #1424). Read it before the
+	# body is cut.
+	loading=
+	[[ $code == 503 ]] && jq -e '[.backends[]? | (.error // "") | startswith("loading:")] | any' <<<"$body" >/dev/null 2>&1 && loading=1
 	body=${body:0:200}
 }
 # starting: nothing answers yet, or the gateway says it is loading its heads (#1424).
-starting() { [[ $code == 000 ]] || { [[ $code == 503 ]] && [[ $body == loading:* ]]; }; }
+starting() { [[ $code == 000 ]] || { [[ -n $loading ]]; }; }
 t0=$SECONDS
 for p in healthz readyz; do
 	fetch "$p"

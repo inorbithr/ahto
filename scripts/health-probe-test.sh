@@ -111,6 +111,14 @@ PATH="$w/bin:$PATH" AHTO_PROBE_STATE= scripts/health-probe.sh "[::]:8080" >/dev/
 grep -qxF "http://[::1]:8080/healthz" "$w/urls" && echo "health-probe-test: ok listen address [::]:8080 is [::1]" \
 	|| { echo "health-probe-test: FAIL [::]:8080 was probed as: $(head -1 "$w/urls")" >&2; fails=$((fails + 1)); }
 
+# jq missing: the probe fails at once and says so (it reads the readyz "loading:" errors with jq).
+mkdir "$w/nojq"
+printf '#!/bin/sh\nexit 0\n' >"$w/nojq/curl"
+chmod +x "$w/nojq/curl"
+out=$(PATH="$w/nojq" AHTO_PROBE_STATE= /bin/bash scripts/health-probe.sh 2>&1) && rc=0 || rc=$?
+if ((rc != 0)) && [[ $out == *"jq is required"* ]]; then echo "health-probe-test: ok no jq fails with a clear message"
+else echo "health-probe-test: FAIL no jq: rc=$rc out=$out" >&2; fails=$((fails + 1)); fi
+
 # Starting: the port is closed while the heads load, so a refused connection waits (up to
 # AHTO_PROBE_STARTUP) and is not an alert; a gateway that never listens still fails; a 503
 # answer is never forgiven.
@@ -127,14 +135,14 @@ AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a gateway that never listens fail
 echo 503 >"$w/d/readyz.status"
 AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=15 expect "a real /readyz 503 still alerts" 1 "/readyz answered 503 twice"
 rm -f "$w/d/readyz.status"
-# Starting, as #1424 will answer it: the port is open at once and /readyz is 503 with a body
-# that starts with "loading:" until the heads are loaded. It is starting within the startup
+# Starting, as #1424 will answer it: the port is open at once and /readyz is 503 with a backend
+# error that starts with "loading:" until the heads are loaded. It is starting within the startup
 # time, in wall time; once that has passed it is an alert; any other 503 body alerts at once.
-echo 503 >"$w/d/readyz.status"; echo 'loading: heads 3 of 40' >"$w/d/readyz"
+echo 503 >"$w/d/readyz.status"; echo '{"backends":[{"name":"base","error":"loading: reading the heads of the repositories (3 of 40)"}]}' >"$w/d/readyz"
 ( sleep 2; rm -f "$w/d/readyz.status" "$w/d/readyz" ) & flip=$!
 AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=15 expect "a 503 loading: answer is starting, not an alert" 0 "health-probe: ok"
 wait "$flip"
-echo 503 >"$w/d/readyz.status"; echo 'loading: heads 3 of 40' >"$w/d/readyz"
+echo 503 >"$w/d/readyz.status"; echo '{"backends":[{"name":"base","error":"loading: reading the heads of the repositories (3 of 40)"}]}' >"$w/d/readyz"
 SECONDS=0
 AHTO_PROBE_POLL=1 AHTO_PROBE_STARTUP=2 expect "a 503 loading: answer that never ends fails after the startup time" 1 "/readyz answered 503 twice"
 ((SECONDS >= 2 && SECONDS < 8)) && echo "health-probe-test: ok the loading wait took $SECONDS s" || { echo "health-probe-test: FAIL the loading wait took $SECONDS s, want 2 to 7" >&2; fails=$((fails + 1)); }

@@ -293,6 +293,9 @@ tens of thousands of them.
     took. `ahto serve` on a port waits for it before it listens, capped by `--warm-wait`
     (`AHTO_WARM_WAIT`, default 2m; 0 listens at once). `--stdio` does not wait. Security
     scans and the code and search indexes keep warming after the port opens.
+  - Changed 2026-12-09 (#1422, ADR 0060 update): `--warm-wait` now defaults to 0. The port opens
+    at once, `/readyz` is 503 until the heads are in, and a repository still loading answers
+    Unavailable with Retry-After.
   - Considered: waiting for the whole warm-up. Measured first (one run): the port stayed
     closed 23.4 s, then the five calls below took 3,195 / 433 / 344 / 729 / 3,010 ms, so the
     last answer came 31 s after start.

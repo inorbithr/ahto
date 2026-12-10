@@ -81,7 +81,8 @@ USER ahto
 WORKDIR /data
 VOLUME /data
 EXPOSE 8080
-# /healthz answers when the process is up (src/protocol/http.go); busybox wget is in Alpine.
+# /healthz answers when the process is up (src/protocol/http.go), at once after a start: the port opens
+# before the heads are loaded and /readyz says 503 until they are. busybox wget is in Alpine.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=150s --retries=3 \
 	CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["/sbin/tini", "--", "ahto"]
