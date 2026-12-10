@@ -13,9 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // TestTryLeavesNothing: Test runs a module once and keeps nothing (no function, no run,
@@ -95,8 +98,18 @@ func TestTryLeavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder := &functionv1.TestRequest{Source: &functionv1.TestRequest_Folder{Folder: dir}, Input: input(t, "a")}
-	if _, err := s.Test(ctx, folder); code(err) != codes.PermissionDenied {
-		t.Errorf("a folder with local folders off: %v, want PermissionDenied", err)
+	_, ferr := s.Test(ctx, folder)
+	if code(ferr) != codes.PermissionDenied {
+		t.Errorf("a folder with local folders off: %v, want PermissionDenied", ferr)
+	}
+	reason := ""
+	for _, d := range status.Convert(ferr).Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok {
+			reason = info.GetReason()
+		}
+	}
+	if reason != protocol.ReasonFolderOnRemote {
+		t.Errorf("folder refusal reason %q, want %s", reason, protocol.ReasonFolderOnRemote)
 	}
 	s.AllowLocalFolders(true)
 	if out, err := s.Test(ctx, folder); err != nil || out.GetRun().GetRowsIn() != 1 {

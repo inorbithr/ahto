@@ -431,7 +431,7 @@ func (s *Server) compile(ctx context.Context, src source) (m *Manifest, manifest
 	switch {
 	case src.folder != nil:
 		if !s.allowLocal.Load() {
-			return nil, nil, nil, nil, status.Error(codes.PermissionDenied, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it")
+			return nil, nil, nil, nil, protocol.ReasonStatus(codes.PermissionDenied, protocol.ReasonFolderOnRemote, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it", nil)
 		}
 		if manifest, module, err = readFolder(*src.folder, s.localRootsList()); err != nil {
 			return nil, nil, nil, nil, err
