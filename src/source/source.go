@@ -102,6 +102,8 @@ type Server struct {
 	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
+	// clock is the time the upkeep of a posture is measured at; nil is time.Now (tests set it).
+	clock func() time.Time
 	// codeIndexes are the code indexes of Search (codeindex.go), by repository and commit,
 	// bounded by lake.limits.search_memory; nil when that is 0. codeIndexLimit is the
 	// most text one index takes.
@@ -1000,4 +1002,12 @@ func openLocked(ctx context.Context, open func() (*query.Engine, error)) (*query
 		return nil, err
 	}
 	return e, nil
+}
+
+// now is the current time, from clock when a test set one.
+func (s *Server) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }

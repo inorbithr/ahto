@@ -81,7 +81,7 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 	defer release()
 	var fi feedInfo
 	if wantFeeds {
-		if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
+		if fi, err = x.feedState(ctx, st, x.s.now()); err != nil {
 			return nil, 0, fi, err
 		}
 	}
@@ -234,6 +234,9 @@ func (s *Server) warm(st *state) {
 			if aerr == nil {
 				_, aerr = x.codeScan(s.ctx, row.RepoID, a.Commit, false, nil)
 			}
+			if aerr == nil {
+				_, aerr = x.upkeep(s.ctx, row.RepoID, a.Commit) // the posture's maintenance and ownership checks
+			}
 			err = aerr
 			return nil
 		}) != nil {
@@ -375,12 +378,116 @@ func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream 
 var grades = map[string]securityv1.Grade{"A": securityv1.Grade_GRADE_A, "B": securityv1.Grade_GRADE_B,
 	"C": securityv1.Grade_GRADE_C, "D": securityv1.Grade_GRADE_D, "E": securityv1.Grade_GRADE_E, "F": securityv1.Grade_GRADE_F}
 
+var postureStatus = map[query.PostureStatus]securityv1.PostureStatus{
+	query.StatusLooksSafe:      securityv1.PostureStatus_POSTURE_STATUS_LOOKS_SAFE,
+	query.StatusNeedsAttention: securityv1.PostureStatus_POSTURE_STATUS_NEEDS_ATTENTION,
+	query.StatusNotChecked:     securityv1.PostureStatus_POSTURE_STATUS_NOT_CHECKED,
+}
+
+var checkLevels = map[query.CheckLevel]securityv1.CheckLevel{
+	query.LevelRisk:      securityv1.CheckLevel_CHECK_LEVEL_RISK,
+	query.LevelWatch:     securityv1.CheckLevel_CHECK_LEVEL_WATCH,
+	query.LevelGood:      securityv1.CheckLevel_CHECK_LEVEL_GOOD,
+	query.LevelUnchecked: securityv1.CheckLevel_CHECK_LEVEL_UNCHECKED,
+}
+
+func checkMsgs(cs []query.PostureCheck) []*securityv1.PostureCheck {
+	out := make([]*securityv1.PostureCheck, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, &securityv1.PostureCheck{Key: c.Key, Name: c.Name, Level: checkLevels[c.Level], Answer: c.Answer, Why: c.Why})
+	}
+	return out
+}
+
+// upkeepEntry is the kept author facts of a repository at a commit (every author with the
+// first and last change and the commit count, no time window), with their weight for the
+// kept cache. The upkeep itself depends on the time, so it is made from these at each answer.
+type upkeepEntry struct{ authors []query.Owner }
+
+// cacheSize weighs the authors: a fixed part and each one's name and email.
+func (e *upkeepEntry) cacheSize() int64 {
+	n := int64(128)
+	for _, o := range e.authors {
+		n += 96
+		if o.Name != nil {
+			n += int64(len(*o.Name))
+		}
+		if o.Email != nil {
+			n += int64(len(*o.Email))
+		}
+	}
+	return n
+}
+
+// upkeep is the upkeep of the whole repository at commit as of now (Server.now), for the
+// maintenance and ownership checks (query.UpkeepOf over the repository's authors, as
+// GetUpkeep reads it); nil when it cannot be read (the checks then say so, "Could not ask"),
+// so a posture never fails over it, and the reason is logged. Months idle and the 12-month
+// active window move with the clock, so only the author facts are kept (upkeepAuthors) and
+// UpkeepOf runs at each answer.
+func (x *Security) upkeep(ctx context.Context, repo string, commit git.OID) (*query.Upkeep, error) {
+	e, err := x.upkeepAuthors(ctx, repo, commit)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	u := query.UpkeepOf(e.authors, x.s.now().UTC())
+	return &u, nil
+}
+
+// upkeepAuthors reads the authors of the whole repository at commit once per snapshot and
+// commit, with no hour in the key: a new crawl moves the snapshot and a new commit moves the
+// commit, so the request path does not walk the history again each hour. The read is shared
+// by callers that ask at once (Server.do), and the answer lives in s.kept like the analysis
+// and the code scan, bounded by its entries and bytes (keptEntries, answer_memory;
+// upkeepEntry weighs it). The warm-up reads it with them. nil, nil when it cannot be read;
+// the error is logged.
+func (x *Security) upkeepAuthors(ctx context.Context, repo string, commit git.OID) (*upkeepEntry, error) {
+	st, release, err := x.s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	r, err := st.repo(repo)
+	if err != nil {
+		x.s.logger.Warn().Err(err).Str("repo", repo).Str("commit", string(commit)).Msg("source: upkeep not read, repository not found in the state")
+		return nil, nil
+	}
+	key := strings.Join([]string{"security.upkeep", st.lakeID, r.Row.RepoID, r.Snapshot, string(commit)}, "\x00")
+	if v, ok := x.s.kept.get(key); ok {
+		return v.(*upkeepEntry), nil
+	}
+	st.users.Add(1)
+	f, started := x.s.do(key, func(ctx context.Context, _ *flight) (any, error) {
+		defer st.users.Done()
+		authors, err := r.AuthorsIn(ctx, commit, "", query.Range{})
+		if err != nil {
+			return nil, err
+		}
+		return &upkeepEntry{authors: authors}, nil
+	}, func(v any) { x.s.kept.add(key, v) })
+	if !started {
+		st.users.Done()
+	}
+	v, err := f.wait(ctx, r.Row.DisplayName+" upkeep at "+string(commit)[:12], nil)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		x.s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Str("commit", string(commit)).Msg("source: upkeep not read, posture checks maintenance and ownership as unknown")
+		return nil, nil
+	}
+	return v.(*upkeepEntry), nil
+}
+
 // feedInfo is the state of the advisory feeds and when the latest was checked (nil never).
 type feedInfo struct {
 	state securityv1.FeedState
 	at    *timestamppb.Timestamp
 	g     query.FeedState // the same state for query.FeedGrade
 	t     time.Time
+	// failed names the feeds whose last sync failed; n counts the feeds.
+	failed []string
+	n      int
 }
 
 // feedState reads the advisory_sources rows GetSources lists from the held state st and says
@@ -392,13 +499,16 @@ func (x *Security) feedState(ctx context.Context, st *state, now time.Time) (fee
 		return feedInfo{}, StatusOf(err)
 	}
 	state, at := query.FeedStateOf(rows, x.s.settings.Security.FeedMaxAge, now)
+	fi := feedInfo{g: state, t: at, failed: query.FailedFeeds(rows), n: len(rows)}
 	switch state {
 	case query.FeedNeverSynced:
-		return feedInfo{state: securityv1.FeedState_FEED_STATE_NEVER_SYNCED, g: state, t: at}, nil
+		fi.state = securityv1.FeedState_FEED_STATE_NEVER_SYNCED
 	case query.FeedStale:
-		return feedInfo{state: securityv1.FeedState_FEED_STATE_STALE, at: timestamppb.New(at), g: state, t: at}, nil
+		fi.state, fi.at = securityv1.FeedState_FEED_STATE_STALE, timestamppb.New(at)
+	default:
+		fi.state, fi.at = securityv1.FeedState_FEED_STATE_SYNCED, timestamppb.New(at)
 	}
-	return feedInfo{state: securityv1.FeedState_FEED_STATE_SYNCED, at: timestamppb.New(at), g: state, t: at}, nil
+	return fi, nil
 }
 
 // GetPosture is a repository's safety level at a commit.
@@ -414,12 +524,15 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	a = &analysis{Analysis: a.WithCode(cs), repo: a.repo}
 	out := &securityv1.GetPostureResponse{Code: codeMsg(cs), Repo: a.repo, Commit: string(a.Commit), Findings: int64(len(a.Findings)),
 		ManifestsTruncated: a.Truncated, ManifestSeq: seq}
-	g, reason := a.Grade()
-	out.Grade, out.GradeReason = grades[g], reason
 	out.Feeds, out.FeedsSynced = fi.state, fi.at
-	if g, reason = query.FeedGrade(g, reason, fi.g, fi.t); g == "unknown" {
-		out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, reason
+	up, err := x.upkeep(ctx, req.GetRepo(), a.Commit)
+	if err != nil {
+		return nil, err
 	}
+	pst := query.PostureOf(a.Analysis, query.PostureFacts{Feeds: fi.g, FeedsAt: fi.t, FailedFeeds: fi.failed, FeedCount: fi.n,
+		Upkeep: up, Now: x.s.now()})
+	out.Grade, out.GradeReason = grades[pst.Grade], pst.Reason // "unknown" is not in grades: unspecified
+	out.Status, out.StatusCheck, out.Checks = postureStatus[pst.Status], pst.Driver, checkMsgs(pst.Checks)
 	if a.VEX.Source != "" {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}
 	}

@@ -2962,3 +2962,69 @@ once each read as two in a row and tripped the probe's rule on every sign-in gat
 count is still summed. Tests: `TestWithoutNamesStreakIsTheMaximum` and two merged-entry cases in
 `scripts/health-probe-test.sh`; a cache hit from an older state keeps the head failure
 (`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`).
+
+## Scratch runs get limits the script enforces (2026-12-10)
+
+Asked (coordinator, 2026-12-10): four disk-limit breaches on 2026-12-09 on a shared Linux test
+host, each by a scratch run whose worker forgot or never started a watcher. Found: nothing in
+`scripts/` limits a run. `scripts/speed.sh` has a `du_bytes` helper for its own report,
+`scripts/lib/dev-limits.sh` caps a development gateway's memory through its settings, and
+`scripts/deploy-check.sh` uses a privileged container; none kills a run, none covers disk, and
+none is for a job that is not a gateway. Decided: one script, `scripts/scratch-run.sh`, that every
+scratch run uses, so a limit cannot be forgotten: caches inside the folder, a watcher for disk,
+free-space floor, memory and time that kills the process group, kernel memory limits on Linux
+when a user scope or a writable cgroup v2 exists, and a delete of the folder (after `chmod -R
+u+w`) on every way out. Built: the script, `scripts/scratch-run-test.sh` (disk, memory, time,
+floor, signal, cleanup, format; run on the Mac, 2026-12-10), the `scratch:run:test` task and
+check, and the section in docs/development.md. Not proven: the Linux paths (systemd user scope,
+cgroup v2, `ulimit -v`); the CI run shows which one the runner takes. The disk cap is a watcher
+bound: a writer can pass it by what it writes in half a second, hence the 1.8 GB default under
+the 2 GB rule.
+
+### Review of the scratch-run script, and what changed (2026-12-10)
+
+An independent review held the first version. Found, each fixed with a test in
+`scripts/scratch-run-test.sh`:
+
+1. Disk was not bounded: the watcher read `du` every 2 s below half the cap. Now it polls every
+   0.5 s from the start. The test runs a writer of about 100 MB/s against a 50 MB cap and prints
+   the overshoot (3 and 10 MB in two Mac runs, 2026-12-10); it fails past 150 MB. On Linux the
+   command also gets `RLIMIT_FSIZE` (`ulimit -f`) at the cap, a per-file bound only. A size-limited
+   tmpfs, a loop mount or a quota would bound the folder for real but need root, so they are not
+   used. `du` misses a file that is deleted but still open, a chmod 000 subfolder and writes
+   outside the folder; HOME and every cache now live inside the folder, the rest is stated in the
+   docs. The word is "best effort".
+2. A child that left the process group survived and lost its folder. Now each tick records every
+   descendant (pid and start time); the end stops the systemd scope, empties the cgroup, kills the
+   group, the recorded pids and, on Linux, every process whose environment carries the run id
+   (read from /proc), and waits until none is alive before the delete. The Mac cannot read other
+   processes' environments (checked 2026-12-10: `ps -E` shows none for a system `sleep`), so a
+   double fork that leaves the tree between two ticks may escape there; the tests cover a
+   setsid child and an orphan, and the double fork on Linux only (CI).
+3. Delete safety: it refuses a symlink, `.`/`..` endings, `/`, HOME and ancestors of HOME or the
+   current folder; `--reuse` needs the marker file the script wrote; chmod runs only on folders
+   (`find -xdev -type d`) and the delete is `rm -rf --one-file-system` or `find -xdev -delete`.
+4. Memory can be absent: on Linux each kernel limit is read back (MemoryMax, memory.max,
+   `ulimit -v`) and the run fails with 75 if none holds, unless `--mem-watch-only`. The summary
+   says which path ran (`mem=`).
+5. An EXIT trap runs the cleanup and the summary; traps are set before the probe; a failed `--keep`
+   copy fails the run (76); `--keep` refuses `..` and absolute paths.
+6. Every kill test asserts that every process it started is gone.
+
+Not proven: the Linux kernel paths (systemd scope, cgroup v2, `ulimit -v`, RLIMIT_FSIZE, the
+/proc scan); only what CI shows.
+
+### Second read (2026-12-10)
+
+A second independent read found six points, fixed here: the Linux fsize test ended in `sleep 5`,
+which hid dd's SIGXFSZ death (now `exec dd`, asserts status 153); the memory test raced on the
+`ulimit -v` path (now one tight allocation past the cap, then a marker and a sleep, so the result
+is cap=memory with no timing race, and under a kernel limit the marker must be absent); `die`
+after the traps exited 1 (now status 2, tested with a read-only parent); the test header named a
+size-capped folder that does not exist; the CI job printed `ulimit-v` and no kernel path had run.
+The cgroup v2 path could not work from a cgroup that holds processes (a cgroup with processes
+cannot hand out the memory controller), so it now also tries the parent cgroup, the layout of a
+delegated unit. New workflow `.github/workflows/scratch-run.yml` (a .github change, for the
+workflow audit): one job on the hosted runner with a lingering user manager for `systemd-scope`,
+one with a root-made delegated scope for `cgroup-v2`; the test fails unless that path ran and the
+kernel killed the memory test. Not proven until those jobs run: both Linux paths.

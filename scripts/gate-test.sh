@@ -65,5 +65,10 @@ for run in runs:
         sys.exit(f"FAIL: a gate step of release.yml did not pass with all names set: {r.stderr.strip()}")
 if n < 2:
     sys.exit(f"FAIL: expected the bundle and apt gate steps in release.yml, found {n}")
+# A pre-release tag must not change what apt "stable" serves (#1438): the apt job's if: skips a
+# tag with a dash, as the winget job does.
+m = re.search(r"^  apt:\n(?:    .*\n|\s*\n)*?    if: (.*)$", "\n".join(lines), re.M)
+if not m or "!contains(github.ref_name, '-')" not in m.group(1) or "'push'" not in m.group(1):
+    sys.exit("FAIL: the apt job of release.yml must skip a pre-release tag (if: ... !contains(github.ref_name, '-'))")
 PY
-echo "gate-test.sh: ok (all set runs, empty or unset skips, names only, bad names fail, release.yml calls intact)"
+echo "gate-test.sh: ok (all set runs, empty or unset skips, names only, bad names fail, release.yml calls intact, apt job skips pre-releases)"

@@ -378,6 +378,10 @@ run = "scripts/health-probe-test.sh"
 description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
 run = "scripts/dev-limits-test.sh"
 
+[tasks."scratch:run:test"]
+description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"
+run = "scripts/scratch-run-test.sh"
+
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
 run = "scripts/wait-ready-test.sh"
