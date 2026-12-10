@@ -1,0 +1,76 @@
+# Runs the confinement tests on a runner that can confine (bubblewrap, user namespaces):
+# src/internal/confine, the bench's grader and fix tests, the scratch gateway, the process
+# group helpers and the agent's CLI runner. The `check` job in ci.yml has no bwrap, so the
+# tests about confinement skip there, loudly. Here AHTO_REQUIRE_CONFINE=1 turns every such
+# skip into a failure, so a green run means the confinement held (RFC 0031, issue 1355).
+# Whole packages run, with no -run allow-list: a new confinement test in them runs here
+# without anyone editing this file. The paths filter covers every package those tests build
+# (src/bench/history links most of src, so all of src, sdk/go, migrations, skills and
+# third_party), checked with `go list -deps -test`.
+# Actions are pinned to the same commits sandbox.yml uses.
+name: confine
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "src/**"
+      - "sdk/go/**"
+      - "migrations/**"
+      - "skills/**"
+      - "docs/bench-baseline.md"
+      - "third_party/**"
+      - "go.mod"
+      - "go.sum"
+      - "mise.toml"
+      - "mise.lock"
+      - ".github/workflows/confine.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: confine-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  confine-tests:
+    name: confinement tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go
+          cache: false
+      # The runner's own apt package (the same way sandbox.yml installs its tools). Ubuntu 24.04
+      # blocks unprivileged user namespaces through AppArmor; lifting that on this throwaway VM
+      # is what lets bwrap run without root. Nothing here may fail quietly: the step ends by
+      # proving an unprivileged user namespace and a bwrap with no network start, and fails
+      # the job if they do not.
+      - name: bubblewrap and user namespaces
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
+          unshare --user --map-root-user true
+          bwrap --unshare-user --unshare-net --ro-bind / / true
+          echo "unprivileged user namespaces and bwrap work"
+      - name: confinement tests
+        env:
+          AHTO_REQUIRE_CONFINE: "1"
+        run: >
+          mise exec -- go test -tags=duckdb_arrow -count=1 -v
+          ./src/internal/confine/...
+          ./src/internal/procgroup/
+          ./src/scratchgw/
+          ./src/agent/
+          ./src/bench/history/

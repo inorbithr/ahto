@@ -64,6 +64,7 @@ RESULT ok
 - launchd.
 - Windows (refused by design, never run).
 - Drain under load: no test runs calls in flight during the stop.
+- Children started with `procgroup.StartPinned` or `StartHeld` (the scratch gateways and the agent CLIs, PR 1373) have Pdeathsig tied to the thread that started them (`src/internal/procgroup/hold.go`). On Linux `execve` ends every thread of the process but the caller, so the exec of a restart is expected to end those children with SIGKILL once the drain is over, and the new process starts none of them. No test runs a restart with such a child, and nothing was run on Linux for this line.
 - The exec target is not verified beyond that the file exists: a file that exists but is not the right program, or cannot run, is not detected before the old process is gone.
 
 ## Update 2026-12-09: UpdateSettings uses the same caller check (#1372)

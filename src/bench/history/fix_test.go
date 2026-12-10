@@ -21,6 +21,7 @@ func gitT(t *testing.T, dir string, args ...string) string {
 // A fix task passes when the agent's edit makes the fix commit's test file pass, fails when
 // it does not, and the agent's own copy of the test file does not count.
 func TestGradeFix(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
 	if err := os.MkdirAll(src, 0o750); err != nil {
@@ -52,11 +53,11 @@ func TestGradeFix(t *testing.T) {
 	if got := task.Prompt(); got != task.Text {
 		t.Fatalf("prompt = %q", got)
 	}
-	b := &bench{f: RunOptions{Lake: lake}}
+	b := &bench{f: RunOptions{Lake: lake, GraderNetworkOpen: true}}
 	clone := func() string {
 		dir := filepath.Join(root, "clone-"+t.Name()+base[:4])
 		_ = os.RemoveAll(dir)
-		gitT(t, root, "clone", "-q", src, dir)
+		gitT(t, root, "clone", "-q", "--no-hardlinks", src, dir)
 		gitT(t, dir, "checkout", "-q", "--detach", base)
 		return dir
 	}

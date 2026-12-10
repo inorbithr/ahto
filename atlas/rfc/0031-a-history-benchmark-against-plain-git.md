@@ -39,8 +39,7 @@ The repositories are golang/go and tokio-rs/tokio, two large public projects in 
 Each family has 4 tasks on golang/go and 4 on tokio, 8 a family. security_fix is the exception: all 12 of its tasks are on golang/go, because only its commit messages name CVEs. That makes 44 tasks.
 
 A sixth family, `lookup`, holds Study 0009's first test: eight kinds of question (a function's file and line, the
-most changed file in the last N commits, a directory's top author, a type's exported methods, the commit that
-added a file, a package's files and lines, a function's call sites, go.mod's direct requirements). Its 16 tasks
+most changed file in the last N commits, a directory's top author, a type's exported methods, the commit thadded a file, a package's files and lines, a function's call sites, go.mod's direct requirements). Its 16 tasks
 are picked by hand in `lookup.json`, not by `make`, eight on golang/go and eight on tokio (Rust: a `fn` for a
 function, an inherent `impl` block's `pub fn` for a type's methods, `Cargo.toml` for the requirements), and
 checked with plain git like the others. Run it alone with `-only lookup`.
@@ -338,8 +337,7 @@ Decided and built (`src/bench/history/fixdispatch.go`, tests in `fixdispatch_tes
   run names so the peer's sandbox pin finds it.
 - The guard: `NoLeak` answers `ErrLeak` when the lake mirror holds the fix commit at all (a mirror a
   full crawl made once keeps the object after refs move). `CutLake` checks the cut and the lake, and
-  `DispatchFix` checks again before it calls the peer, so no run starts on a leaking lake. A lake that
-  already holds the repository in full is refused; use a new lake.
+  `DispatchFix` checks again before it calls the peer, so no run starts on a leaking lake. A lake th  already holds the repository in full is refused; use a new lake.
 - The MCP opt-in is an AND (issue 1313): `DispatchFix` sets `mcp`, but the peer must also have
   `agents.claude.sandbox_mcp` on, or it refuses the run with FAILED_PRECONDITION. The bench operator
   turns that setting on at the peer; `DispatchFix` turns the refusal into `ErrPeerMCP`, which names the
@@ -367,8 +365,7 @@ cut at the same base or one run per base (follow-up). A leak, a missing base or 
 with the fix's own tests; a leak is refused in setup before any peer call; the without-ahto arm runs the
 host agent and calls no peer. No model, peer or server was run.
 
-Revised in PR 1250 (2026-12-09, after review): the cut is per base commit, not per repository. One cut at
-the oldest task left a repository's newer tasks without a base, and one cut at a newer base holds an older
+Revised in PR 1250 (2026-12-09, after review): the cut is per base commit, not per repository. One cut the oldest task left a repository's newer tasks without a base, and one cut at a newer base holds an older
 task's fix. `setupFixPeer` now calls `CutLake` once per fix task into its own lake, `-peer-lake/<task id>`,
 so every task has its base and no task has its fix (`NoLeakLake` stays true per task). Cost: 12 cuts for
 the 12 tasks instead of 3. Measured on the Mac with a two-commit repository: 1.2 s and 160 KB a cut
@@ -381,8 +378,7 @@ counted toward the stop after three failures. Real failures (a peer error, a pee
 
 Peer-served lake guard in PR 1250 (2026-12-09, after the second review): `RunRequest` names no lake and
 carries no cut, and `SourceService.RunQuery` has no `on` field, so no query goes through the peer's route:
-the bench cannot probe what the peer's MCP serves (a probe through the dispatching gateway would read that
-gateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore refused unless
+the bench cannot probe what the peer's MCP serves (a probe through the dispatching gateway would read thgateway's lake, not necessarily the peer's). Until #1355, `-peer` is therefore refused unless
 `-peer-lake-served` is set. The flag is the operator's promise that the peer serves each task's cut from
 `-peer-lake` and no other lake; the local `NoLeak` and `NoLeakLake` checks prove only the local cut. Before
 #1355 no with-ahto run is trustworthy unless that promise is true. Test: `TestFixPeerRefusedWithoutThePromise`.
@@ -443,3 +439,615 @@ gateway (own data dir, free loopback port, memory limits as for any local serve,
 t.Commit, t.Fix)` before `DispatchFix`, then stop the gateway and wait and delete the dir. `-peer` then
 names the scratch gateway, and `-peer-lake-served` goes. Not proven live: a real run through a scratch
 peer (needs a Linux KVM host and the owner's model key).
+
+## The scratch gateway for the host arm, p2p off (issue 1355, PR 1373, 2026-12-09)
+
+Asked: serve each fix task's cut to the with-ahto run from a scratch `ahto serve` started by the bench.
+A security review held the first design, which copied the peer's node keys and membership into the
+scratch gateway so that the run could be dispatched to it as a peer.
+
+Found (code read on this branch, 2026-12-09):
+
+- Why that design needed an identity: `DispatchFix` sends `RunRequest{On: peer, Mcp: true}`. A run with
+  `On` set goes through `dispatchTo` (`src/agent/service.go:154`), which signs in at the peer with
+  `DispatchOptions.SignIn`; that is only set by `memberDispatch` from the node key (`cli/settings.go:484`),
+  and the member is nil without p2p and `authority.member`. The sandboxed run (and the `/ahto/` MCP
+  route, `agent.MCPUpstream`) starts only inside the `Dispatch` RPC, which refuses a caller with no
+  signed-in person (`src/agent/dispatch.go:352`, "turn identity on") and asks the p2p share list. A run
+  with `On` empty gets no sandbox, repository or MCP (`service.go:148-157`). So the sandbox arm cannot
+  run with p2p off, and p2p on means a node identity: default listeners on all addresses at port 4100
+  (TCP and QUIC), bootstrap dials, DHT, NAT port mapping, an authority voter (`src/p2p/settings.go`,
+  `src/p2p/node.go`). A copied key would also be two processes with one peer ID.
+- The host arm already runs claude on this host with `mcp__ahto` against an MCP URL (`config.go` arm
+  settings, `-mcp`), with no identity.
+
+Decided (owner's coordinator, 2026-12-09): no key is copied, minted or admitted; the scratch gateway has
+no identity at all. The with-ahto arm of a fix task runs on this host (`runFix`) and its agent is given
+the scratch gateway's loopback MCP URL (`ScratchMCP`, the same URL `ProbeServed` checks, from
+`agent.MCPUpstream`). `-peer` and `-peer-lake-served` stay as on main; this is a second, separate way
+(`-scratch-lake`), and the two are refused together.
+
+Built:
+
+- `src/scratchgw`: `Start` runs `ahto serve` as a child with a private folder (refuses unless mode 0700 and
+  its own), a loopback address, `--otlp-listen off`, and an environment of its own: `AHTO_P2P_ENABLED=false`,
+  `AHTO_LAKE_SECURITY_FIRST_SYNC=false` (no advisory feed fetch), `AHTO_LAKE_LIMITS_QUERY_MEMORY=2GB`,
+  `AHTO_LAKE_LIMITS_SEARCH_MEMORY=512MiB`. Before it starts, `CheckIsolated` resolves those settings the way
+  the gateway reads its environment (`config.Env`, prefix `AHTO_`) and refuses to start when p2p resolves
+  on, the feed sync resolves on, or the address is not loopback; `--config` is refused (a file could turn
+  p2p on). Errors carry the last five log lines with peer ids masked, not the log.
+- Orphans: on Linux the child gets `Pdeathsig` SIGKILL (`procgroup.DieWithParent`, so it dies with the
+  bench, also on SIGKILL of the bench; the signal is tied to the thread that started it, a Go limit);
+  elsewhere, and as a second line, the child's pid is in `scratchgw.pid` in its folder and `KillStale` kills
+  a child that is still an `ahto serve` at the next start (the bench sweeps `-scratch-lake` at start).
+  A SIGKILL of the bench on macOS therefore leaves the child, and its folder, until the next bench start
+  or a manual delete. The folder holds only the cut lake; there is no key in it.
+- `history.runFixScratch` (`src/bench/history/scratch.go`), per run: a new folder (0700) under
+  `-scratch-lake`, `CutLake` into `<folder>/ahto/lake` (a leak is a refused row), the gateway, `ProbeServed`
+  (must pass before the agent gets the URL; a failed probe is a refused row), the agent with the URL, `runFix`.
+  Deferred, so also on error and panic: stop the child and wait, then delete the folder.
+- Folded: the probe and the agent build the URL with one function (`ScratchMCP`); the scratch-gateway
+  starter is shared with `src/protocol/writeprobe_test.go` (its gateway folder is now a private one).
+  Duplicate: `runFixScratch` repeats the cut-and-close steps of `setupFixPeer` (`fix.go`), which this PR
+  does not touch; a later change can fold them.
+
+Proven (Mac, short runs, throwaway data, no keys):
+
+- `TestResolvedLimitsAndP2POff` (`src/scratchgw`): the env names are real setting keys, and read back
+  they give 2GB and 512MiB (the real defaults are not those), p2p off, no feed sync.
+- `TestCheckIsolatedRefuses`: p2p on, feed sync on, `0.0.0.0`, an empty host, a host name, `--config`, and
+  a folder open to others are each refused before any process runs.
+- `TestRealChildListensOnLoopbackOnly` (set `AHTO_SCRATCH_BIN`; run once on the Mac with a real build):
+  the child's only sockets are on 127.0.0.1 and port 4100 is not open. Not run in CI.
+- `TestKillStale`, `TestLogTailMasksPeerIDsAndKeepsFewLines`.
+- `TestScratchFixRunReadsTheLoopbackGatewayAndTearsDown` (`src/bench/history`): the agent gets a
+  `http://127.0.0.1:<port>/mcp?...pin=1&repo=<id>` URL, the gateway answers during the run and got p2p
+  off and the limits, and afterwards its pid is gone and its folder deleted;
+  `TestScratchFixRefusesAWrongCutAndStopsIt` (fix present, base absent): refused, no agent, no process, no
+  folder; `TestScratchFixBadBinary`; `TestScratchSetup` (open folder, the bench's own lake, `-peer`, and a
+  dead bench's folder).
+
+Not proven then: Pdeathsig (Linux only, not run; see the next section); a real `claude` run against the scratch gateway; the
+sandbox (RFC 0030) arm with a scratch gateway, which needs an identity and is the owner's decision.
+`TestProbeTimesOut` fails on origin/main too on the Mac (5.2 s, not an effect of this change).
+
+What the host arm does not isolate (from the code, 2026-12-09):
+
+- The agent is `claude` on the bench's host, as the bench's user, with `cwd` a per-run temp clone
+  (`os.MkdirTemp(Work, "fix-")`, `git clone --no-hardlinks` of the clean clone, `runFix`). The task sets
+  `Sandboxed` and `Isolated`: the CLI gets `--settings {"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":
+  true,"allowUnsandboxedCommands":false}}`, `--permission-mode default` and `--setting-sources ""`
+  (`src/agent/claude.go:107,124-126,158`). By the comment on `Task.Sandboxed` (`src/agent/agent.go:111`) th  confines the CLI's Bash to writes in the clone and the temp folder with no network; the enforcement is
+  the CLI's, and nothing in this repository tests it.
+- That setting is for Bash. The fix tasks also give the agent `Edit` and `Write` (`run.go`, `files`); the
+  bench sets no path rule for them (the deny list is git commands and `Read` of the lake), so what stops
+  an edit outside the clone is the CLI, not this code. The claude process itself has the bench's
+  environment, filtered (`childEnv`), including the login or `CLAUDE_CODE_OAUTH_TOKEN`.
+- That was the state before the next section: the grader ran `bash -c <the task's test command>` with the
+  bench's whole environment, as the bench's user, with network. It is now run as the next section lists.
+- The scratch gateway has no identity and no sign-in on loopback; any local process of the same machine
+  can call its MCP while it runs. It holds only the cut. The run sends no write token, so a write is refused
+  (`run.go` notes `function_call` is a write on a loopback gateway without identity).
+
+### What the host arm confines and what it does not (PR 1373, 2026-12-09)
+
+Asked: stop the grader from running agent-edited code with the bench's environment, the network and the
+user's files; narrow what the claude child gets; say where the arm may run. A security read held the first
+version because its grader still saw the whole home, and this section replaces its summary with a plain list.
+The word "hardened" is not used: each line below is a fact from the code or a run, or it is listed as not
+confined.
+
+Confined, for the grader (the test command and the prefetch, `src/bench/history/grader.go`, view by
+`src/internal/confine`):
+
+- Environment: an allow list (`graderEnv`): `PATH` (the resolved toolchain's folders, then
+  `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`), a fresh `HOME` and `TMPDIR` next to the clone (deleted after
+  the run), the toolchain's own `GOROOT` or `RUSTUP_HOME`, the toolchain names of the language, the task's
+  `test_env`, and the language's fixed settings (`GOPROXY=off`, `UV_OFFLINE=1`, `CARGO_NET_OFFLINE=true`, a
+  fresh `CARGO_HOME`). No `MISE_*` name passes (the first version passed `MISE_DATA_DIR` and
+  `MISE_CONFIG_DIR`).
+- Files, Linux (`confine_linux.go`): `bwrap` (bubblewrap, the tool Claude Code's own Linux sandbox uses) with
+  user, mount, pid, IPC and UTS namespaces, no capability, no new privileges. The root is a tmpfs. In it:
+  `/usr`, `/bin`, `/sbin`, `/lib*` read-only (a link such as `/bin` is made again); the `/etc` entries of
+  `etcEntries` only (loader, accounts, name resolution, certificates); a `/proc` of the new pid namespace; a
+  basic `/dev`; an empty writable `/tmp`; the clone and the grader's `HOME` read-write; the toolchain
+  read-only. Not in it: `/home`, `/root`, `/run`, `/var`, `/mnt`, the user's home, the user's mise folders.
+  A toolchain folder that is or holds the user's home (from `$HOME` and the account database) is refused
+  (`View.Clean`).
+- Files, macOS (`confine_darwin.go`): `sandbox-exec` with `(deny file-read-data)(deny file-write*)` and allows
+  for the system folders, the toolchain and the clone and `HOME`; writes only to the clone, `HOME` and
+  `/dev/null`, `/dev/tty`, `/dev/fd/`. The root folder itself can be listed.
+- Network: closed by default (a new network namespace on Linux; `(deny network*)` on macOS); the bench
+  refuses to start a fix task where `CheckGraderNetwork` fails. Linux: a pathname unix socket outside the view
+  (`docker.sock`, the ssh agent's) is not in the view, so it cannot be reached; an abstract socket belongs to
+  the network namespace.
+- Toolchain: resolved once at setup, before any agent (`resolveToolchain`): `mise which <tool>` run in the
+  clone when mise is installed, else the `PATH` lookup; a mise shim is refused. Only the folders of the
+  resolved tools are on the grader's `PATH` and in its view, read-only. `GOROOT` comes from `go env GOROOT`;
+  `RUSTUP_HOME` from the environment or `rustup show home`.
+- `-grader-network-open`: prints a `WARNING` at start, and every record of that run has
+  `grader_network_open: true` (`Record`). The files stay confined; the network is the host's, so loopback
+  services and abstract unix sockets of the host are reachable.
+- Setup check (`CheckGraderConfinement`, run by `setupGrader`): a canary in a temp folder outside the view can
+  be neither read, listed nor written by a command run the way the grader is run, and the clone can be
+  written. Where it fails the run is refused.
+
+Confined, for the claude child: nothing is confined by a view. Instead the run is refused unless the bench
+runs as a user whose home is the bench's own (`checkBenchHome`, `-bench-home`; the rules below are replaced by
+the 2026-12-09 second-read update at the end of this document: exact home, no exemption, every fix run). It holds when: `-bench-home` is an absolute existing folder;
+`$HOME` and the account database's home are both under it (symlinks resolved); `CLAUDE_CONFIG_DIR` is set and
+under it; and none of `.ssh`, `.aws`, `.gnupg`, `.netrc`, `.git-credentials`, `.config/gh`, `.config/gcloud`,
+`.config/git/credentials`, `.docker`, `.kube`, `.npmrc`, `.azure`, `.claude`, `.claude.json`, `.codex`,
+`.config/claude`, `.local/share/keyrings` exists in either home (a `CLAUDE_CONFIG_DIR` that is itself
+`~/.claude` is the bench's own and allowed). The other option, giving the claude child the grader's view, was
+not built: on a Linux test host a `bwrap` started inside a `bwrap` view fails ("No permissions to create new
+namespace", 2026-12-09), and the CLI's Linux sandbox is bubblewrap; the subscription sign-in with only
+`CLAUDE_CONFIG_DIR` visible was not tried. The claude child still gets the filtered environment of before
+(`childenv`, minus `SSH_AUTH_SOCK` and `CLAUDE_CODE_OAUTH_TOKEN` through `agent.Task.DropEnv`). `Edit` and
+`Write` stay governed by the CLI, with no path rule from this code.
+
+Not confined:
+
+- The claude child's files, network and processes (see above); the scratch gateway (loopback, no identity).
+- CPU, memory, process count and disk of the grader: no limit beyond the test timeout (`fixTestTimeout`).
+- With `-grader-network-open`: the network. On macOS also: file names and sizes outside the view stay visible
+  (`file-read-metadata` is allowed), and everything the profile does not name (Mach services, signals,
+  `sysctl`) is open; `sandbox-exec` is deprecated by Apple.
+- Linux needs `bwrap`; without it the grader is refused. On hosts that restrict unprivileged user
+  namespaces with AppArmor, `bwrap` works only if the distribution's profile for it is present (it is on
+  a Linux test host).
+- The toolchain's own files are readable to the grader (read-only), and `mise which` runs once with the
+  bench's environment at setup, before any agent code.
+
+Decided: the first build called the namespaces directly (clone flags, mount, `pivot_root`). On a Linux test host
+(Ubuntu, `apparmor_restrict_unprivileged_userns=1`) it failed twice: exec of `/proc/self/exe` with a new mount
+namespace returned EACCES, and `mount` in the new namespace returned EACCES even with capabilities set.
+`bwrap` works there under its own AppArmor profile, so the Linux view is `bwrap`; the direct code was removed.
+
+Also changed: Pdeathsig fires when the thread that started the child exits, so `procgroup.StartHeld` starts
+the scratch gateway from a goroutine that holds its OS thread until the child ends (`scratchgw.Start`).
+
+Proof:
+
+- Package tests, Linux test host, 2026-12-09, `go test -tags=duckdb_arrow -race -count=1 -p 2
+  ./src/bench/history/ ./src/scratchgw/ ./src/internal/confine/ ./src/internal/procgroup/`: all pass in 65 s
+  with 53 MB in a scratch folder of its own (deleted) and 154 MB added to the existing Go build cache; loopback
+  only; `-race` over a fresh build cache did not fit 2 GB (a build stopped by the run's own disk watch at 1.9 to 2.06 GB, four times, before any test ran).
+- `src/internal/confine`: `TestViewHidesTheHome` (a canary in a fake home outside the view: read, list and
+  write refused, also through a link in the clone and with the network open; controls read and write the
+  clone and `HOME`), `TestViewReadOnlyIsReadOnly`, `TestViewRefusesAFolderThatHoldsTheHome`; Linux only:
+  `TestViewCannotReachAUnixSocketOutside` (socket in a temp folder standing for `docker.sock`: unreachable
+  from the view, reachable without it and when inside the view),
+  `TestViewAbstractSocketFollowsTheNetwork`, `TestViewCommandHasNoPrivilegesAndNoHostProcesses` (no
+  capability, no new privileges, own uid, no `/run`, `/root`, `/var`, few pids).
+- `src/bench/history`: `TestRunGraderHidesTheHome` (through `runGrader`), `TestCheckGraderConfinement`,
+  `TestGraderToolchainIsResolvedNotMise` (no `MISE_*`, no shim folder, `go` runs in the view),
+  `TestGraderEnvIsAnAllowList` (now also sets `MISE_DATA_DIR`/`MISE_CONFIG_DIR`), `TestGraderEnvPerLanguage`,
+  `TestRecordSaysTheGraderNetworkWasOpen`, `TestSetupGraderRefusesWithoutIsolation` (the warning),
+  `TestCheckBenchHome`, `TestSetupBenchHomeAppliesToRealAgentsOnTheHost`.
+- `src/internal/procgroup`: `TestStartHeldOutlivesThreadChurn`: a child with Pdeathsig outlives 200 locked
+  threads that end, and the channel returns its exit when it is killed. It shows the child is not lost to
+  thread churn; it does not show the old code lost it.
+- Mac: the same packages with `-race -count=2` pass; the confine tests run under `sandbox-exec`.
+
+Not proven: a real `claude` run under `-bench-home`; a Python (uv) or Rust prefetch and offline grade under
+the view (the toolchain code for them is untested live, Rust's `RUSTUP_HOME` lookup included); a Linux host
+without `bwrap` (the bench then refuses at setup); a macOS unix-socket proof; the macOS child left by a
+SIGKILL of the bench.
+
+## Update 2026-12-09: CI without bwrap (PR 1373)
+
+Asked: PR 1373 was red on check and check-full. The CI runner has no `bwrap`, so `setupGrader`
+refused ("bubblewrap (bwrap) is not installed") in five flow tests (`TestGradeFix`, three
+`TestFixPeer*` and the refusal-rows test); lint also flagged a dropped exit error in `src/scratchgw`.
+
+Decided: production keeps refusing without real confinement. The grader has one seam,
+the unexported package variables `confineCmd`, `checkConfinement` and `checkNetwork` in
+`src/bench/history/grader.go`; only `_test.go` files replace them (`unconfinedForTest`, which runs the
+command as it is and records that it was asked to confine). No flag, env var or build tag selects it in a
+build. Flow tests (grading, dispatch, cuts, refusal rows, scratch) use the double; the tests about
+confinement use the real one and call `confinetest.SkipOrFail` when the host cannot confine: a loud skip
+naming the confinement CI job, or a failure when `AHTO_REQUIRE_CONFINE=1`. The variable acts in tests only.
+New workflow `.github/workflows/confine.yml` installs the runner's apt `bubblewrap`, lifts the Ubuntu
+AppArmor limit on user namespaces on that throwaway VM, and runs the confinement tests with the variable set.
+The gateway's exit error now goes to its own log.
+
+Proven on the Mac: `-race -count=2` of the four packages passes; with the macOS confiner forced to refuse,
+the flow tests pass, the five confinement tests skip with the reason, and with `AHTO_REQUIRE_CONFINE=1` they
+fail. Not proven: the new workflow on a hosted runner (it runs first in this PR).
+
+## Update 2026-12-09: the second security read (PR 1373)
+
+Asked: a second security read held PR 1373. It confirmed as good: the bwrap argv is a slice (no shell), the
+view is tight, there is no production switch that turns confinement off, the setup fails closed, and the macOS
+profile is not injectable. It found eight problems; this section is what the code does after the fix, each
+line a fact from the code or a run.
+
+1. Bind sources the agent could write (`src/bench/history/grader.go`, `src/internal/confine/confine.go`).
+   The grader's `HOME` used to be `<clone>.home`, beside the clone, and `newView` resolved it with
+   `EvalSymlinks` and bound the target read-write: a link planted there (to `CLAUDE_CONFIG_DIR`, say) went to
+   the grader read-write. Now: each run has a private root (`os.MkdirTemp`, mode 0700, an unpredictable name,
+   made with its symlinks resolved). The prefetch fills `root/prefetch` before the agent. After the agent has
+   run, `graderHomeFor` makes `root/home`: `root/prefetch` is renamed to it after `Lstat` says it is a real
+   folder (a rename moves a planted link as a link, which is then refused), or, with nothing prefetched,
+   `os.Mkdir` makes it and fails when anything is there. The result must be a real folder and equal to its own
+   `EvalSymlinks` (`plainHome`); `HOME/tmp` that is not a real folder is removed and made again. `View.Clean`
+   refuses any read-write path that is itself a symbolic link (`confine.PlainDir`). Not relied on: that the
+   agent cannot write the root. The sandbox of the CLI may or may not allow it; the checks above hold either
+   way. Tests: `TestPlantedHomeSymlinkIsRefused` (a link planted over the prefetched home, a link planted at
+   the home's place, a linked home or clone given to `newView`: the run is refused and a canary in the linked
+   folder is unchanged), `TestPlantedHomeSymlinkNeverReachesTheConfinedGrader` (the same with the real
+   confiner), `TestCleanRefusesASymlinkedReadWritePath`.
+2. The fix's test files were written by the bench's own unconfined process and followed agent-made links.
+   `gradeFix` now calls `writeUnder` (`fix.go`): `Lstat` of every component of the path (a link, a non-folder
+   folder, a non-regular final file, or a file with more than one name is refused), folders made one at a
+   time, and the file opened with `O_NOFOLLOW` (`nofollow_unix.go`; on other platforms the `Lstat` pass is the
+   whole guard). Test: `TestWriteUnderRefusesLinksAndHardLinks` (a link at the test path, a linked folder, a
+   dangling link, a hard link, `..` and absolute paths: all refused, the file outside unchanged, a dangling
+   link's target not made).
+3. `checkBenchHome` (`benchhome.go`) is stricter. `-bench-home /` is refused; `$HOME` and the account
+   database's home must each be exactly `-bench-home` (so it is never a folder above the real home);
+   `CLAUDE_CONFIG_DIR` must be strictly under it and must not be, or be under, any path of the denylist
+   (the old exemption that let `CLAUDE_CONFIG_DIR=$HOME/.ssh` or `.aws` pass is gone, and so is the exemption
+   for `~/.claude`: the bench's sign-in goes in a folder of another name); the denylist now also names
+   `Library/Keychains`, `Library/Cookies`, `.pgpass`, `.pypirc`, `.cargo/credentials(.toml)`, `.env`,
+   `.envrc`, the shell and database history files, `.gem/credentials`, `.config/op`, `.password-store`,
+   `.vault-token`, `.boto`, `.s3cfg`, `.oci`, `.config/rclone`, Terraform credentials, `.m2/settings.xml`,
+   `.config/doppler` and the browser profile folders of Firefox and Chrome on Linux. It runs for every fix
+   run (`setupBenchHome`, called by `Run` and `RunClaudeCode`): a stubbed `NewAgent` and a peer-only run are
+   no longer exempt (tests swap the check through `checkHome`, in `unconfinedForTest` only). Tests:
+   `TestCheckBenchHome` (every entry of the list, as the home's content and as the config folder, also through
+   a link), `TestSetupBenchHomeAppliesToEveryFixRun`.
+   This check is not proof of a dedicated account. It cannot see a credential in a place the list does not
+   name, a file elsewhere that the user can read, the login keychain, a running agent, or an account that is
+   the owner's own with a clean-looking home. The owner still has to run the bench as an account made for it.
+4. Accepted risk, for the owner to see in the run ask and not a pass: the claude child runs as the bench user
+   without a view, so it can read the whole bench home, `CLAUDE_CONFIG_DIR` included, which holds the
+   subscription sign-in; whatever it reads goes to the model API. The run's value does not depend on that
+   being false; it depends on the account holding nothing else. `XDG_RUNTIME_DIR` is now dropped from the
+   claude child's environment (`claudeDropEnv`, and `scrubbedEnv` for `claude auth status`): the CLI does not
+   need the session bus, the gpg agent's socket or the keyring there. Dropping the variable removes the
+   pointer, not the folder (`/run/user/<uid>` can still be opened by path), so this is a reduction, not
+   confinement. Test: `TestBenchDropsSignInExtrasFromClaude`; the agent's own `TestClaudeRunEnvDropsCanaryAndDropEnv`
+   covers `DropEnv`.
+5. macOS. The profile is allow-default plus denies. It does not stop the agent's code reading the
+   environment and arguments of other processes of the same user (`KERN_PROCARGS2`), and the keychain and
+   other services are reachable over mach. No `process-info*` or `mach-lookup` denies were added (not tested
+   on a real run, and the grader needs some mach services). Chosen: the fix family refuses to run for real on
+   macOS (`setupGrader`, `ErrLinuxOnly`, whatever the arm and with or without `-grader-network-open`). The
+   run for issue 1220 is Linux only (bubblewrap with user namespaces). The macOS profile stays in the code
+   for development and its own tests. Test: `TestSetupGraderRefusesNonLinux`.
+6. A killed bench leaving no child. Before: true for the scratch gateway only. Now also for the claude child:
+   `runProcess` (`src/agent/process.go`) sets Pdeathsig through `procgroup.DieWithParent` and starts the CLI
+   with the new `procgroup.StartPinned`, which holds the starting thread until the CLI has been waited for.
+   `StartHeld` is built on it. This applies to every CLI agent run, not only the bench's. The Linux grader's
+   `bwrap` has `--die-with-parent`. On macOS, where Pdeathsig does not exist, a SIGKILL of the bench can leave a
+   claude child behind; since the fix family does not run there for real (point 5), this is stated and not
+   fixed. Tests (Linux, run in the confinement job): `TestPinnedChildDiesWithAKilledParent`
+   (`src/internal/procgroup`) and `TestCLIChildDiesWithAKilledHost` (`src/agent`): a host process is killed
+   with SIGKILL and the child it started is gone. They were not run on the Mac (they are Linux only).
+7. `mise which` against an agent-edited clone. `toolchainOf` now refuses to resolve a toolchain after the
+   agent has run or after `setupGrader` has resolved every language (`sealToolchains`; `ErrToolchainSealed`);
+   a toolchain resolved at setup is still served from the cache. `runFix` seals before the agent starts.
+   Test: `TestToolchainIsNeverResolvedAfterTheAgent` (a planted `mise` on the `PATH` is never run).
+8. CI (`.github/workflows/confine.yml`). The paths filter now covers every package the tests build
+   (`go list -deps -test` of the five packages: `src/bench/history` links most of `src`, so it is `src/**`,
+   `sdk/go/**`, `migrations/**`, `skills/**`, `third_party/**`, plus `go.mod`, `go.sum`, `mise.*`). The job
+   runs whole packages, with no `-run` list: `./src/internal/confine/...`, `./src/internal/procgroup/`,
+   `./src/scratchgw/`, `./src/agent/`, `./src/bench/history/`, with `AHTO_REQUIRE_CONFINE=1`. The
+   `|| true` on the sysctl is gone; the step ends by proving `unshare --user --map-root-user true` and
+   `bwrap --unshare-user --unshare-net --ro-bind / / true` work, and fails the job if not. The whole
+   `src/bench/history` package takes 36 s on the Mac (2026-12-09, `-count=1`). A `.github/` change needs a
+   workflow audit; this one has not had it yet.
+
+Proof, Mac, 2026-12-09: `go test -tags=duckdb_arrow -race -count=2` of `./src/bench/history/ ./src/scratchgw/
+./src/internal/confine/ ./src/internal/procgroup/ ./src/agent/`, and golangci-lint on those packages (results
+in the PR). Not proven: the two Pdeathsig tests and the real-bwrap tests on Linux before the confinement job
+runs them; a real `claude` run under `-bench-home`; what the CLI's own sandbox lets the agent write.
+
+## Update 2026-12-09: the third security read (PR 1373)
+
+Asked: a third read held PR 1373 narrowly. Confirmed fixed: the grader's home after the agent, the
+`writeUnder` links, Linux-only real runs, the toolchain seal and `StartPinned`; the workflow audit passed.
+Three rounds showed that an unconfined agent on a shared account cannot be made safe by denylists, so the
+direction changed: a real fix run now REQUIRES a dedicated account, and the denylist is only defence in depth.
+
+Found and decided, each line a fact from the code or a run:
+
+0. `.github/workflows/confine.yml` paths now include `docs/bench-baseline.md` (a test reads it). Re `StartPinned`:
+   the children it starts (the scratch gateways, the agent CLIs) have Pdeathsig tied to the thread that started
+   them (`procgroup/hold.go`); the exec of a gateway restart (ADR 0069) is expected to end them, see the line
+   added to that ADR (not run here).
+1. The account (`benchhome.go`, `checkAccount`, called for every fix run by `setupBenchHome`): refused unless
+   (a) `$HOME` and the account database's home are exactly `-bench-home`; (b) the home holds only an
+   ALLOWLIST (`homeAllowed`, below) plus the bench's own files (`-work`, `-out`, `-scratch-lake`, `-lake`,
+   `-peer-lake` when under the home) plus `CLAUDE_CONFIG_DIR` (strictly under the home); an unexpected entry is
+   refused by name, and an allowed entry that is a symbolic link is refused; (c) the account has no group but
+   its primary one (`os/user` `GroupIds` and `os.Getgroups` both, `checkBenchGroups`); (d) every XDG variable
+   the claude child gets (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`;
+   `XDG_RUNTIME_DIR` is dropped) is unset or resolves under the home, and has no `ahto` folder under a data or
+   config home (`checkXDG`). The denylist `credentialPaths` stays and now also names `.local/share/ahto` (node
+   key, admin key, write-token file), `.config/ahto` and `.inorbit`; it runs before the allowlist.
+   Allowlist entries (relative to the home; each covers what is under it): `.bashrc`, `.bash_logout`,
+   `.profile` (what `useradd -m` copies from /etc/skel), `.local/bin`, `.local/share/mise`, `.config/mise`,
+   `.cache/mise`, `.cache/go-build`, `.cache/uv`. Tests: `TestBenchHomeAllowlist` (fake homes: every allowed
+   entry passes; `notes.txt`, `Documents/`, other folders under `.config`, `.local/share` and `.cache`,
+   ahto's key and config, `.inorbit`, a stray `work/` are each refused by name; a link at `.local/bin` is
+   refused; an own path elsewhere adds nothing), `TestBenchGroups`, `TestBenchXDG`,
+   `TestCheckAccountRefusesThisUser`, `TestCheckBenchHome` (the denylist rows, now with the new paths).
+2. Hard links: `gradeFix` first calls `refuseHardLinks` (`fix.go`): a walk of the whole clone, `.git` included,
+   that refuses any regular file with more than one name. Test `TestHardLinkInCloneIsRefused` (the test
+   command never runs; the file outside keeps its content; a clean clone is graded).
+3. A fix run's trace keeps the calls and drops what the tools printed (`execute`, `run.go`); the results file
+   of a run with a fix task is opened 0600 and chmod-ed to 0600 when it existed (`openResults`, also for
+   `RunClaudeCode`). Tests `TestFixTraceDropsToolOutput`, `TestResultsFileModes`.
+4. `RunClaudeCode` refuses any fix task (it ran the agent in shared clones and ran git on them
+   afterwards, with no prefetch, no grader view and no account check). Every git the host runs in a folder goes
+   through `safeGit` (`gitsafe.go`; `gitOut` and `gitDir` were two copies and now use it): `-c
+   core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.external= -c core.attributesFile=/dev/null` and
+   more, no global or system config, an environment of PATH and the locale, no optional locks. Filters and
+   textconv have no flag that names them, so `checkCloneConfig` refuses a clone whose own `.git/config` holds a
+   key `git init` does not write (read with `git config --file`, which runs nothing from the repository), in
+   `gitOut` and in `checkClone`. The calls found by grep: `gitOut` (`makeClones`, `checkClone`, both
+   clones of the non-fix arms), `gitDir` (the mirror and the cut), `git clone` of a clean clone (`runFix`,
+   `gradePatch`; their source is the bench's own clone the agent never touched), `git show` on the mirror
+   (`gradeFix`). Test `TestPlantedFsmonitorNeverRuns` (a planted `core.fsmonitor` and a planted clean filter,
+   each writing a canary: neither runs; a control showed that a plain `git status` runs the monitor) and
+   `TestClaudeCodeRefusesFixTasks`.
+5. `scratchgw.KillStale` kills only a process that matches the pid file in full: the pid file now holds the
+   pid, the process start time (`ps -o lstart=`), the `--listen` address and the folder; the process must
+   have started at that time, its command line must be exactly `<bin> serve --listen <that address>
+   ...`, and its working directory (which is the scratch folder, `cmd.Dir`; `ahto serve` takes the folder from
+   its environment and has no folder argument, so the working directory is where it shows) must be that
+   folder. What cannot be told is not killed. Test `TestKillStale` (a decoy that is this binary run as
+   `serve --listen <same address>` in another folder is not killed; nor a bare-pid file, nor a wrong start
+   time, address, folder or binary name; the real stale child is).
+6. `writeUnder` takes an `Lstat` of the root first (`TestWriteUnderRefusesRootLink`). `newView` verifies the
+   toolchain folders against the real paths recorded at setup (`toolchain.pin`, `verify`;
+   `TestNewViewVerifiesToolchain`). Parallel: a fix run is forced to `-parallel 1` (`serialForFix`, printed
+   at start; `TestFixRunsSerially`). This was chosen over a root per task that others cannot name because the
+   agents share one user, so no folder is unnameable to a sibling.
+7. The bench's own environment: `/proc/<pid>/environ` holds the environment the process started with and Go
+   cannot rewrite it, so a fix run starts by executing itself again (`syscall.Exec`) with `childenv.Tools` plus
+   `CLAUDE_CONFIG_DIR` and the graders' names (`benchenv.go`, `scrubOwnEnv`; never in a test binary). A secret
+   name, `AHTO_WRITE_TOKEN` and `SSH_AUTH_SOCK` do not pass; the write token is read from the file beside the
+   lake. Test `TestBenchEnvScrub` (the pure environment and the exec seam; the real exec is not run in a test).
+   The accepted-risk list is below.
+
+Accepted risk, complete (the owner sees it in the run ask; it is not a pass). The claude child of a fix run is
+not confined by a view. As the dedicated account it can:
+- write anywhere the account can write, including PATH shims and files the bench later runs unconfined
+  (the ahto binary and the claude binary if the account owns them: install them root-owned);
+- read the bench's own files: the sign-in (`CLAUDE_CONFIG_DIR`), the work, scratch and result folders and the
+  lake the bench reads, which holds the fix commits (the CLI's `Read` deny rule is the only guard for the
+  plain arm); what it reads goes to the model API;
+- read `/proc/<pid>/environ` and the command lines of the bench and of every process of the account (the
+  bench's environment is scrubbed at start, its arguments are not);
+- reach every loopback gateway, the scratch ones and any real one on the host, over the open network;
+- open `/run/user/<uid>` by path (`XDG_RUNTIME_DIR` is only dropped from its environment);
+- use a docker socket that is world-accessible (the account has no groups, so a group-owned one is closed);
+- read every world-readable file of other users;
+- use the network without limit: the CLI needs it, and its sandbox's rules are the CLI's, not ours;
+- run the repository's own code with the network at prefetch (`go mod download`, `uv`, `cargo fetch`), before
+  the agent, in the grader's view but with the network open.
+
+Proof, Mac, 2026-12-09: `go test -tags=duckdb_arrow -race -count=2 ./src/bench/history/ ./src/scratchgw/
+./src/internal/confine/... ./src/internal/procgroup/ ./src/agent/` pass (history 89 s); golangci-lint on
+`src/bench/history/...` and `src/scratchgw/...`. Not proven: the real `syscall.Exec` scrub on a fix run;
+`checkAccount` as a real dedicated account (no such account exists; the tests use fake homes); the Linux
+confinement job at this head.
+
+Draft owner steps for the Linux bench host (nothing is created; it needs an approved ask first):
+1. Create user `ahtobench`: `useradd --create-home --home-dir /home/ahtobench --shell /bin/bash
+   --user-group ahtobench` (no `-G`), `chmod 0700 /home/ahtobench`, `passwd -l ahtobench`, no sudoers entry, no
+   ssh keys. Check `id ahtobench` shows only its own group.
+2. Install, root-owned and read-only for it: the ahto binary at `/opt/ahtobench/bin/ahto` (also
+   `-scratch-bin`), the claude binary at a root-owned path it can run, `bwrap` (already at /usr/bin/bwrap).
+   Toolchains (go, uv, cargo): root-owned folders it can read, or a per-user mise under
+   `/home/ahtobench/.local/share/mise` and `.config/mise` (allowlisted).
+3. The owner signs in as that user: `sudo -iu ahtobench`, `export CLAUDE_CONFIG_DIR=$HOME/claude-signin`, then
+   the claude subscription sign-in. The folder is not named `.claude` or `.config/claude` (those are denylisted).
+4. Start as that user with `XDG_*` unset: `ahto bench history run -bench-home /home/ahtobench -work
+   /home/ahtobench/bench-work -out /home/ahtobench/bench-out/fix-runs.jsonl -scratch-lake
+   /home/ahtobench/bench-scratch -scratch-bin /opt/ahtobench/bin/ahto -only fix ...` (the lake and the tasks as for
+   any run).
+5. Remove afterwards: end its processes (`pkill -u ahtobench`), `userdel -r ahtobench`, delete `/opt/ahtobench`,
+   check `find / -xdev -nouser` and `getent passwd ahtobench` are empty.
+
+## Update 2026-12-09: the fourth security read (PR 1373)
+
+Asked: a fourth read found the code close (pass with narrow fixes) and the owner ask not ready. Six points,
+one head. Each line is a fact from the code or a test run on the Mac.
+
+1. Privilege (`benchguard.go`, `checkPrivilege`, called by `checkAccount` in `benchhome.go`): the account is
+   refused when its uid or euid is 0, when `CapEff` in `/proc/self/status` is not zero (a status with no
+   `CapEff` line is refused too), or when `sudo -n true` succeeds (`sudoSucceeds`; no `sudo` on PATH is
+   fine). Tests `TestCheckPrivilege`, `TestSudoSucceedsRunsSudo` (a fake `sudo` that checks its arguments).
+2. What the bench runs outside a view (`checkExecPaths`, `execPaths`, `recheckHome`): every PATH entry, the
+   bench binary, `-scratch-bin` and the programs found for `git`, `bwrap`, `bash`, `mise` and the claude
+   binary are refused when the running user owns or may write the file or any folder above it, and a
+   relative or empty PATH entry is refused. Install them root-owned. The allowed home entries `.local/bin`,
+   `.local/share/mise` and `.config/mise` are walked in full (`checkTree`): no socket, FIFO or device, no
+   set-uid or set-gid file, no link that does not resolve inside the home; under `.config/mise` a config
+   with `exec(`, `[hooks`, `_.source`, `_.file`, `_.path` or `[plugins` is refused (a denylist, best
+   effort). At setup the bench also snapshots `.local/bin`, `.config/mise`, `.bashrc`, `.bash_logout` and
+   `.profile` (content hash, mode, link target). Before each task (`prefetchFix`, which runs first for
+   every fix task, the scratch gateway start in `runFixScratch`, and `gradeFix`) `recheckHome` repeats the
+   account and executable checks and compares the snapshot: a planted `git`, `bwrap` or `mise`, or a changed
+   binary or config, refuses the task. Tests `TestCheckExecPaths`, `TestExecPathsNamesWhatTheBenchRuns`,
+   `TestHomeExecEntriesAreWalked`, `TestRecheckHomeCatchesAPlant`.
+3. Grading (`fix.go`): `refuseHardLinks` also refuses a socket, FIFO or device, and `gradeFix` walks the
+   run's HOME root (prefetch and grader HOME) as well as the clone. Before any walk, `gradeFix` calls
+   `refuseOtherProcesses` (`scanLeftovers`, reads `/proc/<pid>/status`): any process of the uid that is not
+   the bench, a descendant of it (the scratch gateway) or a zombie refuses the grading, so a `setsid`
+   leftover cannot plant after the walk; an unreadable or empty `/proc` refuses. Tests
+   `TestRefuseHardLinksSpecialFilesAndHome`, `TestScanLeftovers` (a fake `/proc`), `TestScanLeftoversReadsTheRealProc`
+   (Linux only; skipped on the Mac).
+4. Clone config (`gitsafe.go`, `checkCloneConfig`): refuses any top-level entry of `.git` that git does not
+   write (`cloneEntries`: so `commondir`, `gitdir`, `worktrees`, `modules`, `shallow` are refused) and
+   `objects/info/alternates` and `http-alternates`. `GIT_COMMON_DIR`, `GIT_DIR`, `GIT_OBJECT_DIRECTORY` and
+   `GIT_ALTERNATE_OBJECT_DIRECTORIES` never reach a bench git: `safeGitEnv` is an allow list of `PATH`,
+   `LANG`, `LC_*`. A real `git clone` writes `remote.origin.url` and `remote.origin.fetch` (and
+   `branch.<n>.remote`/`merge` for a source with a branch): they are now allowed and a test makes a real
+   `git clone` of both kinds of source and passes it. Call sites of `checkCloneConfig`: `checkClone` and
+   `gitOut` (`run.go`), which see the clones made by `git init` + fetch (`cloneAt`) and the claude-code arms'
+   clones; the fix run's `git clone` copies (`runFix`, `gradePatch`) are not passed through it today.
+   Test `TestCheckCloneConfigAcceptsGitCloneAndRefusesRedirects`.
+5. Validity: can the agent read the fix commits it is graded on? In the clone it works in, no: the clone is
+   made at the base (`cloneAt` fetches the base only) and copied with `git clone --no-hardlinks`; the fix
+   commit is not in either, there are no refs and no alternates. In the lake's mirror (`<lake>/git/<id>.git`),
+   yes for any process of the same account that can read the lake folder: the test reads the fix from the
+   mirror with a plain `git`. Evidence: `TestFixCommitIsNotInTheCloneButIsInTheMirrorTheAccountCanRead`
+   (`git cat-file -e <fix>` fails in the pin clone and the run copy; `cat-file -p <fix>` works in the
+   mirror). The plain arm's only guard is the CLI's `Read(/<lake>/**)` deny rule (`files`, `run.go`), which this
+   code does not test against a real `claude`; the scratch and peer arms serve a lake cut at the base
+   (`CutLake`, `ProbeServed`), but the full lake still sits on the host. So the owner step "the account
+   cannot read the full lake" is what makes the result valid; until then the bench result is not proof.
+   Also: `childenv.Tools` is an allow list (`childenv.go:44`: `Build(parent, keep)` keeps only the names in
+   `Base` and `Toolchain`, then drops names that read as a secret); `GO*` and `MISE_*` are prefix patterns, so
+   any `GO...` or `MISE_...` variable of the bench passes.
+
+Accepted risk, additions (the earlier list stays):
+- the write-token file beside the lake is readable by the account;
+- the open network reaches the LAN and cloud metadata addresses;
+- set-uid binaries of the host and the kernel's user-namespace surface are available to the account;
+- no CPU, memory or disk limit for the account;
+- processes, cron and `at` jobs the agent starts may outlive a task (the bench refuses to grade while one
+  is alive, but does not stop it from being made);
+- `/tmp` is shared with other users of the host;
+- whatever the agent reads from the lake goes to the model provider;
+- `/proc/<bench pid>/mem` is readable by the same uid where `ptrace_scope` is 0;
+- the toolchains under `.local/share/mise` and the caches `.cache/go-build`, `.cache/uv`, `.cache/mise` are
+  writable by the account; only their shape (toolchains) is checked, not their content;
+- the validity point above: the plain arm relies on a deny rule for the full lake.
+
+Owner steps, additions (R = needs root; N = no root):
+- R: an nftables rule blocking the account's loopback egress except the scratch gateway's port (the owner's
+  gateway and the model server listen on 127.0.0.1).
+- R: `hidepid=2` on `/proc` (or the equivalent), so the account does not see other users' processes.
+- R: a size-limited filesystem or a quota for the home and work folders.
+- R: start the bench with `systemd-run` with `MemoryMax`, `CPUQuota` and `TasksMax` set.
+- R: linger off for the account (`loginctl disable-linger`), the account in `/etc/cron.deny` and
+  `/etc/at.deny`.
+- R: a private `/tmp` for the unit (`PrivateTmp=yes`); a private primary group (`useradd --user-group`).
+- R: `sudo -l -U ahtobench` must show nothing; check and report it.
+- R: the home mounted `nosuid`.
+- R: a root-owned PATH: the bench and scratch binaries, claude, `git`, `bwrap`, `mise` and every PATH folder
+  owned by root and not writable by the account (the bench now refuses otherwise).
+- R: the lake readable by root only, if the bench can be given a copy for the account (the validity point);
+  until it is, say so in the ask.
+- N: run the bench as that account only through a system unit, not a login shell, so there is no user manager
+  or other process of the account besides the bench.
+
+## Why not the microVM (design answer, 2026-12-10)
+
+Asked (coordinator, for PR 1373, held five times on host confinement): why does the agent arm not run in
+the Firecracker microVM that ahto already has for dispatched runs (RFC 0030), with a lake cut at the base
+copied in and the grader outside reading only the patch? What does it cost, and do the host checks then
+shrink to a few? Read on branch head 370ff1b7, 2026-12-10. Docs only; nothing was run, no model, no host.
+
+### (a) Can the existing sandbox run the agent arm as is?
+
+Mostly yes. The VM arm already exists for the with-ahto arm (`dispatchFix`, `fix.go:212`; `DispatchFix`,
+`fixdispatch.go:203`): the VM gets the base tree, the CLI runs there, a patch comes back, and the bench
+applies it to a clean clone and grades outside (`gradePatch`, `fixdispatch.go:272`). What is missing:
+
+- Entry needs an identity. A run with `on` set goes through `dispatchTo` (`service.go:148-157`); the peer's
+  `Dispatch` refuses a call with no signed-in person (`dispatch.go:356`); with `on` empty there is no
+  sandbox (`service.go:148-157`). So the VM needs a peer identity (p2p, node key), which review 3 of this PR
+  rejected for the scratch gateway (section "The scratch gateway for the host arm"). The smallest missing
+  piece is a local, identity-free sandbox run (same `sandboxRun`, `sandboxed.go:129`, no `on`); it is not
+  built and is a new surface on the gateway.
+- Agent CLI in the guest: `scripts/sandbox-npm/package.json` pins `@anthropic-ai/claude-code` 2.1.332 and
+  `scripts/sandbox-npm/bin` puts `claude` on PATH; `scripts/sandbox-image.sh:3` says the root has git, node,
+  npm and the guest agent. Present when the image is built with `AHTO_SANDBOX_NPM`.
+- Toolchains are NOT in the guest: no go, uv or cargo (`sandbox-image.sh:3`), and the guest reaches the model
+  API only (`sandboxed.go:185-186`, `dispatch.go:168`). The fix agent "edits the clone and runs the tests
+  itself" on the host (`run.go:623`, with a prefetched HOME, `grader.go:227`). In the VM it could not run
+  `go test`, `pytest` or `cargo test`, so the task changes. Both arms must run in one environment or the
+  comparison is not fair; this is the largest cost.
+- Sign-in: the credential never enters the VM. The peer's gateway holds an API key or the `setup-token`
+  OAuth token (`dispatch.go:607-624`) and the egress route adds it on the host; the guest gets a per-run
+  token (`sandboxed.go:304-309`; RFC 0030 "The real claude run", 2026-12-01: checked live). No sign-in
+  flow runs in the VM. Terms risk of using a subscription token this way: this repo holds no study or
+  document on it (searched atlas and docs for terms, setup-token, usage policy: none), so it is not assessed
+  here; ask Legal before a published run. An API key avoids the question.
+- Egress to the model API: done. The gate allows `api.anthropic.com` plus the peer's `egress_hosts`, no
+  wildcards, no IPs (`sandboxed.go:185-186`, `dispatch.go:168`, RFC 0030 "The peer's checks").
+- Lake cut at the base commit: `CutLake` (`fixdispatch.go:157`) cuts a bare mirror at the base, crawls and
+  derives it, and `NoLeak`/`NoLeakLake` (`fixdispatch.go:121,136`) refuse a cut that holds the fix. A lake
+  is not copied into the VM: the guest reaches the cut through the gate's `/ahto/` MCP route to a gateway
+  on the host (`sandboxed.go:595-614`; RFC 0031 "Serving the per-task lake"), because the image has no ahto
+  gateway or DuckDB. The plain git tree comes from `fetchTree` (`sandboxed.go:535`): depth-1 fetch by URL at
+  the base commit, `git archive`, so no later commit exists in the guest by construction.
+- Return only the patch: yes. `git diff --cached --binary <base>` in the guest (`sandboxed.go:245`),
+  `Patch.Check` for sha256 and base (`sandboxed.go:490`), `ApplyIn` on a clean clone (`fixdispatch.go:294`).
+  `ApplyIn` refuses special modes and checks symbolic links (`src/workspace/check.go:49-66,108`).
+
+### (b) Cost
+
+- Boot: 199 ms median (198 to 205 ms, 5 boots) and 204 ms (194 to 226 ms) with the real image (RFC 0030
+  "Timings", "The real claude run", 2026-12-01). A trivial real run took 5.36 s queued to finished, 2.89 s to
+  the first tool call, with the GitHub fetch on the peer included. No number exists for a real fix task in a
+  VM or for a go-sized tree. Defaults are 512 MiB, 1 vCPU, 1 GiB work (`provider.go:17-19`); a copy-in is
+  capped at 64 MiB (`wire.go:40`).
+- Cuts: 1.2 s and 160 KB for a two-commit repository (section "A fix task through the dispatch"); real
+  repositories not measured. A per-task cut is already what the scratch arm does.
+- KVM: the provider needs `/dev/kvm` and a Linux host (`preflight.go:39,56-79`); RFC 0030 records a Linux
+  test host with KVM (lines 341, 876). The owner's Mac cannot run it (RFC 0031 option (c), "the Mac cannot
+  run it"). Whether the bench host is that host is not stated in the repo.
+- Plain-git arm in the same VM: not possible as built. The tar has no `.git`; the guest runs `git init` and one
+  `base` commit (`sandboxed.go:217-226`), so `git log` shows one commit, but the plain arm is "a clean clone
+  at the pin and read-only git" with its history (`run.go:31-32`, `79-83`). It needs a history bundle of the
+  base and its ancestors copied in (the 64 MiB cap applies) and a setup step that unpacks it; not built. The
+  with-ahto arm in the VM today also has less git history than the host arm, which biases the comparison; a
+  point against moving only one arm.
+
+### (c) Which host checks go and which stay (from the code)
+
+Gone, because no agent code runs as the bench's user (about 790 lines plus tests):
+
+- `checkAccount`, the home allowlist, groups, XDG, `checkBenchHome` (`benchhome.go:79,185,228,247,306`);
+- `checkPrivilege` (`benchguard.go:64`); `checkExecPaths`/`execPaths` for the agent's PATH, claude and the
+  bench's own binaries (`benchguard.go:93,137`), `recheckHome` and the home snapshot (`benchguard.go:224,298`);
+- `refuseOtherProcesses`/`scanLeftovers` (`benchguard.go:396`), the hard-link and special-file walks
+  (`fix.go:303`), `scrubOwnEnv` (`benchenv.go:41`), the claude `DropEnv`, the Pdeathsig pin for the CLI.
+- `safeGit` and `checkCloneConfig` (`gitsafe.go:41,71`) for fix tasks: the clone is never touched by an
+  agent. They stay while the other families run the agent on the host.
+
+Stay:
+
+- The grader view: it runs the patched repo's tests on the host (`grader.go:290,381,424`, `confine` package),
+  the env allowlist and toolchain resolution (`grader.go:72`, `toolchain.go:100,193`), the network check.
+  Unless grading also moves into a VM with a toolchain image, which does not exist.
+- `writeUnder` for the fix's test files (`fix.go:255`): cheap, keep.
+- `NoLeak`, `NoLeakLake`, `CutLake`, `ProbeServed`, the scratch gateway lifecycle (`scratchgw`).
+
+So the checks shrink to about three groups: grader view, leak and probe guards, and the scratch gateway. The
+PATH, toolchain-of-the-agent, hard-link, leftover and exec-path classes go away; the grader's own toolchain
+class stays.
+
+### (d) The validity hole
+
+Confirmed, with a caveat. `TestFixCommitIsNotInTheCloneButIsInTheMirrorTheAccountCanRead`
+(`benchguard_test.go:457`) shows the fix is absent from the clone and readable in the lake mirror with a
+plain `git`. The only lake guard for the plain arm is `Read(/<lake>/**)` (`run.go:630`); `filesDeny`
+(`run.go:79-83`) denies git subcommands only, so `cat`, `git --git-dir=<mirror> show` and `find` in Bash are
+not covered by this code. Whether the CLI applies a Read deny to Bash is not tested here (RFC 0031, fourth
+read, point 5); the reviewer's reading is plausible and not refuted. In the VM design the guest holds the
+base tree only (`sandboxed.go:535`, depth 1), the MCP route is pinned to the cut and probed
+(`ProbeServed`, `agent.MCPUpstream`), and no host path is mounted (RFC 0030 "The run on the peer"), so the
+hole closes for the VM arm. It stays open for any arm left on the host.
+
+### (e) Recommendation
+
+Both, in this order. Keep the host arm for PR 1373 (it is built, and the other families need it), but state
+that a host result is not proof of validity until the lake is unreadable to the account (already the
+fourth-read owner step). Build the VM arm next as the arm that can be proven. Smallest first step: one
+identity-free local sandbox run of the fix task (no `on`, no MCP), plain tree at base, no tests inside, patch
+out, graded by the existing `gradePatch`, to measure the real per-task time; then decide on the toolchain
+image (go first: one pinned toolchain tar in `sandbox-image.sh`, egress to the module proxy off, prefetched
+module cache copied in) and a history bundle for the plain arm. Until both exist the VM arm answers a
+different question (a fix without running tests), so it cannot replace the host arm. Open owner decisions:
+a local identity-free sandbox entry (a new gateway surface, security read first), the subscription-terms
+question for Legal, and whether both arms move together.

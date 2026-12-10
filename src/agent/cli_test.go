@@ -741,6 +741,44 @@ func TestCLIProxyTokenMasked(t *testing.T) {
 	}
 }
 
+// A claude run gets none of the shell's variables beyond the allow list, and none that
+// Task.DropEnv names: what the CLI's Bash tool sees is the CLI's own environment.
+func TestClaudeRunEnvDropsCanaryAndDropEnv(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("AHTO_TEST_CANARY", "x")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "t")
+	seen := filepath.Join(t.TempDir(), "env")
+	cli := fakeCLI(t, `env > `+seen+"\n"+`printf '{"type":"result","result":"ok","is_error":false,"num_turns":1}\n'`)
+	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: cli, Timeout: time.Minute}, nil, true)
+	if _, err := Collect(ctx, mustRun(ctx, t, a)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(seen)
+	if strings.Contains(string(b), "AHTO_TEST_CANARY") {
+		t.Error("a variable of the shell reached the CLI")
+	}
+	if !strings.Contains(string(b), "SSH_AUTH_SOCK=") || !strings.Contains(string(b), "CLAUDE_CODE_OAUTH_TOKEN=") {
+		t.Fatal("the control: without DropEnv the sign-in variables are passed")
+	}
+	ch, err := a.Run(ctx, Task{Prompt: "x", DropEnv: []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Collect(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(seen)
+	for _, n := range []string{"AHTO_TEST_CANARY", "SSH_AUTH_SOCK=", "CLAUDE_CODE_OAUTH_TOKEN="} {
+		if strings.Contains(string(b), n) {
+			t.Errorf("%s reached the CLI", n)
+		}
+	}
+	if !strings.Contains(string(b), "PATH=") || !strings.Contains(string(b), "HOME=") {
+		t.Error("PATH or HOME is missing")
+	}
+}
+
 // TestClaudeArgsHostileSystem: a system prompt a remote caller sends, even one that reads as
 // flags, is the one argument after --append-system-prompt and adds no flag of its own; the
 // prompt itself goes on stdin, never on the command line.

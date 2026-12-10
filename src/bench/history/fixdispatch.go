@@ -85,6 +85,19 @@ type FixDispatch struct {
 	Clone     string       // a clean clone at Base: each grading works in a copy of it
 	Work      string       // where the copies go ("" the temp folder)
 	Git       git.Settings // how the patch is applied
+	// Prefetch, when set, runs in the clean copy before the patch is applied: what the grader
+	// needs from the network is fetched there, never on code the agent wrote.
+	Prefetch func(ctx context.Context, dir string) error
+	// Drop, when set, is called with the copy's folder after grading, to remove what Prefetch
+	// and the grader made for it (their HOME).
+	Drop func(dir string)
+}
+
+// drop calls Drop, if set.
+func (d FixDispatch) drop(dir string) {
+	if d.Drop != nil {
+		d.Drop(dir)
+	}
 }
 
 // FixResult is one dispatched run, graded.
@@ -99,7 +112,7 @@ type FixResult struct {
 
 // gitDir runs git in dir.
 func gitDir(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput() //nolint:gosec // git with arguments the bench builds
+	out, err := safeGit(ctx, dir, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -261,9 +274,14 @@ func (d FixDispatch) gradePatch(ctx context.Context, ft FixTask, p *agent.Patch,
 	if err != nil {
 		return "", false, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() { _ = os.RemoveAll(dir); d.drop(dir) }()
 	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", "--no-hardlinks", d.Clone, dir).CombinedOutput(); err != nil { //nolint:gosec // git with paths the bench made
 		return "", false, fmt.Errorf("copying the clone: %w: %s", err, shorten(string(out), 200))
+	}
+	if d.Prefetch != nil {
+		if err := d.Prefetch(ctx, dir); err != nil {
+			return "", false, err
+		}
 	}
 	base, _, err := git.ParseOID(ft.Base)
 	if err != nil {

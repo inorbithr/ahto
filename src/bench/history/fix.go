@@ -6,10 +6,10 @@ package history
 // Write, and each run works in its own copy of the clone, because the run changes it.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,39 +35,52 @@ func (b *bench) runFix(ctx context.Context, rec Record, t Task, at agent.Task, a
 	if err != nil {
 		return rec, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() { _ = os.RemoveAll(dir); b.dropHome(dir) }()
 	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", "--no-hardlinks", b.clones[t.RepoID], dir).CombinedOutput(); err != nil { //nolint:gosec // git with paths the bench made
 		return rec, fmt.Errorf("copying the clone: %w: %s", err, shorten(string(out), 200))
 	}
+	if err := b.prefetchFix(ctx, t, dir); err != nil { // before the agent: the grader has no network
+		return rec, err
+	}
 	at.Dir = dir
+	b.sealToolchains() // from here the clone holds the agent's code: nothing is resolved in it any more
 	return b.execute(ctx, rec, t, at, a, nil)
 }
 
-// gradeFix puts the fix commit's test files over the run's copy and runs the task's test
-// command there. It passes when the command exits zero; the answer is what it printed last.
+// gradeFix puts the fix commit's test files over the run's copy (writeUnder: the agent made
+// that folder, so no link in it is followed) and runs the task's test command there. It passes when the command exits zero; the answer is what it printed last.
 func (b *bench) gradeFix(ctx context.Context, t Task, dir string) (string, bool) {
+	// First that no process of the account is left (a setsid leftover of the agent could plant
+	// after the walks), then the account again, then the walks of everything the grader binds
+	// read-write: the clone and the run's HOME folders.
+	if err := refuseOtherProcesses(); err != nil {
+		return err.Error(), false
+	}
+	if err := b.recheckHome(); err != nil {
+		return err.Error(), false
+	}
+	if err := refuseHardLinks(dir); err != nil {
+		return err.Error(), false
+	}
+	b.homeMu.Lock()
+	root := b.homes[dir]
+	b.homeMu.Unlock()
+	if root != "" {
+		if err := refuseHardLinks(root); err != nil {
+			return err.Error(), false
+		}
+	}
 	mirror := mirrorOf(b.f.Lake, t).dir
 	for _, p := range t.Tests {
 		blob, err := exec.CommandContext(ctx, "git", "-C", mirror, "show", t.Fix+":"+p).Output() //nolint:gosec // git with the task's own paths
 		if err != nil {
 			return "no test file " + p + " at the fix: " + err.Error(), false
 		}
-		dst := filepath.Join(dir, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
-			return err.Error(), false
-		}
-		if err := os.WriteFile(dst, blob, 0o644); err != nil { //nolint:gosec // a source file of a clone
-			return err.Error(), false
+		if err := writeUnder(dir, p, blob); err != nil {
+			return "test file " + p + ": " + err.Error(), false
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, fixTestTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", t.TestCmd) //nolint:gosec // the task's own command
-	cmd.Dir = dir
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	return tail(strings.TrimSpace(out.String()), 600), err == nil
+	return b.runGrader(ctx, t, dir)
 }
 
 // FixPeer sends the with-ahto arm (files_git_ahto) of the fix family to a peer's sandbox
@@ -220,6 +233,8 @@ func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, er
 	res, err := DispatchFix(ctx, FixDispatch{
 		Client: b.peer.Client, Peer: b.peer.Peer, Model: b.f.Model, MaxTurns: b.f.MaxTurns,
 		Lake: cut.lake, Mirror: cut.mirror, Clone: b.clones[t.RepoID], Work: b.f.Work, Git: cut.lake.Settings().Git,
+		Prefetch: func(ctx context.Context, dir string) error { return b.prefetchFix(ctx, t, dir) },
+		Drop:     b.dropHome,
 	}, FixTask{ID: t.ID, RepoURL: repoURL(t), Source: cut.mirror, Base: t.Commit, Fix: t.Fix, Prompt: t.Prompt()},
 		func(ctx context.Context, dir string) (string, bool) { return b.gradeFix(ctx, t, dir) })
 	rec.Seconds, rec.Usage, rec.Reply = time.Since(start).Seconds(), res.Usage, tail(res.Summary, 600)
@@ -231,4 +246,78 @@ func (b *bench) dispatchFix(ctx context.Context, rec Record, t Task) (Record, er
 	}
 	rec.Answer, rec.Pass = res.Answer, res.Pass
 	return rec, nil
+}
+
+// writeUnder writes data to the file rel under root as the bench's own user, which owns more
+// than the agent does. The agent made what is under root, so no part of the path may be a
+// symbolic link (Lstat of every component, and the file is opened with O_NOFOLLOW), the folders
+// are made one at a time, and an existing file must be a regular file with one name.
+func writeUnder(root, rel string, data []byte) error {
+	rel = filepath.Clean(filepath.FromSlash(rel))
+	if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%q is not a path under the clone", rel)
+	}
+	if fi, err := os.Lstat(root); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("%s is not a plain folder (a link, or missing); the agent could have replaced it", root)
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	cur := root
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		last := i == len(parts)-1
+		fi, err := os.Lstat(cur)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if !last {
+				if err := os.Mkdir(cur, 0o750); err != nil {
+					return err
+				}
+			}
+		case err != nil:
+			return err
+		case fi.Mode()&os.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symbolic link; the agent made it, so it is not followed", cur)
+		case !last && !fi.IsDir():
+			return fmt.Errorf("%s is not a folder", cur)
+		case last && (!fi.Mode().IsRegular() || hardLinked(fi)):
+			return fmt.Errorf("%s is not a plain file with one name", cur)
+		}
+	}
+	f, err := os.OpenFile(cur, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|noFollow, 0o644) //nolint:gosec // a source file of a clone, opened without following a link
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// refuseHardLinks walks dir and refuses any regular file with more than one name, and anything
+// that is not a regular file, a folder or a symbolic link (a socket, a FIFO, a device). The
+// agent's Bash can hard-link a file of the account into the clone (link(2) needs no write access
+// to the file), and the grader binds the clone read-write, so the file could then be changed
+// through its second name; a socket or FIFO in it could be a way back to a process of the agent.
+// Symbolic links are not followed (the walk does not enter them).
+func refuseHardLinks(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		switch t := d.Type(); {
+		case t.IsRegular():
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if hardLinked(fi) {
+				return fmt.Errorf("%s has more than one name (a hard link): the clone is not graded", p)
+			}
+		case t.IsDir(), t&fs.ModeSymlink != 0:
+		default:
+			return fmt.Errorf("%s is a socket, pipe or device (%s): the clone is not graded", p, t.Type())
+		}
+		return nil
+	})
 }

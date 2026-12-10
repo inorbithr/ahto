@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,6 +43,14 @@ var profile = []string{
 	"source_list_repositories", "source_run_query", "source_get_blame",
 	"source_list_history", "source_get_file", "function_call",
 }
+
+// claudeDropEnv are the variables of the allow list (childenv.Base, agent.claude env) that a
+// bench run's claude does not get: the ssh agent (a way to act as the user elsewhere), a token
+// from `claude setup-token` (the arms use the CLI's own login), and the user's runtime folder
+// (the session bus, the gpg and keyring sockets live there). Dropping the variable removes the
+// pointer, not the folder: the CLI can still open /run/user/<uid> by path, which is one more
+// reason the bench user must be an account made for it (benchhome.go).
+var claudeDropEnv = []string{"SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN", "XDG_RUNTIME_DIR"}
 
 // filesTools are the plain git arms' tools. Bash runs in Claude Code's sandbox: it writes
 // only to the clone and the temp folder, reaches no network and cannot leave the sandbox,
@@ -95,6 +104,8 @@ type Record struct {
 	Error   string         `json:"error,omitempty"`
 	Answer  string         `json:"answer"`
 	Pass    bool           `json:"pass"`
+	// GraderNetworkOpen is true when the run's grader had the network (-grader-network-open).
+	GraderNetworkOpen bool `json:"grader_network_open,omitempty"`
 	// Outcome is "refused" for a run the bench would not start (the peer's lake leaks the fix):
 	// neither a pass nor a fail, left out of the report's stats. Empty is a graded run.
 	Outcome string `json:"outcome,omitempty"`
@@ -126,16 +137,20 @@ func (r Record) key() string { return fmt.Sprintf("%s/%s/%d", r.Task, r.Arm, r.S
 // RunOptions is one bench run: where the lake and ahto's MCP are, which arms, how many
 // seeds, and the model. bench history run and ahto bench run both fill it.
 type RunOptions struct {
-	Lake     string        // the lake, whose mirrors give the clones and the truths
-	MCPURL   string        // ahto's MCP over streamable HTTP
-	Model    string        // the claude model
-	Work     string        // where the clones and the ahto_only folder go; empty is a new temp folder
-	Out      string        // the JSON lines; runs already in it are not run again
-	Arms     []string      // the arms, of Arms
-	Seeds    int           // runs per task and arm
-	MaxTurns int           // tool rounds per run
-	Parallel int           // runs at once
-	Timeout  time.Duration // per run
+	Lake   string // the lake, whose mirrors give the clones and the truths
+	MCPURL string // ahto's MCP over streamable HTTP
+	// ScratchLake, when set, runs the fix family's files_git_ahto arm on this host against a scratch
+	// gateway per run (scratch.go); ScratchBin is the ahto binary it runs, empty is this one.
+	ScratchLake string
+	ScratchBin  string
+	Model       string        // the claude model
+	Work        string        // where the clones and the ahto_only folder go; empty is a new temp folder
+	Out         string        // the JSON lines; runs already in it are not run again
+	Arms        []string      // the arms, of Arms
+	Seeds       int           // runs per task and arm
+	MaxTurns    int           // tool rounds per run
+	Parallel    int           // runs at once
+	Timeout     time.Duration // per run
 	// Claude is the claude agent's settings, such as auth and api_key; the model and the
 	// timeout above win. Zero is the defaults: the signed-in claude CLI.
 	Claude agent.Config
@@ -156,6 +171,14 @@ type RunOptions struct {
 	RunUSD float64
 	// FixPeer sends the with-ahto arm of the fix family to a peer (fix.go); zero keeps the host.
 	FixPeer FixPeer
+	// GraderNetworkOpen says the fix family's grader may use the network. Without it the
+	// grader runs with no network (grader.go) and the bench refuses where that cannot be enforced.
+	GraderNetworkOpen bool
+	// BenchHome is the folder that is the bench user's whole home. A fix task starts the
+	// agent on this host, as this user, so the run is refused unless $HOME and the account
+	// database's home are both under it and no credential folder of the user's is in it
+	// (checkBenchHome).
+	BenchHome string
 }
 
 // writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
@@ -171,6 +194,39 @@ func writeToken(f RunOptions) string {
 		return ""
 	}
 	return lakedir.ReadWriteToken(f.Lake)
+}
+
+// serialForFix is the number of runs at once: 1 when ts has a fix task, else parallel. One agent
+// at a time, because another live agent of the same user could swap a sibling run's folders (its
+// root, home or prefetch) while the bench uses them, and the runs share one user, so no folder
+// is one the others cannot name.
+func serialForFix(ts []Task, parallel int, w io.Writer) int {
+	if hasFix(ts) && parallel > 1 {
+		_, _ = fmt.Fprintf(w, "fix tasks: -parallel %d is set to 1 (agents of one user could reach each other's run folders)\n", parallel)
+		return 1
+	}
+	return parallel
+}
+
+// openResults opens the results file for appending. A file with a fix run in it is the owner's
+// alone (0600, also when it exists): what an agent printed or said in a run on a shared host
+// may quote a file of the account. Other results are made to be shared.
+func openResults(path string, ts []Task) (*os.File, error) {
+	mode := os.FileMode(0o644)
+	if hasFix(ts) {
+		mode = 0o600
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, mode) //nolint:gosec // results; 0600 when a fix run is in them
+	if err != nil {
+		return nil, err
+	}
+	if mode == 0o600 {
+		if err := f.Chmod(mode); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
 }
 
 // ErrCap stops a run before its next run could take the spent dollars past MaxUSD.
@@ -193,6 +249,10 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&o.FixPeer.Gateway, "gateway", protocol.DefaultListen, "the gateway that dispatches to -peer (gRPC address)")
 	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new lake the peer's runs read, cut before each fix; never the -lake")
 	fs.BoolVar(&o.FixPeer.LakeServed, "peer-lake-served", false, "your promise that the peer serves each task's cut from -peer-lake and no other lake; -peer is refused without it (#1355)")
+	fs.StringVar(&o.ScratchLake, "scratch-lake", "", "fix tasks: a folder of your own (mode 0700) where each files_git_ahto run gets its own scratch gateway on this host, with p2p off and no node key, serving the task's cut and nothing else; its folder and process are removed after the run (RFC 0031, issue 1355)")
+	fs.StringVar(&o.ScratchBin, "scratch-bin", "", "the ahto binary the scratch gateways run (default this one)")
+	fs.BoolVar(&o.GraderNetworkOpen, "grader-network-open", false, "fix tasks: the grader's test command keeps the network; without this it runs with none, and the bench refuses where that cannot be enforced")
+	fs.StringVar(&o.BenchHome, "bench-home", "", "fix tasks: the folder that is this user's whole home; the run is refused unless $HOME and the account's home are under it and the home holds no .ssh, .aws, .gnupg, .netrc, .claude or other credential folder, and CLAUDE_CONFIG_DIR is under it")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -274,6 +334,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if len(ts) == 0 {
 		return errors.New("no tasks selected")
 	}
+	if err := scrubSelf(ts); err != nil { // a fix run's own environment is not for the agent to read
+		return fmt.Errorf("starting the bench with a scrubbed environment: %w", err)
+	}
 	truths, err := Truths(ctx, f.Lake, ts)
 	if err != nil {
 		return err
@@ -321,6 +384,16 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if err := b.setupFixPeer(ctx, ts); err != nil {
 		return err
 	}
+	if err := b.setupGrader(ctx, ts); err != nil {
+		return err
+	}
+	if err := b.setupBenchHome(ts); err != nil {
+		return err
+	}
+	f.Parallel = serialForFix(ts, f.Parallel, stderr)
+	if err := b.setupScratch(ts); err != nil {
+		return err
+	}
 	if contains(f.Arms, AhtoOnly) {
 		// One folder for every ahto_only run, as each git arm has one clone per repository:
 		// the CLI's system prompt names its folder, so a new folder per run would write
@@ -348,6 +421,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		}
 		newAgent = claudeAgents(f)
 	}
+	b.newAgent = newAgent
 	if b.plain, err = newAgent(nil); err != nil {
 		return err
 	}
@@ -397,7 +471,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	}
 	_, _ = fmt.Fprintf(stderr, "%d runs to do, %d already in %s\n", len(jobs), len(done), f.Out)
 
-	out, err := os.OpenFile(f.Out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // results to share, not secrets
+	out, err := openResults(f.Out, ts)
 	if err != nil {
 		return err
 	}
@@ -526,6 +600,16 @@ type bench struct {
 	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
 	guarded bool
 	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
+	// newAgent makes an agent with the MCP servers given; the scratch arm gives each run its own.
+	newAgent     func(map[string]agent.MCPServer) (agent.Agent, error)
+	toolMu       sync.Mutex
+	tools        map[string]toolchain // a fix task's language to the toolchain resolved for its grader
+	sealed       atomic.Bool          // set once the toolchains are resolved (setupGrader) or an agent has run: nothing is resolved after
+	homeSnap     homeSnapshot         // the executables and configs of the bench home at setup (recheckHome)
+	homeSnapRoot string
+	homeMu       sync.Mutex
+	homes        map[string]string // a clone folder to the private root of its run's HOME folders (grader.go)
+	hide         []string          // folders besides the user's home the grader's view must never hold (tests)
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -535,6 +619,7 @@ var errDirty = errors.New("a run changed its clone")
 // reading of the lake, whose mirrors hold history past the pin.
 func (b *bench) files(at *agent.Task, t Task) {
 	at.Dir, at.Tools, at.Sandboxed = b.clones[t.RepoID], filesTools, true
+	at.DropEnv = claudeDropEnv
 	if t.Family == Fix { // the agent edits the clone and runs the tests itself
 		at.Tools = append(slices.Clone(filesTools), "Edit", "Write")
 	}
@@ -588,12 +673,15 @@ func (b *bench) ahtoDenied() []string {
 // run does one run. A run that failed before the model answered (no reply and no usage:
 // a limit, a crash, the network) is infra and is not recorded, so it is run again later.
 func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, error) {
-	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC()}
+	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC(), GraderNetworkOpen: b.f.GraderNetworkOpen}
 	at, a := b.task(t, arm)
 	var check func() error
 	if t.Family == Fix {
 		if arm == FilesGitAhto && b.peer != nil {
 			return b.dispatchFix(ctx, rec, t)
+		}
+		if arm == FilesGitAhto && b.f.ScratchLake != "" {
+			return b.runFixScratch(ctx, rec, t, at)
 		}
 		return b.runFix(ctx, rec, t, at, a)
 	}
@@ -643,7 +731,9 @@ func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, 
 			rec.Trace = append(rec.Trace, Step{Tool: e.Tool.Name, Input: shorten(string(e.Tool.Input), 400)})
 		case agent.EventToolResult:
 			if i, ok := steps[e.Tool.ID]; ok {
-				rec.Trace[i].Output = shorten(e.Tool.Output, 300)
+				if t.Family != Fix { // a fix run's tool output can quote a file of the account: never kept
+					rec.Trace[i].Output = shorten(e.Tool.Output, 300)
+				}
 				rec.Trace[i].Error = e.Tool.IsError
 			}
 			if e.Tool.IsError {
@@ -739,6 +829,9 @@ func linkClones(work string, ts []Task, clones map[string]string) (map[string]st
 // checkClone says whether a clone is still as makeClones left it: HEAD at the pin, no ref
 // (the default branch was never born), no FETCH_HEAD, and no file changed or added.
 func checkClone(ctx context.Context, dir, pin string, allow ...string) error {
+	if err := checkCloneConfig(ctx, dir); err != nil { // before any git runs in a folder the agent could write
+		return err
+	}
 	head, err := gitOut(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("%s: HEAD: %w", dir, err)
@@ -785,7 +878,10 @@ func cloneAt(ctx context.Context, lake string, t RepoAt, dir string, stderr io.W
 }
 
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output() //nolint:gosec // as above
+	if err := checkCloneConfig(ctx, dir); err != nil { // a filter or textconv in the config would run: no flag names them
+		return "", err
+	}
+	out, err := safeGit(ctx, dir, args...).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -864,6 +960,8 @@ func listTools(ctx context.Context, endpoint string) ([]string, map[string]bool,
 // serveTools is the tools ahto's MCP lists at endpoint, with their descriptions and schemas,
 // and the instructions it gives a client on connecting.
 func serveTools(ctx context.Context, endpoint string) ([]*mcp.Tool, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, mcpTimeout) // the same bound as mcpCall: a hung gateway cannot hang the bench
+	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
 	if err != nil {

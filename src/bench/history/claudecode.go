@@ -134,7 +134,9 @@ func parseLogin(b []byte) (Login, error) {
 // scrubbedEnv is the environment claude runs in here: ahto's childenv allow list and the
 // config folder, so no credential of this shell reaches it.
 func scrubbedEnv() []string {
-	return childenv.Build(os.Environ(), slices.Concat(childenv.Base, []string{"CLAUDE_CONFIG_DIR"}))
+	return slices.DeleteFunc(childenv.Build(os.Environ(), slices.Concat(childenv.Base, []string{"CLAUDE_CONFIG_DIR"})), func(kv string) bool {
+		return slices.ContainsFunc(claudeDropEnv, func(n string) bool { return strings.HasPrefix(kv, n+"=") })
+	})
 }
 
 // CheckLogin runs `claude auth status` (no model call) and refuses a login that is not a
@@ -314,7 +316,7 @@ func FirstCall(ctx context.Context, o ClaudeOptions, stdout io.Writer) error {
 	start := time.Now()
 	ctx, onInit, keyErr, cancel := guardKey(ctx)
 	defer cancel()
-	ch, err := a.Run(ctx, agent.Task{Prompt: "Reply with the single word: ok", Model: o.Model, Tools: []string{}, MaxTurns: 1, Isolated: true, OnInit: onInit})
+	ch, err := a.Run(ctx, agent.Task{Prompt: "Reply with the single word: ok", Model: o.Model, Tools: []string{}, MaxTurns: 1, Isolated: true, OnInit: onInit, DropEnv: claudeDropEnv})
 	if err != nil {
 		return err
 	}
@@ -480,6 +482,12 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 	if len(ts) == 0 {
 		return errors.New("no tasks selected")
 	}
+	if hasFix(ts) {
+		// This path runs the agent in the shared clones and runs git on them afterwards, on the
+		// host and unconfined; it has no prefetch, no grader view and no bench-home check. A fix
+		// task goes through `bench history run` (RFC 0031, issue 1355).
+		return errors.New("fix tasks are not run by claude-code: use `bench history run`, whose fix path has the account check, the confined grader and a clone per run")
+	}
 	if o.Binary == "" {
 		o.Binary = "claude"
 	}
@@ -526,7 +534,7 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 	for _, r := range old {
 		done[r.key()] = true
 	}
-	out, err := os.OpenFile(o.Out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // results to share, not secrets
+	out, err := openResults(o.Out, ts)
 	if err != nil {
 		return err
 	}
@@ -534,6 +542,12 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 
 	b := &bench{f: o.RunOptions, stderr: stderr, truths: truths, lakeAbs: lakeAbs, ahtoTools: tools, readOnly: readOnly, guarded: true}
 	b.f.Work = work
+	if err := b.setupGrader(ctx, ts); err != nil {
+		return err
+	}
+	if err := b.setupBenchHome(ts); err != nil {
+		return err
+	}
 	if sh, err := exec.LookPath("bash"); err == nil { // as Run: Bash without the user's aliases
 		_ = os.Setenv("SHELL", sh)
 	}
@@ -702,6 +716,7 @@ func cmdClaudeCode(ctx context.Context, args []string, stdout, stderr io.Writer)
 	fs.StringVar(&o.Model, "model", agent.ClaudeSonnet, "the claude model, a full id")
 	fs.IntVar(&o.MaxTurns, "max-turns", 25, "tool rounds per try")
 	fs.DurationVar(&o.Timeout, "timeout", 10*time.Minute, "per try")
+	fs.StringVar(&o.BenchHome, "bench-home", "", "fix tasks: the folder that is this user's whole home; refused unless $HOME and the account's home are under it and hold no credential folder (see bench history run -h)")
 	fs.StringVar(&o.Work, "work", "", "where the scratch checkouts go (default a temporary folder)")
 	fs.StringVar(&o.Out, "out", "claude-code-runs.jsonl", "the JSON lines; tries already in it are skipped")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")

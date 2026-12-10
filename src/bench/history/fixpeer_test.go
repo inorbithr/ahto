@@ -39,12 +39,13 @@ func peerBench(t *testing.T, fp FixPeer, arms ...string) (*bench, Task, *history
 		Text: "Make f.txt say fixed.", Tests: []string{"check.sh"}, TestCmd: "sh check.sh"}
 	plain := &historytest.Agent{Answer: func(string) string { return "done" }}
 	abs, _ := filepath.Abs(lakeDir)
-	b := &bench{f: RunOptions{Lake: lakeDir, Arms: arms, Model: "m", MaxTurns: 5, Work: t.TempDir(), FixPeer: fp}, stderr: os.Stderr,
+	b := &bench{f: RunOptions{GraderNetworkOpen: true, Lake: lakeDir, Arms: arms, Model: "m", MaxTurns: 5, Work: t.TempDir(), FixPeer: fp}, stderr: os.Stderr,
 		clones: map[string]string{id: clone}, lakeAbs: abs, plain: plain, withAhto: plain}
 	return b, task, plain
 }
 
 func TestFixPeerWithAhtoArmDispatchesAndGrades(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	peer := &fakeRuns{}
 	fp := FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}
 	b, task, plain := peerBench(t, fp, FilesGit, FilesGitAhto)
@@ -58,6 +59,9 @@ func TestFixPeerWithAhtoArmDispatchesAndGrades(t *testing.T) {
 	}
 	if !rec.Pass || rec.Reply != "fixed it" || len(plain.Tasks) != 0 {
 		t.Errorf("record %+v, host agent runs %d; want a pass from the peer and no host run", rec, len(plain.Tasks))
+	}
+	if !rec.GraderNetworkOpen {
+		t.Error("the record does not say the grader's network was open")
 	}
 	q := peer.got[0]
 	if !q.GetMcp() || q.GetOn() != "box" || q.GetRepoUrl() != "https://github.com/acme/f.git" || q.GetCommit() != task.Commit || q.GetPrompt() != task.Text {
@@ -91,6 +95,7 @@ func TestFixPeerLeakRefusesBeforeAnyPeerCall(t *testing.T) {
 }
 
 func TestFixPeerWithoutAhtoArmStaysOnTheHost(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	peer := &fakeRuns{}
 	b, task, plain := peerBench(t, FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}, FilesGit, FilesGitAhto)
 	if err := b.setupFixPeer(context.Background(), []Task{task}); err != nil {
@@ -133,6 +138,7 @@ func tempLakes(t *testing.T) func(context.Context, string) (*lake.Lake, error) {
 // A task whose base is newer than another's runs on its own cut: its base is in its lake, and
 // neither task's lake holds its own fix.
 func TestFixPeerCutPerBase(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	r := historytest.New(t)
 	r.Write("f.txt", "bug\n")
 	base1 := r.Commit("Ada|ada@example.com", "add f", "f.txt")
@@ -152,7 +158,7 @@ func TestFixPeerCutPerBase(t *testing.T) {
 	t2 := Task{ID: "fix-2", Family: Fix, Repo: "acme/f", RepoID: id, Commit: base2, Date: "2020-01-02T00:00:00Z", Fix: fix2, Text: "fix g", Tests: []string{"check2.sh"}, TestCmd: "sh check2.sh"}
 	peer := &fakeRuns{}
 	abs, _ := filepath.Abs(lakeDir)
-	b := &bench{f: RunOptions{Lake: lakeDir, Arms: []string{FilesGitAhto}, Model: "m", Work: t.TempDir(), FixPeer: FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}},
+	b := &bench{f: RunOptions{GraderNetworkOpen: true, Lake: lakeDir, Arms: []string{FilesGitAhto}, Model: "m", Work: t.TempDir(), FixPeer: FixPeer{Peer: "box", LakeServed: true, Client: peer, OpenLake: tempLakes(t)}},
 		stderr: os.Stderr, clones: map[string]string{id: clone}, lakeAbs: abs}
 	gittest.Git(t, clone, "checkout", "-q", "--detach", base1)
 	if err := b.setupFixPeer(context.Background(), []Task{t1, t2}); err != nil {
@@ -179,6 +185,7 @@ func TestFixPeerCutPerBase(t *testing.T) {
 // Refusals are rows and not failures: four refused tasks write four rows and the bench ends
 // without error, while three real failures in a row still stop it.
 func TestFixPeerRefusalsAreRowsNotFailures(t *testing.T) {
+	unconfinedForTest(t) // a flow test: the confinement has its own tests
 	var ts []Task
 	var peer *fakeRuns
 	lakes := 0
