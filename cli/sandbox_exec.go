@@ -87,7 +87,7 @@ func runSandboxExec(ctx context.Context, p sandbox.Provider, spec sandbox.Spec, 
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		if derr := sb.Destroy(dctx); derr != nil {
-			fmt.Fprintf(stderr, "ahto sandbox exec: destroying sandbox %s: %v\n", sb.ID(), derr)
+			_, _ = fmt.Fprintf(stderr, "ahto sandbox exec: destroying sandbox %s: %v\n", sb.ID(), derr)
 		}
 	}()
 	code, err := sb.Exec(ctx, req, func(e sandbox.Event) {
