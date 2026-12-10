@@ -523,3 +523,18 @@ func runPB(r runs.Run) *agentv1.Run {
 	}
 	return out
 }
+
+// The phases of a state event (State.Phase).
+const (
+	PhaseStarting = "starting" // the run's row exists; nothing has run yet
+	PhaseAccepted = "accepted" // the peer took the run
+)
+
+// stateEvent is a state event for rec's run: st with the run's state, which is empty
+// when the server keeps no table (rec is nil).
+func stateEvent(rec *recorder, state runs.State, st *State) Event {
+	if rec != nil {
+		st.State = string(state)
+	}
+	return Event{Kind: EventState, State: st, Time: time.Now()}
+}

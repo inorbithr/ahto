@@ -139,7 +139,7 @@ type task interface {
 // start checks the request, makes the run's row and starts the agent, here or, with on
 // set, on that peer. The channel ends after the row does; the string is the run's id, ""
 // when the server keeps no table.
-func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event, string, error) {
+func (s *Server) start(ctx context.Context, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
 	if err := s.Refuse(ctx); err != nil {
 		return nil, "", err
 	}
@@ -152,7 +152,7 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
 	}
 	if req.GetOn() != "" {
-		return s.dispatchTo(ctx, req, job)
+		return s.dispatchTo(ctx, req, job, onState)
 	}
 	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 || len(req.GetEditPaths()) > 0 || req.GetMcp() {
 		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit, egress_hosts, edit_paths and mcp are for a run on another peer: set on")
@@ -194,15 +194,34 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 		rec.refused(err)
 		return nil, "", err
 	}
+	// A local run announces itself only after the agent started, so a refused run keeps
+	// its plain error status (REST reads the first message before it writes headers).
+	if onState != nil {
+		onState(rec.ID(), stateEvent(rec, runs.Running, &State{Phase: PhaseStarting, Model: model}))
+	}
 	return rec.follow(ctx, t, name, ch), rec.ID(), nil
 }
 
 func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[agentv1.RunResponse]) error {
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	ch, id, err := s.start(ctx, req, JobRun)
+	// The first message is a state event with the run's id, sent as soon as the row
+	// exists, before the agent (or the peer) has done anything.
+	var sendErr error
+	onState := func(id string, e Event) {
+		if sendErr == nil {
+			sendErr = stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id})
+		}
+	}
+	ch, id, err := s.start(ctx, req, JobRun, onState)
 	if err != nil {
 		return err
+	}
+	if sendErr != nil {
+		cancel()
+		for range ch {
+		}
+		return sendErr
 	}
 	for e := range ch {
 		if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id}); err != nil {
@@ -216,7 +235,7 @@ func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[
 }
 
 func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.AskResponse, error) {
-	ch, id, err := s.start(ctx, req, JobAsk)
+	ch, id, err := s.start(ctx, req, JobAsk, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +251,7 @@ func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.Ask
 	}
 	resp := &agentv1.AskResponse{Text: res.Text, Usage: usagePB(&res.Usage), RunId: id}
 	for _, e := range res.Events {
-		if e.Kind != EventDelta {
+		if e.Kind != EventDelta && e.Kind != EventState {
 			resp.Events = append(resp.Events, eventPB(e))
 		}
 	}
@@ -250,6 +269,9 @@ func eventPB(e Event) *agentv1.Event {
 	}
 	if t := e.Tool; t != nil {
 		out.Tool = &agentv1.ToolCall{Id: t.ID, Name: t.Name, InputJson: string(t.Input), Output: t.Output, IsError: t.IsError}
+	}
+	if st := e.State; st != nil {
+		out.State = &agentv1.State{State: st.State, Phase: st.Phase, Peer: st.Peer, Model: st.Model, PeerRunId: st.PeerRunID}
 	}
 	if p := e.Patch; p != nil {
 		out.Patch = &agentv1.Patch{
@@ -282,6 +304,9 @@ func EventFromPB(e *agentv1.Event) Event {
 		if t.GetInputJson() != "" {
 			out.Tool.Input = json.RawMessage(t.GetInputJson())
 		}
+	}
+	if st := e.GetState(); st != nil {
+		out.State = &State{State: st.GetState(), Phase: st.GetPhase(), Peer: st.GetPeer(), Model: st.GetModel(), PeerRunID: st.GetPeerRunId()}
 	}
 	if p := e.GetPatch(); p != nil {
 		out.Patch = &Patch{Patch: runs.Patch{

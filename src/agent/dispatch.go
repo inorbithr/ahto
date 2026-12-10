@@ -71,7 +71,7 @@ type DispatchOptions struct {
 	Shares  *p2p.Shares
 	// MCPBase is this gateway's own loopback base URL for the MCP route ("http://127.0.0.1:8088"),
 	// and MCPCredential makes a run's ahto credential (cli.runCredential). A run that asks
-	// for MCP (the caller's mcp flag, or agents.claude.sandbox_mcp here) gets ahto's MCP in
+	// for MCP (the run asks with the caller's mcp flag AND this peer allows it with agents.claude.sandbox_mcp) gets ahto's MCP in
 	// its sandbox, pinned to its repository; with MCPBase empty such a run is refused
 	// (RFC 0030, issue 1253). A nil MCPCredential leaves only the pin.
 	MCPBase       string
@@ -181,7 +181,7 @@ func egressName(h string) error {
 // peer, signs in at the peer's gateway, calls Dispatch and follows the run there. The
 // row is renewed only while the peer answers; once it stops, the row is left to its
 // lease and ends lost (runs.Store.ExpireEvery).
-func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan Event, string, error) {
+func (s *Server) dispatchTo(ctx context.Context, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
 	on := req.GetOn()
 	peer, ok := s.reg.Dispatch().Peers[on]
 	if !ok {
@@ -200,6 +200,11 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 	}, on, req.GetModel())
 	if err != nil {
 		return nil, "", err
+	}
+	// The first state event goes out before the peer is dialled: the client has the run's
+	// id at once, not with the agent's first event.
+	if onState != nil {
+		onState(rec.ID(), stateEvent(rec, runs.Assigned, &State{Phase: PhaseStarting, Peer: on, Model: req.GetModel()}))
 	}
 	dial := s.dispatch.Dial
 	if dial == nil {
@@ -271,6 +276,9 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 	if rec != nil {
 		rec.model = model
 		rec.held = func() bool { return !broken.Load() && !quiet() }
+	}
+	if onState != nil {
+		onState(rec.ID(), stateEvent(rec, runs.Assigned, &State{Phase: PhaseAccepted, Peer: on, Model: model, PeerRunID: first.GetRunId()}))
 	}
 
 	em := newEmitter(ctx)

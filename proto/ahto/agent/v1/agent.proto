@@ -45,6 +45,11 @@ service AgentService {
   // instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
   // here follows it, and ends lost when the peer stops answering. The peer's refusals
   // come back with their status.
+  // The first message is a state event with the run's id. A local run sends it once the
+  // agent has started, so a refused local run keeps its error status. A run on a peer
+  // sends it before the peer is dialled, so after the first state event, failures (no
+  // route, a failed sign-in, a peer that declines) arrive as an error event: read the
+  // stream, not the status.
   rpc Run(RunRequest) returns (stream RunResponse) {
     option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
@@ -262,7 +267,8 @@ message AskResponse {
 
 // Event is one thing an agent did.
 message Event {
-  // text, delta, tool_call, tool_result, usage, error or done.
+  // state, text, delta, tool_call, tool_result, usage, patch, error or done. A state
+  // event comes first on Run, before the agent has said anything; Ask leaves it out.
   string kind = 1;
   // The text of a text, delta, error or done event.
   string text = 2;
@@ -277,6 +283,25 @@ message Event {
   optional int32 exit_code = 6;
   // What a dispatched run changed, on its patch event.
   Patch patch = 7;
+  // Where the run is, on a state event.
+  State state = 8;
+}
+
+// State is what a state event says: where the run is before the agent has said anything.
+// Run sends one as its first message, with the run's id, and a run on a peer sends a
+// second when the peer takes it.
+message State {
+  // The run's state: queued, assigned, running. Empty when the server keeps no run table.
+  string state = 1;
+  // Where in its start the run is: starting, then accepted once the peer took a run on
+  // another peer. Free text for a client to show; do not branch on anything else.
+  string phase = 2;
+  // The peer the run goes to; empty for a run on this machine.
+  string peer = 3;
+  // The model, when known.
+  string model = 4;
+  // The run's id in the peer's own run table, once the peer took it.
+  string peer_run_id = 5;
 }
 
 // Patch is what a run in a sandbox changed: the summary its patch event carries.
