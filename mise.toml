@@ -366,6 +366,12 @@ run = "scripts/build-race-test.sh"
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves scripts/health-probe.sh (#1418), the alert rules over /healthz?verbose, against a fake
+# gateway on loopback (python3, curl, jq). Run by the health:probe:test entry of ci/checks.json.
+[tasks."health:probe:test"]
+description = "Prove the health probe: each alert rule of #1418 against a fake gateway"
+run = "scripts/health-probe-test.sh"
+
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
 [tasks."dev:limits:test"]

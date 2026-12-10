@@ -13,7 +13,7 @@ import { useWatch } from "../watch.ts";
 import type { AgentPacket } from "../gen/ahto/debug/v1/debug_pb.ts";
 import {
   agentCounts, connectTraffic, foldTraffic, getEfficiency, getTurn, headerRows, isError, isModel, kindMatch, kindText, latencyRows, loadTraffic, offeredTools, packetStats, quantiles,
-  sessionRows, splitTurn, tapError, timeOf, toolLabel, turnId, turnSpans, KIND_FILTER, type Quantiles, type TapState,
+  sessionRows, splitTurn, tapError, tapNote, timeOf, toolLabel, turnId, turnSpans, KIND_FILTER, type Quantiles, type TapState,
 } from "../agent-tap.ts";
 import { Back, HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
 import { CARD } from "./lake.tsx";
@@ -22,6 +22,7 @@ import { Kv, LeftPanel, RightPanel, Sec } from "./workbench.tsx";
 type Q = Pick<ListProps, "params" | "set">;
 type View = "packets" | "sessions" | "efficiency";
 const VIEWS: [View, string][] = [["packets", "Packets"], ["sessions", "Sessions"], ["efficiency", "Efficiency"]];
+const TRAFFIC_REFUSED = "This gateway does not allow reading agent traffic.";
 const NUM = "text-right font-mono tabular-nums whitespace-nowrap";
 const TH = "px-3 py-2 font-medium";
 type N = number | bigint;
@@ -127,7 +128,7 @@ export function TapTab({ params, set }: Q) {
   const agents = useMemo(() => agentCounts(tap?.packets ?? []).map(([a, c]) => ({ key: a, text: a, tone: "ok" as const, aside: num(c) })), [tap?.packets]);
   const err = tapError(error);
   const body = () => {
-    if (!tap) return err ? <Note>{err.refused ? "This gateway does not allow reading agent traffic." : `Agent traffic could not be read: ${err.text}`}</Note> : <Note>Reading the tap.</Note>;
+    if (!tap) return err ? <Note>{tapNote(error, "read agent traffic", TRAFFIC_REFUSED)}</Note> : <Note>Reading the tap.</Note>;
     if (!tap.enabled) return <Start tap={tap} mode="off" />;
     if (!tap.packets.length) return <Start tap={tap} mode="empty" />;
     return view === "packets" ? <Packets params={params} set={set} tap={tap} /> : view === "sessions" ? <Sessions tap={tap} agent={agent} /> : <Efficiency tap={tap} agent={agent} />;
@@ -482,7 +483,7 @@ function Efficiency({ tap, agent }: { tap: TapState; agent: string }) {
         <Seg label="Kind" value={kind} options={[["all", "All"], ["tool", "Tools and MCP"], ["skill", "Skills"]]} onChange={setKind} />
         {e ? <span className="text-muted-foreground font-mono text-[11px]">{plural(Number(e.toSeq - e.fromSeq) + 1, "packet")} read{e.rowsCut ? " · rows cut" : ""}</span> : null}
       </div>
-      {err ? <Note>{err.refused ? "This gateway does not allow reading agent efficiency." : `Efficiency could not be read: ${err.text}`}</Note> : null}
+      {err ? <Note>{tapNote(eff.error, "read agent efficiency", "This gateway does not allow reading agent efficiency.")}</Note> : null}
       {e && !e.tools.length && !e.models.length ? <Note>No request has been seen yet that offered tools, so there is nothing to compare. It fills in as an agent works through the tap.</Note> : null}
       {e ? (
         <div className="@container">
@@ -620,7 +621,7 @@ export function TurnView({ id }: { id: string }) {
         </h1>
         <p className="text-muted-foreground mt-1 font-mono text-[11.5px]">{t?.packets[0] && !Number.isNaN(timeOf(t.packets[0])) ? `started ${new Date(timeOf(t.packets[0])).toISOString()} · ` : ""}bodies off unless the tap keeps them</p>
       </header>
-      {err ? <Note>{err.refused ? "This gateway does not allow reading agent traffic." : `This turn could not be read: ${err.text}`}</Note> : null}
+      {err ? <Note>{tapNote(turn.error, "read this turn", TRAFFIC_REFUSED)}</Note> : null}
       {!t && !err ? <Note>Reading the turn.</Note> : null}
       {t ? (
         <section className={cn(CARD, "px-4 py-3")}>

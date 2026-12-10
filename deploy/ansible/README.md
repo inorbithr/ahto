@@ -50,7 +50,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_version`, `ahto_release_url` | `latest`, GitHub releases | for `release`; the archive is checked against `SHA256SUMS` |
 | `ahto_binary_path` | empty | for `path`: a file on the machine running Ansible |
 | `ahto_apt_url` | `https://lake.ahto.dev/apt` | for `apt` |
-| `ahto_timers_enabled` | advisories, speed, bundle | which timers run |
+| `ahto_timers_enabled` | advisories, speed, bundle, health-probe | which timers run; `ahto-health-probe.timer` (every 5 min) runs `scripts/health-probe.sh` and alerts through `ahto-failed@` |
 | `ahto_bench_enabled` | `false` | the nightly agent benchmark timer (`ahto-bench.timer`, 04:30 UTC, after speed); the unit is always written, the timer runs only when `true` |
 | `ahto_bench_claude_bin`, `ahto_bench_bin`, `ahto_bench_env_file` | `/usr/local/bin/claude`, `/usr/local/bin/bench`, `/etc/ahto/bench.env` | the service starts only when all three exist; the env file holds the claude CLI's credentials and is yours to create |
 | `ahto_bench_max_usd`, `ahto_bench_seeds`, `ahto_bench_parallel`, `ahto_bench_only` | `3.5`, `3`, `4`, `lookup,cross_repo` | the bench's dollar cap per night, seeds, runs at once and task families |
