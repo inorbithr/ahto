@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -265,8 +266,9 @@ type postureDoc struct {
 	Exposure    []query.Exposure       `json:"exposure"`
 	Code        *query.CodeScan        `json:"code"`
 	VEX         query.VEXReport        `json:"vex"`
-	Aside       int                    `json:"aside"`      // findings in tests, examples, generator folders or vendored code, not counted
-	NotGraded   map[string]int         `json:"not_graded"` // findings a VEX record keeps out of the grade, by status
+	Aside       int                    `json:"aside"`           // findings set aside for any reason, not counted
+	AsideBy     map[string]int         `json:"aside_by_reason"` // the same, by Finding.aside (tests, examples, tooling, vendored, suppressed_in_code, reviewed)
+	NotGraded   map[string]int         `json:"not_graded"`      // findings a VEX record keeps out of the grade, by status
 }
 
 func securityPosture(ctx context.Context, cmd *ucli.Command) error {
@@ -301,9 +303,12 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		for _, k := range query.Kinds {
 			d.ByKind[k] = 0
 		}
+		d.AsideBy = query.AsideByReason(a.Findings) // the gateway's helper, so the split is the same
+		for _, n := range d.AsideBy {
+			d.Aside += n
+		}
 		for _, f := range a.Findings {
 			if f.Aside != "" { // set aside: not counted, as in the gateway's posture
-				d.Aside++
 				d.Findings--
 				continue
 			}
@@ -333,7 +338,11 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			add("check "+c.Key, c.Name+" "+string(c.Level)+": "+c.Answer)
 		}
 		if d.Aside > 0 {
-			add("set aside", strconv.Itoa(d.Aside)+" in tests, examples, generator folders or vendored code, not counted (findings --aside)")
+			var by []string
+			for _, r := range slices.Sorted(maps.Keys(d.AsideBy)) {
+				by = append(by, r+" "+strconv.Itoa(d.AsideBy[r]))
+			}
+			add("set aside", strconv.Itoa(d.Aside)+" not counted ("+strings.Join(by, ", ")+"; findings --aside)")
 		}
 		var sev []string
 		for _, s := range advisory.Severities() {

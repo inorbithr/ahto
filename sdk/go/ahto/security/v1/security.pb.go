@@ -2337,8 +2337,11 @@ type GetPostureResponse struct {
 	// What the repository's .ahto/security.vex.yaml did: findings listed but not counted
 	// because a record says they are not affected or accepted, with its evidence.
 	Vex *VexSummary `protobuf:"bytes,18,opt,name=vex,proto3" json:"vex,omitempty"`
-	// How many findings were set aside, not counted in findings or the summary level, because they
-	// are in tests, examples or a generator folder. List them with ListFindings aside.
+	// How many findings were set aside, not counted in findings or the summary level: all of
+	// them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
+	// call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+	// them with ListFindings aside; a high or critical call set aside in code is also in the
+	// default list.
 	Aside int64 `protobuf:"varint,19,opt,name=aside,proto3" json:"aside,omitempty"`
 	// Whether any advisory feed has synced. While never synced, a repository with no
 	// finding has an unknown status (summary level unspecified, with the reason), never GRADE_A.
@@ -2353,7 +2356,13 @@ type GetPostureResponse struct {
 	StatusCheck string `protobuf:"bytes,23,opt,name=status_check,json=statusCheck,proto3" json:"status_check,omitempty"`
 	// The five checks behind the status, in the order vulns, code, maintenance, ownership,
 	// feeds. Maintenance and ownership are read for the whole repository.
-	Checks        []*PostureCheck `protobuf:"bytes,24,rep,name=checks,proto3" json:"checks,omitempty"`
+	Checks []*PostureCheck `protobuf:"bytes,24,rep,name=checks,proto3" json:"checks,omitempty"`
+	// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
+	// tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+	// are listed, the largest first. Each count is what ListFindings returns with aside set,
+	// grouped by Finding.aside, on the same commit.
+	// Field 22 to 24 are taken by status, status_check and checks (#1420).
+	AsideByReason []*Facet `protobuf:"bytes,25,rep,name=aside_by_reason,json=asideByReason,proto3" json:"aside_by_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2552,6 +2561,13 @@ func (x *GetPostureResponse) GetStatusCheck() string {
 func (x *GetPostureResponse) GetChecks() []*PostureCheck {
 	if x != nil {
 		return x.Checks
+	}
+	return nil
+}
+
+func (x *GetPostureResponse) GetAsideByReason() []*Facet {
+	if x != nil {
+		return x.AsideByReason
 	}
 	return nil
 }
@@ -4387,7 +4403,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x10DependencyCounts\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x03R\x05total\x12\x16\n" +
 	"\x06direct\x18\x02 \x01(\x03R\x06direct\x12:\n" +
-	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\xc0\b\n" +
+	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\x81\t\n" +
 	"\x12GetPostureResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12-\n" +
@@ -4416,7 +4432,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\ffeeds_synced\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\vfeedsSynced\x127\n" +
 	"\x06status\x18\x16 \x01(\x0e2\x1f.ahto.security.v1.PostureStatusR\x06status\x12!\n" +
 	"\fstatus_check\x18\x17 \x01(\tR\vstatusCheck\x126\n" +
-	"\x06checks\x18\x18 \x03(\v2\x1e.ahto.security.v1.PostureCheckR\x06checks\"\x92\x01\n" +
+	"\x06checks\x18\x18 \x03(\v2\x1e.ahto.security.v1.PostureCheckR\x06checks\x12?\n" +
+	"\x0faside_by_reason\x18\x19 \x03(\v2\x17.ahto.security.v1.FacetR\rasideByReason\"\x92\x01\n" +
 	"\fPostureCheck\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x122\n" +
@@ -4731,46 +4748,47 @@ var file_ahto_security_v1_security_proto_depIdxs = []int32{
 	44, // 37: ahto.security.v1.GetPostureResponse.feeds_synced:type_name -> google.protobuf.Timestamp
 	4,  // 38: ahto.security.v1.GetPostureResponse.status:type_name -> ahto.security.v1.PostureStatus
 	30, // 39: ahto.security.v1.GetPostureResponse.checks:type_name -> ahto.security.v1.PostureCheck
-	5,  // 40: ahto.security.v1.PostureCheck.level:type_name -> ahto.security.v1.CheckLevel
-	32, // 41: ahto.security.v1.CodeScan.counted:type_name -> ahto.security.v1.CodeCount
-	0,  // 42: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
-	34, // 43: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
-	15, // 44: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	0,  // 45: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	6,  // 46: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
-	14, // 47: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
-	0,  // 48: ahto.security.v1.Finding.severity:type_name -> ahto.security.v1.Severity
-	39, // 49: ahto.security.v1.Finding.vex:type_name -> ahto.security.v1.Vex
-	38, // 50: ahto.security.v1.Finding.records:type_name -> ahto.security.v1.FindingRecord
-	37, // 51: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
-	15, // 52: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
-	15, // 53: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	15, // 54: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
-	15, // 55: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
-	0,  // 56: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	37, // 57: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
-	31, // 58: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
-	8,  // 59: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
-	10, // 60: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
-	13, // 61: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
-	17, // 62: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
-	25, // 63: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
-	33, // 64: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
-	36, // 65: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
-	42, // 66: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
-	9,  // 67: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
-	11, // 68: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
-	16, // 69: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
-	24, // 70: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
-	29, // 71: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
-	35, // 72: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
-	41, // 73: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
-	43, // 74: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
-	67, // [67:75] is the sub-list for method output_type
-	59, // [59:67] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	15, // 40: ahto.security.v1.GetPostureResponse.aside_by_reason:type_name -> ahto.security.v1.Facet
+	5,  // 41: ahto.security.v1.PostureCheck.level:type_name -> ahto.security.v1.CheckLevel
+	32, // 42: ahto.security.v1.CodeScan.counted:type_name -> ahto.security.v1.CodeCount
+	0,  // 43: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
+	34, // 44: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
+	15, // 45: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	0,  // 46: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	6,  // 47: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
+	14, // 48: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
+	0,  // 49: ahto.security.v1.Finding.severity:type_name -> ahto.security.v1.Severity
+	39, // 50: ahto.security.v1.Finding.vex:type_name -> ahto.security.v1.Vex
+	38, // 51: ahto.security.v1.Finding.records:type_name -> ahto.security.v1.FindingRecord
+	37, // 52: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
+	15, // 53: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
+	15, // 54: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	15, // 55: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
+	15, // 56: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
+	0,  // 57: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	37, // 58: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
+	31, // 59: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
+	8,  // 60: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
+	10, // 61: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
+	13, // 62: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
+	17, // 63: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
+	25, // 64: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
+	33, // 65: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
+	36, // 66: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
+	42, // 67: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
+	9,  // 68: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
+	11, // 69: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
+	16, // 70: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
+	24, // 71: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
+	29, // 72: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
+	35, // 73: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
+	41, // 74: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
+	43, // 75: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
+	68, // [68:76] is the sub-list for method output_type
+	60, // [60:68] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_ahto_security_v1_security_proto_init() }

@@ -540,13 +540,16 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		out.Manifests = append(out.Manifests, &securityv1.Manifest{Path: m.Path, Ecosystem: m.Ecosystem,
 			Dependencies: int64(m.Dependencies), Error: m.Error})
 	}
-	bySev, byKind := map[string]int64{}, map[string]int64{}
+	bySev, byKind, byAside := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	for r, n := range query.AsideByReason(a.Findings) { // the CLI's posture counts with the same helper
+		byAside[r] = int64(n)
+		out.Aside += int64(n)
+	}
 	ids := map[string]bool{}
 	var oldest *int64
 	for _, f := range a.Findings {
 		if f.Aside != "" {
-			out.Aside++ // set aside: not an issue, not in the counts, listed on request
-			out.Findings--
+			out.Findings-- // set aside: not an issue, not in the counts, listed on request
 			continue
 		}
 		bySev[f.Severity]++
@@ -574,7 +577,7 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 			oldest = p
 		}
 	}
-	out.BySeverity, out.ByKind = severityFacets(bySev), kindFacets(byKind)
+	out.BySeverity, out.ByKind, out.AsideByReason = severityFacets(bySev), kindFacets(byKind), countFacets(byAside)
 	out.Advisories = int64(len(ids))
 	out.OldestOpenPublished = microsOpt(oldest)
 	dc := &securityv1.DependencyCounts{Total: int64(len(a.Packages))}

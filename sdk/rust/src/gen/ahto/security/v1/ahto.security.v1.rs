@@ -496,8 +496,11 @@ pub struct GetPostureResponse {
     /// because a record says they are not affected or accepted, with its evidence.
     #[prost(message, optional, tag="18")]
     pub vex: ::core::option::Option<VexSummary>,
-    /// How many findings were set aside, not counted in findings or the summary level, because they
-    /// are in tests, examples or a generator folder. List them with ListFindings aside.
+    /// How many findings were set aside, not counted in findings or the summary level: all of
+    /// them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
+    /// call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+    /// them with ListFindings aside; a high or critical call set aside in code is also in the
+    /// default list.
     #[prost(int64, tag="19")]
     pub aside: i64,
     /// Whether any advisory feed has synced. While never synced, a repository with no
@@ -519,6 +522,13 @@ pub struct GetPostureResponse {
     /// feeds. Maintenance and ownership are read for the whole repository.
     #[prost(message, repeated, tag="24")]
     pub checks: ::prost::alloc::vec::Vec<PostureCheck>,
+    /// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
+    /// tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+    /// are listed, the largest first. Each count is what ListFindings returns with aside set,
+    /// grouped by Finding.aside, on the same commit.
+    /// Field 22 to 24 are taken by status, status_check and checks (#1420).
+    #[prost(message, repeated, tag="25")]
+    pub aside_by_reason: ::prost::alloc::vec::Vec<Facet>,
 }
 /// PostureCheck is one check behind the posture status.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

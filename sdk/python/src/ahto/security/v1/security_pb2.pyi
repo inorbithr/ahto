@@ -419,7 +419,7 @@ class DependencyCounts(_message.Message):
     def __init__(self, total: _Optional[int] = ..., direct: _Optional[int] = ..., by_ecosystem: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class GetPostureResponse(_message.Message):
-    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced", "status", "status_check", "checks")
+    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced", "status", "status_check", "checks", "aside_by_reason")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     GRADE_FIELD_NUMBER: _ClassVar[int]
@@ -444,6 +444,7 @@ class GetPostureResponse(_message.Message):
     STATUS_FIELD_NUMBER: _ClassVar[int]
     STATUS_CHECK_FIELD_NUMBER: _ClassVar[int]
     CHECKS_FIELD_NUMBER: _ClassVar[int]
+    ASIDE_BY_REASON_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     grade: Grade
@@ -468,7 +469,8 @@ class GetPostureResponse(_message.Message):
     status: PostureStatus
     status_check: str
     checks: _containers.RepeatedCompositeFieldContainer[PostureCheck]
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[PostureStatus, str]] = ..., status_check: _Optional[str] = ..., checks: _Optional[_Iterable[_Union[PostureCheck, _Mapping]]] = ...) -> None: ...
+    aside_by_reason: _containers.RepeatedCompositeFieldContainer[Facet]
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[PostureStatus, str]] = ..., status_check: _Optional[str] = ..., checks: _Optional[_Iterable[_Union[PostureCheck, _Mapping]]] = ..., aside_by_reason: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class PostureCheck(_message.Message):
     __slots__ = ("key", "name", "level", "answer", "why")

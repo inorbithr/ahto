@@ -84,6 +84,8 @@ counted and not part of the status; `posture` and the list say how many (`aside`
 
 A dangerous call its author set aside (`suppressed_in_code`, a reasoned linter comment, or `reviewed`, an `ahto-scan: reviewed` note) is not counted or graded either, and `findings --aside` lists it with its reason (`aside_reason`). One of severity `high` or `critical` is also in the default list, marked with its `aside` kind and `aside_reason`, because an author can lower their own count with comments; a medium or low one is only in the aside list. The posture counts and the grade do not change (ADR 0072, #1405).
 
+`posture` answers the set-aside count once, for every reason: `aside` is the total and `aside_by_reason` (a list of value and count, the values `Finding.aside` has: `tests`, `examples`, `tooling`, `vendored`, `suppressed_in_code`, `reviewed`) splits it. Each count equals what `findings --aside` (`aside=true`) lists with that `aside` value on the same commit (#1425); the CLI's `posture` prints the same split.
+
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 

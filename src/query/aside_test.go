@@ -1,6 +1,10 @@
 package query
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/inorbithr/ahto/src/filerole"
+)
 
 // The false positives are real ones: golang/go lists the advisories of a code generator's
 // module (src/.../_asm/go.mod), and both it and captain-claw list keys in test vectors.
@@ -77,5 +81,52 @@ func TestHighAsideShownByDefault(t *testing.T) {
 	}
 	if g, _ := (&Analysis{Manifests: []ManifestStatus{{Path: "go.mod"}}, Findings: []Finding{high, crit}}).Grade(); g != "A" {
 		t.Fatalf("grade with only high calls set aside: %s", g)
+	}
+}
+
+// TestAsideByReasonSumsToTheTotal (#1425): for every value Finding.aside takes, and for none,
+// the per-reason counts sum to the number of findings set aside, and each reason counts its own.
+func TestAsideByReasonSumsToTheTotal(t *testing.T) {
+	reasons := []string{filerole.AsideTests, filerole.AsideExamples, filerole.AsideTooling, filerole.AsideVendored,
+		AsideSuppressedInCode, AsideReviewed}
+	mixed := []Finding{{}}
+	want := map[string]int{}
+	for i, r := range reasons {
+		for j := 0; j <= i; j++ {
+			mixed = append(mixed, Finding{Aside: r}, Finding{})
+			want[r]++
+		}
+	}
+	cases := []struct {
+		name  string
+		fs    []Finding
+		want  map[string]int
+		total int
+	}{{"none", []Finding{{}, {}}, map[string]int{}, 0}, {"empty", nil, map[string]int{}, 0}, {"every reason", mixed, want, 21}}
+	for _, r := range reasons {
+		cases = append(cases, struct {
+			name  string
+			fs    []Finding
+			want  map[string]int
+			total int
+		}{r, []Finding{{Aside: r}, {Aside: r}, {}}, map[string]int{r: 2}, 2})
+	}
+	for _, c := range cases {
+		got := AsideByReason(c.fs)
+		sum, total := 0, 0
+		for r, n := range got {
+			if n != c.want[r] {
+				t.Errorf("%s: %s = %d, want %d", c.name, r, n, c.want[r])
+			}
+			sum += n
+		}
+		for _, f := range c.fs {
+			if f.Aside != "" {
+				total++
+			}
+		}
+		if len(got) != len(c.want) || sum != total || total != c.total {
+			t.Errorf("%s: by reason %v sums to %d, aside total %d (want %d)", c.name, got, sum, total, c.total)
+		}
 	}
 }
