@@ -1572,11 +1572,16 @@ export function severityTone(s: string): "muted" | "info" | "warn" | "bad" {
 }
 
 /** A failed read as people read it: a title, what to do, and the gateway's own text kept for Details.
+ *  `shown` is the hook's `error`; `held` is its `detail` (api.ts userError): for an internal or unavailable failure
+ *  `shown` is only a short line, so the patterns below match the server's text in `held` when there is one.
  *  The store cases follow src/debug/service.go, which answers UNAVAILABLE with "the debug store is not open"
  *  and, when opening failed, the reason ("the next call tries again: …"); the gateway opens the store again on
  *  the next call, so Try again is the way back. DuckDB names the process that holds its lock. */
-export function readFailure(error: string): { title: string; text: string; detail: string } {
-  const detail = serverText(error);
+export function readFailure(shown: string, held = ""): { title: string; text: string; detail: string } {
+  const error = held || shown;
+  // `held` is text the page must not show (it goes to the console); only a line the page may already show goes under Details.
+  const detail = held ? "" : serverText(shown);
+  const where = held ? "The console" : "Details";
   if (unserved(error))
     return { title: "This gateway has no Debugger", text: "Start it from a build of ahto that has the Debugger.", detail };
   if (/conflicting lock|another process holds it/i.test(error)) {
@@ -1589,29 +1594,35 @@ export function readFailure(error: string): { title: string; text: string; detai
   }
   if (/debug store is not open/i.test(error))
     return /next call tries again: |opens it: /.test(error)
-      ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then try again.", detail }
+      ? { title: "The Debugger's store could not open", text: `${where} has the reason. Fix it, then try again.`, detail }
       : { title: "The Debugger's store is not open", text: "Only ahto serve opens it. Start this gateway with ahto serve.", detail };
-  return { title: "Could not read from the Debugger", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+  return { title: "Could not read from the Debugger", text: `The gateway answered with an error. Try again. ${where} has its text.`, detail };
 }
 
 /** A failed run read as people read it, in readFailure's shape. The cases follow src/agent (refuse and table)
  *  and src/identity/authorize.go, where the agent service is for admins only. */
-export function runFailure(error: string): { title: string; text: string; detail: string } {
-  const detail = serverText(error);
+export function runFailure(shown: string, held = ""): { title: string; text: string; detail: string } {
+  const error = held || shown;
+  // `held` is text the page must not show (it goes to the console); only a line the page may already show goes under Details.
+  const detail = held ? "" : serverText(shown);
+  const where = held ? "The console" : "Details";
   if (unserved(error)) return { title: "This gateway keeps no agent runs", text: "Start it from a build of ahto that runs agents.", detail };
   if (/keeps no run table/i.test(error))
     return { title: "Runs are kept by ahto serve", text: "This gateway keeps no run table. Start it with ahto serve; runs started after that show here.", detail };
-  if (/run table is not open/i.test(error)) return { title: "The run table could not open", text: "Details has the reason. Fix it, then try again.", detail };
+  if (/run table is not open/i.test(error)) return { title: "The run table could not open", text: `${where} has the reason. Fix it, then try again.`, detail };
   if (/agents run on the owner's machine only|agents are off while/i.test(error))
     return { title: "Agents are off on this gateway", text: "Agents run only on a gateway that is not public and takes no remote clients.", detail };
   if (/no grant of yours allows this call/i.test(error))
     return { title: "Runs are for admins", text: "Only an admin of this gateway can read agent runs. Sign in as one.", detail };
-  return { title: "Could not read the runs", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+  return { title: "Could not read the runs", text: `The gateway answered with an error. Try again. ${where} has its text.`, detail };
 }
 
 /** A failed read of the agent session log, in readFailure's shape. The cases follow src/debug/agent.go. */
-export function agentFailure(error: string): { title: string; text: string; detail: string } {
-  const detail = serverText(error);
+export function agentFailure(shown: string, held = ""): { title: string; text: string; detail: string } {
+  const error = held || shown;
+  // `held` is text the page must not show (it goes to the console); only a line the page may already show goes under Details.
+  const detail = held ? "" : serverText(shown);
+  const where = held ? "The console" : "Details";
   if (unserved(error)) return { title: "This gateway keeps no agent log", text: "Start it from a build of ahto that logs agent calls.", detail };
   if (/this gateway is public/i.test(error))
     return { title: "The agent log is off on a public gateway", text: "It is kept only on a gateway that listens on this machine.", detail };
@@ -1619,7 +1630,7 @@ export function agentFailure(error: string): { title: string; text: string; deta
     return { title: "The agent log is off while remote clients are allowed", text: "Turn off protocol.allow_remote to keep it.", detail };
   if (/is not in the log|keeps no agent sessions/i.test(error))
     return { title: "This session is no longer in the log", text: "The log is kept in memory: a restart, or newer sessions past the limit, drop it.", detail };
-  return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+  return { title: "Could not read the agent log", text: `The gateway answered with an error. Try again. ${where} has its text.`, detail };
 }
 
 /** A Go line without its comments and with its strings and runes emptied, so their braces and names are not read. */

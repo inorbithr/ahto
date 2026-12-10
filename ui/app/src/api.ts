@@ -143,9 +143,15 @@ export function userError(e: unknown): { text: string; retry: boolean; detail: s
 
 /** `userError(e).text` for a read's `error` string; the server's text of a failure it hides goes to console.debug. */
 export function readError(e: unknown): string {
+  return readFault(e).error;
+}
+
+/** `readError` with the server's text kept for the code that picks a title from it (the Debugger's readFailure,
+ *  runFailure, agentFailure), never for the page: `detail` is "" when `error` already is the server's line. */
+export function readFault(e: unknown): { error: string; detail: string } {
   const u = userError(e);
   if (u.detail) console.debug("[ahto] read failed:", u.detail);
-  return u.text;
+  return { error: u.text, detail: u.detail };
 }
 
 /** Fired on window when a call answers 401 outside the identity routes. */
@@ -313,6 +319,7 @@ export function readsSettled(quietMs = 80, capMs = 10_000, signal?: AbortSignal)
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string, everyMs?: number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState("");
   const [loading, setLoading] = useState(true);
   const [nudge, setNudge] = useState(0);
   const loader = useRef(load);
@@ -332,9 +339,13 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
         .then((d) => {
           setData(d);
           setError(null);
+          setDetail("");
         })
         .catch((e: unknown) => {
-          if (!c.signal.aborted) setError(readError(e));
+          if (c.signal.aborted) return;
+          const f = readFault(e);
+          setError(f.error);
+          setDetail(f.detail);
         })
         .finally(() => {
           if (!c.signal.aborted) setLoading(false);
@@ -354,7 +365,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
       ctl.abort();
     };
   }, [key, everyMs, nudge]);
-  return { data, error, loading, reload: () => setNudge((n) => n + 1) };
+  return { data, error, detail, loading, reload: () => setNudge((n) => n + 1) };
 }
 
 // ── Streams ──────────────────────────────────────────────────────────────────

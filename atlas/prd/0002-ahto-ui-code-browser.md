@@ -5963,6 +5963,16 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `codeFindingAction` in `ui/app/src/security-data.ts`; `SevBadge` `notCounted` in `security-charts.tsx`; `CodeFindingRow` uses both; `badgeCause` comment corrected; one node test. **Proved:** type check and UI tests; headless Chrome on the dev server with the demo's API and a route override adding one HIGH `suppressed_in_code` call to the default findings response, in light, dark and 390 px, against main. **Not proven live:** the demo did not serve #1415 and ahto's own set-aside calls are medium, so no real row was seen.
 
+### Chunk 124: the Debugger's failure titles read the server's text again, without showing it (follow-up to #1416, issue 1414, 2026-12-10)
+
+**Asked:** chunk 122 left a trade-off: after #1416 the hooks hold only a short line for an internal, unavailable or 5xx failure, so the Debugger's `readFailure`, `runFailure` and `agentFailure` no longer saw "conflicting lock", "store is not open" and the other patterns, and fell to their generic titles. Give them the text again; add no second error mapper.
+
+**Found:** `useLoad` holds `readError(e)`, which is `userError(e).text`; `userError` already returns the server's text as `detail` for exactly the failures it hides, but nothing kept it. `useStream` is not used by the Debugger's three readers. `useRunEvents` (debugger.tsx) holds its own `e.message` and so still matches; it is the one place besides api.ts that turns an error into text for these cards (not changed here).
+
+**Decided:** one place keeps the text: `readFault(e)` in `api.ts` (`readError` is its `.error`), and `useLoad` returns `detail` next to `error`; every other caller is unchanged. The three functions take `(shown, held = "")` and match on `held || shown`, so a one-argument call and an actionable failure (where `error` is already the server's line) read as before. The text in `held` only chooses the title and explanation: the returned `detail` (Details) is "" then, so it is never on the page (it is in `console.debug`), and the wording says "The console has the reason". A line the page may already show still goes under Details.
+
+**Built:** `readFault` and `useLoad`'s `detail` in `ui/app/src/api.ts`; `held` in the three functions in `ui/app/src/debug.ts`; `Failed` and the readFailure call sites in `ui/app/src/views/debugger.tsx` pass `detail`. A test in `test/debug.test.ts` builds each case through `userError` from an `ApiError` (503 unavailable, 500 internal): the lock, store not open and could not open, run table, remote clients, public gateway and missing session cases each give their specific title, a generic fallback, and an actionable line. **Number:** 124 is the highest on main plus one on 2026-12-10; another open pull request may take the same number, and the second to merge renumbers.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
