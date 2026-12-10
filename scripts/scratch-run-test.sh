@@ -123,7 +123,7 @@ run ok -- bash -c '
     echo hello'
 want "status=0"; want "cap=none"; want "folder=deleted"; want "procs=gone"; [ "$rc" -eq 0 ] || fail "ok: exit $rc"
 printf '%s\n' "$line" | grep -Eq '^scratch-run: status=[0-9]+ cap=(none|disk|memory|time|signal) mem=(systemd-scope|cgroup-v2|ulimit-v|watch-only) peak_disk=[0-9]+M peak_mem=[0-9]+M duration=[0-9]+s folder=(deleted|NOT-DELETED) procs=(gone|SURVIVING)$' || fail "format: $line"
-mempath=$(printf '%s\n' "$line" | sed -n 's/.* mem=\([a-z-]*\) .*/\1/p')
+mempath=$(printf '%s\n' "$line" | sed -n 's/.* mem=\([a-z0-9-]*\) .*/\1/p')
 echo "mem path: $mempath ($os)"
 if [ "$os" = Linux ]; then
     [ "$mempath" != watch-only ] || fail "Linux ran with the watcher alone, without --mem-watch-only: $line"
