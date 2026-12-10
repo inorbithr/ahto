@@ -1089,6 +1089,19 @@ func TestCacheHitForAnOlderCommitKeepsTheHeadFailure(t *testing.T) {
 		t.Fatalf("a successful head build: index %v, err %v, consecutive failures %d, want 0", x != nil, err, consecutive())
 	}
 	fail()
+	// A caller still holding an older state (the lake has moved on): its hit at the same commit
+	// says nothing of the current state's build, so the failure stays.
+	f.srv.mu.Lock()
+	current := f.srv.cur
+	f.srv.cur = &state{}
+	f.srv.mu.Unlock()
+	x, err := f.srv.searchIndex(t.Context(), st, r, head, true)
+	f.srv.mu.Lock()
+	f.srv.cur = current
+	f.srv.mu.Unlock()
+	if err != nil || x == nil || consecutive() != 2 {
+		t.Fatalf("a cache hit from an older state: index %v, err %v, consecutive failures %d, want 2", x != nil, err, consecutive())
+	}
 	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil || consecutive() != 0 {
 		t.Fatalf("a head-key cache hit: index %v, err %v, consecutive failures %d, want 0", x != nil, err, consecutive())
 	}

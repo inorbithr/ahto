@@ -134,11 +134,30 @@ func TestWithoutNamesMergesPerKind(t *testing.T) {
 		t.Fatalf("entries = %v, want one per kind", got)
 	}
 	m := got[0]
-	if m.GetName() != "" || m.GetFailuresSinceStart() != 5 || m.GetConsecutiveFailures() != 4 || m.GetLastOk() != "2026-12-10T10:30:00Z" ||
+	if m.GetName() != "" || m.GetFailuresSinceStart() != 5 || m.GetConsecutiveFailures() != 3 || m.GetLastOk() != "2026-12-10T10:30:00Z" ||
 		m.GetLastFailure() != "2026-12-10T12:00:00Z" || m.GetLastOutcome() != "spill_cap" {
 		t.Errorf("merged = %v", m)
 	}
 	if len(in) != 4 || in[0].GetName() != "a" || in[0].GetFailuresSinceStart() != 2 {
 		t.Error("the source record was changed")
+	}
+}
+
+// A streak is per repository: two repositories failing once each merge to a streak of 1, so
+// the probe's 2-in-a-row rule does not fire; one repository with 2 merges to 2.
+func TestWithoutNamesStreakIsTheMaximum(t *testing.T) {
+	one := WithoutNames([]*basev1.BuildHealth{
+		{Kind: "search_index", Name: "a", FailuresSinceStart: 1, ConsecutiveFailures: 1},
+		{Kind: "search_index", Name: "b", FailuresSinceStart: 1, ConsecutiveFailures: 1},
+	}, false)
+	if len(one) != 1 || one[0].GetConsecutiveFailures() != 1 || one[0].GetFailuresSinceStart() != 2 {
+		t.Errorf("two repositories failing once: %v, want streak 1 and 2 failures", one)
+	}
+	two := WithoutNames([]*basev1.BuildHealth{
+		{Kind: "search_index", Name: "a", FailuresSinceStart: 2, ConsecutiveFailures: 2},
+		{Kind: "search_index", Name: "b", ConsecutiveFailures: 0},
+	}, false)
+	if len(two) != 1 || two[0].GetConsecutiveFailures() != 2 {
+		t.Errorf("one repository failing twice: %v, want streak 2", two)
 	}
 }

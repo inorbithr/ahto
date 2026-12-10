@@ -140,7 +140,7 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 }
 
 // WithoutNames is builds as they are when names is true. Otherwise it is one entry per kind
-// with no repository name: the counts added, the latest times and the worst outcome (spill
+// with no repository name: the failure count added, the longest streak, the latest times and the worst outcome (spill
 // cap, then memory, then other, then ok), so a caller that may not list repositories cannot
 // count them from the number of entries. /healthz?verbose and GetInfo answer such callers.
 func WithoutNames(builds []*basev1.BuildHealth, names bool) []*basev1.BuildHealth {
@@ -157,7 +157,9 @@ func WithoutNames(builds []*basev1.BuildHealth, names bool) []*basev1.BuildHealt
 			out = append(out, m)
 		}
 		m.FailuresSinceStart += b.GetFailuresSinceStart()
-		m.ConsecutiveFailures += b.GetConsecutiveFailures()
+		// A streak belongs to one repository: the longest, never the sum, or two repositories
+		// failing once each would read as two in a row.
+		m.ConsecutiveFailures = max(m.ConsecutiveFailures, b.GetConsecutiveFailures())
 		// RFC 3339 UTC strings of one layout order as text; "" (never) is the least.
 		m.LastOk = max(m.LastOk, b.GetLastOk())
 		m.LastFailure = max(m.LastFailure, b.GetLastFailure())

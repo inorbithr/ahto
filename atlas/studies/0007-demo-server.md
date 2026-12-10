@@ -2955,3 +2955,10 @@ so the number of entries does not count repositories (`TestWithoutNamesMergesPer
 probe, which has no session on a sign-in gateway, therefore sees per-kind sums. The Ansible
 unit leaves a listen value with a scheme (`http://`, `https://`) or a unix socket as it is and
 prefixes `http://` only to a bare host and port (checked in `scripts/health-probe-test.sh`).
+
+Correction (2026-12-10, #1421): the per-kind merge for callers without names took the longest
+streak (`consecutive_failures` is per repository), not the sum, because two repositories failing
+once each read as two in a row and tripped the probe's rule on every sign-in gateway. The failure
+count is still summed. Tests: `TestWithoutNamesStreakIsTheMaximum` and two merged-entry cases in
+`scripts/health-probe-test.sh`; a cache hit from an older state keeps the head failure
+(`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`).
