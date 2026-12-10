@@ -5953,6 +5953,8 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `userError` and `readError` in `api.ts`; `ReadFailed` (no Details now); the explorer's folder row uses `ReadFailed` with Try again; ten files print `readError(e)` for reads. `test/user-error.test.ts` (each code group, a network error, a long DuckDB message, a kept permission_denied line). **Trade-off:** the Debugger's `readFailure` patterns (`conflicting lock`, `store is not open`) read the string a hook holds, so on an internal or unavailable failure they now fall to their generic title; the Debugger runs on a local gateway. **Left:** see the pull request.
 
+**Follow-up (2026-12-10, #1435):** `useWatch` (`src/watch.ts`), the one read path left, stored `serverText(e)` on a poll failure and a stream drop, so a long internal message reached `ReadFailed` (function runs) and the Agent tap note as a string `userError` takes as already in words. Both sites now store `readError(e)`: an error a person can act on keeps the server's line (the tap's refused pattern still matches a permission line), anything else is "ahto could not read this right now." and the raw text goes to `console.debug`. `test/watch-error.test.ts` proves a 500 with a DuckDB-like paragraph shows only the short line and a `permission_denied` line passes through.
+
 ### Chunk 123: a set-aside call in the default findings list reads as set aside, not as an ordinary finding (issue 1390, after #1415, 2026-12-09)
 
 **Asked:** after #1415 a high or critical call set aside with a reason (`suppressed_in_code`, `reviewed`) is in the default findings list with `aside` and `aside_reason`. Draw it there with the same chip and reason as in the set-aside view, never as an ordinary finding; fix the `badgeCause` doc comment.
@@ -5963,7 +5965,17 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `codeFindingAction` in `ui/app/src/security-data.ts`; `SevBadge` `notCounted` in `security-charts.tsx`; `CodeFindingRow` uses both; `badgeCause` comment corrected; one node test. **Proved:** type check and UI tests; headless Chrome on the dev server with the demo's API and a route override adding one HIGH `suppressed_in_code` call to the default findings response, in light, dark and 390 px, against main. **Not proven live:** the demo did not serve #1415 and ahto's own set-aside calls are medium, so no real row was seen.
 
-### Chunk 124: the Security findings table no longer overlaps its action cell at 390 px (issue 1409, 2026-12-10)
+### Chunk 124: the Debugger's failure titles read the server's text again, without showing it (follow-up to #1416, issue 1414, 2026-12-10)
+
+**Asked:** chunk 122 left a trade-off: after #1416 the hooks hold only a short line for an internal, unavailable or 5xx failure, so the Debugger's `readFailure`, `runFailure` and `agentFailure` no longer saw "conflicting lock", "store is not open" and the other patterns, and fell to their generic titles. Give them the text again; add no second error mapper.
+
+**Found:** `useLoad` holds `readError(e)`, which is `userError(e).text`; `userError` already returns the server's text as `detail` for exactly the failures it hides, but nothing kept it. `useStream` is not used by the Debugger's three readers. `useRunEvents` (debugger.tsx) holds its own `e.message` and so still matches; it is the one place besides api.ts that turns an error into text for these cards (not changed here).
+
+**Decided:** one place keeps the text: `readFault(e)` in `api.ts` (`readError` is its `.error`), and `useLoad` returns `detail` next to `error`; every other caller is unchanged. The three functions take `(shown, held = "")` and match on `held || shown`, so a one-argument call and an actionable failure (where `error` is already the server's line) read as before. The text in `held` only chooses the title and explanation: the returned `detail` (Details) is "" then, so it is never on the page (it is in `console.debug`), and the wording says "The console has the reason". A line the page may already show still goes under Details.
+
+**Built:** `readFault` and `useLoad`'s `detail` in `ui/app/src/api.ts`; `held` in the three functions in `ui/app/src/debug.ts`; `Failed` and the readFailure call sites in `ui/app/src/views/debugger.tsx` pass `detail`. A test in `test/debug.test.ts` builds each case through `userError` from an `ApiError` (503 unavailable, 500 internal): the lock, store not open and could not open, run table, remote clients, public gateway and missing session cases each give their specific title, a generic fallback, and an actionable line. **Number:** 124 is the highest on main plus one on 2026-12-10; another open pull request may take the same number, and the second to merge renumbers.
+
+### Chunk 125: the Security findings table no longer overlaps its action cell at 390 px (issue 1409, 2026-12-10)
 
 **Asked:** at 390 px a set-aside row's action cell ("Not counted: check the reason holds") overlapped the text beside it. Wrap the cell or stack the cells, with the pattern the app already uses, and add no layout system.
 
@@ -6397,4 +6409,4 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 - 2026-12-09: chunk 118 (#1383): a refused add or sync shows the folder text only for a folder; a Git URL refused by the write gate (#1382) shows the server's own line (see chunk 118, study 0036).
 - 2026-12-09: chunk 119 (issue 1389): hostile Markdown, 82 tests and a browser run; nothing got through, no source change (see chunk 119, study 0062).
 - 2026-12-09: chunk 121 (issue 1390): the findings table names the matched advisory record and shows a disagreeing range (see chunk 121).
-- 2026-12-10: chunk 124 (issue 1409): the findings table's action cell and kind line wrap; nothing overlaps at 390 px (see chunk 124, study 0057).
+- 2026-12-10: chunk 125 (issue 1409): the findings table's action cell and kind line wrap; nothing overlaps at 390 px (see chunk 125, study 0057).
