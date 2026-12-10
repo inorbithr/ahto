@@ -446,6 +446,28 @@ func TestAwaitWarm(t *testing.T) {
 	}
 }
 
+// TestAwaitWarmWaitsForWarmed: with a bound, awaitWarm holds until Warmed closes and then
+// listens, well before the bound.
+func TestAwaitWarmWaitsForWarmed(t *testing.T) {
+	warmed := make(chan struct{})
+	got := make(chan bool, 1)
+	go func() { got <- awaitWarm(t.Context(), warmed, time.Minute) }()
+	select {
+	case <-got:
+		t.Fatal("returned before the heads were loaded")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(warmed)
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("warmed: should listen")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not return after Warmed closed")
+	}
+}
+
 // TestServeLogsFeedNotice: `ahto serve` on a lake that never synced a feed logs one line
 // that names `ahto security sync`, and does not sync by itself.
 func TestServeLogsFeedNotice(t *testing.T) {

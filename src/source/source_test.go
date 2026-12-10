@@ -1359,6 +1359,49 @@ func TestReadyzFollowsServingState(t *testing.T) {
 	}
 }
 
+// TestReadyzFollowsRealSwap: a manifest that arrives while the first heads still load goes
+// through the real swap, which marks the new state cold before it is published, so /readyz
+// (Loading) says loading from the moment it serves, and clears once its warm-up ends.
+func TestReadyzFollowsRealSwap(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	ctx := t.Context()
+	f.srv.warming.Store(true) // as Start sets it; Warmed stays open
+	old := f.srv.peek()
+	old.users.Add(1) // holds the old state's retire, so the new warm-up waits for it
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			old.users.Done()
+		}
+	}
+	defer release()
+	gittest.Commit(t, f.w, "swap.txt", "swap\n", "a file for the swap")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := f.srv.peek()
+	if st == old {
+		t.Fatal("the crawl made no new manifest")
+	}
+	if !st.cold.Load() {
+		t.Fatal("the swap published a state that is not cold while Warmed is open")
+	}
+	if got := f.srv.Loading(); !strings.HasPrefix(got, "loading:") {
+		t.Fatalf("Loading right after the swap = %q, want a loading: reason", got)
+	}
+	release()
+	select {
+	case <-f.srv.Warmed():
+	case <-time.After(time.Minute):
+		t.Fatal("the new state's warm-up never ended")
+	}
+	if st.cold.Load() || f.srv.Loading() != "" {
+		t.Fatalf("after the warm-up: cold %v, Loading %q", st.cold.Load(), f.srv.Loading())
+	}
+}
+
 // TestStartMarksReposLoaded: a Started server loads every head, clears the gate and reports
 // nothing loading.
 func TestStartMarksReposLoaded(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
 	"google.golang.org/grpc"
@@ -90,5 +91,77 @@ func TestClearToken(t *testing.T) {
 		if got := ClearToken(c.addr, c.tok, c.tls); got != c.want {
 			t.Errorf("ClearToken(%q, %q, %v) = %v", c.addr, c.tok, c.tls, got)
 		}
+	}
+}
+
+// Serve takes no call until the source's heads are loaded (Warmed closes): a client that
+// connects earlier is not answered, and a stop before that returns without serving.
+func TestServeWaitsForWarmed(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = t.TempDir()
+	svc, err := New(t.Context(), Options{Lake: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warmed := make(chan struct{})
+	svc.warmed = warmed
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- svc.Serve(ctx, lis) }()
+	health := func(d time.Duration) error {
+		c, cancel := context.WithTimeout(t.Context(), d)
+		defer cancel()
+		return light.Health(c, light.Options{Addr: lis.Addr().String()})
+	}
+	if err := health(300 * time.Millisecond); err == nil {
+		t.Fatal("answered before the heads were loaded")
+	}
+	close(warmed)
+	var herr error
+	for range 50 {
+		if herr = health(time.Second); herr == nil {
+			break
+		}
+	}
+	if herr != nil {
+		t.Fatalf("health after Warmed: %v", herr)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("serve: %v", err)
+	}
+}
+
+// A stop before Warmed returns Serve at once, with no error and nothing served.
+func TestServeStopsBeforeWarmed(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = t.TempDir()
+	svc, err := New(t.Context(), Options{Lake: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.warmed = make(chan struct{})
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Serve(ctx, lis) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("serve: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not return on cancel before Warmed")
 	}
 }
