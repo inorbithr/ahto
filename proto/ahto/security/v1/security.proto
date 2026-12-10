@@ -539,12 +539,55 @@ message GetPostureResponse {
   FeedState feeds = 20;
   // When the most recent feed was last checked; unset when never synced.
   google.protobuf.Timestamp feeds_synced = 21;
+  // The status of the repository: the worst of the five checks that ran. The one rule
+  // the web app's badge and `ahto security posture` both show (src/query/posture_status.go).
+  PostureStatus status = 22;
+  // The key of the check that sets the status (vulns, code, maintenance, ownership or
+  // feeds) when the status is needs attention; empty otherwise.
+  string status_check = 23;
+  // The five checks behind the status, in the order vulns, code, maintenance, ownership,
+  // feeds. Maintenance and ownership are read for the whole repository.
+  repeated PostureCheck checks = 24;
   // The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
-  // tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+  // tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
   // are listed, the largest first. Each count is what ListFindings returns with aside set,
   // grouped by Finding.aside, on the same commit.
   // Field 22 to 24 are taken by status, status_check and checks (#1420).
   repeated Facet aside_by_reason = 25;
+}
+
+// PostureStatus is what a person reads: the worst level among the checks that ran.
+enum PostureStatus {
+  POSTURE_STATUS_UNSPECIFIED = 0;
+  // Every check that ran is good, and the advisory feeds are fresh.
+  POSTURE_STATUS_LOOKS_SAFE = 1;
+  // A check is at risk or to watch (for example one person makes half of the commits).
+  POSTURE_STATUS_NEEDS_ATTENTION = 2;
+  // No check ran, or the feeds never synced so nothing was compared.
+  POSTURE_STATUS_NOT_CHECKED = 3;
+}
+
+// CheckLevel is how one check came out.
+enum CheckLevel {
+  CHECK_LEVEL_UNSPECIFIED = 0;
+  CHECK_LEVEL_RISK = 1;
+  CHECK_LEVEL_WATCH = 2;
+  CHECK_LEVEL_GOOD = 3;
+  // The check could not run.
+  CHECK_LEVEL_UNCHECKED = 4;
+}
+
+// PostureCheck is one check behind the posture status.
+message PostureCheck {
+  // vulns, code, maintenance, ownership or feeds.
+  string key = 1;
+  // The check's name for a person.
+  string name = 2;
+  CheckLevel level = 3;
+  // The answer in a few words.
+  string answer = 4;
+  // Why, in words.
+  string why = 5;
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.

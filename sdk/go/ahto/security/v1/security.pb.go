@@ -293,6 +293,119 @@ func (FeedState) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{3}
 }
 
+// PostureStatus is what a person reads: the worst level among the checks that ran.
+type PostureStatus int32
+
+const (
+	PostureStatus_POSTURE_STATUS_UNSPECIFIED PostureStatus = 0
+	// Every check that ran is good, and the advisory feeds are fresh.
+	PostureStatus_POSTURE_STATUS_LOOKS_SAFE PostureStatus = 1
+	// A check is at risk or to watch (for example one person makes half of the commits).
+	PostureStatus_POSTURE_STATUS_NEEDS_ATTENTION PostureStatus = 2
+	// No check ran, or the feeds never synced so nothing was compared.
+	PostureStatus_POSTURE_STATUS_NOT_CHECKED PostureStatus = 3
+)
+
+// Enum value maps for PostureStatus.
+var (
+	PostureStatus_name = map[int32]string{
+		0: "POSTURE_STATUS_UNSPECIFIED",
+		1: "POSTURE_STATUS_LOOKS_SAFE",
+		2: "POSTURE_STATUS_NEEDS_ATTENTION",
+		3: "POSTURE_STATUS_NOT_CHECKED",
+	}
+	PostureStatus_value = map[string]int32{
+		"POSTURE_STATUS_UNSPECIFIED":     0,
+		"POSTURE_STATUS_LOOKS_SAFE":      1,
+		"POSTURE_STATUS_NEEDS_ATTENTION": 2,
+		"POSTURE_STATUS_NOT_CHECKED":     3,
+	}
+)
+
+func (x PostureStatus) Enum() *PostureStatus {
+	p := new(PostureStatus)
+	*p = x
+	return p
+}
+
+func (x PostureStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PostureStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_security_v1_security_proto_enumTypes[4].Descriptor()
+}
+
+func (PostureStatus) Type() protoreflect.EnumType {
+	return &file_ahto_security_v1_security_proto_enumTypes[4]
+}
+
+func (x PostureStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PostureStatus.Descriptor instead.
+func (PostureStatus) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{4}
+}
+
+// CheckLevel is how one check came out.
+type CheckLevel int32
+
+const (
+	CheckLevel_CHECK_LEVEL_UNSPECIFIED CheckLevel = 0
+	CheckLevel_CHECK_LEVEL_RISK        CheckLevel = 1
+	CheckLevel_CHECK_LEVEL_WATCH       CheckLevel = 2
+	CheckLevel_CHECK_LEVEL_GOOD        CheckLevel = 3
+	// The check could not run.
+	CheckLevel_CHECK_LEVEL_UNCHECKED CheckLevel = 4
+)
+
+// Enum value maps for CheckLevel.
+var (
+	CheckLevel_name = map[int32]string{
+		0: "CHECK_LEVEL_UNSPECIFIED",
+		1: "CHECK_LEVEL_RISK",
+		2: "CHECK_LEVEL_WATCH",
+		3: "CHECK_LEVEL_GOOD",
+		4: "CHECK_LEVEL_UNCHECKED",
+	}
+	CheckLevel_value = map[string]int32{
+		"CHECK_LEVEL_UNSPECIFIED": 0,
+		"CHECK_LEVEL_RISK":        1,
+		"CHECK_LEVEL_WATCH":       2,
+		"CHECK_LEVEL_GOOD":        3,
+		"CHECK_LEVEL_UNCHECKED":   4,
+	}
+)
+
+func (x CheckLevel) Enum() *CheckLevel {
+	p := new(CheckLevel)
+	*p = x
+	return p
+}
+
+func (x CheckLevel) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CheckLevel) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_security_v1_security_proto_enumTypes[5].Descriptor()
+}
+
+func (CheckLevel) Type() protoreflect.EnumType {
+	return &file_ahto_security_v1_security_proto_enumTypes[5]
+}
+
+func (x CheckLevel) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CheckLevel.Descriptor instead.
+func (CheckLevel) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{5}
+}
+
 // FindingOrder is how findings are sorted.
 type FindingOrder int32
 
@@ -338,11 +451,11 @@ func (x FindingOrder) String() string {
 }
 
 func (FindingOrder) Descriptor() protoreflect.EnumDescriptor {
-	return file_ahto_security_v1_security_proto_enumTypes[4].Descriptor()
+	return file_ahto_security_v1_security_proto_enumTypes[6].Descriptor()
 }
 
 func (FindingOrder) Type() protoreflect.EnumType {
-	return &file_ahto_security_v1_security_proto_enumTypes[4]
+	return &file_ahto_security_v1_security_proto_enumTypes[6]
 }
 
 func (x FindingOrder) Number() protoreflect.EnumNumber {
@@ -351,7 +464,7 @@ func (x FindingOrder) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FindingOrder.Descriptor instead.
 func (FindingOrder) EnumDescriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{4}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{6}
 }
 
 // Source is one feed as the last sync left it.
@@ -2235,8 +2348,17 @@ type GetPostureResponse struct {
 	Feeds FeedState `protobuf:"varint,20,opt,name=feeds,proto3,enum=ahto.security.v1.FeedState" json:"feeds,omitempty"`
 	// When the most recent feed was last checked; unset when never synced.
 	FeedsSynced *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=feeds_synced,json=feedsSynced,proto3" json:"feeds_synced,omitempty"`
+	// The status of the repository: the worst of the five checks that ran. The one rule
+	// the web app's badge and `ahto security posture` both show (src/query/posture_status.go).
+	Status PostureStatus `protobuf:"varint,22,opt,name=status,proto3,enum=ahto.security.v1.PostureStatus" json:"status,omitempty"`
+	// The key of the check that sets the status (vulns, code, maintenance, ownership or
+	// feeds) when the status is needs attention; empty otherwise.
+	StatusCheck string `protobuf:"bytes,23,opt,name=status_check,json=statusCheck,proto3" json:"status_check,omitempty"`
+	// The five checks behind the status, in the order vulns, code, maintenance, ownership,
+	// feeds. Maintenance and ownership are read for the whole repository.
+	Checks []*PostureCheck `protobuf:"bytes,24,rep,name=checks,proto3" json:"checks,omitempty"`
 	// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
-	// tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+	// tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
 	// are listed, the largest first. Each count is what ListFindings returns with aside set,
 	// grouped by Finding.aside, on the same commit.
 	// Field 22 to 24 are taken by status, status_check and checks (#1420).
@@ -2422,11 +2544,113 @@ func (x *GetPostureResponse) GetFeedsSynced() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *GetPostureResponse) GetStatus() PostureStatus {
+	if x != nil {
+		return x.Status
+	}
+	return PostureStatus_POSTURE_STATUS_UNSPECIFIED
+}
+
+func (x *GetPostureResponse) GetStatusCheck() string {
+	if x != nil {
+		return x.StatusCheck
+	}
+	return ""
+}
+
+func (x *GetPostureResponse) GetChecks() []*PostureCheck {
+	if x != nil {
+		return x.Checks
+	}
+	return nil
+}
+
 func (x *GetPostureResponse) GetAsideByReason() []*Facet {
 	if x != nil {
 		return x.AsideByReason
 	}
 	return nil
+}
+
+// PostureCheck is one check behind the posture status.
+type PostureCheck struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// vulns, code, maintenance, ownership or feeds.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The check's name for a person.
+	Name  string     `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Level CheckLevel `protobuf:"varint,3,opt,name=level,proto3,enum=ahto.security.v1.CheckLevel" json:"level,omitempty"`
+	// The answer in a few words.
+	Answer string `protobuf:"bytes,4,opt,name=answer,proto3" json:"answer,omitempty"`
+	// Why, in words.
+	Why           string `protobuf:"bytes,5,opt,name=why,proto3" json:"why,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostureCheck) Reset() {
+	*x = PostureCheck{}
+	mi := &file_ahto_security_v1_security_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostureCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostureCheck) ProtoMessage() {}
+
+func (x *PostureCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_security_v1_security_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostureCheck.ProtoReflect.Descriptor instead.
+func (*PostureCheck) Descriptor() ([]byte, []int) {
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *PostureCheck) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *PostureCheck) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PostureCheck) GetLevel() CheckLevel {
+	if x != nil {
+		return x.Level
+	}
+	return CheckLevel_CHECK_LEVEL_UNSPECIFIED
+}
+
+func (x *PostureCheck) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
+func (x *PostureCheck) GetWhy() string {
+	if x != nil {
+		return x.Why
+	}
+	return ""
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.
@@ -2453,7 +2677,7 @@ type CodeScan struct {
 
 func (x *CodeScan) Reset() {
 	*x = CodeScan{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[23]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2465,7 +2689,7 @@ func (x *CodeScan) String() string {
 func (*CodeScan) ProtoMessage() {}
 
 func (x *CodeScan) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[23]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2478,7 +2702,7 @@ func (x *CodeScan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodeScan.ProtoReflect.Descriptor instead.
 func (*CodeScan) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{23}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CodeScan) GetFiles() int64 {
@@ -2538,7 +2762,7 @@ type CodeCount struct {
 
 func (x *CodeCount) Reset() {
 	*x = CodeCount{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[24]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2550,7 +2774,7 @@ func (x *CodeCount) String() string {
 func (*CodeCount) ProtoMessage() {}
 
 func (x *CodeCount) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[24]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2563,7 +2787,7 @@ func (x *CodeCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodeCount.ProtoReflect.Descriptor instead.
 func (*CodeCount) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{24}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CodeCount) GetRuleId() string {
@@ -2633,7 +2857,7 @@ type ListDependenciesRequest struct {
 
 func (x *ListDependenciesRequest) Reset() {
 	*x = ListDependenciesRequest{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[25]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2645,7 +2869,7 @@ func (x *ListDependenciesRequest) String() string {
 func (*ListDependenciesRequest) ProtoMessage() {}
 
 func (x *ListDependenciesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[25]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2658,7 +2882,7 @@ func (x *ListDependenciesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDependenciesRequest.ProtoReflect.Descriptor instead.
 func (*ListDependenciesRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{25}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListDependenciesRequest) GetRepo() string {
@@ -2746,7 +2970,7 @@ type Dependency struct {
 
 func (x *Dependency) Reset() {
 	*x = Dependency{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[26]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2758,7 +2982,7 @@ func (x *Dependency) String() string {
 func (*Dependency) ProtoMessage() {}
 
 func (x *Dependency) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[26]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2771,7 +2995,7 @@ func (x *Dependency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Dependency.ProtoReflect.Descriptor instead.
 func (*Dependency) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{26}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Dependency) GetEcosystem() string {
@@ -2863,7 +3087,7 @@ type ListDependenciesResponse struct {
 
 func (x *ListDependenciesResponse) Reset() {
 	*x = ListDependenciesResponse{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[27]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2875,7 +3099,7 @@ func (x *ListDependenciesResponse) String() string {
 func (*ListDependenciesResponse) ProtoMessage() {}
 
 func (x *ListDependenciesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[27]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2888,7 +3112,7 @@ func (x *ListDependenciesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDependenciesResponse.ProtoReflect.Descriptor instead.
 func (*ListDependenciesResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{27}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListDependenciesResponse) GetRepo() string {
@@ -2977,7 +3201,7 @@ type ListFindingsRequest struct {
 
 func (x *ListFindingsRequest) Reset() {
 	*x = ListFindingsRequest{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[28]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2989,7 +3213,7 @@ func (x *ListFindingsRequest) String() string {
 func (*ListFindingsRequest) ProtoMessage() {}
 
 func (x *ListFindingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[28]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3002,7 +3226,7 @@ func (x *ListFindingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFindingsRequest.ProtoReflect.Descriptor instead.
 func (*ListFindingsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{28}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListFindingsRequest) GetRepo() string {
@@ -3177,7 +3401,7 @@ type Finding struct {
 
 func (x *Finding) Reset() {
 	*x = Finding{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[29]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3189,7 +3413,7 @@ func (x *Finding) String() string {
 func (*Finding) ProtoMessage() {}
 
 func (x *Finding) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[29]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3202,7 +3426,7 @@ func (x *Finding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Finding.ProtoReflect.Descriptor instead.
 func (*Finding) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{29}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Finding) GetId() string {
@@ -3396,7 +3620,7 @@ type FindingRecord struct {
 
 func (x *FindingRecord) Reset() {
 	*x = FindingRecord{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[30]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3408,7 +3632,7 @@ func (x *FindingRecord) String() string {
 func (*FindingRecord) ProtoMessage() {}
 
 func (x *FindingRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[30]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3421,7 +3645,7 @@ func (x *FindingRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindingRecord.ProtoReflect.Descriptor instead.
 func (*FindingRecord) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{30}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *FindingRecord) GetId() string {
@@ -3473,7 +3697,7 @@ type Vex struct {
 
 func (x *Vex) Reset() {
 	*x = Vex{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[31]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3485,7 +3709,7 @@ func (x *Vex) String() string {
 func (*Vex) ProtoMessage() {}
 
 func (x *Vex) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[31]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3498,7 +3722,7 @@ func (x *Vex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vex.ProtoReflect.Descriptor instead.
 func (*Vex) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{31}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Vex) GetStatus() string {
@@ -3572,7 +3796,7 @@ type VexSummary struct {
 
 func (x *VexSummary) Reset() {
 	*x = VexSummary{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[32]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3584,7 +3808,7 @@ func (x *VexSummary) String() string {
 func (*VexSummary) ProtoMessage() {}
 
 func (x *VexSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[32]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3597,7 +3821,7 @@ func (x *VexSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VexSummary.ProtoReflect.Descriptor instead.
 func (*VexSummary) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{32}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *VexSummary) GetSource() string {
@@ -3681,7 +3905,7 @@ type ListFindingsResponse struct {
 
 func (x *ListFindingsResponse) Reset() {
 	*x = ListFindingsResponse{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[33]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3693,7 +3917,7 @@ func (x *ListFindingsResponse) String() string {
 func (*ListFindingsResponse) ProtoMessage() {}
 
 func (x *ListFindingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[33]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3706,7 +3930,7 @@ func (x *ListFindingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFindingsResponse.ProtoReflect.Descriptor instead.
 func (*ListFindingsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{33}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListFindingsResponse) GetRepo() string {
@@ -3828,7 +4052,7 @@ type StreamFindingsRequest struct {
 
 func (x *StreamFindingsRequest) Reset() {
 	*x = StreamFindingsRequest{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[34]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3840,7 +4064,7 @@ func (x *StreamFindingsRequest) String() string {
 func (*StreamFindingsRequest) ProtoMessage() {}
 
 func (x *StreamFindingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[34]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3853,7 +4077,7 @@ func (x *StreamFindingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamFindingsRequest.ProtoReflect.Descriptor instead.
 func (*StreamFindingsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{34}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *StreamFindingsRequest) GetRepo() string {
@@ -3942,7 +4166,7 @@ type StreamFindingsResponse struct {
 
 func (x *StreamFindingsResponse) Reset() {
 	*x = StreamFindingsResponse{}
-	mi := &file_ahto_security_v1_security_proto_msgTypes[35]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3954,7 +4178,7 @@ func (x *StreamFindingsResponse) String() string {
 func (*StreamFindingsResponse) ProtoMessage() {}
 
 func (x *StreamFindingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_security_v1_security_proto_msgTypes[35]
+	mi := &file_ahto_security_v1_security_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3967,7 +4191,7 @@ func (x *StreamFindingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamFindingsResponse.ProtoReflect.Descriptor instead.
 func (*StreamFindingsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{35}
+	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *StreamFindingsResponse) GetFinding() *Finding {
@@ -4179,7 +4403,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x10DependencyCounts\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x03R\x05total\x12\x16\n" +
 	"\x06direct\x18\x02 \x01(\x03R\x06direct\x12:\n" +
-	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\xed\a\n" +
+	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\x81\t\n" +
 	"\x12GetPostureResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12-\n" +
@@ -4205,8 +4429,17 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x03vex\x18\x12 \x01(\v2\x1c.ahto.security.v1.VexSummaryR\x03vex\x12\x14\n" +
 	"\x05aside\x18\x13 \x01(\x03R\x05aside\x121\n" +
 	"\x05feeds\x18\x14 \x01(\x0e2\x1b.ahto.security.v1.FeedStateR\x05feeds\x12=\n" +
-	"\ffeeds_synced\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\vfeedsSynced\x12?\n" +
-	"\x0faside_by_reason\x18\x19 \x03(\v2\x17.ahto.security.v1.FacetR\rasideByReason\"\xa5\x01\n" +
+	"\ffeeds_synced\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\vfeedsSynced\x127\n" +
+	"\x06status\x18\x16 \x01(\x0e2\x1f.ahto.security.v1.PostureStatusR\x06status\x12!\n" +
+	"\fstatus_check\x18\x17 \x01(\tR\vstatusCheck\x126\n" +
+	"\x06checks\x18\x18 \x03(\v2\x1e.ahto.security.v1.PostureCheckR\x06checks\x12?\n" +
+	"\x0faside_by_reason\x18\x19 \x03(\v2\x17.ahto.security.v1.FacetR\rasideByReason\"\x92\x01\n" +
+	"\fPostureCheck\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x122\n" +
+	"\x05level\x18\x03 \x01(\x0e2\x1c.ahto.security.v1.CheckLevelR\x05level\x12\x16\n" +
+	"\x06answer\x18\x04 \x01(\tR\x06answer\x12\x10\n" +
+	"\x03why\x18\x05 \x01(\tR\x03why\"\xa5\x01\n" +
 	"\bCodeScan\x12\x14\n" +
 	"\x05files\x18\x01 \x01(\x03R\x05files\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x03R\askipped\x12\x14\n" +
@@ -4382,7 +4615,19 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x16FEED_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FEED_STATE_NEVER_SYNCED\x10\x01\x12\x15\n" +
 	"\x11FEED_STATE_SYNCED\x10\x02\x12\x14\n" +
-	"\x10FEED_STATE_STALE\x10\x03*\x97\x01\n" +
+	"\x10FEED_STATE_STALE\x10\x03*\x92\x01\n" +
+	"\rPostureStatus\x12\x1e\n" +
+	"\x1aPOSTURE_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19POSTURE_STATUS_LOOKS_SAFE\x10\x01\x12\"\n" +
+	"\x1ePOSTURE_STATUS_NEEDS_ATTENTION\x10\x02\x12\x1e\n" +
+	"\x1aPOSTURE_STATUS_NOT_CHECKED\x10\x03*\x87\x01\n" +
+	"\n" +
+	"CheckLevel\x12\x1b\n" +
+	"\x17CHECK_LEVEL_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10CHECK_LEVEL_RISK\x10\x01\x12\x15\n" +
+	"\x11CHECK_LEVEL_WATCH\x10\x02\x12\x14\n" +
+	"\x10CHECK_LEVEL_GOOD\x10\x03\x12\x19\n" +
+	"\x15CHECK_LEVEL_UNCHECKED\x10\x04*\x97\x01\n" +
 	"\fFindingOrder\x12\x1d\n" +
 	"\x19FINDING_ORDER_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12FINDING_ORDER_EPSS\x10\x01\x12\x1b\n" +
@@ -4413,131 +4658,137 @@ func file_ahto_security_v1_security_proto_rawDescGZIP() []byte {
 	return file_ahto_security_v1_security_proto_rawDescData
 }
 
-var file_ahto_security_v1_security_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_ahto_security_v1_security_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_ahto_security_v1_security_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_ahto_security_v1_security_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_ahto_security_v1_security_proto_goTypes = []any{
 	(Severity)(0),                    // 0: ahto.security.v1.Severity
 	(Order)(0),                       // 1: ahto.security.v1.Order
 	(Grade)(0),                       // 2: ahto.security.v1.Grade
 	(FeedState)(0),                   // 3: ahto.security.v1.FeedState
-	(FindingOrder)(0),                // 4: ahto.security.v1.FindingOrder
-	(*Source)(nil),                   // 5: ahto.security.v1.Source
-	(*GetSourcesRequest)(nil),        // 6: ahto.security.v1.GetSourcesRequest
-	(*GetSourcesResponse)(nil),       // 7: ahto.security.v1.GetSourcesResponse
-	(*SyncAdvisoriesRequest)(nil),    // 8: ahto.security.v1.SyncAdvisoriesRequest
-	(*SyncAdvisoriesResponse)(nil),   // 9: ahto.security.v1.SyncAdvisoriesResponse
-	(*SyncReport)(nil),               // 10: ahto.security.v1.SyncReport
-	(*SearchAdvisoriesRequest)(nil),  // 11: ahto.security.v1.SearchAdvisoriesRequest
-	(*Advisory)(nil),                 // 12: ahto.security.v1.Advisory
-	(*Facet)(nil),                    // 13: ahto.security.v1.Facet
-	(*SearchAdvisoriesResponse)(nil), // 14: ahto.security.v1.SearchAdvisoriesResponse
-	(*GetAdvisoryRequest)(nil),       // 15: ahto.security.v1.GetAdvisoryRequest
-	(*Event)(nil),                    // 16: ahto.security.v1.Event
-	(*Range)(nil),                    // 17: ahto.security.v1.Range
-	(*Affected)(nil),                 // 18: ahto.security.v1.Affected
-	(*Reference)(nil),                // 19: ahto.security.v1.Reference
-	(*Kev)(nil),                      // 20: ahto.security.v1.Kev
-	(*CommitInLake)(nil),             // 21: ahto.security.v1.CommitInLake
-	(*GetAdvisoryResponse)(nil),      // 22: ahto.security.v1.GetAdvisoryResponse
-	(*GetPostureRequest)(nil),        // 23: ahto.security.v1.GetPostureRequest
-	(*Manifest)(nil),                 // 24: ahto.security.v1.Manifest
-	(*Exposure)(nil),                 // 25: ahto.security.v1.Exposure
-	(*DependencyCounts)(nil),         // 26: ahto.security.v1.DependencyCounts
-	(*GetPostureResponse)(nil),       // 27: ahto.security.v1.GetPostureResponse
-	(*CodeScan)(nil),                 // 28: ahto.security.v1.CodeScan
-	(*CodeCount)(nil),                // 29: ahto.security.v1.CodeCount
-	(*ListDependenciesRequest)(nil),  // 30: ahto.security.v1.ListDependenciesRequest
-	(*Dependency)(nil),               // 31: ahto.security.v1.Dependency
-	(*ListDependenciesResponse)(nil), // 32: ahto.security.v1.ListDependenciesResponse
-	(*ListFindingsRequest)(nil),      // 33: ahto.security.v1.ListFindingsRequest
-	(*Finding)(nil),                  // 34: ahto.security.v1.Finding
-	(*FindingRecord)(nil),            // 35: ahto.security.v1.FindingRecord
-	(*Vex)(nil),                      // 36: ahto.security.v1.Vex
-	(*VexSummary)(nil),               // 37: ahto.security.v1.VexSummary
-	(*ListFindingsResponse)(nil),     // 38: ahto.security.v1.ListFindingsResponse
-	(*StreamFindingsRequest)(nil),    // 39: ahto.security.v1.StreamFindingsRequest
-	(*StreamFindingsResponse)(nil),   // 40: ahto.security.v1.StreamFindingsResponse
-	(*timestamppb.Timestamp)(nil),    // 41: google.protobuf.Timestamp
+	(PostureStatus)(0),               // 4: ahto.security.v1.PostureStatus
+	(CheckLevel)(0),                  // 5: ahto.security.v1.CheckLevel
+	(FindingOrder)(0),                // 6: ahto.security.v1.FindingOrder
+	(*Source)(nil),                   // 7: ahto.security.v1.Source
+	(*GetSourcesRequest)(nil),        // 8: ahto.security.v1.GetSourcesRequest
+	(*GetSourcesResponse)(nil),       // 9: ahto.security.v1.GetSourcesResponse
+	(*SyncAdvisoriesRequest)(nil),    // 10: ahto.security.v1.SyncAdvisoriesRequest
+	(*SyncAdvisoriesResponse)(nil),   // 11: ahto.security.v1.SyncAdvisoriesResponse
+	(*SyncReport)(nil),               // 12: ahto.security.v1.SyncReport
+	(*SearchAdvisoriesRequest)(nil),  // 13: ahto.security.v1.SearchAdvisoriesRequest
+	(*Advisory)(nil),                 // 14: ahto.security.v1.Advisory
+	(*Facet)(nil),                    // 15: ahto.security.v1.Facet
+	(*SearchAdvisoriesResponse)(nil), // 16: ahto.security.v1.SearchAdvisoriesResponse
+	(*GetAdvisoryRequest)(nil),       // 17: ahto.security.v1.GetAdvisoryRequest
+	(*Event)(nil),                    // 18: ahto.security.v1.Event
+	(*Range)(nil),                    // 19: ahto.security.v1.Range
+	(*Affected)(nil),                 // 20: ahto.security.v1.Affected
+	(*Reference)(nil),                // 21: ahto.security.v1.Reference
+	(*Kev)(nil),                      // 22: ahto.security.v1.Kev
+	(*CommitInLake)(nil),             // 23: ahto.security.v1.CommitInLake
+	(*GetAdvisoryResponse)(nil),      // 24: ahto.security.v1.GetAdvisoryResponse
+	(*GetPostureRequest)(nil),        // 25: ahto.security.v1.GetPostureRequest
+	(*Manifest)(nil),                 // 26: ahto.security.v1.Manifest
+	(*Exposure)(nil),                 // 27: ahto.security.v1.Exposure
+	(*DependencyCounts)(nil),         // 28: ahto.security.v1.DependencyCounts
+	(*GetPostureResponse)(nil),       // 29: ahto.security.v1.GetPostureResponse
+	(*PostureCheck)(nil),             // 30: ahto.security.v1.PostureCheck
+	(*CodeScan)(nil),                 // 31: ahto.security.v1.CodeScan
+	(*CodeCount)(nil),                // 32: ahto.security.v1.CodeCount
+	(*ListDependenciesRequest)(nil),  // 33: ahto.security.v1.ListDependenciesRequest
+	(*Dependency)(nil),               // 34: ahto.security.v1.Dependency
+	(*ListDependenciesResponse)(nil), // 35: ahto.security.v1.ListDependenciesResponse
+	(*ListFindingsRequest)(nil),      // 36: ahto.security.v1.ListFindingsRequest
+	(*Finding)(nil),                  // 37: ahto.security.v1.Finding
+	(*FindingRecord)(nil),            // 38: ahto.security.v1.FindingRecord
+	(*Vex)(nil),                      // 39: ahto.security.v1.Vex
+	(*VexSummary)(nil),               // 40: ahto.security.v1.VexSummary
+	(*ListFindingsResponse)(nil),     // 41: ahto.security.v1.ListFindingsResponse
+	(*StreamFindingsRequest)(nil),    // 42: ahto.security.v1.StreamFindingsRequest
+	(*StreamFindingsResponse)(nil),   // 43: ahto.security.v1.StreamFindingsResponse
+	(*timestamppb.Timestamp)(nil),    // 44: google.protobuf.Timestamp
 }
 var file_ahto_security_v1_security_proto_depIdxs = []int32{
-	41, // 0: ahto.security.v1.Source.fetched:type_name -> google.protobuf.Timestamp
-	41, // 1: ahto.security.v1.Source.changed:type_name -> google.protobuf.Timestamp
-	5,  // 2: ahto.security.v1.GetSourcesResponse.sources:type_name -> ahto.security.v1.Source
-	10, // 3: ahto.security.v1.SyncAdvisoriesResponse.report:type_name -> ahto.security.v1.SyncReport
-	5,  // 4: ahto.security.v1.SyncReport.sources:type_name -> ahto.security.v1.Source
+	44, // 0: ahto.security.v1.Source.fetched:type_name -> google.protobuf.Timestamp
+	44, // 1: ahto.security.v1.Source.changed:type_name -> google.protobuf.Timestamp
+	7,  // 2: ahto.security.v1.GetSourcesResponse.sources:type_name -> ahto.security.v1.Source
+	12, // 3: ahto.security.v1.SyncAdvisoriesResponse.report:type_name -> ahto.security.v1.SyncReport
+	7,  // 4: ahto.security.v1.SyncReport.sources:type_name -> ahto.security.v1.Source
 	0,  // 5: ahto.security.v1.SearchAdvisoriesRequest.severity_min:type_name -> ahto.security.v1.Severity
 	1,  // 6: ahto.security.v1.SearchAdvisoriesRequest.order:type_name -> ahto.security.v1.Order
 	0,  // 7: ahto.security.v1.Advisory.severity:type_name -> ahto.security.v1.Severity
-	41, // 8: ahto.security.v1.Advisory.published:type_name -> google.protobuf.Timestamp
-	41, // 9: ahto.security.v1.Advisory.modified:type_name -> google.protobuf.Timestamp
-	41, // 10: ahto.security.v1.Advisory.withdrawn:type_name -> google.protobuf.Timestamp
-	12, // 11: ahto.security.v1.SearchAdvisoriesResponse.advisories:type_name -> ahto.security.v1.Advisory
-	13, // 12: ahto.security.v1.SearchAdvisoriesResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	13, // 13: ahto.security.v1.SearchAdvisoriesResponse.severities:type_name -> ahto.security.v1.Facet
-	13, // 14: ahto.security.v1.SearchAdvisoriesResponse.published_by_month:type_name -> ahto.security.v1.Facet
-	13, // 15: ahto.security.v1.SearchAdvisoriesResponse.kev_by_month:type_name -> ahto.security.v1.Facet
-	13, // 16: ahto.security.v1.SearchAdvisoriesResponse.epss_buckets:type_name -> ahto.security.v1.Facet
-	13, // 17: ahto.security.v1.SearchAdvisoriesResponse.cwes:type_name -> ahto.security.v1.Facet
-	16, // 18: ahto.security.v1.Range.events:type_name -> ahto.security.v1.Event
-	17, // 19: ahto.security.v1.Affected.ranges:type_name -> ahto.security.v1.Range
-	12, // 20: ahto.security.v1.GetAdvisoryResponse.advisory:type_name -> ahto.security.v1.Advisory
-	18, // 21: ahto.security.v1.GetAdvisoryResponse.affected:type_name -> ahto.security.v1.Affected
-	19, // 22: ahto.security.v1.GetAdvisoryResponse.references:type_name -> ahto.security.v1.Reference
-	20, // 23: ahto.security.v1.GetAdvisoryResponse.kev_entry:type_name -> ahto.security.v1.Kev
-	21, // 24: ahto.security.v1.GetAdvisoryResponse.commits:type_name -> ahto.security.v1.CommitInLake
-	13, // 25: ahto.security.v1.Exposure.by_severity:type_name -> ahto.security.v1.Facet
-	13, // 26: ahto.security.v1.DependencyCounts.by_ecosystem:type_name -> ahto.security.v1.Facet
+	44, // 8: ahto.security.v1.Advisory.published:type_name -> google.protobuf.Timestamp
+	44, // 9: ahto.security.v1.Advisory.modified:type_name -> google.protobuf.Timestamp
+	44, // 10: ahto.security.v1.Advisory.withdrawn:type_name -> google.protobuf.Timestamp
+	14, // 11: ahto.security.v1.SearchAdvisoriesResponse.advisories:type_name -> ahto.security.v1.Advisory
+	15, // 12: ahto.security.v1.SearchAdvisoriesResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	15, // 13: ahto.security.v1.SearchAdvisoriesResponse.severities:type_name -> ahto.security.v1.Facet
+	15, // 14: ahto.security.v1.SearchAdvisoriesResponse.published_by_month:type_name -> ahto.security.v1.Facet
+	15, // 15: ahto.security.v1.SearchAdvisoriesResponse.kev_by_month:type_name -> ahto.security.v1.Facet
+	15, // 16: ahto.security.v1.SearchAdvisoriesResponse.epss_buckets:type_name -> ahto.security.v1.Facet
+	15, // 17: ahto.security.v1.SearchAdvisoriesResponse.cwes:type_name -> ahto.security.v1.Facet
+	18, // 18: ahto.security.v1.Range.events:type_name -> ahto.security.v1.Event
+	19, // 19: ahto.security.v1.Affected.ranges:type_name -> ahto.security.v1.Range
+	14, // 20: ahto.security.v1.GetAdvisoryResponse.advisory:type_name -> ahto.security.v1.Advisory
+	20, // 21: ahto.security.v1.GetAdvisoryResponse.affected:type_name -> ahto.security.v1.Affected
+	21, // 22: ahto.security.v1.GetAdvisoryResponse.references:type_name -> ahto.security.v1.Reference
+	22, // 23: ahto.security.v1.GetAdvisoryResponse.kev_entry:type_name -> ahto.security.v1.Kev
+	23, // 24: ahto.security.v1.GetAdvisoryResponse.commits:type_name -> ahto.security.v1.CommitInLake
+	15, // 25: ahto.security.v1.Exposure.by_severity:type_name -> ahto.security.v1.Facet
+	15, // 26: ahto.security.v1.DependencyCounts.by_ecosystem:type_name -> ahto.security.v1.Facet
 	2,  // 27: ahto.security.v1.GetPostureResponse.grade:type_name -> ahto.security.v1.Grade
-	13, // 28: ahto.security.v1.GetPostureResponse.by_severity:type_name -> ahto.security.v1.Facet
-	41, // 29: ahto.security.v1.GetPostureResponse.oldest_open_published:type_name -> google.protobuf.Timestamp
-	26, // 30: ahto.security.v1.GetPostureResponse.dependencies:type_name -> ahto.security.v1.DependencyCounts
-	25, // 31: ahto.security.v1.GetPostureResponse.exposure:type_name -> ahto.security.v1.Exposure
-	24, // 32: ahto.security.v1.GetPostureResponse.manifests:type_name -> ahto.security.v1.Manifest
-	13, // 33: ahto.security.v1.GetPostureResponse.by_kind:type_name -> ahto.security.v1.Facet
-	28, // 34: ahto.security.v1.GetPostureResponse.code:type_name -> ahto.security.v1.CodeScan
-	37, // 35: ahto.security.v1.GetPostureResponse.vex:type_name -> ahto.security.v1.VexSummary
+	15, // 28: ahto.security.v1.GetPostureResponse.by_severity:type_name -> ahto.security.v1.Facet
+	44, // 29: ahto.security.v1.GetPostureResponse.oldest_open_published:type_name -> google.protobuf.Timestamp
+	28, // 30: ahto.security.v1.GetPostureResponse.dependencies:type_name -> ahto.security.v1.DependencyCounts
+	27, // 31: ahto.security.v1.GetPostureResponse.exposure:type_name -> ahto.security.v1.Exposure
+	26, // 32: ahto.security.v1.GetPostureResponse.manifests:type_name -> ahto.security.v1.Manifest
+	15, // 33: ahto.security.v1.GetPostureResponse.by_kind:type_name -> ahto.security.v1.Facet
+	31, // 34: ahto.security.v1.GetPostureResponse.code:type_name -> ahto.security.v1.CodeScan
+	40, // 35: ahto.security.v1.GetPostureResponse.vex:type_name -> ahto.security.v1.VexSummary
 	3,  // 36: ahto.security.v1.GetPostureResponse.feeds:type_name -> ahto.security.v1.FeedState
-	41, // 37: ahto.security.v1.GetPostureResponse.feeds_synced:type_name -> google.protobuf.Timestamp
-	13, // 38: ahto.security.v1.GetPostureResponse.aside_by_reason:type_name -> ahto.security.v1.Facet
-	29, // 39: ahto.security.v1.CodeScan.counted:type_name -> ahto.security.v1.CodeCount
-	0,  // 40: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
-	31, // 41: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
-	13, // 42: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	0,  // 43: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	4,  // 44: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
-	12, // 45: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
-	0,  // 46: ahto.security.v1.Finding.severity:type_name -> ahto.security.v1.Severity
-	36, // 47: ahto.security.v1.Finding.vex:type_name -> ahto.security.v1.Vex
-	35, // 48: ahto.security.v1.Finding.records:type_name -> ahto.security.v1.FindingRecord
-	34, // 49: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
-	13, // 50: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
-	13, // 51: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	13, // 52: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
-	13, // 53: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
-	0,  // 54: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	34, // 55: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
-	28, // 56: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
-	6,  // 57: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
-	8,  // 58: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
-	11, // 59: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
-	15, // 60: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
-	23, // 61: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
-	30, // 62: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
-	33, // 63: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
-	39, // 64: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
-	7,  // 65: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
-	9,  // 66: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
-	14, // 67: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
-	22, // 68: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
-	27, // 69: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
-	32, // 70: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
-	38, // 71: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
-	40, // 72: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
-	65, // [65:73] is the sub-list for method output_type
-	57, // [57:65] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	44, // 37: ahto.security.v1.GetPostureResponse.feeds_synced:type_name -> google.protobuf.Timestamp
+	4,  // 38: ahto.security.v1.GetPostureResponse.status:type_name -> ahto.security.v1.PostureStatus
+	30, // 39: ahto.security.v1.GetPostureResponse.checks:type_name -> ahto.security.v1.PostureCheck
+	15, // 40: ahto.security.v1.GetPostureResponse.aside_by_reason:type_name -> ahto.security.v1.Facet
+	5,  // 41: ahto.security.v1.PostureCheck.level:type_name -> ahto.security.v1.CheckLevel
+	32, // 42: ahto.security.v1.CodeScan.counted:type_name -> ahto.security.v1.CodeCount
+	0,  // 43: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
+	34, // 44: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
+	15, // 45: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	0,  // 46: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	6,  // 47: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
+	14, // 48: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
+	0,  // 49: ahto.security.v1.Finding.severity:type_name -> ahto.security.v1.Severity
+	39, // 50: ahto.security.v1.Finding.vex:type_name -> ahto.security.v1.Vex
+	38, // 51: ahto.security.v1.Finding.records:type_name -> ahto.security.v1.FindingRecord
+	37, // 52: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
+	15, // 53: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
+	15, // 54: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	15, // 55: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
+	15, // 56: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
+	0,  // 57: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	37, // 58: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
+	31, // 59: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
+	8,  // 60: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
+	10, // 61: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
+	13, // 62: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
+	17, // 63: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
+	25, // 64: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
+	33, // 65: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
+	36, // 66: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
+	42, // 67: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
+	9,  // 68: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
+	11, // 69: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
+	16, // 70: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
+	24, // 71: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
+	29, // 72: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
+	35, // 73: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
+	41, // 74: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
+	43, // 75: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
+	68, // [68:76] is the sub-list for method output_type
+	60, // [60:68] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_ahto_security_v1_security_proto_init() }
@@ -4551,8 +4802,8 @@ func file_ahto_security_v1_security_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_security_v1_security_proto_rawDesc), len(file_ahto_security_v1_security_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   36,
+			NumEnums:      7,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

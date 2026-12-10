@@ -510,13 +510,43 @@ pub struct GetPostureResponse {
     /// When the most recent feed was last checked; unset when never synced.
     #[prost(message, optional, tag="21")]
     pub feeds_synced: ::core::option::Option<::prost_types::Timestamp>,
+    /// The status of the repository: the worst of the five checks that ran. The one rule
+    /// the web app's badge and `ahto security posture` both show (src/query/posture_status.go).
+    #[prost(enumeration="PostureStatus", tag="22")]
+    pub status: i32,
+    /// The key of the check that sets the status (vulns, code, maintenance, ownership or
+    /// feeds) when the status is needs attention; empty otherwise.
+    #[prost(string, tag="23")]
+    pub status_check: ::prost::alloc::string::String,
+    /// The five checks behind the status, in the order vulns, code, maintenance, ownership,
+    /// feeds. Maintenance and ownership are read for the whole repository.
+    #[prost(message, repeated, tag="24")]
+    pub checks: ::prost::alloc::vec::Vec<PostureCheck>,
     /// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
-    /// tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
+    /// tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
     /// are listed, the largest first. Each count is what ListFindings returns with aside set,
     /// grouped by Finding.aside, on the same commit.
     /// Field 22 to 24 are taken by status, status_check and checks (#1420).
     #[prost(message, repeated, tag="25")]
     pub aside_by_reason: ::prost::alloc::vec::Vec<Facet>,
+}
+/// PostureCheck is one check behind the posture status.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PostureCheck {
+    /// vulns, code, maintenance, ownership or feeds.
+    #[prost(string, tag="1")]
+    pub key: ::prost::alloc::string::String,
+    /// The check's name for a person.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(enumeration="CheckLevel", tag="3")]
+    pub level: i32,
+    /// The answer in a few words.
+    #[prost(string, tag="4")]
+    pub answer: ::prost::alloc::string::String,
+    /// Why, in words.
+    #[prost(string, tag="5")]
+    pub why: ::prost::alloc::string::String,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1144,6 +1174,79 @@ impl FeedState {
             "FEED_STATE_NEVER_SYNCED" => Some(Self::NeverSynced),
             "FEED_STATE_SYNCED" => Some(Self::Synced),
             "FEED_STATE_STALE" => Some(Self::Stale),
+            _ => None,
+        }
+    }
+}
+/// PostureStatus is what a person reads: the worst level among the checks that ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PostureStatus {
+    Unspecified = 0,
+    /// Every check that ran is good, and the advisory feeds are fresh.
+    LooksSafe = 1,
+    /// A check is at risk or to watch (for example one person makes half of the commits).
+    NeedsAttention = 2,
+    /// No check ran, or the feeds never synced so nothing was compared.
+    NotChecked = 3,
+}
+impl PostureStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "POSTURE_STATUS_UNSPECIFIED",
+            Self::LooksSafe => "POSTURE_STATUS_LOOKS_SAFE",
+            Self::NeedsAttention => "POSTURE_STATUS_NEEDS_ATTENTION",
+            Self::NotChecked => "POSTURE_STATUS_NOT_CHECKED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "POSTURE_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "POSTURE_STATUS_LOOKS_SAFE" => Some(Self::LooksSafe),
+            "POSTURE_STATUS_NEEDS_ATTENTION" => Some(Self::NeedsAttention),
+            "POSTURE_STATUS_NOT_CHECKED" => Some(Self::NotChecked),
+            _ => None,
+        }
+    }
+}
+/// CheckLevel is how one check came out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum CheckLevel {
+    Unspecified = 0,
+    Risk = 1,
+    Watch = 2,
+    Good = 3,
+    /// The check could not run.
+    Unchecked = 4,
+}
+impl CheckLevel {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "CHECK_LEVEL_UNSPECIFIED",
+            Self::Risk => "CHECK_LEVEL_RISK",
+            Self::Watch => "CHECK_LEVEL_WATCH",
+            Self::Good => "CHECK_LEVEL_GOOD",
+            Self::Unchecked => "CHECK_LEVEL_UNCHECKED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "CHECK_LEVEL_UNSPECIFIED" => Some(Self::Unspecified),
+            "CHECK_LEVEL_RISK" => Some(Self::Risk),
+            "CHECK_LEVEL_WATCH" => Some(Self::Watch),
+            "CHECK_LEVEL_GOOD" => Some(Self::Good),
+            "CHECK_LEVEL_UNCHECKED" => Some(Self::Unchecked),
             _ => None,
         }
     }

@@ -413,7 +413,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
         <a href={blobHref(here, f.path, f.line)} className="font-mono text-[12px] [overflow-wrap:anywhere] whitespace-normal hover:underline" title={`Open ${where}`}>
           {where}
         </a>
-        <span className="text-muted-foreground mt-1 block text-[11.5px]">
+        <span className="text-muted-foreground mt-1 block text-[11.5px] whitespace-normal">
           {kind ? `A ${kind.one}` : f.kind}
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
@@ -426,7 +426,9 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
           </span>
         ) : null}
       </td>
-      <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{codeFindingAction(f.kind, f.aside)}</td>
+      <td className={cn(GRID.td, "text-muted-foreground min-w-[7.5rem] text-[11.5px]")}>
+        <span className="block whitespace-normal">{codeFindingAction(f.kind, f.aside)}</span>
+      </td>
       <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden text-right @2xl:table-cell")}>—</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden @4xl:table-cell")}>—</td>

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -75,7 +77,7 @@ func TestSecurityCommand(t *testing.T) {
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/safe v0.2.0 // indirect\n)\n", "deps")
 	ahto("crawl", work)
-	if out := ahto("security", "posture"); !strings.Contains(out, "status     Needs attention") && !strings.Contains(out, "Needs attention: 1 of 1 finding counted is known exploited") {
+	if out := ahto("security", "posture"); !strings.Contains(out, "Needs attention: Findings: 1 finding, 1 exploited; 1 of 1 finding counted is known exploited") {
 		t.Fatalf("posture: %s", out)
 	}
 	var posture struct {
@@ -225,6 +227,50 @@ func TestSecurityPostureStaleFeed(t *testing.T) {
 	t.Setenv("AHTO_LAKE_SECURITY_FEED_MAX_AGE", "0")
 	if g, r := grade(); g != "A" {
 		t.Fatalf("check off: grade %s: %s", g, r)
+	}
+}
+
+// TestSecurityPostureStatus: the CLI prints the status of query.PostureOf, the rule GetPosture
+// answers with. A repository with one author has bus factor 1: Ownership is "watch", so the
+// status is "needs attention" and names Ownership, though no finding exists (#1417).
+func TestSecurityPostureStatus(t *testing.T) {
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"catalogVersion":"1","vulnerabilities":[{"cveID":"CVE-2026-0009","vendorProject":"X","product":"Y","dateAdded":"2026-11-20"}]}`))
+	}))
+	t.Cleanup(feeds.Close)
+	saved := advisory.Feeds
+	advisory.Feeds = []advisory.Feed{{Name: "kev", URL: feeds.URL + "/kev.json", Kind: advisory.KEV, Default: true}}
+	t.Cleanup(func() { advisory.Feeds = saved })
+
+	ahto := ahtoOn(t, filepath.Join(t.TempDir(), "lake"))
+	work := gittest.Init(t)
+	// Committed now (the fixture's fixed 2026 dates would make it "slowing" as the months pass).
+	if err := os.WriteFile(filepath.Join(work, "go.mod"), []byte("module x\n\ngo 1.25\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, work, "add", "go.mod")
+	gittest.Git(t, work, "commit", "-m", "deps", "--date", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)) // before the minute the upkeep is measured at
+	ahto("crawl", work)
+	ahto("security", "sync")
+	var p struct {
+		Grade       string
+		Status      string
+		StatusCheck string `json:"status_check"`
+		Checks      []struct{ Key, Level string }
+	}
+	if err := json.Unmarshal([]byte(ahto("security", "posture", "-o", "json")), &p); err != nil {
+		t.Fatal(err)
+	}
+	levels := map[string]string{}
+	for _, c := range p.Checks {
+		levels[c.Key] = c.Level
+	}
+	if p.Grade != "A" || p.Status != "needs_attention" || p.StatusCheck != "ownership" || len(p.Checks) != 5 || levels["ownership"] != "watch" || levels["vulns"] != "good" {
+		t.Fatalf("posture json: %+v", p)
+	}
+	out := ahto("security", "posture")
+	if strings.Contains(out, "Looks safe") || !strings.Contains(out, "Needs attention: Ownership") {
+		t.Fatalf("posture: %s", out)
 	}
 }
 

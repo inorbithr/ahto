@@ -48,6 +48,21 @@ class FeedState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     FEED_STATE_SYNCED: _ClassVar[FeedState]
     FEED_STATE_STALE: _ClassVar[FeedState]
 
+class PostureStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    POSTURE_STATUS_UNSPECIFIED: _ClassVar[PostureStatus]
+    POSTURE_STATUS_LOOKS_SAFE: _ClassVar[PostureStatus]
+    POSTURE_STATUS_NEEDS_ATTENTION: _ClassVar[PostureStatus]
+    POSTURE_STATUS_NOT_CHECKED: _ClassVar[PostureStatus]
+
+class CheckLevel(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    CHECK_LEVEL_UNSPECIFIED: _ClassVar[CheckLevel]
+    CHECK_LEVEL_RISK: _ClassVar[CheckLevel]
+    CHECK_LEVEL_WATCH: _ClassVar[CheckLevel]
+    CHECK_LEVEL_GOOD: _ClassVar[CheckLevel]
+    CHECK_LEVEL_UNCHECKED: _ClassVar[CheckLevel]
+
 class FindingOrder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     FINDING_ORDER_UNSPECIFIED: _ClassVar[FindingOrder]
@@ -78,6 +93,15 @@ FEED_STATE_UNSPECIFIED: FeedState
 FEED_STATE_NEVER_SYNCED: FeedState
 FEED_STATE_SYNCED: FeedState
 FEED_STATE_STALE: FeedState
+POSTURE_STATUS_UNSPECIFIED: PostureStatus
+POSTURE_STATUS_LOOKS_SAFE: PostureStatus
+POSTURE_STATUS_NEEDS_ATTENTION: PostureStatus
+POSTURE_STATUS_NOT_CHECKED: PostureStatus
+CHECK_LEVEL_UNSPECIFIED: CheckLevel
+CHECK_LEVEL_RISK: CheckLevel
+CHECK_LEVEL_WATCH: CheckLevel
+CHECK_LEVEL_GOOD: CheckLevel
+CHECK_LEVEL_UNCHECKED: CheckLevel
 FINDING_ORDER_UNSPECIFIED: FindingOrder
 FINDING_ORDER_EPSS: FindingOrder
 FINDING_ORDER_PUBLISHED: FindingOrder
@@ -395,7 +419,7 @@ class DependencyCounts(_message.Message):
     def __init__(self, total: _Optional[int] = ..., direct: _Optional[int] = ..., by_ecosystem: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class GetPostureResponse(_message.Message):
-    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced", "aside_by_reason")
+    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced", "status", "status_check", "checks", "aside_by_reason")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     GRADE_FIELD_NUMBER: _ClassVar[int]
@@ -417,6 +441,9 @@ class GetPostureResponse(_message.Message):
     ASIDE_FIELD_NUMBER: _ClassVar[int]
     FEEDS_FIELD_NUMBER: _ClassVar[int]
     FEEDS_SYNCED_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    STATUS_CHECK_FIELD_NUMBER: _ClassVar[int]
+    CHECKS_FIELD_NUMBER: _ClassVar[int]
     ASIDE_BY_REASON_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
@@ -439,8 +466,25 @@ class GetPostureResponse(_message.Message):
     aside: int
     feeds: FeedState
     feeds_synced: _timestamp_pb2.Timestamp
+    status: PostureStatus
+    status_check: str
+    checks: _containers.RepeatedCompositeFieldContainer[PostureCheck]
     aside_by_reason: _containers.RepeatedCompositeFieldContainer[Facet]
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., aside_by_reason: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[PostureStatus, str]] = ..., status_check: _Optional[str] = ..., checks: _Optional[_Iterable[_Union[PostureCheck, _Mapping]]] = ..., aside_by_reason: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
+
+class PostureCheck(_message.Message):
+    __slots__ = ("key", "name", "level", "answer", "why")
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    LEVEL_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    key: str
+    name: str
+    level: CheckLevel
+    answer: str
+    why: str
+    def __init__(self, key: _Optional[str] = ..., name: _Optional[str] = ..., level: _Optional[_Union[CheckLevel, str]] = ..., answer: _Optional[str] = ..., why: _Optional[str] = ...) -> None: ...
 
 class CodeScan(_message.Message):
     __slots__ = ("files", "skipped", "bytes", "truncated", "counted")
