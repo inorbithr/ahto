@@ -7,6 +7,8 @@ import {
   advisoryDots,
   asideLabel,
   asideNote,
+  asideFilterApplied,
+  asideReasonWords,
   asideNoteText,
   asideHref,
   codeFindingAction,
@@ -363,4 +365,23 @@ test("asideLabel words: one per reason", () => {
   assert.equal(asideLabel("tests")?.words, "in tests");
   assert.equal(asideLabel("odd")?.words, "as odd");
   assert.equal(asideLabel(""), null);
+});
+
+test("asideFilterApplied: names a reason only when the gateway filtered by it", () => {
+  const by = [{ value: "tests", count: 2n }, { value: "reviewed", count: 1n }];
+  const t = { aside: "tests" };
+  assert.equal(asideFilterApplied("tests", [t, t], 2, by), true);
+  assert.equal(asideFilterApplied("tests", [t, { aside: "reviewed" }], 3, by), false, "a row of another reason");
+  assert.equal(asideFilterApplied("tests", [t], 3, by), false, "total differs from the posture count, rows match");
+  assert.equal(asideFilterApplied("tests", [], 0, by), false, "zero rows, but the posture counts 2");
+  assert.equal(asideFilterApplied("nothing", [], 0, by), true, "zero rows, total 0, no count for it");
+  assert.equal(asideFilterApplied("tests", [t], 5, undefined), true, "no posture: the row check only");
+  assert.equal(asideFilterApplied("tests", [], 0, []), true);
+});
+
+test("asideReasonWords: an unknown value in the address is never printed", () => {
+  assert.equal(asideReasonWords("tests", undefined), "in tests");
+  assert.equal(asideReasonWords("<b>x</b>", [{ value: "tests" }]), "for a reason this page does not know");
+  assert.equal(asideReasonWords("secret-token", undefined).includes("secret-token"), false);
+  assert.equal(asideReasonWords("newthing", [{ value: "newthing" }]), "as newthing");
 });

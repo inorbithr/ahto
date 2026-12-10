@@ -16,6 +16,8 @@ import {
   kindCounts,
   asideLabel,
   asideNote,
+  asideFilterApplied,
+  asideReasonWords,
   asideHref,
   dependenciesHref,
   DEP_KEYS,
@@ -180,6 +182,9 @@ export function FindingsTab({ here }: { here: At }) {
   const posture = usePosture(here).data;
   const note = posture ? asideNote(int(posture.aside), posture.asideByReason) : null;
   const aside = note ? int(posture?.aside) : int(shown?.aside);
+  // A reason in the address names the list only when the gateway applied it (an older one ignores aside_reason).
+  const reasonWords = asideReasonWords(q.asideReason ?? "", posture?.asideByReason);
+  const reasonApplied = !!q.asideReason && !!shown && asideFilterApplied(q.asideReason, rows, total, posture?.asideByReason);
   const counted = (n: number) => (shown ? ` (${num(n)})` : "");
   // Exploited, fixed and direct are facts about a dependency's advisory, so they are shares of the dependency
   // findings (the kinds facet keeps the other filters); a secret, a risky call or a sensitive file has none of
@@ -253,8 +258,10 @@ export function FindingsTab({ here }: { here: At }) {
       {aside > 0 ? (
         <p className="text-muted-foreground text-[12.5px]">
           {q.aside ? (
-            q.asideReason ? (
-              `These ${num(total)} findings are set aside (${asideLabel(q.asideReason)?.words ?? q.asideReason}): not counted as issues of what the project ships.`
+            q.asideReason && reasonApplied ? (
+              `These ${num(total)} findings are set aside (${reasonWords}): not counted as issues of what the project ships.`
+            ) : q.asideReason ? (
+              `These ${num(total)} findings are set aside, not counted as issues of what the project ships. This server cannot list one reason yet; showing every set-aside finding. Update the gateway to filter by reason.`
             ) : (
               `These ${num(total)} findings are in tests, examples or generator folders, or are calls the code sets aside or marks reviewed: real in the file, not issues of what the project ships, so they are not counted.`
             )

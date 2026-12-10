@@ -574,6 +574,28 @@ export function asideNote(total: number, byReason: readonly { value: string; cou
   return { lead: `${num(total)} ${total === 1 ? "finding is" : "findings are"} set aside, not counted:`, parts };
 }
 
+/** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the six it
+ *  has) read as `asideLabel` says; any other value, which anyone can type into the address, reads neutrally. */
+export function asideReasonWords(reason: string, byReason: readonly { value: string }[] | undefined): string {
+  const known = ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed"].includes(reason) || !!byReason?.some((f) => f.value === reason);
+  return (known && asideLabel(reason)?.words) || "for a reason this page does not know";
+}
+
+/** Whether a list asked for one set-aside reason was really filtered by it. A gateway that sends `aside_by_reason`
+ *  but ignores `aside_reason` returns every set-aside finding, so the filter counts as applied only when every row
+ *  returned is set aside for `reason` and, when the posture counts that reason, the list's total equals the count.
+ *  The caller names the reason only when this is true; it never filters a page itself to fake a count. */
+export function asideFilterApplied(
+  reason: string,
+  rows: readonly { aside: string }[],
+  total: number,
+  byReason: readonly { value: string; count: bigint | string | number }[] | undefined,
+): boolean {
+  if (rows.some((r) => r.aside !== reason)) return false;
+  const known = byReason?.find((f) => f.value === reason);
+  return !known || int(known.count) === total;
+}
+
 /** The note as one sentence (the parts joined by commas, ending with a stop). */
 export const asideNoteText = (n: NonNullable<ReturnType<typeof asideNote>>): string => `${n.lead} ${n.parts.map((p) => `${num(p.count)} ${p.words}`).join(", ")}.`;
 
