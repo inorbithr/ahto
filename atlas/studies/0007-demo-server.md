@@ -3156,3 +3156,17 @@ memory), with the head-load lines from the journal.
   which the kernel reclaims, not by the process.
 - So the derive's cost did follow the lake (#1460), and the restart outage is gone (#1424). The remaining Rust cost is
   node at 10.8 s; whether a kept-rows cache (#1441) is still worth it waits for a second restart's lines.
+
+### The second demo restart (2026-12-10, 17:23:55 UTC, main ca692edb)
+
+Measured the same way as the first one above (16:26, d8271963).
+
+- Public `/api/openapi.json` answered 502 for 1 s (the stop). `/api/readyz` answered 503 from 17:23:56 to 17:24:30.
+- Head load 35.7 s (first restart 36.5 s, the morning before #1424 and #1460 128.8 s): `resolve_heads` 647 ms, chain 6805 ms,
+  `head_reach` 10120 ms, Rust 17750 ms = `lock_wait` 0.001 + `count` 938 + `derive` 16809 ms.
+- Rust step per repository (first restart in brackets): node 12819 ms (10842), linux 4647 (5047), rust-lang/rust 243 (267),
+  php-src 40, ahto 0.1 (2001), go and go-ethereum about 0.1 ms.
+- Memory two minutes after: anon 3929 MiB, file 5759 MiB, `oom_kill` 0.
+- Conclusion: two restarts in a row agree, so the morning's two minutes were the lake-wide derive, not only a cold page cache.
+  What is left (low priority, #1427): node's derive at about 11 to 13 s and `head_reach` at about 10 s. #1441 is closed as
+  superseded.
