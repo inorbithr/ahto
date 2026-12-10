@@ -10,7 +10,7 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowRight } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
-import { useLoad } from "../api.ts";
+import { couldNot, useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
 import { bytesText, dayText, plural } from "../format.ts";
 import { usePlay } from "../playback.ts";
@@ -136,7 +136,7 @@ export function SecuritySummary({ here, now }: { here: At; now: number }) {
   const base = formatCode({ view: "security", repo: here.repo, ref: here.ref || "HEAD", path: here.path });
   return (
     <div className="@container flex flex-col gap-3">
-      {posture.error && !p ? <Note>ahto could not check this commit: {posture.error}.</Note> : null}
+      {posture.error && !p ? <Note>{couldNot("check this commit", posture.error)}</Note> : null}
       <Verdict posture={p} view={view} base={base} />
       <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
       <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
@@ -228,7 +228,7 @@ export default function Security({ here }: { here: At }) {
       ) : tab === "dependencies" ? (
         posture.error && !p ? (
           <div className="flex flex-col gap-3">
-            <Note>ahto could not read this commit's dependencies: {posture.error}. The manifest files in the tree are below.</Note>
+            <Note>{couldNot("read this commit's dependencies", posture.error)} The manifest files in the tree are below.</Note>
             {fallback}
           </div>
         ) : (
@@ -269,7 +269,7 @@ function SourcesTab({ sources, error, now }: { sources: GetSourcesResponse | nul
       </div>
       <Panel title="Advisory feeds" description="Synced by the server on a timer; this page only reads them">
         {error && !sources ? (
-          <Note>ahto could not list its feeds: {error}</Note>
+          <Note>{couldNot("list its feeds", error)}</Note>
         ) : !sources ? (
           <Note>Reading…</Note>
         ) : !rows.length ? (

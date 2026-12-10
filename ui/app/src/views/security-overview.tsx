@@ -7,6 +7,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowRight, GitBranch, ShieldAlert, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
+import { couldNot } from "../api.ts";
 import { withQuery } from "../code-route.ts";
 import { Note, Panel, useHashQuery } from "../parts.tsx";
 import {
@@ -85,7 +86,7 @@ export function OverviewTab({
   if (postureError && !p) {
     return (
       <div className="flex flex-col gap-3">
-        <Note>ahto could not check this commit: {postureError}. What the tree shows is below.</Note>
+        <Note>{couldNot("check this commit", postureError)} What the tree shows is below.</Note>
         {fallback}
       </div>
     );
@@ -217,7 +218,7 @@ export function OverviewTab({
               ))}
             </ul>
           ) : (
-            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? `ahto could not list the findings: ${findings.error}` : "Reading…"}</Note>
+            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? couldNot("list the findings", findings.error) : "Reading…"}</Note>
           )}
         </Panel>
         <Panel title="Exposure by ecosystem" description="Packages this commit uses, and the advisories on them" pad>
@@ -503,7 +504,7 @@ function Landscape({ ecosystem, hash }: { ecosystem: string; hash: string }) {
         <h2 className="text-[14px] font-semibold">Threat landscape: {ecosystem}</h2>
         <Scope>Every {ecosystem} advisory ahto keeps, not only this repository's: the weather the code lives in.</Scope>
       </div>
-      {all.error && !d ? <Note>ahto could not search the advisories: {all.error}</Note> : null}
+      {all.error && !d ? <Note>{couldNot("search the advisories", all.error)}</Note> : null}
       <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-3">
         <Panel title="Advisories published per month" description={d ? `${num(int(d.total))} ${ecosystem} advisories in all` : "Reading…"} pad>
           {published.length ? <Columns months={published} what={`${ecosystem} advisories`} /> : <p className="text-muted-foreground py-6 text-center text-[12.5px]">{d ? "No dates." : "Reading…"}</p>}
