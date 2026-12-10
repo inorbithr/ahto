@@ -152,6 +152,9 @@ export function couldNot(what: string, error: string): string {
   return `ahto could not ${what}: ${error.replace(/[.\s]+$/, "")}.`;
 }
 
+/** What a down gateway means for the person, in two sentences: why the read failed, and that it is tried again. */
+export const gatewayDownImpact = (error: string) => `${couldNot("reach the gateway", error)} It is tried again by itself; if it stays down, check that ahto is running.`;
+
 /** `userError(e).text` for a read's `error` string; the server's text of a failure it hides goes to console.debug. */
 export function readError(e: unknown): string {
   return readFault(e).error;
@@ -246,6 +249,13 @@ export type Update = {
   checked_time: string;
   error: string;
 };
+/** The update check's failure in one sentence, or null when it has none: "ahto could not compare versions: <why>."
+ *  (the gateway's own line, or that this is a development build or the commit is not known). */
+export function compareNote(u: Update): string | null {
+  if (u.known || u.update_available) return null;
+  if (u.error) return `${couldNot("compare versions", u.error)} Press Check for updates to try again.`;
+  return couldNot("compare versions", u.current === "dev" ? "this is a development build with no commit stamped in" : "the running commit is not known");
+}
 export const getUpdate = (refresh = false, signal?: AbortSignal) => call<Update>(`/v1/base/update${refresh ? "?refresh=true" : ""}`, { signal });
 
 // ── What this gateway takes ─────────────────────────────────────────────────
