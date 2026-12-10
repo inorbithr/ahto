@@ -1596,7 +1596,7 @@ The reasons already shipping are lower snake case: `path_not_found`, `repository
 
 What the gateway does today, read in the code:
 
-- The REST stream handler (`src/protocol/http.go:262-299`) sets `Content-Type: text/event-stream` and `Cache-Control: no-cache`, writes `event:` and `data:` lines and flushes after each (`http.NewResponseController(w).Flush()`, `:274-282`). It never reads `Accept-Encoding` and never compresses; it does not use `Encode` or `Encoding`.
+- The REST stream handler (`src/protocol/http.go:265-300`) sets `Content-Type: text/event-stream` and `Cache-Control: no-cache`, writes `event:` and `data:` lines and flushes after each (`http.NewResponseController(w).Flush()`, `:282-290`). It never reads `Accept-Encoding` and never compresses; it does not use `Encode` or `Encoding`.
 - Compression exists only on the Arrow answers: `Encoding(r)` reads `Accept-Encoding` (`src/protocol/encode.go:22-43`: zstd, else gzip, else none) and is called only from `src/protocol/arrowquery.go:74` and `src/source/arrow.go:107-108`. No middleware wraps the router, so a client that sends no `Accept-Encoding`, or `identity`, gets the stream as written; one that sends `gzip` gets the same bytes uncompressed.
 - HTTP/1.1 is on: `ServeListener` sets `SetHTTP1(true)` next to HTTP/2 and h2c (`src/protocol/server.go:27-31`), and there is no write timeout, "a server-sent event stream stays open as long as its rpc" (`:26`). Over HTTP/1.1 an event stream with no `Content-Length` is sent chunked by the standard library, flushed per event.
 - The existing test `src/protocol/protocol_test.go:207-219` reads a stream with Go's default client (HTTP/1.1 on a plain port) and checks `message,message,end`, but does not pin the request headers.
@@ -1605,7 +1605,7 @@ B2 adds a test: a raw HTTP/1.1 client with no `Accept-Encoding` reads a `WatchRu
 
 #### Addition 3 (B2): `ListRuns` with a `live` filter
 
-Checked: `ListRuns` already filters by state. `ListRunsRequest.states` (`proto/ahto/agent/v1/agent.proto:440-441`) takes state names and `ListRuns` refuses a name that is not one of `runs.States` (`src/agent/runs.go:420-427`, filter built from `StartedBy`, `Agent`, `Peer`, `States`). It is already mine only by the existing rights: `ownerOnly` sets `StartedBy` for anyone but an admin or a gateway with identity off (`runs.go:402-405`, `:418`).
+Checked: `ListRuns` already filters by state. `ListRunsRequest.states` (`proto/ahto/agent/v1/agent.proto:440-441`) takes state names and `ListRuns` refuses a name that is not one of `runs.States` (`src/agent/runs.go:419-427`, filter built from `StartedBy`, `Agent`, `Peer`, `States`). It is already mine only by the existing rights: `ownerOnly` sets `StartedBy` for anyone but an admin or a gateway with identity off (`runs.go:402`, `:419`).
 
 What is missing is a name for "every non-final state". B2 adds the value `live` to `states` (so a client does not list `queued`, `assigned` and `running` and break when a state is added): `live` expands to every state for which `Final()` is false (`src/runs/state.go`; `cancelled` joins the final ones in C). It can be combined with other names, and the rights do not change.
 
