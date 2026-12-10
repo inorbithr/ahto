@@ -14,7 +14,9 @@
 # (no size-capped filesystem is used). Run by `mise run scratch:run:test` on the Mac and in CI (the
 # memory path there is the Linux one the script finds; the line "mem path:" shows which).
 # SCRATCH_EXPECT_MEM=<systemd-scope|cgroup-v2|ulimit-v> makes the test fail unless that path ran,
-# and for the two kernel paths it asserts that the kernel, not the watcher, killed the memory test.
+# and for the two kernel paths it asserts that the kernel, not the watcher, killed the memory test
+# and that memory.events reported oom_kill >= 1. Exit 75 is proven everywhere with
+# SCRATCH_RUN_NO_KERNEL_LIMIT=1 (every probe fails).
 # shellcheck disable=SC2016,SC2013,SC2034,SC2012 # the commands under test are single-quoted on purpose
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -64,13 +66,20 @@ over=$(($(peak peak_disk) - 50))
 echo "disk overshoot: ${over} MB past a 50 MB cap (writer ~100 MB/s, poll 0.5 s)"
 [ "$over" -le 150 ] || fail "disk: overshoot $over MB is more than 3 ticks of the writer"
 alldead
-# Linux only: one huge file hits RLIMIT_FSIZE (the per-file bound) at the cap, long before 300 MB.
-# dd is the command itself (exec), so its own death by SIGXFSZ is the status: 128 + 25 = 153.
+# Linux only, two parts. (1) The script applies RLIMIT_FSIZE at the disk cap on every path: the
+# command prints its own limit (`ulimit -f`, in KB, and /proc/self/limits, in bytes) from inside the
+# scope or cgroup. (2) A write that hits a per-file limit dies of SIGXFSZ: status 128 + 25 = 153,
+# cap=disk. The limit in part 2 is set by the command itself (20 MB) and is far below the disk cap
+# (200 MB), so the 0.5 s disk watcher can never fire first; with the limit equal to the cap the
+# directory's own blocks push du over the cap and the watcher races SIGXFSZ (status 137 or 153).
 if [ "$os" = Linux ]; then
-    run fsize --disk 50M --time 30s -- bash -c 'echo $$ >>"$P"; exec dd if=/dev/zero of="$TMPDIR/big" bs=1048576 count=300 2>/dev/null'
+    rm -f "$P.lim"
+    run fsizeset --disk 50M --time 30s -- bash -c 'echo $$ >>"$P"; { ulimit -f; awk "/^Max file size/ {print \$4}" /proc/self/limits; } >"$P.lim"'
+    [ "$(sed -n 1p "$P.lim")" = 51200 ] || fail "fsizeset: ulimit -f is '$(sed -n 1p "$P.lim")', want 51200 (KB)"
+    [ "$(sed -n 2p "$P.lim")" = 52428800 ] || fail "fsizeset: /proc/self/limits has '$(sed -n 2p "$P.lim")', want 52428800"
+    run fsize --disk 200M --time 30s -- bash -c 'echo $$ >>"$P"; ulimit -f 20480; exec dd if=/dev/zero of="$TMPDIR/big" bs=1048576 count=100 2>/dev/null'
     want "status=153"; want "cap=disk"; [ "$rc" -eq 71 ] || fail "fsize: exit $rc"
-    echo "fsize overshoot: $(($(peak peak_disk) - 50)) MB"
-    [ "$(peak peak_disk)" -le 51 ] || fail "fsize: the per-file limit did not hold: $line"
+    [ "$(peak peak_disk)" -le 21 ] || fail "fsize: the per-file limit did not hold: $line"
 fi
 
 # Memory: allocates 300 MB in 10 MB steps with no pause, against a 100 MB cap, then writes the
@@ -101,6 +110,32 @@ case "$memrun" in
         [ ! -e "$P.reached" ] || fail "mem: the command got past the cap under $memrun; the kernel did not kill it"
         want "status=137" ;;
 esac
+
+# The kill cause comes from the kernel: on the two kernel paths memory.events (oom_kill) was read
+# and is at least 1; on the others nothing is claimed.
+case "$memrun" in
+    systemd-scope | cgroup-v2)
+        grep -Eq 'kernel memory.events oom_kill=[1-9][0-9]*' "$base/err" || fail "mem: no kernel oom_kill count under $memrun: $(head -c 600 "$base/err")" ;;
+    *) ! grep -q 'kernel memory.events' "$base/err" || fail "mem: an oom_kill count under $memrun" ;;
+esac
+# A command that ends without a memory kill reports no oom_kill above 0 and no memory cap.
+run nooom -- true
+want "cap=none"; ! grep -Eq 'oom_kill=[1-9]' "$base/err" || fail "nooom: oom_kill reported for a quiet command"
+
+# Exit 75: no kernel memory limit holds and --mem-watch-only is not given. SCRATCH_RUN_NO_KERNEL_LIMIT=1
+# makes every probe fail on any system (the Mac too), so the decision itself runs. The command must
+# not start; with --mem-watch-only the same run goes through on the watcher alone.
+rm -f "$base/started"
+export STARTED="$base/started"
+SCRATCH_RUN_NO_KERNEL_LIMIT=1 run nolimit -- bash -c 'echo x >"$STARTED"'
+[ "$rc" -eq 75 ] || fail "nolimit: exit $rc, want 75: $line"
+want "status=75"; want "folder=deleted"; want "mem=watch-only"
+grep -q "no kernel memory limit holds" "$base/err" || fail "nolimit: no message"
+[ ! -e "$base/started" ] || fail "nolimit: the command started"
+SCRATCH_RUN_NO_KERNEL_LIMIT=1 run watchonly --mem-watch-only -- bash -c 'echo x >"$STARTED"'
+[ "$rc" -eq 0 ] || fail "watchonly: exit $rc: $line"
+want "status=0"; want "mem=watch-only"; [ -e "$base/started" ] || fail "watchonly: the command did not run"
+grep -q "warning: --mem-watch-only" "$base/err" || fail "watchonly: no warning"
 
 # Time: a leader and a child that both sleep.
 run time --time 3s -- bash -c 'echo $$ >>"$P"; sleep 60 & echo $! >>"$P"; wait'

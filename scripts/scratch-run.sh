@@ -32,6 +32,11 @@
 #    watcher also sums the resident memory (ps) of the command's process tree each tick and kills
 #    at the cap; it overcounts shared pages, which errs safe. On a system that is not Linux that
 #    is the only limit and a warning says so.
+#    The kill cause comes from the kernel where it can: on the two cgroup paths the script reads
+#    memory.events (oom_kill) of the run's cgroup after the command ends (for a systemd scope a
+#    small wrapper inside the scope reads it before the scope goes) and says so on stderr
+#    ("kernel memory.events oom_kill=<n>"). oom_kill > 0 gives cap=memory. Only when the count
+#    cannot be read does status 137 under a kernel limit stand in for it.
 #  - Time: the watcher kills at --time.
 #  - Processes: at each tick it records every descendant of the command (pid and start time). At
 #    the end it stops the systemd scope, empties the cgroup, kills the process group, every pid it
@@ -136,7 +141,7 @@ pid=; wpid=; cg=; scope=; stopped=0; created=0; status=1; gone=; sig=
 keepfail=0; memfail=0; survivors=0; memmode=watch-only; runner=(env)
 runid="scratch-$$-$RANDOM$RANDOM"
 state=$(mktemp -d "${TMPDIR:-/tmp}/scratch-run-state.XXXXXX") || die "no state folder"
-: >"$state/cause"; : >"$state/seen"; echo 0 >"$state/peak_disk"; echo 0 >"$state/peak_mem"
+: >"$state/cause"; : >"$state/seen"; echo 0 >"$state/peak_disk"; echo 0 >"$state/peak_mem"; : >"$state/oom"
 echo "SCRATCH_RUN_ID=$runid" >"$state/idfile"
 
 lstart_of() { ps -p "$1" -o lstart= 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
@@ -203,6 +208,22 @@ run_alive() {
 # mem_ok <bytes|infinity|max> succeeds when the value is a real limit no larger than --mem.
 mem_ok() { case "$1" in "" | *[!0-9]*) return 1 ;; esac; [ "$1" -gt 0 ] && [ "$1" -le $((mem_kb * 1024)) ]; }
 
+# oom_read records the kernel's oom_kill count for the run in $state/oom (nothing when it cannot
+# be read). cgroup-v2 path: memory.events of our cgroup, which lives until the script removes it.
+# systemd path: the scope's cgroup goes with its last process, so a small wrapper inside the scope
+# ($state/wrap.sh, written below) reads memory.events after the command ends and before
+# the scope does, into $state/oom.scope.
+oom_read() {
+    local f n old
+    if [ -n "$cg" ]; then f=$cg/memory.events; else f=$state/oom.scope; fi
+    [ -r "$f" ] || return 0
+    n=$(awk '$1 == "oom_kill" {print $2 + 0; f = 1} END {if (!f) print ""}' "$f" 2>/dev/null)
+    [ -n "$n" ] || n=$(awk 'NF == 1 && $1 ~ /^[0-9]+$/ {print $1}' "$f" 2>/dev/null)
+    [ -n "$n" ] || return 0
+    old=$(cat "$state/oom" 2>/dev/null); old=${old:-0}
+    [ "$n" -lt "$old" ] || echo "$n" >"$state/oom"
+}
+
 # cg_try makes a child cgroup with memory.max at the limit, under our own cgroup or, when that one
 # holds processes and so cannot hand out the memory controller, under its parent (a delegated unit
 # keeps its processes in a leaf and the memory controller on the unit). Sets cg; fails if none holds.
@@ -226,6 +247,7 @@ watch() {
         sleep 0.5
         kill -0 "$pid" 2>/dev/null || return 0
         track
+        oom_read
         [ "$rss" -le "$peak_m" ] || { peak_m=$rss; echo "$peak_m" >"$state/peak_mem"; }
         if [ "$rss" -gt "$mem_kb" ]; then echo memory >"$state/cause"; killall_run; return 0; fi
         if [ $(($(date +%s) - start)) -ge "$time_s" ]; then echo time >"$state/cause"; killall_run; return 0; fi
@@ -272,6 +294,7 @@ finish() {
     [ -z "$pid" ] || { wait "$pid"; } 2>/dev/null
     [ -z "$wpid" ] || { wait "$wpid"; } 2>/dev/null
     if run_alive; then survivors=1; echo "scratch-run.sh: processes of the run survived the kill; the folder is still deleted" >&2; fi
+    oom_read
     if [ "$created" -eq 1 ]; then
         d=$(du -sk "$dir" 2>/dev/null | awk '{print $1 + 0}')
         [ "${d:-0}" -le "$(cat "$state/peak_disk")" ] || echo "$d" >"$state/peak_disk"
@@ -296,11 +319,16 @@ summary() {
     end=$(date +%s)
     cause=$(cat "$state/cause" 2>/dev/null); cause=${cause:-none}
     pd=$(cat "$state/peak_disk" 2>/dev/null || echo 0); pm=$(cat "$state/peak_mem" 2>/dev/null || echo 0)
+    local oom; oom=$(cat "$state/oom" 2>/dev/null)
+    if [ -n "$oom" ]; then echo "scratch-run.sh: kernel memory.events oom_kill=$oom" >&3; fi
     if [ "$cause" = none ]; then
+        # The kernel's own count first: oom_kill > 0 in the run's cgroup is a memory kill.
+        if [ "${oom:-0}" -gt 0 ]; then cause=memory; fi
         # 153 is SIGXFSZ: the per-file RLIMIT_FSIZE of the command was hit. 137 under a kernel
         # memory limit is the out-of-memory killer.
         if [ "$os" = Linux ] && [ "$status" -eq 153 ]; then cause=disk; fi
-        if [ "$status" -eq 137 ] && { [ "$memmode" = cgroup-v2 ] || [ "$memmode" = systemd-scope ]; }; then cause=memory; fi
+        # Without a readable memory.events (a vanished scope) 137 under a kernel limit stands in.
+        if [ "$cause" = none ] && [ -z "$oom" ] && [ "$status" -eq 137 ] && { [ "$memmode" = cgroup-v2 ] || [ "$memmode" = systemd-scope ]; }; then cause=memory; fi
     fi
     [ "$survivors" -eq 0 ] || procs=SURVIVING
     printf 'scratch-run: status=%s cap=%s mem=%s peak_disk=%sM peak_mem=%sM duration=%ss folder=%s procs=%s\n' \
@@ -332,24 +360,36 @@ export HOME="$dir/home" GOCACHE="$dir/gocache" GOMODCACHE="$dir/gomod" GOPATH="$
 unset GOBIN
 
 # Pick the memory limiter and read its limit back. Fail closed on Linux when none holds.
-if [ "$os" = Linux ]; then
+# SCRATCH_RUN_NO_KERNEL_LIMIT=1 (a test) makes every kernel probe fail on any system, so the
+# "no kernel memory limit holds" decision (exit 75, or watch-only with --mem-watch-only) runs on the Mac too.
+if [ "$os" = Linux ] || [ -n "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ]; then
     probe="scratch-run-probe-$runid"
     v=
     # SCRATCH_RUN_NO_SYSTEMD=1 skips the user scope, so a test can reach the cgroup v2 path on a host that has both.
-    if [ -z "${SCRATCH_RUN_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
-        v=$(systemd-run --user --scope --quiet --unit="$probe" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -- \
+    if [ -z "${SCRATCH_RUN_NO_SYSTEMD:-}" ] && [ -z "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ] && command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+        v=$(systemd-run --user --scope --quiet --unit="$probe" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
             systemctl --user show "$probe.scope" -p MemoryMax --value 2>/dev/null)
     fi
     if mem_ok "$v"; then
         memmode=systemd-scope; scope="scratch-run-$runid.scope"
-        runner=(systemd-run --user --scope --quiet --unit="scratch-run-$runid" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 --)
-    elif [ -f /sys/fs/cgroup/cgroup.controllers ] && cg_try; then
+        # The wrapper runs the command as its child, then reads the scope's memory.events (oom_kill).
+        # OOMPolicy=continue: by default systemd stops the whole scope (SIGTERM) after an oom kill, and the
+        # wrapper would die before it reads the count; the kernel already killed the command.
+        cat >"$state/wrap.sh" <<'WRAP'
+oomf=$1; shift
+"$@"; rc=$?
+cgp=$(sed -n 's/^0:://p' /proc/self/cgroup)
+awk '$1 == "oom_kill" {print $2}' "/sys/fs/cgroup$cgp/memory.events" >"$oomf" 2>/dev/null
+exit $rc
+WRAP
+        runner=(systemd-run --user --scope --quiet --unit="scratch-run-$runid" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -p OOMPolicy=continue -- sh "$state/wrap.sh" "$state/oom.scope")
+    elif [ -z "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ] && [ -f /sys/fs/cgroup/cgroup.controllers ] && cg_try; then
         echo 0 >"$cg/memory.swap.max" 2>/dev/null || true
         memmode=cgroup-v2
         runner=(sh -c 'cg=$1; shift; echo $$ >"$cg/cgroup.procs" && exec "$@"' sh "$cg")
     else
         [ -z "$cg" ] || rmdir "$cg" 2>/dev/null; cg=
-        if (ulimit -v "$((mem_kb * 2))" 2>/dev/null && [ "$(ulimit -v)" = "$((mem_kb * 2))" ]); then
+        if [ -z "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ] && (ulimit -v "$((mem_kb * 2))" 2>/dev/null && [ "$(ulimit -v)" = "$((mem_kb * 2))" ]); then
             memmode=ulimit-v
             echo "scratch-run.sh: warning: no systemd user scope and no writable cgroup v2; memory is limited by ulimit -v (address space, twice --mem) and the RSS watcher, which is weaker" >&2
         elif [ "$watchonly" -eq 1 ]; then
