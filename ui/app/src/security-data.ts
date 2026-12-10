@@ -253,6 +253,21 @@ export function underFeeds(level: Level, feeds: FeedState | undefined): Level {
   return feeds === FeedState.NEVER_SYNCED ? "unchecked" : feeds === FeedState.STALE ? "watch" : level;
 }
 
+/** The count phrases under the Home Security status tile, worst first, from the gateway's status per repository
+ *  (a level is its colour: risk and watch are both "needs attention"). One for each status that has repositories:
+ *  "4 need attention", "1 looks safe", "3 not checked yet". The verb agrees with the count. */
+export function statusPhrases(levels: readonly Level[]): string[] {
+  const n = (...of: Level[]) => levels.filter((l) => of.includes(l)).length;
+  const attention = n("risk", "watch");
+  const safe = n("good");
+  const unchecked = n("unchecked");
+  return [
+    attention ? `${attention} ${attention === 1 ? "needs" : "need"} attention` : "",
+    safe ? `${safe} ${safe === 1 ? "looks" : "look"} safe` : "",
+    unchecked ? `${unchecked} not checked yet` : "",
+  ].filter(Boolean);
+}
+
 /** The feeds state of a set of postures (one per repository) as one: never synced beats stale beats synced,
  *  with the latest check the stale or synced ones name; undefined when no posture says (none read, or an older
  *  gateway that sends no state), so the tile reads it as an older server (`feedsTile`). */
