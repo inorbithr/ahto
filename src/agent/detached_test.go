@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,7 +12,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"google.golang.org/grpc/metadata"
+
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -20,6 +24,7 @@ type gated struct {
 	open chan struct{}
 	once sync.Once
 	body string
+	fail bool // the answer is an error from the provider
 }
 
 func (g *gated) release() { g.once.Do(func() { close(g.open) }) }
@@ -29,6 +34,9 @@ func newGated(t *testing.T, body string) (*gated, *Server, *runs.Store) {
 	g := &gated{open: make(chan struct{}), body: body}
 	f := &fakeChat{models: []string{"m1"}, answer: func(int, map[string]any) []string {
 		<-g.open
+		if g.fail {
+			return []string{`{"error":{"message":"boom"}}`}
+		}
 		return []string{`{"choices":[{"delta":{"content":` + quote(g.body) + `}}]}`, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}`}
 	}}
 	url := f.start(t)
@@ -301,5 +309,221 @@ func TestDispatchKeepsDiff(t *testing.T) {
 	}
 	if d, _, err := peerSt.Diff(ctx, pr[0].ID); err != nil || d != nil {
 		t.Errorf("the peer's row kept a diff: %q %v", d, err)
+	}
+}
+
+// startKept starts a kept run of person and returns its id once the first message came.
+func startKept(t *testing.T, c agentv1.AgentServiceClient, person string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(asPerson(context.Background(), person))
+	t.Cleanup(cancel)
+	stream, err := c.Run(ctx, &agentv1.RunRequest{Prompt: "go", KeepRunning: true})
+	if err != nil {
+		return "", err
+	}
+	m, err := stream.Recv()
+	return m.GetRunId(), err
+}
+
+func waitDetached(t *testing.T, c agentv1.AgentServiceClient, person string, want int) {
+	t.Helper()
+	for range 200 {
+		if detachedCount(t, c, person).GetGateway() == int32(want) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("detached runs %v, want %d", detachedCount(t, c, person), want)
+}
+
+// Closing the server stops the kept runs: the agent's request ends, the row is final, the
+// place is given back, and a run asked for after that is refused.
+func TestStopKeptEndsLiveRuns(t *testing.T) {
+	_, srv, st := newGated(t, "never")
+	c := dial(t, srv)
+	var ids []string
+	for _, p := range []string{"p1", "p2"} {
+		id, err := startKept(t, c, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	began := time.Now()
+	if left := srv.StopKept(); left != 0 {
+		t.Fatalf("%d kept runs still going after the stop", left)
+	}
+	if d := time.Since(began); d > KeptStopWait {
+		t.Errorf("the stop took %v, over its bound %v", d, KeptStopWait)
+	}
+	for _, id := range ids {
+		r, err := st.Get(context.Background(), id)
+		if err != nil || !r.State.Final() || r.EndedAt.IsZero() {
+			t.Errorf("run %s after the stop: %+v %v", id, r, err)
+		}
+	}
+	if d := detachedCount(t, c, "p1"); d.GetGateway() != 0 {
+		t.Errorf("detached after the stop: %v", d)
+	}
+	_, err := startKept(t, c, "p1")
+	if code(err) != codes.Unavailable {
+		t.Fatalf("a kept run after the stop: %v", err)
+	}
+	if r, _ := reason(t, err); r != ReasonShuttingDown {
+		t.Errorf("reason %q", r)
+	}
+}
+
+// With one place left, of many concurrent admissions exactly one wins, under the person's
+// cap and under the gateway's.
+func TestAdmitOneSlotLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		person, gate int
+		prefill      []string
+	}{
+		{"person", 2, 8, []string{"p1"}},
+		{"gateway", 2, 3, []string{"p1", "p2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var d detached
+			for _, p := range tc.prefill {
+				if _, err := d.admit(p, tc.person, tc.gate, func() {}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var won, refused atomic.Int32
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for range 32 {
+				wg.Go(func() {
+					<-start
+					_, err := d.admit("p1", tc.person, tc.gate, func() {})
+					if err == nil {
+						won.Add(1)
+					} else if code(err) == codes.ResourceExhausted {
+						refused.Add(1)
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			if won.Load() != 1 || refused.Load() != 31 {
+				t.Errorf("won %d refused %d, want 1 and 31", won.Load(), refused.Load())
+			}
+			if _, all := d.count("p1"); all > tc.gate {
+				t.Errorf("gateway count %d over its cap %d", all, tc.gate)
+			}
+		})
+	}
+}
+
+// A kept run that fails gives its place back: the next one is admitted.
+func TestSlotFreedAfterFailedKeptRun(t *testing.T) {
+	g, srv, st := newGated(t, "")
+	g.fail = true
+	srv.reg.detachPerson, srv.reg.detachGateway = 1, 1
+	c := dial(t, srv)
+	id, err := startKept(t, c, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startKept(t, c, "p1"); code(err) != codes.ResourceExhausted {
+		t.Fatalf("second kept run with the slot taken: %v", err)
+	}
+	g.release()
+	if r := waitFinal(t, st, id); r.State != runs.Failed || !strings.Contains(r.Error, "boom") {
+		t.Fatalf("run ended %s: %q", r.State, r.Error)
+	}
+	waitDetached(t, c, "p1", 0)
+	if _, err := startKept(t, c, "p1"); err != nil {
+		t.Errorf("a kept run after the failed one ended: %v", err)
+	}
+}
+
+// hung is an agent that ignores its context and never closes its channel.
+type hung struct{ stopped atomic.Bool }
+
+func (h *hung) Info() Info {
+	return Info{Name: Ollama, Kind: KindChat, Auth: AuthNone, Model: "m1", Enabled: true, Timeout: time.Second}
+}
+func (h *hung) Check(context.Context) Status { return Status{Ready: true} }
+func (h *hung) Run(ctx context.Context, _ Task) (<-chan Event, error) {
+	go func() { <-ctx.Done(); h.stopped.Store(true) }()
+	return make(chan Event), nil // never sends, never closes
+}
+
+// A backend that never closes its channel does not keep the place: the run's row ends at
+// its time limit, failed, and the place and the context are given back.
+func TestKeptRunEndsAtItsTimeLimit(t *testing.T) {
+	_, srv, st := newGated(t, "x")
+	h := &hung{}
+	srv.reg.agents[Ollama] = h
+	srv.lifeOf = 300 * time.Millisecond
+	c := dial(t, srv)
+	id, err := startKept(t, c, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := waitFinal(t, st, id)
+	if r.State != runs.Failed || !strings.Contains(r.Error, "time limit") {
+		t.Errorf("run ended %s: %q", r.State, r.Error)
+	}
+	waitDetached(t, c, "p1", 0)
+	for range 100 {
+		if h.stopped.Load() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the backend's context was not cancelled")
+}
+
+// The default life of a kept run is the agent's timeout plus the steps around the run.
+func TestRunLifeFollowsTheAgentTimeout(t *testing.T) {
+	_, srv, _ := newGated(t, "x")
+	if got, want := srv.runLife(""), RunCredentialTTL(DefaultTimeout); got != want {
+		t.Errorf("run life %v, want %v", got, want)
+	}
+}
+
+// Another signed-in person gets NOT_FOUND on a kept run's GetRun, its events and its
+// answer and diff; its starter reads both.
+func TestKeptRunAnswerAndDiffAreThePersons(t *testing.T) {
+	_, srv, st := newGated(t, "secret answer")
+	srv.SetStanding(func(ctx context.Context) (string, bool, error) {
+		return protocol.FromGateway(ctx, protocol.MDPerson), false, nil
+	})
+	ctx := context.Background()
+	r, err := st.Create(ctx, runs.New{Agent: "claude", StartedBy: "ann"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAnswer(ctx, r.ID, "secret answer", 1<<10); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.KeepDiff(ctx, r.ID, []byte("+secret diff\n"), 1<<10, 1<<20); err != nil || !ok {
+		t.Fatalf("diff kept %v %v", ok, err)
+	}
+	as := func(p string) context.Context {
+		return metadata.NewIncomingContext(ctx, metadata.Pairs(protocol.MDPerson, p))
+	}
+	got, err := srv.GetRun(as("ann"), &agentv1.GetRunRequest{Id: r.ID})
+	if err != nil || got.GetRun().GetAnswer() != "secret answer" || string(got.GetRun().GetPatchDiff()) != "+secret diff\n" {
+		t.Fatalf("the starter reads %v %v", got, err)
+	}
+	resp, err := srv.GetRun(as("bob"), &agentv1.GetRunRequest{Id: r.ID})
+	if code(err) != codes.NotFound || resp != nil {
+		t.Fatalf("bob reads the run: %v %v", resp, err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("the refusal leaks: %v", err)
+	}
+	if _, err := srv.ListRunEvents(as("bob"), &agentv1.ListRunEventsRequest{Id: r.ID}); code(err) != codes.NotFound {
+		t.Errorf("bob reads the events: %v", err)
+	}
+	list, err := srv.ListRuns(as("bob"), &agentv1.ListRunsRequest{})
+	if err != nil || len(list.GetRuns()) != 0 {
+		t.Errorf("bob lists %v %v", list.GetRuns(), err)
 	}
 }

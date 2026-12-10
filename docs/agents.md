@@ -159,12 +159,32 @@ gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused w
 `person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
 gateway's count and both limits. A run without `keep_running` is not counted.
 
+Plainly, so nobody is surprised:
+
+- The cap is shared. Four people at the default of 2 per person fill the gateway cap of 8,
+  and the fifth is refused with `cap: gateway`, by design.
+- With identity off there is no person, so everyone shares one per-person bucket: the first
+  two kept runs of anyone fill it.
+- Closing the gateway stops every kept run. Its agent process or sandbox is cancelled, the
+  run's row is written final (`failed`), and the gateway waits up to 30 seconds for that
+  before it closes the run table. A run still going after that is marked `lost` when its lease
+  runs out. A kept run asked for while the gateway closes is refused (`UNAVAILABLE`, reason
+  `shutting_down`).
+- A kept run ends at its own time limit, the agent's `timeout` plus the steps around the run
+  (unpacking the tree and collecting the diff, as the run credential's lifetime counts them),
+  even if its backend never closes its channel: the row ends `failed`, the backend is
+  cancelled and the place is given back.
+
 What the table keeps, per run, for `runs.keep` (`kept_until` on every run says until when):
 
+- The final answer is stored for every run, kept or not (up to 256 KiB), and the diff of a
+  run on a peer is stored in the caller's table whether or not `keep_running` is set. Both
+  stay until `runs.keep` prunes the run.
 - Event rows are cut at 8 KiB. A cut row has `truncated` and `full_bytes`, its length before
   the cut. The table also keeps the agent's `text`, `usage` and `error` events.
 - `GetRun` returns the whole final answer (`answer`), up to `runs.max_answer_kib` (default
-  256). A longer one is cut and has `answer_truncated` and `answer_bytes`. 0 keeps none.
+  256). A longer one is cut (on a character boundary) and has `answer_truncated` and `answer_bytes`.
+  `answer_bytes` and an event's `full_bytes` are the size before redaction. 0 keeps none.
 - `GetRun` returns the patch diff (`patch_diff`), kept in the caller's table, for a run on a
   peer. A diff over `runs.max_diff_mib` (default 16) is not kept; its hash and size are in the
   patch event. When all kept diffs pass `runs.diff_budget_mib` (default 512), the oldest

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // A cut row says so: truncated and the length before the cut; a row that was not cut has
@@ -143,5 +144,26 @@ func TestKeptUntil(t *testing.T) {
 	r = must[Run](t)(st.Finish(t.Context(), r.ID, "p1", 0))
 	if got := r.KeptUntil(keep); !got.Equal(r.EndedAt.Add(keep)) {
 		t.Errorf("ended run kept until %v, ended %v", got, r.EndedAt)
+	}
+}
+
+// An event or an answer cut at its bound is cut on a rune boundary, whatever byte the bound
+// falls on, and says how long it was before the cut.
+func TestCutIsOnARuneBoundary(t *testing.T) {
+	st, _ := openStore(t)
+	for pad := range 4 { // the cut falls on each byte of a 3-byte character
+		long := strings.Repeat("a", pad) + strings.Repeat("€", 2*MaxText)
+		r := runIn(t, st, Running)
+		ev := must[Event](t)(st.AddEvent(t.Context(), r.ID, "text", long))
+		if !ev.Truncated || ev.FullBytes != int64(len(long)) || len(ev.Text) > MaxText || !utf8.ValidString(ev.Text) {
+			t.Errorf("pad %d: event cut %v, %d bytes, full %d, valid %v", pad, ev.Truncated, len(ev.Text), ev.FullBytes, utf8.ValidString(ev.Text))
+		}
+		if err := st.SetAnswer(t.Context(), r.ID, long, MaxText); err != nil {
+			t.Fatal(err)
+		}
+		text, cut, n, err := st.Answer(t.Context(), r.ID)
+		if err != nil || !cut || n != int64(len(long)) || len(text) > MaxText || !utf8.ValidString(text) {
+			t.Errorf("pad %d: answer cut %v, %d bytes, full %d, valid %v, %v", pad, cut, len(text), n, utf8.ValidString(text), err)
+		}
 	}
 }

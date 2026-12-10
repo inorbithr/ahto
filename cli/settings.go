@@ -435,7 +435,17 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		}
 		return "", true, nil
 	})
-	return func() { src.SetRuns(nil, nil); dec.SetLog(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
+	return func() {
+		// The runs that outlived their call stop first, and write their final state while the table is open.
+		if n := ags.StopKept(); n > 0 {
+			log.Warn().Int("runs", n).Dur("waited", agent.KeptStopWait).Msg("kept runs still going at close; their rows are marked lost when their lease runs out")
+		}
+		src.SetRuns(nil, nil)
+		dec.SetLog(nil, nil)
+		cancel()
+		wg.Wait()
+		_ = st.Close()
+	}
 }
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in

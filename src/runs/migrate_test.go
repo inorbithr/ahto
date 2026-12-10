@@ -1,0 +1,105 @@
+package runs
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+)
+
+func columns(t *testing.T, db *duckdb.DB, table string) map[string]bool {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), `SELECT column_name FROM information_schema.columns WHERE table_name = ?`, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		got[c] = true
+	}
+	return got
+}
+
+// Migration 00016 applied to a table that holds runs: the rows from before it read back
+// with the defaults, and its Down leaves them and drops what it added.
+func TestMigration00016OnPopulatedTable(t *testing.T) {
+	ctx := t.Context()
+	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	down := func() {
+		t.Helper()
+		res, err := m.Down(ctx)
+		if err != nil || res == nil || res.Version != 16 {
+			t.Fatalf("down: %+v %v", res, err)
+		}
+	}
+	down() // the table as it was before 00016
+	if c := columns(t, db, "runs"); c["answer"] || c["answer_bytes"] || c["answer_truncated"] {
+		t.Fatalf("columns after the first down: %v", c)
+	}
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := db.ExecContext(ctx, `INSERT INTO runs (id, agent, state, created_at, queued_at, ended_at, last_seq) VALUES ('old1', 'claude', 'finished', ?, ?, ?, 1)`, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO run_events (run_id, seq, happened_at, kind, text) VALUES ('old1', 1, ?, 'answer', 'old answer')`, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Up(ctx); err != nil { // 00016 on the populated table
+		t.Fatal(err)
+	}
+	var answer string
+	var cut bool
+	var n int64
+	if err := db.QueryRowContext(ctx, `SELECT answer, answer_truncated, answer_bytes FROM runs WHERE id = 'old1'`).Scan(&answer, &cut, &n); err != nil {
+		t.Fatal(err)
+	}
+	if answer != "" || cut || n != 0 {
+		t.Errorf("old run reads %q %v %d, want the defaults", answer, cut, n)
+	}
+	var text string
+	if err := db.QueryRowContext(ctx, `SELECT text, truncated, full_bytes FROM run_events WHERE run_id = 'old1'`).Scan(&text, &cut, &n); err != nil {
+		t.Fatal(err)
+	}
+	if text != "old answer" || cut || n != 0 {
+		t.Errorf("old event reads %q %v %d, want the defaults", text, cut, n)
+	}
+	var diffs int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM run_diffs`).Scan(&diffs); err != nil || diffs != 0 {
+		t.Errorf("run_diffs: %d %v", diffs, err)
+	}
+
+	down() // Down with data in the table
+	if c := columns(t, db, "run_events"); c["truncated"] || c["full_bytes"] {
+		t.Errorf("run_events after down: %v", c)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM run_diffs`).Scan(&diffs); err == nil {
+		t.Error("run_diffs still exists after down")
+	}
+	var id string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM runs`).Scan(&id); err != nil || id != "old1" {
+		t.Errorf("the run after down: %q %v", id, err)
+	}
+	if _, err := m.Up(ctx); err != nil { // and up again
+		t.Fatal(err)
+	}
+}

@@ -50,6 +50,8 @@ type Server struct {
 	running int
 	// kept counts the runs that live on after their call (RunRequest.keep_running).
 	kept detached
+	// lifeOf, when not 0, is the life of a kept run in place of runLife's (a test seam).
+	lifeOf time.Duration
 }
 
 // NewServer serves the agents of reg.
@@ -158,12 +160,34 @@ func (s *Server) detach(ctx context.Context, req task) (context.Context, func(),
 			"keep_running needs the run table, which this server does not keep or has not opened", nil)
 	}
 	person, gateway := s.reg.DetachLimits()
-	free, err := s.kept.admit(protocol.FromGateway(ctx, protocol.MDPerson), person, gateway)
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	free, err := s.kept.admit(protocol.FromGateway(ctx, protocol.MDPerson), person, gateway, cancel)
 	if err != nil {
+		cancel()
 		return nil, nil, err
 	}
-	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	return rctx, func() { cancel(); free() }, nil
+}
+
+// StopKept is the gateway's close path for the runs that outlived their call: it cancels
+// them all (their agent processes and sandboxes stop), refuses new ones, and waits up to
+// KeptStopWait for each to end and write its final state. It says how many were still going
+// when the wait ran out; their rows are then marked lost once their lease runs out. Call it
+// before the run table closes.
+func (s *Server) StopKept() int { return s.kept.stopAll(KeptStopWait) }
+
+// runLife is how long a kept run of the named agent may go on before its row is ended
+// whatever the backend does: the run's own time limit plus the steps around it
+// (RunCredentialTTL). An agent not known here, as a peer's, gets the default limit.
+func (s *Server) runLife(name string) time.Duration {
+	if s.lifeOf > 0 {
+		return s.lifeOf
+	}
+	var timeout time.Duration
+	if a, err := s.reg.Get(name); err == nil {
+		timeout = a.Info().Timeout
+	}
+	return RunCredentialTTL(timeout)
 }
 
 // start checks the request, makes the run's row and starts the agent, here or, with on
@@ -189,6 +213,9 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 	if err != nil {
 		return nil, "", err
 	}
+	if keepRunning(req) {
+		h.life = s.runLife(req.GetName())
+	}
 	ch, id, err := s.begun(ctx, h, req, job, onState)
 	if err != nil {
 		h.release()
@@ -201,6 +228,9 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 type hold struct {
 	reader  context.Context
 	release func()
+	// life, when not 0, ends the run's row after that long even if its backend never closes
+	// its channel, so a kept run's place is always given back. Set for kept runs only.
+	life time.Duration
 }
 
 // begun is start after the checks: it makes the run's row and starts the agent on ctx,

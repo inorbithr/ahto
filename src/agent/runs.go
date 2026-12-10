@@ -119,6 +119,8 @@ type recorder struct {
 	// nil sends to whoever reads. onEnd runs once the row ended, before the channel closes.
 	reader context.Context
 	onEnd  func()
+	// life, when not 0, is how long follow waits for the agent's channel to close.
+	life time.Duration
 	// noDiff keeps the run's diff out of the table: a peer's own row of a dispatched run
 	// holds none, the caller's row does.
 	noDiff bool
@@ -127,7 +129,7 @@ type recorder struct {
 // hold ties the recorder to the caller it serves (h from start).
 func (r *recorder) hold(h *hold) {
 	if r != nil && h != nil {
-		r.reader, r.onEnd = h.reader, h.release
+		r.reader, r.onEnd, r.life = h.reader, h.release, h.life
 	}
 }
 
@@ -242,7 +244,33 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			patch   *Patch
 			tools   runs.Usage // the tool calls, counted from the events as they pass
 		)
-		for e := range ch {
+		var expire <-chan time.Time
+		if r.life > 0 {
+			tm := time.NewTimer(r.life)
+			defer tm.Stop()
+			expire = tm.C
+		}
+	events:
+		for {
+			var e Event
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					break events
+				}
+				e = ev
+			case <-expire:
+				// The backend outlived the run's time limit without closing its channel: end
+				// the row, stop the backend (onEnd cancels the run's context) and read what is
+				// left so it is never blocked on us.
+				errText = "the agent did not end within " + r.life.String() + ", the run's time limit; the run was stopped"
+				r.add(bg, EventError, errText)
+				go func() {
+					for range ch {
+					}
+				}()
+				break events
+			}
 			switch e.Kind {
 			case EventText:
 				r.add(bg, EventText, e.Text)
