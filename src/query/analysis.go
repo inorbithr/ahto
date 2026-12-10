@@ -297,6 +297,18 @@ func (ff FindingFilter) KeepKind(f *Finding) bool {
 	return len(ff.Kinds) == 0 || slices.Contains(ff.Kinds, f.Kind)
 }
 
+// AsideByReason counts the findings set aside, by Finding.aside: the one rule the gateway's
+// posture and `ahto security posture` share, so their split cannot differ (#1425).
+func AsideByReason(fs []Finding) map[string]int {
+	by := map[string]int{}
+	for i := range fs {
+		if r := fs[i].Aside; r != "" {
+			by[r]++
+		}
+	}
+	return by
+}
+
 // Fixable says whether a fix is known: a fixed version, or a fixed commit.
 func (f *Finding) Fixable() bool { return f.Fixed != "" || len(f.FixedCommits) > 0 }
 

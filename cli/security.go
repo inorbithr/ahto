@@ -276,7 +276,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		a = a.WithCode(cs)
 		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings), Code: cs,
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
-			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}, AsideBy: map[string]int{}}
+			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}}
 		d.Grade, d.Reason = a.Grade()
 		rows, err := s.engine.AdvisorySources(ctx)
 		if err != nil {
@@ -290,10 +290,12 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		for _, k := range query.Kinds {
 			d.ByKind[k] = 0
 		}
+		d.AsideBy = query.AsideByReason(a.Findings) // the gateway's helper, so the split is the same
+		for _, n := range d.AsideBy {
+			d.Aside += n
+		}
 		for _, f := range a.Findings {
 			if f.Aside != "" { // set aside: not counted, as in the gateway's posture
-				d.Aside++
-				d.AsideBy[f.Aside]++
 				d.Findings--
 				continue
 			}

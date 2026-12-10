@@ -514,7 +514,8 @@ pub struct GetPostureResponse {
     /// tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
     /// are listed, the largest first. Each count is what ListFindings returns with aside set,
     /// grouped by Finding.aside, on the same commit.
-    #[prost(message, repeated, tag="22")]
+    /// Field 22 to 24 are taken by status, status_check and checks (#1420).
+    #[prost(message, repeated, tag="25")]
     pub aside_by_reason: ::prost::alloc::vec::Vec<Facet>,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.

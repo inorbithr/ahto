@@ -160,6 +160,34 @@ func TestSecurityPostureNeverSynced(t *testing.T) {
 	}
 }
 
+// TestSecurityPostureAsideSplit (#1425): the posture's set-aside split is query.AsideByReason, the
+// helper the gateway uses; on the same commits as src/source's TestAsideReason it prints the
+// same split (suppressed_in_code 2, reviewed 1), in json and in the table.
+func TestSecurityPostureAsideSplit(t *testing.T) {
+	ahto := ahtoOn(t, filepath.Join(t.TempDir(), "lake"))
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "a/lint.go", "package a\n\nfunc f(n string) {\n\texec.Command(n) //nolint:gosec // a fixed tool\n}\n", "nolint")
+	gittest.Commit(t, work, "a/tls.go", "package a\n\nvar c = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a lab broker\n", "tls")
+	gittest.Commit(t, work, "a/bare.go", "package a\n\nfunc f(n string) {\n\texec.Command(n) //nolint:gosec\n}\n", "bare")
+	gittest.Commit(t, work, "web/m.tsx", "return <div\n  {/* ahto-scan: reviewed own renderer (study 62) */}\n  dangerouslySetInnerHTML={{ __html: h }}\n/>\n", "reviewed")
+	ahto("crawl", work)
+	var p struct {
+		Aside    int            `json:"aside"`
+		AsideBy  map[string]int `json:"aside_by_reason"`
+		Findings int            `json:"findings"`
+	}
+	out := ahto("security", "posture", "-o", "json")
+	if err := json.Unmarshal([]byte(out), &p); err != nil {
+		t.Fatalf("posture json (%v): %s", err, out)
+	}
+	if p.Aside != 3 || p.AsideBy["suppressed_in_code"] != 2 || p.AsideBy["reviewed"] != 1 || len(p.AsideBy) != 2 || p.Findings != 1 {
+		t.Fatalf("posture aside %d by %v, findings %d", p.Aside, p.AsideBy, p.Findings)
+	}
+	if out := ahto("security", "posture"); !strings.Contains(out, "3 not counted (reviewed 1, suppressed_in_code 2;") {
+		t.Fatalf("posture table: %s", out)
+	}
+}
+
 // TestSecurityPostureStaleFeed: a feed that synced but is older than lake.security.feed_max_age
 // makes a would-be grade A unknown, as the gateway does (#939); fresh it stays A.
 func TestSecurityPostureStaleFeed(t *testing.T) {

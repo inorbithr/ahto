@@ -543,7 +543,8 @@ message GetPostureResponse {
   // tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
   // are listed, the largest first. Each count is what ListFindings returns with aside set,
   // grouped by Finding.aside, on the same commit.
-  repeated Facet aside_by_reason = 22;
+  // Field 22 to 24 are taken by status, status_check and checks (#1420).
+  repeated Facet aside_by_reason = 25;
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.

@@ -424,13 +424,15 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 			Dependencies: int64(m.Dependencies), Error: m.Error})
 	}
 	bySev, byKind, byAside := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	for r, n := range query.AsideByReason(a.Findings) { // the CLI's posture counts with the same helper
+		byAside[r] = int64(n)
+		out.Aside += int64(n)
+	}
 	ids := map[string]bool{}
 	var oldest *int64
 	for _, f := range a.Findings {
 		if f.Aside != "" {
-			out.Aside++ // set aside: not an issue, not in the counts, listed on request
-			byAside[f.Aside]++
-			out.Findings--
+			out.Findings-- // set aside: not an issue, not in the counts, listed on request
 			continue
 		}
 		bySev[f.Severity]++

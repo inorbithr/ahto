@@ -2239,7 +2239,8 @@ type GetPostureResponse struct {
 	// tooling, generated, vendored, suppressed_in_code or reviewed. Only reasons with a finding
 	// are listed, the largest first. Each count is what ListFindings returns with aside set,
 	// grouped by Finding.aside, on the same commit.
-	AsideByReason []*Facet `protobuf:"bytes,22,rep,name=aside_by_reason,json=asideByReason,proto3" json:"aside_by_reason,omitempty"`
+	// Field 22 to 24 are taken by status, status_check and checks (#1420).
+	AsideByReason []*Facet `protobuf:"bytes,25,rep,name=aside_by_reason,json=asideByReason,proto3" json:"aside_by_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4205,7 +4206,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x05aside\x18\x13 \x01(\x03R\x05aside\x121\n" +
 	"\x05feeds\x18\x14 \x01(\x0e2\x1b.ahto.security.v1.FeedStateR\x05feeds\x12=\n" +
 	"\ffeeds_synced\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\vfeedsSynced\x12?\n" +
-	"\x0faside_by_reason\x18\x16 \x03(\v2\x17.ahto.security.v1.FacetR\rasideByReason\"\xa5\x01\n" +
+	"\x0faside_by_reason\x18\x19 \x03(\v2\x17.ahto.security.v1.FacetR\rasideByReason\"\xa5\x01\n" +
 	"\bCodeScan\x12\x14\n" +
 	"\x05files\x18\x01 \x01(\x03R\x05files\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x03R\askipped\x12\x14\n" +
