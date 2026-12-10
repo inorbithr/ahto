@@ -72,19 +72,27 @@ func Kill(ctx context.Context, dir string, wait time.Duration) error {
 
 // removeTree removes the groups below dir, deepest first, then dir. A group is a folder,
 // and rmdir refuses one that has a group below it, which a jailer or a VMM may have made.
-func removeTree(dir string) error {
+// dir's own files are left alone (Kill's caller reads cgroup.kill in tests).
+func removeTree(dir string) error { return removeBelow(dir, true) }
+
+func removeBelow(dir string, top bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("cgroup2: remove %s: %w", dir, err)
 	}
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
-		if !e.IsDir() {
-			// A control file of a real group cannot be removed and goes with the group; in a
-			// test folder it is a plain file that would keep rmdir from working.
-			_ = os.Remove(path)
-		} else if err := removeTree(path); err != nil {
-			return err
+		if e.IsDir() {
+			if err := removeBelow(path, false); err != nil {
+				return err
+			}
+		}
+	}
+	if !top { // a control file of a real group goes with it; in a test folder it is a plain file
+		for _, e := range entries {
+			if !e.IsDir() {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {

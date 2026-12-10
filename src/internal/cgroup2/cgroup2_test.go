@@ -103,19 +103,24 @@ func TestKill(t *testing.T) {
 	}
 }
 
-// A group with groups below it is removed, deepest first; rmdir alone refuses it.
-func TestKillRemovesGroupsBelow(t *testing.T) {
+// Groups below a group are removed, deepest first; rmdir alone refuses the parent. The
+// group's own files are left.
+func TestRemoveTreeRemovesGroupsBelow(t *testing.T) {
 	d := filepath.Join(t.TempDir(), "g")
 	if err := os.MkdirAll(filepath.Join(d, "a", "b"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{d, filepath.Join(d, "a")} {
-		events(t, p, "populated 0\n")
+	events(t, filepath.Join(d, "a", "b"), "populated 0\n") // a file of a group below goes with it
+	if err := removeTree(filepath.Join(d, "a")); err != nil {
+		t.Fatal(err)
 	}
-	if err := Kill(context.Background(), d, time.Second); err != nil {
+	if _, err := os.Stat(filepath.Join(d, "a")); !os.IsNotExist(err) {
+		t.Fatalf("the group stayed: %v", err)
+	}
+	if err := removeTree(d); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(d); !os.IsNotExist(err) {
-		t.Fatalf("the group stayed: %v", err)
+		t.Fatalf("the top group stayed: %v", err)
 	}
 }
