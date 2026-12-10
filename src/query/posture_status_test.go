@@ -96,7 +96,7 @@ func TestPostureOfCaseTable(t *testing.T) {
 		t.Fatalf("only %d cases", len(table.Cases))
 	}
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	worst := map[string]Finding{"B": {Severity: "low"}, "C": {Severity: "medium"}, "D": {Severity: "high"}, "E": {Severity: "critical"}, "F": {Severity: "critical", KEV: true}}
+	worst := map[string]Finding{"B": {Kind: KindDependency, Severity: "low"}, "C": {Kind: KindDependency, Severity: "medium"}, "D": {Kind: KindDependency, Severity: "high"}, "E": {Kind: KindDependency, Severity: "critical"}, "F": {Kind: KindDependency, Severity: "critical", KEV: true}}
 	for _, c := range table.Cases {
 		a := &Analysis{}
 		if f, ok := worst[c.Grade]; ok {
