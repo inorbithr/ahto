@@ -969,3 +969,10 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Found.** The apt job ran for every pushed tag and `scripts/apt.sh` writes `dists/stable` from only that tag's debs. After v0.2.1-rc.1 and v0.2.2-rc.1, `stable` served only the rc, so `apt upgrade` gave every apt user the candidate until the final tag replaced it. Nothing downstream of the job (no `needs: apt`, no probe or release-overview step) expects it to have run for a pre-release; `apt-probe.sh` only checks the age and signature of what is served.
 - **Decided.** Skip the apt job for a tag with a dash, exactly as winget does: one condition, no change to `apt.sh` or the bucket upload. A separate `testing` suite was not chosen: the script rebuilds the whole suite from one tag's debs, so a second suite would need both suites kept across releases first. Apt users do not see candidates; the tap and the bundle job still run for an rc.
 - **Built.** `!contains(github.ref_name, '-')` on the `apt` job in `.github/workflows/release.yml` (needs a workflow audit); `scripts/gate-test.sh` fails when the condition is gone; `docs/development.md` and `docs/getting-started.md` say pre-releases do not reach apt.
+
+### The formula states its version (2026-12-10)
+
+- **Asked.** Issue #1436: the formula test failed for a pre-release.
+- **Found.** The formula had no `version` line. For v0.2.2-rc.1 (tap PR #60) Homebrew read the version from the URL `.../v0.2.2-rc.1/ahto-linux-arm64.tar.gz` as `64`, so `assert_match version.to_s` failed. v0.2.1-rc.1 (tap PR #58) did the same; final tags parsed correctly.
+- **Decided.** The template writes `version "<tag without v>"` itself, so Homebrew never guesses. No workflow change: the tap job already runs `scripts/formula.sh`.
+- **Built.** `version "@VERSION@"` in `scripts/ahto.rb.in`; `scripts/tap-test.sh` builds the formula for v0.2.2-rc.1 and v0.2.2 and checks one version line equal to the tag without the v, and `ruby -c`.
