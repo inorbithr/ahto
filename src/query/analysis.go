@@ -180,7 +180,7 @@ func (a *Analysis) Grade() (grade, reason string) {
 		switch {
 		case f.Aside != "":
 			// set aside: listed on request, not counted
-		case f.Kind == KindDangerous:
+		case !IsGradedKind(f.Kind):
 			dangerous++
 		case f.Graded():
 			graded = append(graded, f)
@@ -333,8 +333,10 @@ func (f *Finding) Key() string {
 // dangerous call its author suppressed with a comment or marked reviewed, of severity high
 // or critical (ADR 0072). An author can lower their own count with comments, so such a call
 // shows with its aside kind and reason; it stays out of the counts and the grade (Graded).
+// Only a kind that is not graded can be shown: a graded finding set aside is never in the
+// default list, which is what keeps ListFindings' graded view equal to GetPosture's counts.
 func (f *Finding) ShownAside() bool {
-	return (f.Aside == AsideSuppressedInCode || f.Aside == AsideReviewed) &&
+	return !IsGradedKind(f.Kind) && (f.Aside == AsideSuppressedInCode || f.Aside == AsideReviewed) &&
 		advisory.SeverityRank(f.Severity) >= advisory.SeverityRank("high")
 }
 

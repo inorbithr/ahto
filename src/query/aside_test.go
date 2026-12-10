@@ -1,6 +1,7 @@
 package query
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/filerole"
@@ -145,6 +146,29 @@ func TestAsideReasonFilter(t *testing.T) {
 		}
 		if n != want {
 			t.Errorf("reason %q lists %d, want %d", reason, n, want)
+		}
+	}
+}
+
+// TestGradedKindsOneRule (#1470): the graded kinds are every kind but the dangerous calls,
+// and Graded, ShownAside and Grade read that one list; no graded kind is ever shown by
+// default while set aside, so ListFindings' graded view equals GetPosture's counts.
+func TestGradedKindsOneRule(t *testing.T) {
+	for _, k := range Kinds {
+		if IsGradedKind(k) != (k != KindDangerous) || slices.Contains(GradedKinds, k) != IsGradedKind(k) {
+			t.Errorf("kind %s: graded %v", k, IsGradedKind(k))
+		}
+		for _, aside := range []string{AsideSuppressedInCode, AsideReviewed, "tests", "tooling"} {
+			f := Finding{Kind: k, Severity: "critical", Aside: aside}
+			if f.Graded() {
+				t.Errorf("%s set aside as %s is graded", k, aside)
+			}
+			if shown := (FindingFilter{}).Keep(&f); shown != (k == KindDangerous && (aside == AsideSuppressedInCode || aside == AsideReviewed)) {
+				t.Errorf("%s set aside as %s in the default list = %v", k, aside, shown)
+			}
+		}
+		if f := (Finding{Kind: k, Severity: "high"}); f.Graded() != IsGradedKind(k) {
+			t.Errorf("kind %s: Graded %v, IsGradedKind %v", k, f.Graded(), IsGradedKind(k))
 		}
 	}
 }

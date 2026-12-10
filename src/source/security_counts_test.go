@@ -221,3 +221,47 @@ func TestPostureGraded(t *testing.T) {
 	f, repo = postureGradedFixture(t, map[string]string{"config/settings.go": "package config\n\nconst token = \"" + fake["github-pat"] + "\"\n"})
 	assertGradedAgrees(t, f, repo, 1, 1)
 }
+
+// TestPostureGradedMixed (#1470): a vulnerable dependency with a fixed version, a second
+// graded severity, a dependency and a secret set aside in tests, a dangerous call set aside
+// in a test file and one suppressed in code (shown by default, never graded): all three
+// graded fields equal what ListFindings returns through the server, fixable included.
+func TestPostureGradedMixed(t *testing.T) {
+	rec := func(id, sev, pkg string) string {
+		return `{"id":"` + id + `","aliases":["CVE-` + id[len(id)-4:] + `"],"summary":"flaw ` + id + `",
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z","database_specific":{"severity":"` + sev + `"},
+"affected":[{"package":{"ecosystem":"Go","name":"` + pkg + `"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"9.0.0"}]}]}]}`
+	}
+	serveFeeds(t, fakeFeed{"osv:Go", advisory.OSV, osvZip(t, map[string]string{
+		"1.json": rec("GO-2026-0001", "high", "example.com/fetch"),
+		"2.json": rec("GO-2026-0002", "critical", "example.com/crit"),
+		"3.json": rec("GO-2026-0003", "high", "example.com/intest"),
+	})})
+	fake := secscantest.Fake()
+	tlsCall := "package main\n\nimport \"crypto/tls\"\n\nvar c = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a lab broker\n"
+	call := "package main\n\nimport \"os/exec\"\n\nfunc run(name string) { _ = exec.Command(name, \"-v\").Run() }\n"
+	f, repo := postureGradedFixture(t, map[string]string{
+		"go.mod":             "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/crit v1.0.0\n)\n",
+		"testdata/go.mod":    "module x/td\n\ngo 1.25\n\nrequire example.com/intest v1.0.0\n",
+		"config/settings.go": "package config\n\nconst token = \"" + fake["github-pat"] + "\"\n",
+		"testdata/key.go":    "package td\n\nconst token = \"" + fake["github-pat"] + "\"\n",
+		"cmd/run.go":         call,
+		"cmd/tls.go":         tlsCall,
+		"cmd/run_test.go":    strings.Replace(call, "func run", "func TestRun", 1),
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	sev := map[string]int64{}
+	for _, x := range p.GetGradedBySeverity() {
+		sev[x.GetValue()] = x.GetCount()
+	}
+	// Graded: two dependencies (fixable, high and critical) and the secret in config/. Not
+	// graded: the two calls; set aside: the dependency and the secret in testdata/.
+	if p.GetGradedFindings() != 3 || p.GetGradedFixable() != 2 || len(sev) < 2 || p.GetFindings() != 4 || p.GetAside() < 2 {
+		t.Fatalf("graded %d fixable %d severities %v findings %d aside %d", p.GetGradedFindings(), p.GetGradedFixable(), sev, p.GetFindings(), p.GetAside())
+	}
+	assertGradedAgrees(t, f, repo, 4, 3)
+}
