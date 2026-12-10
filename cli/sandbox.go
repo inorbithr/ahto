@@ -23,7 +23,7 @@ import (
 func SandboxCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "sandbox",
-		Usage:    "run the root sandbox host that a gateway runs its sandboxes in, stop it, or run a command in one of its guests",
+		Usage:    "run the root sandbox host, stop it, or run a command in a guest of it",
 		Category: "Tools",
 		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand(), sandboxExecCommand()},
 	}

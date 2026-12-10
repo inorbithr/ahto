@@ -915,7 +915,7 @@ func TestHostStopGivesUpAtTheBound(t *testing.T) {
 	go func() { stopErr <- StopHost(ctx, th.sock) }()
 	start := time.Now()
 	err = th.stopped(t, 10*time.Second)
-	<-th.done      // stopped put the error back for the cleanup
+	_ = <-th.done  // stopped put the error back for the cleanup
 	th.done <- nil // which expects a clean stop; this one is the test's subject
 	if err == nil || !strings.Contains(err.Error(), "did not stop within") {
 		t.Fatalf("the host returned %v, want an error naming the bound", err)
