@@ -3034,3 +3034,50 @@ kernel killed the memory test. Not proven until those jobs run: both Linux paths
 The head load after a restart now logs `source: head load step` for each repository and step (`resolve_heads`,
 `chain`, `head_reach`, `rust`) and a `source: head load steps` summary with the total and per-step sums. They are for
 measuring the demo restart before any cache is built (#1427, #1422); nothing else changed (ADR 0060 status log).
+
+## Why the Rust head-load step cost 38 to 48 s on three repositories (2026-12-10, #1427, #1429)
+
+What was asked: the demo restart of 2026-12-10 12:55 UTC (seven repositories, per-step lines from #1453) loaded the heads in
+145 s, 127 s of it in the `rust` step, and almost all of that in three repositories: torvalds/linux 48.6 s, ahto 39.2 s,
+nodejs/node 38.1 s, against 0.3 to 0.5 s for golang/go, php-src, rust-lang/rust and go-ethereum. The step's cost did not
+follow how much Rust a repository has.
+
+What the step does (`src/query/rustmod.go`, `WarmRust`, `rustAll`, `rustHiddenFor`): at that point `IndexHeads` has not run
+yet (it starts after `warmHeads`), so each repository gets its head, its root tree and then `rustHiddenFor`:
+1. one query over `tree_files` of the tree that counted all files, the `.rs` files, and the `.rs` files whose blob is `NOT IN
+   (SELECT blob_oid FROM parse_status)`. The mark join was computed for every file of the tree and read all of
+   `parse_status`, the table of every parsed blob of the whole lake, also for a tree with no `.rs` file;
+2. only for a tree with `.rs` files that are all parsed: `rustHiddenSQL`, which joins `tree_files` to `symbols` three times
+   and to `imports` once.
+There is no per-repository walk and no lock: the loop is serial (`WarmEach`), `rustMu` is per repository, and nothing waits
+on the heavy slot. A step has a lake-wide part (steps 1 and 2 read the lake's tables, whose size is the sum of all
+repositories) and a tree-wide part (the tree's files).
+
+What was found, on the Mac (a lake of the ahto repository; then the same lake plus a second repository of 35,279 Go files
+from the local module cache, about 4x the symbols): the whole step is 157 ms for ahto alone and 281 ms with the second
+repository; the derive is about 150 ms of it, the count query 5 to 90 ms, the lock wait 0.004 ms. The 38 to 48 s did not
+reproduce: a lake on the Mac is 1/100 of the demo's, and the page cache was warm. Repositories with `.rs` files that are all
+parsed pay step 2 (linux, node and ahto have Rust files; go, php-src and go-ethereum have none and pay only step 1), and
+rust-lang/rust most likely returned early because its Rust was not parsed yet (`unparsed > 0`), which fits 0.3 s. So the
+three slow repositories are the three that run the derive, and its two reads of `symbols`/`imports` (three joins of
+`symbols`, one of `imports`, by random blob oid) are what follows the lake's size, not the Rust in the tree. This is a reading
+of the code with the Mac numbers, not a measurement of the demo; the demo has not been touched.
+
+What was built:
+- Step 1 split in two reads: the tree's counts from `tree_files` alone (a tree with no `.rs` file stops there and never reads
+  `parse_status`), then, only for a tree with `.rs` files, the unparsed count by joining the tree's `.rs` blobs to
+  `parse_status` from the small side, so only their rows are read.
+- The `rust` step now logs three more lines per repository that goes through `rustAll`: `rust_lock_wait` (waiting for the
+  repository's Rust lock), `rust_count` (the two reads above) and `rust_derive`, and the summary line carries their sums, so
+  the next restart says whether a slow `rust` is waiting or working, and in which read.
+- Test: `TestRustHiddenForNoRustTreeDoesNotReadParseStatus` replaces the `parse_status` view with one that fails when read: a
+  tree with no `.rs` file must answer ready with no rows and no derive, and a tree with a `.rs` file must hit the failing view
+  (the control, so the first half proves something). It asserts the work done, not wall time.
+
+Mac numbers, same lake, same machine, warm cache, one start each: `rust` step ahto 281 ms before, 184 ms after (count 28 ms,
+derive 156 ms, lock wait 0.004 ms); the Go-only repository 20 ms before, 6.7 ms after (derive 0). Within noise for ahto; the
+gain is in what is no longer read, and shows on a lake whose `parse_status` is large.
+
+Not proven: that the 38 to 48 s on the demo are the derive's reads (or the old mark join). The `rust_count` and `rust_derive`
+lines of the next demo restart decide it; if `rust_derive` is the cost, the next step is to scope the derive's joins by the
+tree's `.rs` blob ids (a literal list) instead of joining the lake's tables, or to move `WarmRust` off the head-load path.

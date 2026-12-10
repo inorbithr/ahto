@@ -882,6 +882,13 @@ func (e *Engine) observe(step, name string, start time.Time) {
 	}
 }
 
+// observeDur is observe for a step whose time is already measured.
+func (e *Engine) observeDur(step, name string, d time.Duration) {
+	if e.warmObs != nil {
+		e.warmObs(step, name, d)
+	}
+}
+
 // nameOf is the display name Repo was given for id, or id.
 func (e *Engine) nameOf(id string) string {
 	if n, ok := e.names.Load(id); ok {
