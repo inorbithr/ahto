@@ -3081,3 +3081,48 @@ gain is in what is no longer read, and shows on a lake whose `parse_status` is l
 Not proven: that the 38 to 48 s on the demo are the derive's reads (or the old mark join). The `rust_count` and `rust_derive`
 lines of the next demo restart decide it; if `rust_derive` is the cost, the next step is to scope the derive's joins by the
 tree's `.rs` blob ids (a literal list) instead of joining the lake's tables, or to move `WarmRust` off the head-load path.
+
+### The Rust derive reads only the tree's own Rust files (2026-12-10, #1427)
+
+What was asked: the demo restart on main eba14560 (2026-12-10) logged a head load of 128.8 s, of which the Rust step was
+112.6 s: `rust_lock_wait` 0.005 ms, `rust_count` 1.1 s, `rust_derive` 111.4 s. Per repository: linux 42.4 s, ahto 38.1 s,
+node 31.6 s; trees with no `.rs` file 50 to 280 ms. ahto and node hold little Rust yet cost 38 and 32 s, so the derive's cost
+follows the whole lake, not the tree. That settles the open question above: the cost is `rust_derive`, not the count.
+
+What was found: `rustHiddenSQL` (`src/query/rustmod.go`) joined `tree_files` (cut to the tree) to the lake-wide `imports`
+and `symbols` tables, and read `symbols` again in three more places (`mitok`, `rty`, `cand`). The tree cut only came after
+the scan, so the planner was free to scan and hash the lake's tables first.
+
+What was built: three CTEs at the top of the SQL. `rsb` is the blob ids of the tree's `.rs` files (the same set
+`rustHiddenFor` already uses for the count); `rimp` and `rsym` are the rows of `imports` and `symbols` with
+`blob_oid IN (SELECT oid FROM rsb)`, materialized before any join. Every later read uses `rimp` and `rsym`. The derived
+rows are unchanged.
+
+Tests (Mac, `-run`): `TestRustDeriveReadsOnlyTheTreesOwnBlobs` runs the SQL for two trees of one lake (a small Rust
+repository and a larger one) both scoped and with the cut removed (the old lake-wide read): (1) the rows are identical, and
+not empty; (2) the plan (`EXPLAIN ANALYZE`, JSON) shows a `blob_oid` filter on the `imports` and `symbols` scans only in the
+scoped SQL, and no more rows leave those scans than before; (3) `TestRustHiddenForNoRustTreeDoesNotReadParseStatus` still
+holds: a tree with no `.rs` file stops before the derive.
+
+Mac bench (same lake copied for every start, memory limits as in the serve rules, three starts each, summary lines;
+milliseconds summed over six repositories; lake of 474 MB: one 4,400-file Rust repository made from crates in the local
+cargo cache, ahto with full history, a core clone at depth 400, and three small repositories; no clone of rust-lang/rust
+exists on this Mac and none was fetched):
+
+| start | rust | rust_count | rust_derive | took |
+| --- | --- | --- | --- | --- |
+| main, 1 | 1266 | 352 | 914 | 2314 |
+| main, 2 | 686 | 111 | 575 | 1055 |
+| main, 3 | 785 | 194 | 590 | 1103 |
+| this change, 1 | 674 | 159 | 512 | 1182 |
+| this change, 2 | 526 | 131 | 393 | 936 |
+| this change, 3 | 551 | 136 | 410 | 925 |
+
+Per repository, start 2 (rust_derive, main then this change): ahto 128.4 then 55.9 ms; the three small repositories 90.9 then
+52.1, 84.7 then 71.4, 91.5 then 51.6 ms; the Rust-heavy crate repository 179.0 then 162.2 ms. The derive fell about 30
+percent in total and by about half on the small-Rust trees; the Rust-heavy tree is dominated by its own work, as expected.
+
+Not proven: the demo's 111 s. The Mac lake is 474 MB, not the demo's, so a 30 percent gain here says the scoping reads less,
+not how much of 111 s it removes; the next demo restart's `rust_derive` lines decide it. Nothing else in `rustmod.go` reads a
+lake-wide table (`tree_files` is cut by tree). If the demo's derive is still slow, the next step is to move `WarmRust` off
+the head-load path (#1427).
