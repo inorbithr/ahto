@@ -962,3 +962,10 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 ### The tap PR body carries the Docs and Monitors lines (2026-12-08)
 
 - **Found, decided, built.** The v0.2.1 tap PR (inorbithr/homebrew-tap#59) needed the `Docs in inorbithr/ahto` and `Monitors` lines by hand, as #55 had. `scripts/tap.sh` now writes both into the body (from a temp file) and `scripts/tap-test.sh` checks them (issue #1278).
+
+### The formula states its version (2026-12-10)
+
+- **Asked.** Issue #1436: the formula test failed for a pre-release.
+- **Found.** The formula had no `version` line. For v0.2.2-rc.1 (tap PR #60) Homebrew read the version from the URL `.../v0.2.2-rc.1/ahto-linux-arm64.tar.gz` as `64`, so `assert_match version.to_s` failed. v0.2.1-rc.1 (tap PR #58) did the same; final tags parsed correctly.
+- **Decided.** The template writes `version "<tag without v>"` itself, so Homebrew never guesses. No workflow change: the tap job already runs `scripts/formula.sh`.
+- **Built.** `version "@VERSION@"` in `scripts/ahto.rb.in`; `scripts/tap-test.sh` builds the formula for v0.2.2-rc.1 and v0.2.2 and checks one version line equal to the tag without the v, and `ruby -c`.
