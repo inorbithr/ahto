@@ -13,13 +13,13 @@ const ErrorDomain = "ahto"
 // apart by details[0].reason (an ErrorInfo), never by the message.
 const (
 	// ReasonFolderOnRemote: a folder add while the gateway accepts remote clients.
-	ReasonFolderOnRemote = "FOLDER_ON_REMOTE"
+	ReasonFolderOnRemote = "folder_on_remote"
 	// ReasonRemoteWrite: a write from another machine on a gateway open to the network
 	// with sign-in off and no write token (ADR 0071).
-	ReasonRemoteWrite = "REMOTE_WRITE"
+	ReasonRemoteWrite = "remote_write"
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with
 	// identity off.
-	ReasonWriteToken = "WRITE_TOKEN_REQUIRED" //nolint:gosec // a reason code, not a credential
+	ReasonWriteToken = "write_token_required" //nolint:gosec // a reason code, not a credential
 )
 
 // ReasonStatus is a status of code with an ErrorInfo detail: the reason and the metadata a

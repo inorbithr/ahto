@@ -307,12 +307,12 @@ A refused write answers `403` `permission_denied` for three different causes. Ea
 in the text of an MCP tool error (the same JSON body). A program tests the reason, never the
 message; a `permission_denied` with no reason, such as a read refused to a member, is none of these.
 
-- `FOLDER_ON_REMOTE`: adding a folder (a path on the server's disk) while the gateway accepts
+- `folder_on_remote`: adding a folder (a path on the server's disk) while the gateway accepts
   remote clients (`protocol.allow_remote`). Give a Git URL.
-- `REMOTE_WRITE`: a write from another machine on a gateway open to the network with sign-in off
+- `remote_write`: a write from another machine on a gateway open to the network with sign-in off
   and no write token (ADR 0071). Turn sign-in on, set `protocol.write_token`, or call from the
   gateway's machine.
-- `WRITE_TOKEN_REQUIRED`: a write without the gateway's write token (`Ahto-Write` header) on a
+- `write_token_required`: a write without the gateway's write token (`Ahto-Write` header) on a
   gateway that has one. `ahto write-token` prints it.
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
