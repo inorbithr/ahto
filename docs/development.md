@@ -274,6 +274,28 @@ the values it applied. To raise one, export it first, for example
 `GOMEMLIMIT=6GiB AHTO_LAKE_LIMITS_QUERY_MEMORY=4GB mise run dev:all`; a value already in your
 environment is kept. `mise run serve` and a plain `ahto serve` keep the defaults.
 
+### Scratch runs
+
+Every scratch run on a shared host (a Linux test host, a laptop) goes through
+`scripts/scratch-run.sh`, which enforces the limits itself:
+
+```sh
+scripts/scratch-run.sh --dir ~/scratch/<task> [--disk 1.8G] [--mem 4G] [--time 15m] -- <command...>
+```
+
+The defaults are the rule: at most 15 minutes, 1.8 GB of disk (the rule is 2 GB) and 4 GB of
+memory. The script puts the Go caches, `TMPDIR` and the XDG folders inside the folder, so they
+count against the disk cap, and deletes it at the end (also after a cap, Ctrl-C or a signal),
+including a read-only module cache. A watcher kills the command's process group at the disk cap
+(`du`), when free space falls under a floor of 10 GB, at the time cap, and at the memory cap (the
+resident memory of the process tree). On Linux the memory cap is also enforced by the kernel: a
+`systemd-run --user --scope` with `MemoryMax` and no swap, else a cgroup v2 child, else
+`ulimit -v`. It prints one line with the status, the cap that stopped it (none, disk, memory, time
+or signal), the peaks, the duration and whether the folder is deleted, and exits 71, 72 or 73 for
+disk, memory or time. Keeping a result: `--keep <path in the folder> --keep-to <dir>`, for a
+successful run only. Binding a gateway to loopback and turning p2p off stay the caller's job.
+`mise run scratch:run:test` proves it with small limits.
+
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.
 

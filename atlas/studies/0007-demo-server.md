@@ -2832,3 +2832,21 @@ reproduce the failure at a 1 KB cap and show the clean error.
 Not proven: the demo's numbers after this change (the largest repositories were not crawled on
 the Mac), and how much a single index build needs there; that is for the demo log after the
 deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises it per host.
+
+## Scratch runs get limits the script enforces (2026-12-10)
+
+Asked (coordinator, 2026-12-10): four disk-limit breaches on 2026-12-09 on a shared Linux test
+host, each by a scratch run whose worker forgot or never started a watcher. Found: nothing in
+`scripts/` limits a run. `scripts/speed.sh` has a `du_bytes` helper for its own report,
+`scripts/lib/dev-limits.sh` caps a development gateway's memory through its settings, and
+`scripts/deploy-check.sh` uses a privileged container; none kills a run, none covers disk, and
+none is for a job that is not a gateway. Decided: one script, `scripts/scratch-run.sh`, that every
+scratch run uses, so a limit cannot be forgotten: caches inside the folder, a watcher for disk,
+free-space floor, memory and time that kills the process group, kernel memory limits on Linux
+when a user scope or a writable cgroup v2 exists, and a delete of the folder (after `chmod -R
+u+w`) on every way out. Built: the script, `scripts/scratch-run-test.sh` (disk, memory, time,
+floor, signal, cleanup, format; run on the Mac, 2026-12-10), the `scratch:run:test` task and
+check, and the section in docs/development.md. Not proven: the Linux paths (systemd user scope,
+cgroup v2, `ulimit -v`); the CI run shows which one the runner takes. The disk cap is a watcher
+bound: a writer can pass it by what it writes in half a second, hence the 1.8 GB default under
+the 2 GB rule.
