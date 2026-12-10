@@ -15,7 +15,7 @@ func columns(t *testing.T, db *duckdb.DB, table string) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	got := map[string]bool{}
 	for rows.Next() {
 		var c string
