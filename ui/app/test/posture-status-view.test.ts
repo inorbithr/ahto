@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { create } from "@bufbuild/protobuf";
 import { CheckLevel, GetPostureResponseSchema, PostureStatus } from "../src/gen/ahto/security/v1/security_pb.ts";
-import { badgeText, gatewayChecks, OLDER_SERVER_TEXT, postureView, UNKNOWN_STATUS_TEXT } from "../src/security-data.ts";
+import { badgeText, feedsTile, feedsTileText, gatewayChecks, OLDER_SERVER_TEXT, postureView, UNKNOWN_STATUS_TEXT } from "../src/security-data.ts";
 
 type Case = { name: string; status: "looks_safe" | "needs_attention" | "not_checked"; status_check: string };
 const table: { cases: Case[] } = JSON.parse(readFileSync(new URL("../../../testdata/posture-status-cases.json", import.meta.url), "utf8"));
@@ -125,4 +125,31 @@ test("a status the page does not know is its own state: absent and UNSPECIFIED s
     assert.notEqual(v.word, OLDER_SERVER_TEXT);
     assert.doesNotMatch(badgeText(v), /Looks safe|older server/);
   }
+});
+
+test("Home's feeds tile shows the gateway's feeds check: good, stale, and the older server", () => {
+  const withFeeds = (level: CheckLevel, answer: string, others: CheckLevel = CheckLevel.GOOD) =>
+    create(GetPostureResponseSchema, {
+      status: PostureStatus.LOOKS_SAFE,
+      checks: [
+        { key: "vulns", name: "Findings", level: others, answer: "none", why: "" },
+        { key: "feeds", name: "Advisory data", level, answer, why: "why" },
+      ],
+    });
+  const good = feedsTile([withFeeds(CheckLevel.GOOD, "Feeds fresh")]);
+  assert.deepEqual(good.kind === "check" && [good.check.level, good.check.answer, good.check.name], ["good", "Feeds fresh", "Advisory data"]);
+  assert.equal(feedsTileText(good, false), "Feeds fresh");
+  const stale = feedsTile([withFeeds(CheckLevel.WATCH, "Stale")]);
+  assert.deepEqual(stale.kind === "check" && [stale.check.level, feedsTileText(stale, false)], ["watch", "Stale"]);
+  const never = feedsTile([withFeeds(CheckLevel.UNCHECKED, "Never synced")]);
+  assert.equal(never.kind === "check" && never.check.level, "unchecked");
+  // Lake-wide: the first posture that has the check gives it, whichever repository is first; a failed read is skipped.
+  assert.deepEqual(feedsTile([null, withFeeds(CheckLevel.WATCH, "Stale"), withFeeds(CheckLevel.GOOD, "x")]), stale);
+  // An older server sends no checks: the same state the Security page calls older, never a recomputed level.
+  const older = feedsTile([create(GetPostureResponseSchema, {})]);
+  assert.equal(older.kind, "older");
+  assert.equal(feedsTileText(older, false), OLDER_SERVER_TEXT);
+  assert.equal(postureView(create(GetPostureResponseSchema, {})).word, OLDER_SERVER_TEXT);
+  assert.equal(feedsTile(null).kind, "reading");
+  assert.equal(feedsTile([null]).kind, "error");
 });
