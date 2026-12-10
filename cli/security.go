@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -287,6 +288,8 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		var upkeep *query.Upkeep
 		if err == nil {
 			upkeep = &up
+		} else {
+			fmt.Fprintf(os.Stderr, "ahto: upkeep not read, maintenance and ownership are not checked: %v\n", err)
 		}
 		// The gateway's rule, the same function GetPosture answers with.
 		pst := query.PostureOf(a, query.PostureFacts{Feeds: fs, FeedsAt: at, FailedFeeds: query.FailedFeeds(rows), FeedCount: len(rows),

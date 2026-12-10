@@ -1,21 +1,27 @@
 package source
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // TestSecurityRoutes syncs two small feeds over the REST stream, then reads them back
@@ -354,5 +360,111 @@ func TestPostureUpkeepKept(t *testing.T) {
 	}
 	if u2, _ := x.upkeep(t.Context(), r.Row.RepoID, head); u2 != u1 {
 		t.Fatal("the second upkeep was read again, not kept")
+	}
+}
+
+// TestPostureUpkeepKeptAfterAnHour: the kept upkeep has no hour in its key, so the same
+// snapshot and commit is not read again when the clock is an hour (and a day) later: the
+// request path does not walk the history each hour (#1420).
+func TestPostureUpkeepKeptAfterAnHour(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	_, r := f.onlyRepo(t)
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	f.srv.clock = func() time.Time { return now }
+	x := f.srv.Security()
+	u1, err := x.upkeep(t.Context(), r.Row.RepoID, head)
+	if err != nil || u1 == nil {
+		t.Fatalf("upkeep = %v, %v", u1, err)
+	}
+	for _, d := range []time.Duration{time.Hour + time.Minute, 25 * time.Hour} {
+		now = now.Add(d)
+		if u2, _ := x.upkeep(t.Context(), r.Row.RepoID, head); u2 != u1 {
+			t.Fatalf("read again %v later, not kept", d)
+		}
+	}
+}
+
+// TestPostureUpkeepShared: callers that ask at once for one snapshot and commit share one
+// read (Server.do): all get the same kept answer.
+func TestPostureUpkeepShared(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	_, r := f.onlyRepo(t)
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := f.srv.Security()
+	const n = 16
+	got := make([]*query.Upkeep, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			got[i], _ = x.upkeep(t.Context(), r.Row.RepoID, head)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for i, u := range got {
+		if u == nil || u != got[0] {
+			t.Fatalf("caller %d got %p, caller 0 got %p: the read was not shared", i, u, got[0])
+		}
+	}
+}
+
+// TestPostureUpkeepBounded: a kept upkeep weighs its active authors and goes out of the
+// kept cache under its entry bound like any other answer.
+func TestPostureUpkeepBounded(t *testing.T) {
+	name := "a"
+	small := &upkeepEntry{}
+	big := &upkeepEntry{u: query.Upkeep{Active: []query.Owner{{Name: &name, Commits: 1}, {Name: &name, Commits: 1}}}}
+	if big.cacheSize() <= small.cacheSize() || small.cacheSize() <= 0 {
+		t.Fatalf("weights %d and %d", small.cacheSize(), big.cacheSize())
+	}
+	if sizeOf(big) != big.cacheSize() {
+		t.Fatal("the kept cache does not weigh an upkeepEntry by its cacheSize")
+	}
+	c := newLRU(2, 0)
+	c.add("u1", small)
+	c.add("u2", small)
+	c.add("u3", small)
+	if _, ok := c.get("u1"); ok {
+		t.Fatal("the oldest upkeep stayed past the entry bound")
+	}
+	if _, ok := c.get("u3"); !ok {
+		t.Fatal("the newest upkeep was dropped")
+	}
+	// A byte bound drops by weight.
+	b := newLRU(100, big.cacheSize()*8)
+	for i := range 40 {
+		b.add(fmt.Sprint("u", i), big)
+	}
+	if _, ok := b.get("u0"); ok {
+		t.Fatal("the byte bound kept every upkeep")
+	}
+}
+
+// TestPostureUpkeepFailureLogged: a read that fails is logged (it was swallowed) and the
+// answer is nil, so the posture still answers with maintenance and ownership "Could not
+// ask" (unchecked, which query.maintenanceCheck and ownershipCheck say for a nil upkeep).
+func TestPostureUpkeepFailureLogged(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	_, r := f.onlyRepo(t)
+	var buf bytes.Buffer
+	f.srv.logger = zerolog.New(&buf)
+	x := f.srv.Security()
+	u, err := x.upkeep(t.Context(), r.Row.RepoID, git.OID(strings.Repeat("0", 40)))
+	if err != nil || u != nil {
+		t.Fatalf("upkeep = %v, %v", u, err)
+	}
+	if !strings.Contains(buf.String(), "upkeep not read") || !strings.Contains(buf.String(), `"level":"warn"`) {
+		t.Fatalf("log = %q", buf.String())
 	}
 }
