@@ -477,16 +477,21 @@ func (s *Server) warmHeads(st *state) {
 	// head_reach.
 	start := time.Now()
 	repos := st.reposOf()
+	// One line per repository and step (name and time only), so a restart shows which step of
+	// which repository costs the most (#1427). The steps of different repositories run at once
+	// (SetWarmParallel): warmParallel names the bound and why it is safe.
+	st.engine.SetWarmObserver(func(step, name string, took time.Duration) {
+		s.logger.Info().Str("step", step).Str("repository", name).Dur("took", took).Msg("source: head load step")
+	})
+	st.engine.SetWarmParallel(warmParallel())
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
-	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
-		if err := r.WarmChain(ctx); err != nil && ctx.Err() == nil {
-			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
-		}
-		return nil
-	}) != nil {
+	s.logger.Info().Str("step", "resolve_heads").Dur("took", time.Since(start)).Msg("source: head load step")
+	if err := st.engine.WarmChains(ctx, repos); ctx.Err() != nil {
 		return // ctx ended
+	} else if err != nil {
+		s.logger.Warn().Err(err).Msg("source: chain warm-up")
 	}
 	// The head files are built once the rest of the warm-up is done, off the path the
 	// warm-up wait measures: a read never waits for them (it takes ResolveHeads and the
@@ -940,6 +945,15 @@ func PublicStatusOf(err error) error {
 	}
 	return st
 }
+
+// warmParallel is how many repositories the head load (warmHeads) takes at once: the bound of
+// the author warm-up, one per CPU and at most four. The graph of one repository is about
+// 100 MB of Go memory for 1.5 million commits (query.graph) and its read is a DuckDB query
+// under query_memory, so four of the largest at once add about 400 MB to the engine's own
+// limit, small on a 16 GB host. The heavy slot (Server.heavy) is not taken: it holds one job
+// at a time, which would make the load serial again, and the security warm that takes it
+// already runs beside the head load as before.
+func warmParallel() int { return authorWarmers() }
 
 // authorWarmers is how many repositories warm their authors at once: one per CPU, at most
 // four, so a host with many repositories does not start them all together (#1090).

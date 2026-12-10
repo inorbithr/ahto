@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filerole"
@@ -316,7 +317,8 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 // stops the loop). WarmHeads and the chain warm-up share this loop (WarmEach).
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
-	return WarmEach(ctx, repos, func(r *Repo) error {
+	return WarmEachN(ctx, repos, e.warmPar, func(r *Repo) error {
+		start := time.Now()
 		var tree string
 		if hf := r.hf.Load(); hf != nil {
 			if !hf.hasExt(filerole.RustExts) {
@@ -335,6 +337,7 @@ func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 		if _, _, err := r.rustAll(ctx, tree); err != nil {
 			return fmt.Errorf("%s: %w", r.Row.DisplayName, err)
 		}
+		e.observe("rust", r.Row.DisplayName, start)
 		return nil
 	})
 }

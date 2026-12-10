@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
@@ -127,26 +128,57 @@ func (e *Engine) headReach(ctx context.Context, ids []string) error {
 		}
 		slices.Sort(ids)
 	}
+	for _, id := range ids {
+		if err := e.headReachOne(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// headReachOne is headReach for one repository (arg is an id or a name). The walk runs
+// outside e.headMu, so the repositories of a parallel warm-up (SetWarmParallel) walk at once;
+// the rows are added under it, and a repository two callers walked is filled once.
+func (e *Engine) headReachOne(ctx context.Context, arg string) error {
+	e.headMu.Lock()
+	filled := e.headFilled[arg]
+	e.headMu.Unlock()
+	if filled {
+		return nil
+	}
+	start := time.Now()
+	id, k, walked, err := e.headOidsKept(ctx, arg)
+	if err != nil {
+		return err
+	}
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
-	for _, id := range ids {
-		if e.headFilled[id] {
-			continue
-		}
-		rows, err := e.headRowsKept(ctx, id)
-		if err != nil {
-			return err
+	if e.headFilled[arg] {
+		return nil
+	}
+	if k.snap != "" {
+		rows := make([][]any, 0, len(k.oids))
+		for _, oid := range k.oids {
+			rows = append(rows, []any{arg, id, oid})
 		}
 		if len(rows) > 0 {
 			if _, err := e.db.AppendRows(context.WithoutCancel(ctx), "", "head_reach", rows); err != nil {
 				return fmt.Errorf("query: head_reach: %w", err)
 			}
 		}
-		if e.headFilled == nil {
-			e.headFilled = map[string]bool{}
+		if e.headKept == nil {
+			e.headKept = map[string]headKept{}
 		}
-		e.headFilled[id] = true
+		e.headKept[id] = k
+		if walked {
+			e.headWalks++
+		}
 	}
+	if e.headFilled == nil {
+		e.headFilled = map[string]bool{}
+	}
+	e.headFilled[arg] = true
+	e.observe("head_reach", e.nameOf(id), start)
 	return nil
 }
 
@@ -215,38 +247,33 @@ func (e *Engine) InheritHeads(old *Engine) {
 	e.headMu.Unlock()
 }
 
-// headRowsKept is headRows, but a repository whose snapshot e inherited rows for
-// (InheritHeads) skips the walk. e.headMu is held.
-func (e *Engine) headRowsKept(ctx context.Context, arg string) ([][]any, error) {
-	id, err := e.headRepoID(arg)
+// headOidsKept is the commits the default branch of arg's repository reaches, with the id and
+// the snapshot they are for: a repository whose snapshot e inherited rows for (InheritHeads)
+// skips the walk, and walked says whether it ran. A zero headKept is a repository with no
+// snapshot.
+func (e *Engine) headOidsKept(ctx context.Context, arg string) (id string, k headKept, walked bool, err error) {
+	id, err = e.headRepoID(arg)
 	if err != nil {
-		return nil, err
+		return "", headKept{}, false, err
 	}
 	snap := e.m.Repos[id].LastSnapshot
 	if snap == "" {
-		return nil, nil
+		return id, headKept{}, false, nil
 	}
+	e.headMu.Lock()
 	k, ok := e.headKept[id]
 	if p, had := e.headPrev[id]; !ok && had && p.snap == snap {
 		k, ok = p, true
 	}
+	e.headMu.Unlock()
 	if !ok || k.snap != snap {
 		oids, err := e.headOids(ctx, id)
 		if err != nil {
-			return nil, err
+			return id, headKept{}, false, err
 		}
-		k = headKept{snap: snap, oids: oids}
-		e.headWalks++
+		return id, headKept{snap: snap, oids: oids}, true, nil
 	}
-	if e.headKept == nil {
-		e.headKept = map[string]headKept{}
-	}
-	e.headKept[id] = k
-	rows := make([][]any, 0, len(k.oids))
-	for _, oid := range k.oids {
-		rows = append(rows, []any{arg, id, oid})
-	}
-	return rows, nil
+	return id, k, false, nil
 }
 
 // headRepoID is the repository a commits_of argument names: its id, or a name as
@@ -292,7 +319,7 @@ func (e *Engine) headOids(ctx context.Context, id string) ([]string, error) {
 // ref of the last snapshot or a full commit id) reaches in repository id: none when the
 // lake has no snapshot of it.
 func (e *Engine) revOids(ctx context.Context, id, rev string) ([]string, error) {
-	r, err := e.Repo(lake.RepositoryRow{RepoID: id, DisplayName: id})
+	r, err := e.Repo(lake.RepositoryRow{RepoID: id, DisplayName: e.nameOf(id)})
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +343,7 @@ func (e *Engine) revOids(ctx context.Context, id, rev string) ([]string, error) 
 	return oids, nil
 }
 
-// WarmHeads fills head_reach for every repository, one at a time, so the first
+// WarmHeads fills head_reach for every repository, at most SetWarmParallel of them at a time, so the first
 // head-form query on a new lake version does not pay for the walk. A query that names
 // one repository waits for at most one other repository's fill. It stops when ctx ends.
 // A repository that fails does not stop the others: the errors are returned together.
@@ -332,7 +359,7 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	err := WarmEach(ctx, ids, func(id string) error { return e.headReach(ctx, []string{id}) })
+	err := WarmEachN(ctx, ids, e.warmPar, func(id string) error { return e.headReachOne(ctx, id) })
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

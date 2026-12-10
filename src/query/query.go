@@ -76,6 +76,15 @@ type Engine struct {
 	headWalks  int                 // repositories whose graph was walked, not reused
 	argFilled  map[string]bool     // the names repo_arg has been asked for
 
+	// warmObs, if set, hears how long each warm-up step took per repository (SetWarmObserver);
+	// warmPar is how many repositories a warm-up step takes at once (SetWarmParallel).
+	warmObs WarmObserver
+	warmPar int
+
+	// names are the display names of the repositories Repo was called for, by id, for the
+	// warm-up's timing lines (nameOf).
+	names sync.Map
+
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.
 	l      *lake.Lake
