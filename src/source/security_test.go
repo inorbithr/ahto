@@ -354,11 +354,11 @@ func TestPostureUpkeepKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := f.srv.Security()
-	u1, err := x.upkeep(t.Context(), r.Row.RepoID, head)
-	if err != nil || u1 == nil || u1.Last == nil {
+	u1, err := x.upkeepAuthors(t.Context(), r.Row.RepoID, head)
+	if err != nil || u1 == nil || len(u1.authors) == 0 {
 		t.Fatalf("upkeep = %v, %v", u1, err)
 	}
-	if u2, _ := x.upkeep(t.Context(), r.Row.RepoID, head); u2 != u1 {
+	if u2, _ := x.upkeepAuthors(t.Context(), r.Row.RepoID, head); u2 != u1 {
 		t.Fatal("the second upkeep was read again, not kept")
 	}
 }
@@ -376,13 +376,13 @@ func TestPostureUpkeepKeptAfterAnHour(t *testing.T) {
 	now := time.Now()
 	f.srv.clock = func() time.Time { return now }
 	x := f.srv.Security()
-	u1, err := x.upkeep(t.Context(), r.Row.RepoID, head)
+	u1, err := x.upkeepAuthors(t.Context(), r.Row.RepoID, head)
 	if err != nil || u1 == nil {
 		t.Fatalf("upkeep = %v, %v", u1, err)
 	}
 	for _, d := range []time.Duration{time.Hour + time.Minute, 25 * time.Hour} {
 		now = now.Add(d)
-		if u2, _ := x.upkeep(t.Context(), r.Row.RepoID, head); u2 != u1 {
+		if u2, _ := x.upkeepAuthors(t.Context(), r.Row.RepoID, head); u2 != u1 {
 			t.Fatalf("read again %v later, not kept", d)
 		}
 	}
@@ -399,7 +399,7 @@ func TestPostureUpkeepShared(t *testing.T) {
 	}
 	x := f.srv.Security()
 	const n = 16
-	got := make([]*query.Upkeep, n)
+	got := make([]*upkeepEntry, n)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := range got {
@@ -407,7 +407,7 @@ func TestPostureUpkeepShared(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			got[i], _ = x.upkeep(t.Context(), r.Row.RepoID, head)
+			got[i], _ = x.upkeepAuthors(t.Context(), r.Row.RepoID, head)
 		}()
 	}
 	close(start)
@@ -424,7 +424,7 @@ func TestPostureUpkeepShared(t *testing.T) {
 func TestPostureUpkeepBounded(t *testing.T) {
 	name := "a"
 	small := &upkeepEntry{}
-	big := &upkeepEntry{u: query.Upkeep{Active: []query.Owner{{Name: &name, Commits: 1}, {Name: &name, Commits: 1}}}}
+	big := &upkeepEntry{authors: []query.Owner{{Name: &name, Commits: 1}, {Name: &name, Commits: 1}}}
 	if big.cacheSize() <= small.cacheSize() || small.cacheSize() <= 0 {
 		t.Fatalf("weights %d and %d", small.cacheSize(), big.cacheSize())
 	}
@@ -466,5 +466,41 @@ func TestPostureUpkeepFailureLogged(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "upkeep not read") || !strings.Contains(buf.String(), `"level":"warn"`) {
 		t.Fatalf("log = %q", buf.String())
+	}
+}
+
+// TestPostureUpkeepMovesWithClock: the kept facts are the authors, not the upkeep, so as the
+// clock moves from 5 to 7 months after the last change the maintenance check goes from good
+// to watch without a new snapshot (the 6-month line).
+func TestPostureUpkeepMovesWithClock(t *testing.T) {
+	f := coldServer(t, fixture(t))
+	_, r := f.onlyRepo(t)
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := f.srv.Security()
+	e, err := x.upkeepAuthors(t.Context(), r.Row.RepoID, head)
+	if err != nil || e == nil {
+		t.Fatalf("authors = %v, %v", e, err)
+	}
+	u0 := query.UpkeepOf(e.authors, time.Now().UTC())
+	if u0.Last == nil {
+		t.Fatal("no last change")
+	}
+	last := time.Unix(*u0.Last, 0).UTC()
+	level := func(months int) query.CheckLevel {
+		f.srv.clock = func() time.Time { return last.AddDate(0, months, 5) }
+		u, err := x.upkeep(t.Context(), r.Row.RepoID, head)
+		if err != nil || u == nil {
+			t.Fatalf("upkeep = %v, %v", u, err)
+		}
+		return query.PostureOf(&query.Analysis{}, query.PostureFacts{Upkeep: u, Now: f.srv.now()}).Checks[2].Level
+	}
+	if got := level(5); got != query.LevelGood {
+		t.Fatalf("5 months: %s", got)
+	}
+	if got := level(7); got != query.LevelWatch {
+		t.Fatalf("7 months: %s", got)
 	}
 }

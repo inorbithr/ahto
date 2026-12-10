@@ -81,7 +81,7 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 	defer release()
 	var fi feedInfo
 	if wantFeeds {
-		if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
+		if fi, err = x.feedState(ctx, st, x.s.now()); err != nil {
 			return nil, 0, fi, err
 		}
 	}
@@ -395,13 +395,15 @@ func checkMsgs(cs []query.PostureCheck) []*securityv1.PostureCheck {
 	return out
 }
 
-// upkeepEntry is a kept upkeep with its weight for the kept cache.
-type upkeepEntry struct{ u query.Upkeep }
+// upkeepEntry is the kept author facts of a repository at a commit (every author with the
+// first and last change and the commit count, no time window), with their weight for the
+// kept cache. The upkeep itself depends on the time, so it is made from these at each answer.
+type upkeepEntry struct{ authors []query.Owner }
 
-// cacheSize weighs an upkeep by its fixed part and the authors still active.
+// cacheSize weighs the authors: a fixed part and each one's name and email.
 func (e *upkeepEntry) cacheSize() int64 {
 	n := int64(128)
-	for _, o := range e.u.Active {
+	for _, o := range e.authors {
 		n += 96
 		if o.Name != nil {
 			n += int64(len(*o.Name))
@@ -413,16 +415,29 @@ func (e *upkeepEntry) cacheSize() int64 {
 	return n
 }
 
-// upkeep is the upkeep of the whole repository at commit as of the first read, for the
-// maintenance and ownership checks (query.Repo.Upkeep, as GetUpkeep reads it); nil when it
-// cannot be read (the checks then say so, "Could not ask"), so a posture never fails over it,
-// and the error is logged. It reads the commit history once per snapshot and commit, with no
-// hour in the key: a new crawl moves the snapshot and a new commit moves the commit, so the
-// request path does not walk the history again each hour. The read is shared by callers that
-// ask at once (Server.do), and the answer lives in s.kept like the analysis and the code
-// scan, bounded by its entries and bytes (keptEntries, answer_memory; upkeepEntry weighs it).
-// The warm-up reads it with them.
+// upkeep is the upkeep of the whole repository at commit as of now (Server.now), for the
+// maintenance and ownership checks (query.UpkeepOf over the repository's authors, as
+// GetUpkeep reads it); nil when it cannot be read (the checks then say so, "Could not ask"),
+// so a posture never fails over it, and the reason is logged. Months idle and the 12-month
+// active window move with the clock, so only the author facts are kept (upkeepAuthors) and
+// UpkeepOf runs at each answer.
 func (x *Security) upkeep(ctx context.Context, repo string, commit git.OID) (*query.Upkeep, error) {
+	e, err := x.upkeepAuthors(ctx, repo, commit)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	u := query.UpkeepOf(e.authors, x.s.now().UTC())
+	return &u, nil
+}
+
+// upkeepAuthors reads the authors of the whole repository at commit once per snapshot and
+// commit, with no hour in the key: a new crawl moves the snapshot and a new commit moves the
+// commit, so the request path does not walk the history again each hour. The read is shared
+// by callers that ask at once (Server.do), and the answer lives in s.kept like the analysis
+// and the code scan, bounded by its entries and bytes (keptEntries, answer_memory;
+// upkeepEntry weighs it). The warm-up reads it with them. nil, nil when it cannot be read;
+// the error is logged.
+func (x *Security) upkeepAuthors(ctx context.Context, repo string, commit git.OID) (*upkeepEntry, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -430,20 +445,21 @@ func (x *Security) upkeep(ctx context.Context, repo string, commit git.OID) (*qu
 	defer release()
 	r, err := st.repo(repo)
 	if err != nil {
+		x.s.logger.Warn().Err(err).Str("repo", repo).Str("commit", string(commit)).Msg("source: upkeep not read, repository not found in the state")
 		return nil, nil
 	}
 	key := strings.Join([]string{"security.upkeep", st.lakeID, r.Row.RepoID, r.Snapshot, string(commit)}, "\x00")
 	if v, ok := x.s.kept.get(key); ok {
-		return &v.(*upkeepEntry).u, nil
+		return v.(*upkeepEntry), nil
 	}
 	st.users.Add(1)
 	f, started := x.s.do(key, func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
-		u, err := r.Upkeep(ctx, commit, "", x.s.now().UTC().Truncate(time.Hour))
+		authors, err := r.AuthorsIn(ctx, commit, "", query.Range{})
 		if err != nil {
 			return nil, err
 		}
-		return &upkeepEntry{u: u}, nil
+		return &upkeepEntry{authors: authors}, nil
 	}, func(v any) { x.s.kept.add(key, v) })
 	if !started {
 		st.users.Done()
@@ -456,7 +472,7 @@ func (x *Security) upkeep(ctx context.Context, repo string, commit git.OID) (*qu
 		x.s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Str("commit", string(commit)).Msg("source: upkeep not read, posture checks maintenance and ownership as unknown")
 		return nil, nil
 	}
-	return &v.(*upkeepEntry).u, nil
+	return v.(*upkeepEntry), nil
 }
 
 // feedInfo is the state of the advisory feeds and when the latest was checked (nil never).
@@ -510,7 +526,7 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		return nil, err
 	}
 	pst := query.PostureOf(a.Analysis, query.PostureFacts{Feeds: fi.g, FeedsAt: fi.t, FailedFeeds: fi.failed, FeedCount: fi.n,
-		Upkeep: up, Now: time.Now()})
+		Upkeep: up, Now: x.s.now()})
 	out.Grade, out.GradeReason = grades[pst.Grade], pst.Reason // "unknown" is not in grades: unspecified
 	out.Status, out.StatusCheck, out.Checks = postureStatus[pst.Status], pst.Driver, checkMsgs(pst.Checks)
 	if a.VEX.Source != "" {
