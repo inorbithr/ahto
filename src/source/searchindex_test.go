@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
@@ -948,6 +950,7 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 	gittest.Git(t, w, "commit", "-q", "-m", "many symbols")
 	gittest.Git(t, w, "tag", "v1")
 	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	var last *Server
 	build := func(memory, spill string) (*query.SearchIndex, error) {
 		s := parsedLake(t, w)
 		s.Limits.QueryMemory = memory
@@ -960,6 +963,7 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = srv.Close() })
+		last = srv
 		st, release, err := srv.acquire(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -973,7 +977,138 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 	if x, err := build("4MB", "1KB"); x != nil || err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
 		t.Fatalf("under a 1KB spill cap: index %v, err %v, want an error naming max_temp_directory_size", x != nil, err)
 	}
+	// The failure is on the record GetInfo and /healthz?verbose report: the spill cap as the
+	// outcome, a count, and no error text (#1418).
+	record := func() *basev1.BuildHealth {
+		for _, b := range last.BuildLog().Builds() {
+			if b.GetKind() == "search_index" {
+				return b
+			}
+		}
+		return nil
+	}
+	if b := record(); b == nil || b.GetLastOutcome() != "spill_cap" || b.GetFailuresSinceStart() < 1 || b.GetConsecutiveFailures() != b.GetFailuresSinceStart() || b.GetName() != "repo" {
+		t.Fatalf("build record after a spill cap failure: %v", b)
+	}
+	if total, hour := last.BuildLog().SpillCapHits(); total < 1 || hour != total { // no warm-ups run (no Start): at least one, all in the last hour
+		t.Errorf("spill cap hits = %d, %d, want at least 1, all in the last hour", total, hour)
+	}
 	if x, err := build("", ""); err != nil || x == nil {
 		t.Fatalf("under the default cap: index %v, err %v", x != nil, err)
+	}
+	if b := record(); b == nil || b.GetLastOutcome() != "ok" || b.GetFailuresSinceStart() != 0 {
+		t.Errorf("build record after a success: %v", b)
+	}
+}
+
+// A failed entry clears when the index is later served from the cache: no build runs, so
+// the record learns of the recovery from the served index.
+func TestSearchIndexServedFromCacheClearsAFailure(t *testing.T) {
+	w := gittest.Init(t)
+	if err := os.WriteFile(filepath.Join(w, "a.go"), []byte("package a\n\nfunc Handler() int { return 1 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", "-A")
+	gittest.Git(t, w, "commit", "-q", "-m", "one")
+	gittest.Git(t, w, "tag", "v1")
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	f := serveSettings(t, w, parsedLake(t, w))
+	f.srv.warming.Store(false)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, r = range st.repos {
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil {
+		t.Fatalf("first build: %v %v", x != nil, err)
+	}
+	f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+	f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+	state := func() *basev1.BuildHealth {
+		for _, b := range f.srv.BuildLog().Builds() {
+			if b.GetKind() == "search_index" {
+				return b
+			}
+		}
+		return nil
+	}
+	if b := state(); b == nil || b.GetConsecutiveFailures() != 2 {
+		t.Fatalf("setup: %v", b)
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil {
+		t.Fatalf("cached: %v %v", x != nil, err)
+	}
+	if b := state(); b.GetConsecutiveFailures() != 0 || b.GetLastOutcome() != "ok" {
+		t.Errorf("after a cached success: %v", b)
+	}
+}
+
+// The record is per repository, so a cache hit for an older commit must not clear a failure
+// of the head build; a successful head build or a cache hit at the head does.
+func TestCacheHitForAnOlderCommitKeepsTheHeadFailure(t *testing.T) {
+	w := gittest.Init(t)
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(w, "a.go"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "-A")
+		gittest.Git(t, w, "commit", "-q", "-m", body)
+	}
+	write("package a\n\nfunc One() int { return 1 }\n")
+	old := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	write("package a\n\nfunc Two() int { return 2 }\n")
+	gittest.Git(t, w, "tag", "v1")
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	f := serveSettings(t, w, parsedLake(t, w))
+	f.srv.warming.Store(false)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, r = range st.repos {
+	}
+	consecutive := func() int32 {
+		for _, b := range f.srv.BuildLog().Builds() {
+			if b.GetKind() == "search_index" {
+				return b.GetConsecutiveFailures()
+			}
+		}
+		return -1
+	}
+	fail := func() {
+		f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+		f.srv.builds.Record("search_index", r.Row.DisplayName, errors.New("max_temp_directory_size"))
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, old, true); err != nil || x == nil { // cached under the old commit
+		t.Fatalf("old build: %v %v", x != nil, err)
+	}
+	fail()
+	if x, err := f.srv.searchIndex(t.Context(), st, r, old, true); err != nil || x == nil || consecutive() != 2 {
+		t.Fatalf("a cache hit for an older commit: index %v, err %v, consecutive failures %d, want 2 (still failed)", x != nil, err, consecutive())
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil || consecutive() != 0 {
+		t.Fatalf("a successful head build: index %v, err %v, consecutive failures %d, want 0", x != nil, err, consecutive())
+	}
+	fail()
+	// A caller still holding an older state (the lake has moved on): its hit at the same commit
+	// says nothing of the current state's build, so the failure stays.
+	f.srv.mu.Lock()
+	current := f.srv.cur
+	f.srv.cur = &state{}
+	f.srv.mu.Unlock()
+	x, err := f.srv.searchIndex(t.Context(), st, r, head, true)
+	f.srv.mu.Lock()
+	f.srv.cur = current
+	f.srv.mu.Unlock()
+	if err != nil || x == nil || consecutive() != 2 {
+		t.Fatalf("a cache hit from an older state: index %v, err %v, consecutive failures %d, want 2", x != nil, err, consecutive())
+	}
+	if x, err := f.srv.searchIndex(t.Context(), st, r, head, true); err != nil || x == nil || consecutive() != 0 {
+		t.Fatalf("a head-key cache hit: index %v, err %v, consecutive failures %d, want 0", x != nil, err, consecutive())
 	}
 }

@@ -9,6 +9,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -55,11 +56,21 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 	}
 	stamp, err := st.searchStamp(ctx, r, commit)
 	if err != nil {
+		// The stamp is a query on the engine: it hits the spill cap as the build does, and
+		// the search then falls back to SQL with no index (#1410), so it is a failed build too.
+		if ctx.Err() == nil {
+			s.builds.Record("search_index", r.Row.DisplayName, err)
+		}
 		return nil, err
 	}
+	var built atomic.Bool
 	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
+		built.Store(true)
 		start := time.Now()
 		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"), s.indexReserver(r.Row.RepoID, "searchindex", rebuild))
+		if ctx.Err() == nil {
+			s.builds.Record("search_index", r.Row.DisplayName, err)
+		}
 		if err != nil {
 			// A build the process stopped (a command that ends) is not a failure to report.
 			if ctx.Err() == nil {
@@ -74,9 +85,28 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 	if v == nil || err != nil {
 		return nil, err
 	}
+	if !built.Load() {
+		s.recordServed(ctx, st, r, commit, "search_index")
+	}
 	x := v.(searchIndex).SearchIndex
 	if x.TooBig {
 		return nil, nil
 	}
 	return x, nil
+}
+
+// recordServed notes an ok for kind when an index was served without a build of this call, but
+// only when it is the head's index of the current state: the record is per repository, so a
+// cache hit for an older commit or an older state must not clear a failure of the head build
+// (a build that ran records itself).
+func (s *Server) recordServed(ctx context.Context, st *state, r *query.Repo, commit git.OID, kind string) {
+	s.mu.RLock()
+	cur := s.cur
+	s.mu.RUnlock()
+	if cur != st {
+		return
+	}
+	if head, err := r.Head(ctx, "commit"); err == nil && head == commit {
+		s.builds.Record(kind, r.Row.DisplayName, nil)
+	}
 }

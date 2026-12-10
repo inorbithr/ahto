@@ -252,7 +252,7 @@ ahto setup --dry-run    # say what it would do
 ahto setup              # register the gateway as "ahto" with every agent found, and install the skill
 ```
 
-This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code
+This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Grok Build, Gemini CLI, Antigravity, Cursor and VS Code
 and copies the skill where each agent reads it. Start `ahto serve` before the agent's session. Which
 agent is found how, what each tool does and how to register by hand are on the
 [MCP page](mcp.md); the agent then answers questions about the repository you crawled.
