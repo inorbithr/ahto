@@ -290,6 +290,7 @@ type FindingFilter struct {
 	Query                            string   // words, all of which are in the package, ids or summary
 	Kinds                            []string // these kinds of finding only; empty for all
 	Aside                            bool     // the findings set aside (in tests, examples) instead of the product's
+	AsideReason                      string   // with Aside: only the findings set aside for this reason (Finding.Aside); empty for all
 }
 
 // KeepKind says whether f is of a kind ff asks for.
@@ -340,6 +341,9 @@ func (f *Finding) ShownAside() bool {
 // Keep says whether f passes.
 func (ff FindingFilter) Keep(f *Finding) bool {
 	if (f.Aside != "") != ff.Aside && (ff.Aside || !f.ShownAside()) {
+		return false
+	}
+	if ff.Aside && ff.AsideReason != "" && f.Aside != ff.AsideReason {
 		return false
 	}
 	if ff.SeverityMin != "" && advisory.SeverityRank(f.Severity) < advisory.SeverityRank(ff.SeverityMin) {

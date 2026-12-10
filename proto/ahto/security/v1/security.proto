@@ -735,6 +735,10 @@ message ListFindingsRequest {
   // List the findings set aside (in tests, examples, generator folders, vendored
   // copies) instead of the product's.
   bool aside = 13;
+  // With aside set: only the findings set aside for this reason, one of the values of
+  // Finding.aside and GetPostureResponse.aside_by_reason (tests, examples, tooling, vendored,
+  // suppressed_in_code, reviewed). Empty means every reason. Ignored when aside is not set.
+  string aside_reason = 14;
 }
 
 // Finding is one thing wrong in a repository at a commit.
