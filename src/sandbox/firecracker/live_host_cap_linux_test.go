@@ -81,7 +81,9 @@ func TestLiveHostParentCap(t *testing.T) {
 	t.Cleanup(func() {
 		if !stopped {
 			h.requestStop()
-			<-done
+			if err := <-done; err != nil {
+				t.Errorf("host stop in cleanup: %v", err)
+			}
 		}
 	})
 

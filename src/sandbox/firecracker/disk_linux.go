@@ -4,6 +4,7 @@ package firecracker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -26,8 +27,11 @@ func dirUsedMiB(dir string) (int64, error) {
 			return nil
 		}
 		fi, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // vanished between the walk and the stat
+		}
 		if err != nil {
-			return nil
+			return err
 		}
 		st, ok := fi.Sys().(*syscall.Stat_t)
 		if !ok {
