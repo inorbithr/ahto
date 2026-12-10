@@ -285,8 +285,38 @@ Every scratch run on a shared host (a Linux test host, a laptop) goes through
 scripts/scratch-run.sh --dir ~/scratch/<task> [--disk 1.8G] [--mem 4G] [--time 15m] -- <command...>
 ```
 
-A VM started on a sandbox host is not capped by this script: the host caps all its guests with
-the flags `--parent-memory-mib` (default 2048) and `--parent-pids` (default 256) of `ahto sandbox host`.
+The root sandbox host (`ahto sandbox host`) and its base folder are OUTSIDE this script. The
+host runs as root, its guests run in the cgroup `ahto-sandbox` and not in the script's scope, and
+its folder (`/var/lib/ahto-sandbox` by default) is not the script's folder, so neither the
+script's memory limit nor its disk cap counts them. The host is bounded by its own flags:
+
+| Flag of `ahto sandbox host` | Default | Bounds |
+| --- | --- | --- |
+| `--parent-memory-mib` | 2048 | memory of all guests together (refusal `sandbox_host_full`) |
+| `--parent-pids` | 256 | processes of all guests together (refusal `sandbox_host_full`) |
+| `--max-disk-mib` | 8192 | what the host's base folder may hold, staged images and work disks (refusal `sandbox_disk_full`) |
+| `--max-sandboxes` | 64 | guests alive at once |
+| `--exit-when-idle` | off | stops the host after this long with no guest and no connection |
+
+The disk bound counts the blocks the base folder really holds (a sparse work disk counts what
+was written, the kernel and image every jail links count once) plus the whole work disk of the
+sandbox being made, and refuses it when the sum passes the flag. A host that is over its bound
+refuses new guests; it does not delete any. Stop it with `sudo timeout -s TERM 10m ...`, `ahto
+sandbox stop` or SIGTERM: it destroys every guest and exits within 30 seconds, and when it
+cannot it kills every guest's processes and exits with an error, and the next start sweeps the
+rest. A run on a shared host that starts the host must stop it again and prove, in its report,
+that `/var/lib/ahto-sandbox`, `/run/ahto-sandbox` and `/sys/fs/cgroup/ahto-sandbox` are gone.
+
+To prove one guest by hand without a gateway, use the client of the host's socket (the full
+build; the light build has no `sandbox` command):
+
+```sh
+ahto sandbox exec --mem-mib 512 -- sh -c 'head -n1 /proc/meminfo; uname -r'
+```
+
+It creates one guest, runs the command as the guest's user, prints its output, destroys the
+guest and exits with the command's exit code. A refusal prints its reason (`sandbox_host_full`
+or `sandbox_disk_full`) and exits 1.
 
 The defaults are the rule: at most 15 minutes, 1.8 GB of disk (the rule is 2 GB) and 4 GB of
 memory. The script puts HOME, the Go caches, `TMPDIR` and the XDG folders inside the folder (the

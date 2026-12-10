@@ -1635,3 +1635,41 @@ What is missing is a name for "every non-final state". B2 adds the value `live` 
 | 6 `kept_until` | B1 | equals end plus `Keep`; live rows carry start plus `Keep` |
 
 A and D take nothing new; E takes only the lower-case `sandbox_host_full`.
+
+## Update 2026-12-11: the host's bounded stop, its disk bound and `sandbox exec` (refs 1253)
+
+Asked: before the one supervised real-VM proof, close the gaps its run sheet (2026-12-10, from main
+`79fc4dff`) found, so the proof runs only shipped code: a command that makes one guest, runs one
+command and destroys it (the sheet used a ten-line Python client); a stop of the root host with a
+stated bound; and a disk bound for the host's folder, which `scripts/scratch-run.sh` does not
+count.
+
+Found (code at main `34eb0350`, 2026-12-11): `Host.Serve` already stopped on SIGTERM and SIGINT
+(the context of `ahto sandbox host`) and `Provider.Close` destroyed guests one after another with
+no deadline over the whole stop. `Sweep` already killed and removed every cgroup and jail of an
+earlier host and `StartHost` already replaced a stale socket and the staged copies; the gap was a
+guest cgroup with a group below it, which `os.Remove` refuses. The base folder had no bound at all.
+
+Decided and built:
+
+- `ahto sandbox exec [--socket S] [--mem-mib N] [--timeout D] -- COMMAND...` (`cli/sandbox_exec.go`)
+  is a client of the existing `Remote` provider (`NewRemote`, `Create`, `Exec`, `Destroy`): no new
+  wire protocol. A refusal prints its reason and the text; the exit code is the command's. It is in
+  the full build only: the light build (`ahto_light`, `src/light`) is a thin client of
+  `ahto query-service` and has no `sandbox` command, and `cli` links DuckDB.
+- Stop bound: `HostStopTimeout` = 30 s (`host_linux.go`). `shutdownWithin` runs the stop under it;
+  past it the host kills the parent cgroup (`cgroup.kill`), answers the stop request with an error
+  and exits non-zero. `Provider.Close` destroys guests in parallel, so many guests cost one kill
+  wait, not one each. `cgroup2.Kill` removes the groups below a guest's group, deepest first.
+- Disk bound: `--max-disk-mib` (`Config.MaxDiskMiB`, default 8192, at least 1024). `Create` refuses
+  a sandbox when the folder's real blocks (hard links once, sparse as written) plus its whole work
+  disk pass it, with `sandbox_disk_full` (`sandbox.ReasonDiskFull`, lower snake case through
+  `protocol.ReasonStatus`). `sandbox.FullError` gained `Disk`; `sandbox.RefusalReason` replaces the
+  one-reason test in the host's reply and in `hostFullStatus`. The check reads the folder before the
+  slot is taken, so two creates at the same moment may both pass; the sandbox count bounds the excess.
+
+Tests: `TestHostSignalDestroysEveryGuestWithinTheBound`, `TestHostStopGivesUpAtTheBound`,
+`TestSweepRemovesWhatAKilledHostLeft`, `TestHostDiskFullReasonRoundTrip`,
+`TestDirUsedMiBCountsBlocksOnceAndSparseAsWritten`, `TestProviderAdmitDisk`, `TestCheckDisk`,
+`TestKillRemovesGroupsBelow`, `TestRunSandboxExec*`. Not run live: no real host, no real cgroupfs, no
+SIGKILLed real host; the Linux-only tests ran in CI only.

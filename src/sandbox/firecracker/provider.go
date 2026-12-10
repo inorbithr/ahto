@@ -27,6 +27,9 @@ const (
 	// pids.max: the cap on all guests of a host together.
 	DefaultParentMemoryMiB = 2048
 	DefaultParentPIDs      = 256
+	// DefaultMaxDiskMiB bounds the host's folder: the staged images and every jail's work
+	// disk together (8 GiB, eight default work disks).
+	DefaultMaxDiskMiB = 8192
 )
 
 // Config says where the provider finds its programs and images, and where it keeps its
@@ -58,6 +61,10 @@ type Config struct {
 	// ParentPIDs is pids.max of the parent group, and the sum of the guests' pids.max a new
 	// sandbox is admitted under. Zero means 256. Only --parent-pids sets it.
 	ParentPIDs int `yaml:"-"`
+	// MaxDiskMiB bounds the folder BaseDir in MiB: Create refuses a sandbox, with the reason
+	// sandbox_disk_full, while the folder holds, with the new sandbox's work disk, more than
+	// this. Zero means 8192. Only --max-disk-mib sets it.
+	MaxDiskMiB int `yaml:"-"`
 	// UIDBase is the first uid (and gid) the jails run as; sandbox slot n runs as
 	// UIDBase+n. The range must belong to no user or group of the host. Zero means
 	// 900000.
@@ -102,6 +109,9 @@ func (c Config) withDefaults() (Config, error) {
 	if c.ParentPIDs == 0 {
 		c.ParentPIDs = DefaultParentPIDs
 	}
+	if c.MaxDiskMiB == 0 {
+		c.MaxDiskMiB = DefaultMaxDiskMiB
+	}
 	if c.UIDBase == 0 {
 		c.UIDBase = DefaultUIDBase
 	}
@@ -127,6 +137,8 @@ func (c Config) withDefaults() (Config, error) {
 		return c, fmt.Errorf("firecracker: %s is %d, outside 1 to %d", flagParentMemory, c.ParentMemoryMiB, 1<<22)
 	case c.ParentPIDs < 1 || c.ParentPIDs > 1<<22:
 		return c, fmt.Errorf("firecracker: %s is %d, outside 1 to %d", flagParentPIDs, c.ParentPIDs, 1<<22)
+	case c.MaxDiskMiB < DefaultWorkMiB || c.MaxDiskMiB > 1<<30:
+		return c, fmt.Errorf("firecracker: %s is %d, outside %d to %d", flagMaxDisk, c.MaxDiskMiB, DefaultWorkMiB, 1<<30)
 	case c.MaxSandboxes < 1 || c.MaxSandboxes > 4096:
 		return c, fmt.Errorf("firecracker: config MaxSandboxes %d is outside 1 to 4096", c.MaxSandboxes)
 	case c.UIDBase < 1000 || c.UIDBase+c.MaxSandboxes > 1<<31-2:

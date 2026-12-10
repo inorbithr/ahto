@@ -270,3 +270,44 @@ func TestLockOnARemovedCgroupIsRefused(t *testing.T) {
 	}
 	_ = g.Close()
 }
+
+// What a host killed with SIGKILL leaves, jails with their disks and sockets, sandbox
+// cgroups (with groups below them) and a jail without a group or a group without a jail,
+// is all removed by the next start's Sweep; a folder that is not a sandbox's id stays.
+func TestSweepRemovesWhatAKilledHostLeft(t *testing.T) {
+	d := isolate(t)
+	h := &host{jails: filepath.Join(d, "jails"), cgroups: filepath.Join(d, "cg"), slots: make([]*vm, 4), sweeping: map[string]bool{}}
+	p := &Provider{cfg: Config{UIDBase: 900000, MaxSandboxes: 4, ParentMemoryMiB: 2048, ParentPIDs: 256}, h: h}
+	mk := func(path string, files ...string) {
+		t.Helper()
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			write(t, filepath.Join(path, f), "x")
+		}
+	}
+	mk(filepath.Join(h.jails, "g1", "root", "run"), "work.ext4")                         // a guest's jail, with its disk
+	write(t, filepath.Join(h.jails, "g1", "root", "run", "v.sock_1024"), "")             // and the vsock socket
+	mk(filepath.Join(h.cgroups, "g1", "firecracker"), "cgroup.events")                   // its group, with one below it
+	write(t, filepath.Join(h.cgroups, "g1", "cgroup.events"), "populated 0\nfrozen 0\n") // no process left
+	write(t, filepath.Join(h.cgroups, "g1", "firecracker", "cgroup.events"), "populated 0\n")
+	mk(filepath.Join(h.jails, "g2", "root")) // a jail with no group
+	mk(filepath.Join(h.cgroups, "g3"))       // a group with no jail
+	write(t, filepath.Join(h.cgroups, "g3", "cgroup.events"), "populated 0\n")
+	mk(filepath.Join(h.jails, "not_an_id")) // not a sandbox's
+	if err := p.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{
+		filepath.Join(h.jails, "g1"), filepath.Join(h.jails, "g2"),
+		filepath.Join(h.cgroups, "g1"), filepath.Join(h.cgroups, "g3"),
+	} {
+		if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", gone, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(h.jails, "not_an_id")); err != nil {
+		t.Errorf("a folder that is no sandbox's was swept: %v", err)
+	}
+}

@@ -19,13 +19,13 @@ import (
 
 // SandboxCommand returns the "sandbox" command: the sandbox host, the one process that
 // runs as root so that `ahto serve` can run Firecracker sandboxes as an ordinary user,
-// and the request that stops it (RFC 0028).
+// the request that stops it, and a client that runs one command in one guest of it (RFC 0028).
 func SandboxCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "sandbox",
-		Usage:    "run the root sandbox host that a gateway runs its sandboxes in, or stop it",
+		Usage:    "run the root sandbox host that a gateway runs its sandboxes in, stop it, or run a command in one of its guests",
 		Category: "Tools",
-		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand()},
+		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand(), sandboxExecCommand()},
 	}
 }
 
@@ -40,7 +40,10 @@ func sandboxHostCommand() *ucli.Command {
 		Description: `Run it once with sudo, then run ahto serve as yourself with
 agents.dispatch.firecracker.host_socket set to --socket. Only --user may connect.
 It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
---exit-when-idle, and then destroys its sandboxes and removes everything it made.`,
+--exit-when-idle, and then destroys its sandboxes and removes everything it made, within
+30 seconds: when that is not done by then it kills every sandbox's processes and exits
+with an error, and the next start sweeps what is left (jails, cgroups, sockets).
+The host and its folder are bounded by --parent-memory-mib, --parent-pids and --max-disk-mib.`,
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "user", Usage: "the one user who may use the host (not root)", Required: true},
 			str("socket", "the socket to listen on; its folder is made and removed by the host", firecracker.DefaultHostSocket),
@@ -58,6 +61,7 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 			&ucli.IntFlag{Name: "uid-base", Usage: "the first uid the jails run as (default: 900000)"},
 			&ucli.IntFlag{Name: "parent-memory-mib", Usage: "memory.max of the parent group in MiB, the cap on all guests together (default: 2048; at least 640, one default sandbox)"},
 			&ucli.IntFlag{Name: "parent-pids", Usage: "pids.max of the parent group, the cap on all guests' processes together; each guest counts 64 (default: 256)"},
+			&ucli.IntFlag{Name: "max-disk-mib", Usage: "the most the host's folder may hold in MiB; a sandbox that would pass it is refused with sandbox_disk_full (default: 8192; at least 1024)"},
 			&ucli.IntFlag{Name: "max-sandboxes", Usage: "the most sandboxes alive at once (default: 64)"},
 			&ucli.DurationFlag{Name: "boot-timeout", Usage: "how long a sandbox may take to boot (default: 30s)"},
 			&ucli.DurationFlag{Name: "exit-when-idle", Usage: "stop after running no sandbox and holding no connection this long"},
@@ -92,7 +96,7 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 				Jailer: bin("jailer"), Firecracker: bin("firecracker"), Kernel: bin("kernel"), Rootfs: bin("rootfs"),
 				Provider: firecracker.Config{
 					Mkfs: cmd.String("mkfs"), ParentCgroup: cmd.String("parent-cgroup"),
-					ParentMemoryMiB: cmd.Int("parent-memory-mib"), ParentPIDs: cmd.Int("parent-pids"),
+					ParentMemoryMiB: cmd.Int("parent-memory-mib"), ParentPIDs: cmd.Int("parent-pids"), MaxDiskMiB: cmd.Int("max-disk-mib"),
 					UIDBase: cmd.Int("uid-base"), MaxSandboxes: cmd.Int("max-sandboxes"),
 					BootTimeout: cmd.Duration("boot-timeout"),
 				},
