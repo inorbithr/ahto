@@ -103,3 +103,32 @@ func TestLocalRunnerChecksTheRequest(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalRunnerResetsLast: a run that fails must not leave the phases of the run before it.
+func TestLocalRunnerResetsLast(t *testing.T) {
+	l, err := NewLocalRunner(peerSettings(), LocalSandbox{Provider: &fakeBox{diff: []byte("+++ b/m\n+x\n")}, Fetch: fakeFetch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := l.Run(context.Background(), localReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := st.Recv(); err != nil {
+			break
+		}
+	}
+	if l.Phases().Done.IsZero() {
+		t.Fatal("the first run left no phases")
+	}
+	bad := localReq()
+	bad.Prompt = "x"
+	bad.Model = "gpt-9"
+	if _, err := l.Run(context.Background(), bad); err == nil {
+		t.Fatal("want a refusal")
+	}
+	if p := l.Phases(); !p.Done.IsZero() || p.Boot != 0 {
+		t.Errorf("the second run shares the first's phases: %+v", p)
+	}
+}
