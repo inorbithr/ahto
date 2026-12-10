@@ -17,6 +17,7 @@ import {
 import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
 import { fillMonths, wholeMonths, type FileStat, type Month } from "./workbench-data.ts";
+import { readError } from "./api.ts";
 
 /** A forge account the engine matched to an author (GitHub or GitLab), when it found one. */
 export type Profile = { forge: string; login: string; url: string; bot?: boolean };
@@ -191,7 +192,7 @@ export async function loadRepoLake(
       folders: 0,
       top: [],
       latest: [],
-      error: e instanceof Error ? e.message : String(e),
+      error: readError(e),
       ...(unserved(e) ? { outdated: true } : {}),
     };
   }

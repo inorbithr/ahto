@@ -8,7 +8,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, Plus, Settings2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { MANAGE_AGENTS, providerOf, stateOf } from "../agents.ts";
-import { RPC, useLoad } from "../api.ts";
+import { RPC, useLoad, readError } from "../api.ts";
 import { Fill, HBars, Kpi, LEVEL_TEXT_CLASS, Trend } from "../charts.tsx";
 import { formatCode, overviewOf, withQuery } from "../code-route.ts";
 import { crashAt, debugOff, debuggerAt, listCrashes, listRuns, runPageAt, runStateText } from "../debug.ts";
@@ -102,7 +102,7 @@ function usePostures(repos: RepoLake[]) {
           (x, i): RepoPosture => ({
             repo: list[i],
             p: x.status === "fulfilled" ? x.value : null,
-            error: x.status === "rejected" ? (x.reason instanceof Error ? x.reason.message : "No answer") : "",
+            error: x.status === "rejected" ? (readError(x.reason)) : "",
           }),
         ),
       ),

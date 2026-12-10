@@ -52,3 +52,30 @@ func TestAsideIsNotAnIssue(t *testing.T) {
 		t.Fatalf("grade with a product finding: %s", g)
 	}
 }
+
+// A call set aside with a reason, of high severity, is in the default list with its kind and
+// reason (ADR 0072); a medium one, a path-based aside and the aside list itself are as before.
+// The shown call is not graded.
+func TestHighAsideShownByDefault(t *testing.T) {
+	high := Finding{Kind: KindDangerous, Severity: "high", Path: "a/tls.go", Line: 3, RuleID: "go-tls-insecure-skip-verify", Aside: AsideSuppressedInCode, AsideReason: "a lab broker"}
+	crit := Finding{Kind: KindDangerous, Severity: "critical", Path: "a/x.go", Line: 1, RuleID: "r", Aside: AsideReviewed, AsideReason: "triaged"}
+	medium := Finding{Kind: KindDangerous, Severity: "medium", Path: "a/e.go", Line: 2, RuleID: "go-exec-variable", Aside: AsideSuppressedInCode, AsideReason: "fixed tool"}
+	tests := Finding{Kind: KindSecret, Severity: "high", Path: "t/k.json", RuleID: "github-pat", Aside: "tests"}
+	for _, c := range []struct {
+		f           Finding
+		def, listed bool
+	}{{high, true, true}, {crit, true, true}, {medium, false, true}, {tests, false, true}} {
+		if got := (FindingFilter{}).Keep(&c.f); got != c.def {
+			t.Errorf("%s in the default list = %v, want %v", c.f.Key(), got, c.def)
+		}
+		if got := (FindingFilter{Aside: true}).Keep(&c.f); got != c.listed {
+			t.Errorf("%s in the aside list = %v, want %v", c.f.Key(), got, c.listed)
+		}
+	}
+	if high.Graded() || crit.Graded() {
+		t.Fatal("a call set aside is graded")
+	}
+	if g, _ := (&Analysis{Manifests: []ManifestStatus{{Path: "go.mod"}}, Findings: []Finding{high, crit}}).Grade(); g != "A" {
+		t.Fatalf("grade with only high calls set aside: %s", g)
+	}
+}

@@ -78,7 +78,7 @@ func SecurityCommand() *ucli.Command {
 					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(advisory.Severities(), ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
 					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a known fix: a fixed version or a fixed commit"},
-					&ucli.BoolFlag{Name: "aside", Usage: "list the findings set aside (in tests, examples, generator folders or vendored code) instead of the others"},
+					&ucli.BoolFlag{Name: "aside", Usage: "list the findings set aside (in tests, examples, generator folders or vendored code) instead of the others (a high or critical call set aside with a reason is in the default list too)"},
 					&ucli.StringSliceFlag{Name: "kind", Usage: "only this kind of finding: " + strings.Join(query.Kinds, ", ") + "; repeat for more"},
 					&ucli.BoolFlag{Name: "stream", Usage: "print each finding as it is found, the advisories' then the code scan's; json prints one per line"},
 				},
@@ -438,6 +438,9 @@ func findingRow(f *query.Finding) []string {
 		if f.Line > 0 {
 			where += ":" + strconv.Itoa(f.Line)
 		}
+	}
+	if f.Aside != "" && f.ShownAside() { // listed in the default list, not counted: say why in the row
+		summary = "[" + f.Aside + ": " + f.AsideReason + ", not counted] " + summary
 	}
 	if v := f.VEX; v != nil { // listed, not counted: say why in the row
 		summary = notGraded(v) + " " + summary

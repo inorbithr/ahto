@@ -101,9 +101,13 @@ type Finding struct {
 	// listed either way; see Graded.
 	VEX *VEXStatus `json:"vex,omitempty"`
 	// Aside says why the finding is set aside, not counted as an issue: it is in tests,
-	// examples, a code generator's folder or a vendored copy (filerole.NonProduct). It is
+	// examples, a code generator's folder or a vendored copy (filerole.NonProduct), or a
+	// dangerous call its author suppressed with a reasoned comment (AsideSuppressedInCode) or marked reviewed (AsideReviewed). It is
 	// listed on request and never graded. Empty for a finding in the product.
 	Aside string `json:"aside,omitempty"`
+	// AsideReason is the author's reason of a call set aside as AsideSuppressedInCode or
+	// AsideReviewed (secscan.Hit.Reason); empty for every other finding.
+	AsideReason string `json:"aside_reason,omitempty"`
 }
 
 // Record is one advisory record of a flaw: its id, its affected range for the package as

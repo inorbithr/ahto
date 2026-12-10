@@ -278,6 +278,14 @@ export function safety(checks: readonly Check[], feeds?: FeedState): { level: Le
   return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
 }
 
+/** What the badge names beside its word: the checks at risk or watch. `label` is " · Name" for one, " · N checks"
+ *  for several, empty for none; `full` lists every one as "Name: answer" for the title and the aria-label. */
+export function badgeCause(checks: readonly Check[]): { label: string; full: string } {
+  const hot = checks.filter((c) => c.level === "risk" || c.level === "watch");
+  const label = hot.length === 1 ? hot[0].name : hot.length > 1 ? `${hot.length} checks` : "";
+  return { label, full: hot.map((c) => `${c.name}: ${c.answer}`).join(" · ") };
+}
+
 /** Maintenance from the path's upkeep (null while it is read). */
 export function maintenanceCheck(state: UpkeepState | null, why: string): Check {
   const level: Level = state === "unmaintained" ? "risk" : state === "slowing" ? "watch" : state === "active" ? "good" : "unchecked";
@@ -515,6 +523,61 @@ export function rangeSpans(events: readonly { kind: string; value: string }[]): 
   }
   if (from !== null) out.push({ from, to: "", end: "open" });
   return out;
+}
+
+/** A record's range as the gateway writes it ("introduced 0, last_affected 0.20.0"; parts joined by "; ", explicit
+ *  versions as "versions a, b") in words: "all versions", "up to 0.20.0", "before 1.2.3", "2.0.0 and later". */
+export function rangeWords(range: string): string {
+  const out: string[] = [];
+  for (const part of range.split("; ")) {
+    const t = part.trim();
+    if (!t) continue;
+    if (t.startsWith("versions ")) {
+      out.push(`only ${t.slice(9)}`);
+      continue;
+    }
+    const events = t.split(", ").map((e) => {
+      const i = e.indexOf(" ");
+      return { kind: i < 0 ? e : e.slice(0, i), value: i < 0 ? "" : e.slice(i + 1) };
+    });
+    for (const s of rangeSpans(events)) {
+      const start = s.from === "0";
+      if (s.end === "open") out.push(start ? "all versions" : `${s.from} and later`);
+      else {
+        const end = s.end === "last_affected" ? `up to ${s.to}` : `before ${s.to}`;
+        out.push(start ? end : `${s.from} ${s.end === "last_affected" ? "to" : "until before"} ${s.to}`);
+      }
+    }
+  }
+  return out.join(", ") || range;
+}
+
+/** What a finding says about its advisory records (Finding.records): which one matched, and, when the records'
+ *  ranges differ, each range, so a reader sees why the advisories disagree. Null when there is no matched record;
+ *  just the matched id when there is one record or every range agrees. */
+export function recordsNote(records: readonly { id: string; range: string; matched: boolean }[]): string | null {
+  const hit = records.find((r) => r.matched);
+  if (!hit) return null;
+  const others = records.filter((r) => r !== hit);
+  if (!others.some((r) => r.range !== hit.range)) return `Matched ${hit.id}`;
+  return `Matched ${hit.id} (${rangeWords(hit.range)}). ${others.map((r) => `${r.id} says ${rangeWords(r.range)}.`).join(" ")}`;
+}
+
+/** How a set-aside finding reads, by the kind the gateway gives (Finding.aside): a reasoned linter comment in the
+ *  code and an `ahto-scan: reviewed` note are the repository author's word, so each says so and is never hidden. Any
+ *  other reason (tests, examples, vendored) keeps the existing "set aside · reason" form; empty is not set aside. */
+export function asideLabel(aside: string): { label: string; hint: string } | null {
+  if (!aside) return null;
+  if (aside === "suppressed_in_code") return { label: "Set aside in code", hint: "A linter comment with a reason covers this line. Not counted as an issue." };
+  if (aside === "reviewed") return { label: "Reviewed", hint: "An ahto-scan note says a person read this call and why it is safe. Not counted as an issue." };
+  return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}` };
+}
+
+/** The author's reason for a set-aside finding (Finding.aside_reason), shown after the chip so a set-aside finding
+ *  never reads as hiding. Whitespace is collapsed; the whole text is kept (the row wraps it, nothing is cut);
+ *  empty when the finding is not set aside or gave no reason. Plain text: the caller renders it as a React child. */
+export function asideReasonText(aside: string, reason: string): string {
+  return aside ? (reason ?? "").replace(/\s+/g, " ").trim() : "";
 }
 
 /** A link only when it is http(s): an advisory's references come from the feeds, never trusted as code. */

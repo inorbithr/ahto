@@ -7,7 +7,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { ExternalLink, Search, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useLoad } from "../api.ts";
+import { useLoad, readError } from "../api.ts";
 import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
 import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
@@ -89,7 +89,7 @@ export function useRead<T>(key: string, load: (() => Promise<T>) | null) {
             (d): Got => ({ key, d }),
             (e: unknown): Got => {
               if (s.aborted) throw e;
-              return { key, e: e instanceof Error ? e.message : "failed" };
+              return { key, e: readError(e) };
             },
           )
         : Promise.resolve(null),

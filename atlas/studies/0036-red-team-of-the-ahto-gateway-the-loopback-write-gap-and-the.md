@@ -525,6 +525,8 @@ ref to a gateway. Read at d3f74c91, git 2.56.1.
 | `src/git/login.go:337` `fromCLI` (`gh auth token --hostname H`, `glab config get token --host H`) | the program: `LookPath` of a fixed name; H: the target's host | host, yes | H is the value of a flag, never a program or a shell word; a host cannot start with a dash now |
 | `src/git/gittest/gittest.go:49` | arguments from the test that calls it | no: a test helper | none |
 
+2026-12-09 (#1402, refs #1393): the review of #1397 found the credential input built in three places and checked in one (only inside the user-name branch of `fromHelper`). Now `credentialInput` (src/git/login.go) writes the input for both `fill` and `approve` and refuses a control character in the protocol, host, path, user name and token; `fromHelper`, `StoreLogin` and the `ahto login` target (bare host or URL, now through `NormalizeURL`) all use it. Tests: `TestCredentialInputRefusesControlInEveryField`, `TestCredentialCallersRefuseControlInEveryField`, `TestLoginTarget`.
+
 Built: `src/git/url.go` (`hasControl`, dash host), `src/git/login.go` (`fromHelper`), tests in
 `src/git/url_test.go` and `src/git/login_test.go`. Nothing is suppressed.
 
@@ -694,3 +696,66 @@ The audit of #1380 (2026-12-09) found 22 of 55 non-read-only rpcs open with sign
 - What the UI showed: after the remote write gate (#1382), adding a Git URL from another machine with sign-in off and no write token is refused with `permission_denied`. The Repositories add form and a repository's sync showed "This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server's disk." The gateway's own message, which names the fix (sign in, use the write token, or call from this machine), was dropped.
 - Why: `syncRefusal` in `ui/app/src/sync.ts` returned that fixed text for any `permission_denied` or 403, written when the only such refusal was a folder add.
 - Fix: `syncRefusal(e, folder)` keeps the folder text only when the input was a folder, and shows the server's line (`serverText`) otherwise. Tests in `ui/app/test/sync.test.ts`. Not checked against a live gateway behind a real peer. Chunk 118 of PRD 0002.
+
+## Follow-up (2026-12-09): scanner precision, ahto's own page graded C on one false positive (issue 1389, part A)
+
+Asked: ahto's security page for github.com/inorbithr/ahto (demo, d3f74c91, 2026-12-09) shows grade C with
+59 findings; the grade comes from one counted finding, and it is a false positive. Make `src/secscan` more
+precise with the smallest changes, and show what each change removes.
+
+Found (the demo's findings at d3f74c91, and a scan of this checkout before and after, same files):
+
+- `generic-secret` fired on `atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md:4023`: prose, the
+  word token, a colon, and a backticked Go name (`protocol.Settings.WriteToken`). The value passes the
+  entropy floor (3.5) and `mixed`, so nothing dismissed it.
+- The `raw` rules (md5, sha1, math/rand) matched `"crypto/md5"` anywhere a string starts: the rule table's
+  own `keyword:` field and regexp source (`secscan.go:291, 293, 299`).
+- `go-math-rand-secret` asked only that the file import math/rand and hold a word like token anywhere; the
+  import line then fired (`make.go:11`, `report.go:11`, `filelock/lock.go:10`).
+- `go-weak-hash-md5` fired on `src/objstore/multipart.go:6` and `objstoretest/fake.go:10`, which carry
+  `//nolint:gosec // ...` with a reason (S3 ETags are MD5 by spec).
+
+Decided and built (`src/secscan/secscan.go`, `src/query/codescan.go`):
+
+1. A value in backticks that is a dotted code name (`^[A-Za-z_]+(\.[A-Za-z_]+)+$`) in a Markdown file is not
+   a secret (`dismissal`, so Candidates shows the reason). Narrow on purpose: only Markdown, only backticks,
+   only letters and dots, so a JWT or a made token in prose, a code block or a code file is still caught.
+2. The md5 and sha1 rules match an import spec on a line of its own (`importSpec`), so the rule table, a
+   message or a comment no longer match.
+3. `go-math-rand-secret` needs a call of `rand.X(` with a secret-like name (token, secret, password, passwd,
+   nonce, salt, session, apikey) on the same line, in a file that imports math/rand. A jitter, a shuffle or a
+   seeded pick is not a secret. Not decided: a flow over several lines (`rand.Read(b)` then `token := hex(b)`)
+   is not seen; it was kept out to stay small.
+4. A reasoned suppression is honoured as set aside, not hidden: a Go hit whose line carries
+   `//nolint:gosec` followed by `//` or `--` and a reason gets `Hit.Suppressed`, and the finding is listed
+   with `aside: "suppressed_in_code"` (`query.AsideSuppressedInCode`), so it is out of the counts and listed on request
+   like a finding in tests. A bare `//nolint:gosec` gives no reason and does not count. The comment is the
+   repository author's claim: for an untrusted repository it can hide a call from the counts, which is why
+   it is set aside with the line to read, never dropped, and why no rule other than the Go ones honours it.
+
+Measured (scan of this checkout, non-test files, base d3f74c91 against the change):
+
+- generic-secret 1 -> 0 (the RFC line); math/rand 4 -> 0 (the three import lines and the self-hit
+  `secscan.go:299`); the md5 and sha1 self-hits `secscan.go:291, 293` gone; md5 on `multipart.go:6` and
+  `fake.go:10` still listed, now set aside; `go-exec-variable` 48 calls, 44 of them carry a reasoned
+  nolint and are now set aside.
+- True positives stay: on Go's standard library (`$GOROOT/src`, a part of golang/go) generic-secret
+  stays 26 (non-test), math/rand 12 -> 0 in non-test files (all imports; none made a secret) and the 5
+  test hits remain (`crypto/tls/handshake_messages_test.go`, `rand.Read` into session ids and nonces),
+  md5 8 -> 5, sha1 9 -> 6 (the gone ones are strings that are not imports).
+- A hit is a hit in the tests: `TestImportRulesNeedAnImport`, `TestMathRandNeedsASecret`,
+  `TestReasonedNolint`, `TestMarkdownProseIsNotASecret` (the exact RFC line, and a real token in a
+  Markdown code block, in prose and in a Go file).
+
+Added the same day, for code a person has read and judged (the UI session proved `ui/app/src/markdown.tsx:185`
+`dangerouslySetInnerHTML` safe, study 0062, PR 1391): the comment `ahto-scan: reviewed <reason>` (the reason
+names the evidence, such as `(atlas/studies/0062-...)`), in a comment on the line or on a comment-only line
+directly above, in any language the scanner reads (`//`, `#`, `/* */`, and `{/* */}` in JSX). It sets `Hit.Reviewed`
+(two states, decided 2026-12-09: a reasoned linter comment is `suppressed_in_code`, only this note is
+`reviewed`, `query.AsideReviewed`, added after a per-call triage; neither is graded, both stay listed, and a
+line with both is `reviewed`). `Hit.Reason` keeps the text. The 44 exec calls with reasoned nolint comments
+show as `suppressed_in_code` until their package's triage adds the note.
+It needs a reason after "reviewed"; the same words in a string, or in a trailing comment of another line above,
+do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reason text is the finding's
+`aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
+carries it (`TestAsideReason`).

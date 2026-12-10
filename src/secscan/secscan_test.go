@@ -123,7 +123,7 @@ func run(name string) {
 		MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}}
 	token := rand.Int()
 }
-`, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-math-rand-secret", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify", "go-tls-insecure-skip-verify"}},
+`, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify", "go-tls-insecure-skip-verify", "go-math-rand-secret"}},
 		{"rand.go", "package x\nimport \"math/rand\"\nfunc roll() int { return rand.Intn(6) }\n", nil},
 		{"x_test.go", "package x\nimport \"crypto/md5\"\n", []string{"go-weak-hash-md5"}}, // counted as in tests, not listed
 		{"src/a.c", "int main(void) {\n  char b[8];\n  strcpy(b, argv[1]);\n  strcat(b, s);\n  sprintf(b, \"%s\", n);\n  gets(b);\n  fgets(b, 8, f);\n  system(cmd);\n  popen(cmd, \"r\");\n  /* strcpy(a, b) */\n  my_system(x);\n}\n",
@@ -360,5 +360,147 @@ func BenchmarkPublicCertOnly(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = PublicCertOnly(cert)
 		_ = PublicCertOnly(key)
+	}
+}
+
+func ruleIDs(hits []Hit) []string {
+	var ids []string
+	for _, h := range hits {
+		ids = append(ids, h.RuleID)
+	}
+	return ids
+}
+
+// The scanner does not flag its own rule table, a message or a comment: only an import.
+func TestImportRulesNeedAnImport(t *testing.T) {
+	src := "package x\n\nimport (\n\t\"fmt\"\n\tmd \"crypto/md5\" // the S3 ETag\n)\n\n" +
+		"var table = rule{keyword: \"crypto/md5\", re: regexp.MustCompile(`\"crypto/md5\"`)}\n" +
+		"var msg = \"crypto/md5\"\n// \"crypto/md5\"\n"
+	hits := Scan("x.go", []byte(src))
+	if len(hits) != 1 || hits[0].RuleID != "go-weak-hash-md5" || hits[0].Line != 5 {
+		t.Errorf("hits = %+v, want the import on line 5 only", hits)
+	}
+	if hits := Scan("y.go", []byte("package y\nimport \"crypto/sha1\"\n")); len(ruleIDs(hits)) != 1 {
+		t.Errorf("a one-line import = %+v", hits)
+	}
+}
+
+func TestMathRandNeedsASecret(t *testing.T) {
+	const imp = "package x\nimport \"math/rand/v2\"\n"
+	for _, c := range []struct {
+		body string
+		want bool
+	}{
+		{"var _ = rand.N(6)\n", false},                     // the import and a jitter
+		{"rng := rand.New(rand.NewPCG(seed, 1))\n", false}, // a seeded pick
+		{"token := rand.Int()\n", true},
+		{"rand.Read(sessionID)\n", true},
+		{"x := \"token\"; y := rand.IntN(3) // a nonce? no\n", false}, // a name in a string or a comment
+	} {
+		hits := Scan("x.go", []byte(imp+c.body))
+		if got := len(hits) == 1 && hits[0].RuleID == "go-math-rand-secret" && hits[0].Line == 3; got != c.want {
+			t.Errorf("%q: hits = %+v, want a hit %v", c.body, hits, c.want)
+		}
+	}
+	// crypto/rand is not math/rand.
+	if hits := Scan("x.go", []byte("package x\nimport \"crypto/rand\"\nfunc f() { token := rand.Int(r, m) }\n")); len(hits) != 0 {
+		t.Errorf("crypto/rand = %+v", hits)
+	}
+}
+
+// A reasoned //nolint:gosec marks the hit Suppressed; a bare one, another linter's, or one
+// on another line does not.
+func TestReasonedNolint(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want bool
+	}{
+		{"exec.Command(name) //nolint:gosec // git with arguments the bench builds", true},
+		{"exec.Command(name) //nolint:gosec,errcheck // a fixed tool", true},
+		{"exec.Command(name) //nolint:gosec -- a fixed tool", true},
+		{"exec.Command(name) //nolint:gosec", false},
+		{"exec.Command(name) //nolint:gosec //", false},
+		{"exec.Command(name) //nolint:errcheck // not gosec", false},
+		{"exec.Command(name)", false},
+	} {
+		hits := Scan("x.go", []byte("package x\nfunc f() {\n\t"+c.line+"\n}\n"))
+		if len(hits) != 1 || hits[0].Suppressed != c.want || hits[0].Reviewed || (hits[0].Reason != "") != c.want {
+			t.Errorf("%q: hits = %+v, want Suppressed %v and not Reviewed", c.line, hits, c.want)
+		}
+	}
+}
+
+// A dotted code name in backticks in Markdown prose is not a secret (atlas/rfc/0014, line
+// 4023, found 2026-12-09); a made value is, in prose, in a code block, or in a code file.
+func TestMarkdownProseIsNotASecret(t *testing.T) {
+	const prose = "has one write token:" + " `protocol.Settings.WriteToken`, checked in `Gateway.allowWrite` on every surface\n"
+	if hits := Scan("atlas/rfc/0014.md", []byte(prose)); len(hits) != 0 {
+		t.Errorf("prose = %+v", hits)
+	}
+	tok := secscantest.Fake()["generic-secret"]
+	for _, c := range []struct{ path, src string }{
+		{"a.md", "```go\nvar apiToken = \"" + tok + "\"\n```\n"},
+		{"a.md", "```yaml\ntoken: \"" + tok + "\"\n```\n"},
+		{"a.md", "the write token:" + " `" + tok + "`\n"},
+		{"a.go", "var apiToken = `protocol.Settings.WriteToken`\n"}, // only Markdown prose
+	} {
+		if hits := Scan(c.path, []byte(c.src)); len(hits) != 1 || hits[0].RuleID != "generic-secret" {
+			t.Errorf("%s %q = %+v, want a generic-secret hit", c.path, c.src, hits)
+		}
+	}
+}
+
+// "ahto-scan: reviewed <reason>" in a comment sets a finding aside in any language, on the
+// line or the line above; a bare one, one in a string, or one on a code line above does not.
+func TestReviewedNote(t *testing.T) {
+	const jsx = "return <div\n"
+	for _, c := range []struct {
+		name, path, src string
+		want            bool
+	}{
+		{"tsx same line", "ui/markdown.tsx", jsx + "  dangerouslySetInnerHTML={{ __html: r.html }} // ahto-scan: reviewed own renderer with allowlists (atlas/studies/0062)\n/>\n", true},
+		{"tsx line above", "ui/markdown.tsx", jsx + "  {/* ahto-scan: reviewed own renderer (atlas/studies/0062) */}\n  dangerouslySetInnerHTML={{ __html: r.html }}\n/>\n", true},
+		{"tsx as markdown.tsx:185", "ui/app/src/markdown.tsx", "  return (\n    <article>\n      {/* ahto-scan: reviewed own renderer with allowlists (atlas/studies/0062) */}\n      <div ref={box} className=\"md-prose\" dangerouslySetInnerHTML={{ __html: r.html }} />\n    </article>\n  );\n", true},
+		{"ts block above", "a.ts", "// ahto-scan: reviewed the value is built from constants (atlas/studies/0062)\nel.innerHTML = html\n", true},
+		{"python", "a.py", "x = eval(s)  # ahto-scan: reviewed s is a literal from our table\n", true},
+		{"no reason", "a.ts", "// ahto-scan: reviewed\nel.innerHTML = html\n", false},
+		{"in a string", "a.ts", "const m = \"ahto-scan: reviewed fine\"; el.innerHTML = html\n", false},
+		{"code line above", "a.ts", "const n = 1 // ahto-scan: reviewed an unrelated line\nel.innerHTML = html\n", false},
+		{"no note", "a.ts", "el.innerHTML = html\n", false},
+	} {
+		hits := Scan(c.path, []byte(c.src))
+		if len(hits) != 1 || hits[0].Reviewed != c.want || hits[0].Suppressed || (hits[0].Reason != "") != c.want {
+			t.Errorf("%s: hits = %+v, want one with Reviewed %v and not Suppressed", c.name, hits, c.want)
+		}
+	}
+}
+
+// The reason text is kept on the hit, without a block comment's closing; a line with both
+// marks is Reviewed.
+func TestReasonText(t *testing.T) {
+	for _, c := range []struct{ name, path, src, reason string }{
+		{"nolint", "x.go", "package x\nfunc f() {\n\texec.Command(n) //nolint:gosec // a fixed tool\n}\n", "a fixed tool"},
+		{"jsx", "a.tsx", "return <div\n  {/* ahto-scan: reviewed own renderer (study 62) */}\n  dangerouslySetInnerHTML={{ __html: h }}\n/>\n", "own renderer (study 62)"},
+		{"both", "x.go", "package x\nfunc f() {\n\texec.Command(n) //nolint:gosec // lint // ahto-scan: reviewed triaged\n}\n", "triaged"},
+	} {
+		hits := Scan(c.path, []byte(c.src))
+		if len(hits) != 1 || hits[0].Reason != c.reason || hits[0].Suppressed == hits[0].Reviewed {
+			t.Errorf("%s: hits = %+v, want reason %q", c.name, hits, c.reason)
+		}
+	}
+}
+
+// A very long reason is cut to maxReasonRunes runes plus an ellipsis, on a rune boundary.
+func TestReasonTextCapped(t *testing.T) {
+	long := strings.Repeat("é", 500)
+	for _, src := range []string{
+		"package x\nfunc f() {\n\texec.Command(n) //nolint:gosec // " + long + "\n}\n",
+		"package x\nfunc f() {\n\texec.Command(n) // ahto-scan: reviewed " + long + "\n}\n",
+	} {
+		hits := Scan("x.go", []byte(src))
+		want := strings.Repeat("é", maxReasonRunes) + "…"
+		if len(hits) != 1 || hits[0].Reason != want {
+			t.Errorf("hits = %+v, want a reason of %d runes and an ellipsis", hits, maxReasonRunes)
+		}
 	}
 }

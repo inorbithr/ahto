@@ -222,12 +222,15 @@ func fromHelper(ctx context.Context, s Settings, t Target) []Found {
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
+	var user string
 	if t.User != nil {
-		pw, _ := t.User.Password()
-		if hasControl(t.User.Username()) || hasControl(pw) || hasControl(t.Host) || hasControl(t.Path) {
-			// Each is a line of what git credential fill reads: a newline would add one.
-			return []Found{{Source: src, Note: "the address holds a control character"}}
+		if _, hasPass := t.User.Password(); !hasPass {
+			user = t.User.Username()
 		}
+	}
+	in, err := credentialInput(t, user, "")
+	if err != nil {
+		return []Found{{Source: src, Note: err.Error()}}
 	}
 	base := (&url.URL{Scheme: t.Scheme, Host: t.Host, Path: t.Path}).String()
 	check := exec.CommandContext(ctx, bin, "config", "--get-urlmatch", "credential.helper", base) //nolint:gosec // the git binary is from the settings
@@ -235,14 +238,8 @@ func fromHelper(ctx context.Context, s Settings, t Target) []Found {
 	if out, err := check.Output(); err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return []Found{{Source: src, Note: "no credential helper is set up in your git config"}}
 	}
-	in := fmt.Sprintf("protocol=%s\nhost=%s\npath=%s\n", t.Scheme, t.Host, strings.TrimPrefix(t.Path, "/"))
-	if t.User != nil && t.User.Username() != "" {
-		if _, hasPass := t.User.Password(); !hasPass {
-			in += "username=" + t.User.Username() + "\n"
-		}
-	}
 	cmd := exec.CommandContext(ctx, bin, "-c", "credential.interactive=false", "credential", "fill") //nolint:gosec // the git binary is from the settings
-	cmd.Env, cmd.Dir, cmd.Stdin = userGitEnv(), neutralDir(), strings.NewReader(in+"\n")
+	cmd.Env, cmd.Dir, cmd.Stdin = userGitEnv(), neutralDir(), strings.NewReader(in)
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -277,11 +274,12 @@ func StoreLogin(ctx context.Context, s Settings, t Target, l Login) error {
 	if l.Password == "" {
 		return errors.New("git: the token is empty")
 	}
-	if strings.ContainsAny(l.Username+l.Password+t.Host+t.Path, "\r\n\x00") {
-		return errors.New("git: the user name or token holds a line break")
-	}
 	if l.Username == "" {
 		l.Username = DefaultUsername
+	}
+	in, err := credentialInput(t, l.Username, l.Password)
+	if err != nil {
+		return err
 	}
 	bin := s.Binary
 	if bin == "" {
@@ -297,11 +295,6 @@ func StoreLogin(ctx context.Context, s Settings, t Target, l Login) error {
 			"set one first: `git config --global credential.helper osxkeychain` on macOS, `manager` with Git Credential Manager, " +
 			"`libsecret` on Linux desktops, or `store` for a plain file in your home directory")
 	}
-	in := fmt.Sprintf("protocol=%s\nhost=%s\n", t.Scheme, t.Host)
-	if p := strings.TrimPrefix(t.Path, "/"); p != "" {
-		in += "path=" + p + "\n"
-	}
-	in += "username=" + l.Username + "\npassword=" + l.Password + "\n\n"
 	cmd := exec.CommandContext(ctx, bin, "credential", "approve") //nolint:gosec // the git binary is from the settings
 	cmd.Env, cmd.Dir, cmd.Stdin = userGitEnv(), neutralDir(), strings.NewReader(in)
 	var stderr bytes.Buffer
@@ -311,6 +304,32 @@ func StoreLogin(ctx context.Context, s Settings, t Target, l Login) error {
 		return fmt.Errorf("git: the credential helper did not keep the token (%s)", Redact(strings.ReplaceAll(stderr.String(), l.Password, "***")))
 	}
 	return nil
+}
+
+// credentialInput is the one place ahto writes what `git credential fill` and
+// `git credential approve` read: one key=value line per field, ended by a blank line.
+// The format is line based, so a control character in any field (a newline adds a line
+// of the writer's choosing) is refused, whichever field it is in and whoever built the
+// Target. username and password are written only when not empty; the path is written
+// without its leading slash.
+func credentialInput(t Target, username, password string) (string, error) {
+	var b strings.Builder
+	for _, f := range []struct{ key, name, val string }{
+		{"protocol", "protocol", t.Scheme},
+		{"host", "host", t.Host},
+		{"path", "path", strings.TrimPrefix(t.Path, "/")},
+		{"username", "user name", username},
+		{"password", "token", password},
+	} {
+		if hasControl(f.val) {
+			return "", fmt.Errorf("git: the %s holds a control character", f.name)
+		}
+		if f.val != "" {
+			b.WriteString(f.key + "=" + f.val + "\n")
+		}
+	}
+	b.WriteString("\n")
+	return b.String(), nil
 }
 
 // userGitEnv is the user's environment for asking their credential helpers: their
