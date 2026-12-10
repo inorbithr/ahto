@@ -52,10 +52,12 @@ type Config struct {
 	ParentCgroup string `yaml:"parent_cgroup"`
 	// ParentMemoryMiB is memory.max of the parent group: the most all guests together may
 	// use, and the sum of the guests' own memory.max a new sandbox is admitted under.
-	// Zero means 2048.
-	ParentMemoryMiB int `yaml:"parent_memory_mib"`
-	// ParentPIDs is pids.max of the parent group. Zero means 256.
-	ParentPIDs int `yaml:"parent_pids"`
+	// Zero means 2048. Only the flag --parent-memory-mib of `ahto sandbox host` sets it:
+	// the host is started by hand and reads no gateway settings.
+	ParentMemoryMiB int `yaml:"-"`
+	// ParentPIDs is pids.max of the parent group, and the sum of the guests' pids.max a new
+	// sandbox is admitted under. Zero means 256. Only --parent-pids sets it.
+	ParentPIDs int `yaml:"-"`
 	// UIDBase is the first uid (and gid) the jails run as; sandbox slot n runs as
 	// UIDBase+n. The range must belong to no user or group of the host. Zero means
 	// 900000.
@@ -122,15 +124,18 @@ func (c Config) withDefaults() (Config, error) {
 	case !sandbox.ValidID(c.ParentCgroup):
 		return c, fmt.Errorf("firecracker: config ParentCgroup %q is not 1 to 60 letters, digits and dashes", c.ParentCgroup)
 	case c.ParentMemoryMiB < 1 || c.ParentMemoryMiB > 1<<22:
-		return c, fmt.Errorf("firecracker: config parent_memory_mib %d is outside 1 to %d", c.ParentMemoryMiB, 1<<22)
+		return c, fmt.Errorf("firecracker: %s is %d, outside 1 to %d", flagParentMemory, c.ParentMemoryMiB, 1<<22)
 	case c.ParentPIDs < 1 || c.ParentPIDs > 1<<22:
-		return c, fmt.Errorf("firecracker: config parent_pids %d is outside 1 to %d", c.ParentPIDs, 1<<22)
+		return c, fmt.Errorf("firecracker: %s is %d, outside 1 to %d", flagParentPIDs, c.ParentPIDs, 1<<22)
 	case c.MaxSandboxes < 1 || c.MaxSandboxes > 4096:
 		return c, fmt.Errorf("firecracker: config MaxSandboxes %d is outside 1 to 4096", c.MaxSandboxes)
 	case c.UIDBase < 1000 || c.UIDBase+c.MaxSandboxes > 1<<31-2:
 		return c, fmt.Errorf("firecracker: config UIDBase %d leaves no room for %d unprivileged ids", c.UIDBase, c.MaxSandboxes)
 	case c.BootTimeout < 0:
 		return c, errors.New("firecracker: config BootTimeout is negative")
+	}
+	if err := checkParentCaps(c.ParentMemoryMiB, c.ParentPIDs); err != nil {
+		return c, err
 	}
 	return c, nil
 }

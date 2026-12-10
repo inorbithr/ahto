@@ -56,8 +56,8 @@
 # 77 processes survived, 130 or 143 for a signal; 2 for a usage error.
 #
 # VMs on a sandbox host are not capped by this script: the host caps all its guests together with
-# agents.dispatch.firecracker.parent_memory_mib and parent_pids (docs/agents.md, "Cap all guests
-# together"), and refuses a sandbox over the cap with SANDBOX_HOST_FULL.
+# --parent-memory-mib and --parent-pids of `ahto sandbox host` (docs/agents.md, "Cap all guests
+# together"), and refuses a sandbox over the cap with sandbox_host_full.
 #
 # Not its job (the caller's): bind a gateway to loopback only and turn p2p off. It starts nothing
 # but the command. Stdin of the command is /dev/null. See docs/development.md, "Scratch runs".

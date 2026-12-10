@@ -23,10 +23,6 @@ import (
 // cgroupRoot is where cgroup v2 is mounted.
 var cgroupRoot = "/sys/fs/cgroup" // tests replace it
 
-// jailPIDs is the jail's pids.max: Firecracker's own threads with room to spare. The
-// guest's processes live in the guest and do not count.
-const jailPIDs = 64
-
 // trustedPath resolves p and checks that only root could have put what it names there:
 // the target and every directory on the way belong to root and give no one else write
 // access. A directory others may write is accepted only when it is not the target and
@@ -173,10 +169,10 @@ func (p *Provider) jailerCmd(ctx context.Context, j jail) *exec.Cmd {
 		"--chroot-base-dir", p.h.base,
 		"--cgroup-version", "2",
 		"--parent-cgroup", p.cfg.ParentCgroup,
-		"--cgroup", "memory.max=" + strconv.Itoa(guestLimitMiB(j.machine.MemMiB)<<20),
+		"--cgroup", "memory.max=" + strconv.FormatInt(guestLimitMiB(j.machine.MemMiB)<<20, 10),
 		"--cgroup", "cpu.max=" + strconv.Itoa(j.machine.VCPU*100000) + " 100000",
 		"--cgroup", "pids.max=" + strconv.Itoa(jailPIDs),
-		"--resource-limit", "fsize=" + strconv.Itoa(j.workMiB<<20),
+		"--resource-limit", "fsize=" + strconv.FormatInt(int64(j.workMiB)<<20, 10),
 		"--resource-limit", "no-file=1024",
 		"--new-pid-ns",
 		"--",

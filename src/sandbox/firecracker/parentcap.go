@@ -1,7 +1,10 @@
 package firecracker
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,27 +16,82 @@ import (
 // memory and the jailer's.
 const guestOverheadMiB = 128
 
-// guestLimitMiB is a guest's memory.max in MiB for memMiB of guest RAM. The jailer is
-// started with it, and the parent's cap is checked against the sum of it.
-func guestLimitMiB(memMiB int) int { return memMiB + guestOverheadMiB }
+// jailPIDs is the jail's pids.max: Firecracker's own threads with room to spare. The
+// guest's processes live in the guest and do not count.
+const jailPIDs = 64
 
-// admit checks that a guest of memMiB fits under the parent cap capMiB beside the guests
-// with the given RAM sizes. It returns a *sandbox.FullError naming the setting.
-func admit(capMiB, memMiB int, running []int) error {
-	want := guestLimitMiB(memMiB)
-	if want > capMiB {
-		return &sandbox.FullError{Msg: fmt.Sprintf(
-			"firecracker: a sandbox with %d MiB of memory needs a memory.max of %d MiB, over the host's cap of %d MiB: raise agents.dispatch.firecracker.parent_memory_mib or ask for less memory",
-			memMiB, want, capMiB)}
+// The host's flags that set the parent group's caps; the messages name them.
+const (
+	flagParentMemory = "--parent-memory-mib of `ahto sandbox host`"
+	flagParentPIDs   = "--parent-pids of `ahto sandbox host`"
+)
+
+// guestLimitMiB is a guest's memory.max in MiB for memMiB of guest RAM. The jailer is
+// started with it, and the parent's cap is checked against the sum of it. It is an int64
+// so the byte math (<<20) cannot overflow an int on a 32-bit build.
+func guestLimitMiB(memMiB int) int64 { return int64(memMiB) + guestOverheadMiB }
+
+// checkParentCaps refuses, at host start, a cap that cannot hold one default guest (its
+// memory.max, or the jail's pids.max). Without it every Create would fail one by one.
+func checkParentCaps(capMiB, capPIDs int) error {
+	if min := guestLimitMiB(DefaultMemMiB); int64(capMiB) < min {
+		return fmt.Errorf("firecracker: %s is %d MiB, under the %d MiB one default sandbox needs (%d MiB of memory and %d MiB of overhead); raise it",
+			flagParentMemory, capMiB, min, DefaultMemMiB, guestOverheadMiB)
 	}
-	used := 0
+	if capPIDs < jailPIDs {
+		return fmt.Errorf("firecracker: %s is %d, under the %d processes one sandbox may run; raise it", flagParentPIDs, capPIDs, jailPIDs)
+	}
+	return nil
+}
+
+// admit checks that a guest of memMiB fits under the parent caps beside the guests with
+// the given RAM sizes: the sum of their memory.max under capMiB, and the sum of their
+// pids.max (jailPIDs each, the VMM's own threads) under capPIDs. It returns a
+// *sandbox.FullError naming the flag.
+func admit(capMiB, capPIDs, memMiB int, running []int) error {
+	want := guestLimitMiB(memMiB)
+	if want > int64(capMiB) {
+		return &sandbox.FullError{Msg: fmt.Sprintf(
+			"firecracker: a sandbox with %d MiB of memory needs a memory.max of %d MiB, over the host's cap of %d MiB: raise %s or ask for less memory",
+			memMiB, want, capMiB, flagParentMemory)}
+	}
+	var used int64
 	for _, m := range running {
 		used += guestLimitMiB(m)
 	}
-	if used+want > capMiB {
+	if used+want > int64(capMiB) {
 		return &sandbox.FullError{Msg: fmt.Sprintf(
-			"firecracker: the host is full: %d sandboxes use %d of %d MiB, and this one needs %d MiB more (agents.dispatch.firecracker.parent_memory_mib); try again when one ends",
-			len(running), used, capMiB, want)}
+			"firecracker: the host is full: %d sandboxes use %d of %d MiB, and this one needs %d MiB more (%s); try again when one ends",
+			len(running), used, capMiB, want, flagParentMemory)}
+	}
+	if int64(len(running)+1)*jailPIDs > int64(capPIDs) {
+		return &sandbox.FullError{Msg: fmt.Sprintf(
+			"firecracker: the host is full: %d sandboxes may run %d processes each, and the cap is %d processes (%s); try again when one ends",
+			len(running)+1, jailPIDs, capPIDs, flagParentPIDs)}
+	}
+	return nil
+}
+
+// checkParentGroup refuses a parent cgroup dir that exists but does not look like one an
+// earlier ahto host made, so a typo in --parent-cgroup cannot cap or sweep another
+// runtime's group. cgroupfs holds no marker file, so it checks the shape: ahto's group has
+// no process of its own and only sandbox-id folders (letters, digits, dashes) below it.
+// A missing dir is fine: the host makes it.
+func checkParentGroup(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		return fmt.Errorf("firecracker: the cgroup %s already exists and holds processes of its own, so ahto did not make it; use another --parent-cgroup", dir)
+	}
+	for _, e := range entries {
+		if e.IsDir() && !sandbox.ValidID(e.Name()) {
+			return fmt.Errorf("firecracker: the cgroup %s already exists with a group %q that is not a sandbox's, so ahto did not make it; use another --parent-cgroup", dir, e.Name())
+		}
 	}
 	return nil
 }
@@ -42,7 +100,7 @@ func admit(capMiB, memMiB int, running []int) error {
 // has its defaults.
 func writeParentLimits(dir string, cfg Config) error {
 	for _, f := range []struct{ name, val string }{
-		{"memory.max", strconv.Itoa(cfg.ParentMemoryMiB << 20)},
+		{"memory.max", strconv.FormatInt(int64(cfg.ParentMemoryMiB)<<20, 10)},
 		{"pids.max", strconv.Itoa(cfg.ParentPIDs)},
 	} {
 		if err := os.WriteFile(filepath.Join(dir, f.name), []byte(f.val), 0o644); err != nil { //nolint:gosec // a cgroup control file

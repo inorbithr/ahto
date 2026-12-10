@@ -150,6 +150,9 @@ func (h *host) claim(cfg Config) error {
 		return err
 	}
 	h.cgroups = filepath.Join(cgroupRoot, cfg.ParentCgroup)
+	if err := checkParentGroup(h.cgroups); err != nil {
+		return err
+	}
 	cg, err := lockCgroup(h.cgroups)
 	if err != nil {
 		return err
@@ -356,7 +359,7 @@ func (h *host) reserve(v *vm, s size) error {
 			running = append(running, o.j.machine.MemMiB)
 		}
 	}
-	if err := admit(v.p.cfg.ParentMemoryMiB, s.machine.MemMiB, running); err != nil {
+	if err := admit(v.p.cfg.ParentMemoryMiB, v.p.cfg.ParentPIDs, s.machine.MemMiB, running); err != nil {
 		return err
 	}
 	v.slot = free

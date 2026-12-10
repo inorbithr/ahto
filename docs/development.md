@@ -286,7 +286,7 @@ scripts/scratch-run.sh --dir ~/scratch/<task> [--disk 1.8G] [--mem 4G] [--time 1
 ```
 
 A VM started on a sandbox host is not capped by this script: the host caps all its guests with
-`agents.dispatch.firecracker.parent_memory_mib` (default 2048) and `parent_pids` (default 256).
+the flags `--parent-memory-mib` (default 2048) and `--parent-pids` (default 256) of `ahto sandbox host`.
 
 The defaults are the rule: at most 15 minutes, 1.8 GB of disk (the rule is 2 GB) and 4 GB of
 memory. The script puts HOME, the Go caches, `TMPDIR` and the XDG folders inside the folder (the

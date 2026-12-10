@@ -761,14 +761,22 @@ takes its configuration from `ahto sandbox host` flags, not from the gateway's s
 places computed a guest's memory.max (the jailer command and, now, the admission check); both
 use `guestLimitMiB`.
 
-Decided: two settings in the `firecracker` block, `parent_memory_mib` (default 2048) and
-`parent_pids` (default 256), also flags of the host. The host writes them to the parent's
-memory.max and pids.max at start, and `reserve` refuses a sandbox whose memory.max would take the
-sum of the running guests' over `parent_memory_mib`, with the reason SANDBOX_HOST_FULL carried
-over the host socket (`hostReply.Reason`) and returned by the agent as ResourceExhausted with an
-ErrorInfo. A refusal beats an out-of-memory kill. No reload: the host reads its flags once.
+Decided: two flags of the host, `--parent-memory-mib` (default 2048) and `--parent-pids`
+(default 256), and no gateway setting. The security read (2026-12-10) found the first draft's
+setting never reached a host started by hand with sudo (the gateway only connects to its
+socket, `NewRemote`); two sources would disagree, so the flags are the one source. The host
+writes them to the parent's memory.max and pids.max at start. `reserve` refuses a sandbox whose
+memory.max would take the sum of the running guests' over the memory cap, or whose pids.max (64
+each) would take the sum over the pids cap, with the reason `sandbox_host_full` carried over the
+host socket (`hostReply.Reason`) and returned by the agent as ResourceExhausted with an
+ErrorInfo. A refusal beats an out-of-memory kill. The host refuses to start when a cap is under
+one default guest (640 MiB; 64 pids) and refuses an existing `--parent-cgroup` that holds
+processes or a folder that is no sandbox's (cgroupfs holds no marker file, so it checks the
+shape). The byte math is int64. The default allows three default guests where 64 were allowed
+before; the largest guest never fits by default (docs/agents.md, docs/releases/README.md). No
+reload: the host reads its flags once.
 RFC 0030's run-lifecycle design (PR #1464) owns the wider lifecycle and is not edited here.
 
-Built: parentcap.go (`guestLimitMiB`, `admit`, `writeParentLimits`), the Config fields and
+Built: parentcap.go (`guestLimitMiB`, `checkParentCaps`, `admit`, `checkParentGroup`, `writeParentLimits`), the Config fields and
 validation, the flags, the reason mapping in src/agent/sandboxed.go, docs/agents.md. Tests run on
 the Mac against a fake cgroup directory; not proven on a live host.

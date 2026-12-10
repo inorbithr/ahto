@@ -155,7 +155,7 @@ type Event struct {
 // ReasonHostFull is the ErrorInfo reason of a sandbox the host refuses because the guests
 // already running, with this one, would pass the host's total memory cap
 // (agents.dispatch.firecracker.parent_memory_mib).
-const ReasonHostFull = "SANDBOX_HOST_FULL"
+const ReasonHostFull = "sandbox_host_full"
 
 // ErrHostFull is what a FullError matches with errors.Is.
 var ErrHostFull = errors.New("sandbox: the host is full")

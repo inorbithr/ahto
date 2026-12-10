@@ -63,9 +63,9 @@ func TestHostFullStatus(t *testing.T) {
 		t.Fatalf("code %v", st.Code())
 	}
 	for _, d := range st.Details() {
-		if i, ok := d.(*errdetails.ErrorInfo); ok && i.Reason == "SANDBOX_HOST_FULL" {
+		if i, ok := d.(*errdetails.ErrorInfo); ok && i.Reason == "sandbox_host_full" {
 			return
 		}
 	}
-	t.Fatal("no ErrorInfo with reason SANDBOX_HOST_FULL")
+	t.Fatal("no ErrorInfo with reason sandbox_host_full")
 }
