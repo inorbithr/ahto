@@ -78,6 +78,8 @@ ahto_units:
   - ahto-bench-fresh.timer
   - ahto-bundle.service
   - ahto-bundle.timer
+  - ahto-health-probe.service
+  - ahto-health-probe.timer
   - ahto-apt-probe.service
   - ahto-apt-probe.timer
   - ahto-self-review.service
@@ -102,6 +104,7 @@ ahto_timers_enabled:
   - ahto-advisories.timer
   - ahto-speed.timer
   - ahto-bundle.timer
+  - ahto-health-probe.timer
 
 # --- what the role manages (turn off what you manage elsewhere) ---
 ahto_manage_packages: true
@@ -121,3 +124,4 @@ ahto_packages:
   - time
   - python3
   - jq
+  - curl
