@@ -33,9 +33,7 @@ import (
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
 	"github.com/inorbithr/ahto/src/secscan"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // ModelAPIHost is the Anthropic API host, the default model host of a sandboxed run. A run
@@ -660,12 +658,7 @@ func (r sandboxRun) mcpRoute(ctx context.Context) (*egress.Handler, error) {
 
 // hostFullStatus is the refusal of a run whose sandbox would pass the sandbox host's total
 // memory cap: ResourceExhausted with an ErrorInfo whose reason is sandbox.ReasonHostFull, so
-// a caller tests the reason and sees a refusal, not an out-of-memory kill. It follows the
-// reasonStatus convention of src/source (the shared helper of PR #1462 is not in main).
+// a caller tests the reason and sees a refusal, not an out-of-memory kill.
 func hostFullStatus(err error) error {
-	st := status.New(codes.ResourceExhausted, words.Printable(err.Error()))
-	if d, derr := st.WithDetails(&errdetails.ErrorInfo{Reason: sandbox.ReasonHostFull, Domain: "ahto"}); derr == nil {
-		st = d
-	}
-	return st.Err()
+	return protocol.ReasonStatus(codes.ResourceExhausted, sandbox.ReasonHostFull, words.Printable(err.Error()), nil)
 }
