@@ -63,6 +63,7 @@ import {
   type Pick,
   type Ref,
   type Schema,
+  tablesNote,
 } from "../query-data.ts";
 import { askQuery, getSchema, unserved, type QueryAnswer } from "../source.ts";
 import { num } from "./lenses.tsx";
@@ -263,7 +264,7 @@ export function QueryDesigner() {
                 say={say}
               />
             ) : (
-              <Note>{sch.error ? `The lake's tables could not be read: ${sch.error}` : "Reading the lake's tables…"}</Note>
+              <Note>{sch.error ? tablesNote(sch.error) : "Reading the lake's tables…"}</Note>
             )}
           </Panel>
           <Panel
