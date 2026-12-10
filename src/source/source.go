@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -1025,7 +1024,7 @@ func StatusOf(err error) error {
 	case errors.Is(err, syncer.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, syncer.ErrLocalRefused):
-		return status.Error(codes.PermissionDenied, err.Error())
+		return reasonStatus(codes.PermissionDenied, protocol.ReasonFolderOnRemote, err.Error(), nil)
 	case errors.Is(err, syncer.ErrQueueFull):
 		return status.Error(codes.ResourceExhausted, err.Error())
 	case errors.Is(err, syncer.ErrBusy):
@@ -1047,11 +1046,7 @@ func notFoundStatus(reason, msg string, md map[string]string) error {
 // reasonStatus is a status of code with an ErrorInfo detail: the reason and the metadata a
 // program tests instead of the message.
 func reasonStatus(code codes.Code, reason, msg string, md map[string]string) error {
-	st := status.New(code, msg)
-	if d, err := st.WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: "ahto", Metadata: md}); err == nil {
-		st = d
-	}
-	return st.Err()
+	return protocol.ReasonStatus(code, reason, msg, md)
 }
 
 // ambiguousStatus is the InvalidArgument answer for a name that matches more than one

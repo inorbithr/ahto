@@ -66,6 +66,9 @@ func TestRemoteWriteRule(t *testing.T) {
 			if got := status.Code(err) == codes.PermissionDenied; got != tc.refuse {
 				t.Errorf("refused %v, want %v (%v)", got, tc.refuse, err)
 			}
+			if want := map[bool]string{true: ReasonWriteToken, false: ReasonRemoteWrite}[tc.set.WriteToken != ""]; tc.refuse && reasonOf(err) != want {
+				t.Errorf("refusal reason %q, want %q", reasonOf(err), want)
+			}
 			if tc.refuse && tc.set.WriteToken == "" && !strings.Contains(err.Error(), "sign-in") {
 				t.Errorf("the refusal does not name the fix: %v", err)
 			}
