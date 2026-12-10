@@ -472,6 +472,13 @@ Decided and built:
   way (it excludes `-peer`). Each record carries `phases`: seconds for fetch (the tree's making), boot,
   copy_in (copies and unpack), agent, patch_out and grade.
 
+Hardening, 2026-12-10 (an independent security read of #1454, follow-up PR): `localFix` always
+derives a cancelable context and cancels it on return, so a reader that stops with `Timeout` 0 cannot
+hold the VM; `LocalRunner.Run` resets its last phases at the start, so a failed run does not report the
+one before it; `OpenLocalRunner` requires the sandbox host socket to be a Unix socket owned by root
+(`Lstat`: a symlink, a non-socket or another owner is refused with a clear error). The root-owned
+positive case is tested only when the test runs as root.
+
 Not proven: the real measurement needs a Linux host with KVM and runs only when the coordinator allows
 host runs (through `scripts/scratch-run.sh`). Whether a real model run inside the VM is within the
 subscription terms is open with the owner; the run needs `CLAUDE_CODE_OAUTH_TOKEN` or an API key.

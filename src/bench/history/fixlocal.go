@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"time"
@@ -28,7 +29,7 @@ type FixLocal struct {
 	// HostSocket is the socket of the sandbox host (`ahto sandbox host`), the provider.
 	HostSocket string
 	// Runner is the runner; tests set it, empty opens HostSocket.
-	Runner *agent.LocalRunner
+	Runner LocalStreamer
 }
 
 // Phases is the wall time of each phase of one local run, in seconds.
@@ -51,11 +52,34 @@ func OpenLocalRunner(ctx context.Context, s agent.Settings, socket string, fetch
 	if err := ready(); err != nil {
 		return nil, fmt.Errorf("%w: %w", agent.ErrNoSandbox, err)
 	}
+	if err := checkHostSocket(socket); err != nil {
+		return nil, err
+	}
 	p, err := firecracker.NewRemote(ctx, socket)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", agent.ErrNoSandbox, err)
 	}
 	return agent.NewLocalRunner(s, agent.LocalSandbox{Provider: p, Fetch: fetch})
+}
+
+// checkHostSocket requires the sandbox host's socket to be a Unix socket owned by root: the
+// host runs VMs for whoever reaches it, so a path anyone could have made is refused. A
+// symlink is refused too (Lstat does not follow it).
+func checkHostSocket(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("%w: sandbox host socket: %w", agent.ErrNoSandbox, err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("sandbox host socket %s is a symlink: refused", path)
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("sandbox host socket %s is not a Unix socket: refused", path)
+	}
+	if !ownedByRoot(fi) {
+		return fmt.Errorf("sandbox host socket %s is not owned by root: refused", path)
+	}
+	return nil
 }
 
 // archiveFrom is a Fetch of the tree of commit in the git directory src, as a tar with no
@@ -148,11 +172,15 @@ func (b *bench) setupFixLocal(ctx context.Context, ts []Task) error {
 // fix family's own gradeFix, and rec filled from what came back, phases included. An error is
 // infra (not recorded).
 func (b *bench) localFix(ctx context.Context, rec Record, t Task) (Record, error) {
+	// Always cancelable: the cancel on return stops the run's goroutine and destroys the VM,
+	// even when Timeout is 0 and the reader stopped early.
+	var cancel context.CancelFunc
 	if b.f.Timeout > 0 {
-		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, b.f.Timeout)
-		defer cancel()
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
 	}
+	defer cancel()
 	start := time.Now()
 	mir := mirrorOf(b.f.Lake, t).dir
 	res, ph, err := RunFixLocal(ctx, FixLocalRun{

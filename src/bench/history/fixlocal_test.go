@@ -3,10 +3,14 @@ package history
 import (
 	"context"
 	"errors"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/agent"
@@ -74,5 +78,70 @@ func TestOpenLocalRunnerRefusesWithoutKVM(t *testing.T) {
 	_, err := OpenLocalRunner(t.Context(), s, filepath.Join(t.TempDir(), "host.sock"), nil)
 	if !errors.Is(err, agent.ErrNoSandbox) || !strings.Contains(err.Error(), "KVM") {
 		t.Errorf("err %v, want ErrNoSandbox naming KVM", err)
+	}
+}
+
+// ctxStreamer is a LocalStreamer whose run fails at once and keeps the context it was given.
+type ctxStreamer struct {
+	fakeRuns
+	ctx context.Context
+}
+
+func (c *ctxStreamer) Phases() agent.Phases { return agent.Phases{} }
+func (c *ctxStreamer) Run(ctx context.Context, in *agentv1.RunRequest, o ...grpc.CallOption) (grpc.ServerStreamingClient[agentv1.RunResponse], error) {
+	c.ctx = ctx
+	return c.fakeRuns.Run(ctx, in, o...)
+}
+
+// TestLocalFixReleasesTheRun: with Timeout 0 the run's context is still canceled when localFix
+// returns, so a reader that stopped early cannot hold the VM.
+func TestLocalFixReleasesTheRun(t *testing.T) {
+	r := &ctxStreamer{fakeRuns: fakeRuns{err: errors.New("stop")}}
+	b := &bench{local: &FixLocal{Runner: r}, clones: map[string]string{}}
+	if _, err := b.localFix(t.Context(), Record{}, Task{Commit: "c"}); err == nil {
+		t.Fatal("want the run's error")
+	}
+	if r.ctx == nil || r.ctx.Err() == nil {
+		t.Errorf("the run's context was not canceled (%v)", r.ctx)
+	}
+}
+
+// TestCheckHostSocket: a symlink, a regular file and a socket not owned by root are refused.
+// The accepted case (a root-owned socket) runs only as root.
+func TestCheckHostSocket(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "h.sock")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	file := filepath.Join(dir, "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "l.sock")
+	if err := os.Symlink(sock, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ path, want string }{
+		"symlink":   {link, "symlink"},
+		"file":      {file, "not a Unix socket"},
+		"not root":  {sock, "not owned by root"},
+		"not there": {filepath.Join(dir, "none"), "sandbox host socket"},
+	} {
+		if os.Getuid() == 0 && name == "not root" {
+			continue // a root test user owns it
+		}
+		if err := checkHostSocket(c.path); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err %v, want %q", name, err, c.want)
+		}
+	}
+	if os.Getuid() != 0 {
+		t.Log("skipped: the root-owned positive case needs root")
+		return
+	}
+	if err := checkHostSocket(sock); err != nil {
+		t.Errorf("root-owned socket refused: %v", err)
 	}
 }

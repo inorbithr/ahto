@@ -88,6 +88,9 @@ func (l *LocalRunner) Phases() Phases {
 // other fields mean nothing here: no gateway is served to the guest, so a run has the tree
 // and the model only.
 func (l *LocalRunner) Run(ctx context.Context, req *agentv1.RunRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[agentv1.RunResponse], error) {
+	l.mu.Lock()
+	l.last = Phases{} // a run that fails must not report the one before it
+	l.mu.Unlock()
 	if req.GetPrompt() == "" {
 		return nil, status.Error(codes.InvalidArgument, "give a prompt")
 	}
