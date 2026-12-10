@@ -73,9 +73,3 @@ Repeat calls answered in 1 to 5 ms in every setup.
   (`src/query/browse.go`); it now keeps a real name, and a repository no call has named is logged as
   `(unnamed repository)`, never an id. `TestHeadLoadStepsLogged` asserts total >= sum of steps and that no
   line names an id (#1427).
-- 2026-12-10: the demo restart on main eba14560 logged a head load of 128.8 s, 112.6 s of it the Rust step: `rust_lock_wait`
-  0.005 ms, `rust_count` 1.1 s, `rust_derive` 111.4 s (linux 42.4 s, ahto 38.1 s, node 31.6 s; trees with no `.rs` file 50 to
-  280 ms). The derive's cost followed the lake, not the tree. `rustHiddenSQL` now cuts `imports` and `symbols` to the
-  blob ids of the tree's `.rs` files (`rsb`, `rimp`, `rsym`) before any join; the derived rows are equal. Mac, three starts
-  each, six repositories, 474 MB lake: summed `rust_derive` 914, 575, 590 ms before; 512, 393, 410 ms after
-  (small-Rust trees about half). The demo's own number is for the next restart to say (Study 0007, #1427).
