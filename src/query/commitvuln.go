@@ -28,6 +28,11 @@ const (
 var Kinds = []string{KindDependency, KindCommit, KindSecret, KindDangerous, KindSensitive}
 
 // CodeKinds are the kinds a code scan (ScanCode) finds.
+// GradedKinds are the kinds the grade counts: every kind but the dangerous calls, which are
+// listed and not graded. GetPosture's graded_* fields and the Security page's ListFindings
+// read through this one list, so their totals cannot differ.
+var GradedKinds = []string{KindDependency, KindCommit, KindSecret, KindSensitive}
+
 var CodeKinds = []string{KindSecret, KindDangerous, KindSensitive}
 
 // CheckKinds says which of kinds is not a kind of finding.

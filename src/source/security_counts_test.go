@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
 // countsFixture syncs two small feeds and crawls a repository that pins one Go module in
@@ -154,4 +157,67 @@ func assertAsideAgrees(t *testing.T, f *fixtureServer, repo string, want map[str
 func TestPostureAsideByReason(t *testing.T) {
 	f, repo := countsFixture(t)
 	assertAsideAgrees(t, f, repo, map[string]int64{"tooling": 2})
+}
+
+// postureGradedFixture crawls a repository holding the given files and serves it.
+func postureGradedFixture(t *testing.T, files map[string]string) (f *fixtureServer, repo string) {
+	t.Helper()
+	w := gittest.Init(t)
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		gittest.Commit(t, w, p, files[p], p)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f = serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	return f, repos.GetRepositories()[0].GetId()
+}
+
+// assertGradedAgrees (#1470): GetPosture's graded count, fixable and severity facet are the
+// total, fixable and severities ListFindings returns over the graded kinds (what the Security
+// page reads); the plain findings keep counting the dangerous calls.
+func assertGradedAgrees(t *testing.T, f *fixtureServer, repo string, wantFindings, wantGraded int64) {
+	t.Helper()
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	var fl securityv1.ListFindingsResponse
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "kinds": query.GradedKinds}, &fl)
+	facets := func(fs []*securityv1.Facet) map[string]int64 {
+		m := map[string]int64{}
+		for _, x := range fs {
+			m[x.GetValue()] = x.GetCount()
+		}
+		return m
+	}
+	if p.GetFindings() != wantFindings || p.GetGradedFindings() != wantGraded || fl.GetTotal() != wantGraded ||
+		p.GetGradedFixable() != fl.GetFixable() || !maps.Equal(facets(p.GetGradedBySeverity()), facets(fl.GetSeverities())) {
+		t.Fatalf("posture findings %d graded %d fixable %d by severity %v; list total %d fixable %d severities %v; want %d and %d",
+			p.GetFindings(), p.GetGradedFindings(), p.GetGradedFixable(), p.GetGradedBySeverity(),
+			fl.GetTotal(), fl.GetFixable(), fl.GetSeverities(), wantFindings, wantGraded)
+	}
+}
+
+// TestPostureGraded (#1470): with dangerous calls, graded is below findings and equals the
+// graded ListFindings; without, graded equals findings.
+func TestPostureGraded(t *testing.T) {
+	fake := secscantest.Fake()
+	call := "package main\n\nimport \"os/exec\"\n\nfunc run(name string) { _ = exec.Command(name, \"-v\").Run() }\n"
+	f, repo := postureGradedFixture(t, map[string]string{
+		"config/settings.go": "package config\n\nconst token = \"" + fake["github-pat"] + "\"\n",
+		"cmd/run.go":         call,
+		"cmd/other.go":       strings.Replace(call, "func run", "func other", 1),
+	})
+	assertGradedAgrees(t, f, repo, 3, 1)
+	f, repo = postureGradedFixture(t, map[string]string{"config/settings.go": "package config\n\nconst token = \"" + fake["github-pat"] + "\"\n"})
+	assertGradedAgrees(t, f, repo, 1, 1)
 }
