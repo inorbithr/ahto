@@ -1353,6 +1353,11 @@ export const AgentService: GenService<{
    * instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
    * here follows it, and ends lost when the peer stops answering. The peer's refusals
    * come back with their status.
+   * The first message is a state event with the run's id. A local run sends it once the
+   * agent has started, so a refused local run keeps its error status. A run on a peer
+   * sends it before the peer is dialled, so after the first state event, failures (no
+   * route, a failed sign-in, a peer that declines) arrive as an error event: read the
+   * stream, not the status.
    *
    * @generated from rpc ahto.agent.v1.AgentService.Run
    */

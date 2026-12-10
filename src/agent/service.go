@@ -181,9 +181,6 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(),
 		Dir: req.GetDir(), MaxTurns: int(req.GetMaxTurns()),
 	}
-	if onState != nil {
-		onState(rec.ID(), stateEvent(rec, runs.Running, &State{Phase: PhaseStarting, Model: model}))
-	}
 	ch, err := a.Run(ctx, t)
 	switch {
 	case errors.Is(err, ErrDisabled):
@@ -196,6 +193,11 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 	if err != nil {
 		rec.refused(err)
 		return nil, "", err
+	}
+	// A local run announces itself only after the agent started, so a refused run keeps
+	// its plain error status (REST reads the first message before it writes headers).
+	if onState != nil {
+		onState(rec.ID(), stateEvent(rec, runs.Running, &State{Phase: PhaseStarting, Model: model}))
 	}
 	return rec.follow(ctx, t, name, ch), rec.ID(), nil
 }

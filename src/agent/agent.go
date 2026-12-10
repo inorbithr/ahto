@@ -134,7 +134,9 @@ const (
 	EventPatch = runs.KindPatch
 	// EventState says where the run is before the agent has said anything (State). Run
 	// sends it first, with the run's id; it is not an event of the run table, and Ask
-	// leaves it out.
+	// leaves it out. It shares its name with runs.KindState, the kind of the run table's
+	// event for a state transition; the two are different things (a stream message here, a
+	// stored row there) that happen to read "state".
 	EventState = runs.KindState
 )
 

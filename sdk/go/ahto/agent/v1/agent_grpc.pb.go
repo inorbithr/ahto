@@ -66,6 +66,11 @@ type AgentServiceClient interface {
 	// instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
 	// here follows it, and ends lost when the peer stops answering. The peer's refusals
 	// come back with their status.
+	// The first message is a state event with the run's id. A local run sends it once the
+	// agent has started, so a refused local run keeps its error status. A run on a peer
+	// sends it before the peer is dialled, so after the first state event, failures (no
+	// route, a failed sign-in, a peer that declines) arrive as an error event: read the
+	// stream, not the status.
 	Run(ctx context.Context, in *RunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunResponse], error)
 	// Runs an agent to its end and returns its final answer, its usage and every event of
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
@@ -230,6 +235,11 @@ type AgentServiceServer interface {
 	// instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
 	// here follows it, and ends lost when the peer stops answering. The peer's refusals
 	// come back with their status.
+	// The first message is a state event with the run's id. A local run sends it once the
+	// agent has started, so a refused local run keeps its error status. A run on a peer
+	// sends it before the peer is dialled, so after the first state event, failures (no
+	// route, a failed sign-in, a peer that declines) arrive as an error event: read the
+	// stream, not the status.
 	Run(*RunRequest, grpc.ServerStreamingServer[RunResponse]) error
 	// Runs an agent to its end and returns its final answer, its usage and every event of
 	// the run. Takes the same input and gives the same errors as Run; use it from a client

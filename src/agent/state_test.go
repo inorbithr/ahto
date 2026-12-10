@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/runs"
@@ -126,4 +128,88 @@ func TestDispatchStateEvents(t *testing.T) {
 	if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
 		t.Errorf("after the end: %v", err)
 	}
+}
+
+// failStream reads a Run stream that must be one state event then an error: the state
+// message first, then the error with the wanted code.
+func failStream(t *testing.T, stream grpc.ServerStreamingClient[agentv1.RunResponse], wantID bool, want codes.Code) {
+	t.Helper()
+	m, err := stream.Recv()
+	if err != nil || m.GetEvent().GetKind() != EventState || (m.GetRunId() != "") != wantID {
+		t.Fatalf("first message %v, %v", m, err)
+	}
+	if _, err := stream.Recv(); code(err) != want {
+		t.Errorf("then %v, want %v", err, want)
+	}
+}
+
+// TestRunRefusedKeepsItsStatus: a local run the agent refuses (here off) sends no state
+// event, so the stream starts with the error and REST answers with its HTTP status. The
+// refusal comes after the row exists: the row does not stay running.
+func TestRunRefusedKeepsItsStatus(t *testing.T) {
+	srv := NewServer(NewRegistry(testSettings("http://127.0.0.1:1"), Options{Version: "test"}))
+	st := openRuns(t)
+	srv.SetRuns(Runs{Store: st, Peer: "peer-a"})
+	stream, err := dial(t, srv).Run(context.Background(), &agentv1.RunRequest{Name: Mistral, Prompt: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := stream.Recv(); err == nil || code(err) != codes.FailedPrecondition {
+		t.Fatalf("first message %v, %v: want the refusal and no state event", m, err)
+	}
+	list, err := st.List(context.Background(), runs.Filter{})
+	if err != nil || len(list) != 1 || list[0].State == runs.Running {
+		t.Errorf("rows %v, %v", list, err)
+	}
+}
+
+// TestDispatchFailsAfterState: the state event goes out before the dial, so a dial that
+// fails, a sign-in that fails and a peer that declines each answer a state event and
+// then the error (a client reads the stream, not the status); with no run table the
+// state event has an empty run id.
+func TestDispatchFailsAfterState(t *testing.T) {
+	ctx := asPerson(context.Background(), "p-admin")
+	req := &agentv1.RunRequest{Name: Claude, Prompt: "fix it", On: "linux", RepoUrl: testRepo, Commit: testCommit}
+	noRoute := func(context.Context, DispatchPeer) (grpc.ClientConnInterface, func() error, error) {
+		return nil, nil, errors.New("no route")
+	}
+	t.Run("dial", func(t *testing.T) {
+		caller, _ := newCaller(t, acceptPeer{}, 0)
+		caller.dispatch.Dial = noRoute
+		stream, err := dial(t, caller).Run(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failStream(t, stream, true, codes.Unavailable)
+	})
+	t.Run("sign in", func(t *testing.T) {
+		caller, _ := newCaller(t, acceptPeer{}, 0)
+		caller.dispatch.SignIn = func(context.Context, grpc.ClientConnInterface, string) (string, error) {
+			return "", status.Error(codes.PermissionDenied, "no")
+		}
+		stream, err := dial(t, caller).Run(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failStream(t, stream, true, codes.PermissionDenied)
+	})
+	t.Run("peer declines", func(t *testing.T) {
+		caller, _ := newCaller(t, agentv1.UnimplementedAgentServiceServer{}, 0)
+		stream, err := dial(t, caller).Run(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failStream(t, stream, true, codes.Unimplemented)
+	})
+	t.Run("no run table", func(t *testing.T) {
+		s := testSettings("http://127.0.0.1:1")
+		s.Dispatch.Peers = map[string]DispatchPeer{"linux": {URL: "http://127.0.0.1:1", PeerID: testPeerID}}
+		caller := NewServer(NewRegistry(s, Options{Version: "test"}))
+		caller.SetDispatch(DispatchOptions{Dial: noRoute})
+		stream, err := dial(t, caller).Run(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failStream(t, stream, false, codes.Unavailable)
+	})
 }

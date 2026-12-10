@@ -181,6 +181,25 @@ agents:
 			if msg.Event.Kind != "state" || msg.RunID == "" || msg.Event.State.State != "running" || msg.Event.State.Phase != "starting" || msg.Event.State.Model != "m1" {
 				t.Errorf("the first SSE event: %s", first)
 			}
+			// A local run the agent refuses (mistral is off) keeps its HTTP status: no state
+			// line is written before the refusal, so the answer is a plain problem, not a 200.
+			if r := loopback(t, h, http.MethodPost, "/v1/agents/mistral/runs", `{"prompt":"x"}`); r.code != http.StatusBadRequest || strings.Contains(string(r.body), "event:") || strings.Contains(string(r.body), `"state"`) {
+				t.Errorf("a refused local run: %d %s", r.code, r.body)
+			}
+			// MCP agent_run is the collected messages: the first item is the state event.
+			mreq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/mcp",
+				strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_run","arguments":{"name":"ollama","prompt":"Say hello."}}}`))
+			mreq.RemoteAddr = "127.0.0.1:1234"
+			mreq.Header.Set("Content-Type", "application/json")
+			mreq.Header.Set("Accept", "application/json, text/event-stream")
+			mreq.Header.Set("Ahto-Write", testWriteToken)
+			mrec := httptest.NewRecorder()
+			h.ServeHTTP(mrec, mreq)
+			mbody := mrec.Body.String()
+			i, j := strings.Index(mbody, `\"kind\":\"state\"`), strings.Index(mbody, `\"kind\":\"prompt\"`)
+			if i < 0 || (j >= 0 && j < i) || !strings.Contains(mbody, "run_id") {
+				t.Errorf("agent_run did not put the state event first: %s", mbody)
+			}
 			if c := loopback(t, h, http.MethodGet, "/v1/agents/runs/nope", "").code; c != http.StatusNotFound {
 				t.Errorf("a missing run: %d", c)
 			}

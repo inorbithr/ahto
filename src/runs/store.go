@@ -183,7 +183,9 @@ type Event struct {
 	Text  string
 }
 
-// KindState is the kind of the event a transition adds.
+// KindState is the kind of the event a transition adds to the run table. The stream
+// event kind "state" of the agent service (agent.EventState) is another thing: a message
+// with the run's id, never stored as a row.
 const KindState = "state"
 
 // New is what a new run is made from.
