@@ -47,21 +47,19 @@ used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
 
 ```json
 {
-  "name": "function_call",
+  "name": "explain_symbol",
   "arguments": {
-    "name": "explain_symbol",
     "repository": "<id>",
-    "args": {
-      "name": "cleanListing"
-    }
+    "name": "cleanListing"
   }
 }
 ```
 
-One answer, 22 rows in 7 sections (shortened here), measured at 55 to 88 ms on a first call:
+One answer, 22 rows in 7 sections (shortened here), measured at 106 to 251 ms on a first call:
 
 ```text
 definition  internal/cmd/weave/weave.go:243  function (text string) string (33 lines)
+doc         internal/cmd/weave/weave.go:241  cleanListing removes entirely blank leading and trailing lines from text, and removes n leading tabs.
 caller      internal/cmd/weave/weave.go:186  main
 callee      internal/cmd/weave/weave.go:252  leadingTabs
 history     7f05d217867b                     2025-09-15  internal/cmd/weave: print two levels of headings in TOC
@@ -69,8 +67,30 @@ owner       Rob Findley                      3 changes, last 2025-09-15
 co_change   gotypes/weave.go                 1 of 7 commits that changed it
 ```
 
-Tests come as `test` rows; this symbol has none. Measured on `golang/example` (76 commits),
-loopback, an Apple M4 Pro, with ahto v0.1.4-31-gc1e364c ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
+The full answer has 5 callees, 7 history rows, 3 owners and 4 co-changes. A symbol that
+has tests, references or a security fix in its file also gets `test`, `reference` and
+`security` rows; this one has none.
+
+The same way, the tests to run for a changed file are one call, `relevant_tests`
+(measured at 104 ms on a first call):
+
+```json
+{
+  "name": "relevant_tests",
+  "arguments": {
+    "repository": "<id>",
+    "paths": "hello/reverse/reverse.go"
+  }
+}
+```
+
+```text
+hello/reverse/example_test.go:14  ExampleString  calls String  go test ./hello/reverse -run '^ExampleString$'
+hello/reverse/reverse_test.go:17  TestString     calls String  go test ./hello/reverse -run '^TestString$'
+```
+
+Measured on `golang/example` (76 commits), loopback, on a Mac that was busy with other work
+(load average about 125), with ahto v0.2.2 ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
 
 Status: open source and in active development. Commands, tables and settings can still
 change between releases.
@@ -91,7 +111,7 @@ ahto serve                                           # the web app at http://127
 These are the commands most people need. [Getting started](docs/getting-started.md) is the same path
 with each step explained: install (also with Homebrew, apt and the Windows installer), add a repository,
 open the web app, connect a coding agent. Start with `ahto setup`: without it your coding agents do not
-see ahto. It registers the MCP server with Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code
+see ahto. It registers the MCP server with Claude Code, Codex, Grok Build, Gemini CLI, Antigravity, Cursor and VS Code
 and installs the `ahto-mcp` skill (`--dry-run` changes nothing); [the MCP page](docs/mcp.md) says what
 the tools do. SQL stays one command away: `ahto query sql "select count(*) from commits"`
 ([querying](docs/querying.md)). Every other command is in [commands](docs/commands.md);
