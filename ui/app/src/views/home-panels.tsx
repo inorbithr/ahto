@@ -30,6 +30,7 @@ import {
   LEVELS,
   LEVEL_TEXT,
   OLDER_SERVER_TEXT,
+  UNKNOWN_STATUS_TEXT,
   gatewayChecks,
   postureNumbers,
   postureView,
@@ -317,18 +318,22 @@ function KStatus({ repos }: { repos: RepoLake[] }) {
   // The gateway's status per repository; the worst across repositories is the only thing decided here. A
   // repository on an older server has no status: counted apart, never as "not checked".
   const older = views.filter((v) => v.kind === "older").length;
+  const unknown = views.filter((v) => v.kind === "unknown").length;
+  // Every repository's read failed: say so, never "No repository checked yet" (the read-failed text, api.ts readError).
+  const failed = (all.data ?? []).filter((x) => x.error);
+  const allFailed = !!all.data?.length && failed.length === all.data.length;
   const known = views.filter((v) => v.kind === "status");
   const levels = known.map((v) => v.level);
   const notice = feedPosture(all.data);
   const level: Level = levels.length ? worstOf(levels) : "unchecked";
   const spread = LEVELS.map((l) => [l, levels.filter((x) => x === l).length] as const).filter(([, n]) => n);
-  const word = levels.length ? LEVEL_TEXT[level] : older ? OLDER_SERVER_TEXT : "—";
+  const word = levels.length ? LEVEL_TEXT[level] : allFailed ? "Not read" : older ? OLDER_SERVER_TEXT : unknown ? UNKNOWN_STATUS_TEXT : "—";
   return (
     <Kpi
       label="Security status"
       value={all.data ? word : "…"}
       level={all.data ? level : undefined}
-      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? (older ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
+      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? (allFailed ? failed[0].error : older || unknown ? "" : "No repository checked yet") : "Reading the postures", older ? `${older} on a server older than the page` : "", unknown ? `${unknown} with a status this page does not know` : "", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );

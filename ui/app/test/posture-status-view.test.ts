@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { create } from "@bufbuild/protobuf";
 import { CheckLevel, GetPostureResponseSchema, PostureStatus } from "../src/gen/ahto/security/v1/security_pb.ts";
-import { badgeText, gatewayChecks, OLDER_SERVER_TEXT, postureView } from "../src/security-data.ts";
+import { badgeText, gatewayChecks, OLDER_SERVER_TEXT, postureView, UNKNOWN_STATUS_TEXT } from "../src/security-data.ts";
 
 type Case = { name: string; status: "looks_safe" | "needs_attention" | "not_checked"; status_check: string };
 const table: { cases: Case[] } = JSON.parse(readFileSync(new URL("../../../testdata/posture-status-cases.json", import.meta.url), "utf8"));
@@ -105,4 +105,24 @@ test("a gateway that sends no status (older than the page) reads differently fro
 test("no response yet reads Checking, and a failed read says so", () => {
   assert.deepEqual([postureView(null).kind, postureView(null).word], ["reading", "Checking…"]);
   assert.deepEqual([postureView(null, "boom").kind, postureView(null, "boom").word], ["error", "Not read"]);
+});
+
+test("a status the page does not know is its own state: absent and UNSPECIFIED stay 'older server', never looks safe", () => {
+  const absent = postureView(create(GetPostureResponseSchema, {}));
+  const unspecified = postureView(create(GetPostureResponseSchema, { status: PostureStatus.UNSPECIFIED }));
+  assert.equal(absent.kind, "older");
+  assert.equal(unspecified.kind, "older");
+  assert.equal(unspecified.word, OLDER_SERVER_TEXT);
+  for (const status of [99, 4, -1]) {
+    const v = postureView(create(GetPostureResponseSchema, { status: status as PostureStatus, grade: 1 }));
+    assert.equal(v.kind, "unknown", String(status));
+    assert.equal(v.word, UNKNOWN_STATUS_TEXT);
+    assert.equal(v.word, "Status not recognised");
+    assert.equal(v.level, "unchecked");
+    assert.match(v.cause.full, /does not know this status yet; update the page/);
+    assert.notEqual(v.word, "Looks safe");
+    assert.notEqual(v.level, "good");
+    assert.notEqual(v.word, OLDER_SERVER_TEXT);
+    assert.doesNotMatch(badgeText(v), /Looks safe|older server/);
+  }
 });

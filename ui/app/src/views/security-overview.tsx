@@ -20,6 +20,7 @@ import {
   feedNotice,
   FINDING_KINDS,
   OLDER_SERVER_TEXT,
+  UNKNOWN_STATUS_TEXT,
   type PostureView,
   int,
   kindCounts,
@@ -295,7 +296,7 @@ export function Verdict({ posture: p, view, base }: { posture: GetPostureRespons
     <FeedsBanner posture={p} />
       <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="flex items-center gap-4">
-          <StatusMark level={s.level} size={84} label={view.kind === "older" ? view.word : undefined} />
+          <StatusMark level={s.level} size={84} label={view.kind === "older" || view.kind === "unknown" ? view.word : undefined} />
           {checks.length ? <SafetyRing checks={checks} level={s.level} size={118} /> : null}
         </div>
         <div className="flex min-w-0 flex-col justify-center gap-1.5">
@@ -304,10 +305,15 @@ export function Verdict({ posture: p, view, base }: { posture: GetPostureRespons
             {verdict(view)}
           </span>
           <span className="text-[13px] text-pretty">
-            {!p ? (view.kind === "error" ? view.cause.full : "Reading this commit's manifests…") : view.kind === "older" ? view.cause.full : p.gradeReason ? `${p.gradeReason}.` : null}
+            {!p ? (view.kind === "error" ? view.cause.full : "Reading this commit's manifests…") : view.kind === "older" || view.kind === "unknown" ? view.cause.full : p.gradeReason ? `${p.gradeReason}.` : null}
           </span>
           <span className="text-muted-foreground text-[12px]">
-            {view.kind === "older" ? "no checks sent" : `${s.ran} of ${s.total} checks ran · the gateway's status is the worst of them`} · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
+            {view.kind === "reading" || view.kind === "error" ? null : (
+              <>
+                {view.kind === "older" || !s.total ? "no checks sent" : view.kind === "unknown" ? `${s.ran} of ${s.total} checks ran` : `${s.ran} of ${s.total} checks ran · the gateway's status is the worst of them`} ·{" "}
+              </>
+            )}
+            {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
           </span>
         </div>
         {checks.length ? <ul className="flex flex-col divide-y overflow-hidden rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
@@ -421,6 +427,7 @@ export function PostureKpis({
 function verdict(view: PostureView) {
   const { level, counts } = view;
   if (view.kind === "older") return OLDER_SERVER_TEXT;
+  if (view.kind === "unknown") return UNKNOWN_STATUS_TEXT;
   if (view.kind === "reading") return "Checking…";
   if (view.kind === "error") return view.word;
   if (level === "risk") return `Needs attention: ${counts.risk} ${counts.risk === 1 ? "check fails" : "checks fail"}`;

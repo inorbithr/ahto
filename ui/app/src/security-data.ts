@@ -286,10 +286,11 @@ export function gatewayChecks(p: { checks: readonly { key: string; name: string;
 
 /** What the page says about GetPosture's status. `kind` tells four states apart:
  *  - reading: no answer yet; error: the read failed;
- *  - older: the gateway answered but sends no status (a server older than the page): never read as "Not checked yet";
+ *  - older: the gateway answered but sends no status (absent, or POSTURE_STATUS_UNSPECIFIED, the zero value): never read as "Not checked yet";
+ *  - unknown: a status value this page does not know (a newer gateway): neutral, never "Looks safe";
  *  - status: the gateway's own status (looks safe, needs attention, or its own "not checked"). */
 export type PostureView = {
-  kind: "reading" | "error" | "older" | "status";
+  kind: "reading" | "error" | "older" | "unknown" | "status";
   level: Level;
   word: string;
   /** The bare name of the check behind a needs-attention status ("Ownership", "2 checks"), and the title and aria text. */
@@ -304,6 +305,9 @@ const OLDER_SERVER_CAUSE = {
   label: "older server",
   full: "This server is older than the page: it does not send the security status. Update the gateway to see it.",
 };
+
+export const UNKNOWN_STATUS_TEXT = "Status not recognised";
+const UNKNOWN_STATUS_CAUSE = { label: "", full: "This page does not know this status yet; update the page." };
 
 /** The badge's text: the word, then " · " and the cause when there is one. */
 export const badgeText = (v: Pick<PostureView, "word" | "cause">): string => (v.cause.label ? `${v.word} · ${v.cause.label}` : v.word);
@@ -325,8 +329,10 @@ export function postureView(p: GetPostureResponse | null, error?: string | null)
     }
     case PostureStatus.NOT_CHECKED:
       return { ...base, kind: "status", level: "unchecked", word: LEVEL_TEXT.unchecked, cause: none };
-    default:
+    case PostureStatus.UNSPECIFIED:
       return { ...base, kind: "older", level: "unchecked", word: OLDER_SERVER_TEXT, cause: OLDER_SERVER_CAUSE };
+    default:
+      return { ...base, kind: "unknown", level: "unchecked", word: UNKNOWN_STATUS_TEXT, cause: UNKNOWN_STATUS_CAUSE };
   }
 }
 

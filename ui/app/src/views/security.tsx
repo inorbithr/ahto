@@ -201,7 +201,7 @@ export default function Security({ here }: { here: At }) {
       tabs={tabs}
       badge={
         <span
-          className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level], view.kind === "older" && "border-dashed")}
+          className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level], view.kind === "older" && "border-dashed", view.kind === "unknown" && "border-dotted")}
           title={cause.full || undefined}
           data-status={view.kind}
           aria-label={cause.full ? `${view.word}. ${cause.full}` : undefined}
