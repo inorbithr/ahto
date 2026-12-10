@@ -3194,7 +3194,11 @@ type ListFindingsRequest struct {
 	Kinds []string `protobuf:"bytes,12,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// List the findings set aside (in tests, examples, generator folders, vendored
 	// copies) instead of the product's.
-	Aside         bool `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
+	Aside bool `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
+	// With aside set: only the findings set aside for this reason, one of the values of
+	// Finding.aside and GetPostureResponse.aside_by_reason (tests, examples, tooling, vendored,
+	// suppressed_in_code, reviewed). Empty means every reason. Ignored when aside is not set.
+	AsideReason   string `protobuf:"bytes,14,opt,name=aside_reason,json=asideReason,proto3" json:"aside_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3318,6 +3322,13 @@ func (x *ListFindingsRequest) GetAside() bool {
 		return x.Aside
 	}
 	return false
+}
+
+func (x *ListFindingsRequest) GetAsideReason() string {
+	if x != nil {
+		return x.AsideReason
+	}
+	return ""
 }
 
 // Finding is one thing wrong in a repository at a commit.
@@ -4486,7 +4497,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\n" +
 	"ecosystems\x18\x06 \x03(\v2\x17.ahto.security.v1.FacetR\n" +
 	"ecosystems\x12\x14\n" +
-	"\x05aside\x18\a \x01(\x03R\x05aside\"\xb1\x03\n" +
+	"\x05aside\x18\a \x01(\x03R\x05aside\"\xd4\x03\n" +
 	"\x13ListFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
@@ -4503,7 +4514,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\n" +
 	"page_token\x18\v \x01(\tR\tpageToken\x12\x14\n" +
 	"\x05kinds\x18\f \x03(\tR\x05kinds\x12\x14\n" +
-	"\x05aside\x18\r \x01(\bR\x05aside\"\x87\x06\n" +
+	"\x05aside\x18\r \x01(\bR\x05aside\x12!\n" +
+	"\faside_reason\x18\x0e \x01(\tR\vasideReason\"\x87\x06\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x126\n" +

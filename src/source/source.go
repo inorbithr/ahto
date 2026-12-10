@@ -562,7 +562,9 @@ func (s *Server) warmHeads(st *state) {
 		defer sumMu.Unlock()
 		s.logger.Info().Int("repositories", len(repos)).Dur("took", time.Since(loadStart)).
 			Dur("resolve_heads", sums["resolve_heads"]).Dur("chain", sums["chain"]).
-			Dur("head_reach", sums["head_reach"]).Dur("rust", sums["rust"]).Msg("source: head load steps")
+			Dur("head_reach", sums["head_reach"]).Dur("rust", sums["rust"]).
+			Dur("rust_lock_wait", sums["rust_lock_wait"]).Dur("rust_count", sums["rust_count"]).Dur("rust_derive", sums["rust_derive"]).
+			Msg("source: head load steps")
 	}()
 	err := st.engine.ResolveHeads(ctx, repos)
 	step("resolve_heads", "", time.Since(start))

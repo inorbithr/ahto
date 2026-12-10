@@ -135,6 +135,19 @@ func assertAsideAgrees(t *testing.T, f *fixtureServer, repo string, want map[str
 		t.Fatalf("posture by reason %v (sum %d, aside %d), list by aside %v (total %d), want %v",
 			got, sum, p.GetAside(), listed, fl.GetTotal(), want)
 	}
+	// Each reason's count is the total ListFindings gives for that reason, every kind, through the server.
+	for reason, n := range got {
+		var one securityv1.ListFindingsResponse
+		f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "aside": {"true"}, "aside_reason": {reason}, "page_size": {"500"}}, &one)
+		if one.GetTotal() != n {
+			t.Fatalf("aside_reason=%s lists a total of %d, posture counts %d", reason, one.GetTotal(), n)
+		}
+		for _, x := range one.GetFindings() {
+			if x.GetAside() != reason {
+				t.Fatalf("aside_reason=%s lists a finding set aside as %q", reason, x.GetAside())
+			}
+		}
+	}
 }
 
 // TestPostureAsideByReason (#1425): a dependency set aside as tooling is counted under its reason.

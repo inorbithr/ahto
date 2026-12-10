@@ -726,7 +726,10 @@ func sortFindings(match []query.Finding, order securityv1.FindingOrder) {
 // findingFilter reads the filters ListFindings and StreamFindings share, but the ecosystem.
 func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, error) {
 	ff := query.FindingFilter{KEVOnly: req.GetKevOnly(), FixableOnly: req.GetFixableOnly(),
-		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Aside: req.GetAside()}
+		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Aside: req.GetAside(), AsideReason: req.GetAsideReason()}
+	if !ff.Aside {
+		ff.AsideReason = "" // a reason picks among the set-aside findings only
+	}
 	if v := req.GetSeverityMin(); v != securityv1.Severity_SEVERITY_UNSPECIFIED {
 		ff.SeverityMin = severityName(v)
 	}

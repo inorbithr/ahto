@@ -136,6 +136,9 @@ Second review fixes (2026-12-10):
   `resolve_heads`, `chain`, `head_reach` or `rust`, plus `repository` and `took`) and one `source: head load steps`
   line per start with the total and the per-step sums. They measure where the demo's restart time goes before any
   cache is built (#1427, #1422). No behaviour change; the graph load is inside `chain` and `head_reach`.
+- 2026-12-10: the `rust` step also logs `rust_lock_wait`, `rust_count` and `rust_derive` per repository (and their sums in
+  the summary line), and a tree with no `.rs` file no longer reads `parse_status` (Study 0007, "Why the Rust head-load step
+  cost 38 to 48 s", #1427, #1429).
 - 2026-12-10: the demo's first restart with these lines showed two defects, both fixed. (1) The summary's `took`
   (127403 ms) equalled the rust step's sum while `heads ready` said 145219 ms: `warmHeads` reuses `start` per
   phase, so the total ran from the rust phase; it now runs from the start of the head load (`loadStart`,

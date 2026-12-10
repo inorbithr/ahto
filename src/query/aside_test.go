@@ -130,3 +130,21 @@ func TestAsideByReasonSumsToTheTotal(t *testing.T) {
 		}
 	}
 }
+
+// TestAsideReasonFilter (#1425): with Aside set, AsideReason keeps only the findings set aside for that
+// reason, so each count of GetPosture.aside_by_reason opens exactly its own list; empty keeps every reason.
+func TestAsideReasonFilter(t *testing.T) {
+	fs := []Finding{{}, {Aside: filerole.AsideTests}, {Aside: filerole.AsideTests}, {Aside: AsideReviewed}, {Aside: AsideSuppressedInCode}}
+	for reason, want := range map[string]int{"": 4, filerole.AsideTests: 2, AsideReviewed: 1, AsideSuppressedInCode: 1, filerole.AsideExamples: 0} {
+		ff := FindingFilter{Aside: true, AsideReason: reason}
+		n := 0
+		for i := range fs {
+			if ff.Keep(&fs[i]) {
+				n++
+			}
+		}
+		if n != want {
+			t.Errorf("reason %q lists %d, want %d", reason, n, want)
+		}
+	}
+}
