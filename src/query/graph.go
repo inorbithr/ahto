@@ -37,10 +37,22 @@ type reached struct {
 func (s *reached) has(id int32) bool { return s.bits[id>>6]&(1<<(id&63)) != 0 }
 
 // graphLocked returns the repository's commit graph, loading it on first use. r.mu is held.
+// The graph is the engine's, shared by every Repo of the same repository and snapshot, and a
+// kept copy of it on disk stands in for the lake read (graphcache.go).
 func (r *Repo) graphLocked(ctx context.Context) (*graph, error) {
 	if r.g != nil {
 		return r.g, nil
 	}
+	g, err := r.e.graphOf(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	r.g = g
+	return g, nil
+}
+
+// loadGraph reads the repository's commit graph from the lake.
+func (r *Repo) loadGraph(ctx context.Context) (*graph, error) {
 	g := &graph{ids: map[string]int32{}, more: map[int32][]int32{}}
 	intern := func(o string) int32 {
 		if id, ok := g.ids[o]; ok {
@@ -73,7 +85,6 @@ WHERE rc.repo_id = ?`, []any{r.Row.RepoID}, func(row []any) error {
 	if err != nil {
 		return nil, err
 	}
-	r.g = g
 	return g, nil
 }
 
