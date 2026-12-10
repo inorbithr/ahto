@@ -62,3 +62,11 @@ Repeat calls answered in 1 to 5 ms in every setup.
   `resolve_heads`, `chain`, `head_reach` or `rust`, plus `repository` and `took`) and one `source: head load steps`
   line per start with the total and the per-step sums. They measure where the demo's restart time goes before any
   cache is built (#1427, #1422). No behaviour change; the graph load is inside `chain` and `head_reach`.
+- 2026-12-10: the demo's first restart with these lines showed two defects, both fixed. (1) The summary's `took`
+  (127403 ms) equalled the rust step's sum while `heads ready` said 145219 ms: `warmHeads` reuses `start` per
+  phase, so the total ran from the rust phase; it now runs from the start of the head load (`loadStart`,
+  `src/source/source.go`). (2) One `head_reach` line named a repository by its id: `Engine.revOids` opens the
+  repository with `DisplayName: id`, and `Engine.Repo` stored that over the real name in `names`
+  (`src/query/browse.go`); it now keeps a real name, and a repository no call has named is logged as
+  `(unnamed repository)`, never an id. `TestHeadLoadStepsLogged` asserts total >= sum of steps and that no
+  line names an id (#1427).
