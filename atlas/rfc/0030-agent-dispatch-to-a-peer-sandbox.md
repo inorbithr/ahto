@@ -1390,3 +1390,174 @@ CLI (a `headersHelper` that signs in, per-agent file shapes), while `claudeMCP` 
 run-scoped JSON document with a static header; they share no output. `privateMCPConfig` (host
 temp file, 0600) is not used either: the guest's argv is the guest's own and the token is the
 route's, good for nothing after the run. Live check is chunk 5.
+
+## Update 2026-12-10: early accepted event, watch by run id, cancel with a kept patch (study 0066, refs 1253)
+
+Design only. No code, no proto change and no run in this section. Read at origin/main d8271963 (2026-12-10); open PR #1462 (ErrorInfo reasons, issue 1387) read the same day.
+
+### What was asked
+
+Study 0066 maps how a terminal program starts and watches an agent run in a peer's microVM. The terminal side answered (technical answers only): it speaks REST with server-sent events (HTTP/1.1, no gRPC, Connect or WebSocket library); it needs no PTY for a first version, only line events and a final patch; it runs on the Mac and always talks to a loopback gateway (a remote one through an ssh tunnel); a repository URL plus a commit is a good unit of work; a run must survive the terminal going away and a new connection must attach by run id and read events from a position; a stop must end as `cancelled` and keep the partial patch; MCP in the VM is useful but not first; whole messages are enough. It also wants an early `accepted` event with the run id, and usage events with tokens and cost. Three small changes follow, each its own later PR with tests, REST and SSE first-class in each: (A) an early state event, (B) a run that outlives its caller and `WatchRun`, (C) `CancelRun` with a kept patch.
+
+### Found (code read 2026-12-10)
+
+- The peer's `accepted` is read and dropped by the caller. `dispatchTo` reads the first `Dispatch` message and checks `GetAccepted()` (`src/agent/dispatch.go:253-258`), keeps only `model` (`:272`), and forwards later events only (`:300-324`). `Run` sends one message per agent event (`src/agent/service.go:200-209`), so the run id reaches the client with the first agent event, about 3 s in on the live run of 2026-12-01. The row id is known earlier: `begin` makes it before anything runs (`src/agent/runs.go:104-127`, called at `dispatch.go:198` and `service.go:176`). The peer sends `accepted` at `dispatch.go:459`.
+- The run is bound to the request. `Run` makes `ctx` from `stream.Context()` (`service.go:201`). That `ctx` reaches the local agent (`service.go:184`) and `dispatchTo`, where the call to the peer runs on a child of it (`dispatch.go:214`), the emitter holds it (`:276`) and a caller that left ends the run (`:294-296`). `Ask` passes its request context the same way. On the peer, `Dispatch` makes its own `ctx` from the call's context (`dispatch.go:346`), so the caller's gateway closing the call stops the run there, which is wanted and stays.
+- The run table keeps less than the stream shows. `follow` writes `prompt`, `tool_call`, `tool_result`, `answer`, `patch` and `refused_paths` (`runs.go:204-282`); it does not write `text` or `usage` events (the usage goes to the row's columns when the run ends, `runs.go:226`, `:269-276`). Each event's text is cut to 8 KiB (`src/runs/store.go:505-513`, `MaxText`). The patch is kept as a summary only: files, commands, hosts, the diff's hash; "the diff itself is not kept" (`src/runs/patch.go`). So a client that was not attached when the run ended can no longer get the diff, from any call.
+- `ListRunEvents` is a poll (`runs.go:466-502`, `store.go:633-660`: default 100, at most 1000 per page). There is no stream of the table.
+- Rights today: `GetRun` and `ListRunEvents` call `Refuse`, then `ownerOnly` (an admin, or identity off, reads every run; any other signed-in person reads the runs they started) and `readable`, which answers NOT_FOUND for a run another person started (`runs.go:368-396`, `:444-502`).
+- The run's states are `queued, assigned, running, finished, failed, lost` with one transition table (`src/runs/state.go:11-49`); `Final()` is `finished`, `failed`, `lost`.
+- Stop is the end of the call. On the caller `ctx` ends and the run ends `failed` with the context error (`dispatch.go:294-296`). On the peer the agent's `Exec` gets the cancelled context (`src/agent/sandboxed.go:367`), the guest kills the command's group when the host's request ends (`src/sandbox/guest/server.go:297-330`), and `run` returns at once: `agentRun` returns `ctx.Err()` (`sandboxed.go:381-382`) and `run` returns before the collect step (`:273-275`). So a stopped run loses its changes. The VM is destroyed by a deferred `Destroy` on a context that outlives the run, bounded to 30 s (`:236-238`); `Stop` is not used on this path.
+- The `usage` event today: claude sends one, at the end, from the `result` line (`src/agent/claude.go:234-239`, `:273-275`: input plus cache-creation tokens, output, cache-read as `cached_tokens`, `total_cost_usd`, `num_turns`); the parser reads no per-message usage. Cost is 0 when the tokens were not Anthropic's (`claude.go:279-285`, `noCost`), and the proto says "0 otherwise" (`proto/ahto/agent/v1/agent.proto:349-361`). Chat agents send a usage event per round (`src/agent/chat.go:314-319`). The `Usage` message has fields 1 to 5 (`agent.proto:349`).
+- Free proto field numbers, checked in `proto/ahto/agent/v1/agent.proto` at d8271963: `RunRequest` ends at 13 (`mcp`, `:205`), `RunResponse` at 2, `Event` at 7 (`patch`), `Patch` at 9 (`lists_cut`), `Usage` at 5, `Run` at 23. `AskRequest` ends at 13. The new messages take 1, 2.
+- Reasons: #1462 (open) makes `protocol.ReasonStatus` (`src/protocol/reason.go`) the one builder of an `ErrorInfo` (domain `ahto`) detail, upper-case reasons, read by a program from `details[0].reason` on REST, gRPC, Connect and MCP. On main the builder is `reasonStatus` in `src/source/source.go:1049`. The agent service sends no reason today.
+- REST maps a server stream to SSE: `Content-Type: text/event-stream`, one `event: message` with the message as JSON in `data:` (`src/protocol/http.go:279-310`). It writes no `id:` line.
+
+### The three changes
+
+#### A. An early state event with the run id
+
+Proposed. The caller sends one event as soon as the row exists, and the peer's `accepted` becomes a second one.
+
+- Event kind `state` (an existing word in the table, so the client keeps one name), carrying a new `State` message in `Event.state = 8`:
+
+```proto
+// State is what a state event says: where the run is, before the agent has said anything.
+message State {
+  string state = 1;       // the run's state: queued, assigned, running, ... cancelled
+  string phase = 2;       // starting, accepted, fetching, booting, running, collecting; free text for a client to show
+  string peer = 3;        // the peer name, empty for a run here
+  string model = 4;       // the model, when known
+  string peer_run_id = 5; // the run's id in the peer's own table, once the peer took it
+}
+```
+
+- Dispatched run, on the caller: the first message of the `Run` stream is `{event: {kind: state, state: {state: assigned, phase: starting, peer}}, run_id, seq}`, sent before the peer is dialled; the second is the same with `phase: accepted`, `model` and `peer_run_id` from the peer's `accepted` (`dispatch.go:253-272`). The peer's phases (fetch, boot, copy in, agent, collect) already exist as `Phases` (`sandboxed.go:93-112`); the peer forwards each as a `state` event on the `Dispatch` stream, and the caller passes it on. The first one needs no peer change. A peer that does not send phases (an older peer) leaves the caller with starting and accepted only, which is already the gain.
+- Local (non-peer) run: the same first message, `{state: running, phase: starting, peer: ""}`, sent after `begin` and before `a.Run` (`service.go:176-184`), so every run starts with a state event and a client has one rule. With no run table (`begin` returns nil, `runs.go:104-107`) there is no id: the event carries `run_id: ""` and `state` empty, as `Run` does today for every message.
+- The table keeps them: phase changes are `state` rows only for state changes (already written by `Transition`); phases are not rows (a phase is not a state, and it would double the rows of a short run). A watcher that attaches later sees the current state from `GetRun` and the next phases live.
+- Proto: `Event.state = 8`; the `State` message. REST: unchanged, the event is the first `data:` line of `POST /v1/agents/{name}/runs`. Clients that ignore unknown kinds are not hurt: `kind` is a string and the field is new. Compatibility: `Ask` filters nothing new (it keeps every event but `delta`, `service.go:225-229`); it would also return the state events in `events`; decide in the PR whether `Ask` drops them (proposal: drop `state` from `Ask`, so its output does not change).
+- Errors: none new.
+- Tests: `TestRunFirstEventIsState` (local, with a table and without), `TestDispatchForwardsAccepted` (fixture peer: the second event carries `peer_run_id` and the model, and arrives before any agent event, with the fixture holding its first agent event back), `TestAskDropsState`, an SSE test that the first `data:` line of the REST call has `run_id`.
+- Out of scope: a state event for every transition, peer phases for other providers, a change to `Dispatch`'s message shape (the peer's phases use `Event` inside `DispatchResponse.event`, field 4, already there).
+
+#### B. A run that outlives its caller, and `WatchRun`
+
+Proposed. Two parts: the run no longer ends with the request, and a new call reads the run's events from a position, as a stream.
+
+**Decoupling.** Today the request's context is the run's context (found above). The change:
+
+- A new `RunRequest.keep_running = 14` (bool, off by default). Off keeps today's rule: ending the call stops the run (the proto comment on `Run` says so, `agent.proto:39-40`, and `ahto agent run` relies on it with Ctrl-C). On, `start` runs the agent on `context.WithoutCancel(ctx)` with its own cancel function, kept in a registry on the server by run id (`activeRuns`, filled in `start` and `dispatchTo`, removed when the row ends). The run is bounded by what bounds it already: the agent's own timeout (`Config.Timeout`, default 10 min; `agent.go`), and for a dispatched run the lease and the peer's own limits. A detached run is not unbounded.
+- The reader is optional. `follow` writes `out <- e` and waits on `ctx.Done()` if the reader is slow (`runs.go:233-238`); with a detached context that wait never ends. The delivery to the live reader becomes: the reader's context (the request's) decides; once it ends, `follow` stops sending and keeps recording. Recording is the source of truth for anyone who comes later.
+- The table must then hold what the live stream shows, or a reattach would see less than the first connection did: `follow` also writes `text` and `usage` rows (new kinds in the `RunEvent` kind list, `agent.proto:416-436`), and a new `error` row. Each stays cut to 8 KiB (`MaxText`). A long answer is cut at 8 KiB on a reattach; the `done` event of the live stream keeps the full text. Whether to raise the cut for `text` and `answer` is left open (a per-kind limit is a store change; it is not needed for a first version, and the 8 KiB cut is stated in the call's comment).
+- The diff must be kept. Proposed: the run's `run_changes` row also keeps the diff (at most `MaxDiff`, 16 MiB, `sandboxed.go:47`), for the run's retention (`Keep`, `store.go:41`), so a reattach after the end, and the partial patch of a cancelled run, are readable. This is the one storage change, and it stores repository content in the caller's table (the content its caller already received once); it is read under the same rights as the run (below). Decision for the supervisor: keep the diff in the table (proposal), or keep it only on the peer and fetch it through a new call; the second needs the peer's VM data after the VM is gone, so it is not proposed.
+- The row's `started_by` person is the starter (`begin`, `runs.go:113`); a detached run keeps it.
+
+**WatchRun.** A server stream over the run table, replay then follow.
+
+```proto
+rpc WatchRun(WatchRunRequest) returns (stream RunResponse) {
+  option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
+  option idempotency_level = NO_SIDE_EFFECTS;
+  option (google.api.http) = {get: "/v1/agents/runs/{id}/watch"};
+}
+message WatchRunRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // Only the events with a seq above this one; 0 reads from the first.
+  int64 after_seq = 2;
+}
+```
+
+- The reply type is `RunResponse`, the same as `Run`, so a client has one reader. `RunResponse` gets `seq = 3` (int64): the run-table position of that event. `Run` sets it too (the recorder writes the row, then sends, so the number is the row's), which lets a client that was reading `Run` resume with `after_seq` = the last `seq` it saw.
+- REST: `GET /v1/agents/runs/{id}/watch?after_seq=N`, answered as SSE like `Run`. The existing `GET /v1/agents/runs/{id}/events` (`ListRunEvents`, a JSON page) keeps its path; the new call takes `/watch` so the two do not collide. The SSE writer adds an `id: <seq>` line to each message, and a `Last-Event-ID` request header sets `after_seq` when the query has none, so a standard SSE client reconnects by itself. This is a small change in `src/protocol/http.go:279-310`, shared by every server stream, and the `id:` line is skipped for a message with no `seq` field.
+- What a watcher gets, in `seq` order: the table's rows as events: `state` (from, to), `prompt`, `text`, `tool_call`, `tool_result`, `usage`, `patch` (with the diff, when kept), `answer`, `error`. Rows are the table's, so a `tool_call` carries the text the table kept (name and input, cut to 8 KiB), not the live event's structured `tool` field; a client that wants structure watches the first connection. Heartbeat: an SSE comment line every 15 s while the run lives, so a proxy does not close an idle call.
+- After the end. A run in a final state replays every row after `after_seq` and then the stream ends (a clean end of stream). `after_seq` at or past the last row gives an empty stream that ends at once; that is not an error. A run that ends while a watcher is attached: the watcher gets the last rows, including the `state` row to `finished`, `failed`, `lost` or `cancelled`, then the stream ends. A watcher never has to guess the end: the final `state` row is the last message.
+- Ordering and duplication. Rows have a strictly increasing `seq` per run, assigned in the insert (`store.go:317`, `:499`). Within one stream each row is sent once, in order. Across a reconnect the guarantee is the client's: it passes the last `seq` it processed and gets every later one, with no gap and no repeat; a client that passes an older one gets repeats, and `seq` lets it drop them. Live delivery is a table read woken by the recorder's write (an in-process signal per run, and a 1 s poll as a floor); the stream never skips a row because the table, not the wake-up, is read.
+- Rights: the same as `GetRun`: `Refuse`, `ownerOnly`, `readable` (`runs.go:444-463`). An admin or a gateway with identity off watches any run; another signed-in person watches the runs they started; a run another person started, an unknown id and a run pruned past `Keep` all answer NOT_FOUND, so the answer does not say the run exists. The caller's rights are re-checked at each heartbeat (the `Dispatch` rule, `dispatch.go:346` and following), so a person whose standing is taken back stops receiving rows.
+- Peers: a watcher talks to the gateway that holds the row, the terminal's loopback gateway. The caller's row follows the peer run, so no watcher reaches the peer.
+- Errors (reasons follow #1462 once it merges; until then the PR uses the `reasonStatus` pattern of `src/source/source.go:1049`, and the agent PR waits for `protocol.ReasonStatus`): NOT_FOUND `RUN_NOT_FOUND` (unknown, not readable, or pruned); INVALID_ARGUMENT `AFTER_SEQ_NEGATIVE` (`after_seq` below 0, as `ListRunEvents` refuses, `runs.go:475`); UNAVAILABLE `NO_RUN_TABLE` (the server keeps none; today this is the `table()` error, `runs.go:76`); PERMISSION_DENIED without a reason for the same cases `Run` refuses. `Run` with `keep_running` and no run table: FAILED_PRECONDITION `KEEP_RUNNING_NEEDS_RUN_TABLE`. A program tests the reason, never the message.
+- MCP: `agent_run` is not a stream; no MCP tool is added. A tool `agent_watch_run` that returns a page of events is `ListRunEvents` again and is not proposed.
+- Tests: decoupling (`TestKeepRunningSurvivesCaller`: the request context ends mid-run and the run finishes; the default still stops it), the registry entry removed on every end, a reader that leaves does not block `follow`; `WatchRun` (replay from 0 and from N, follows a live run to its final row, ends clean on a final run, empty past the last `seq`, `Last-Event-ID`); the row kinds `text`, `usage` and the kept diff (`TestRunKeepsDiff`, cut at `MaxDiff`, pruned with the run); rights (another person's run is NOT_FOUND, the starter and an admin read, identity off reads); an SSE test over REST with `id:` lines; a reattach test that runs the whole sequence on a dispatched fixture peer, start with `keep_running`, end the first connection, watch from the last `seq`, and get the patch.
+- Out of scope: surviving a restart of the caller's gateway (the call to the peer ends, the peer stops the run, and the row ends `lost`; unchanged), a second watcher on the peer, raw stdout, a PTY, input to the agent, a bigger text cut.
+
+#### C. `CancelRun` with a `cancelled` state that keeps the partial patch
+
+Proposed.
+
+```proto
+rpc CancelRun(CancelRunRequest) returns (CancelRunResponse) {
+  option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
+  option (google.api.http) = {post: "/v1/agents/runs/{id}/cancel"  body: "*"};
+}
+message CancelRunRequest  { string id = 1 [(google.api.field_behavior) = REQUIRED]; }
+message CancelRunResponse { Run run = 1; }  // the row as it is when the request was taken
+
+// the peer's side, called by the caller's gateway
+rpc CancelDispatch(CancelDispatchRequest) returns (CancelDispatchResponse) {
+  option (ahto.options.v1.needs) = NEED_ADMIN;
+  option (google.api.http) = {post: "/v1/agents/dispatch/{run_id}/cancel"  body: "*"};
+}
+message CancelDispatchRequest  { string run_id = 1; string caller_run_id = 2; }
+message CancelDispatchResponse {}
+```
+
+- State machine. A new final state `cancelled` in `src/runs/state.go`: moves `{Queued, Cancelled}`, `{Assigned, Cancelled}`, `{Running, Cancelled}`; added to `States` and `Final()`; the `Run.state` comment and the `ListRuns` state filter take it. Nothing leaves it, like the other final states. A finish that comes after a cancel is recorded as a `late_finish` row, the way a late finish after `lost` is (`runs.go:276-279`). There is no `cancelling` state: the request is a `cancel` row (an event kind, not a state) and the row stays `running` until the stop is done; a client sees `cancelled` through `WatchRun`. The DuckDB `state` column is text; the PR checks the schema and the UI's state lists (UI source is not touched by it; the UI shows an unknown state as text, to be checked in the PR).
+- Where it runs. `CancelRun` is on the gateway that holds the row. It looks the run up in the `activeRuns` registry (from B; a run with `keep_running` off is in it too, for as long as its call lives). A run not in the registry and not final (its gateway restarted: the row is `lost` already at start, `reconcile.go`) is final or NOT_FOUND, never hung.
+  - Local run: the registry's cancel ends the agent's context; the row goes to `cancelled`; there is no patch (a local run works in a folder, not a copy).
+  - Peer run: the caller's gateway calls `CancelDispatch` at the peer with the peer's run id (from the accepted message, kept in the registry) and its own run id. The peer finds the live run by the key it already keeps (`hold`, `dispatch.go:556-575`: person plus caller run id, today a `map[string]bool`; it becomes a map to the run's stop function), and checks the person is the one that dispatched it. A different person is NOT_FOUND. Rights: `NEED_ADMIN`, as `Dispatch`.
+  - The `Dispatch` stream stays open: the peer sends the partial `patch` event, then `cancelled` (a new `Event.kind`, `text` the reason), then `done`, and ends it. The caller treats `cancelled` like `error` is treated today (`dispatch.go:300-318` records `errText` and ends with the `done`), but moves the row `running` to `cancelled` with the usage it has and keeps the patch row (`runs.go:262-268`). If the peer does not answer `CancelDispatch` within a bound (proposal: 15 s), or the stream ends without a `cancelled` event, the caller closes the call, which stops the run on the peer and destroys the VM as today, and ends the row `cancelled` with a row "the partial patch was not kept: the peer did not answer". The run still ends `cancelled`, as the terminal asked, and says what it lost.
+- On the peer, the partial diff. Today a cancelled context returns before the collect step (`sandboxed.go:273-275`, `:381-382`). The change gives `run` two contexts: the run's own (the caller's call and the lease) and a `stop` context used for the agent's `Exec` only (`:367`). A cancel request ends `stop`: the guest kills the agent's command, `Exec` returns, and `agentRun` returns the text so far, no error, and a `stopped` flag. `run` then runs the same collect step as for a finished run (`:279-326`: `git add -A`, `git diff --cached --binary` against the base, the file list, `CopyOut`) on the run's context, bounded by `setupTimeout` (`:59`), and marks the `Patch` with a new `partial = 10` (bool, `Patch`); the diff is scrubbed of the credential like any diff (`:321`). Only then does the deferred `Destroy` run (`:236-238`), so the diff is out before the VM goes. The VM is not shut down with `Stop`: the work copy is read with `Exec` and `CopyOut` while the guest runs, and `Destroy` kills what is left (`provider_linux.go:572-589`); `Stop` would only add time. If the collect fails (the guest is gone, or past `setupTimeout`), the run still ends `cancelled` and the error is in the `cancelled` event's text. If the run's own context ends first (the caller's gateway left) the old path holds: no patch, the VM destroyed.
+- The agent stops mid-edit, so the diff may hold a half-written file; `partial` says so. The run's `edit_paths` check (`refusePaths`, `runs.go:289-300`) runs on it as on any patch.
+- Idempotence. `CancelRun` on a run already `cancelled` returns it, OK. On a run already `finished`, `failed` or `lost` it returns the row unchanged, OK (no error: the client reads `state`, and a race with the end is not a failure). A second request while the stop is under way returns the row, OK, and does not call the peer twice (the registry marks the request taken). A cancel and the run's own end racing: the first transition wins; the row's `Transition` carries `From`, and a refused one is read as it is for a late finish (`runs.go:276-279`).
+- Rights: `Refuse`, `ownerOnly` and `readable`, as `GetRun`: an admin or identity off cancels any run, a person cancels the runs they started, anyone else gets NOT_FOUND.
+- REST: `POST /v1/agents/runs/{id}/cancel`, JSON in, JSON out, no stream. A client that holds the SSE connection of `Run` or `WatchRun` sees the `cancelled` row on it.
+- Errors: NOT_FOUND `RUN_NOT_FOUND` (as above); UNAVAILABLE `NO_RUN_TABLE`; the peer's `CancelDispatch`: NOT_FOUND `DISPATCH_NOT_FOUND` (the peer holds no live run for that person and caller run id: already ended), PERMISSION_DENIED as `Dispatch`. The caller maps `DISPATCH_NOT_FOUND` to "the run ended before the cancel": the row is read again and returned.
+- Tests: state table (the new moves allowed, nothing leaves `cancelled`, `Final()`), `TestCancelLocalRun`, `TestCancelDispatchedRunKeepsPatch` on the fixture peer with a fixture sandbox whose agent has written a file (the patch has it and `partial` is set, the VM destroyed after the copy-out, the row `cancelled`), a collect that fails (cancelled, no patch, reason in the event), a peer that never answers (15 s bound shortened in the test; cancelled, "not kept" row), idempotence (twice; after finish; after cancelled), another person's run is NOT_FOUND, the race with a finishing run, and the old rule: a caller that ends its call without `CancelRun` and without `keep_running` still stops the run and it ends `failed` as today. The one live proof is a cancel in a real VM, in the same supervised run as chunk 5 of #1253 (study 0066 section 7, step 7); not run here.
+- Out of scope: a pause or resume, input to the agent, a patch from a peer that has already lost its VM, a `cancelling` state, cancel by task rather than by run.
+
+### Usage events with tokens and cost
+
+Exists: one `usage` event per claude run, at the end (`claude.go:273-275`); a `usage` event per round for chat agents (`chat.go:314-319`); the run row's token, cost and turns columns, set when the run ends (`runs.go:269-276`; `Run` fields 17 to 21, `agent.proto:363-415`); `Usage` fields 1 to 5 with cost 0 when the CLI gives none.
+
+Missing, for a terminal that wants a running total:
+
+1. A sandboxed claude run reports usage once, at the end; during the run there is none, and a cancelled run (C) has none at all, because the CLI sends its `result` line at the end only. The parser reads the `result` line's usage (`claudeLine`, `claude.go:234-239`) and no message-level usage; whether the CLI's `assistant` lines carry per-message usage is not checked here and is the first thing the PR checks. If they do, the parser sums them and sends `usage` per message with a `final` flag; if they do not, a cancelled run keeps 0 tokens and the row says so.
+2. A new `Usage.final = 6` (bool): true on the end-of-run total, false on a running total, so a client does not add them up. `Usage` today says "so far" (`agent.proto:349`), which a client cannot tell from "the total".
+3. The table keeps the `usage` events (B) so a reattach sees them.
+4. Cost: 0 means "the CLI gave none", and also "not Anthropic's tokens" (`noCost`). Add `Usage.cost_known = 7` (bool) so 0 and unknown are not the same. A price table in ahto is not proposed.
+5. The peer's `usage` event already rides the `Dispatch` stream as an `Event`; the caller forwards it (`dispatch.go:300-324`, no filter). No change on the wire.
+
+Tests: usage forwarded and stored, `final` set once at the end, `cost_known` false for a non-Anthropic route. This is a fourth small PR, after A to C, and it is not a blocker for them.
+
+### Capping guests on a test host
+
+What the root sandbox host does today to cap one VM (Linux, cgroup v2, `ahto sandbox host`, `src/sandbox/firecracker/host_linux.go`, run as root by `sudo`; the gateway is a user):
+
+- Per VM, through the jailer's options (`src/sandbox/firecracker/jail_linux.go:170-181`): `memory.max` = the guest's memory plus 128 MiB, `cpu.max` = vCPUs x 100000 per 100000 (a hard share of whole CPUs), `pids.max` 64 (`:26-29`), `RLIMIT_FSIZE` at the work disk size, `no-file` 1024, a new PID namespace, one uid per VM (`UIDBase` 900000, `provider.go:24`), no network device (`vm.go:93-104` refuses any other device or machine shape).
+- Defaults and bounds: 512 MiB, 1 vCPU, a 1024 MiB work disk (`provider.go:17-19`); at most 8192 MiB, 8 vCPUs and 16384 MiB (`:20-22`); at most 64 sandboxes (`:25`, `MaxSandboxes`). The agent run takes the defaults: `sandboxed.go:212` sets no size. The host also caps its own open connections (`host_linux.go:29`).
+- Where the group sits: below `/sys/fs/cgroup`, as `ahto-sandbox` (`provider.go:46-48`, `:84-86`; `jail_linux.go:23-24`), one child per VM. It is not below a user's slice. Nothing in the code read sets a limit on the parent group, so 64 VMs of 512 MiB are 32 GiB of guest memory plus overhead with no total cap other than the machine's.
+
+Why it sits outside `scripts/scratch-run.sh`'s memory scope: the script puts the command it runs in a user systemd scope (`MemoryMax`, no swap), or a cgroup v2 child, and says which in its summary line (`scripts/scratch-run.sh:28-33`). The sandbox host is started as root by its own `sudo` line and its jailer places each Firecracker process in `/sys/fs/cgroup/ahto-sandbox/<id>`, not in the scope. A peer gateway started inside the script is in the scope; the VMs it asks for are processes of the root host in another part of the tree, so their memory is charged to the VM's own group and not to the script's. The script's per-VM numbers hold (each VM is capped), but its total cap (for example 4 GB) does not count them, and its disk cap does not see the images and work disks the host writes under its own base directory unless the host is told to stage them in the script's folder (study 0066 section 7 says to). This is a reading of the code and the script; no host was touched.
+
+Open question for the supervisor, with no proposal that goes round a cap: before a supervised run with a real VM, should the sandbox host be started inside the script's scope (so the scope's memory and disk caps count the VMs), or get its own total cap (a parent group with `memory.max` set by the supervisor), and what is the smallest guest the proof may use (the default is 512 MiB)? Until it is answered, no run starts a root host.
+
+### Owner decisions still open (stated, not answered)
+
+1. How the terminal authenticates to its loopback gateway. Today a loopback gateway with identity off takes the write token in `ahto-write` (`src/protocol/principal.go:33-39`); with identity on, a device key signs in and the session goes in `ahto-session`. The terminal's answer is that this is not decided. The designs above work with either: rights are the existing `GetRun` rights. The choice changes only who `ownerOnly` finds (identity off: everyone reads every run).
+2. Which model access a peer's run uses: the peer's own credential, the peer's own list of models, or a local model on the peer (`agents.claude.models`, RFC 0030 "A dispatched run on a model of the peer"). The terminal can only pick from the peer's list. This is the peer owner's decision, not a design point here.
+
+### Plan, order and what each PR proves
+
+1. A (small): `State` message, the two early events, `Ask` drops them. No storage change.
+2. B1: `keep_running`, the `activeRuns` registry, the reader-optional `follow`, the `text`/`usage` rows and the kept diff.
+3. B2: `WatchRun`, `seq` on `RunResponse`, SSE `id:` and `Last-Event-ID`, the heartbeat. Touches `src/protocol/http.go`, which every gateway links; the PR body says so, and the existing SSE tests run.
+4. C: the `cancelled` state, `CancelRun`, `CancelDispatch`, the `stop` context and the partial collect.
+5. D: usage (`final`, `cost_known`, per-message sums if the CLI sends them).
+
+Each PR is generated with `mise run proto`, checked with `proto:check`, and changes docs/agents.md and the REST reference with the call. Order: A, then B1, B2, C; D any time after B1. B and C need the reasons of #1462 merged.
+
+### Duplicates and stale text found while reading
+
+- `src/agent/dispatch.go:73` still says a run gets MCP "for MCP (the caller's mcp flag, or agents.claude.sandbox_mcp here)" and the #1313 body says OR; the decision of 2026-12-09 is AND (`dispatch.go:433-438`). Noted in study 0066; not touched here.
+- This RFC's section "Owner decisions (2026-12-08) and chunk plan" says in its "Built (chunk 3)" text that the opt-in is OR in two places; the 2026-12-09 decision paragraph already marks it superseded.
+- The run table's `RunEvent.kind` comment (`agent.proto:421-422`) lists `usage`, but `follow` never writes one (`runs.go:204-282`); B1 makes the comment true.
+- Two writers of "what the agent did": the run table's events and the agent tap (RFC 0045). `WatchRun` reads the table, so no third log is made.
