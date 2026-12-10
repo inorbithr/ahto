@@ -5975,6 +5975,16 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 
 **Built:** `readFault` and `useLoad`'s `detail` in `ui/app/src/api.ts`; `held` in the three functions in `ui/app/src/debug.ts`; `Failed` and the readFailure call sites in `ui/app/src/views/debugger.tsx` pass `detail`. A test in `test/debug.test.ts` builds each case through `userError` from an `ApiError` (503 unavailable, 500 internal): the lock, store not open and could not open, run table, remote clients, public gateway and missing session cases each give their specific title, a generic fallback, and an actionable line. **Number:** 124 is the highest on main plus one on 2026-12-10; another open pull request may take the same number, and the second to merge renumbers.
 
+### Chunk 125: the Security findings table no longer overlaps its action cell at 390 px (issue 1409, 2026-12-10)
+
+**Asked:** at 390 px a set-aside row's action cell ("Not counted: check the reason holds") overlapped the text beside it. Wrap the cell or stack the cells, with the pattern the app already uses, and add no layout system.
+
+**Found:** the cells inherit `whitespace-nowrap` from `GRID.td`. The Where cell of `CodeFindingRow` wrapped its path and reason spans (`whitespace-normal`), but the line "A dangerous call, to review; not counted" did not, so it ran out of the 11 rem cell into the action cell, and the action text was one unbroken line. `cn` does not merge classes, so `whitespace-normal` on the `td` loses to `whitespace-nowrap`; the fix goes on a span inside, as every other cell here does. The same overlap showed at 1280 px with the file explorer and inspector open (a narrow table panel). The Dependencies table has no overlap at 390 px: its long cells already wrap in a span.
+
+**Decided:** reuse the pattern of the neighbouring spans: `whitespace-normal` on the kind line, and the action text in a `block whitespace-normal` span with a `min-w-[7.5rem]` cell. No stacked card layout: the panel keeps its own sideways scroll (571 px of table in 292 px at 390), which the issue allows, and a row now reads in order when scrolled. Rows with room look as before.
+
+**Built:** two class changes in `ui/app/src/views/security-findings.tsx` (`CodeFindingRow`). **Proved:** headless Chrome on the dev server with the demo's API, Security, Findings, set-aside shown, before on main and after, at 390 and 1280 px in light and dark; a script asserts no cell's box or text range overlaps a neighbour's and no cell's content is wider than the cell (before: fails in every row; after: none of 51 rows at 390 and 1280). Study 0057 (security section) records the cause. **Not proven live:** the demo serves the old bundle until the deploy.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6399,3 +6409,4 @@ tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node
 - 2026-12-09: chunk 118 (#1383): a refused add or sync shows the folder text only for a folder; a Git URL refused by the write gate (#1382) shows the server's own line (see chunk 118, study 0036).
 - 2026-12-09: chunk 119 (issue 1389): hostile Markdown, 82 tests and a browser run; nothing got through, no source change (see chunk 119, study 0062).
 - 2026-12-09: chunk 121 (issue 1390): the findings table names the matched advisory record and shows a disagreeing range (see chunk 121).
+- 2026-12-10: chunk 125 (issue 1409): the findings table's action cell and kind line wrap; nothing overlaps at 390 px (see chunk 125, study 0057).
