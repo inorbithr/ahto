@@ -131,3 +131,45 @@ cost. Files of removed repositories stay in `warm/` until a prune is added.
 Tests: `TestGraphKeptAcrossRestart` (second start reads every graph from its file, a moved
 snapshot rebuilds only its repository, damaged, truncated, empty, old-version and
 newer-version files are ignored and rewritten), `TestWarmEachNBound`, `TestGraphColdPathOneAtATime` (reads from the lake do not overlap; crash leftovers removed).
+
+### 2026-12-10: the Rust rows are kept too, and the files of removed repositories go (#1429, #1430, refs #1427)
+
+Asked: keep the Rust rows across a restart (on the ahto repository the Rust step took 123 to
+215 ms, more than graph, chain and head_reach together), and remove the kept graph files of
+repositories no longer in the lake.
+
+Found (code read 2026-12-10): the Rust step (`WarmRust`, `Repo.rustAll`, `rustHiddenFor`)
+derives, for the head tree, the rows of `rustHiddenSQL` (hidden files, re-exports, inline
+modules, items private to their module). They depend only on the tree's `tree_files` and on
+the parse of its `.rs` files, and `rustHiddenFor` answers "ready" only when every `.rs` file
+is parsed, so they are fixed once ready. The same `graph-*.bin` write, read and tmp cleanup
+were needed for them, so a second copy was not written.
+
+Decided and built:
+
+- One shared helper, `src/query/keptfile.go`: `keptKind` (name prefix, magic, format
+  version), `writeKept` (header with lake schema, repository and snapshot, body, CRC32, a
+  temporary file and a rename), `readKept` (checks all of it, returns a reader at the body),
+  `removeKeptTmp` (crash leftovers over an hour old, every kind) and the field reader. The
+  graph file keeps its layout byte for byte, so files of #1431 stay valid.
+- `rust-<hash>.bin` (`rustKind`, `AHRR`): the head tree id and the (path, item) rows. `WarmRust`
+  reads it first; a hit fills the repository's row cache and skips the derive (`rust_kept`
+  step); a miss derives, and when the tree is ready writes the file (`rust_save`). A moved
+  snapshot, another tree, another schema or format, or a damaged file derives again and
+  rewrites the file.
+- `Engine.PruneKept(keep)` runs after the Rust warm-up (`source.warmHeads`): it removes
+  `graph-` and `rust-` files whose hash is that of no repository that is in a manifest and not
+  removed, nor in the repositories the server holds. It lists the warm folder and touches only
+  regular files named `<kind>-<16 hex>.bin`; a symbolic link, a folder and any other name stay.
+
+Measured on the Mac, the ahto repository alone (a gateway with query 2GB and search 512MiB,
+its own data folder), the Rust step, median of 3: first start (no kept file) 104 ms (87, 104,
+153), second start (kept file) 0.07 ms (0.07, 0.06, 0.14). The graph step went from 9.8 ms to
+0.12 ms. The demo's large repositories are not measured, and no number here is a claim about
+them.
+
+Tests: `TestRustRowsKeptAcrossRestart` (second start reads the file and does not derive; a
+moved snapshot derives again; flipped, truncated, empty, old-version, other-schema and foreign
+files derive and rewrite), `TestPruneKeptRemovesOnlyRemovedRepositories` (files of a removed
+repository and of an unknown hash go; a present repository's files, a link and its target, a
+folder and foreign names stay), and the graph tests of #1427 on the shared helper.

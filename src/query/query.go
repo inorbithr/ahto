@@ -90,12 +90,16 @@ type Engine struct {
 	// the ones read from the kept file.
 	graphMu sync.Mutex
 	graphs  map[string]*graphSlot
-	// graphBuild lets one graph at a time be read from the lake (graphOf); graphTmpOnce
-	// removes the temporary files an earlier crash left, once.
-	graphBuild   sync.Mutex
-	graphTmpOnce sync.Once
-	graphLoads   atomic.Int64
-	graphFiles   atomic.Int64
+	// graphBuild lets one graph at a time be read from the lake (graphOf); keptTmpOnce
+	// removes the temporary files an earlier crash left in warm/, once (keptfile.go).
+	graphBuild  sync.Mutex
+	keptTmpOnce sync.Once
+	graphLoads  atomic.Int64
+	graphFiles  atomic.Int64
+	// rustDerives counts the Rust row derivations (rustAll), rustFiles the kept files read
+	// instead (WarmRust).
+	rustDerives atomic.Int64
+	rustFiles   atomic.Int64
 
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.

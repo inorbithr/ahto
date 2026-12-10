@@ -61,11 +61,16 @@ Every crawl and sync compacts on its own the tables that have more than 64 files
 memory is rewritten in ranges of its first sort column, one range at a time, so it ends
 as a few files more than one range per file would; the rows and their order are the same.
 
-The gateway keeps one small file per repository in the lake's `warm/` folder: the commit graph
-of its last snapshot, so a restart reads it back instead of rebuilding it from the tables. The
-file is a cache: delete it, or let a new snapshot or a new ahto replace it, and the next start
-builds the graph again. The start logs one `source: head load step` line per repository and
-step, with the time each took.
+The gateway keeps small files per repository in the lake's `warm/` folder: the commit graph
+of its last snapshot (`graph-<hash>.bin`) and, for a repository with Rust, the derived Rust
+rows of its head tree (`rust-<hash>.bin`), so a restart reads them back instead of rebuilding
+them from the tables. Each file names the format, the lake schema, the repository and the
+snapshot it was made for, and ends in a checksum. They are caches: delete one, or let a new
+snapshot or a new ahto replace it, and the next start builds it again. After the warm-up the
+gateway removes the files of repositories the lake no longer holds (removed with `repo rm`);
+only regular files named `graph-` or `rust-` plus 16 hex digits and `.bin` are ever removed,
+and a link or any other name is left alone. The start logs one `source: head load step` line
+per repository and step, with the time each took.
 
 ## Reading it with other tools
 

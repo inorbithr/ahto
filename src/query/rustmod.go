@@ -301,8 +301,52 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 	if err != nil || !ready {
 		return nil, false, err
 	}
+	r.e.rustDerives.Add(1)
 	r.rustFull.Add(tree, all)
 	return all, true, nil
+}
+
+// rustFileVersion is the format of the kept Rust rows; raise it when the layout changes.
+const rustFileVersion = 1
+
+// rustKind is the kept file of the Rust rows of a repository's head tree (keptfile.go): the
+// tree id, then the (path, item) rows rustHiddenFor derived. The rows depend only on the
+// tree's files and their parse, and the file is written once they are ready for the
+// snapshot, so the snapshot, schema and format keep a file from outliving what it came from.
+var rustKind = keptKind{prefix: "rust", magic: [4]byte{'A', 'H', 'R', 'R'}, version: rustFileVersion}
+
+// writeRustFile keeps the rows of tree for r's repository and snapshot.
+func (e *Engine) writeRustFile(r *Repo, tree string, rows [][2]string) bool {
+	return e.writeKept(rustKind, r, func(w *keptWriter) {
+		w.str(tree)
+		w.u32(uint32(len(rows)))
+		for _, row := range rows {
+			w.str(row[0])
+			w.str(row[1])
+		}
+	})
+}
+
+// readRustFile returns the kept rows of tree for r's repository and snapshot (never nil on a
+// hit, a tree with no row has an empty list), or nil when there is no whole file for them.
+func (e *Engine) readRustFile(r *Repo, tree string) [][2]string {
+	d := e.readKept(rustKind, r)
+	if d == nil || d.str() != tree {
+		return nil
+	}
+	n := int(d.u32())
+	if d.err != nil || n > len(d.b) {
+		return nil
+	}
+	rows := make([][2]string, 0, n)
+	for range n {
+		p := d.str()
+		rows = append(rows, [2]string{p, d.str()})
+	}
+	if d.err != nil || len(d.b) != 0 {
+		return nil
+	}
+	return rows
 }
 
 // WarmRust derives the Rust rows of the default branch head's tree of each repository in repos,
@@ -314,7 +358,8 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 // comes second waits for the first. A tree that is not a head, or whose Rust is not parsed yet,
 // is left to the lazy path. A repository whose derive fails does not stop the loop: the error is
 // kept, the next repository is warmed, and the errors come back joined (a context cancel still
-// stops the loop). WarmHeads and the chain warm-up share this loop (warmEach).
+// stops the loop). The rows are kept in warm/ (rustKind) and read back at the next start of the
+// same snapshot. WarmHeads and the chain warm-up share this loop (warmEach).
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
 	return warmEach(ctx, e, repos, func(r *Repo) error {
@@ -334,10 +379,27 @@ func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 				return nil //nolint:nilerr // a read of the tree says why
 			}
 		}
-		if _, _, err := r.rustAll(ctx, tree); err != nil {
+		// The kept rows of this tree and snapshot stand in for the derive; a query that already
+		// derived them keeps its own.
+		if _, ok := r.rustFull.Get(tree); !ok {
+			if rows := e.readRustFile(r, tree); rows != nil {
+				r.rustFull.Add(tree, rows)
+				e.rustFiles.Add(1)
+				e.observe("rust_kept", r.Row.DisplayName, start)
+				return nil
+			}
+		}
+		rows, ready, err := r.rustAll(ctx, tree)
+		if err != nil {
 			return fmt.Errorf("%s: %w", r.Row.DisplayName, err)
 		}
 		e.observe("rust", r.Row.DisplayName, start)
+		if ready {
+			start = time.Now()
+			if e.writeRustFile(r, tree, rows) {
+				e.observe("rust_save", r.Row.DisplayName, start)
+			}
+		}
 		return nil
 	})
 }

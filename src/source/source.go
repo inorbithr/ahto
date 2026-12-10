@@ -517,6 +517,19 @@ func (s *Server) warmHeads(st *state) {
 	// The Rust rows of each head tree last, so head_reach is not delayed: a query that comes
 	// first derives the same rows itself and this finds them (query.WarmRust).
 	start = time.Now()
+	// Once every repository has had its chance to write its kept files, the files of a
+	// repository the lake no longer holds go (#1430).
+	defer func() {
+		if ctx.Err() == nil {
+			ids := make([]string, 0, len(repos))
+			for _, r := range repos {
+				ids = append(ids, r.Row.RepoID)
+			}
+			if n := st.engine.PruneKept(ids); n > 0 {
+				s.logger.Info().Int("files", n).Msg("source: removed kept head files of removed repositories")
+			}
+		}
+	}()
 	if err := st.engine.WarmRust(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: rust warm-up")
 		return
