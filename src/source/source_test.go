@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1297,5 +1299,38 @@ func TestHeadLoadStepsLogged(t *testing.T) {
 	}
 	if strings.Contains(out, w) {
 		t.Error("a head load line holds a path")
+	}
+	// The total covers every step (it runs from the start of the head load, not of the last
+	// phase), and each line names a repository by its display name, never an id.
+	idLike := regexp.MustCompile(`^[0-9a-f-]{16,}$`)
+	var sum, total time.Duration
+	names := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		switch rec["message"] {
+		case "source: head load step":
+			took, _ := rec["took"].(float64) // zerolog logs a Dur in ms
+			sum += time.Duration(took * float64(time.Millisecond))
+			if n, _ := rec["repository"].(string); n != "" {
+				names[n] = true
+			}
+		case "source: head load steps":
+			took, _ := rec["took"].(float64)
+			total = time.Duration(took * float64(time.Millisecond))
+		}
+	}
+	if total < sum {
+		t.Errorf("summary took %v is below the sum of the steps %v", total, sum)
+	}
+	if len(names) == 0 {
+		t.Fatal("no repository named in the step lines")
+	}
+	for n := range names {
+		if idLike.MatchString(n) || strings.HasPrefix(n, "(unnamed") {
+			t.Errorf("a step line names %q, not a display name", n)
+		}
 	}
 }
