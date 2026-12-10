@@ -66,3 +66,7 @@ read-only API through the dev server's proxy.
 - The upkeep wording says what the number is.
 - Not fixed here (see PRD 0002 chunk 102): the Dependencies tab counts five flawed Go dependencies that are all in
   generator folders and set aside, while the Overview says none; the demo's restarts under a Linux page load.
+
+## 2026-12-10: the findings table overlapped its action cell (issue 1409)
+
+Cause: `GRID.td` sets `whitespace-nowrap` and `cn` does not merge Tailwind classes, so a `whitespace-normal` on the `td` loses. In `CodeFindingRow` the kind line under the file path had no `whitespace-normal` of its own and the action text was one line, so at 390 px (and at 1280 px with both side panels open) the Where text ran into the action cell. Measured on the demo's data with a script that compares cell boxes and text ranges: 51 of 51 rows overlapped before, none after. The fix is a span-level `whitespace-normal` on both, the pattern the neighbouring spans use. PRD 0002 chunk 124.
