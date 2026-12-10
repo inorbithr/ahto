@@ -100,6 +100,8 @@ type Record struct {
 	Outcome string `json:"outcome,omitempty"`
 	Trace   []Step `json:"trace,omitempty"` // the tool calls, cut short, to audit a miss
 	Reply   string `json:"reply,omitempty"` // the reply's last part
+	// Phases is the wall time of each phase of a run in the local sandbox (-local-sandbox).
+	Phases *Phases `json:"phases,omitempty"`
 }
 
 // OutcomeRefused is Record.Outcome of a refused run.
@@ -156,6 +158,8 @@ type RunOptions struct {
 	RunUSD float64
 	// FixPeer sends the with-ahto arm of the fix family to a peer (fix.go); zero keeps the host.
 	FixPeer FixPeer
+	// FixLocal runs it in this machine's sandbox instead (fixlocal.go); zero keeps the host.
+	FixLocal FixLocal
 }
 
 // writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
@@ -193,6 +197,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&o.FixPeer.Gateway, "gateway", protocol.DefaultListen, "the gateway that dispatches to -peer (gRPC address)")
 	fs.StringVar(&o.FixPeer.LakeDir, "peer-lake", "", "a new lake the peer's runs read, cut before each fix; never the -lake")
 	fs.BoolVar(&o.FixPeer.LakeServed, "peer-lake-served", false, "your promise that the peer serves each task's cut from -peer-lake and no other lake; -peer is refused without it (#1355)")
+	fs.StringVar(&o.FixLocal.HostSocket, "local-sandbox", "", "fix tasks: run the files_git_ahto arm in this machine's sandbox (the socket of `ahto sandbox host`), no peer identity and no MCP; needs Linux with KVM; records the time of each phase")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -319,6 +324,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		}
 	}
 	if err := b.setupFixPeer(ctx, ts); err != nil {
+		return err
+	}
+	if err := b.setupFixLocal(ctx, ts); err != nil {
 		return err
 	}
 	if contains(f.Arms, AhtoOnly) {
@@ -526,6 +534,7 @@ type bench struct {
 	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
 	guarded bool
 	peer    *fixPeerRun // the fix family's with-ahto arm on a peer; nil is the host
+	local   *FixLocal   // the same arm in this machine's sandbox; nil is the host
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -594,6 +603,9 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 	if t.Family == Fix {
 		if arm == FilesGitAhto && b.peer != nil {
 			return b.dispatchFix(ctx, rec, t)
+		}
+		if arm == FilesGitAhto && b.local != nil {
+			return b.localFix(ctx, rec, t)
 		}
 		return b.runFix(ctx, rec, t, at, a)
 	}

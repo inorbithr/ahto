@@ -536,7 +536,7 @@ func (s *Server) warmHeads(st *state) {
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
 	start := time.Now()
-	loadStart := start // start is reused for the later steps; the summary runs from here
+	loadStart := start // the summary's total runs from here; start is reused per phase below
 	repos := st.reposOf()
 	// One info line per repository and step, then one summary line (name and time only), so
 	// a restart shows which step of which repository costs the most (#1427, #1422). Nothing
