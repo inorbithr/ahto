@@ -367,12 +367,14 @@ if [ "$os" = Linux ] || [ -n "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ]; then
     v=
     # SCRATCH_RUN_NO_SYSTEMD=1 skips the user scope, so a test can reach the cgroup v2 path on a host that has both.
     if [ -z "${SCRATCH_RUN_NO_SYSTEMD:-}" ] && [ -z "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ] && command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
-        v=$(systemd-run --user --scope --quiet --unit="$probe" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -- \
+        v=$(systemd-run --user --scope --quiet --unit="$probe" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
             systemctl --user show "$probe.scope" -p MemoryMax --value 2>/dev/null)
     fi
     if mem_ok "$v"; then
         memmode=systemd-scope; scope="scratch-run-$runid.scope"
         # The wrapper runs the command as its child, then reads the scope's memory.events (oom_kill).
+        # OOMPolicy=continue: by default systemd stops the whole scope (SIGTERM) after an oom kill, and the
+        # wrapper would die before it reads the count; the kernel already killed the command.
         cat >"$state/wrap.sh" <<'WRAP'
 oomf=$1; shift
 "$@"; rc=$?
@@ -380,7 +382,7 @@ cgp=$(sed -n 's/^0:://p' /proc/self/cgroup)
 awk '$1 == "oom_kill" {print $2}' "/sys/fs/cgroup$cgp/memory.events" >"$oomf" 2>/dev/null
 exit $rc
 WRAP
-        runner=(systemd-run --user --scope --quiet --unit="scratch-run-$runid" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -- sh "$state/wrap.sh" "$state/oom.scope")
+        runner=(systemd-run --user --scope --quiet --unit="scratch-run-$runid" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 -p OOMPolicy=continue -- sh "$state/wrap.sh" "$state/oom.scope")
     elif [ -z "${SCRATCH_RUN_NO_KERNEL_LIMIT:-}" ] && [ -f /sys/fs/cgroup/cgroup.controllers ] && cg_try; then
         echo 0 >"$cg/memory.swap.max" 2>/dev/null || true
         memmode=cgroup-v2
