@@ -315,7 +315,7 @@ export function Scatter({ dots, onPick, height = 240 }: { dots: readonly Dot[]; 
 
 /** The safety status in a tile of its level's colour: the level's icon and, under it, its words. No letter grade is
  *  shown anywhere in the UI (owner, 2026-12-07); the API keeps its grade field. */
-export function StatusMark({ level, size = 76, caption = true }: { level: Level; size?: number; caption?: boolean }) {
+export function StatusMark({ level, size = 76, caption = true, label }: { level: Level; size?: number; caption?: boolean; label?: string }) {
   const Icon = LEVEL_ICON[level];
   return (
     <span className="flex shrink-0 flex-col items-center gap-1.5">
@@ -329,14 +329,14 @@ export function StatusMark({ level, size = 76, caption = true }: { level: Level;
           boxShadow: `inset 0 0 0 1.5px color-mix(in oklab, ${LEVEL_COLOR[level]} 45%, transparent)`,
         }}
         role="img"
-        aria-label={LEVEL_TEXT[level]}
+        aria-label={label ?? LEVEL_TEXT[level]}
       >
         <Icon style={{ width: size * 0.5, height: size * 0.5 }} />
       </span>
       {caption ? (
         <span className={cn("flex items-center gap-1 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>
           <Icon className="size-3.5" />
-          {LEVEL_TEXT[level]}
+          {label ?? LEVEL_TEXT[level]}
         </span>
       ) : null}
     </span>

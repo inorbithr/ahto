@@ -8,7 +8,6 @@ import {
   asideLabel,
   codeFindingAction,
   asideReasonText,
-  codeCheck,
   gradedCount,
   kindCounts,
   rangeWords,
@@ -26,22 +25,17 @@ import {
   feedsCheck,
   feedsState,
   underFeeds,
-  findingsCheck,
   foldersLine,
   gradeLetter,
   monthFacets,
   epssBucketRows,
   heatLevel,
   int,
-  maintenanceCheck,
   osvEcosystems,
-  ownershipCheck,
   parseCvss,
-  pendingCheck,
   rangeSpans,
   safeUrl,
   people,
-  safety,
   severityCounts,
   severityKey,
   badgeCause,
@@ -163,7 +157,7 @@ test("parseCvss: v3.1 and v4.0 base metrics in words, the worst values flagged, 
   assert.equal(parseCvss("CVSS:3.1/XX:Q"), null);
 });
 
-test("safety: the worst level of the checks that ran, unchecked when none ran", () => {
+test("feedsCheck: the row limits (older gateway), fresh within a week, watch past it, at risk past a month", () => {
   const now = Date.UTC(2026, 10, 25);
   const day = 86_400_000;
   const feeds = feedsCheck([{ name: "osv:Go", status: "ok", fetched: now - day / 2 }, { name: "kev", status: "ok", fetched: now - 2 * day }], now);
@@ -172,13 +166,6 @@ test("safety: the worst level of the checks that ran, unchecked when none ran", 
   assert.equal(feedsCheck([{ name: "kev", status: "ok", fetched: now - 8 * day }], now).level, "watch");
   assert.equal(feedsCheck([{ name: "kev", status: "ok", fetched: now - 31 * day }], now).level, "risk");
   assert.equal(feedsCheck([], now).level, "unchecked");
-  assert.deepEqual([null, "unknown", "active", "slowing", "unmaintained"].map((s) => maintenanceCheck(s as never, "").level), ["unchecked", "unchecked", "good", "watch", "risk"]);
-  assert.equal(ownershipCheck({ n: 0, total: 0, top: 0 }, 0).level, "unchecked");
-  assert.deepEqual([ownershipCheck({ n: 1, total: 10, top: 0.6 }, 3).level, ownershipCheck({ n: 2, total: 10, top: 0.3 }, 4).level], ["watch", "good"]);
-  const unchecked = { key: "vulns", name: "Vulnerabilities", level: "unchecked" as const, answer: "", why: "" };
-  assert.deepEqual(safety([unchecked]), { level: "unchecked", ran: 0, total: 1, counts: { risk: 0, watch: 0, good: 0, unchecked: 1 } });
-  const s = safety([feeds, maintenanceCheck("slowing", ""), unchecked]);
-  assert.deepEqual([s.level, s.ran, s.total], ["watch", 2, 3]);
 });
 
 test("epssBands: each EPSS band is its floor's counts less the floor above's, never below 0", () => {
@@ -189,16 +176,10 @@ test("epssBands: each EPSS band is its floor's counts less the floor above's, ne
     { ...z, critical: 33, high: 39, unknown: 78 },
   ]);
   assert.deepEqual(got.map((r) => [r.critical, r.high, r.unknown]), [[4, 4, 7], [16, 0, 23], [13, 36, 48]]);
-  assert.equal(pendingCheck("vulns", "Known vulnerabilities", "waits").level, "unchecked");
 });
 
-test("findingsCheck: the posture's grade as a level, A and B good, C and D watch, E and F at risk", () => {
+test("gradeLetter and monthFacets: the grade number as its letter, month facets as month starts", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 9].map(gradeLetter), ["", "A", "B", "C", "D", "E", "F", ""]);
-  const p = (grade: number, findings = 0, kev = 0) => ({ grade, gradeReason: "why", findings, kev, fixable: 1 });
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 0].map((g) => findingsCheck(p(g)).level), ["good", "good", "watch", "watch", "risk", "risk", "unchecked"]);
-  assert.equal(findingsCheck(null).level, "unchecked");
-  assert.deepEqual([findingsCheck(p(6, 10, 2)).answer, findingsCheck(p(1)).answer], ["10 findings, 2 exploited", "No known flaws"]);
-  assert.equal(findingsCheck(p(5, 4)).why, "why · 1 have a known fix");
   assert.deepEqual(monthFacets([{ value: "2023-12", count: "38" }, { value: "junk", count: 1 }, { value: "2024-01", count: 2n }]), [
     { start: Date.UTC(2023, 11, 1), count: 38 },
     { start: Date.UTC(2024, 0, 1), count: 2 },
@@ -264,19 +245,6 @@ test("kindCounts and gradedCount: every kind present, dangerous calls left out o
   assert.equal(gradedCount({ findings: 3, byKind: [{ value: "dangerous_call", count: 9 }] }), 0);
 });
 
-test("codeCheck: secrets at risk, sensitive files or a stopped scan to watch, dangerous calls never set the level", () => {
-  const code = (files: number, truncated = false) => ({ files, skipped: 2, truncated });
-  assert.equal(codeCheck(null).level, "unchecked");
-  assert.equal(codeCheck({ byKind: [] }).answer, "Not checked yet");
-  const risk = codeCheck({ byKind: [{ value: "secret", count: 2 }, { value: "dangerous_call", count: 5 }], code: code(100) });
-  assert.deepEqual([risk.level, risk.answer, risk.why], ["risk", "2 secrets", "5 dangerous calls to review, not counted · 100 files scanned, 2 skipped"]);
-  assert.equal(codeCheck({ byKind: [{ value: "sensitive_file", count: 1 }], code: code(1) }).answer, "1 sensitive file");
-  assert.equal(codeCheck({ byKind: [{ value: "sensitive_file", count: 1 }], code: code(1) }).level, "watch");
-  assert.equal(codeCheck({ byKind: [], code: code(4, true) }).level, "watch");
-  const calls = codeCheck({ byKind: [{ value: "dangerous_call", count: 7706 }], code: code(14683) });
-  assert.deepEqual([calls.level, calls.answer], ["good", "No secrets found"]);
-});
-
 test("feedNotice: never synced is grey, stale is amber, synced and unspecified say nothing", () => {
   const never = feedNotice(FeedState.NEVER_SYNCED);
   assert.equal(never?.level, "unchecked");
@@ -291,26 +259,7 @@ test("feedNotice: never synced is grey, stale is amber, synced and unspecified s
   assert.equal(feedNotice(undefined), null);
 });
 
-test("findingsCheck: stale or never-synced feeds never read as safe", () => {
-  const p = (grade: number, feeds: FeedState) => ({ grade, gradeReason: "why", findings: 0, kev: 0, fixable: 0, feeds });
-  assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).answer, "Feeds never synced");
-  assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).level, "unchecked");
-  assert.equal(findingsCheck(p(0, FeedState.STALE)).answer, "Feeds stale, not checked");
-  assert.equal(findingsCheck(p(0, FeedState.SYNCED)).answer, "Not checked yet");
-  assert.equal(findingsCheck(p(2, FeedState.STALE)).level, "watch");
-  assert.equal(findingsCheck(p(2, FeedState.SYNCED)).level, "good");
-  assert.equal(findingsCheck(p(6, FeedState.STALE)).level, "risk");
-});
-
-test("safety: never green under never-synced or stale feeds, one rule for the headline and the tiles", () => {
-  const c = (key: string, level: "good" | "unchecked" | "watch" | "risk") => ({ key, name: key, level, answer: "", why: "" });
-  const checks = [c("vulns", "unchecked"), c("maintenance", "good"), c("ownership", "good"), c("feeds", "unchecked")];
-  assert.equal(safety(checks).level, "good");
-  assert.equal(safety(checks, FeedState.SYNCED).level, "good");
-  assert.equal(safety(checks, FeedState.UNSPECIFIED).level, "good");
-  assert.equal(safety(checks, FeedState.NEVER_SYNCED).level, "unchecked");
-  assert.equal(safety(checks, FeedState.STALE).level, "watch");
-  assert.equal(safety([c("a", "risk"), c("b", "good")], FeedState.STALE).level, "risk");
+test("underFeeds: never green under never-synced or stale feeds", () => {
   assert.deepEqual([FeedState.NEVER_SYNCED, FeedState.STALE, FeedState.SYNCED, FeedState.UNSPECIFIED].map((f) => underFeeds("good", f)), ["unchecked", "watch", "good", "good"]);
   assert.equal(underFeeds("risk", FeedState.NEVER_SYNCED), "risk");
 });

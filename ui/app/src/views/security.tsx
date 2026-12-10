@@ -18,23 +18,18 @@ import { Avatar, Dot, GRID, Note, Panel, PersonName, TabNav, useHashQuery } from
 import {
   busFactor,
   changeMap,
-  codeCheck,
   feedFailed,
   ecosystems,
   foldersLine,
   gradedCount,
   heatLevel,
   int,
-  LEVEL_TEXT,
-  maintenanceCheck,
-  ownershipCheck,
   osvEcosystems,
+  badgeText,
   people,
-  safety,
-  type Check,
+  postureView,
   type Ecosystem,
   type Person,
-  badgeCause,
 } from "../security-data.ts";
 import { getUpkeep, streamActivity, type ActivityBucket, type GetSourcesResponse } from "../source.ts";
 import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month, type UpkeepState } from "../workbench-data.ts";
@@ -42,8 +37,7 @@ import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, ms, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
-import type { FeedState } from "../gen/ahto/security/v1/security_pb.ts";
-import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
+import { OverviewTab, PostureKpis, Verdict } from "./security-overview.tsx";
 import { Bars, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
 
 /** GetUpkeep for the path at the shown commit, or at a Play frame (its own commit, judged at its end). Null
@@ -126,44 +120,25 @@ const TAB_TEXT: Record<Tab, string> = {
 };
 const tabOf = (v: string | null): Tab => (TABS as readonly string[]).includes(v ?? "") ? (v as Tab) : "overview";
 
-/** The safety level at the shown commit (or Play frame): the posture, the upkeep, and every check over them.
- *  Shared by the lens and the code lens's Security summary, so both say the same thing. */
-function useSafety(here: At, now: number) {
-  const up = useUpkeep(here);
+/** The status at the shown commit (or Play frame): GetPosture's own status, status_check and checks. Shared
+ *  by the lens and the code lens's Security summary, so both say what `ahto security posture` says. */
+function useStatus(here: At) {
   const posture = usePosture(here);
-  const state: UpkeepState | null = up.data ? (up.data.last === undefined ? "unknown" : upkeepState(up.data.idle)) : null;
   const p = posture.data;
-  const upkeepChecks: Check[] = [
-    maintenanceCheck(
-      state,
-      up.error
-        ? up.error
-        : !up.data
-          ? "GetUpkeep for this path"
-          : up.data.last === undefined
-            ? "the lake has no commits for this path"
-            : `last change ${dayText(up.data.last)}${up.data.idle ? `, ${monthsText(up.data.idle)} ago` : ", this month"}`,
-    ),
-    up.data
-      ? ownershipCheck(busFactor(up.data.active), up.data.active.length)
-      : { key: "ownership", name: "Ownership", level: "unchecked", answer: up.error ? "Could not ask" : "Reading…", why: up.error ?? "GetUpkeep for this path" },
-    codeCheck(p),
-  ];
-  const checks = useChecks(p, upkeepChecks, now);
-  return { up, posture, p, state, checks, level: safety(checks, p?.feeds).level };
+  return { posture, p, view: postureView(p, posture.error) };
 }
 
 /** The code lens's Security tab: the Security lens's verdict and headline numbers, each opening the lens. */
 export function SecuritySummary({ here, now }: { here: At; now: number }) {
-  const { posture, p, checks } = useSafety(here, now);
+  const { posture, p, view } = useStatus(here);
   const vuln = useDependencies(vulnerableQuery(here));
   const graded = useFindings(gradedQuery(here));
   const base = formatCode({ view: "security", repo: here.repo, ref: here.ref || "HEAD", path: here.path });
   return (
     <div className="@container flex flex-col gap-3">
       {posture.error && !p ? <Note>ahto could not check this commit: {posture.error}.</Note> : null}
-      <Verdict posture={p} checks={checks} base={base} />
-      <PostureKpis posture={p} graded={graded.data ?? null} checks={checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
+      <Verdict posture={p} view={view} base={base} />
+      <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
       <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
         Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
       </a>
@@ -183,7 +158,10 @@ export default function Security({ here }: { here: At }) {
   const fu = useFolderUpkeep(here, files && tab === "maintenance" ? paths : null, now);
   const eco = useMemo(() => (files ? ecosystems(files) : null), [files]);
 
-  const { up, posture, p, state, checks, level } = useSafety(here, now);
+  const { posture, p, view } = useStatus(here);
+  const { level } = view;
+  const up = useUpkeep(here);
+  const state: UpkeepState | null = up.data ? (up.data.last === undefined ? "unknown" : upkeepState(up.data.idle)) : null;
   const where = here.path ? `${here.path}/` : "this repository";
   const LevelIcon = LEVEL_ICON[level];
   const own = p?.exposure.length ? p.exposure.map((e) => e.ecosystem) : osvEcosystems(eco ?? []);
@@ -215,8 +193,7 @@ export default function Security({ here }: { here: At }) {
   );
   const fallback = <DependenciesPanel here={here} eco={eco} cutText={cut ? cutText : ""} where={where} />;
 
-  const word = levelWord(checks, p?.feeds);
-  const cause = level === "risk" || level === "watch" ? badgeCause(checks) : { label: "", full: "" };
+  const { cause } = view;
   return (
     <Frame
       here={here}
@@ -224,12 +201,13 @@ export default function Security({ here }: { here: At }) {
       tabs={tabs}
       badge={
         <span
-          className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}
+          className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level], view.kind === "older" && "border-dashed")}
           title={cause.full || undefined}
-          aria-label={cause.full ? `${word}. ${cause.full}` : undefined}
+          data-status={view.kind}
+          aria-label={cause.full ? `${view.word}. ${cause.full}` : undefined}
         >
           <LevelIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate">{cause.label ? `${word} · ${cause.label}` : word}</span>
+          <span className="truncate">{badgeText(view)}</span>
         </span>
       }
       meta={
@@ -244,7 +222,7 @@ export default function Security({ here }: { here: At }) {
           drawer stays outside, as a container is the containing block of a fixed child. */}
       <div className="@container flex flex-col gap-3.5">
       {tab === "overview" ? (
-        <OverviewTab here={here} posture={p} postureError={posture.error} checks={checks} now={now} fallback={fallback} />
+        <OverviewTab here={here} posture={p} postureError={posture.error} view={view} now={now} fallback={fallback} />
       ) : tab === "findings" ? (
         <FindingsTab here={here} />
       ) : tab === "dependencies" ? (
@@ -271,13 +249,6 @@ export default function Security({ here }: { here: At }) {
       <AdvisoryDrawer />
     </Frame>
   );
-}
-
-/** The badge's word: the safety level, or the count of checks still reading. */
-function levelWord(checks: readonly Check[], feeds?: FeedState) {
-  const s = safety(checks, feeds);
-  if (s.level !== "unchecked") return LEVEL_TEXT[s.level];
-  return checks.some((c) => c.answer === "Reading…") ? "Checking…" : "Not checked";
 }
 
 /** The advisory feeds ahto keeps in its lake: each one's state, size and last sync. The server syncs them on
