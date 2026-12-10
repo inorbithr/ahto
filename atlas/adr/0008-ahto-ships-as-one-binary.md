@@ -969,3 +969,9 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Found.** The apt job ran for every pushed tag and `scripts/apt.sh` writes `dists/stable` from only that tag's debs. After v0.2.1-rc.1 and v0.2.2-rc.1, `stable` served only the rc, so `apt upgrade` gave every apt user the candidate until the final tag replaced it. Nothing downstream of the job (no `needs: apt`, no probe or release-overview step) expects it to have run for a pre-release; `apt-probe.sh` only checks the age and signature of what is served.
 - **Decided.** Skip the apt job for a tag with a dash, exactly as winget does: one condition, no change to `apt.sh` or the bucket upload. A separate `testing` suite was not chosen: the script rebuilds the whole suite from one tag's debs, so a second suite would need both suites kept across releases first. Apt users do not see candidates; the tap and the bundle job still run for an rc.
 - **Built.** `!contains(github.ref_name, '-')` on the `apt` job in `.github/workflows/release.yml` (needs a workflow audit); `scripts/gate-test.sh` fails when the condition is gone; `docs/development.md` and `docs/getting-started.md` say pre-releases do not reach apt.
+
+### The apt skip check reads the job's own if: line (2026-12-10, #1442)
+
+- **Asked.** The #1440 check could be satisfied by a comment that names `!contains(github.ref_name, '-')`.
+- **Decided.** `scripts/gate-test.sh` finds the `apt` job, takes its one `    if:` line with a trailing comment cut off, and requires the dash check and `'push'` there. It also runs on three fixtures that must fail: a comment inside the job, a trailing comment, and the condition on the winget job instead.
+- **Built.** The check and the fixtures in `scripts/gate-test.sh`. No `.github` change.

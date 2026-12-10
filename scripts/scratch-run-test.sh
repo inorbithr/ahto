@@ -14,7 +14,9 @@
 # (no size-capped filesystem is used). Run by `mise run scratch:run:test` on the Mac and in CI (the
 # memory path there is the Linux one the script finds; the line "mem path:" shows which).
 # SCRATCH_EXPECT_MEM=<systemd-scope|cgroup-v2|ulimit-v> makes the test fail unless that path ran,
-# and for the two kernel paths it asserts that the kernel, not the watcher, killed the memory test.
+# and for the two kernel paths it asserts that the kernel, not the watcher, killed the memory test
+# and that memory.events reported oom_kill >= 1. Exit 75 is proven everywhere with
+# SCRATCH_RUN_NO_KERNEL_LIMIT=1 (every probe fails).
 # shellcheck disable=SC2016,SC2013,SC2034,SC2012 # the commands under test are single-quoted on purpose
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -101,6 +103,32 @@ case "$memrun" in
         [ ! -e "$P.reached" ] || fail "mem: the command got past the cap under $memrun; the kernel did not kill it"
         want "status=137" ;;
 esac
+
+# The kill cause comes from the kernel: on the two kernel paths memory.events (oom_kill) was read
+# and is at least 1; on the others nothing is claimed.
+case "$memrun" in
+    systemd-scope | cgroup-v2)
+        grep -Eq 'kernel memory.events oom_kill=[1-9][0-9]*' "$base/err" || fail "mem: no kernel oom_kill count under $memrun: $(head -c 600 "$base/err")" ;;
+    *) ! grep -q 'kernel memory.events' "$base/err" || fail "mem: an oom_kill count under $memrun" ;;
+esac
+# A command that ends without a memory kill reports no oom_kill above 0 and no memory cap.
+run nooom -- true
+want "cap=none"; ! grep -Eq 'oom_kill=[1-9]' "$base/err" || fail "nooom: oom_kill reported for a quiet command"
+
+# Exit 75: no kernel memory limit holds and --mem-watch-only is not given. SCRATCH_RUN_NO_KERNEL_LIMIT=1
+# makes every probe fail on any system (the Mac too), so the decision itself runs. The command must
+# not start; with --mem-watch-only the same run goes through on the watcher alone.
+rm -f "$base/started"
+export STARTED="$base/started"
+SCRATCH_RUN_NO_KERNEL_LIMIT=1 run nolimit -- bash -c 'echo x >"$STARTED"'
+[ "$rc" -eq 75 ] || fail "nolimit: exit $rc, want 75: $line"
+want "status=75"; want "folder=deleted"; want "mem=watch-only"
+grep -q "no kernel memory limit holds" "$base/err" || fail "nolimit: no message"
+[ ! -e "$base/started" ] || fail "nolimit: the command started"
+SCRATCH_RUN_NO_KERNEL_LIMIT=1 run watchonly --mem-watch-only -- bash -c 'echo x >"$STARTED"'
+[ "$rc" -eq 0 ] || fail "watchonly: exit $rc: $line"
+want "status=0"; want "mem=watch-only"; [ -e "$base/started" ] || fail "watchonly: the command did not run"
+grep -q "warning: --mem-watch-only" "$base/err" || fail "watchonly: no warning"
 
 # Time: a leader and a child that both sleep.
 run time --time 3s -- bash -c 'echo $$ >>"$P"; sleep 60 & echo $! >>"$P"; wait'

@@ -66,9 +66,34 @@ for run in runs:
 if n < 2:
     sys.exit(f"FAIL: expected the bundle and apt gate steps in release.yml, found {n}")
 # A pre-release tag must not change what apt "stable" serves (#1438): the apt job's if: skips a
-# tag with a dash, as the winget job does.
-m = re.search(r"^  apt:\n(?:    .*\n|\s*\n)*?    if: (.*)$", "\n".join(lines), re.M)
-if not m or "!contains(github.ref_name, '-')" not in m.group(1) or "'push'" not in m.group(1):
+# tag with a dash, as the winget job does. The check reads the condition off the job's own
+# `    if:` line with its trailing comment cut off, so a comment that names the condition (on its
+# own line, in the job, or after the if:) cannot satisfy it (#1442). It also runs on fixtures:
+# a release.yml whose apt if: lacks the dash check but mentions it in comments must fail.
+def apt_if(text):
+    block, inside = [], False
+    for ln in text.split("\n"):
+        if re.match(r"^  apt:\s*(#.*)?$", ln):
+            inside = True
+        elif inside and re.match(r"^  \S", ln):
+            break
+        elif inside:
+            block.append(ln)
+    conds = [re.sub(r"\s+#.*$", "", m.group(1)).strip() for ln in block for m in [re.match(r"^    if:\s*(.*)$", ln)] if m]
+    return conds[0] if len(conds) == 1 else None
+def apt_skips_prerelease(text):
+    c = apt_if(text)
+    return c is not None and "!contains(github.ref_name, '-')" in c and "'push'" in c
+if not apt_skips_prerelease("\n".join(lines)):
     sys.exit("FAIL: the apt job of release.yml must skip a pre-release tag (if: ... !contains(github.ref_name, '-'))")
+good = "jobs:\n  apt:\n    # skips !contains(github.ref_name, '-')\n    if: github.event_name == 'push' && !contains(github.ref_name, '-')\n    runs-on: x\n  winget:\n    if: y\n"
+bad_comment = "jobs:\n  apt:\n    # if: github.event_name == 'push' && !contains(github.ref_name, '-')\n    # needs !contains(github.ref_name, '-')\n    if: github.event_name == 'push'\n    runs-on: x\n"
+bad_trailing = "jobs:\n  apt:\n    if: github.event_name == 'push'  # !contains(github.ref_name, '-')\n    runs-on: x\n"
+bad_other_job = "jobs:\n  apt:\n    if: github.event_name == 'push'\n  winget:\n    if: github.event_name == 'push' && !contains(github.ref_name, '-')\n"
+if not apt_skips_prerelease(good):
+    sys.exit("FAIL: the apt check rejects a release.yml whose apt if: has the dash check")
+for name, fx in (("a comment in the job", bad_comment), ("a trailing comment", bad_trailing), ("the winget job", bad_other_job)):
+    if apt_skips_prerelease(fx):
+        sys.exit(f"FAIL: the apt check was satisfied by {name} (the dash check must be on the apt job's own if: line)")
 PY
-echo "gate-test.sh: ok (all set runs, empty or unset skips, names only, bad names fail, release.yml calls intact, apt job skips pre-releases)"
+echo "gate-test.sh: ok (all set runs, empty or unset skips, names only, bad names fail, release.yml calls intact, apt job skips pre-releases on its own if: line, not on a comment)"

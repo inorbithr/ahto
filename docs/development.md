@@ -302,7 +302,10 @@ folder at the end (also after a cap, Ctrl-C or a signal), including a read-only 
   `ulimit -v`. If none holds the run fails with 75 unless `--mem-watch-only` is passed. The
   watcher also sums the resident memory of the process tree. On other systems that watcher is
   the only limit and a warning says so. The summary names the path: `mem=systemd-scope`,
-  `cgroup-v2`, `ulimit-v` or `watch-only`.
+  `cgroup-v2`, `ulimit-v` or `watch-only`. On the two cgroup paths the script reads
+  `memory.events` (`oom_kill`) after the run and prints `kernel memory.events oom_kill=<n>` on
+  stderr; above 0 the cap is `memory`, from the kernel, not inferred from status 137. A test
+  sets `SCRATCH_RUN_NO_KERNEL_LIMIT=1` to make every probe fail, on any system, and reach exit 75.
 - Processes: each tick records every descendant of the command. At the end the script stops the
   systemd scope, empties the cgroup, kills the process group, every recorded process and, on
   Linux, every process that carries the run's id in its environment, and waits until none is
