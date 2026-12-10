@@ -955,10 +955,16 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 		s := parsedLake(t, w)
 		s.Limits.QueryMemory = memory
 		s.Limits.SpillMax = spill
-		f := serveSettings(t, w, s)
-		last = f.srv
-		f.srv.warming.Store(false)
-		st, release, err := f.srv.acquire(t.Context())
+		// No Start: the warm-ups (graph, chain, head_reach, rust, security, search index)
+		// would otherwise share the 4MB engine with the build and exhaust it before the
+		// spill cap is reached (#1444). acquire opens the lake on demand.
+		srv, err := New(s, "test", zerolog.Nop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		last = srv
+		st, release, err := srv.acquire(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -966,7 +972,7 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 		var r *query.Repo
 		for _, r = range st.repos {
 		}
-		return f.srv.searchIndex(t.Context(), st, r, head, true)
+		return srv.searchIndex(t.Context(), st, r, head, true)
 	}
 	if x, err := build("4MB", "1KB"); x != nil || err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
 		t.Fatalf("under a 1KB spill cap: index %v, err %v, want an error naming max_temp_directory_size", x != nil, err)
@@ -984,7 +990,7 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 	if b := record(); b == nil || b.GetLastOutcome() != "spill_cap" || b.GetFailuresSinceStart() < 1 || b.GetConsecutiveFailures() != b.GetFailuresSinceStart() || b.GetName() != "repo" {
 		t.Fatalf("build record after a spill cap failure: %v", b)
 	}
-	if total, hour := last.BuildLog().SpillCapHits(); total < 1 || hour != total { // a warm-up may try too: at least one, all in the last hour
+	if total, hour := last.BuildLog().SpillCapHits(); total < 1 || hour != total { // no warm-ups run (no Start): at least one, all in the last hour
 		t.Errorf("spill cap hits = %d, %d, want at least 1, all in the last hour", total, hour)
 	}
 	if x, err := build("", ""); err != nil || x == nil {
