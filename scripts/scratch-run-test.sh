@@ -9,9 +9,12 @@
 #    delete does not follow a symlink out of the folder and removes read-only and chmod 000 folders.
 #  - --keep: it copies a result of a good run, refuses ../ and absolute paths, and a failed copy
 #    fails the run. The summary line has its format and names the memory path that ran.
-# Needs python3. About 40 s, under 400 MB written, all of it in a size-capped scratch folder. Run
-# by `mise run scratch:run:test` on the Mac and in CI (the memory path there is the Linux one the
-# script finds; the line "mem path:" shows which).
+# Needs python3. About 40 s, under 400 MB written in total. Every run folder is a plain folder under
+# a temporary directory; the limit on it is the one the script enforces, the test deletes the rest
+# (no size-capped filesystem is used). Run by `mise run scratch:run:test` on the Mac and in CI (the
+# memory path there is the Linux one the script finds; the line "mem path:" shows which).
+# SCRATCH_EXPECT_MEM=<systemd-scope|cgroup-v2|ulimit-v> makes the test fail unless that path ran,
+# and for the two kernel paths it asserts that the kernel, not the watcher, killed the memory test.
 # shellcheck disable=SC2016,SC2013,SC2034,SC2012 # the commands under test are single-quoted on purpose
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -62,23 +65,42 @@ echo "disk overshoot: ${over} MB past a 50 MB cap (writer ~100 MB/s, poll 0.5 s)
 [ "$over" -le 150 ] || fail "disk: overshoot $over MB is more than 3 ticks of the writer"
 alldead
 # Linux only: one huge file hits RLIMIT_FSIZE (the per-file bound) at the cap, long before 300 MB.
+# dd is the command itself (exec), so its own death by SIGXFSZ is the status: 128 + 25 = 153.
 if [ "$os" = Linux ]; then
-    run fsize --disk 50M --time 30s -- bash -c 'echo $$ >>"$P"; dd if=/dev/zero of="$TMPDIR/big" bs=1048576 count=300 2>/dev/null; sleep 5'
-    want "cap=disk"; [ "$rc" -eq 71 ] || fail "fsize: exit $rc"
+    run fsize --disk 50M --time 30s -- bash -c 'echo $$ >>"$P"; exec dd if=/dev/zero of="$TMPDIR/big" bs=1048576 count=300 2>/dev/null'
+    want "status=153"; want "cap=disk"; [ "$rc" -eq 71 ] || fail "fsize: exit $rc"
     echo "fsize overshoot: $(($(peak peak_disk) - 50)) MB"
     [ "$(peak peak_disk)" -le 51 ] || fail "fsize: the per-file limit did not hold: $line"
 fi
 
-# Memory: holds more and more bytes past a 100 MB cap.
+# Memory: allocates 300 MB in 10 MB steps with no pause, against a 100 MB cap, then writes the
+# marker "reached" and sleeps. Under a kernel limit (systemd scope, cgroup v2) the kernel kills it
+# inside the loop, so the marker never appears (status 137). Under ulimit -v the allocation stops
+# with MemoryError, and with the watcher alone the loop ends inside a tick; both write the marker
+# and the 0.5 s RSS watcher kills the sleeper. Either way the result is cap=memory and exit 72,
+# with no timing race: the command cannot finish by itself.
+rm -f "$P.reached"
 run mem --mem 100M --time 30s -- python3 -I -c '
 import os, time
 open(os.environ["P"], "a").write("%d\n" % os.getpid())
 b = []
-while True:
-    b.append(bytearray(b"x" * 10_000_000))
-    time.sleep(0.1)'
+try:
+    for _ in range(30):
+        b.append(b"x" * 10_000_000)
+except MemoryError:
+    b = []
+open(os.environ["P"] + ".reached", "w").write("1")
+time.sleep(60)'
 want "cap=memory"; want "folder=deleted"; [ "$rc" -eq 72 ] || fail "mem: exit $rc"
 alldead
+memrun=$(printf '%s\n' "$line" | sed -n 's/.* mem=\([a-z0-9-]*\) .*/\1/p')
+echo "mem test ran under: $memrun"
+echo "mem test summary: $line"
+case "$memrun" in
+    systemd-scope | cgroup-v2)
+        [ ! -e "$P.reached" ] || fail "mem: the command got past the cap under $memrun; the kernel did not kill it"
+        want "status=137" ;;
+esac
 
 # Time: a leader and a child that both sleep.
 run time --time 3s -- bash -c 'echo $$ >>"$P"; sleep 60 & echo $! >>"$P"; wait'
@@ -109,6 +131,7 @@ else
     [ "$mempath" = watch-only ] || fail "$os: mem path $mempath"
     grep -q "warning: not Linux" "$base/err" || fail "no watch-only warning on $os"
 fi
+[ -z "${SCRATCH_EXPECT_MEM:-}" ] || [ "$mempath" = "$SCRATCH_EXPECT_MEM" ] || fail "expected mem path $SCRATCH_EXPECT_MEM, got $mempath"
 
 # The command's own failure keeps its status and is not a cap.
 run bad -- bash -c 'exit 7'
@@ -209,6 +232,17 @@ run keep --keep out.txt --keep-to "$base/kept" -- bash -c 'echo artifact >"$TMPD
 [ "$(cat "$base/kept/out.txt")" = artifact ] || fail "keep: artifact missing"
 run keepfail --keep missing.txt --keep-to "$base/kept2" -- true
 want "status=0"; [ "$rc" -eq 76 ] || fail "keepfail: exit $rc, want 76"
+
+# A fatal error after the traps are set (the folder cannot be created) still exits 2, as documented,
+# and prints the summary. Not as root: root can write into a read-only parent.
+if [ "$(id -u)" -ne 0 ]; then
+    mkdir "$base/ro" && chmod 555 "$base/ro"
+    set +e; "$sr" --dir "$base/ro/x" --time 5s -- true 2>"$base/err"; rc=$?; set -e
+    [ "$rc" -eq 2 ] || fail "die after the traps: exit $rc, want 2: $(cat "$base/err")"
+    grep -q "cannot create" "$base/err" || fail "die after the traps: wrong message"
+    grep -q '^scratch-run: status=2 ' "$base/err" || fail "die after the traps: no summary with status=2"
+    chmod 755 "$base/ro"
+fi
 
 # Usage errors.
 for args in "--dir" "--dir $base/u --disk 12Q -- true" "--dir $base/u"; do

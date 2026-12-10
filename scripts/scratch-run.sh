@@ -26,7 +26,7 @@
 #    bound the folder for real, but they need root and are not used. It also stops the run when
 #    free space on the folder's filesystem falls under --floor (default 10G).
 #  - Memory: on Linux a kernel limit must hold, in this order: `systemd-run --user --scope` with
-#    MemoryMax and no swap, a cgroup v2 child with memory.max, `ulimit -v` (address space, weaker).
+#    MemoryMax and no swap, a cgroup v2 child with memory.max (under our cgroup or its parent), `ulimit -v` (address space, weaker).
 #    Each is read back (MemoryMax, memory.max, ulimit -v) and used only if the value is set. When
 #    none holds the run fails with 75, unless --mem-watch-only is passed. On every system the
 #    watcher also sums the resident memory (ps) of the command's process tree each tick and kills
@@ -57,7 +57,8 @@ set -uo pipefail
 exec 3>&2 # the summary goes here: the wait below hides the shell's own 'Killed' notices on fd 2
 
 usage() { sed -n '2,/^# shellcheck/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
-die() { echo "scratch-run.sh: $*" >&2; exit 2; }
+# die also sets status: after the traps are set the EXIT trap exits with it, so the usage exit stays 2.
+die() { echo "scratch-run.sh: $*" >&2; status=2; exit 2; }
 
 # tokb <size> prints kilobytes: 1.8G, 20M, 512K, 100 (bytes are not accepted, use K).
 tokb() {
@@ -202,6 +203,22 @@ run_alive() {
 # mem_ok <bytes|infinity|max> succeeds when the value is a real limit no larger than --mem.
 mem_ok() { case "$1" in "" | *[!0-9]*) return 1 ;; esac; [ "$1" -gt 0 ] && [ "$1" -le $((mem_kb * 1024)) ]; }
 
+# cg_try makes a child cgroup with memory.max at the limit, under our own cgroup or, when that one
+# holds processes and so cannot hand out the memory controller, under its parent (a delegated unit
+# keeps its processes in a leaf and the memory controller on the unit). Sets cg; fails if none holds.
+cg_try() {
+    local own b
+    own=/sys/fs/cgroup$(awk -F: '$1 == "0" {print $3}' /proc/self/cgroup)
+    for b in "$own" "$(dirname "$own")"; do
+        case "$b" in /sys/fs/cgroup/*) ;; *) continue ;; esac
+        cg=$b/scratch-run.$$
+        if mkdir "$cg" 2>/dev/null && echo "${mem_kb}K" >"$cg/memory.max" 2>/dev/null && mem_ok "$(cat "$cg/memory.max" 2>/dev/null)"; then return 0; fi
+        rmdir "$cg" 2>/dev/null
+        cg=
+    done
+    return 1
+}
+
 # The watcher: runs in the background, writes the cap that fired to $state/cause, then kills.
 watch() {
     local free_kb cur_disk peak_d=0 peak_m=0 rss
@@ -325,9 +342,7 @@ if [ "$os" = Linux ]; then
     if mem_ok "$v"; then
         memmode=systemd-scope; scope="scratch-run-$runid.scope"
         runner=(systemd-run --user --scope --quiet --unit="scratch-run-$runid" -p "MemoryMax=${mem_kb}K" -p MemorySwapMax=0 --)
-    elif [ -f /sys/fs/cgroup/cgroup.controllers ] && base=/sys/fs/cgroup$(awk -F: '$1 == "0" {print $3}' /proc/self/cgroup) &&
-        cg=$base/scratch-run.$$ && mkdir "$cg" 2>/dev/null && echo "${mem_kb}K" >"$cg/memory.max" 2>/dev/null &&
-        mem_ok "$(cat "$cg/memory.max" 2>/dev/null)"; then
+    elif [ -f /sys/fs/cgroup/cgroup.controllers ] && cg_try; then
         echo 0 >"$cg/memory.swap.max" 2>/dev/null || true
         memmode=cgroup-v2
         runner=(sh -c 'cg=$1; shift; echo $$ >"$cg/cgroup.procs" && exec "$@"' sh "$cg")

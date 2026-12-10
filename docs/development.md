@@ -296,7 +296,7 @@ folder at the end (also after a cap, Ctrl-C or a signal), including a read-only 
   tmpfs, a loop mount or a quota would bound the folder for real, but they need root and are not
   used. The watcher also stops the run when free space falls under 10 GB.
 - Memory: on Linux a kernel limit must hold, read back after it is set: a `systemd-run --user
-  --scope` with `MemoryMax` and no swap, else a cgroup v2 child with `memory.max`, else
+  --scope` with `MemoryMax` and no swap, else a cgroup v2 child with `memory.max` (under its own cgroup or the parent's), else
   `ulimit -v`. If none holds the run fails with 75 unless `--mem-watch-only` is passed. The
   watcher also sums the resident memory of the process tree. On other systems that watcher is
   the only limit and a warning says so. The summary names the path: `mem=systemd-scope`,
@@ -317,8 +317,12 @@ folder at the end (also after a cap, Ctrl-C or a signal), including a read-only 
 Keeping a result: `--keep <path in the folder> --keep-to <dir>` (a path inside the folder, no `..`
 and no absolute path), for a successful run only; a failed copy fails the run. Binding a gateway
 to loopback and turning p2p off stay the caller's job. `mise run scratch:run:test` proves it with
-small limits (it writes under 400 MB, inside a capped folder). The Linux kernel paths are proven
-only by what CI shows.
+small limits (it writes under 400 MB in plain folders the script and the test delete; no capped
+filesystem is used). The Linux kernel paths are proven by the `scratch-run` workflow
+(`.github/workflows/scratch-run.yml`): one job takes `mem=systemd-scope` through a lingering user
+manager, the other `mem=cgroup-v2` through a delegated scope, and in both the test fails unless the
+kernel killed the memory test. The container job of `ci.yml` prints which path it took too. A fatal
+error exits 2 before and after the run starts.
 
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.

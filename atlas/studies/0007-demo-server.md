@@ -2894,3 +2894,18 @@ An independent review held the first version. Found, each fixed with a test in
 
 Not proven: the Linux kernel paths (systemd scope, cgroup v2, `ulimit -v`, RLIMIT_FSIZE, the
 /proc scan); only what CI shows.
+
+### Second read (2026-12-10)
+
+A second independent read found six points, fixed here: the Linux fsize test ended in `sleep 5`,
+which hid dd's SIGXFSZ death (now `exec dd`, asserts status 153); the memory test raced on the
+`ulimit -v` path (now one tight allocation past the cap, then a marker and a sleep, so the result
+is cap=memory with no timing race, and under a kernel limit the marker must be absent); `die`
+after the traps exited 1 (now status 2, tested with a read-only parent); the test header named a
+size-capped folder that does not exist; the CI job printed `ulimit-v` and no kernel path had run.
+The cgroup v2 path could not work from a cgroup that holds processes (a cgroup with processes
+cannot hand out the memory controller), so it now also tries the parent cgroup, the layout of a
+delegated unit. New workflow `.github/workflows/scratch-run.yml` (a .github change, for the
+workflow audit): one job on the hosted runner with a lingering user manager for `systemd-scope`,
+one with a root-made delegated scope for `cgroup-v2`; the test fails unless that path ran and the
+kernel killed the memory test. Not proven until those jobs run: both Linux paths.

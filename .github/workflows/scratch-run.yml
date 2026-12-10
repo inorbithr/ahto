@@ -1,0 +1,83 @@
+# Proves the Linux kernel memory paths of scripts/scratch-run.sh, which the container job in ci.yml
+# cannot take (it ran on ulimit -v). Two jobs on the GitHub-hosted runner (a VM with systemd, the
+# `runner` user and passwordless sudo), each running scripts/scratch-run-test.sh with
+# SCRATCH_EXPECT_MEM set, so the test fails unless that path ran and the kernel killed the memory
+# test. The log shows the summary line with `mem=systemd-scope` or `mem=cgroup-v2`. The sudo steps
+# only prepare the runner (a user manager, a delegated cgroup); the script and the test run as the
+# runner user. Not a required check: it runs only when the script, its test or this file changes.
+# Actions are pinned to commits (checkout v7.0.1, as in ci.yml).
+name: scratch-run
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/scratch-run.sh"
+      - "scripts/scratch-run-test.sh"
+      - ".github/workflows/scratch-run.yml"
+  pull_request:
+    paths:
+      - "scripts/scratch-run.sh"
+      - "scripts/scratch-run-test.sh"
+      - ".github/workflows/scratch-run.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-run-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  systemd-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A user manager for the runner user (linger starts it without a login), with the memory
+      # controller delegated to it, which user@.service may not do by default.
+      - name: user manager
+        run: |
+          uid=$(id -u)
+          sudo mkdir -p /etc/systemd/system/user@.service.d
+          printf '[Service]\nDelegate=pids memory cpu\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf >/dev/null
+          sudo systemctl daemon-reload
+          sudo loginctl enable-linger "$(id -un)"
+          for _ in $(seq 1 30); do [ -S "/run/user/$uid/bus" ] && break; sleep 1; done
+          ls -l "/run/user/$uid"
+          echo "XDG_RUNTIME_DIR=/run/user/$uid" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >>"$GITHUB_ENV"
+          systemctl --user show -p ControlGroup --value default.target || true
+          cat "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers" || true
+      - name: test (expects systemd-scope)
+        env:
+          SCRATCH_EXPECT_MEM: systemd-scope
+        run: scripts/scratch-run-test.sh
+
+  cgroup-v2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No user manager here, so the script takes its cgroup v2 path. A cgroup cannot hold
+      # processes and hand out a controller at once, so a root-made scope delegated to the runner
+      # user holds the test in a leaf and has the memory controller on the scope itself; the script
+      # then makes its child cgroup next to the leaf, under the scope.
+      - name: test (expects cgroup-v2, in a delegated scope)
+        env:
+          SCRATCH_EXPECT_MEM: cgroup-v2
+        run: |
+          sudo --preserve-env=SCRATCH_EXPECT_MEM,GITHUB_WORKSPACE,PATH systemd-run --scope --quiet \
+            --uid="$(id -u)" --gid="$(id -g)" -p Delegate=yes -- bash -euc '
+            own=/sys/fs/cgroup$(awk -F: "\$1 == \"0\" {print \$3}" /proc/self/cgroup)
+            echo "scope cgroup: $own"; cat "$own/cgroup.controllers"
+            mkdir "$own/leaf"
+            echo $$ >"$own/leaf/cgroup.procs"
+            echo +memory >"$own/cgroup.subtree_control"
+            cat "$own/cgroup.subtree_control"
+            cd "$GITHUB_WORKSPACE"
+            scripts/scratch-run-test.sh'
