@@ -162,19 +162,24 @@ run = "scripts/grammars.sh"
 # ---- protos ----
 
 [tasks.proto]
-description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc)"
+description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc) and sdk/ts/client/keyed.gen.ts (the writes that take an idempotency key)"
 dir = "proto"
 run = [
   "buf generate",
   "buf build --path ahto -o ../sdk/go/descriptor.binpb",
   # The API explorer's page for crawlers lists every method (atlas/rfc/0026); its file is rewritten from the new descriptors.
-  "cd .. && go test ./src/protocol -run 'TestAPICatalog|TestGrantsDoc' -update -count=1",
+  "cd .. && go test ./src/protocol -run 'TestAPICatalog|TestGrantsDoc|TestKeyedTable' -update -count=1",
 ]
 
 [tasks."proto:sdk"]
 description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry)"
 dir = "proto"
 run = "buf generate --template buf.gen.sdk.yaml"
+
+[tasks."sdk:ts:test"]
+description = "Type-check sdk/ts and run the TypeScript client's idempotency tests (retry, key, keeps_request_record, RetryInfo) against an in-memory gateway stub"
+dir = "sdk/ts"
+run = "pnpm install --frozen-lockfile && pnpm typecheck && pnpm test"
 
 [tasks."proto:lint"]
 description = "buf lint on proto/"

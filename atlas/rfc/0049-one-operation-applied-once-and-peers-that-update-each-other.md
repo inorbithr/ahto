@@ -983,3 +983,22 @@ client work.
   promise in docs and the SDK README. Folded: `validKey`, `ValidKey` and `keyed()` of
   `src/protocol` were one-line wrappers of `keyrule` and are gone (`keyrule.ValidKey`,
   `keyrule.Rpc`); `KeyedMethod` stays, named in this RFC and the SDK README.
+- 2026-12-11: step 6, TypeScript built (branch feat/sdk-ts-idempotency, a draft). One hand-written
+  file, `sdk/ts/client/index.ts`: `idempotent(transport)` wraps any Connect transport with the
+  rules of the Go client (key per keyed write, same key on each retry, 3 tries with jitter, the
+  `RetryInfo` refusal always retried, any other `Unavailable` only when
+  `GetInfo.keeps_request_record` says the record is on disk, asked once per transport; otherwise
+  `Unavailable` with "may or may not have been applied" and `outcomeKey`). The keyed rule is not
+  kept twice: `mise run proto` now also writes `sdk/ts/client/keyed.gen.ts` (the keyed method paths
+  and the header names) from `keyrule.Rpc` over the descriptors (`src/protocol/keyedtable.go`,
+  checked by `TestKeyedTable`), and the file sits outside `sdk/ts/src`, which `buf generate`
+  cleans. Tests (`mise run sdk:ts:test`, an in-memory gateway stub): every write keyed and a read
+  not; a drop retried with the same key only when the gateway keeps its record; an old gateway
+  (field absent, false or GetInfo unimplemented) not retried and reported as may or may not have
+  been applied; the `RetryInfo` refusal honoured. Differences from Go, decided: the exhausted-retry
+  error keeps code `Unavailable` but carries the key in the error metadata, not an `ErrorInfo`
+  detail (the TS SDK has no `google.rpc` schemas). Found: `keyrule.Method` reads the Go registry, and in the gateway's test binary the
+  methods of the agent, debug, decide, deps, p2p and settings packages were not in it, so a Go
+  client that links only some generated packages may treat their writes as unkeyed (not yet
+  checked in `sdk/go/client`; a follow-up); the TS table is built from the full descriptor set. Not built: Python and
+  Rust (their steps), a TS test against the real gateway.

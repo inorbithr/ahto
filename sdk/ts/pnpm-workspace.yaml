@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@connectrpc/connect@2.4.1'
