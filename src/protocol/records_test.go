@@ -2,16 +2,19 @@ package protocol
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -317,5 +320,162 @@ func TestRecordPrune(t *testing.T) {
 				t.Errorf("after key_ttl: %+v", st)
 			}
 		})
+	}
+}
+
+// A call that ends and may have applied its change (a deadline, Internal) keeps its row: a
+// repeat is operation_outcome_unknown and the service never runs a second time. A refusal
+// the service makes before it acts drops the key, so the retry runs.
+func TestRecordKeepsKeyOfCallWithUnknownOutcome(t *testing.T) {
+	for _, kind := range tables {
+		for _, text := range []string{"slow", "internal"} {
+			t.Run(kind+"/"+text, func(t *testing.T) {
+				var runs atomic.Int32
+				l := echoCounting(t, "echo", &runs)
+				l.Timeout = 100 * time.Millisecond
+				g, url := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{l}}))
+				if code, _, body := say(t, url, "k", text); code < 500 || runs.Load() != 1 {
+					t.Fatalf("first call: %d %s runs=%d", code, body, runs.Load())
+				}
+				for range 2 {
+					code, _, body := say(t, url, "k", text)
+					if code != http.StatusBadRequest || !strings.Contains(body, ReasonOperationOutcomeUnknown) || runs.Load() != 1 {
+						t.Errorf("repeat: %d %s runs=%d, want operation_outcome_unknown and one run", code, body, runs.Load())
+					}
+				}
+				if st, _ := g.RecordStats(t.Context()); st.Rows != 1 {
+					t.Errorf("rows = %d, want the kept one", st.Rows)
+				}
+			})
+		}
+		t.Run(kind+"/refused", func(t *testing.T) {
+			var runs atomic.Int32
+			_, url := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echoCounting(t, "echo", &runs)}}))
+			for range 2 { // the service refused before it acted: the key is free again
+				if code, _, body := say(t, url, "k", "fail"); code != http.StatusBadRequest || strings.Contains(body, ReasonOperationOutcomeUnknown) {
+					t.Errorf("refused call: %d %s", code, body)
+				}
+			}
+			if code, _, _ := say(t, url, "k", "fail"); code == http.StatusConflict {
+				t.Error("the key of a refused call stayed in progress")
+			}
+		})
+	}
+}
+
+func TestRefusedBeforeEffect(t *testing.T) {
+	retry, _ := status.New(codes.Unavailable, "reading").WithDetails(&errdetails.RetryInfo{})
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"nil (never read to the end)": {nil, false},
+		"deadline":                    {status.Error(codes.DeadlineExceeded, ""), false},
+		"canceled":                    {status.Error(codes.Canceled, ""), false},
+		"unavailable":                 {status.Error(codes.Unavailable, ""), false},
+		"internal":                    {status.Error(codes.Internal, ""), false},
+		"unknown":                     {status.Error(codes.Unknown, ""), false},
+		"aborted":                     {status.Error(codes.Aborted, ""), false},
+		"not a status":                {errors.New("x"), false},
+		"invalid argument":            {status.Error(codes.InvalidArgument, ""), true},
+		"not found":                   {status.Error(codes.NotFound, ""), true},
+		"permission denied":           {status.Error(codes.PermissionDenied, ""), true},
+		"failed precondition":         {status.Error(codes.FailedPrecondition, ""), true},
+		"unauthenticated":             {status.Error(codes.Unauthenticated, ""), true},
+		"resource exhausted":          {status.Error(codes.ResourceExhausted, ""), true},
+		"unavailable with RetryInfo":  {retry.Err(), true},
+	} {
+		if got := refusedBeforeEffect(tc.err); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// At the row cap a new key is refused with ResourceExhausted and no row is evicted: a key
+// inside key_ttl is the fact that stops a second apply. Rows past key_ttl make room.
+func TestRecordFullRefusesNewKeys(t *testing.T) {
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) {
+			g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
+			rpc := mustRpc(t, g)
+			g.rec.maxRows = 3
+			claim := func(key string) (*idemClaim, proto.Message, error) {
+				return g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+			}
+			for _, k := range []string{"a", "b", "c"} {
+				c, _, err := claim(k)
+				if c == nil || err != nil {
+					t.Fatalf("claim %s: %v", k, err)
+				}
+				c.finish(sayMsg(rpc, "echo: a"))
+			}
+			if c, _, err := claim("d"); c != nil || status.Code(err) != codes.ResourceExhausted {
+				t.Fatalf("a new key at the cap: %v %v", c, err)
+			}
+			for _, k := range []string{"a", "b", "c"} { // nothing was evicted
+				if c, out, err := claim(k); c != nil || out == nil || err != nil {
+					t.Errorf("key %s after the refusal: %v %v %v", k, c, out, err)
+				}
+			}
+			if st, _ := g.RecordStats(t.Context()); st.Rows != 3 || st.AnswerBytes == 0 {
+				t.Errorf("stats: %+v", st)
+			}
+			g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
+			if c, _, err := claim("d"); c == nil || err != nil {
+				t.Errorf("a new key once the old ones passed key_ttl: %v", err)
+			}
+			if st, _ := g.RecordStats(t.Context()); st.Rows != 1 || st.AnswerBytes != 0 {
+				t.Errorf("stats after the prune: %+v", st)
+			}
+		})
+	}
+}
+
+// Two calls with one key at once: the service runs once; the other call replays the answer
+// or is told the first is still running (409).
+func TestRecordConcurrentSameKey(t *testing.T) {
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) {
+			var runs atomic.Int32
+			_, url := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echoCounting(t, "echo", &runs)}}))
+			start := make(chan struct{})
+			got := make([]int, 2)
+			var wg sync.WaitGroup
+			for i := range got {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					got[i], _, _ = say(t, url, "same", "a")
+				}()
+			}
+			close(start)
+			wg.Wait()
+			ok := 0
+			for _, c := range got {
+				switch c {
+				case http.StatusOK:
+					ok++
+				case http.StatusConflict:
+				default:
+					t.Errorf("status %d", c)
+				}
+			}
+			if ok == 0 || runs.Load() != 1 {
+				t.Errorf("codes %v runs=%d, want one apply and a 200", got, runs.Load())
+			}
+		})
+	}
+}
+
+// FunctionService.Test runs caller code but keeps nothing: its proto marks it
+// NO_SIDE_EFFECTS, ReadOnly reads that, and keyed (the only way to a row) excludes it.
+func TestFunctionTestIsNeverKeyed(t *testing.T) {
+	if KeyedMethod(functionTest) {
+		t.Error("FunctionService.Test is keyed")
+	}
+	if !KeyedMethod(functionCall) {
+		t.Error("FunctionService.Call is not keyed: the check proves nothing")
 	}
 }

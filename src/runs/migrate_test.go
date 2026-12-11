@@ -111,3 +111,70 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Migration 00017 (the request record) applied to a database that already holds runs, as
+// the gateway's data folder does after an upgrade: the runs read back unchanged, the two
+// tables are new and empty, and its Down drops them and leaves the runs.
+func TestMigration00017OnPopulatedDatabase(t *testing.T) {
+	ctx := t.Context()
+	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for { // back to the schema at version 16, the one before the record
+		res, err := m.Down(ctx)
+		if err != nil || res == nil || res.Version < 17 {
+			t.Fatalf("down: %+v %v", res, err)
+		}
+		if res.Version == 17 {
+			break
+		}
+	}
+	if c := columns(t, db, "request_records"); len(c) != 0 {
+		t.Fatalf("request_records at version 16: %v", c)
+	}
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := db.ExecContext(ctx, `INSERT INTO runs (id, agent, state, created_at, queued_at, ended_at, last_seq) VALUES ('old1', 'claude', 'finished', ?, ?, ?, 1)`, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Up(ctx); err != nil { // 00017 on the populated database
+		t.Fatal(err)
+	}
+	for _, table := range []string{"request_records", "request_meta"} {
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s: %d rows, %v; want an empty table", table, n, err)
+		}
+	}
+	var id string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM runs`).Scan(&id); err != nil || id != "old1" {
+		t.Errorf("the run after up: %q %v", id, err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO request_records (scope, method, fingerprint, state, boot_epoch, created) VALUES ('s', '/a.B/C', ?, 'pending', 'e', ?)`, []byte("p"), now); err != nil {
+		t.Fatal(err)
+	}
+
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // Down with a row in the table
+		t.Fatalf("down: %+v %v", res, err)
+	}
+	if c := columns(t, db, "request_records"); len(c) != 0 {
+		t.Errorf("request_records after down: %v", c)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT id FROM runs`).Scan(&id); err != nil || id != "old1" {
+		t.Errorf("the run after down: %q %v", id, err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

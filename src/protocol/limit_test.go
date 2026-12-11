@@ -695,3 +695,31 @@ func TestKeyedMethod(t *testing.T) {
 		}
 	}
 }
+
+// key_ttl shorter than ttl would forget a key while its answer is still kept, and the call
+// could run twice; load refuses it.
+func TestIdempotencyKeyTTLAtLeastTTL(t *testing.T) {
+	for name, tc := range map[string]struct {
+		i  Idempotency
+		ok bool
+	}{
+		"key_ttl below ttl":       {Idempotency{TTL: Keep(48 * time.Hour), KeyTTL: Keep(24 * time.Hour), MaxBytes: 1}, false},
+		"ttl forever, key_ttl 7d": {Idempotency{TTL: Forever, KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: 1}, false},
+		"equal":                   {Idempotency{TTL: Keep(24 * time.Hour), KeyTTL: Keep(24 * time.Hour), MaxBytes: 1}, true},
+		"both forever":            {Idempotency{TTL: Forever, KeyTTL: Forever, MaxBytes: 1}, true},
+		"key_ttl forever":         {Idempotency{TTL: Keep(24 * time.Hour), KeyTTL: Forever, MaxBytes: 1}, true},
+	} {
+		var l Limits
+		l.setDefaults()
+		l.Idempotency = tc.i
+		errs := l.validate()
+		if (len(errs) == 0) != tc.ok {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	var l Limits
+	l.setDefaults()
+	if errs := l.validate(); len(errs) != 0 {
+		t.Errorf("the defaults: %v", errs)
+	}
+}

@@ -179,15 +179,6 @@ func (t *Table) Prune(ctx context.Context, answers, keys time.Time, epoch string
 	return nil
 }
 
-func (t *Table) TrimDone(ctx context.Context, n int64) (int64, error) {
-	res, err := t.db.ExecContext(ctx, `DELETE FROM request_records WHERE scope IN (SELECT scope FROM request_records WHERE state = ? ORDER BY settled LIMIT ?)`, record.Done, n)
-	if err != nil {
-		return 0, wrap(err)
-	}
-	gone, _ := res.RowsAffected()
-	return gone, nil
-}
-
 func (t *Table) Totals(ctx context.Context) (record.Totals, error) {
 	var tot record.Totals
 	var oldest sql.NullTime

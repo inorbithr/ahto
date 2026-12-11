@@ -53,4 +53,4 @@ summary: "A request key is chosen by the caller and means something only inside 
 ## Status log
 
 - 2026-12-11: accepted, with RFC 0049 (decision 1 and 4 of its list).
-- 2026-12-11: built in RFC 0049 chunk 2: the request record is a local table (`request_records`), never exported or synced, scoped by client, person, keyed token hash and key.
+- 2026-12-11: built in RFC 0049 chunk 2: the request record is a local table (`request_records`), never exported or synced, scoped by client, person, keyed token hash and key. A key stays used unless the service refused the call before acting; no row inside `key_ttl` is evicted, and a full record refuses new keys.

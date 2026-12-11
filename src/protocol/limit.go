@@ -45,7 +45,7 @@ const (
 	DefaultIdempotencyMax  = 64 << 20
 	DefaultSettleWindow    = 30 * time.Second
 	maxBuckets             = 100_000 // per limiter; past it full buckets go, then all
-	maxIdempotencyEntries  = 100_000 // rows of the record; past it the oldest finished keys go
+	maxIdempotencyEntries  = 100_000 // rows of the record; at it a new key is refused (ResourceExhausted), no row is evicted
 	idempotencyAnswerShare = 16      // one answer takes at most max_bytes / this
 )
 
@@ -178,6 +178,9 @@ func (l Limits) validate() []error {
 	}
 	if l.Idempotency.KeyTTL <= 0 && l.Idempotency.KeyTTL != Forever {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.key_ttl must be above 0 or forever"))
+	}
+	if k, t := l.Idempotency.KeyTTL, l.Idempotency.TTL; k != Forever && k > 0 && (t == Forever || t > k) {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.key_ttl must be at least ttl: a key forgotten while its answer is kept would let the call run twice"))
 	}
 	if l.Idempotency.SettleWindow < 0 {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.settle_window must be 0 or more"))

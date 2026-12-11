@@ -65,10 +65,12 @@ type recordStore struct {
 	secret []byte // keys the hash of the write token in the scope
 	log    zerolog.Logger
 
-	mu    sync.Mutex // serialises claims, settles and prunes
-	size  int64      // bytes of kept answers
-	rows  int64
-	clock func() time.Time
+	mu      sync.Mutex          // serialises claims, settles and prunes
+	lost    map[string]struct{} // scopes of this process whose call ended with an unknown outcome
+	size    int64               // bytes of kept answers
+	rows    int64
+	maxRows int64 // the cap on rows; a test lowers it
+	clock   func() time.Time
 }
 
 // openRecords wraps the table (memory when nil) and reads its size.
@@ -80,7 +82,7 @@ func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zer
 	if _, err := rand.Read(e[:]); err != nil {
 		return nil, fmt.Errorf("request record: boot epoch: %w", err)
 	}
-	r := &recordStore{tbl: tbl, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, clock: time.Now}
+	r := &recordStore{tbl: tbl, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, lost: map[string]struct{}{}, maxRows: maxIdempotencyEntries, clock: time.Now}
 	var err error
 	if r.secret, err = tbl.Secret(ctx); err != nil {
 		return nil, err
@@ -130,6 +132,8 @@ const (
 	recordReused                    // the key was used for another request
 	recordExpired                   // done, and the answer is gone: applied, never again
 	recordStale                     // pending, written by an older process
+	recordFull                      // no row: and the record is full of rows still inside key_ttl
+	recordLost                      // pending, and its call ended with an outcome nobody knows
 )
 
 // claim looks the key up and, when there is no row, writes it pending. It refuses an rpc
@@ -153,7 +157,8 @@ func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rp
 	if !row.Settled.IsZero() {
 		began = row.Settled
 	}
-	running := row.State == record.Pending && row.Epoch == r.epoch
+	_, lost := r.lost[scope]
+	running := row.State == record.Pending && row.Epoch == r.epoch && !lost
 	if !running && r.set.KeyTTL.Over(began, now) { // the key is forgotten: the call runs as new
 		if err := r.delete(ctx, scope, int64(len(row.Answer))); err != nil {
 			return 0, nil, err
@@ -164,6 +169,9 @@ func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rp
 		return recordReused, nil, nil
 	}
 	if row.State == record.Pending {
+		if lost {
+			return recordLost, nil, nil
+		}
 		if running {
 			return recordRunning, nil, nil
 		}
@@ -185,9 +193,14 @@ func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rp
 }
 
 func (r *recordStore) insert(ctx context.Context, scope string, rpc *transcode.Rpc, print []byte, now time.Time) (recordKind, []byte, error) {
-	if r.rows >= maxIdempotencyEntries {
-		if err := r.trimRows(ctx); err != nil {
+	if r.rows >= r.maxRows {
+		// Only a row past key_ttl may go (the hourly prune's rule); a row inside it is the
+		// fact that stops a second apply and is never evicted for a newcomer.
+		if err := r.pruneRows(ctx); err != nil {
 			return 0, nil, err
+		}
+		if r.rows >= r.maxRows {
+			return recordFull, nil, nil
 		}
 	}
 	err := r.tbl.Insert(ctx, record.Row{Scope: scope, Method: rpc.FullMethod(), Print: print, State: record.Pending, Epoch: r.epoch, Created: now})
@@ -204,6 +217,7 @@ func (r *recordStore) delete(ctx context.Context, scope string, answer int64) er
 	}
 	r.rows--
 	r.size -= answer
+	delete(r.lost, scope)
 	return nil
 }
 
@@ -268,6 +282,15 @@ func (r *recordStore) drop(ctx context.Context, scope string) {
 	}
 }
 
+// lose keeps the row of a call that ended and may have changed something (a deadline, a
+// cancel, Unavailable, Internal): it stays pending, and a repeat is answered
+// operation_outcome_unknown until key_ttl, never run again.
+func (r *recordStore) lose(scope string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lost[scope] = struct{}{}
+}
+
 // reclaim gives a stale row to this process again, after the service said its change did
 // not happen: the retry runs as new under this epoch.
 func (r *recordStore) reclaim(ctx context.Context, scope string) error {
@@ -281,6 +304,11 @@ func (r *recordStore) reclaim(ctx context.Context, scope string) error {
 func (r *recordStore) prune(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.pruneRows(ctx)
+}
+
+// pruneRows is prune with mu held; it also recounts rows and answer bytes from the table.
+func (r *recordStore) pruneRows(ctx context.Context) error {
 	now := r.now()
 	var answers, keys time.Time
 	if r.set.TTL != Forever {
@@ -297,18 +325,7 @@ func (r *recordStore) prune(ctx context.Context) error {
 		return err
 	}
 	r.rows, r.size = tot.Rows, tot.AnswerBytes
-	if r.rows > maxIdempotencyEntries {
-		return r.trimRows(ctx)
-	}
 	return nil
-}
-
-// trimRows deletes the oldest finished rows while there are too many. A pending row is
-// kept. Callers hold mu.
-func (r *recordStore) trimRows(ctx context.Context) error {
-	gone, err := r.tbl.TrimDone(ctx, r.rows-maxIdempotencyEntries+1024)
-	r.rows -= gone
-	return err
 }
 
 // RecordStats is the size of the stored record: rows, bytes of kept answers and the
@@ -378,6 +395,10 @@ func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token st
 		return nil, nil, status.Error(codes.Aborted, "a request with this Idempotency-Key is still running")
 	case recordExpired:
 		return nil, nil, ReasonStatus(codes.FailedPrecondition, ReasonAnswerExpired, "this Idempotency-Key was applied, and its first answer is no longer kept; the call is not run again", nil)
+	case recordFull:
+		return nil, nil, status.Error(codes.ResourceExhausted, "the record of used Idempotency-Keys is full of keys still inside key_ttl; a call with a new key is refused until some age out")
+	case recordLost:
+		return nil, nil, unknownOutcome()
 	case recordStale:
 		return g.stale(ctx, c, v, surface, rpc, req)
 	}
@@ -409,8 +430,14 @@ func (g *Gateway) stale(ctx context.Context, c *idemClaim, v *visit, surface str
 		v.setHeader(surface, HeaderIdempotencyReplayed, "true")
 		return nil, out, nil
 	}
-	return nil, nil, ReasonStatus(codes.FailedPrecondition, ReasonOperationOutcomeUnknown,
-		"this Idempotency-Key was running when the gateway stopped, and nothing can say whether its change happened; read the state to find out, and repeat the change with a new key if it did not", nil)
+	return nil, nil, unknownOutcome()
+}
+
+// unknownOutcome is the answer for a key whose call ended, or was cut by a restart, and
+// nothing can say whether its change happened.
+func unknownOutcome() error {
+	return ReasonStatus(codes.FailedPrecondition, ReasonOperationOutcomeUnknown,
+		"this Idempotency-Key was used by a call that did not finish, and nothing can say whether its change happened; read the state to find out, and repeat the change with a new key if it did not", nil)
 }
 
 // finish settles the row of a call that went well. If the write fails the row stays
@@ -427,6 +454,15 @@ func (c *idemClaim) finish(out proto.Message) {
 	if err := c.rec.settle(c.ctx, c.scope, b, err == nil); err != nil {
 		c.rec.log.Warn().Err(err).Msg("request record: the answer of a call that went well is not stored")
 	}
+}
+
+// lose keeps the key of a call that did not finish and may have applied its change.
+func (c *idemClaim) lose() {
+	if c == nil || c.done {
+		return
+	}
+	c.done = true
+	c.rec.lose(c.scope)
 }
 
 // drop forgets the key of a call that failed or was never read to the end, so it may be

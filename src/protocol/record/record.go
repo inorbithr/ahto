@@ -68,8 +68,6 @@ type Table interface {
 	// Prune clears the answers settled before answers and deletes the rows settled (or, if
 	// pending, created) before keys, except a pending row of the epoch. A zero time skips.
 	Prune(ctx context.Context, answers, keys time.Time, epoch string) error
-	// TrimDone deletes up to n of the oldest done rows and returns how many went.
-	TrimDone(ctx context.Context, n int64) (int64, error)
 	// Totals reports the rows, the bytes of kept answers and the oldest row.
 	Totals(ctx context.Context) (Totals, error)
 	// Secret returns the key of the token hash: made once, and kept with the rows.
@@ -197,27 +195,6 @@ func (m *Memory) Prune(_ context.Context, answers, keys time.Time, epoch string)
 		}
 	}
 	return nil
-}
-
-func (m *Memory) TrimDone(_ context.Context, n int64) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var done []*Row
-	for _, r := range m.rows {
-		if r.State == Done {
-			done = append(done, r)
-		}
-	}
-	sortBySettled(done)
-	var gone int64
-	for _, r := range done {
-		if gone >= n {
-			break
-		}
-		delete(m.rows, r.Scope)
-		gone++
-	}
-	return gone, nil
 }
 
 func (m *Memory) Totals(context.Context) (Totals, error) {
