@@ -3170,3 +3170,22 @@ Measured the same way as the first one above (16:26, d8271963).
 - Conclusion: two restarts in a row agree, so the morning's two minutes were the lake-wide derive, not only a cold page cache.
   What is left (low priority, #1427): node's derive at about 11 to 13 s and `head_reach` at about 10 s. #1441 is closed as
   superseded.
+
+### A flaky spill cap test and a case-sensitive classifier (2026-12-11, #1514's check-full)
+
+- What broke: `TestSearchIndexUnderTinySpillCapSurfacesTheError` (src/source/searchindex_test.go) failed once in CI (run
+  48878363265) with `out of memory error: could not allocate block of size 256.0 KiB (3.6 MiB/3.8 MiB used)`, an error
+  that does not name `max_temp_directory_size`. #1446 had removed the warm-ups from the test's server; the flake stayed.
+- Cause 1 (test): with a 1KB spill cap DuckDB cannot make room for a block and reports it in one of two ways that depend
+  on timing: `failed to offload data block ... max_temp_directory_size` (the normal outcome), or, when nothing was
+  evictable yet, `could not allocate block` (an Out of Memory error that does not name the setting). Reproduced with 16
+  parallel copies of the test binary: 1 in 160 runs at 4MB; 4 in 128 at 4MB, 4 in 128 at 8MB and 6 in 128 at 16MB on a
+  busier run, so the memory limit is not the lever (32MB and up never spill on this data); 0 in 50 runs alone. The test
+  now asserts what is deterministic: an error and no index, and the record outcome is `spill_cap` or `memory`, never
+  `other`.
+- Cause 2 (real bug): `src/adapters/duckdb` SQLError prints its kind in lower case (`out of memory error: ...`), while
+  `buildhealth.IsOutOfMemory` matched `Out of Memory`. Any memory error that passed through `dbError` was recorded as
+  outcome `other` instead of `memory`, and the compaction's split-in-two on out of memory (ADR 0067, src/query/storage.go)
+  did not see it. `IsOutOfMemory` now ignores case; `IsSpillCap` was already right (it matches the setting's name, which
+  DuckDB's cap message carries).
+- Unproven: whether the compaction split triggered wrongly in production before; no live data was read.
