@@ -9,7 +9,7 @@ import { useEffect, useId, useState, type PointerEvent as RPointerEvent, type Re
 import { createPortal } from "react-dom";
 import { useSize } from "./parts.tsx";
 import { LEVEL_TEXT, type Level } from "./security-data.ts";
-import { num } from "./format.ts";
+import { fractionText, num } from "./format.ts";
 
 // ── Status ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -436,8 +436,12 @@ export function ShareRow({ label, n, of, color, icon }: { label: string; n: numb
           <span className="truncate">{label}</span>
         </span>
         <span className="font-mono text-[12.5px] font-semibold tabular-nums">
-          {num(n)}
-          <span className="text-muted-foreground font-normal"> / {num(of)}</span>
+          {fractionText(n, of) === "–" ? <span className="text-muted-foreground font-normal">–</span> : (
+            <>
+              {num(n)}
+              <span className="text-muted-foreground font-normal"> / {num(of)}</span>
+            </>
+          )}
         </span>
       </span>
       <ShareBar n={n} of={of} color={color} label={label} />

@@ -104,6 +104,9 @@ func ask(ctx context.Context, c net.Conn, req hostRequest) (hostReply, error) {
 	_ = c.SetDeadline(time.Time{})
 	if err == nil && rep.Error != "" {
 		err = errors.New(rep.Error)
+		if rep.Reason == sandbox.ReasonHostFull {
+			return rep, &sandbox.FullError{Msg: rep.Error}
+		}
 	}
 	if err != nil {
 		return rep, fmt.Errorf("firecracker: sandbox host: %s: %w", req.Op, err)

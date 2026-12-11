@@ -33,6 +33,7 @@ import (
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
 	"github.com/inorbithr/ahto/src/secscan"
+	"google.golang.org/grpc/codes"
 )
 
 // ModelAPIHost is the Anthropic API host, the default model host of a sandboxed run. A run
@@ -230,6 +231,9 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 		r.phases.lap(&r.phases.Boot, &lapAt)
 	}
 	if err != nil {
+		if errors.Is(err, sandbox.ErrHostFull) {
+			return "", nil, hostFullStatus(err)
+		}
 		return "", nil, fmt.Errorf("sandbox: %w", err)
 	}
 	defer func() {
@@ -650,4 +654,11 @@ func (r sandboxRun) mcpRoute(ctx context.Context) (*egress.Handler, error) {
 		return nil, fmt.Errorf("the MCP route: %w", err)
 	}
 	return h, nil
+}
+
+// hostFullStatus is the refusal of a run whose sandbox would pass the sandbox host's total
+// memory cap: ResourceExhausted with an ErrorInfo whose reason is sandbox.ReasonHostFull, so
+// a caller tests the reason and sees a refusal, not an out-of-memory kill.
+func hostFullStatus(err error) error {
+	return protocol.ReasonStatus(codes.ResourceExhausted, sandbox.ReasonHostFull, words.Printable(err.Error()), nil)
 }

@@ -334,6 +334,37 @@ sudo install -m 0755 -o root -g root dist/sandbox/{firecracker,jailer} /usr/loca
 sudo install -D -m 0644 -o root -g root dist/sandbox/{vmlinux,rootfs.ext4} -t /var/lib/ahto/
 ```
 
+### Cap all guests together
+
+The host caps each guest (memory.max is its RAM plus 128 MiB, a cpu.max and pids.max 64) and
+the whole group. The host is started by hand and reads flags, not the gateway's settings, so
+two flags of `ahto sandbox host` set memory.max and pids.max of the parent cgroup when it
+starts. There is no gateway setting for them:
+
+| Flag | Default | What it caps |
+| --- | --- | --- |
+| `--parent-memory-mib` | 2048 | memory of all guests together |
+| `--parent-pids` | 256 | processes of all guests together |
+
+Before it makes a sandbox, the host adds the new guest's memory.max to those of the running
+guests and refuses the sandbox when the sum passes `--parent-memory-mib`. It does the same
+with pids: each guest counts its pids.max of 64 (Firecracker's own threads), so the default
+256 admits four guests, and the memory cap, not the pids cap, binds first at the default. The
+caller gets a refusal (ResourceExhausted, ErrorInfo reason `sandbox_host_full`) that names the
+flag, not an out-of-memory kill.
+
+The default of 2048 MiB admits three default guests (512 MiB of memory plus 128 MiB, 640 MiB
+each), where up to 64 were allowed before the cap. The largest guest (8192 MiB) never fits by
+default: raise `--parent-memory-mib` to run one. The host refuses to start when the cap is
+under one default guest (640 MiB) or `--parent-pids` is under 64, with a message naming the
+flag. It also refuses a `--parent-cgroup` that already exists with processes of its own, or
+with a folder below it that has no jail of this host under the same name, so a typo cannot
+cap, sweep or remove another runtime's group. An existing group with no group below it is
+accepted.
+
+The controllers must be enabled in the parent's parent (the host reports a clear error if
+memory.max cannot be written). A change takes effect at the host's next start.
+
 ### Start the host
 
 On the peer (Linux), start the sandbox host once with sudo, from that root-owned `ahto`. It

@@ -3,7 +3,8 @@
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
 import { CheckLevel, FeedState, PostureStatus, Severity, type GetPostureResponse } from "./gen/ahto/security/v1/security_pb.ts";
 import { withQuery } from "./code-route.ts";
-import { dayText, num } from "./format.ts";
+import { couldNot } from "./api.ts";
+import { dayText, num, plural } from "./format.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
 /** Files that name a project's dependencies, by file name, with the package ecosystem they belong to. Seen in
@@ -451,6 +452,24 @@ export const postureNumbers = (
 ) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable), feeds: p.feeds };
 type Count = bigint | string | number;
 
+/** Graded findings (ListFindings over GRADED_KINDS, one per repository) added up: their total, known-exploited and
+ *  fixable counts, and findings by severity. The headline, "fixable" and the severity bar all come from these, so
+ *  they count the same thing (GetPosture's own by_severity also holds the dangerous calls the grade leaves out). */
+export function sumGraded(rs: readonly { total: Count; kev: Count; fixable: Count; severities: readonly { value: string; count: Count }[] }[]) {
+  const counts = severityCounts([]);
+  let findings = 0;
+  let kev = 0;
+  let fixable = 0;
+  for (const r of rs) {
+    findings += int(r.total);
+    kev += int(r.kev);
+    fixable += int(r.fixable);
+    const c = severityCounts(r.severities);
+    for (const k of SEVERITIES) counts[k] += c[k];
+  }
+  return { findings, kev, fixable, counts };
+}
+
 /** A month facet (value "YYYY-MM") as the month's start, ms UTC, and its count; junk values left out. */
 export function monthFacets(facets: readonly { value: string; count: bigint | string | number }[]): { start: number; count: number }[] {
   const out: { start: number; count: number }[] = [];
@@ -702,3 +721,10 @@ export const findingsHref = (hash: string, patch: Record<string, string>) => wit
 export const asideHref = (hash: string, reason: string) => findingsHref(hash, { fkind: "all", faside: "1", fasider: reason });
 /** The Dependencies tab with only `patch`'s filters. */
 export const dependenciesHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "dependencies", id: null, ...none(DEP_KEYS), ...patch });
+
+/** The line under Home's "Findings by severity" card when some repositories' graded reads failed: how many were read, and
+ *  why the others were not (the status tile's wording: `couldNot` over the read-error text). "" when all were read. */
+export function unreadNote(read: number, total: number, unread: number, error: string): string {
+  if (!unread) return "";
+  return `${read} of ${total} repositories read. ${couldNot(`read the findings of ${plural(unread, "repository", "repositories")}`, error)} Their findings are not in these counts.`;
+}

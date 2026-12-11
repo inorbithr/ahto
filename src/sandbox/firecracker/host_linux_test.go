@@ -44,6 +44,9 @@ func (b *fakeBackend) create(_ context.Context, spec sandbox.Spec, relay relayFu
 	if b.closed {
 		return nil, errors.New("fake: closed")
 	}
+	if spec.ID == "full" { // what provider.create returns when reserve refuses over the cap
+		return nil, shownError{&sandbox.FullError{Msg: "firecracker: the host is full: 3 sandboxes use 1920 of 2048 MiB (--parent-memory-mib of `ahto sandbox host`)"}}
+	}
 	if spec.ID == "broken" {
 		return nil, errors.New("jailer: exit status 1: " + brokenDetail)
 	}
@@ -803,5 +806,28 @@ func TestHostBoundsWaitingEgress(t *testing.T) {
 	testwait.Eventually(t, "the closed waiter's slot is free", func() bool { return len(th.h.slots) == held-1 })
 	if _, err := th.wait(t, "b"); err != nil {
 		t.Fatalf("a closed waiter kept its place: %v", err)
+	}
+}
+
+// The host's refusal over its cap reaches the gateway with the reason sandbox_host_full on
+// the socket, and Remote turns it back into an error that matches sandbox.ErrHostFull (the
+// agent maps that to the ErrorInfo reason, see TestHostFullStatus in src/agent).
+func TestHostFullReasonRoundTrip(t *testing.T) {
+	th := startTestHost(t, os.Getuid(), 0)
+	_, rep, err := th.ask(t, `{"op":"create","id":"full"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Reason != "sandbox_host_full" || !strings.Contains(rep.Error, "--parent-memory-mib") {
+		t.Fatalf("reply %+v", rep)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := NewRemote(ctx, th.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Create(ctx, sandbox.Spec{ID: "full"}); !errors.Is(err, sandbox.ErrHostFull) {
+		t.Fatalf("Remote.Create: %v", err)
 	}
 }

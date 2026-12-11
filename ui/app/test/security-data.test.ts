@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
+  sumGraded,
+  unreadNote,
   advisoryDots,
   asideLabel,
   asideNote,
@@ -384,4 +386,31 @@ test("asideReasonWords: an unknown value in the address is never printed", () =>
   assert.equal(asideReasonWords("<b>x</b>", [{ value: "tests" }]), "for a reason this page does not know");
   assert.equal(asideReasonWords("secret-token", undefined).includes("secret-token"), false);
   assert.equal(asideReasonWords("newthing", [{ value: "newthing" }]), "as newthing");
+});
+
+test("sumGraded: the headline, fixable and the severity bar are the same graded findings (Home's severity card)", () => {
+  // Per-repository ListFindings over the graded kinds, as the demo served them: the facets add up to the total.
+  const rs = [
+    { total: 19n, kev: 0n, fixable: 19n, severities: [{ value: "high", count: 2n }, { value: "medium", count: 3n }, { value: "unknown", count: 14n }] },
+    { total: 130n, kev: 0n, fixable: 128n, severities: [{ value: "critical", count: 5n }, { value: "high", count: 57n }, { value: "medium", count: 56n }, { value: "low", count: 12n }] },
+    { total: 0n, kev: 0n, fixable: 0n, severities: [] },
+  ];
+  const s = sumGraded(rs);
+  assert.equal(s.findings, 149);
+  assert.equal(s.fixable, 147);
+  assert.equal(Object.values(s.counts).reduce((a, b) => a + b, 0), s.findings);
+  assert.deepEqual([s.counts.critical, s.counts.high, s.counts.medium, s.counts.low, s.counts.unknown], [5, 59, 59, 12, 14]);
+  assert.deepEqual(sumGraded([]).findings, 0);
+});
+
+test("unreadNote: a repository whose graded read failed is counted and named, never dropped silently", () => {
+  assert.equal(unreadNote(3, 3, 0, ""), "");
+  assert.equal(
+    unreadNote(2, 3, 1, "ahto could not read this right now."),
+    "2 of 3 repositories read. ahto could not read the findings of 1 repository right now. Their findings are not in these counts.",
+  );
+  assert.match(unreadNote(1, 4, 3, "rate limited."), /1 of 4 repositories read\. ahto could not read the findings of 3 repositories: rate limited\./);
+  // The sums cover only the read ones.
+  const read = { total: 5n, kev: 0n, fixable: 4n, severities: [{ value: "high", count: 5n }] };
+  assert.equal(sumGraded([read]).findings, 5);
 });
