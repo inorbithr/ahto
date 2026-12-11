@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
@@ -650,7 +651,7 @@ func TestKeyedSkipsSecretRPCs(t *testing.T) {
 	want := map[string]bool{"p2p_create_invite": false, "p2p_join_network": false, "p2p_admit_member": false, "p2p_finish_join": false}
 	for _, rpc := range CatalogRpcs() {
 		if Secret(rpc) {
-			if keyed(rpc) {
+			if keyrule.Rpc(rpc) {
 				t.Errorf("%s is keyed: its answer would be kept for a replay", rpc.Method.FullName())
 			}
 			if !keepsNothing(rpc.Tool) {

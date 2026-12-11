@@ -248,8 +248,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
-			WritesNeedToken: g.WritesNeedToken,
-			Builds:          opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
+			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord,
+			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,
 	}}, opts.Local...)

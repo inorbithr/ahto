@@ -23,6 +23,7 @@ import (
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -111,7 +112,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if !g.admitRequest(w, v) {
 			return
 		}
-		if _, set := r.Header[HeaderIdempotencyKey]; set && !validKey(v.key) {
+		if _, set := r.Header[HeaderIdempotencyKey]; set && !keyrule.ValidKey(v.key) {
 			writeProblem(w, FromError(errBadKey(HeaderIdempotencyKey)))
 			return
 		}

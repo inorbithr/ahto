@@ -967,3 +967,19 @@ client work.
   with the CLI tests): a write twice applied once, a retry after a dropped connection applied
   once, a read sends no key, `-race`. Not built: the generated table for TypeScript, Python and
   Rust (their steps).
+- 2026-12-11 (review of the step 6 draft, same branch): the widened retry needed the gateway
+  to say it keeps the record. Found: retrying every `Unavailable` applied a write twice (up to
+  three times) against a gateway from before the record, one that keeps it in memory, or one
+  that ignores the key, when a reset came with a restart. Decided: `GetInfo.keeps_request_record`
+  (proto field 24, next to `writes_need_token`; true when `Options.Records` is a `record.Stored`
+  table, which `ahto serve`'s DuckDB table is) is asked once at the first keyed write of a
+  connection and cached; without it only the `RetryInfo` refusal is retried and the call ends
+  with the "may or may not have been applied" error, as before. A header on every keyed answer
+  was not chosen: it cannot be read before the first try, which is the one that gets lost, and
+  needs a second mechanism on every surface. Also: the pause has jitter (`retry.Policy.Jitter`),
+  the exhausted error keeps code `Unavailable` with an `ErrorInfo` detail carrying the key and no
+  CLI flag in its words (the CLI adds its hint), `TestDepsStayLight` fails instead of skipping,
+  and the retention window (answer 24 h, key 7 days, both settable) sits beside the replay
+  promise in docs and the SDK README. Folded: `validKey`, `ValidKey` and `keyed()` of
+  `src/protocol` were one-line wrappers of `keyrule` and are gone (`keyrule.ValidKey`,
+  `keyrule.Rpc`); `KeyedMethod` stays, named in this RFC and the SDK README.

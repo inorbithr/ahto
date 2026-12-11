@@ -82,3 +82,28 @@ func TestDoStopsDuringThePause(t *testing.T) {
 		t.Fatalf("waited %v, the cancel should have cut the %v pause short", time.Since(start), Base)
 	}
 }
+
+// With Jitter each pause lies between half of the exact one and all of it, and the pauses
+// are not all the same; without it they are exact.
+func TestJitterSpreadsThePause(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	for range 200 {
+		var slept []time.Duration
+		p := Policy{Attempts: 3, Jitter: true, Sleep: func(d time.Duration) { slept = append(slept, d) }}
+		_ = p.Do(context.Background(), func() (bool, error) { return true, errors.New("x") })
+		for i, d := range slept {
+			if full := pause(i + 1); d < full/2 || d > full {
+				t.Fatalf("pause %d = %v, want within [%v, %v]", i+1, d, full/2, full)
+			}
+		}
+		seen[slept[0]] = true
+	}
+	if len(seen) < 10 {
+		t.Errorf("only %d different first pauses in 200 runs", len(seen))
+	}
+	var exact []time.Duration
+	_ = Policy{Attempts: 3, Sleep: func(d time.Duration) { exact = append(exact, d) }}.Do(context.Background(), func() (bool, error) { return true, errors.New("x") })
+	if exact[0] != Base || exact[1] != 2*Base {
+		t.Errorf("pauses without jitter = %v", exact)
+	}
+}

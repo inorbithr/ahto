@@ -17,10 +17,12 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/protocol/gatewaytest"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/task"
 )
 
@@ -124,6 +126,7 @@ type recorder struct {
 	mu    sync.Mutex
 	calls []metadata.MD
 	reply func(n int) error
+	keeps bool // what GetInfo advertises: the gateway keeps its request record on disk
 }
 
 func (r *recorder) serve(t *testing.T) string {
@@ -133,6 +136,12 @@ func (r *recorder) serve(t *testing.T) string {
 		t.Fatal(err)
 	}
 	s := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+		if m, _ := grpc.MethodFromServerStream(stream); m == basev1.BaseService_GetInfo_FullMethodName {
+			if err := stream.RecvMsg(&basev1.GetInfoRequest{}); err != nil {
+				return err
+			}
+			return stream.SendMsg(&basev1.GetInfoResponse{KeepsRequestRecord: r.keeps})
+		}
 		md, _ := metadata.FromIncomingContext(stream.Context())
 		r.mu.Lock()
 		r.calls = append(r.calls, md)
@@ -169,35 +178,41 @@ func TestIdempotencyRetryRules(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		reply error
+		keeps bool       // the gateway advertises its on-disk request record
 		code  codes.Code // the code the caller sees
 		call  func(context.Context, taskv1.TaskServiceClient) error
 		calls int
 		keyed bool
 	}{
-		{"write, gateway still reading", stillReadingErr(), codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		{"write, gateway still reading", stillReadingErr(), false, codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 3, true},
-		// The stored key record (RFC 0049, chunk 2) makes a bare Unavailable safe to send again.
-		{"write, bare unavailable", status.Error(codes.Unavailable, "no"), codes.Unknown, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		// The stored key record (RFC 0049, chunk 2) makes a bare Unavailable safe to send again,
+		// when the gateway says it keeps one; with no such word it is not sent again.
+		{"write, bare unavailable, record kept", status.Error(codes.Unavailable, "no"), true, codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 3, true},
-		{"read, unavailable", stillReadingErr(), codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
-			_, err := c.ListTasks(ctx, &taskv1.ListTasksRequest{})
-			return err
-		}, 1, false},
-		{"write, refused", status.Error(codes.PermissionDenied, "no"), codes.PermissionDenied, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		{"write, bare unavailable, no record advertised", status.Error(codes.Unavailable, "no"), false, codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 1, true},
-		{"write, in flight", status.Error(codes.Aborted, "no"), codes.Aborted, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		{"read, unavailable", stillReadingErr(), false, codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+			_, err := c.ListTasks(ctx, &taskv1.ListTasksRequest{})
+			return err
+		}, 1, false},
+		{"write, refused", status.Error(codes.PermissionDenied, "no"), true, codes.PermissionDenied, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
+			return err
+		}, 1, true},
+		{"write, in flight", status.Error(codes.Aborted, "no"), true, codes.Aborted, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := &recorder{reply: func(int) error { return tc.reply }}
+			rec := &recorder{reply: func(int) error { return tc.reply }, keeps: tc.keeps}
 			addr := rec.serve(t)
 			err := callGateway(t.Context(), Settings{}, addr, false, "", taskv1.NewTaskServiceClient, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 				return tc.call(ctx, c)
@@ -221,6 +236,16 @@ func TestIdempotencyRetryRules(t *testing.T) {
 			if tc.keyed && len(keys) != 1 {
 				t.Errorf("the tries used %d different keys, want 1", len(keys))
 			}
+			if strings.HasPrefix(tc.name, "write, bare") {
+				// The library's words name no CLI flag; the CLI adds its own hint on top.
+				key, ok := clientidem.OutcomeKey(err)
+				if !ok || key == "" || !strings.Contains(err.Error(), "may or may not have been applied") || strings.Contains(err.Error(), "--idempotency-key") {
+					t.Errorf("library error %q (key %q, %v)", err, key, ok)
+				}
+				if hint := plain(err).Error(); !strings.Contains(hint, "--idempotency-key "+key) {
+					t.Errorf("CLI hint %q lacks the key flag", hint)
+				}
+			}
 			if tc.code == codes.Aborted && (err == nil || status.Convert(err).Message() != clientidem.StillRunning) {
 				t.Errorf("in flight: %v", err)
 			}
@@ -231,7 +256,7 @@ func TestIdempotencyRetryRules(t *testing.T) {
 // Keys are 128 random bits: two calls never share one, and a key never shows the request.
 func TestIdempotencyKeyIsRandom(t *testing.T) {
 	a, b := clientidem.NewKey(), clientidem.NewKey()
-	if a == b || len(a) != 32 || !protocol.ValidKey(a) {
+	if a == b || len(a) != 32 || !keyrule.ValidKey(a) {
 		t.Errorf("keys %q %q", a, b)
 	}
 }
@@ -310,8 +335,8 @@ func TestIdempotencyDerivedKeys(t *testing.T) {
 		}
 		seen := map[string]bool{}
 		for i, k := range a {
-			if k != b[i] || !protocol.ValidKey(k) || seen[k] {
-				t.Errorf("key %d of %q: %q (again %q), valid %v, duplicate %v", i+1, base[:1], k, b[i], protocol.ValidKey(k), seen[k])
+			if k != b[i] || !keyrule.ValidKey(k) || seen[k] {
+				t.Errorf("key %d of %q: %q (again %q), valid %v, duplicate %v", i+1, base[:1], k, b[i], keyrule.ValidKey(k), seen[k])
 			}
 			seen[k] = true
 		}
@@ -419,5 +444,35 @@ func TestIdempotencyNothingLogged(t *testing.T) {
 				t.Errorf("%q is in the output:\n%s\n%s", s, out, errOut)
 			}
 		}
+	}
+}
+
+// An older gateway (no stored record advertised, and it ignores the key) whose connection
+// resets after it applied a write is not asked again: the write is applied once, the call ends
+// Unavailable with the "may or may not" words. A gateway that keeps the record on disk is asked
+// again with the same key and answers with the first result, so the write is still applied once
+// and the call succeeds.
+func TestIdempotencyRetryNeedsStoredRecord(t *testing.T) {
+	noPause(t)
+	for _, tc := range []struct {
+		name  string
+		keeps bool
+		calls int32
+		fails bool
+	}{{"older gateway", false, 1, true}, {"gateway with a stored record", true, 2, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &gatewaytest.Stub{KeepsRecord: tc.keeps, Drops: 1}
+			addr := stub.Serve(t)
+			_, errOut, err := runCLI2(t, "", "--idempotency-key", "restart-key", "task", "--gateway", addr, "add", "once")
+			if got := stub.Applies.Load(); got != 1 {
+				t.Errorf("%d applies, want 1", got)
+			}
+			if got := stub.Calls.Load(); got != tc.calls {
+				t.Errorf("%d calls, want %d", got, tc.calls)
+			}
+			if tc.fails != (err != nil) || tc.fails && !strings.Contains(err.Error(), "may or may not have been applied") {
+				t.Errorf("err = %v, want failure %v\n%s", err, tc.fails, errOut)
+			}
+		})
 	}
 }

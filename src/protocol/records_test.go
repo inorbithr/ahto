@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/record/duck"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -261,7 +262,7 @@ func TestRecordInMemoryIsLostOnRestart(t *testing.T) {
 	}
 }
 
-// No rpc that keyed() excludes can have a row: the one function that writes one refuses it.
+// No rpc that keyrule.Rpc excludes can have a row: the one function that writes one refuses it.
 func TestRecordNeverStoresExcludedRPCs(t *testing.T) {
 	for _, kind := range tables {
 		t.Run(kind, func(t *testing.T) {
@@ -270,10 +271,10 @@ func TestRecordNeverStoresExcludedRPCs(t *testing.T) {
 			for _, rpc := range g.Rpcs() {
 				scope := g.rec.scope("c", "", "", rpc.FullMethod())
 				_, _, err := g.rec.claim(t.Context(), scope, "who", rpc, []byte("x"))
-				if keyed(rpc) != (err == nil) {
-					t.Errorf("%s: keyed=%v, claim error %v", rpc.FullMethod(), keyed(rpc), err)
+				if keyrule.Rpc(rpc) != (err == nil) {
+					t.Errorf("%s: keyed=%v, claim error %v", rpc.FullMethod(), keyrule.Rpc(rpc), err)
 				}
-				if keyed(rpc) {
+				if keyrule.Rpc(rpc) {
 					kept++
 					continue
 				}
@@ -628,4 +629,23 @@ func tune(g *Gateway, f func(*Idempotency)) {
 	g.rec.mu.Lock()
 	defer g.rec.mu.Unlock()
 	f(&g.rec.set)
+}
+
+// GetInfo.keeps_request_record is true only for a table that says it is stored (record.Stored,
+// the one `ahto serve` gives), false for no table and for the in-memory one.
+type storedTable struct{ *record.Memory }
+
+func (storedTable) Stored() {}
+
+func TestKeepsRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tbl  record.Table
+		want bool
+	}{{"no table", nil, false}, {"memory", record.NewMemory(), false}, {"stored", storedTable{record.NewMemory()}, true}} {
+		g, _ := serveWith(t, Settings{}, Options{Records: tc.tbl})
+		if got := g.KeepsRecord(); got != tc.want {
+			t.Errorf("%s: KeepsRecord() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

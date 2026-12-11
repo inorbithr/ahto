@@ -1,10 +1,15 @@
 // Package client is a gRPC client of an ahto gateway that sends an Idempotency-Key on every
 // write (atlas/rfc/0049, A6). A call the gateway may key (a unary write: not a read, a
 // stream, a sign-in, or a call that carries a secret) gets one random key, made once and
-// sent again unchanged on each retry; a write that ends Unavailable (a connection reset, the
-// gateway's "ask again", a proxy's 502, 503 or 504) is tried again, up to three tries in
-// all, and a read carries no key and is never tried again. The gateway runs a keyed write
-// once and gives the first answer to a repeat, marked as replayed.
+// sent again unchanged on each retry. A write that ends Unavailable is tried again, up to three
+// tries in all with a jittered pause: the gateway's "ask again" always, and a connection reset or a
+// proxy's 502, 503 or 504 only when the gateway says it keeps its request record on disk
+// (GetInfo.keeps_request_record, asked once at the first keyed write); against an older gateway,
+// or one that keeps the record in memory, such a write is not sent again, since a restart
+// between the tries could apply it twice. The error then keeps code Unavailable and says the
+// change may or may not have been applied; clientidem.OutcomeKey(err) gives the key. A read
+// carries no key and is never tried again. The gateway keeps the first answer of a key for 24 h
+// and the key for 7 days (both settable), and gives it to a repeat, marked as replayed.
 //
 // This package is written by hand; unlike the rest of sdk/go it is not generated. The key,
 // the retries and the replay mark are src/protocol/clientidem, the same code the ahto CLI

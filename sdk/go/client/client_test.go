@@ -5,12 +5,16 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/sdk/go/client"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/protocol/gatewaytest"
 	"github.com/inorbithr/ahto/src/task"
 )
@@ -96,6 +100,46 @@ func TestRetryAfterDroppedConnection(t *testing.T) {
 	}
 }
 
+// Against a gateway that does not advertise a stored record (older, or memory only) whose
+// connection resets after it applied the write, the client does not send it again: one apply,
+// one call, code Unavailable, a message that names no CLI flag, and the key in OutcomeKey. A
+// gateway that advertises one is asked again with the same key and the answer is the first.
+func TestRetryNeedsStoredRecord(t *testing.T) {
+	old := clientidem.Retry
+	clientidem.Retry.Sleep = func(time.Duration) {}
+	t.Cleanup(func() { clientidem.Retry = old })
+	older := &gatewaytest.Stub{Drops: 1}
+	_, err := dial(t, older.Serve(t)).AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "x"})
+	key, ok := clientidem.OutcomeKey(err)
+	if status.Code(err) != codes.Unavailable || !ok || key == "" || strings.Contains(err.Error(), "--") ||
+		!strings.Contains(err.Error(), "may or may not have been applied") {
+		t.Errorf("older gateway: %v (key %q, %v)", err, key, ok)
+	}
+	if older.Applies.Load() != 1 || older.Calls.Load() != 1 {
+		t.Errorf("older gateway: %d applies in %d calls, want 1 and 1", older.Applies.Load(), older.Calls.Load())
+	}
+	newer := &gatewaytest.Stub{KeepsRecord: true, Drops: 1}
+	var md metadata.MD
+	if _, err := dial(t, newer.Serve(t)).AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "x"}, grpc.Header(&md)); err != nil {
+		t.Fatal(err)
+	}
+	if newer.Applies.Load() != 1 || newer.Calls.Load() != 2 || !client.Replayed(md) {
+		t.Errorf("stored record: %d applies in %d calls, replayed %v; want 1, 2, true", newer.Applies.Load(), newer.Calls.Load(), client.Replayed(md))
+	}
+}
+
+// Three tries that all end Unavailable keep the code Unavailable for the caller.
+func TestExhaustedRetryStaysUnavailable(t *testing.T) {
+	old := clientidem.Retry
+	clientidem.Retry.Sleep = func(time.Duration) {}
+	t.Cleanup(func() { clientidem.Retry = old })
+	stub := &gatewaytest.Stub{KeepsRecord: true, Drops: 10}
+	_, err := dial(t, stub.Serve(t)).AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "x"})
+	if status.Code(err) != codes.Unavailable || stub.Calls.Load() != 3 {
+		t.Errorf("code %v after %d calls, want Unavailable after 3: %v", status.Code(err), stub.Calls.Load(), err)
+	}
+}
+
 // A read sends no key and is not marked replayed.
 func TestReadSendsNoKey(t *testing.T) {
 	addr, _ := gatewaytest.TaskGateway(t)
@@ -123,7 +167,7 @@ func TestReadSendsNoKey(t *testing.T) {
 func TestDepsStayLight(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", ".").Output()
 	if err != nil {
-		t.Skipf("go list unavailable: %v", err)
+		t.Fatalf("go list -deps failed (the test cannot check the imports): %v", err)
 	}
 	deps := strings.Fields(string(out))
 	for _, d := range deps {
