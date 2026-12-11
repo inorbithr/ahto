@@ -86,8 +86,22 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if local && origin != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !OwnOrigin(origin, r.Host) {
 			local = false
 		}
+		// A proxy on this machine forwards every caller from a loopback socket, and it may set
+		// Host to the loopback address. So a request a proxy marks as forwarded (any forwarding
+		// header), or with allow_remote one whose socket peer is in protocol.trusted_proxies,
+		// is not local. A header can take locality away here, never give it: the socket peer
+		// must be loopback. Without allow_remote such a request is refused: a gateway behind a
+		// proxy sets allow_remote.
+		proxied := forwarded(r)
+		if local && (proxied || (g.settings.AllowRemote && g.trustedPeer(r.RemoteAddr))) {
+			local = false
+		}
 		if !g.settings.AllowRemote && !local {
-			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
+			msg := "the request did not come from this machine; set protocol.allow_remote to accept it"
+			if proxied {
+				msg = "the request came through a proxy (it carries a forwarding header); a gateway behind a proxy needs protocol.allow_remote"
+			}
+			writeProblem(w, FromError(status.Error(codes.PermissionDenied, msg)))
 			return
 		}
 		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
@@ -100,10 +114,30 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller := callerOf(w, r, local)
-		caller.Trusted = g.trustedPeer(r.RemoteAddr)
+		caller.SocketLocal = local
+		// With allow_remote a proxy on this machine that adds no forwarding header and is not
+		// in trusted_proxies still connects from loopback. So a caller counts as on this
+		// machine (Caller.Loopback, the ahto-loopback metadata) only when it also sends the
+		// gateway's write token, which the CLI on this machine reads from the data dir. The
+		// Origin kept for passkeys still follows the socket (callerOf).
+		if caller.Loopback && g.settings.AllowRemote && (g.writeToken == "" || !g.writeTokenOK(caller.WriteToken)) {
+			caller.Loopback = false
+		}
 		ctx := WithCaller(withVisit(r.Context(), v), caller)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// forwarded reports whether r carries a header a proxy adds for what it forwards:
+// Forwarded, any X-Forwarded-*, X-Real-IP or CF-Connecting-IP (clientOf reads some of them).
+func forwarded(r *http.Request) bool {
+	for k := range r.Header {
+		switch k = http.CanonicalHeaderKey(k); {
+		case k == "Forwarded", k == "X-Real-Ip", k == "Cf-Connecting-Ip", strings.HasPrefix(k, "X-Forwarded-"):
+			return true
+		}
+	}
+	return false
 }
 
 // healthz answers {"status":"ok"}; with ?verbose it adds the start time, the restart

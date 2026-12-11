@@ -450,16 +450,19 @@ pub struct GetPostureResponse {
     /// Why the summary level, in words.
     #[prost(string, tag="4")]
     pub grade_reason: ::prost::alloc::string::String,
-    /// Findings, one per flaw and package version, or per flaw for the commit itself.
+    /// Findings, one per flaw and package version, or per flaw for the commit itself. Counts
+    /// the dangerous calls too, which the grade does not: graded_findings is the count without them.
     #[prost(int64, tag="5")]
     pub findings: i64,
     /// Findings per severity, every key present (critical, high, medium, low, none, unknown).
+    /// Counts the dangerous calls too: graded_by_severity is the split without them.
     #[prost(message, repeated, tag="6")]
     pub by_severity: ::prost::alloc::vec::Vec<Facet>,
     /// Findings whose CVE is in KEV.
     #[prost(int64, tag="7")]
     pub kev: i64,
-    /// Findings with a fix known: a fixed version, or a fixed commit.
+    /// Findings with a fix known: a fixed version, or a fixed commit. Counts the dangerous calls
+    /// too: graded_fixable is the count without them.
     #[prost(int64, tag="8")]
     pub fixable: i64,
     /// Distinct advisories (after folding) among the findings.
@@ -529,6 +532,19 @@ pub struct GetPostureResponse {
     /// Field 22 to 24 are taken by status, status_check and checks (#1420).
     #[prost(message, repeated, tag="25")]
     pub aside_by_reason: ::prost::alloc::vec::Vec<Facet>,
+    /// The findings the grade counts: findings without the dangerous calls (the kinds
+    /// vulnerable_dependency, vulnerable_commit, secret and sensitive_file). It is the total
+    /// ListFindings returns for those kinds on the same commit, the number the Security page shows.
+    #[prost(int64, tag="26")]
+    pub graded_findings: i64,
+    /// graded_findings per severity, every key present like by_severity. It is the severities
+    /// facet ListFindings returns for the graded kinds on the same commit.
+    #[prost(message, repeated, tag="27")]
+    pub graded_by_severity: ::prost::alloc::vec::Vec<Facet>,
+    /// The graded findings with a fix known: the fixable count ListFindings returns for the
+    /// graded kinds on the same commit.
+    #[prost(int64, tag="28")]
+    pub graded_fixable: i64,
 }
 /// PostureCheck is one check behind the posture status.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
