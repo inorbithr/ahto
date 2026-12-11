@@ -17,6 +17,7 @@ import (
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 // gated is a chat server whose answer waits for open: a run that lives until the test lets it end.
@@ -371,6 +372,76 @@ func TestStopKeptEndsLiveRuns(t *testing.T) {
 	}
 	if r, _ := reason(t, err); r != ReasonShuttingDown {
 		t.Errorf("reason %q", r)
+	}
+}
+
+// A kept run on a peer holds that peer's sandbox. Closing the caller stops the kept run, which
+// ends its call to the peer, and the peer destroys the run's sandbox: the VM does not
+// outlive the gateway that asked for it. The test reuses dispatch_test.go's fakeBox, which
+// records Destroy.
+func TestStopKeptDestroysThePeersSandbox(t *testing.T) {
+	box := &fakeBox{}
+	started := make(chan struct{})
+	box.agent = func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
+		close(started)
+		<-ctx.Done() // the agent runs until it is stopped
+		return 1, ctx.Err()
+	}
+	peer, _ := newPeer(t, peerSettings(), box)
+	caller, st := newCaller(t, peer, 0)
+	c := dial(t, caller)
+
+	ctx, cancel := context.WithCancel(asPerson(context.Background(), "p-admin"))
+	t.Cleanup(cancel)
+	stream, err := c.Run(ctx, &agentv1.RunRequest{
+		Name: Claude, Prompt: "fix it", On: "linux", RepoUrl: testRepo, Commit: testCommit,
+		KeepRunning: true, EgressHosts: []string{"proxy.golang.org"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := stream.Recv()
+	if err != nil || m.GetRunId() == "" {
+		t.Fatalf("first message %v %v", m, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent never started in the peer's sandbox")
+	}
+	box.mu.Lock()
+	if box.destroyed {
+		t.Fatal("the sandbox was destroyed before the stop")
+	}
+	box.mu.Unlock()
+	cancel() // the caller leaves; the run is kept, so the sandbox must stay up
+	time.Sleep(100 * time.Millisecond)
+	box.mu.Lock()
+	gone := box.destroyed
+	box.mu.Unlock()
+	if gone {
+		t.Fatal("a kept run lost its sandbox when its caller left")
+	}
+
+	if left := caller.StopKept(); left != 0 {
+		t.Fatalf("%d kept runs still going after the stop", left)
+	}
+	// The peer ends its side after the caller's cancel reaches it.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		box.mu.Lock()
+		gone = box.destroyed
+		box.mu.Unlock()
+		if gone || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !gone {
+		t.Error("the kept run's sandbox was not destroyed after StopKept")
+	}
+	if r, err := st.Get(context.Background(), m.GetRunId()); err != nil || !r.State.Final() {
+		t.Errorf("the caller's row after the stop: %+v %v", r, err)
 	}
 }
 
