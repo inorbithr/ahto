@@ -243,3 +243,7 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
 ## Continued in RFC 0049 (2026-12-11)
 
 The key store here is in memory and no client sends a key. RFC 0049 stores the record with a crash rule, marks a replay with a reason on every surface, makes a replay free of the call limit and of a journal line (the per-request token is still taken), adds limits per person, and has every client send keys. The CLI chunk adds an Update section to this RFC.
+
+## Update, chunk 2 built (2026-12-11)
+
+The in-memory key store is replaced by a stored record (RFC 0049, chunk 2, ADR 0074). Differences from the text above: keys survive a restart; the scope also holds a keyed hash of the write token when sign-in is off; an answer past `ttl` or too large is no longer forgotten with its key: the key is remembered for `key_ttl` (7 days, `forever` allowed) and a repeat answers `answer_expired` and is never applied again; a call a stopped process left running answers `operation_in_progress` (aborted) for `settle_window` (30 s) after the start, then `operation_outcome_unknown`. `ttl` and `key_ttl` accept `forever`. The 5,000-failed-keys test is now "dropped keys leave no row". Settings: `protocol.limits.idempotency.{ttl,key_ttl,max_bytes,settle_window,path}`.

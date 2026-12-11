@@ -722,3 +722,29 @@ client work.
   and the limits. B2 keeps the refusing check and adds a separate warning field. B3 gains
   two guard rails. Chunk notes and a Migration section added. Items not decided by the owner
   are listed in one table.
+- 2026-12-11: chunk 2 built (PR for branch feat/idempotency-stored-record, a draft). The in-memory
+  map `idempotency.entries` is gone; `request_records` (goose migration 00017, with `request_meta`
+  for the token-hash key) is the only truth, with no cache in front of it. Code:
+  `src/protocol/records.go` (claim, settle, restart rule, prune), settings in
+  `src/protocol/limit.go`. Built as written: boot epoch (random 128 bits, in memory), settle window
+  (30 s), `pending`/`done`/`stale`/`expired` read from one row, `operation_outcome_unknown` and
+  `answer_expired` (both FailedPrecondition, reason in ErrorInfo), `ttl` and `key_ttl` (7 days) with
+  `forever`, `max_bytes` evicting answers oldest first and keeping the key rows, a keyed HMAC of
+  the write token in the scope when sign-in is off, `claim` refusing any rpc `keyed()` excludes,
+  a row cap (`maxIdempotencyEntries`) that drops finished rows only, auth before the key lookup
+  (unchanged order). Decided while building, and not in the text above: (1) the handle. The
+  record is its own DuckDB file, `protocol/requests.duckdb` in the data folder, opened by
+  `ahto serve` only (as the task store and run table are); every other gateway keeps it in an
+  in-memory DuckDB, so there is one code path. No service writes through that handle, so every
+  keyed rpc takes the pending-then-settle half of the crash rule and none joins a transaction.
+  The "one transaction" half is not built, and the table of which rpcs join it is empty by
+  construction; it needs a service to share the handle, which is a later change per service.
+  (2) The service's word after a restart is a hook, `Options.Outcome`; no service registers one
+  yet, so today every stale row after the settle window is `operation_outcome_unknown`. (3) An
+  answer too large to keep now leaves the key used (a repeat is `answer_expired`) where the
+  in-memory map forgot it and let the call run again. (4) Not built here: the size report in
+  `GetInfo` (needs a proto change; `Gateway.RecordStats` and the open-time row count are the
+  data for it) and the wait-then-in-progress of A3 (a running call still answers `aborted`
+  at once; chunk 3). Migration as written: a data folder with no record starts empty; the table
+  is added to every store file because the stores share one migration set, and only the
+  gateway's file uses it.

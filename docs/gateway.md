@@ -580,7 +580,7 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
-    idempotency: {ttl: 24h, max_bytes: 67108864}
+    idempotency: {ttl: 24h, key_ttl: 168h, max_bytes: 67108864, settle_window: 30s}
 ```
 
 Keep the TLS key outside the repository; the config holds only its path.
@@ -660,17 +660,27 @@ person with an identical method and body replay the same answer on any surface.
 {"type":"call","id":"1","rpc":"task.AddTask","idempotency_key":"7f6c2e","body":{"title":"Ship it"}}
 ```
 
-- The same key and the same request again within `ttl` return the first answer. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
+- The same key and the same request again within `ttl` return the first answer, also after the gateway restarted. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
 - The same key with another request answers 400.
 - The same key while the first call still runs answers 409 (`aborted`). Retry it later.
 - A call that fails keeps nothing, so a retry runs it again.
-- A key belongs to the client and the signed-in person that sent it, so two clients never share one.
+- A key belongs to the client and the signed-in person that sent it, so two clients never share one. With sign-in off the scope also holds a keyed hash of the write token the call sent (`Ahto-Write`), so two callers behind one address with different tokens do not see each other's answers. Callers behind one address with the same token still share keys; turn sign-in on to separate them.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
 - A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.
 - The kept answer is the same body. A WebSocket or MQTT answer has no replay marker.
 
-Reads and streams ignore the key. A read changes nothing. The answers kept use at most `max_bytes`. An
-answer larger than a sixteenth of it is not kept, and the oldest go first.
+Reads and streams ignore the key, and so do the sign-in service and calls that carry a secret: no row is ever written for them.
+
+#### The record survives a restart
+
+The record is a table in a DuckDB file of its own, `protocol/requests.duckdb` in the data folder (`protocol.limits.idempotency.path` moves it). Only `ahto serve` keeps the file; any other gateway keeps the record in memory. The record is local: it is never exported, never sent to a peer and never in a backup. A row is written `pending` before the call runs and `done` only after the call succeeded, so a row is `done` only if the change happened.
+
+If the gateway stops after the change and before the row is settled, the next process finds a `pending` row from an older start. A repeat of that key then gets:
+
+- `aborted` (try again shortly) during `settle_window` after the start (30 s);
+- after it, `failed_precondition` with reason `operation_outcome_unknown`: nothing can say whether the change happened. Read the state; if the change is missing, repeat it with a new key. The same key keeps this answer until `key_ttl`, so a blind retry cannot apply twice.
+
+`ttl` (24 h) is how long the first answer is kept; `key_ttl` (7 days) how long the key is remembered after that. After `ttl` a repeat gets `failed_precondition` with reason `answer_expired`: the call was applied, its answer is gone, and it is not run again. Both accept `forever`. `max_bytes` caps the kept answers, oldest first; their keys stay. An answer larger than a sixteenth of it is not kept (a repeat is `answer_expired`). Upgrading adds the table to the data folder and starts with an empty record; a downgraded binary ignores it.
 
 ## Extend the gateway from Go
 

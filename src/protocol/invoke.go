@@ -153,7 +153,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		ctx = s.caller.outgoing(ctx, s.person, surface)
 	}
 	if err == nil {
-		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)
+		s.claim, s.replay, err = g.claim(ctx, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
 		if s.replay != nil {
 			return s, nil
 		}

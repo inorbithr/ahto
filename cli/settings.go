@@ -283,6 +283,12 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		opts.NamesVisible = m.svc.MayListRepositories
 	}
 	opts.Local = local
+	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for
+	// the task store and the run table); any other gateway keeps it in memory.
+	if cmd.Name == "serve" && cfg.Protocol.Limits.Idempotency.Path == "" {
+		cfg.Protocol.Limits.Idempotency.Path = protocol.RecordPath()
+	}
+	cfg.Protocol.Limits.Idempotency.Limits = storeLimits(cfg)
 	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
 		closeBack()

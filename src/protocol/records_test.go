@@ -1,0 +1,268 @@
+package protocol
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+)
+
+// The stored request record (atlas/rfc/0049, A2, chunk 2): the record survives a restart, a
+// crash between the change and the record is never a second apply, a repeat is scoped by
+// the write token, and an excluded rpc has no row.
+
+// recordGateway starts a gateway on a record file and returns it with its REST address.
+// The caller closes it to simulate a stop.
+func recordGateway(t *testing.T, path string, settle time.Duration, o Options, runs *atomic.Int32) (*Gateway, string) {
+	t.Helper()
+	s := Settings{}
+	s.Limits.Idempotency.Path, s.Limits.Idempotency.SettleWindow = path, settle
+	o.Local = []Local{echoCounting(t, "echo", runs)}
+	o.Version, o.Environment, o.Logger = "test", "development", zerolog.Nop()
+	g, err := New(t.Context(), s, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(g.Router())
+	t.Cleanup(func() { srv.Close(); g.Close() })
+	return g, srv.URL
+}
+
+// recordPath is a record file in a folder of its own: the file is private, so is its folder.
+func recordPath(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "protocol")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "requests.duckdb")
+}
+
+func say(t *testing.T, url, key, text string, extra ...string) (int, http.Header, string) {
+	t.Helper()
+	return send(t, "POST", url+"/v1/echo/say", `{"text":"`+text+`"}`, append([]string{HeaderIdempotencyKey, key}, extra...)...)
+}
+
+func sayMsg(rpc *transcode.Rpc, text string) *dynamicpb.Message {
+	d := rpc.Method.Input()
+	m := dynamicpb.NewMessage(d)
+	m.Set(d.Fields().ByName("text"), protoreflect.ValueOfString(text))
+	return m
+}
+
+// A repeat after a restart gets the first answer, and the service runs once. This is the
+// case the CLI's retry could not cover while the record was in memory.
+func TestRecordReplayAfterRestart(t *testing.T) {
+	path := recordPath(t)
+	var runs atomic.Int32
+	a, url := recordGateway(t, path, 0, Options{}, &runs)
+	code, h, first := say(t, url, "k1", "a")
+	if code != 200 || h.Get(HeaderIdempotencyReplayed) != "" || runs.Load() != 1 {
+		t.Fatalf("first: %d %v %s runs=%d", code, h, first, runs.Load())
+	}
+	epochA := a.rec.epoch
+	a.Close() // the process ends
+
+	b, url := recordGateway(t, path, 0, Options{}, &runs)
+	if b.rec.epoch == epochA || len(b.rec.epoch) != 32 {
+		t.Errorf("boot epochs: %q then %q", epochA, b.rec.epoch)
+	}
+	code, h, again := say(t, url, "k1", "a")
+	if code != 200 || h.Get(HeaderIdempotencyReplayed) != "true" || again != first || runs.Load() != 1 {
+		t.Errorf("after the restart: %d %v %s runs=%d, want the first answer %s", code, h, again, runs.Load(), first)
+	}
+	if code, _, body := say(t, url, "k1", "other"); code != 400 || !strings.Contains(body, "another request") {
+		t.Errorf("another request under the key after a restart: %d %s", code, body)
+	}
+	st, err := b.RecordStats(t.Context())
+	if err != nil || st.Rows != 1 || st.AnswerBytes == 0 {
+		t.Errorf("stats: %+v %v", st, err)
+	}
+}
+
+// crashed leaves a row pending in a file, as a process that stopped after the change and
+// before the record: the claim is written, the service ran once, the answer never settled.
+func crashed(t *testing.T, path string, runs *atomic.Int32) {
+	t.Helper()
+	a, _ := recordGateway(t, path, 0, Options{}, runs)
+	rpc, _ := a.Lookup("echo.Say")
+	c, _, err := a.claim(t.Context(), &visit{key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+	if c == nil || err != nil {
+		t.Fatalf("claim: %v %v", c, err)
+	}
+	runs.Add(1) // the change was applied
+	a.Close()   // and the process died before finish
+}
+
+// A pending row of an older process is answered by the restart rule: in progress inside
+// the settle window, then what the service says, else operation_outcome_unknown. The
+// service is never run a second time on its own.
+func TestRecordCrashRule(t *testing.T) {
+	retry := func(g *Gateway) (*idemClaim, proto.Message, error) {
+		rpc, _ := g.Lookup("echo.Say")
+		return g.claim(t.Context(), &visit{key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+	}
+	t.Run("inside the settle window", func(t *testing.T) {
+		var runs atomic.Int32
+		path := recordPath(t)
+		crashed(t, path, &runs)
+		g, _ := recordGateway(t, path, time.Hour, Options{}, &runs)
+		if c, _, err := retry(g); c != nil || status.Code(err) != codes.Aborted {
+			t.Errorf("inside the window: %v %v", c, err)
+		}
+	})
+	t.Run("the service cannot tell", func(t *testing.T) {
+		var runs atomic.Int32
+		path := recordPath(t)
+		crashed(t, path, &runs)
+		g, url := recordGateway(t, path, time.Nanosecond, Options{}, &runs)
+		time.Sleep(time.Millisecond)
+		c, _, err := retry(g)
+		if c != nil || reasonOf(err) != ReasonOperationOutcomeUnknown || status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("after the window: %v %v", c, err)
+		}
+		// Over REST too, and the same key keeps answering it: a blind retry cannot apply twice.
+		for range 2 {
+			if code, _, body := say(t, url, "k", "a"); code == 200 && runs.Load() != 1 {
+				t.Errorf("applied again: %d %s runs=%d", code, body, runs.Load())
+			}
+		}
+		if runs.Load() != 1 {
+			t.Errorf("the service ran %d times", runs.Load())
+		}
+	})
+	t.Run("the service says it happened", func(t *testing.T) {
+		var runs atomic.Int32
+		path := recordPath(t)
+		crashed(t, path, &runs)
+		g, _ := recordGateway(t, path, time.Nanosecond, Options{Outcome: func(_ context.Context, rpc *transcode.Rpc, _ proto.Message) (Outcome, proto.Message) {
+			return OutcomeHappened, sayMsg(rpc, "echo: a")
+		}}, &runs)
+		time.Sleep(time.Millisecond)
+		c, out, err := retry(g)
+		if c != nil || err != nil || out == nil {
+			t.Fatalf("happened: %v %v %v", c, out, err)
+		}
+		if _, again, err := retry(g); err != nil || again == nil {
+			t.Errorf("the row is done: the answer replays: %v %v", again, err)
+		}
+		if runs.Load() != 1 {
+			t.Errorf("the service ran %d times", runs.Load())
+		}
+	})
+	t.Run("the service says it did not", func(t *testing.T) {
+		var runs atomic.Int32
+		path := recordPath(t)
+		crashed(t, path, &runs)
+		g, _ := recordGateway(t, path, time.Nanosecond, Options{Outcome: func(context.Context, *transcode.Rpc, proto.Message) (Outcome, proto.Message) {
+			return OutcomeNotHappened, nil
+		}}, &runs)
+		time.Sleep(time.Millisecond)
+		c, _, err := retry(g)
+		if c == nil || err != nil {
+			t.Fatalf("not happened: the retry runs as new: %v %v", c, err)
+		}
+		if _, _, err := retry(g); status.Code(err) != codes.Aborted {
+			t.Errorf("the new run is pending under this epoch: %v", err)
+		}
+		c.finish(sayMsg(mustRpc(t, g), "echo: a"))
+		if _, out, err := retry(g); err != nil || out == nil {
+			t.Errorf("after it finished: %v %v", out, err)
+		}
+	})
+}
+
+func mustRpc(t *testing.T, g *Gateway) *transcode.Rpc {
+	t.Helper()
+	rpc, ok := g.Lookup("echo.Say")
+	if !ok {
+		t.Fatal("echo.Say not found")
+	}
+	return rpc
+}
+
+// With sign-in off the scope holds a keyed hash of the write token: callers behind one
+// address with different tokens do not see each other's answers; the same token does.
+func TestRecordScopeHoldsWriteToken(t *testing.T) {
+	var runs atomic.Int32
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
+	_, h, one := say(t, url, "k", "a", WriteHeader, "token-one")
+	if h.Get(HeaderIdempotencyReplayed) != "" {
+		t.Fatal("first call replayed")
+	}
+	_, h, other := say(t, url, "k", "a", WriteHeader, "token-two")
+	if h.Get(HeaderIdempotencyReplayed) != "" || runs.Load() != 2 {
+		t.Errorf("another token got the first token's answer: %v runs=%d (%s %s)", h, runs.Load(), one, other)
+	}
+	if _, h, _ := say(t, url, "k", "a", WriteHeader, "token-one"); h.Get(HeaderIdempotencyReplayed) != "true" || runs.Load() != 2 {
+		t.Errorf("the same token: %v runs=%d", h, runs.Load())
+	}
+}
+
+// No rpc that keyed() excludes can have a row: the one function that writes one refuses it.
+func TestRecordNeverStoresExcludedRPCs(t *testing.T) {
+	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	var excluded, kept int
+	for _, rpc := range g.Rpcs() {
+		_, _, err := g.rec.claim(t.Context(), g.rec.scope("c", "", "", rpc.FullMethod()), rpc, []byte("x"))
+		if keyed(rpc) != (err == nil) {
+			t.Errorf("%s: keyed=%v, claim error %v", rpc.FullMethod(), keyed(rpc), err)
+		}
+		if keyed(rpc) {
+			kept++
+			continue
+		}
+		excluded++
+		var n int
+		if err := g.rec.db.QueryRowContext(t.Context(), `SELECT count(*) FROM request_records WHERE method = ?`, rpc.FullMethod()).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s has %d rows: %v", rpc.FullMethod(), n, err)
+		}
+	}
+	if excluded == 0 || kept == 0 {
+		t.Errorf("the catalog has %d excluded and %d keyed rpcs: the test proves nothing", excluded, kept)
+	}
+}
+
+// prune clears answers past ttl and rows past key_ttl; pending rows are not touched by ttl.
+func TestRecordPrune(t *testing.T) {
+	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	rpc := mustRpc(t, g)
+	claim := func(key string) *idemClaim {
+		c, _, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+		if c == nil || err != nil {
+			t.Fatalf("claim %s: %v %v", key, c, err)
+		}
+		return c
+	}
+	claim("done").finish(sayMsg(rpc, "echo: a"))
+	claim("running")
+	g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Hour)
+	time.Sleep(5 * time.Millisecond)
+	if err := g.rec.prune(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := g.RecordStats(t.Context()); st.Rows != 2 || st.AnswerBytes != 0 {
+		t.Errorf("after ttl: %+v", st)
+	}
+	g.rec.set.KeyTTL = Keep(time.Millisecond)
+	if err := g.rec.prune(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := g.RecordStats(t.Context()); st.Rows != 1 { // the call this process still runs stays
+		t.Errorf("after key_ttl: %+v", st)
+	}
+}

@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"math"
 	"net"
@@ -14,11 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	yaml "go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -41,10 +40,12 @@ const (
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
 	DefaultIdempotencyTTL  = 24 * time.Hour
+	DefaultIdempotencyKey  = 7 * 24 * time.Hour // how long a key is remembered after its answer is gone (atlas/rfc/0049)
 	DefaultIdempotencyMax  = 64 << 20
+	DefaultSettleWindow    = 30 * time.Second
 	maxBuckets             = 100_000 // per limiter; past it full buckets go, then all
-	maxIdempotencyEntries  = 100_000
-	idempotencyAnswerShare = 16 // one answer takes at most max_bytes / this
+	maxIdempotencyEntries  = 100_000 // rows of the record; past it the oldest finished keys go
+	idempotencyAnswerShare = 16      // one answer takes at most max_bytes / this
 )
 
 // Limits bound what clients on the network send (atlas/rfc/0032). A client is the
@@ -70,13 +71,63 @@ type Rate struct {
 	Off       bool    `yaml:"off"`
 }
 
-// Idempotency says how long and how much the gateway keeps of keyed answers.
+// Keep is how long the gateway remembers something: a positive duration, or Forever.
+type Keep time.Duration
+
+// Forever is a Keep that never ends. YAML spells it "forever".
+const Forever Keep = -1
+
+// Over reports whether a Keep that began at t has ended by now.
+func (k Keep) Over(t, now time.Time) bool { return k != Forever && now.Sub(t) > time.Duration(k) }
+
+func (k Keep) String() string {
+	if k == Forever {
+		return "forever"
+	}
+	return time.Duration(k).String()
+}
+
+// UnmarshalYAML reads a duration such as 24h, or the word forever.
+func (k *Keep) UnmarshalYAML(n *yaml.Node) error {
+	var text string
+	if err := n.Decode(&text); err != nil {
+		return err
+	}
+	if text == "forever" {
+		*k = Forever
+		return nil
+	}
+	d, err := time.ParseDuration(text)
+	if err != nil {
+		return fmt.Errorf("%q is not a duration such as 24h or the word forever", text)
+	}
+	*k = Keep(d)
+	return nil
+}
+
+// Idempotency says how long and how much the gateway keeps of keyed answers. The record is
+// a table in a DuckDB file of its own (atlas/rfc/0049), so a restart keeps it.
 type Idempotency struct {
-	// TTL is how long a key is remembered. Default 24 hours.
-	TTL time.Duration `yaml:"ttl"`
-	// MaxBytes is the most answer bytes kept; the oldest keys go first. An answer larger
-	// than a sixteenth of it is not kept: a repeat runs again. Default 64 MiB.
+	// TTL is how long the answer of a keyed write is kept for a repeat. Default 24 hours;
+	// forever keeps it until max_bytes pushes it out.
+	TTL Keep `yaml:"ttl"`
+	// KeyTTL is how long the fact "this key was used" is kept after the answer is gone, so
+	// a late repeat is refused and never applied again. Default 7 days; forever keeps it.
+	KeyTTL Keep `yaml:"key_ttl"`
+	// MaxBytes is the most answer bytes kept; the oldest answers go first, and their keys
+	// stay. An answer larger than a sixteenth of it is not kept. Default 64 MiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+	// SettleWindow is how long after a start the gateway answers operation_in_progress to
+	// a repeat that meets a call the last process left running, while it finishes its own
+	// recovery. After it the repeat is answered operation_outcome_unknown unless the
+	// service says what happened (Options.Outcome). Default 30 seconds.
+	SettleWindow time.Duration `yaml:"settle_window"`
+	// Path is the DuckDB file of the record. Empty keeps it in memory (a gateway that is
+	// not `ahto serve`, or a test); `ahto serve` sets it to protocol/requests.duckdb in
+	// the data folder.
+	Path string `yaml:"path"`
+	// Limits cap the file's DuckDB threads and memory; the node sets them, not a setting.
+	Limits duckdb.StoreLimits `yaml:"-"`
 }
 
 func (r *Rate) setDefaults(perSecond float64, burst int) {
@@ -93,7 +144,13 @@ func (l *Limits) setDefaults() {
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
 	if l.Idempotency.TTL == 0 {
-		l.Idempotency.TTL = DefaultIdempotencyTTL
+		l.Idempotency.TTL = Keep(DefaultIdempotencyTTL)
+	}
+	if l.Idempotency.KeyTTL == 0 {
+		l.Idempotency.KeyTTL = Keep(DefaultIdempotencyKey)
+	}
+	if l.Idempotency.SettleWindow == 0 {
+		l.Idempotency.SettleWindow = DefaultSettleWindow
 	}
 	if l.Idempotency.MaxBytes == 0 {
 		l.Idempotency.MaxBytes = DefaultIdempotencyMax
@@ -113,8 +170,14 @@ func (l Limits) validate() []error {
 			errs = append(errs, fmt.Errorf("protocol.limits.%s.burst must be 1 or more", name))
 		}
 	}
-	if l.Idempotency.TTL <= 0 {
-		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.ttl must be above 0"))
+	if l.Idempotency.TTL <= 0 && l.Idempotency.TTL != Forever {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.ttl must be above 0 or forever"))
+	}
+	if l.Idempotency.KeyTTL <= 0 && l.Idempotency.KeyTTL != Forever {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.key_ttl must be above 0 or forever"))
+	}
+	if l.Idempotency.SettleWindow < 0 {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.settle_window must be 0 or more"))
 	}
 	if l.Idempotency.MaxBytes <= 0 {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_bytes must be above 0"))
@@ -331,162 +394,4 @@ func callVisit(client, key, name string) (*visit, error) {
 func keyed(rpc *transcode.Rpc) bool {
 	return !rpc.Streaming() && !ReadOnly(rpc) && rpc.Method.Parent().FullName() != sessionService &&
 		!Secret(rpc)
-}
-
-// idempotency keeps the answers of keyed writes, by client, person and key.
-type idempotency struct {
-	ttl, maxBytes int64 // ttl in nanoseconds
-	mu            sync.Mutex
-	entries       map[string]*idemEntry
-	order         []*idemEntry // oldest first; an entry no longer in entries is skipped
-	size          int64
-}
-
-type idemEntry struct {
-	scope   string
-	print   [sha256.Size]byte
-	pending bool
-	answer  []byte
-	expires time.Time
-}
-
-// idemClaim is a keyed call that runs: finish keeps its answer, drop forgets the key.
-type idemClaim struct {
-	store *idempotency
-	entry *idemEntry
-	done  bool
-}
-
-func newIdempotency(s Idempotency) *idempotency {
-	return &idempotency{ttl: int64(s.TTL), maxBytes: s.MaxBytes, entries: map[string]*idemEntry{}}
-}
-
-// claim starts a keyed call. A key seen before with the same request gives its answer to
-// replay, or Aborted while that first call still runs; with another request it is
-// InvalidArgument.
-func (g *Gateway) claim(v *visit, surface, person string, rpc *transcode.Rpc, req proto.Message) (*idemClaim, proto.Message, error) {
-	if v == nil || v.key == "" || !keyed(rpc) {
-		return nil, nil, nil
-	}
-	if !v.keyed.CompareAndSwap(false, true) {
-		return nil, nil, status.Error(codes.InvalidArgument, "an Idempotency-Key covers one call, and this request makes more")
-	}
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
-	if err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
-	}
-	h := sha256.New()
-	h.Write([]byte(rpc.FullMethod()))
-	h.Write([]byte{0})
-	h.Write(body)
-	var print [sha256.Size]byte
-	h.Sum(print[:0])
-	scope := v.client + "\x00" + person + "\x00" + v.key
-
-	s := g.idem
-	now := time.Now()
-	s.mu.Lock()
-	e := s.entries[scope]
-	if e != nil && now.After(e.expires) {
-		s.forget(e)
-		e = nil
-	}
-	switch {
-	case e == nil:
-		e = &idemEntry{scope: scope, print: print, pending: true, expires: now.Add(time.Duration(s.ttl))}
-		s.entries[scope] = e
-		s.order = append(s.order, e)
-		s.evict(now)
-		s.mu.Unlock()
-		return &idemClaim{store: s, entry: e}, nil, nil
-	case e.print != print:
-		s.mu.Unlock()
-		return nil, nil, status.Error(codes.InvalidArgument, "this Idempotency-Key was used for another request")
-	case e.pending:
-		s.mu.Unlock()
-		return nil, nil, status.Error(codes.Aborted, "a request with this Idempotency-Key is still running")
-	}
-	answer := e.answer
-	s.mu.Unlock()
-	out := dynamicpb.NewMessage(rpc.Method.Output())
-	if err := proto.Unmarshal(answer, out); err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
-	}
-	v.setHeader(surface, HeaderIdempotencyReplayed, "true")
-	return nil, out, nil
-}
-
-// finish keeps the answer of a call that went well; one too large is not kept.
-func (c *idemClaim) finish(out proto.Message) {
-	if c == nil || c.done {
-		return
-	}
-	c.done = true
-	s := c.store
-	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(out)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[c.entry.scope] != c.entry {
-		return
-	}
-	if err != nil || int64(len(b)) > s.maxBytes/idempotencyAnswerShare {
-		s.forget(c.entry)
-		return
-	}
-	c.entry.pending, c.entry.answer = false, b
-	c.entry.expires = time.Now().Add(time.Duration(s.ttl))
-	s.size += int64(len(b))
-	s.evict(time.Now())
-}
-
-// drop forgets the key of a call that failed or was never read to the end, so it may be
-// sent again.
-func (c *idemClaim) drop() {
-	if c == nil || c.done {
-		return
-	}
-	c.done = true
-	c.store.mu.Lock()
-	if c.store.entries[c.entry.scope] == c.entry {
-		c.store.forget(c.entry)
-	}
-	c.store.mu.Unlock()
-}
-
-// forget removes an entry; its place in order is skipped later. Callers hold mu.
-func (s *idempotency) forget(e *idemEntry) {
-	delete(s.entries, e.scope)
-	s.size -= int64(len(e.answer))
-}
-
-// evict drops entries from the oldest while there are too many or too many bytes, or the
-// oldest has expired. A running call is kept unless the count is over. Callers hold mu.
-func (s *idempotency) evict(now time.Time) {
-	for len(s.order) > 0 {
-		e := s.order[0]
-		live := s.entries[e.scope] == e
-		over := len(s.entries) > maxIdempotencyEntries || (s.size > s.maxBytes && !e.pending)
-		if live && !over && !now.After(e.expires) {
-			break
-		}
-		if live && (over || !e.pending) {
-			s.forget(e)
-		} else if live {
-			break // an expired running call: its claim ends it
-		}
-		s.order[0] = nil
-		s.order = s.order[1:]
-	}
-	// Keys forgotten behind a live entry stay in order until it leaves; calls that keep
-	// failing would grow it for a whole ttl, so it is rebuilt once it is mostly dead.
-	if len(s.order) > 2*len(s.entries)+1024 {
-		live := s.order[:0]
-		for _, e := range s.order {
-			if s.entries[e.scope] == e {
-				live = append(live, e)
-			}
-		}
-		clear(s.order[len(live):])
-		s.order = live
-	}
 }
