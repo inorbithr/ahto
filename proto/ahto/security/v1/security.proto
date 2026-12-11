@@ -496,13 +496,16 @@ message GetPostureResponse {
   Grade grade = 3;
   // Why the summary level, in words.
   string grade_reason = 4;
-  // Findings, one per flaw and package version, or per flaw for the commit itself.
+  // Findings, one per flaw and package version, or per flaw for the commit itself. Counts
+  // the dangerous calls too, which the grade does not: graded_findings is the count without them.
   int64 findings = 5;
   // Findings per severity, every key present (critical, high, medium, low, none, unknown).
+  // Counts the dangerous calls too: graded_by_severity is the split without them.
   repeated Facet by_severity = 6;
   // Findings whose CVE is in KEV.
   int64 kev = 7;
-  // Findings with a fix known: a fixed version, or a fixed commit.
+  // Findings with a fix known: a fixed version, or a fixed commit. Counts the dangerous calls
+  // too: graded_fixable is the count without them.
   int64 fixable = 8;
   // Distinct advisories (after folding) among the findings.
   int64 advisories = 9;
@@ -554,6 +557,16 @@ message GetPostureResponse {
   // grouped by Finding.aside, on the same commit.
   // Field 22 to 24 are taken by status, status_check and checks (#1420).
   repeated Facet aside_by_reason = 25;
+  // The findings the grade counts: findings without the dangerous calls (the kinds
+  // vulnerable_dependency, vulnerable_commit, secret and sensitive_file). It is the total
+  // ListFindings returns for those kinds on the same commit, the number the Security page shows.
+  int64 graded_findings = 26;
+  // graded_findings per severity, every key present like by_severity. It is the severities
+  // facet ListFindings returns for the graded kinds on the same commit.
+  repeated Facet graded_by_severity = 27;
+  // The graded findings with a fix known: the fixable count ListFindings returns for the
+  // graded kinds on the same commit.
+  int64 graded_fixable = 28;
 }
 
 // PostureStatus is what a person reads: the worst level among the checks that ran.

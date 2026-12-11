@@ -23,6 +23,8 @@ ahto_apt_url: https://lake.ahto.dev/apt
 
 # --- read-only demo mode ---
 # Every rpc that changes the lake or runs code is denied, so it does not exist on any surface.
+# The other writes are refused by public mode, and with allow_remote and sign-in off every
+# write also needs the write token the gateway mints under its data dir (atlas/adr/0071).
 ahto_read_only: true
 ahto_rpcs_deny:
   - source.AddRepository

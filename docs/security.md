@@ -86,6 +86,8 @@ A dangerous call its author set aside (`suppressed_in_code`, a reasoned linter c
 
 `posture` answers the set-aside count once, for every reason: `aside` is the total and `aside_by_reason` (a list of value and count, the values `Finding.aside` has: `tests`, `examples`, `tooling`, `vendored`, `suppressed_in_code`, `reviewed`) splits it. Each count equals what `findings --aside` (`aside=true`) lists with that `aside` value on the same commit (#1425); the CLI's `posture` prints the same split. `aside_reason` (field 14 of the list request) narrows `aside=true` to one of those values: it applies only with `aside`, an unknown value gives an empty list, and a gateway older than it ignores it and lists every set-aside finding.
 
+`findings`, `by_severity` and `fixable` of `posture` count the dangerous calls, which the grade does not. Three additive fields count what the grade counts (#1470): `graded_findings` (field 26), `graded_by_severity` (27, every severity key present, like `by_severity`) and `graded_fixable` (28). They are the `total`, `severities` and `fixable` that `findings` returns over the graded kinds (`vulnerable_dependency`, `vulnerable_commit`, `secret`, `sensitive_file`, that is every kind but `dangerous_call`) on the same commit, the numbers the Security page shows. A repository with no dangerous call has `graded_findings` equal to `findings`. A gateway older than these fields leaves them unset; a client then falls back to `findings` minus the `dangerous_call` entry of `by_kind`.
+
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 
@@ -240,6 +242,12 @@ tools, as they are to any build you run.
   well ([configuration](configuration.md#public-mode)). Passkeys then work only from the
   web origins listed in `protocol.origins`, besides loopback ones: a passkey is for the host
   its origin names, and that host is one you choose, never one a request names.
+- With `protocol.allow_remote` on and sign-in off, every write needs `protocol.write_token` in
+  the `Ahto-Write` header, whatever the listen address and wherever the caller is, a proxy on
+  the same machine included. `ahto serve` mints it when none is set, and `ahto write-token`
+  prints it ([gateway](gateway.md#writes-on-a-gateway-open-to-the-network)). A caller counts as
+  on this machine only from a loopback socket that also sends the token; a `Host` or forwarding
+  header can take that away, never give it.
 - The gateway has no authentication unless the node is in its network's authority group
   (`p2p.networks[].authority.member`). Then every call, loopback too, needs a session, a
   remote call also needs the group's lease, and `ahto ui` prints a one-time code, good once

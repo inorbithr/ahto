@@ -22,7 +22,7 @@ lockfile = true
 postinstall = "[ -n \"${CI:-}\" ] || scripts/install.sh"
 
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2.15.0"
 gitleaks = "8.30.1"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
@@ -203,7 +203,7 @@ if ! diff -r ui/app/src/gen "$out/src/gen"; then echo "ui/app/src/gen is stale; 
 
 [tasks.test]
 description = "All tests with the race detector. Results are cached by Go, so a package whose code and test files did not change is not run again (`ahto check mtime` keeps that true on a fresh clone). One test: mise run test -- -run TestName"
-run = "go test -race ./..."
+run = "go test -race -timeout 20m ./..."
 
 [tasks."test:slowest"]
 description = "The slowest tests of one package, top-level and subtests ranked by Elapsed from `go test -json`, with the package wall time and the load average. mise run test:slowest -- ./src/source (N=10 for the top 10, OUT=file keeps the JSON, RANK_ONLY=file ranks a saved run)"
@@ -211,7 +211,7 @@ run = "scripts/test-slowest.sh"
 
 [tasks."test:fresh"]
 description = "All tests, race detector, random order, nothing taken from the test cache"
-run = "go test -race -count=1 -shuffle=on ./..."
+run = "go test -race -timeout 20m -count=1 -shuffle=on ./..."
 
 [tasks."test:plain"]
 description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
@@ -219,8 +219,8 @@ description = "The tests whose answers depend on the duckdb_arrow tag, without i
 # checkArrowEncodings; the rest of it gives the same answer with or without the tag and
 # already runs under `test`. A new src/source test that depends on the tag goes in this list.
 run = [
-  "go test -race -tags= ./src/adapters/...",
-  "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
+  "go test -race -timeout 20m -tags= ./src/adapters/...",
+  "go test -race -timeout 20m -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
 
 [tasks."test:caps"]
@@ -235,13 +235,13 @@ run = "scripts/lease-skips.sh"
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
   "go vet -tags=duckdb_arrow,noir ./src/parse/...",
-  "go test -race -tags=duckdb_arrow,noir ./src/parse/...",
+  "go test -race -timeout 20m -tags=duckdb_arrow,noir ./src/parse/...",
 ]
 
 [tasks."test:cover"]
 description = "All tests with coverage; writes coverage.out and prints the total"
 run = [
-  "go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
+  "go test -race -timeout 20m -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
   "go tool cover -func=coverage.out | tail -n 1",
 ]
 

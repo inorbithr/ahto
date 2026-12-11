@@ -27,7 +27,7 @@ COPY docs /src/docs
 RUN pnpm build && test -f dist/index.html
 
 # The binary: the same Go image, packages and build script as the Linux release.
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh
 # fails when it is not linked. git is for scripts/version.sh, which AHTO_VERSION replaces.
 RUN apk add --no-cache build-base git mimalloc-dev
