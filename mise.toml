@@ -237,7 +237,7 @@ description = "TestLeaseFailoverDefaults once, with every skip of its runs print
 run = "scripts/lease-skips.sh"
 
 [tasks."test:threshold"]
-description = "The RFC 0050 phase 1 spike, src/p2p/threshold, behind the build tag threshold_spike (off in every other build): vet, then the tests with the race detector. About 2.5 minutes with -race"
+description = "The RFC 0050 phase 1 spike, src/p2p/threshold, behind the build tag threshold_spike (off in every other build): vet, then the tests with the race detector. About 6 minutes in CI"
 run = [
   "go vet -tags=threshold_spike ./src/p2p/threshold/...",
   "go test -race -timeout 20m -tags=threshold_spike ./src/p2p/threshold/...",
