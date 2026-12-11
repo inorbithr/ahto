@@ -26,6 +26,7 @@ import {
   stageIndex,
   stageText,
   syncOf,
+  foldersHidden,
   syncRefusal,
   untilText,
 } from "../src/sync.ts";
@@ -222,4 +223,19 @@ test("an unknown reason, no details, or another domain falls back to today's wor
   assert.match(syncRefusal(refused("folders are refused", info("folder_on_remote", "other")), true), /Git URLs only/);
   assert.equal(refusalReason(new Error("x")), "");
   assert.match(refusalText(refused("x", info("nope"))), /does not add functions from a folder/);
+});
+
+test("the folder picker hides on a 403 with no reason or folder_on_remote, and on no other refusal", () => {
+  assert.equal(foldersHidden(refused("listing folders is off")), true);
+  assert.equal(foldersHidden(refused("x", info("folder_on_remote"))), true);
+  assert.equal(foldersHidden(refused("x", info("remote_write"))), false);
+  assert.equal(foldersHidden(refused("x", info("write_token_required"))), false);
+  assert.equal(foldersHidden(refused("x", info("folder_on_remote", "other"))), true);
+  assert.equal(foldersHidden(new ApiError("boom", 500)), false);
+  assert.equal(foldersHidden(new Error("offline")), false);
+});
+
+test("a reason that names an inherited property is no refusal", () => {
+  for (const r of ["constructor", "toString", "__proto__", "hasOwnProperty"]) assert.equal(refusalReason(refused("x", info(r))), "");
+  for (const r of ["folder_on_remote", "remote_write", "write_token_required"]) assert.notEqual(refusalReason(refused("x", info(r))), "");
 });

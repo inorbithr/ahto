@@ -58,3 +58,10 @@ Why the attack does not reach ahto's DHT (`src/p2p`, RFC 0008 chunk 3):
   GO-2024-3218. A finding now carries each record's range and which one matched. The VEX
   note names both ids. `TestDHTKeepsNoProviderOrValueRecords` (src/p2p/dht_test.go) fails
   when the DHT is built without `DisableProviders` or `DisableValues`.
+- 2026-12-11: `vuln.sh` failed on GO-2026-7052 (excess CPU in ReverseProxy with many
+  trailers), found in golang.org/x/net v0.63.0 (fixed v0.64.0) and in the standard library
+  of go1.27.4 (fixed in go1.27.5). Not accepted: fixed instead. x/net is v0.65.0 (the
+  proxy's latest on 2026-12-09), Go is 1.27.5 in mise.toml, mise.lock, the build image
+  in deploy/docker/Dockerfile and the release build image in .github/workflows/release.yml.
+  `vuln.sh` ends clean with go1.27.5, with only GO-2024-3218 accepted. The accepted list is
+  unchanged.
