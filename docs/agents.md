@@ -61,6 +61,11 @@ only running totals, and its row keeps the last. `cost_known` is false when `cos
 CLI gave no price or the route is not Anthropic's: 0 with `cost_known` false is unknown, not free. ahto has
 no price table. A run on a peer carries the peer's usage events unchanged.
 
+The stored run keeps the same flag: `Run.cost_known` (and the `cost_known` column of the `runs`,
+`run_changes` and `run_summary` tables) is set from the final usage, so a list or a run row tells a price
+of $0 from an unknown one. A run stored before the flag existed reads known when its `cost_usd` is above 0
+and unknown otherwise.
+
 `protocol` says how an API agent is spoken to: `anthropic` (it runs through the `claude`
 program, with its tools) or `openai` (an OpenAI-style chat endpoint, with ahto's tool loop).
 `deepseek` and custom agents prefer `anthropic`; `grok`, `mistral` and `ollama` use `openai`.

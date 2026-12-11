@@ -1930,3 +1930,13 @@ Found (main `92570350`): `CancelRun` (src/agent/cancel.go) read the row, saw it 
 Decided and built: when the registry has no live run, `CancelRun` reads the row again and answers a final row as it does for the first read; only a row that is still not final (a run another gateway holds, which the table marks lost when its lease runs out) stays NOT_FOUND. Test: `TestCancelRacingTheRunsEndAnswersTheRow`; after the change 0 failures in 300 and in 50 `-race` runs of the original test, 0 in 20 of the new one.
 
 Not proven: a cancel on a live gateway under real load; no live data was read.
+
+## Update 2026-12-11: the stored run carries cost_known (part D, gap left by #1510)
+
+Asked: the Runs list and a run row showed $0 for an unknown price, because only `Usage` carried `cost_known`; the stored run kept `cost_usd` alone.
+
+Found (main `0e442f4d`): `Run` (`agent.proto`) and the `runs` table had `cost_usd` and no flag; the one write path is `Store.Transition` in `src/runs/store.go` (the final usage from `src/agent/runs.go`); the one read path is `scanRun` (Get, List and the watch paths all use it); the `runs` and `run_changes` SQL tables (`src/runs/patch.go`) and the `run_summary` function (`src/source/runs.go`) list the columns by hand.
+
+Decided and built: `bool cost_known = 30` on `Run` (an added field, not a breaking change); a `cost_known` column on `runs` (migration 00019); `runs.Usage.CostKnown` written with the final usage and read by `scanRun`, returned by `runPB` and exposed in `runs`, `run_changes` and `run_summary`. The honest default for a row from before the column: `cost_usd > 0` reads known, a cost of 0 or none reads unknown (never "free"); Down drops the column. The two hand conversions of `Usage` named above are folded into one `usageFromPB` beside `usagePB` in `src/agent/service.go`. Tests: `TestMigration00019RunCostKnown` (populated database, up and down), `TestUsageCostKnownStored`, `TestDispatchUsageForwardedAndStored` and `TestDispatchUnknownPriceStoredUnknown` (stored row, GetRun, ListRuns).
+
+Not done: the web UI still prints the number; showing "unknown" for `cost_known` false follows in the UI lane.

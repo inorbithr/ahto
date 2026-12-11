@@ -386,7 +386,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			c.Usage = &tools
 			if usage != nil {
 				c.Usage.InputTokens, c.Usage.OutputTokens, c.Usage.CachedTokens = usage.InputTokens, usage.OutputTokens, usage.CachedTokens
-				c.Usage.CostUSD, c.Usage.Turns = usage.CostUSD, usage.Turns
+				c.Usage.CostUSD, c.Usage.CostKnown, c.Usage.Turns = usage.CostUSD, usage.CostKnown, usage.Turns
 			}
 		}
 		switch {
@@ -691,7 +691,7 @@ func runPB(r runs.Run) *agentv1.Run {
 	out := &agentv1.Run{
 		Id: r.ID, Agent: r.Agent, Peer: r.Peer, State: string(r.State), Error: r.Error, Seq: r.Seq,
 		TaskId: r.TaskID, BaseCommit: r.BaseCommit, Model: r.Model, InputTokens: r.Usage.InputTokens,
-		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, Turns: int32(r.Usage.Turns),
+		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, CostKnown: r.Usage.CostKnown, Turns: int32(r.Usage.Turns),
 		ToolCalls: int32(r.Usage.ToolCalls), FailedToolCalls: int32(r.Usage.FailedToolCalls),
 		CreatedAt: protocol.Stamp(r.CreatedAt), QueuedAt: protocol.Stamp(r.QueuedAt), AssignedAt: protocol.Stamp(r.AssignedAt),
 		StartedAt: protocol.Stamp(r.StartedAt), EndedAt: protocol.Stamp(r.EndedAt), LeaseUntil: protocol.Stamp(r.LeaseUntil),

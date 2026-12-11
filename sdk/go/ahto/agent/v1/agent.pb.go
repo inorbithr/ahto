@@ -1917,8 +1917,12 @@ type Run struct {
 	// Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
 	// the run's patch event still names it by its hash.
 	PatchDiffDropped bool `protobuf:"varint,29,opt,name=patch_diff_dropped,json=patchDiffDropped,proto3" json:"patch_diff_dropped,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
+	// is "unknown", not "free". Set from the run's final usage; a run stored before this
+	// field reads true when its cost_usd is above 0 and false otherwise.
+	CostKnown     bool `protobuf:"varint,30,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Run) Reset() {
@@ -2150,6 +2154,13 @@ func (x *Run) GetPatchDiff() []byte {
 func (x *Run) GetPatchDiffDropped() bool {
 	if x != nil {
 		return x.PatchDiffDropped
+	}
+	return false
+}
+
+func (x *Run) GetCostKnown() bool {
+	if x != nil {
+		return x.CostKnown
 	}
 	return false
 }
@@ -2855,7 +2866,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x05turns\x18\x05 \x01(\x05R\x05turns\x12\x14\n" +
 	"\x05final\x18\x06 \x01(\bR\x05final\x12\x1d\n" +
 	"\n" +
-	"cost_known\x18\a \x01(\bR\tcostKnown\"\xb4\b\n" +
+	"cost_known\x18\a \x01(\bR\tcostKnown\"\xd3\b\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +
@@ -2894,7 +2905,9 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\fanswer_bytes\x18\x1b \x01(\x03R\vanswerBytes\x12\x1d\n" +
 	"\n" +
 	"patch_diff\x18\x1c \x01(\fR\tpatchDiff\x12,\n" +
-	"\x12patch_diff_dropped\x18\x1d \x01(\bR\x10patchDiffDroppedB\f\n" +
+	"\x12patch_diff_dropped\x18\x1d \x01(\bR\x10patchDiffDropped\x12\x1d\n" +
+	"\n" +
+	"cost_known\x18\x1e \x01(\bR\tcostKnownB\f\n" +
 	"\n" +
 	"_exit_code\"\x80\x02\n" +
 	"\bRunEvent\x12\x15\n" +

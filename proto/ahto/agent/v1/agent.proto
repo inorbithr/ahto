@@ -584,6 +584,10 @@ message Run {
   // Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
   // the run's patch event still names it by its hash.
   bool patch_diff_dropped = 29;
+  // Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
+  // is "unknown", not "free". Set from the run's final usage; a run stored before this
+  // field reads true when its cost_usd is above 0 and false otherwise.
+  bool cost_known = 30;
 }
 
 // RunEvent is one entry of a run's log.

@@ -204,7 +204,7 @@ func (s *Server) runTools() []function.Builtin {
 				{Name: "files", Type: function.Int, Description: "files changed"}, {Name: "commands", Type: function.Int, Description: "commands run"},
 				{Name: "hosts", Type: function.Int, Description: "hosts reached"},
 				{Name: "model", Type: function.Text, Description: "the model the agent used"}, {Name: "input_tokens", Type: function.Int, Description: "input tokens the agent used"}, {Name: "output_tokens", Type: function.Int, Description: "output tokens the agent used"},
-				{Name: "cached_tokens", Type: function.Int, Description: "input tokens served from cache"}, {Name: "cost_usd", Type: function.Float, Description: "US dollars, 0 when the agent reported none"},
+				{Name: "cached_tokens", Type: function.Int, Description: "input tokens served from cache"}, {Name: "cost_usd", Type: function.Float, Description: "US dollars, 0 when the agent reported none"}, {Name: "cost_known", Type: function.Bool, Description: "whether cost_usd is a price; false means unknown, not free"},
 				{Name: "turns", Type: function.Int, Description: "turns the agent took"},
 				{Name: "tool_calls", Type: function.Int, Description: "tool calls the agent made"}, {Name: "failed_tool_calls", Type: function.Int, Description: "tool calls that failed"}},
 		}, runSummary),
@@ -296,7 +296,7 @@ func runSummary(call function.BuiltinCall, owner string) (string, []any, error) 
 	return `SELECT c.run_id, c.state, ` + query.HideEmailsSQL("c.peer") + ` AS peer, c.provider, c.agent, ` + query.HideEmailsSQL("c.repo") + ` AS repo, c.base_commit, c.diff_sha256,
   ` + epochSQL("c.created_at") + ` AS created_at, ` + epochSQL("c.started_at") + ` AS started_at, ` + epochSQL("c.ended_at") + ` AS ended_at,
   ` + query.HideEmailsSQL("r.error") + ` AS error, len(c.files)::BIGINT AS files, len(c.commands)::BIGINT AS commands, len(c.hosts)::BIGINT AS hosts,
-  c.model, c.input_tokens, c.output_tokens, c.cached_tokens, c.cost_usd, c.turns::BIGINT AS turns, c.tool_calls::BIGINT AS tool_calls, c.failed_tool_calls::BIGINT AS failed_tool_calls
+  c.model, c.input_tokens, c.output_tokens, c.cached_tokens, c.cost_usd, c.cost_known, c.turns::BIGINT AS turns, c.tool_calls::BIGINT AS tool_calls, c.failed_tool_calls::BIGINT AS failed_tool_calls
 FROM run_changes c JOIN runs r ON r.id = c.run_id ` + cond + `
 ORDER BY c.created_at DESC, c.run_id LIMIT ` + limit(call), args, nil
 }
