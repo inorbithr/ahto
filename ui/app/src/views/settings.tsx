@@ -21,7 +21,7 @@ import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
-import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
+import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, ScrollStrip, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, RESTART_HOW, savedText, waiting, waitingText, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
@@ -266,7 +266,7 @@ export function SettingsPage({ pane }: { pane: string }) {
         {/* Side by side from md up; on a phone the panes become one row that scrolls. */}
         <div className="mt-4 flex flex-col gap-4 md:flex-row md:items-start md:gap-5">
           <nav aria-label="Settings panes" className={cn(GLASS, "shrink-0 rounded-xl border p-1.5 shadow-xs md:sticky md:top-2 md:w-60")}>
-            <ul className="flex gap-0.5 overflow-x-auto md:flex-col">
+            <ScrollStrip as="ul" keep='[aria-current="page"]' active={open} className="flex gap-0.5 md:flex-col">
               {ALL.map((p) => {
                 const Icon = ICONS[p.id];
                 const mine = paneRows(p);
@@ -303,7 +303,7 @@ export function SettingsPage({ pane }: { pane: string }) {
                   </li>
                 );
               })}
-            </ul>
+            </ScrollStrip>
           </nav>
 
           <div className="min-w-0 flex-1 space-y-5">

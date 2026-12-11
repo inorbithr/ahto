@@ -45,7 +45,7 @@ import {
   type Param as FnParam,
 } from "../functions.ts";
 import { useNow } from "../pages.tsx";
-import { CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
+import { CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, ScrollStrip, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -175,7 +175,7 @@ function FunctionList() {
       ) : !list.length ? (
         <EmptyFunctions />
       ) : (
-        <div className={cn(CARD, "overflow-x-auto")}>
+        <ScrollStrip className={CARD}>
           <table className="w-full min-w-[820px] text-left text-[13px]">
             <thead className="text-muted-foreground border-b text-[11.5px]">
               <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium">
@@ -205,7 +205,7 @@ function FunctionList() {
               </tr> : null}
             </tbody>
           </table>
-        </div>
+        </ScrollStrip>
       )}
       {list.length ? (
         <p className="text-muted-foreground text-[12px]">
@@ -1001,7 +1001,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
             </p>
           ) : null}
           {cols.length ? (
-            <div className="overflow-x-auto rounded-lg border">
+            <ScrollStrip className="rounded-lg border">
               <table className="w-full min-w-[420px] text-left text-[12.5px]">
                 <thead className="text-muted-foreground bg-muted/40 border-b text-[11.5px]">
                   <tr className="[&>th]:px-2.5 [&>th]:py-1.5 [&>th]:font-medium">
@@ -1056,7 +1056,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
               >
                 <Plus className="size-3.5" /> Add a row
               </button>
-            </div>
+            </ScrollStrip>
           ) : null}
         </div>
 
@@ -1177,7 +1177,7 @@ function CallResult({ res, paths, sent }: { res: CallResponse; paths: Map<string
         </div>
       ) : null}
       {t.columns.length ? (
-        <div className="overflow-x-auto rounded-lg border">
+        <ScrollStrip className="rounded-lg border">
           <table className="w-full text-left text-[12.5px]">
             <thead className="text-muted-foreground bg-muted/40 border-b text-[11.5px]">
               <tr className="[&>th]:px-2.5 [&>th]:py-1.5 [&>th]:font-medium [&>th]:whitespace-nowrap">
@@ -1216,7 +1216,7 @@ function CallResult({ res, paths, sent }: { res: CallResponse; paths: Map<string
           {t.rows.length > SHOW_ROWS ? (
             <div className="text-muted-foreground border-t px-3 py-1.5 text-[12px]">and {plural(t.rows.length - SHOW_ROWS, "more row")}</div>
           ) : null}
-        </div>
+        </ScrollStrip>
       ) : ok ? (
         <p className="text-muted-foreground text-[12.5px]">No rows came back.</p>
       ) : null}
@@ -1269,7 +1269,7 @@ function Runs({
       ) : !list.length ? (
         <Note>No runs yet. Run it from Try it above.</Note>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollStrip>
           <table className="w-full min-w-[640px] text-left text-[12.5px]">
             <thead className="text-muted-foreground border-b text-[11.5px]">
               <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
@@ -1288,7 +1288,7 @@ function Runs({
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollStrip>
       )}
     </section>
   );
