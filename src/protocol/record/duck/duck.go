@@ -65,6 +65,9 @@ func openMemory(ctx context.Context) (*duckdb.DB, error) {
 	return db, nil
 }
 
+// Stored marks the table as one that survives a restart (record.Stored).
+func (t *Table) Stored() {}
+
 // Close closes the file; a second call does nothing.
 func (t *Table) Close() error {
 	t.once.Do(func() { t.err = t.closeF() })

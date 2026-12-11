@@ -12,12 +12,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/internal/grants"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -381,25 +381,12 @@ func toolError(err error) *mcp.CallToolResult {
 // set, else a GET binding, or the proto option idempotency_level = NO_SIDE_EFFECTS on a
 // read sent as POST (RunQuery, a stream). The MCP hints and the authorization of a member
 // and of public mode all use it.
-func ReadOnly(rpc *transcode.Rpc) bool {
-	if h := hints(rpc); h != nil && h.ReadOnly != nil {
-		return h.GetReadOnly()
-	}
-	if len(rpc.Bindings) > 0 && rpc.Bindings[0].Verb == http.MethodGet {
-		return true
-	}
-	return level(rpc) == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
-}
+func ReadOnly(rpc *transcode.Rpc) bool { return keyrule.ReadOnly(rpc) }
 
 // Secret says whether an rpc carries a secret in its request or answer: its
 // (ahto.base.v1.tool) secret, or any identity_ tool. No replay store keeps its answer
 // (keyed) and the call log keeps none of its arguments or result.
-func Secret(rpc *transcode.Rpc) bool {
-	if h := hints(rpc); h != nil && h.GetSecret() {
-		return true
-	}
-	return strings.HasPrefix(rpc.Tool, "identity_")
-}
+func Secret(rpc *transcode.Rpc) bool { return keyrule.Secret(rpc) }
 
 // callHints sets the hints of function_call to what it can reach. A built-in only reads the
 // lake, and a wasm function runs in a sandbox with no file system, network or real clock whose
@@ -472,22 +459,7 @@ func idempotent(rpc *transcode.Rpc) bool {
 
 // hints is the rpc's (ahto.base.v1.tool) option, nil when it has none. Options parsed
 // before the extension was registered keep it as unknown bytes; those are read again.
-func hints(rpc *transcode.Rpc) *basev1.ToolHints {
-	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
-	if opts == nil {
-		return nil
-	}
-	if !proto.HasExtension(opts, basev1.E_Tool) && len(opts.ProtoReflect().GetUnknown()) > 0 {
-		b, err := proto.Marshal(opts)
-		again := &descriptorpb.MethodOptions{}
-		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
-			return nil
-		}
-		opts = again
-	}
-	h, _ := proto.GetExtension(opts, basev1.E_Tool).(*basev1.ToolHints)
-	return h
-}
+func hints(rpc *transcode.Rpc) *basev1.ToolHints { return keyrule.Hints(rpc) }
 
 // Needs is what a caller must hold to call rpc when identity is on: its
 // (ahto.options.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
@@ -517,22 +489,7 @@ func LongLived(rpc *transcode.Rpc) bool {
 // methodOptions are the options of rpc with ext readable: a backend served by reflection
 // sends its options as unknown bytes, which are parsed again here. Nil when unreadable.
 func methodOptions(rpc *transcode.Rpc, ext protoreflect.ExtensionType) *descriptorpb.MethodOptions {
-	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
-	if opts == nil {
-		return nil
-	}
-	if !proto.HasExtension(opts, ext) && len(opts.ProtoReflect().GetUnknown()) > 0 {
-		b, err := proto.Marshal(opts)
-		again := &descriptorpb.MethodOptions{}
-		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
-			return nil
-		}
-		opts = again
-	}
-	return opts
+	return keyrule.MethodOptions(rpc, ext)
 }
 
-func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel {
-	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
-	return opts.GetIdempotencyLevel()
-}
+func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel { return keyrule.Level(rpc) }

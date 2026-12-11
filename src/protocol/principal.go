@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -36,9 +37,9 @@ const (
 	// never forwards it to a backend. A page from another origin, or a DNS-rebinding
 	// attacker, can reach the loopback port but cannot set this custom header or read the
 	// token cross-origin, so it cannot forge a write.
-	WriteHeader = "ahto-write"
+	WriteHeader = keyrule.WriteHeader
 	// sessionService is the one service whose answers may set a caller's session.
-	sessionService = "ahto.identity.v1.IdentityService"
+	sessionService = keyrule.SessionService
 	// cookieAge is the cookie's own limit; the node ends an idle session itself.
 	cookieAge = 400 * 24 * 60 * 60
 )

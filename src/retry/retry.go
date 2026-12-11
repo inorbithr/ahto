@@ -5,6 +5,7 @@ package retry
 
 import (
 	"context"
+	"math/rand/v2"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/tick"
@@ -23,6 +24,9 @@ const DefaultAttempts = 3
 type Policy struct {
 	// Attempts is the number of tries; 0 is DefaultAttempts.
 	Attempts int
+	// Jitter makes each pause a random time between half of it and all of it, so clients
+	// that failed together do not all come back together. Off keeps the pauses exact.
+	Jitter bool
 	// Sleep replaces the wait between tries (tests); nil waits on a timer that ends with ctx.
 	Sleep func(time.Duration)
 }
@@ -41,7 +45,7 @@ func (p Policy) Do(ctx context.Context, fn func() (retry bool, err error)) error
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := p.wait(ctx, pause(try)); err != nil {
+			if err := p.wait(ctx, p.pause(try)); err != nil {
 				return err
 			}
 		}
@@ -66,6 +70,15 @@ func pause(try int) time.Duration {
 		return Max
 	}
 	return min(Base<<(try-1), Max)
+}
+
+// pause is the wait before try number try, jittered when Jitter is set.
+func (p Policy) pause(try int) time.Duration {
+	d := pause(try)
+	if p.Jitter && d > 1 {
+		d = d/2 + rand.N(d/2+1) //nolint:gosec // spreading retries needs no secure random
+	}
+	return d
 }
 
 func (p Policy) wait(ctx context.Context, d time.Duration) error {
