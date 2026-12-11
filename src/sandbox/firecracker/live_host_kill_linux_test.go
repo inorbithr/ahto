@@ -89,18 +89,23 @@ func TestLiveHostKilledSweep(t *testing.T) {
 	}
 
 	gw := startLiveCapGateway(t, img, o.Socket, pdir, uid, gid)
+	// The VMM and jailer pids are the members of the guest's group under the parent group.
 	vmm := func() (pids []string) {
-		procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
-		for _, p := range procs {
-			if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte(o.Dir)) && !bytes.Contains(b, []byte("-test.run")) {
-				pids = append(pids, strings.Split(p, "/")[2])
+		groups, _ := os.ReadDir(pdir)
+		for _, g := range groups {
+			if !g.IsDir() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(pdir, g.Name(), "cgroup.procs"))
+			if err == nil {
+				pids = append(pids, strings.Fields(string(b))...)
 			}
 		}
 		return pids
 	}
 	before := vmm()
 	if len(before) == 0 {
-		t.Fatal("no VMM process of the host while its guest runs")
+		t.Fatal("no process in the guest group while its guest runs")
 	}
 
 	if err := host.Process.Kill(); err != nil {
@@ -166,9 +171,7 @@ func TestLiveHostKilledSweep(t *testing.T) {
 	}
 	for _, pid := range before {
 		if _, err := os.Stat("/proc/" + pid); err == nil {
-			if b, err := os.ReadFile("/proc/" + pid + "/cmdline"); err == nil && bytes.Contains(b, []byte(o.Dir)) {
-				t.Errorf("VMM process %s is left: %q", pid, bytes.ReplaceAll(b, []byte{0}, []byte(" ")))
-			}
+			t.Errorf("process %s of the guest group is left", pid)
 		}
 	}
 	stop()
