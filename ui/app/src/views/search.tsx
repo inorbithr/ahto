@@ -438,7 +438,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
               aria-controls={id}
               aria-activedescendant={shown && s.hits[at] ? `${id}-${at}` : undefined}
               autoComplete="off"
-              className="min-w-0 flex-1 bg-transparent text-[14.5px] outline-none"
+              className="min-w-0 flex-1 self-stretch bg-transparent text-[14.5px] outline-none"
             />
             {s.searching && shown ? <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">searching…</span> : null}
           </label>
@@ -464,7 +464,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
             aria-label="Ask the lake in SQL"
             autoComplete="off"
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent font-mono text-[13px] outline-none"
+            className="min-w-0 flex-1 self-stretch bg-transparent font-mono text-[13px] outline-none"
           />
           <KeyHint combo="↩" />
         </label>
