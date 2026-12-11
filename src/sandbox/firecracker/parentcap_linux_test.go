@@ -235,6 +235,18 @@ func TestKillAllReportsWhatFailed(t *testing.T) {
 		t.Errorf("a group that stays populated: %v", err)
 	}
 
+	// A kernel without cgroup.kill: the group exists, the write gives ENOENT. A populated
+	// group is an error that names the kernel; an empty one proves the stop.
+	h.cgroups = t.TempDir()
+	write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated 1\n")
+	if err := p.killAll(); err == nil || !strings.Contains(err.Error(), "no cgroup.kill") || !strings.Contains(err.Error(), "still holds processes") {
+		t.Errorf("no cgroup.kill, populated: %v", err)
+	}
+	write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated 0\n")
+	if err := p.killAll(); err != nil {
+		t.Errorf("no cgroup.kill, empty: %v", err)
+	}
+
 	h.cgroups = t.TempDir()
 	if err := os.Mkdir(filepath.Join(h.cgroups, "cgroup.kill"), 0o700); err != nil { // the write fails
 		t.Fatal(err)

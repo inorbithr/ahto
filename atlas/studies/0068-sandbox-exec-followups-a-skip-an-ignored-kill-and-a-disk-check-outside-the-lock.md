@@ -41,3 +41,8 @@ TestLiveHostCapGateway is the child process TestLiveHostParentCap starts as the 
 
 - Proven: the new tests, the whole `src/sandbox/...` and `src/internal/cgroup2/...` suites, and `GOOS=linux golangci-lint` (0 issues); actionlint on `sandbox.yml` is clean.
 - Not proven: a run on a Linux host. The firecracker root tests of PR #1492 are the first run of the new check on a real log, and a real cgroupfs kill that fails or leaves a process has not been seen. A concurrent create under real load is covered only by the unit test.
+
+## 5. Known cost and one more finding (2026-12-11)
+
+- Known cost: the disk walk runs under the host lock on every create; fine at today's guest counts.
+- ENOENT on the `cgroup.kill` write has two causes: the group is gone, or the kernel has no `cgroup.kill` (Linux before 5.14), where the directory exists and the write fails the same way. `New` does not refuse such a kernel (no kernel or `cgroup.kill` check in `src/sandbox/firecracker` or `src/internal/cgroup2`), so `killAll` now stats the group: gone is a clean stop; present is an error naming the kernel requirement, joined with what the bounded wait (`cgroup2.WaitEmpty`, `killWait`) finds, and only an empty group counts as stopped. `cgroup2.Kill` has the same ENOENT shape but removes the group afterwards and is not changed here.

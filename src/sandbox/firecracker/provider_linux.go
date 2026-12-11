@@ -257,14 +257,24 @@ func (p *Provider) killAll() error {
 	if p.h.cgroups == "" {
 		return nil
 	}
-	if err := os.WriteFile(filepath.Join(p.h.cgroups, "cgroup.kill"), []byte("1"), 0); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil // the group is gone, so nothing runs in it
-		}
-		return fmt.Errorf("firecracker: kill the parent cgroup %s: %w", p.h.cgroups, err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), killWait)
 	defer cancel()
+	if err := os.WriteFile(filepath.Join(p.h.cgroups, "cgroup.kill"), []byte("1"), 0); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("firecracker: kill the parent cgroup %s: %w", p.h.cgroups, err)
+		}
+		// ENOENT means two things: the group is gone, or the kernel has no cgroup.kill
+		// (before Linux 5.14), where the group's directory exists and the write fails the
+		// same way. New does not refuse such a kernel, so tell them apart by the directory.
+		if _, serr := os.Stat(p.h.cgroups); errors.Is(serr, fs.ErrNotExist) {
+			return nil // the group is gone, so nothing runs in it
+		}
+		// Nothing was killed. Only an empty group proves a clean stop.
+		if werr := cgroup2.WaitEmpty(ctx, p.h.cgroups); werr != nil {
+			return errors.Join(errNoCgroupKill(p.h.cgroups), werr)
+		}
+		return nil
+	}
 	return cgroup2.WaitEmpty(ctx, p.h.cgroups)
 }
 
@@ -673,4 +683,8 @@ func mkdirOwned(dir string, mode fs.FileMode, gid int) error {
 		return fmt.Errorf("firecracker: %w", err)
 	}
 	return nil
+}
+
+func errNoCgroupKill(dir string) error {
+	return fmt.Errorf("firecracker: kill the parent cgroup %s: this kernel has no cgroup.kill (Linux 5.14+ needed)", dir)
 }
