@@ -333,3 +333,8 @@ The root filesystem is read-only and `/tmp` is an emptyDir, and the crawl (git f
 **Not proven live.** A pull from ghcr (no image yet, #716). A large repository crawl. k3d (kind only).
 
 **helm-kind finds the release without the API (#1353, 2026-12-09).** Asked: the `smoke` check failed with `curl: (22) ... 403` on a docs-only commit (run 48269075369). Found: `helm_kind` read the latest tag from `api.github.com/repos/inorbithr/ahto/releases/latest`, unauthenticated; GitHub limits that per runner IP (60 an hour, shared by every job on the runner). Decided: no token and no retry. The tag is read from the redirect of `https://github.com/inorbithr/ahto/releases/latest` (a web URL, not the REST API, so no API limit), and the downloads stay on the plain `releases/download/<tag>/` URLs. `AHTO_RELEASE` still overrides. Built: `latest_tag` in `scripts/deploy-check.sh`; no workflow change.
+
+**Release-build decisions (2026-12-10 and 2026-12-11).**
+- Go 1.27.5 and golang.org/x/net v0.65.0 (#1477, 2026-12-11): the vuln step failed on GO-2026-7052 (x/net and the standard library of go1.27.4); the same run listed GO-2026-7051 (stdlib and x/net) and other stdlib findings, all fixed in go1.27.5, so one bump clears them.
+- mimalloc v2 with the Go 1.27.5 build image (#1484, 2026-12-11): the image's `mimalloc-dev` became mimalloc v3, whose option prefix the link guard does not find; the build pins `mimalloc2-dev` (details in ADR 0008).
+- The tap formula states its version only for a pre-release (this PR, 2026-12-11): the line added for #1436 (#1437) made the v0.2.3 tap PR fail `brew style` and `brew audit` (details in ADR 0008).

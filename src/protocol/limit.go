@@ -17,6 +17,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
@@ -496,4 +498,40 @@ func (s *idempotency) evict(now time.Time) {
 		clear(s.order[len(live):])
 		s.order = live
 	}
+}
+
+// ValidKey reports whether k is an Idempotency-Key a gateway takes: 1 to 255 printable
+// ASCII characters. A client checks its key with it before any call.
+func ValidKey(k string) bool { return validKey(k) }
+
+// KeyedMethod says whether a call to the gRPC method (the "/package.Service/Method" path)
+// may carry an Idempotency-Key: the gateway's own rule (keyed), applied to the method's
+// descriptor in this binary. A method this binary does not know is not keyed. A client uses
+// it to send a key on a write and none on a read, from the same table the gateway reads.
+func KeyedMethod(fullMethod string) bool {
+	name := protoreflect.FullName(strings.ReplaceAll(strings.TrimPrefix(fullMethod, "/"), "/", "."))
+	d, err := protoregistry.GlobalFiles.FindDescriptorByName(name)
+	if err != nil {
+		return false
+	}
+	md, ok := d.(protoreflect.MethodDescriptor)
+	if !ok {
+		return false
+	}
+	// The backend is the second part of the package, "identity" in ahto.identity.v1: Secret
+	// reads it in the tool name (openapi.go names backends the same way).
+	parts := strings.Split(string(md.ParentFile().Package()), ".")
+	if len(parts) < 2 {
+		return false
+	}
+	rpcs, err := transcode.Rpcs(parts[1], []protoreflect.ServiceDescriptor{md.Parent().(protoreflect.ServiceDescriptor)})
+	if err != nil {
+		return false
+	}
+	for i := range rpcs {
+		if rpcs[i].Method == md {
+			return keyed(&rpcs[i])
+		}
+	}
+	return false
 }

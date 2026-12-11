@@ -239,3 +239,34 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
   global bucket still bounds all of them together.
 - Limits are per process. Two gateways behind one balancer each give a client its full
   rate.
+
+## Update (2026-12-11): the CLI sends keys
+
+When this RFC was built no client sent a key. The `ahto` CLI now does (the owner asked that every write command send one). What was found: the CLI has one gRPC dial
+(`gatewayConn`, `protocol.Dial`), and wrote the `Ahto-Write` token by hand in two places
+(`callGateway` and the p2p admin call); `src/retry` was used elsewhere but not on calls.
+What was decided: one client interceptor pair on that dial (the exported package `src/protocol/clientidem`, which knows nothing of the CLI so the Go SDK can reuse it; the CLI wires it into `gatewayConn`) sends the
+write token as before (same rules for when) and, for a unary rpc that
+`protocol.KeyedMethod` says the gateway keys (its own `keyed` rule, so no second list of
+reads), one `Idempotency-Key` of 128 random bits per call, or the value of
+`--idempotency-key` / `AHTO_IDEMPOTENCY_KEY` (checked with the gateway's rule before any
+call). It tries a keyed write 3 times, 250 ms and 500 ms apart through `src/retry`, with the
+same key, but (security read, 2026-12-11) only when the gateway itself said it did not take the call: `Unavailable`
+with a `RetryInfo` detail (`stillReading`, `src/source/flight.go`). A dropped connection or a bare `Unavailable` has an
+unknown outcome, and the key store is still in memory, so a retry after a gateway restart could apply the write twice;
+there the CLI does not retry, prints that the change may or may not have been applied with the key to run it again
+with, and exits non-zero. The wider retry (every `Unavailable`) comes with the stored record (RFC 0049, chunk 2), and
+the dropped-connection test then turns back into a retry test. With `--idempotency-key` a command that makes several
+keyed writes sends the key as given on the first and the hex SHA-256 of `key/n` on the nth, so the gateway does not
+refuse the second as a reused key and a re-run replays each write. Refusals and `Aborted` are final. The gateway keys no
+stream, so the CLI sends no key on a stream and does not retry one. A replay (the
+`Idempotency-Replayed` header, which the gRPC path already sets) prints
+`already applied; showing the first result` on stderr and `"replayed": true` in `-o json`.
+Not done: keys kept on disk by the gateway, SDK and web app support, peer-to-peer.
+Tests: `cli/idempotency_test.go` (replay through a real gateway, retry after a cut
+connection (now: no second attempt, message, exit code), two writes under one key run twice, reads send no key, flag and env, a bad key, token timing, nothing logged) and
+`TestKeyedMethod`.
+
+## Continued in RFC 0049 (2026-12-11)
+
+The key store here is in memory and no client sends a key. RFC 0049 stores the record with a crash rule, marks a replay with a reason on every surface, makes a replay free of the call limit and of a journal line (the per-request token is still taken), adds limits per person, and has every client send keys. The CLI chunk adds an Update section to this RFC.

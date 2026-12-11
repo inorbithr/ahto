@@ -601,3 +601,7 @@ Found 2026-12-07 on image d33a14f2 by calling the task tools over MCP.
   `Task` that the table does not print already (`taskShown`) gets a row, in field order.
 - **Built.** `addTaskFields` in `cli/task.go`; a test in `cli/task_test.go` checks pr, acceptance
   and evidence in the text answer.
+
+## Continued in RFC 0049 (2026-12-11)
+
+Chunk 4 (P2P) is taken up in RFC 0049, phase 2: signed operation sync between peers, the merge rule of ADR 0014 with a warning on overwrite, and a TLA+ model.

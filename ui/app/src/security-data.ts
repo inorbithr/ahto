@@ -172,6 +172,13 @@ export const SEVERITY_TEXT: Record<SeverityKey, string> = {
   none: "None",
   unknown: "Not rated",
 };
+/** A severity badge's word: always its text (a screen reader reads it), and `phoneHidden` when `short` lets it
+ *  give way below 640 px. It gives way only to a score: with no score the word is the only sign of the severity
+ *  besides the swatch colour, so it stays visible at every width ("Not rated" when there is no severity either). */
+export const sevLabel = (sev: SeverityKey, score: number | undefined, short = false): { text: string; phoneHidden: boolean } => ({
+  text: SEVERITY_TEXT[sev],
+  phoneHidden: short && score !== undefined,
+});
 /** Keyed by the generated enum, so a proto change shows up here instead of drifting. */
 const SEVERITY_BY_NUMBER: Record<number, SeverityKey> = {
   [Severity.CRITICAL]: "critical",

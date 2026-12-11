@@ -36,7 +36,14 @@ type fakeBackend struct {
 	mu     sync.Mutex
 	boxes  []*fakeBox
 	closed bool
+	// hang, when set, makes close wait for it to be closed: a host that cannot stop.
+	hang  chan struct{}
+	kills atomic.Int32 // calls of killAll
+	kerr  error        // what killAll returns
 }
+
+// killAll is what the host asks of a backend when its stop ran out of time.
+func (b *fakeBackend) killAll() error { b.kills.Add(1); return b.kerr }
 
 func (b *fakeBackend) create(_ context.Context, spec sandbox.Spec, relay relayFunc) (hosted, error) {
 	b.mu.Lock()
@@ -46,6 +53,9 @@ func (b *fakeBackend) create(_ context.Context, spec sandbox.Spec, relay relayFu
 	}
 	if spec.ID == "full" { // what provider.create returns when reserve refuses over the cap
 		return nil, shownError{&sandbox.FullError{Msg: "firecracker: the host is full: 3 sandboxes use 1920 of 2048 MiB (--parent-memory-mib of `ahto sandbox host`)"}}
+	}
+	if spec.ID == "diskfull" { // what provider.create returns over the disk bound
+		return nil, shownError{&sandbox.FullError{Disk: true, Msg: "firecracker: the host's disk is full: its folder holds 8190 of 8192 MiB, and this sandbox's work disk may add 1024 MiB (--max-disk-mib of `ahto sandbox host`)"}}
 	}
 	if spec.ID == "broken" {
 		return nil, errors.New("jailer: exit status 1: " + brokenDetail)
@@ -59,6 +69,12 @@ func (b *fakeBackend) create(_ context.Context, spec sandbox.Spec, relay relayFu
 }
 
 func (b *fakeBackend) close() error {
+	b.mu.Lock()
+	hang := b.hang
+	b.mu.Unlock()
+	if hang != nil {
+		<-hang
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.closed = true
@@ -138,6 +154,8 @@ type testHost struct {
 	sock string
 	log  *syncBuf
 	done chan error
+	// signal ends the context Serve runs under, as SIGTERM does in `ahto sandbox host`.
+	signal context.CancelFunc
 }
 
 // startTestHost serves uid on a fake backend; the test process is the host, so a gateway
@@ -158,7 +176,9 @@ func startTestHost(t *testing.T, uid int, idle time.Duration) *testHost {
 	th := &testHost{be: &fakeBackend{}, dir: d.path, sock: filepath.Join(d.path, "h.sock"), log: &syncBuf{}, done: make(chan error, 1)}
 	th.h = newHost(uid, th.be, lis, idle)
 	th.h.undo = func() error { return errors.Join(th.be.close(), d.remove()) }
-	ctx := zerolog.New(th.log).WithContext(context.Background())
+	ctx, signal := context.WithCancel(context.Background())
+	th.signal = signal
+	ctx = zerolog.New(th.log).WithContext(ctx)
 	go func() { th.done <- th.h.Serve(ctx) }()
 	t.Cleanup(func() {
 		th.h.requestStop()
@@ -829,5 +849,121 @@ func TestHostFullReasonRoundTrip(t *testing.T) {
 	}
 	if _, err := r.Create(ctx, sandbox.Spec{ID: "full"}); !errors.Is(err, sandbox.ErrHostFull) {
 		t.Fatalf("Remote.Create: %v", err)
+	}
+}
+
+// SIGTERM (or SIGINT) with guests alive destroys every guest and stops the host inside
+// HostStopTimeout, with the stop logged as the signal's.
+func TestHostSignalDestroysEveryGuestWithinTheBound(t *testing.T) {
+	th := startTestHost(t, os.Getuid(), 0)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := NewRemote(ctx, th.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if _, err := r.Create(ctx, sandbox.Spec{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	th.signal()
+	if err := th.stopped(t, HostStopTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took >= HostStopTimeout {
+		t.Fatalf("the stop took %s, the bound is %s", took, HostStopTimeout)
+	}
+	made, live, closed := th.be.state()
+	if made != 3 || live != 0 || !closed {
+		t.Fatalf("after the signal: made %d, live %d, closed %v", made, live, closed)
+	}
+	if th.be.kills.Load() != 0 {
+		t.Fatal("a stop in time killed the whole group")
+	}
+	if _, err := os.Lstat(th.dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the socket folder is still there: %v", err)
+	}
+	if !strings.Contains(th.log.String(), `"reason":"signal"`) {
+		t.Fatalf("the stop was not logged as the signal's: %s", th.log.String())
+	}
+}
+
+// A host that cannot finish its stop (here its backend never closes) gives up at the
+// bound: it kills every sandbox's processes, answers the user's stop request with an
+// error and returns one, instead of hanging for ever.
+func TestHostStopGivesUpAtTheBound(t *testing.T) {
+	old := hostStopTimeout
+	hostStopTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { hostStopTimeout = old })
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	th := startTestHost(t, os.Getuid(), 0)
+	th.be.mu.Lock()
+	th.be.hang = hang
+	th.be.kerr = errors.New("cgroup stays populated")
+	th.be.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := NewRemote(ctx, th.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Create(ctx, sandbox.Spec{ID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	stopErr := make(chan error, 1)
+	go func() { stopErr <- StopHost(ctx, th.sock) }()
+	start := time.Now()
+	err = th.stopped(t, 10*time.Second)
+	if prev := <-th.done; prev != nil { // stopped put the error back for the cleanup
+		t.Logf("stopped left %v", prev)
+	}
+	th.done <- nil // which expects a clean stop; this one is the test's subject
+	if err == nil || !strings.Contains(err.Error(), "did not stop within") {
+		t.Fatalf("the host returned %v, want an error naming the bound", err)
+	}
+	// A kill that failed is not reported as done.
+	if !strings.Contains(err.Error(), "killing its sandboxes' processes failed") || strings.Contains(err.Error(), "processes were killed") {
+		t.Fatalf("the host reported a failed kill as clean: %v", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the host gave up after %s, the bound here is %s", took, hostStopTimeout)
+	}
+	if th.be.kills.Load() != 1 {
+		t.Fatalf("killAll ran %d times, want 1", th.be.kills.Load())
+	}
+	select {
+	case err := <-stopErr:
+		if err == nil {
+			t.Fatal("the stop request was answered as done")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop request was never answered")
+	}
+}
+
+// The host's refusal over its disk bound reaches the gateway with the reason
+// sandbox_disk_full, and Remote turns it into an error that matches ErrDiskFull and, like
+// every refusal over a cap, ErrHostFull.
+func TestHostDiskFullReasonRoundTrip(t *testing.T) {
+	th := startTestHost(t, os.Getuid(), 0)
+	_, rep, err := th.ask(t, `{"op":"create","id":"diskfull"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Reason != "sandbox_disk_full" || !strings.Contains(rep.Error, "--max-disk-mib") {
+		t.Fatalf("reply %+v", rep)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := NewRemote(ctx, th.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Create(ctx, sandbox.Spec{ID: "diskfull"})
+	if !errors.Is(err, sandbox.ErrDiskFull) || !errors.Is(err, sandbox.ErrHostFull) || sandbox.RefusalReason(err) != "sandbox_disk_full" {
+		t.Fatalf("Create: %v", err)
 	}
 }

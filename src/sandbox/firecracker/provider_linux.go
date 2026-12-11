@@ -233,12 +233,49 @@ func (p *Provider) Close() error {
 		}
 	}
 	p.h.mu.Unlock()
-	var errs []error
-	for _, v := range live {
-		errs = append(errs, v.Destroy(context.Background()))
+	// In parallel, so a host with many sandboxes stops in one kill wait, not one per sandbox.
+	errs := make([]error, len(live), len(live)+2)
+	var wg sync.WaitGroup
+	for i, v := range live {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = v.Destroy(context.Background())
+		}()
 	}
+	wg.Wait()
 	errs = append(errs, p.h.tidy(), p.h.unlock())
 	return errors.Join(errs...)
+}
+
+// killAll writes cgroup.kill on the parent group, which kills every sandbox's processes
+// at once, and waits no longer than killWait for the group to empty (cgroup2.WaitEmpty). It
+// returns the error of a failed write or of a group that still holds a process, so the
+// caller never reports a clean stop over one. It removes nothing: Close or the next
+// provider's Sweep does.
+func (p *Provider) killAll() error {
+	if p.h.cgroups == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), killWait)
+	defer cancel()
+	if err := writeKill(p.h.cgroups); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("firecracker: kill the parent cgroup %s: %w", p.h.cgroups, err)
+		}
+		// ENOENT means two things: the group is gone, or the kernel has no cgroup.kill
+		// (before Linux 5.14), where the group's directory exists and the write fails the
+		// same way. New does not refuse such a kernel, so tell them apart by the directory.
+		if _, serr := os.Stat(p.h.cgroups); errors.Is(serr, fs.ErrNotExist) {
+			return nil // the group is gone, so nothing runs in it
+		}
+		// Nothing was killed. Only an empty group proves a clean stop.
+		if werr := cgroup2.WaitEmpty(ctx, p.h.cgroups); werr != nil {
+			return errors.Join(errNoCgroupKill(p.h.cgroups), werr)
+		}
+		return nil
+	}
+	return cgroup2.WaitEmpty(ctx, p.h.cgroups)
 }
 
 // tidy removes the parent cgroup, the jails directory and, when New made it, the base
@@ -343,7 +380,8 @@ func (p *Provider) create(ctx context.Context, spec sandbox.Spec, relay relayFun
 	return v, nil
 }
 
-// reserve gives v a free uid slot and its jail, refusing an id in use.
+// reserve gives v a free uid slot and its jail, refusing an id in use, a guest the parent
+// cap does not fit and one the host folder's disk bound does not fit, all under h.mu.
 func (h *host) reserve(v *vm, s size) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -369,6 +407,9 @@ func (h *host) reserve(v *vm, s size) error {
 		}
 	}
 	if err := admit(v.p.cfg.ParentMemoryMiB, v.p.cfg.ParentPIDs, s.machine.MemMiB, running); err != nil {
+		return err
+	}
+	if err := h.admitDiskLocked(v.p.cfg.MaxDiskMiB, s.workMiB); err != nil {
 		return err
 	}
 	v.slot = free
@@ -642,4 +683,14 @@ func mkdirOwned(dir string, mode fs.FileMode, gid int) error {
 		return fmt.Errorf("firecracker: %w", err)
 	}
 	return nil
+}
+
+// writeKill is a variable so a test as root, which creates cgroup.kill instead of getting
+// ENOENT, can stand in for a kernel that has none.
+var writeKill = func(dir string) error {
+	return os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0)
+}
+
+func errNoCgroupKill(dir string) error {
+	return fmt.Errorf("firecracker: kill the parent cgroup %s: this kernel has no cgroup.kill (Linux 5.14+ needed)", dir)
 }

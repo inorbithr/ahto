@@ -270,3 +270,32 @@ func TestLockOnARemovedCgroupIsRefused(t *testing.T) {
 	}
 	_ = g.Close()
 }
+
+// What a host killed with SIGKILL leaves once its guests' processes are gone, jails with
+// their disks and vsock sockets, is removed by the next start's Sweep (also a jail with no
+// group); a folder that is not a sandbox's id stays.
+func TestSweepRemovesWhatAKilledHostLeft(t *testing.T) {
+	d := isolate(t)
+	h := &host{jails: filepath.Join(d, "jails"), cgroups: filepath.Join(d, "cg"), slots: make([]*vm, 4), sweeping: map[string]bool{}}
+	p := &Provider{cfg: Config{UIDBase: 900000, MaxSandboxes: 4, ParentMemoryMiB: 2048, ParentPIDs: 256}, h: h}
+	for _, dir := range []string{
+		filepath.Join(h.jails, "g1", "root", "run"), filepath.Join(h.jails, "g2", "root"), filepath.Join(h.jails, "not_an_id"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(h.jails, "g1", "root", "run", "work.ext4"), "x")
+	write(t, filepath.Join(h.jails, "g1", "root", "run", "v.sock_1024"), "")
+	if err := p.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{filepath.Join(h.jails, "g1"), filepath.Join(h.jails, "g2")} {
+		if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", gone, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(h.jails, "not_an_id")); err != nil {
+		t.Errorf("a folder that is no sandbox's was swept: %v", err)
+	}
+}
