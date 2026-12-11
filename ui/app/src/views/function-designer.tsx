@@ -4,7 +4,7 @@
 // sent anywhere: the files are copied or saved, built on the reader's machine and added on the Functions page.
 // Written for ahto on 2026-11-26.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Download, Plus, X } from "lucide-react";
+import { Download, Plus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { RPC } from "../api.ts";
 import {
@@ -28,7 +28,7 @@ import {
 } from "../functions.ts";
 import { Markdown } from "../markdown.tsx";
 import { ReadOnly, useAllowed } from "../notifications.tsx";
-import { CopyButton, EYEBROW, Seg } from "../parts.tsx";
+import { Back, CopyButton, EYEBROW, Seg } from "../parts.tsx";
 import { fenced, RequestCode } from "./docs-api.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
 
@@ -107,9 +107,7 @@ export function FunctionDesigner({ onAdd }: { onAdd: () => void }) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7 max-sm:px-4">
       <div className="flex flex-col gap-3">
-        <a href="#/functions" className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
-          <ArrowLeft className="size-3.5" /> Functions
-        </a>
+        <Back href="#/functions" text="Functions" />
         <div>
           <div className={EYEBROW}>Design a function</div>
           <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Design your own</h1>
