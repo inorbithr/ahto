@@ -788,3 +788,35 @@ RFC 0030's run-lifecycle design (PR #1464) owns the wider lifecycle and is not e
 Built: parentcap.go (`guestLimitMiB`, `checkParentCaps`, `admit`, `checkParentGroup`, `writeParentLimits`), the Config fields and
 validation, the flags, the reason mapping in src/agent/sandboxed.go, docs/agents.md. Tests run on
 the Mac against a fake cgroup directory; not proven on a live host.
+
+## Update 2026-12-11: follow-ups to #1475 (sandbox exec)
+
+Asked: four loose ends after #1475. Found and decided, each with its test:
+
+- The live host tests could skip unseen. `sandbox.yml` checked only TestLive and TestLiveHost.
+  It now runs `scripts/sandbox-live-check.sh` on the root run's log: TestLive, TestLiveHost,
+  TestLiveHostParentCap and TestLiveHostKilledSweep must print a top-level PASS, and a SKIP or a
+  missing line fails the job. TestLiveHostCapGateway is the child TestLiveHostParentCap starts as
+  the user, so run alone it skips by design; its PASS is the one the parent echoes into the log
+  (an indented line), and only that one is required. Proved by `sandbox-live-check-test.sh`
+  (task `sandbox:live-check:test`, in ci/checks.json) on fixture logs. Not proven: a run on the
+  Linux runner (the firecracker root tests of this PR's checks are the first).
+- `killAll` ignored a failed cgroup.kill write. It now returns that error, then waits at most
+  `killWait` for the parent group to empty (`cgroup2.WaitEmpty`, the helper Kill uses) and returns
+  an error when a process is left. `shutdownWithin` logs it and its returned error says the kill
+  failed instead of "killed". A group that is gone is a clean stop. Tests:
+  `TestKillAllReportsWhatFailed` (plain files for cgroupfs, no root) and the stop test
+  `TestHostStopGivesUpAtTheBound` with a failing backend kill.
+- The disk bound was checked in `create`, before `reserve` took its lock, so two creates could
+  both pass. The check is now `host.admitDiskLocked`, called by `reserve` under `h.mu`, and
+  counts each live guest's whole work disk (its `workMiB`, not the blocks written so far; a guest
+  still booting has written none). `admitDisk` is gone (one implementation). Tests:
+  `TestReserveDiskBoundHoldsUnderConcurrency` (two concurrent reserves, small bound: one
+  admitted) and `TestReserveAdmitsDisk`.
+- `$/.github/workflows/windows.yml` in `release.yml` was NOT changed: ADR 0008 (Note 2026-12-03)
+  records it as the deliberate self-repository form GitHub added on 2026-07-30, chosen because
+  zizmor flags the `./` form; it is not a typo, and releases using it passed on 2026-12-11. The
+  stale `go get go@1.27.4` line of atlas/roles/go-engineer.md now reads 1.27.5, the pin in
+  mise.toml (go.mod says `go 1.27`).
+
+The root-cause study is atlas/studies/0068.

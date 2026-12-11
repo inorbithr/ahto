@@ -568,15 +568,12 @@ export function Panel({
   return (
     <section className={cn("bg-card text-card-foreground min-w-0 overflow-hidden rounded-xl border", className)}>
       {title ? (
-        <header className="flex items-baseline justify-between gap-3 px-3.5 pt-3 pb-1.5">
-          <h2 className="shrink-0 text-[13px] font-semibold">{title}</h2>
+        <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3.5 pt-3 pb-1.5">
+          <h2 className="text-[13px] font-semibold">{title}</h2>
           {description || aside ? (
             <div className="text-muted-foreground flex min-w-0 items-baseline gap-2 text-[12px]">
-              {description ? (
-                <span className="truncate" title={typeof description === "string" ? description : undefined}>
-                  {description}
-                </span>
-              ) : null}
+              {/* the title stays whole; when the note does not fit beside it, the note drops under it and wraps */}
+              {description ? <span className="min-w-0">{description}</span> : null}
               {aside}
             </div>
           ) : null}
