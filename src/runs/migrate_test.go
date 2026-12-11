@@ -28,7 +28,8 @@ func columns(t *testing.T, db *duckdb.DB, table string) map[string]bool {
 }
 
 // Migration 00016 applied to a table that holds runs: the rows from before it read back
-// with the defaults, and its Down leaves them and drops what it added.
+// with the defaults, and its Down leaves them and drops what it added. Later migrations are
+// rolled back first and applied again, so adding one does not change the test.
 func TestMigration00016OnPopulatedTable(t *testing.T) {
 	ctx := t.Context()
 	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
@@ -47,9 +48,16 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 	}
 	down := func() {
 		t.Helper()
-		res, err := m.Down(ctx)
-		if err != nil || res == nil || res.Version != 16 {
-			t.Fatalf("down: %+v %v", res, err)
+		// Roll back the migrations newer than 00016, then 00016 itself: the test is about
+		// 00016 and must not depend on which migration is the latest.
+		for {
+			res, err := m.Down(ctx)
+			if err != nil || res == nil || res.Version < 16 {
+				t.Fatalf("down: %+v %v", res, err)
+			}
+			if res.Version == 16 {
+				return
+			}
 		}
 	}
 	down() // the table as it was before 00016
