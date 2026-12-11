@@ -304,7 +304,7 @@ func TestRecordPrune(t *testing.T) {
 			}
 			claim("done").finish(sayMsg(rpc, "echo: a"))
 			claim("running")
-			g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Hour)
+			tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Millisecond), Keep(time.Hour) })
 			time.Sleep(5 * time.Millisecond)
 			if err := g.rec.prune(t.Context()); err != nil {
 				t.Fatal(err)
@@ -312,7 +312,7 @@ func TestRecordPrune(t *testing.T) {
 			if st, _ := g.RecordStats(t.Context()); st.Rows != 2 || st.AnswerBytes != 0 {
 				t.Errorf("after ttl: %+v", st)
 			}
-			g.rec.set.KeyTTL = Keep(time.Millisecond)
+			tune(g, func(s *Idempotency) { s.KeyTTL = Keep(time.Millisecond) })
 			if err := g.rec.prune(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -398,7 +398,7 @@ func TestRecordFullRefusesNewKeys(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
 			rpc := mustRpc(t, g)
-			g.rec.set.MaxKeys, g.rec.set.MaxKeysPerCaller = 3, 3
+			tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 3, 3 })
 			claim := func(key string) (*idemClaim, proto.Message, error) {
 				return g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 			}
@@ -420,7 +420,7 @@ func TestRecordFullRefusesNewKeys(t *testing.T) {
 			if st, _ := g.RecordStats(t.Context()); st.Rows != 3 || st.AnswerBytes == 0 {
 				t.Errorf("stats: %+v", st)
 			}
-			g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond)
+			tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond) })
 			time.Sleep(5 * time.Millisecond)
 			if c, _, err := claim("d"); c == nil || err != nil {
 				t.Errorf("a new key once the old ones passed key_ttl: %v", err)
@@ -487,7 +487,7 @@ func TestRecordCallerShare(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
 			rpc := mustRpc(t, g)
-			g.rec.set.MaxKeys, g.rec.set.MaxKeysPerCaller = 10, 3
+			tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 10, 3 })
 			claim := func(client, person, key string) (*idemClaim, error) {
 				c, _, err := g.claim(t.Context(), &visit{client: client, key: key}, SurfaceREST, person, "", rpc, sayMsg(rpc, "a"))
 				return c, err
@@ -524,7 +524,7 @@ func TestRecordNearFullWarns(t *testing.T) {
 	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
 	g.rec.log = zerolog.New(w)
 	rpc := mustRpc(t, g)
-	g.rec.set.MaxKeys, g.rec.set.MaxKeysPerCaller = 10, 10
+	tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 10, 10 })
 	warns := func() int { mu.Lock(); defer mu.Unlock(); return strings.Count(buf.String(), "over 80 percent") }
 	for i := range 10 {
 		c, _, err := g.claim(t.Context(), &visit{client: "c", key: string(rune('a' + i))}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
@@ -539,7 +539,7 @@ func TestRecordNearFullWarns(t *testing.T) {
 	if st, _ := g.RecordStats(t.Context()); !st.NearFull || st.MaxKeys != 10 || st.Rows != 10 {
 		t.Errorf("stats: %+v", st)
 	}
-	g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond)
+	tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond) })
 	time.Sleep(5 * time.Millisecond)
 	if err := g.rec.prune(t.Context()); err != nil {
 		t.Fatal(err)
@@ -547,7 +547,7 @@ func TestRecordNearFullWarns(t *testing.T) {
 	if st, _ := g.RecordStats(t.Context()); st.NearFull || st.Rows != 0 {
 		t.Errorf("stats after the prune: %+v", st)
 	}
-	g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Hour), Keep(time.Hour)
+	tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Hour), Keep(time.Hour) })
 	for i := range 8 {
 		c, _, _ := g.claim(t.Context(), &visit{client: "c", key: string(rune('A' + i))}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 		c.finish(sayMsg(rpc, "echo: a"))
@@ -581,7 +581,7 @@ func TestRecordPrunesLostRows(t *testing.T) {
 			if err := g.rec.prune(t.Context()); err != nil || len(g.rec.lost) != 3 { // inside key_ttl: kept
 				t.Fatalf("prune inside key_ttl: %v lost=%d", err, len(g.rec.lost))
 			}
-			g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond)
+			tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond) })
 			time.Sleep(5 * time.Millisecond)
 			if err := g.rec.prune(t.Context()); err != nil {
 				t.Fatal(err)
@@ -618,4 +618,11 @@ func TestRecordLostRowSurvivesRestart(t *testing.T) {
 			t.Errorf("repeat after the restart: %d %s runs=%d, want operation_outcome_unknown and one run", code, body, runs.Load())
 		}
 	}
+}
+
+// tune changes the record's settings under its lock: the hourly prune reads them.
+func tune(g *Gateway, f func(*Idempotency)) {
+	g.rec.mu.Lock()
+	defer g.rec.mu.Unlock()
+	f(&g.rec.set)
 }
