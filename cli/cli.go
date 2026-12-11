@@ -255,6 +255,7 @@ func Flags(o Options) []ucli.Flag {
 		&ucli.StringFlag{Name: "progress", Sources: ucli.EnvVars(p + "PROGRESS"), Usage: "how progress shows on stderr: auto (live on a terminal, lines elsewhere), plain, or json (one event per line)"},
 		&ucli.StringFlag{Name: "lake", Usage: "the lake directory, lake.dir (or " + p + "LAKE_DIR)"},
 		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, heap, mutex and more) to this directory; add \",report\" for a table of spans and \",trace\" for an execution trace, or give \"report\" alone"},
+		&ucli.StringFlag{Name: idemFlag, Sources: ucli.EnvVars(p + "IDEMPOTENCY_KEY"), Usage: "the Idempotency-Key a write to the gateway carries, so a script can send it again after a restart and have it applied once (1 to 255 printable ASCII); without it each write call makes its own"},
 		&ucli.StringFlag{Name: "pprof-listen", Sources: ucli.EnvVars(p + "PPROF_LISTEN"), Usage: "serve Go's pprof on this loopback address, for example 127.0.0.1:6060"},
 	}
 }
@@ -281,6 +282,10 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			return ctx, fmt.Errorf("cli: settings type %T does not embed config.Config", cfg)
 		}
 		base := *b.Base()
+		// A key the gateway would refuse stops the command before any call.
+		if err := checkIdemKey(cmd.String(idemFlag)); err != nil {
+			return ctx, err
+		}
 		// Logs go through the renderer, so a live progress line (crawl) is cleared
 		// before a log line and drawn again after it.
 		if _, ok := cmd.Root().ErrWriter.(*ui.Renderer); !ok {
@@ -315,6 +320,12 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			},
 		})
 		ctx = config.WithContext(config.WithContext(ctx, base), cfg)
+		notes := &callNotes{key: cmd.String(idemFlag), stderr: cmd.Root().ErrWriter}
+		if cmd.Root().Metadata == nil {
+			cmd.Root().Metadata = map[string]any{}
+		}
+		cmd.Root().Metadata[notesMeta] = notes
+		ctx = withNotes(ctx, notes)
 		p, ok := any(&cfg).(interface{ PublicMode() bool })
 		return startPerf(ctx, cmd, ok && p.PublicMode())
 	}

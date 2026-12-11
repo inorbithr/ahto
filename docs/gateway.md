@@ -663,6 +663,12 @@ person with an identical method and body replay the same answer on any surface.
 - The same key with another request answers 400.
 - The same key while the first call still runs answers 409 (`aborted`). Retry it later.
 - A call that fails keeps nothing, so a retry runs it again.
+
+#### The CLI sends keys
+
+The `ahto` commands that call a gateway over gRPC send a key on every write (every rpc the gateway does not mark read-only, the same table it uses to decide which calls are keyed) and none on a read. The key is 128 random bits made once per call, never derived from the request. The CLI tries a keyed write up to 3 times in all, 250 ms then 500 ms apart, with the same key, and only when the call ended `Unavailable` (connection reset, gateway restarting, still reading). A refusal (`PermissionDenied`, `InvalidArgument`, `FailedPrecondition`, `AlreadyExists`, `Unauthenticated`, `ResourceExhausted`) and `Aborted` are final. Streams carry no key and are not tried again. `--idempotency-key` or `AHTO_IDEMPOTENCY_KEY` sets the key for a script.
+
+When the gateway answers again the CLI prints `already applied; showing the first result` on stderr and adds `"replayed": true` to `-o json` output; a key still running says `the same request is still running; try again shortly`, and a key used for another request says `this key was used for a different request; use a new key`. Neither the key nor the write token is logged or printed, also with `--log-level debug`.
 - A key belongs to the client and the signed-in person that sent it, so two clients never share one.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
 - A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.

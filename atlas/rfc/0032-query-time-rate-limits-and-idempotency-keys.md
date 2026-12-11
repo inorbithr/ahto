@@ -239,3 +239,23 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
   global bucket still bounds all of them together.
 - Limits are per process. Two gateways behind one balancer each give a client its full
   rate.
+
+## Update (2026-12-11): the CLI sends keys
+
+When this RFC was built no client sent a key. The `ahto` CLI now does (the owner asked that every write command send one). What was found: the CLI has one gRPC dial
+(`gatewayConn`, `protocol.Dial`), and wrote the `Ahto-Write` token by hand in two places
+(`callGateway` and the p2p admin call); `src/retry` was used elsewhere but not on calls.
+What was decided: one client interceptor pair on that dial (`cli/idempotency.go`) sends the
+write token as before (same rules for when) and, for a unary rpc that
+`protocol.KeyedMethod` says the gateway keys (its own `keyed` rule, so no second list of
+reads), one `Idempotency-Key` of 128 random bits per call, or the value of
+`--idempotency-key` / `AHTO_IDEMPOTENCY_KEY` (checked with the gateway's rule before any
+call). It tries a keyed write 3 times, 250 ms and 500 ms apart through `src/retry`, only on
+`Unavailable`, with the same key; refusals and `Aborted` are final. The gateway keys no
+stream, so the CLI sends no key on a stream and does not retry one. A replay (the
+`Idempotency-Replayed` header, which the gRPC path already sets) prints
+`already applied; showing the first result` on stderr and `"replayed": true` in `-o json`.
+Not done: keys kept on disk by the gateway, SDK and web app support, peer-to-peer.
+Tests: `cli/idempotency_test.go` (replay through a real gateway, retry after a cut
+connection, reads send no key, flag and env, a bad key, token timing, nothing logged) and
+`TestKeyedMethod`.

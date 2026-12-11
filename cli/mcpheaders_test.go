@@ -102,7 +102,7 @@ func TestMCPHeadersSignsInAndReusesTheSession(t *testing.T) {
 
 func dial(t *testing.T, addr string) *grpc.ClientConn {
 	t.Helper()
-	c, err := gatewayConn(addr, "")
+	c, err := gatewayConn(addr, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
