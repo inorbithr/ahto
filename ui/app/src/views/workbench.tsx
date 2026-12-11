@@ -71,7 +71,7 @@ import { go, ownLink } from "../nav.ts";
 import { ShellEnd, ShellNav, useNow } from "../pages.tsx";
 import { menuDestinations } from "../shell-nav.ts";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { Dot, EYEBROW, HOVER_PANEL, IdText, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -2425,8 +2425,8 @@ function TimeBar({
               ) : null}
             </>
           ) : (
-            <p className="text-muted-foreground self-start pb-2 text-[12px]">
-              {error ?? (buckets ? "No commits for this path in the lake." : "")}
+            <p className="text-muted-foreground min-w-0 self-start pb-2 text-[12px] [overflow-wrap:anywhere]">
+              <IdText text={error ?? (buckets ? "No commits for this path in the lake." : "")} />
             </p>
           )}
         </div>
