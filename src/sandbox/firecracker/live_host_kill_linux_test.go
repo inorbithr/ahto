@@ -4,7 +4,6 @@ package firecracker
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"io/fs"
