@@ -20,6 +20,18 @@ import (
 // built-in needs no write token (ChangesNothing).
 const functionCall = "/ahto.function.v1.FunctionService/Call"
 
+// functionTest is FunctionService.Test: read-only (it keeps nothing) but it compiles and
+// runs a module the caller sends (RunsCallerCode).
+const functionTest = "/ahto.function.v1.FunctionService/Test"
+
+// RunsCallerCode says whether rpc runs code the caller sends although it is read-only:
+// FunctionService.Test, whose wasm runs in the function sandbox and keeps nothing. Its
+// read-only mark stays (MCP hints, keyed writes, grants, the journal and public mode read
+// it); only the write gate reads this. On a gateway with protocol.allow_remote and sign-in
+// off such a call needs the write token like a write (allowWrite, atlas/adr/0071). The
+// sweep of every other read-only rpc for the same class is in ADR 0071; none is.
+func RunsCallerCode(rpc *transcode.Rpc) bool { return rpc.FullMethod() == functionTest }
+
 // directBuiltin is a built-in of the function service that the MCP lists as a tool of its
 // own: the four an agent needs before it changes code. The built-in itself is defined in
 // src/source (agentTools); this is only how an agent reaches it without a function_call name.

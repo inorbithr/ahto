@@ -17,9 +17,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
 
@@ -164,7 +166,7 @@ func TestLimiter(t *testing.T) {
 // A proxied client over its burst of requests gets 429 with Retry-After; the person at
 // this machine and other clients do not.
 func TestRequestLimit(t *testing.T) {
-	_, url := serveWith(t, Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}, Options{})
+	_, url := serveBehindProxy(t, Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}, Options{})
 	ping := url + "/v1/base/ping?message=hi"
 	for i := range 3 {
 		if code, _, body := send(t, "GET", ping, "", proxied, "203.0.113.7"); code != 200 {
@@ -198,7 +200,7 @@ func TestCallLimit(t *testing.T) {
 	client := []string{proxied, "203.0.113.7"}
 	gateway := func(t *testing.T) string {
 		t.Helper()
-		_, url := serveWith(t, s, Options{Local: []Local{echo(t, "echo")}})
+		_, url := serveBehindProxy(t, s, Options{Local: []Local{echo(t, "echo")}})
 		return url
 	}
 
@@ -297,7 +299,7 @@ func TestCallLimit(t *testing.T) {
 
 	t.Run("global", func(t *testing.T) {
 		s := Settings{Limits: Limits{Global: Rate{PerSecond: 0.001, Burst: 3}}}
-		_, url := serveWith(t, s, Options{Local: []Local{echo(t, "echo")}})
+		_, url := serveBehindProxy(t, s, Options{Local: []Local{echo(t, "echo")}})
 		for i := range 3 {
 			ip := []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"}[i]
 			if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, proxied, ip); code != 200 {
@@ -316,7 +318,7 @@ func TestCallLimit(t *testing.T) {
 // A keyed REST write runs once: a repeat gets the kept answer, another request under the
 // key is refused, a failed call keeps nothing, and a read is not keyed.
 func TestIdempotencyREST(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
 	say := func(key, text, ip string) (int, http.Header, string) {
 		t.Helper()
 		h := []string{HeaderIdempotencyKey, key}
@@ -373,7 +375,7 @@ func TestIdempotencyREST(t *testing.T) {
 
 // A key covers one call; a JSON-RPC batch of two writes under it is refused for the second.
 func TestIdempotencyBatch(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
 	batch := `[{"jsonrpc":"2.0","id":1,"method":"echo.Say","params":{"text":"a"}},{"jsonrpc":"2.0","id":2,"method":"echo.Say","params":{"text":"b"}}]`
 	_, _, body := send(t, "POST", url+"/rpc", batch, HeaderIdempotencyKey, "k")
 	if !strings.Contains(body, "covers one call") || strings.Count(body, "echo: ") != 1 {
@@ -467,7 +469,7 @@ func TestIdempotencyWS(t *testing.T) {
 	var once sync.Once
 	release := func() { once.Do(func() { close(gate) }) }
 	defer release()
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoGated(t, "echo", &runs, gate, ""), echoGated(t, "other", &runs2, nil, "other")}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echoGated(t, "echo", &runs, gate, ""), echoGated(t, "other", &runs2, nil, "other")}})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	callRpc := func(c *websocket.Conn, rpc, id, key, body string) Frame {
@@ -572,7 +574,7 @@ func TestIdempotencyWS(t *testing.T) {
 // The same for MQTT: the key is the Idempotency-Key user property of the request.
 func TestIdempotencyMQTT(t *testing.T) {
 	var runs atomic.Int32
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
 	prop := HeaderIdempotencyKey
 	client := func(ip string) func(key, text string) packets.Packet {
 		write, read := mqttClient(t, url, "", proxied, ip)
@@ -645,4 +647,15 @@ func TestKeyedSkipsSecretRPCs(t *testing.T) {
 			t.Errorf("%s is not secret", tool)
 		}
 	}
+}
+
+// serveBehindProxy serves s and o as a gateway behind a proxy on this machine, as these tests send
+// the client's address in a forwarding header: such a gateway sets allow_remote (a request
+// with a forwarding header is refused without it, atlas/adr/0071), and a pass-through
+// Authorize stands in for sign-in so the writes the tests make need no write token.
+func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
+	t.Helper()
+	s.AllowRemote = true
+	o.Authorize = func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+	return serveWith(t, s, o)
 }

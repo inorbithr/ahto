@@ -210,9 +210,6 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
-	for _, p := range WideTrustedProxies(g.trusted) {
-		opts.Logger.Warn().Str("entry", p.String()).Msg("protocol.trusted_proxies holds a wide public range: any machine in it may write to this gateway with sign-in off; list only the proxy or bridge address")
-	}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
 
@@ -285,7 +282,51 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.load(ctx)
+	if open := g.openWrites(); len(open) > 0 {
+		g.Close()
+		return nil, openWritesError(open)
+	}
 	return g, nil
+}
+
+// openWrites lists the write rpcs a gateway would serve to anyone: with allow_remote,
+// identity off and no write token, the listed rpcs that are not read-only. FunctionService.Call
+// is left out when the gateway knows the built-ins: a built-in call reads, and allowWrite
+// refuses the rest. It is empty for every other gateway. allowWrite refuses each of these
+// at call time too; New refuses to start so the setting is fixed rather than every write
+// failing (atlas/adr/0071).
+func (g *Gateway) openWrites() []string {
+	if !g.settings.AllowRemote || g.opts.Authorize != nil || g.writeToken != "" {
+		return nil
+	}
+	var open []string
+	for _, rpc := range g.table.Load().rpcs {
+		if ReadOnly(rpc) || (g.opts.Builtin != nil && LowersToRead(rpc)) {
+			continue
+		}
+		name := rpc.Short
+		if name == "" {
+			name = rpc.Name
+		}
+		open = append(open, name)
+	}
+	return open
+}
+
+// openWritesError is the refusal to start a gateway whose writes would be open to anyone.
+func openWritesError(open []string) error {
+	shown := open
+	if len(shown) > 8 {
+		shown = shown[:8]
+	}
+	more := ""
+	if n := len(open) - len(shown); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Errorf("protocol: refusing to start: protocol.allow_remote is on, sign-in is off and protocol.write_token is not set, "+
+		"so anyone who reaches this gateway could call its %d write rpcs (%s%s). Fix one of: set protocol.write_token "+
+		"(every write then needs it in the Ahto-Write header), turn sign-in on, or deny every write rpc in protocol.rpcs.deny",
+		len(open), strings.Join(shown, ", "), more)
 }
 
 // Close stops the base service and closes every connection.
