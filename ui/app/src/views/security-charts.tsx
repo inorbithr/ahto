@@ -9,7 +9,7 @@ import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
 import type { ReactNode } from "react";
 import type { FeedState } from "../gen/ahto/security/v1/security_pb.ts";
 import { useSize } from "../parts.tsx";
-import { feedNotice, heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, type Check, type Level, type SeverityKey } from "../security-data.ts";
+import { feedNotice, heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, sevLabel, type Check, type Level, type SeverityKey } from "../security-data.ts";
 import { num } from "../format.ts";
 import { LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, pct, pctText, TipRow, useTip } from "../charts.tsx";
 
@@ -27,12 +27,13 @@ export const SEV_COLOR: Record<SeverityKey, string> = {
 
 /** A severity's badge: its swatch and its name. */
 export function SevBadge({ sev, score, notCounted, short }: { sev: SeverityKey; score?: number; notCounted?: boolean; short?: boolean }) {
+  const word = sevLabel(sev, score, short);
   return (
     <span className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap" title={notCounted ? "Set aside: not counted" : undefined}>
       {/* a set-aside finding has a hollow swatch: the severity is real, the finding is not counted */}
       <span className="size-2.5 shrink-0 rounded-[3px]" style={notCounted ? { border: `1.5px solid ${SEV_COLOR[sev]}` } : { background: SEV_COLOR[sev] }} />
-      {/* `short`: at phone width the word gives way to the swatch and the score (the word stays for a screen reader) */}
-      <span className={cn(sev === "unknown" || sev === "none" || notCounted ? "text-muted-foreground" : "text-foreground", short && "max-sm:sr-only")}>{SEVERITY_TEXT[sev]}</span>
+      {/* `short`: at phone width the word gives way to the swatch and the score (the word stays for a screen reader); with no score it stays */}
+      <span className={cn(sev === "unknown" || sev === "none" || notCounted ? "text-muted-foreground" : "text-foreground", word.phoneHidden && "max-sm:sr-only")}>{word.text}</span>
       {score !== undefined ? <span className="text-muted-foreground font-mono tabular-nums">{score.toFixed(1)}</span> : null}
     </span>
   );

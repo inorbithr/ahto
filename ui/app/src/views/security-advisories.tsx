@@ -162,8 +162,8 @@ export function AdvisoryRows({ rows, hash, empty }: { rows: readonly Advisory[];
         return (
           <li key={a.id}>
             <a href={advisoryHref(hash, a.id)} className="hover:bg-muted/40 flex items-center gap-2 px-3.5 py-2 transition-colors sm:gap-3">
-              {/* one width for the severity, so the id starts at the same x on every row */}
-              <span className="flex w-12 shrink-0 sm:w-[5.5rem]">
+              {/* one width for the severity (wide enough for "Not rated" beside no score), so the id starts at the same x on every row */}
+              <span className="flex w-[4.5rem] shrink-0 sm:w-[5.5rem]">
                 <SevBadge sev={sev} score={a.score} short />
               </span>
               <span className="flex min-w-0 flex-1 flex-col">

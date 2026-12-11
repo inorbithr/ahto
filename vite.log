@@ -1,0 +1,6 @@
+9:19:48 am [vite] (client) Re-optimizing dependencies because vite config has changed
+
+  VITE v8.4.0  ready in 150 ms
+
+  ➜  Local:   http://127.0.0.1:8297/
+9:22:05 am [vite] (client) hmr update /src/styles.css, /src/views/security-advisories.tsx
