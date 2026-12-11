@@ -15,7 +15,7 @@ import (
 )
 
 // seqs is the seq of each message, for a failure message.
-func seqs(msgs []*agentv1.RunResponse) []int64 {
+func seqs[T interface{ GetSeq() int64 }](msgs []T) []int64 {
 	var out []int64
 	for _, m := range msgs {
 		out = append(out, m.GetSeq())
@@ -50,12 +50,12 @@ func TestWatchRunReattach(t *testing.T) {
 		t.Fatal(err)
 	}
 	type result struct {
-		msgs []*agentv1.RunResponse
+		msgs []*agentv1.WatchRunResponse
 		err  error
 	}
 	followed := make(chan result, 1)
 	go func() {
-		msgs, err := drain[*agentv1.RunResponse](live)
+		msgs, err := drain[*agentv1.WatchRunResponse](live)
 		followed <- result{msgs, err}
 	}()
 
@@ -96,11 +96,11 @@ func TestWatchRunReattach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := drain[*agentv1.RunResponse](again)
+	all, err := drain[*agentv1.WatchRunResponse](again)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bySeq := map[int64]*agentv1.RunResponse{}
+	bySeq := map[int64]*agentv1.WatchRunResponse{}
 	for _, m := range all {
 		bySeq[m.GetSeq()] = m
 	}
@@ -138,7 +138,7 @@ func TestWatchRunReattach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	later, err := drain[*agentv1.RunResponse](rest)
+	later, err := drain[*agentv1.WatchRunResponse](rest)
 	if err != nil || len(later) != len(all)-3 || later[0].GetSeq() != from+1 {
 		t.Errorf("after %d: %v %v", from, seqs(later), err)
 	}
@@ -146,7 +146,7 @@ func TestWatchRunReattach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if none, err := drain[*agentv1.RunResponse](past); err != nil || len(none) != 0 {
+	if none, err := drain[*agentv1.WatchRunResponse](past); err != nil || len(none) != 0 {
 		t.Errorf("past the last row: %v %v", seqs(none), err)
 	}
 }

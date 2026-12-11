@@ -1753,6 +1753,8 @@ Built:
 - `ListRuns` `states: ["live"]` expands to every state for which `Final()` is false.
 - Docs: docs/agents.md, "Watching a run" and the REST table.
 
+The RFC proposed no MCP tool for `WatchRun`; the gateway makes one for every rpc (`agent_watch_run`, a collected page like `function_watch_runs`), so there is one. The RFC has `WatchRun` reply with `RunResponse`; `buf lint` refuses a message shared by two rpcs and wants `WatchRunResponse`, so it has its own message with the same three fields (`event`, `run_id`, `seq`). The CI run of the first push failed on these two and on the rpc count in docs/gateway.md; fixed in a second push.
+
 Choices where the RFC left room (smallest taken): the heartbeat comment is written by the
 shared SSE writer, so `Run` and every other REST stream get it too, instead of an empty message
 only `WatchRun` sends; a `patch` row is sent as its summary text, and the diff stays in `GetRun`

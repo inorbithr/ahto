@@ -106,6 +106,16 @@ class RunResponse(_message.Message):
     seq: int
     def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ..., seq: _Optional[int] = ...) -> None: ...
 
+class WatchRunResponse(_message.Message):
+    __slots__ = ("event", "run_id", "seq")
+    EVENT_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    event: Event
+    run_id: str
+    seq: int
+    def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ..., seq: _Optional[int] = ...) -> None: ...
+
 class WatchRunRequest(_message.Message):
     __slots__ = ("id", "after_seq")
     ID_FIELD_NUMBER: _ClassVar[int]

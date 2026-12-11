@@ -32,7 +32,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/agent/v1/agent.proto.
  */
 export const file_ahto_agent_v1_agent: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiKQoUVGVzdE1DUFNlcnZlclJlcXVlc3QSEQoEbmFtZRgBIAEoCUID4EECIlUKFVRlc3RNQ1BTZXJ2ZXJSZXNwb25zZRIKCgJvaxgBIAEoCBISCgp0b29sX2NvdW50GAIgASgFEg0KBWVycm9yGAMgASgJEg0KBXRvb2xzGAQgAygJIhMKEUxpc3RBZ2VudHNSZXF1ZXN0IlEKEkxpc3RBZ2VudHNSZXNwb25zZRIkCgZhZ2VudHMYASADKAsyFC5haHRvLmFnZW50LnYxLkFnZW50EhUKDWRlZmF1bHRfYWdlbnQYAiABKAki+wEKClJ1blJlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgZwcm9tcHQYAiABKAlCA+BBAhINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBRIKCgJvbhgHIAEoCRIQCghwcm92aWRlchgIIAEoCRIQCghyZXBvX3VybBgJIAEoCRIOCgZjb21taXQYCiABKAkSFAoMZWdyZXNzX2hvc3RzGAsgAygJEhIKCmVkaXRfcGF0aHMYDCADKAkSCwoDbWNwGA0gASgIEhQKDGtlZXBfcnVubmluZxgOIAEoCCJPCgtSdW5SZXNwb25zZRIjCgVldmVudBgBIAEoCzIULmFodG8uYWdlbnQudjEuRXZlbnQSDgoGcnVuX2lkGAIgASgJEgsKA3NlcRgDIAEoAyI1Cg9XYXRjaFJ1blJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIRCglhZnRlcl9zZXEYAiABKAMi5QEKCkFza1JlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgZwcm9tcHQYAiABKAlCA+BBAhINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBRIKCgJvbhgHIAEoCRIQCghwcm92aWRlchgIIAEoCRIQCghyZXBvX3VybBgJIAEoCRIOCgZjb21taXQYCiABKAkSFAoMZWdyZXNzX2hvc3RzGAsgAygJEhIKCmVkaXRfcGF0aHMYDCADKAkSCwoDbWNwGA0gASgIInYKC0Fza1Jlc3BvbnNlEgwKBHRleHQYASABKAkSIwoFdXNhZ2UYAiABKAsyFC5haHRvLmFnZW50LnYxLlVzYWdlEiQKBmV2ZW50cxgDIAMoCzIULmFodG8uYWdlbnQudjEuRXZlbnQSDgoGcnVuX2lkGAQgASgJIrACCgVFdmVudBIMCgRraW5kGAEgASgJEgwKBHRleHQYAiABKAkSJQoEdG9vbBgDIAEoCzIXLmFodG8uYWdlbnQudjEuVG9vbENhbGwSIwoFdXNhZ2UYBCABKAsyFC5haHRvLmFnZW50LnYxLlVzYWdlEigKBHRpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKCWV4aXRfY29kZRgGIAEoBUgAiAEBEiMKBXBhdGNoGAcgASgLMhQuYWh0by5hZ2VudC52MS5QYXRjaBIjCgVzdGF0ZRgIIAEoCzIULmFodG8uYWdlbnQudjEuU3RhdGUSEQoJdHJ1bmNhdGVkGAkgASgIEhIKCmZ1bGxfYnl0ZXMYCiABKANCDAoKX2V4aXRfY29kZSJXCgVTdGF0ZRINCgVzdGF0ZRgBIAEoCRINCgVwaGFzZRgCIAEoCRIMCgRwZWVyGAMgASgJEg0KBW1vZGVsGAQgASgJEhMKC3BlZXJfcnVuX2lkGAUgASgJIqwBCgVQYXRjaBINCgVmaWxlcxgBIAMoCRIQCghjb21tYW5kcxgCIAMoCRINCgVob3N0cxgDIAMoCRITCgtiYXNlX2NvbW1pdBgEIAEoCRITCgtkaWZmX3NoYTI1NhgFIAEoCRIMCgRkaWZmGAYgASgMEhEKCXRydW5jYXRlZBgHIAEoCBIVCg1yZWZ1c2VkX2hvc3RzGAggAygJEhEKCWxpc3RzX2N1dBgJIAEoCCKOAQoPRGlzcGF0Y2hSZXF1ZXN0EiYKA3J1bhgBIAEoCzIZLmFodG8uYWdlbnQudjEuUnVuUmVxdWVzdBIvCgtsZWFzZV91bnRpbBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNY2FsbGVyX3J1bl9pZBgDIAEoCRILCgNqb2IYBCABKAkidgoQRGlzcGF0Y2hSZXNwb25zZRIQCghhY2NlcHRlZBgBIAEoCBIOCgZydW5faWQYAiABKAkSDAoEcGVlchgDIAEoCRIjCgVldmVudBgEIAEoCzIULmFodG8uYWdlbnQudjEuRXZlbnQSDQoFbW9kZWwYBSABKAkiWgoIVG9vbENhbGwSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRISCgppbnB1dF9qc29uGAMgASgJEg4KBm91dHB1dBgEIAEoCRIQCghpc19lcnJvchgFIAEoCCJsCgVVc2FnZRIUCgxpbnB1dF90b2tlbnMYASABKAMSFQoNb3V0cHV0X3Rva2VucxgCIAEoAxIVCg1jYWNoZWRfdG9rZW5zGAMgASgDEhAKCGNvc3RfdXNkGAQgASgBEg0KBXR1cm5zGAUgASgFIocGCgNSdW4SCgoCaWQYASABKAkSDQoFYWdlbnQYAiABKAkSDAoEcGVlchgDIAEoCRINCgVzdGF0ZRgEIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglxdWV1ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2Fzc2lnbmVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydGVkX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLbGVhc2VfdW50aWwYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKCWV4aXRfY29kZRgLIAEoBUgAiAEBEg0KBWVycm9yGAwgASgJEgsKA3NlcRgNIAEoAxIPCgd0YXNrX2lkGA4gASgJEhMKC2Jhc2VfY29tbWl0GA8gASgJEg0KBW1vZGVsGBAgASgJEhQKDGlucHV0X3Rva2VucxgRIAEoAxIVCg1vdXRwdXRfdG9rZW5zGBIgASgDEhUKDWNhY2hlZF90b2tlbnMYEyABKAMSEAoIY29zdF91c2QYFCABKAESDQoFdHVybnMYFSABKAUSEgoKdG9vbF9jYWxscxgWIAEoBRIZChFmYWlsZWRfdG9vbF9jYWxscxgXIAEoBRIuCgprZXB0X3VudGlsGBggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZhbnN3ZXIYGSABKAkSGAoQYW5zd2VyX3RydW5jYXRlZBgaIAEoCBIUCgxhbnN3ZXJfYnl0ZXMYGyABKAMSEgoKcGF0Y2hfZGlmZhgcIAEoDBIaChJwYXRjaF9kaWZmX2Ryb3BwZWQYHSABKAhCDAoKX2V4aXRfY29kZSK8AQoIUnVuRXZlbnQSDgoGcnVuX2lkGAEgASgJEgsKA3NlcRgCIAEoAxIoCgR0aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRraW5kGAQgASgJEgwKBGZyb20YBSABKAkSCgoCdG8YBiABKAkSDAoEcGVlchgHIAEoCRIMCgR0ZXh0GAggASgJEhEKCXRydW5jYXRlZBgJIAEoCBISCgpmdWxsX2J5dGVzGAogASgDImUKD0xpc3RSdW5zUmVxdWVzdBINCgVhZ2VudBgBIAEoCRIOCgZzdGF0ZXMYAiADKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkSDAoEcGVlchgFIAEoCSJ4ChBMaXN0UnVuc1Jlc3BvbnNlEiAKBHJ1bnMYASADKAsyEi5haHRvLmFnZW50LnYxLlJ1bhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSKQoIZGV0YWNoZWQYAyABKAsyFy5haHRvLmFnZW50LnYxLkRldGFjaGVkIloKCERldGFjaGVkEgwKBG1pbmUYASABKAUSGAoQcGVyX3BlcnNvbl9saW1pdBgCIAEoBRIPCgdnYXRld2F5GAMgASgFEhUKDWdhdGV3YXlfbGltaXQYBCABKAUiIAoNR2V0UnVuUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIjEKDkdldFJ1blJlc3BvbnNlEh8KA3J1bhgBIAEoCzISLmFodG8uYWdlbnQudjEuUnVuIkkKFExpc3RSdW5FdmVudHNSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISEQoJYWZ0ZXJfc2VxGAIgASgDEg0KBWxpbWl0GAMgASgFIkAKFUxpc3RSdW5FdmVudHNSZXNwb25zZRInCgZldmVudHMYASADKAsyFy5haHRvLmFnZW50LnYxLlJ1bkV2ZW50MqEICgxBZ2VudFNlcnZpY2USbAoKTGlzdEFnZW50cxIgLmFodG8uYWdlbnQudjEuTGlzdEFnZW50c1JlcXVlc3QaIS5haHRvLmFnZW50LnYxLkxpc3RBZ2VudHNSZXNwb25zZSIZkAIByPMYBoLT5JMCDBIKL3YxL2FnZW50cxJlCgNSdW4SGS5haHRvLmFnZW50LnYxLlJ1blJlcXVlc3QaGi5haHRvLmFnZW50LnYxLlJ1blJlc3BvbnNlIiXI8xgGgtPkkwIbOgEqIhYvdjEvYWdlbnRzL3tuYW1lfS9ydW5zMAESYgoDQXNrEhkuYWh0by5hZ2VudC52MS5Bc2tSZXF1ZXN0GhouYWh0by5hZ2VudC52MS5Bc2tSZXNwb25zZSIkyPMYBoLT5JMCGjoBKiIVL3YxL2FnZW50cy97bmFtZX0vYXNrEmsKCExpc3RSdW5zEh4uYWh0by5hZ2VudC52MS5MaXN0UnVuc1JlcXVlc3QaHy5haHRvLmFnZW50LnYxLkxpc3RSdW5zUmVzcG9uc2UiHpACAcjzGAaC0+STAhESDy92MS9hZ2VudHMvcnVucxJqCgZHZXRSdW4SHC5haHRvLmFnZW50LnYxLkdldFJ1blJlcXVlc3QaHS5haHRvLmFnZW50LnYxLkdldFJ1blJlc3BvbnNlIiOQAgHI8xgGgtPkkwIWEhQvdjEvYWdlbnRzL3J1bnMve2lkfRJzCghXYXRjaFJ1bhIeLmFodG8uYWdlbnQudjEuV2F0Y2hSdW5SZXF1ZXN0GhouYWh0by5hZ2VudC52MS5SdW5SZXNwb25zZSIpkAIByPMYBoLT5JMCHBIaL3YxL2FnZW50cy9ydW5zL3tpZH0vd2F0Y2gwARKGAQoNTGlzdFJ1bkV2ZW50cxIjLmFodG8uYWdlbnQudjEuTGlzdFJ1bkV2ZW50c1JlcXVlc3QaJC5haHRvLmFnZW50LnYxLkxpc3RSdW5FdmVudHNSZXNwb25zZSIqkAIByPMYBoLT5JMCHRIbL3YxL2FnZW50cy9ydW5zL3tpZH0vZXZlbnRzEnEKCERpc3BhdGNoEh4uYWh0by5hZ2VudC52MS5EaXNwYXRjaFJlcXVlc3QaHy5haHRvLmFnZW50LnYxLkRpc3BhdGNoUmVzcG9uc2UiIsjzGAeC0+STAhg6ASoiEy92MS9hZ2VudHMvZGlzcGF0Y2gwARKNAQoNVGVzdE1DUFNlcnZlchIjLmFodG8uYWdlbnQudjEuVGVzdE1DUFNlcnZlclJlcXVlc3QaJC5haHRvLmFnZW50LnYxLlRlc3RNQ1BTZXJ2ZXJSZXNwb25zZSIxyPMYB4LT5JMCJzoBKiIiL3YxL2FnZW50cy9tY3Atc2VydmVycy97bmFtZX0vdGVzdEI4WjZnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2FnZW50L3YxO2FnZW50djFiBnByb3RvMw", [file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
+  fileDesc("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CCADKAkSEQoJbGlzdHNfY3V0GAkgASgIIo4BCg9EaXNwYXRjaFJlcXVlc3QSJgoDcnVuGAEgASgLMhkuYWh0by5hZ2VudC52MS5SdW5SZXF1ZXN0Ei8KC2xlYXNlX3VudGlsGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIVCg1jYWxsZXJfcnVuX2lkGAMgASgJEgsKA2pvYhgEIAEoCSJ2ChBEaXNwYXRjaFJlc3BvbnNlEhAKCGFjY2VwdGVkGAEgASgIEg4KBnJ1bl9pZBgCIAEoCRIMCgRwZWVyGAMgASgJEiMKBWV2ZW50GAQgASgLMhQuYWh0by5hZ2VudC52MS5FdmVudBINCgVtb2RlbBgFIAEoCSJaCghUb29sQ2FsbBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhIKCmlucHV0X2pzb24YAyABKAkSDgoGb3V0cHV0GAQgASgJEhAKCGlzX2Vycm9yGAUgASgIImwKBVVzYWdlEhQKDGlucHV0X3Rva2VucxgBIAEoAxIVCg1vdXRwdXRfdG9rZW5zGAIgASgDEhUKDWNhY2hlZF90b2tlbnMYAyABKAMSEAoIY29zdF91c2QYBCABKAESDQoFdHVybnMYBSABKAUihwYKA1J1bhIKCgJpZBgBIAEoCRINCgVhZ2VudBgCIAEoCRIMCgRwZWVyGAMgASgJEg0KBXN0YXRlGAQgASgJEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCXF1ZXVlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLYXNzaWduZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnN0YXJ0ZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtsZWFzZV91bnRpbBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoJZXhpdF9jb2RlGAsgASgFSACIAQESDQoFZXJyb3IYDCABKAkSCwoDc2VxGA0gASgDEg8KB3Rhc2tfaWQYDiABKAkSEwoLYmFzZV9jb21taXQYDyABKAkSDQoFbW9kZWwYECABKAkSFAoMaW5wdXRfdG9rZW5zGBEgASgDEhUKDW91dHB1dF90b2tlbnMYEiABKAMSFQoNY2FjaGVkX3Rva2VucxgTIAEoAxIQCghjb3N0X3VzZBgUIAEoARINCgV0dXJucxgVIAEoBRISCgp0b29sX2NhbGxzGBYgASgFEhkKEWZhaWxlZF90b29sX2NhbGxzGBcgASgFEi4KCmtlcHRfdW50aWwYGCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmFuc3dlchgZIAEoCRIYChBhbnN3ZXJfdHJ1bmNhdGVkGBogASgIEhQKDGFuc3dlcl9ieXRlcxgbIAEoAxISCgpwYXRjaF9kaWZmGBwgASgMEhoKEnBhdGNoX2RpZmZfZHJvcHBlZBgdIAEoCEIMCgpfZXhpdF9jb2RlIrwBCghSdW5FdmVudBIOCgZydW5faWQYASABKAkSCwoDc2VxGAIgASgDEigKBHRpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGtpbmQYBCABKAkSDAoEZnJvbRgFIAEoCRIKCgJ0bxgGIAEoCRIMCgRwZWVyGAcgASgJEgwKBHRleHQYCCABKAkSEQoJdHJ1bmNhdGVkGAkgASgIEhIKCmZ1bGxfYnl0ZXMYCiABKAMiZQoPTGlzdFJ1bnNSZXF1ZXN0Eg0KBWFnZW50GAEgASgJEg4KBnN0YXRlcxgCIAMoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCRIMCgRwZWVyGAUgASgJIngKEExpc3RSdW5zUmVzcG9uc2USIAoEcnVucxgBIAMoCzISLmFodG8uYWdlbnQudjEuUnVuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIpCghkZXRhY2hlZBgDIAEoCzIXLmFodG8uYWdlbnQudjEuRGV0YWNoZWQiWgoIRGV0YWNoZWQSDAoEbWluZRgBIAEoBRIYChBwZXJfcGVyc29uX2xpbWl0GAIgASgFEg8KB2dhdGV3YXkYAyABKAUSFQoNZ2F0ZXdheV9saW1pdBgEIAEoBSIgCg1HZXRSdW5SZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIiMQoOR2V0UnVuUmVzcG9uc2USHwoDcnVuGAEgASgLMhIuYWh0by5hZ2VudC52MS5SdW4iSQoUTGlzdFJ1bkV2ZW50c1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIRCglhZnRlcl9zZXEYAiABKAMSDQoFbGltaXQYAyABKAUiQAoVTGlzdFJ1bkV2ZW50c1Jlc3BvbnNlEicKBmV2ZW50cxgBIAMoCzIXLmFodG8uYWdlbnQudjEuUnVuRXZlbnQypggKDEFnZW50U2VydmljZRJsCgpMaXN0QWdlbnRzEiAuYWh0by5hZ2VudC52MS5MaXN0QWdlbnRzUmVxdWVzdBohLmFodG8uYWdlbnQudjEuTGlzdEFnZW50c1Jlc3BvbnNlIhmQAgHI8xgGgtPkkwIMEgovdjEvYWdlbnRzEmUKA1J1bhIZLmFodG8uYWdlbnQudjEuUnVuUmVxdWVzdBoaLmFodG8uYWdlbnQudjEuUnVuUmVzcG9uc2UiJcjzGAaC0+STAhs6ASoiFi92MS9hZ2VudHMve25hbWV9L3J1bnMwARJiCgNBc2sSGS5haHRvLmFnZW50LnYxLkFza1JlcXVlc3QaGi5haHRvLmFnZW50LnYxLkFza1Jlc3BvbnNlIiTI8xgGgtPkkwIaOgEqIhUvdjEvYWdlbnRzL3tuYW1lfS9hc2sSawoITGlzdFJ1bnMSHi5haHRvLmFnZW50LnYxLkxpc3RSdW5zUmVxdWVzdBofLmFodG8uYWdlbnQudjEuTGlzdFJ1bnNSZXNwb25zZSIekAIByPMYBoLT5JMCERIPL3YxL2FnZW50cy9ydW5zEmoKBkdldFJ1bhIcLmFodG8uYWdlbnQudjEuR2V0UnVuUmVxdWVzdBodLmFodG8uYWdlbnQudjEuR2V0UnVuUmVzcG9uc2UiI5ACAcjzGAaC0+STAhYSFC92MS9hZ2VudHMvcnVucy97aWR9EngKCFdhdGNoUnVuEh4uYWh0by5hZ2VudC52MS5XYXRjaFJ1blJlcXVlc3QaHy5haHRvLmFnZW50LnYxLldhdGNoUnVuUmVzcG9uc2UiKZACAcjzGAaC0+STAhwSGi92MS9hZ2VudHMvcnVucy97aWR9L3dhdGNoMAEShgEKDUxpc3RSdW5FdmVudHMSIy5haHRvLmFnZW50LnYxLkxpc3RSdW5FdmVudHNSZXF1ZXN0GiQuYWh0by5hZ2VudC52MS5MaXN0UnVuRXZlbnRzUmVzcG9uc2UiKpACAcjzGAaC0+STAh0SGy92MS9hZ2VudHMvcnVucy97aWR9L2V2ZW50cxJxCghEaXNwYXRjaBIeLmFodG8uYWdlbnQudjEuRGlzcGF0Y2hSZXF1ZXN0Gh8uYWh0by5hZ2VudC52MS5EaXNwYXRjaFJlc3BvbnNlIiLI8xgHgtPkkwIYOgEqIhMvdjEvYWdlbnRzL2Rpc3BhdGNoMAESjQEKDVRlc3RNQ1BTZXJ2ZXISIy5haHRvLmFnZW50LnYxLlRlc3RNQ1BTZXJ2ZXJSZXF1ZXN0GiQuYWh0by5hZ2VudC52MS5UZXN0TUNQU2VydmVyUmVzcG9uc2UiMcjzGAeC0+STAic6ASoiIi92MS9hZ2VudHMvbWNwLXNlcnZlcnMve25hbWV9L3Rlc3RCOFo2Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9hZ2VudC92MTthZ2VudHYxYgZwcm90bzM", [file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * Agent is one agent and whether it can run.
@@ -382,6 +382,43 @@ export const RunResponseSchema: GenMessage<RunResponse> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 6);
 
 /**
+ * WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+ * gives one of a live run.
+ *
+ * @generated from message ahto.agent.v1.WatchRunResponse
+ */
+export type WatchRunResponse = Message<"ahto.agent.v1.WatchRunResponse"> & {
+  /**
+   * The event, as the table kept it.
+   *
+   * @generated from field: ahto.agent.v1.Event event = 1;
+   */
+  event?: Event | undefined;
+
+  /**
+   * The run's id.
+   *
+   * @generated from field: string run_id = 2;
+   */
+  runId: string;
+
+  /**
+   * The event's position in the run table; pass the last one as after_seq to read on, or on
+   * REST it is the id: of the server-sent event.
+   *
+   * @generated from field: int64 seq = 3;
+   */
+  seq: bigint;
+};
+
+/**
+ * Describes the message ahto.agent.v1.WatchRunResponse.
+ * Use `create(WatchRunResponseSchema)` to create a new message.
+ */
+export const WatchRunResponseSchema: GenMessage<WatchRunResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 7);
+
+/**
  * WatchRunRequest is the input of WatchRun.
  *
  * @generated from message ahto.agent.v1.WatchRunRequest
@@ -408,7 +445,7 @@ export type WatchRunRequest = Message<"ahto.agent.v1.WatchRunRequest"> & {
  * Use `create(WatchRunRequestSchema)` to create a new message.
  */
 export const WatchRunRequestSchema: GenMessage<WatchRunRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 7);
+  messageDesc(file_ahto_agent_v1_agent, 8);
 
 /**
  * AskRequest is the input of Ask, the same as RunRequest.
@@ -515,7 +552,7 @@ export type AskRequest = Message<"ahto.agent.v1.AskRequest"> & {
  * Use `create(AskRequestSchema)` to create a new message.
  */
 export const AskRequestSchema: GenMessage<AskRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 8);
+  messageDesc(file_ahto_agent_v1_agent, 9);
 
 /**
  * AskResponse is the output of Ask.
@@ -557,7 +594,7 @@ export type AskResponse = Message<"ahto.agent.v1.AskResponse"> & {
  * Use `create(AskResponseSchema)` to create a new message.
  */
 export const AskResponseSchema: GenMessage<AskResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 9);
+  messageDesc(file_ahto_agent_v1_agent, 10);
 
 /**
  * Event is one thing an agent did.
@@ -642,7 +679,7 @@ export type Event = Message<"ahto.agent.v1.Event"> & {
  * Use `create(EventSchema)` to create a new message.
  */
 export const EventSchema: GenMessage<Event> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 10);
+  messageDesc(file_ahto_agent_v1_agent, 11);
 
 /**
  * State is what a state event says: where the run is before the agent has said anything.
@@ -694,7 +731,7 @@ export type State = Message<"ahto.agent.v1.State"> & {
  * Use `create(StateSchema)` to create a new message.
  */
 export const StateSchema: GenMessage<State> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 11);
+  messageDesc(file_ahto_agent_v1_agent, 12);
 
 /**
  * Patch is what a run in a sandbox changed: the summary its patch event carries.
@@ -772,7 +809,7 @@ export type Patch = Message<"ahto.agent.v1.Patch"> & {
  * Use `create(PatchSchema)` to create a new message.
  */
 export const PatchSchema: GenMessage<Patch> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 12);
+  messageDesc(file_ahto_agent_v1_agent, 13);
 
 /**
  * DispatchRequest is the input of Dispatch.
@@ -816,7 +853,7 @@ export type DispatchRequest = Message<"ahto.agent.v1.DispatchRequest"> & {
  * Use `create(DispatchRequestSchema)` to create a new message.
  */
 export const DispatchRequestSchema: GenMessage<DispatchRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 13);
+  messageDesc(file_ahto_agent_v1_agent, 14);
 
 /**
  * DispatchResponse is one message of the Dispatch stream. A message with no field set is
@@ -865,7 +902,7 @@ export type DispatchResponse = Message<"ahto.agent.v1.DispatchResponse"> & {
  * Use `create(DispatchResponseSchema)` to create a new message.
  */
 export const DispatchResponseSchema: GenMessage<DispatchResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 14);
+  messageDesc(file_ahto_agent_v1_agent, 15);
 
 /**
  * ToolCall is a call an agent made, or its result.
@@ -914,7 +951,7 @@ export type ToolCall = Message<"ahto.agent.v1.ToolCall"> & {
  * Use `create(ToolCallSchema)` to create a new message.
  */
 export const ToolCallSchema: GenMessage<ToolCall> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 15);
+  messageDesc(file_ahto_agent_v1_agent, 16);
 
 /**
  * Usage is what a run has used so far.
@@ -963,7 +1000,7 @@ export type Usage = Message<"ahto.agent.v1.Usage"> & {
  * Use `create(UsageSchema)` to create a new message.
  */
 export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 16);
+  messageDesc(file_ahto_agent_v1_agent, 17);
 
 /**
  * Run is one row of the run table: one agent run, from queued to its end.
@@ -1185,7 +1222,7 @@ export type Run = Message<"ahto.agent.v1.Run"> & {
  * Use `create(RunSchema)` to create a new message.
  */
 export const RunSchema: GenMessage<Run> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 17);
+  messageDesc(file_ahto_agent_v1_agent, 18);
 
 /**
  * RunEvent is one entry of a run's log.
@@ -1269,7 +1306,7 @@ export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
  * Use `create(RunEventSchema)` to create a new message.
  */
 export const RunEventSchema: GenMessage<RunEvent> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 18);
+  messageDesc(file_ahto_agent_v1_agent, 19);
 
 /**
  * ListRunsRequest is the input of ListRuns.
@@ -1320,7 +1357,7 @@ export type ListRunsRequest = Message<"ahto.agent.v1.ListRunsRequest"> & {
  * Use `create(ListRunsRequestSchema)` to create a new message.
  */
 export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 19);
+  messageDesc(file_ahto_agent_v1_agent, 20);
 
 /**
  * ListRunsResponse is the output of ListRuns.
@@ -1355,7 +1392,7 @@ export type ListRunsResponse = Message<"ahto.agent.v1.ListRunsResponse"> & {
  * Use `create(ListRunsResponseSchema)` to create a new message.
  */
 export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 20);
+  messageDesc(file_ahto_agent_v1_agent, 21);
 
 /**
  * Detached is how many runs live on after their call ended, and how many may.
@@ -1397,7 +1434,7 @@ export type Detached = Message<"ahto.agent.v1.Detached"> & {
  * Use `create(DetachedSchema)` to create a new message.
  */
 export const DetachedSchema: GenMessage<Detached> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 21);
+  messageDesc(file_ahto_agent_v1_agent, 22);
 
 /**
  * GetRunRequest is the input of GetRun.
@@ -1418,7 +1455,7 @@ export type GetRunRequest = Message<"ahto.agent.v1.GetRunRequest"> & {
  * Use `create(GetRunRequestSchema)` to create a new message.
  */
 export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 22);
+  messageDesc(file_ahto_agent_v1_agent, 23);
 
 /**
  * GetRunResponse is the output of GetRun.
@@ -1439,7 +1476,7 @@ export type GetRunResponse = Message<"ahto.agent.v1.GetRunResponse"> & {
  * Use `create(GetRunResponseSchema)` to create a new message.
  */
 export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 23);
+  messageDesc(file_ahto_agent_v1_agent, 24);
 
 /**
  * ListRunEventsRequest is the input of ListRunEvents.
@@ -1474,7 +1511,7 @@ export type ListRunEventsRequest = Message<"ahto.agent.v1.ListRunEventsRequest">
  * Use `create(ListRunEventsRequestSchema)` to create a new message.
  */
 export const ListRunEventsRequestSchema: GenMessage<ListRunEventsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 24);
+  messageDesc(file_ahto_agent_v1_agent, 25);
 
 /**
  * ListRunEventsResponse is the output of ListRunEvents.
@@ -1495,7 +1532,7 @@ export type ListRunEventsResponse = Message<"ahto.agent.v1.ListRunEventsResponse
  * Use `create(ListRunEventsResponseSchema)` to create a new message.
  */
 export const ListRunEventsResponseSchema: GenMessage<ListRunEventsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 25);
+  messageDesc(file_ahto_agent_v1_agent, 26);
 
 /**
  * AgentService lists the agents and runs them.
@@ -1596,7 +1633,7 @@ export const AgentService: GenService<{
   watchRun: {
     methodKind: "server_streaming";
     input: typeof WatchRunRequestSchema;
-    output: typeof RunResponseSchema;
+    output: typeof WatchRunResponseSchema;
   },
   /**
    * Lists the events of one run in order: its state changes, its tool calls and their

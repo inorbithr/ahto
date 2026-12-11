@@ -25,7 +25,7 @@ var (
 // is what is read, never the wake-up, so no event is skipped; a client that passes the
 // last seq it has gets every later one. Rows are cut to 8 KiB and say so (truncated,
 // full_bytes): a reattach may see cut text where the first connection saw it whole.
-func (s *Server) WatchRun(req *agentv1.WatchRunRequest, stream grpc.ServerStreamingServer[agentv1.RunResponse]) error {
+func (s *Server) WatchRun(req *agentv1.WatchRunRequest, stream grpc.ServerStreamingServer[agentv1.WatchRunResponse]) error {
 	ctx := stream.Context()
 	if err := s.Refuse(ctx); err != nil {
 		return err
@@ -71,7 +71,7 @@ func (s *Server) WatchRun(req *agentv1.WatchRunRequest, stream grpc.ServerStream
 			return runErr(id, err)
 		}
 		for _, e := range evs {
-			if err := stream.Send(&agentv1.RunResponse{Event: rowEventPB(e), RunId: id, Seq: e.Seq}); err != nil {
+			if err := stream.Send(&agentv1.WatchRunResponse{Event: rowEventPB(e), RunId: id, Seq: e.Seq}); err != nil {
 				return err
 			}
 			after = e.Seq

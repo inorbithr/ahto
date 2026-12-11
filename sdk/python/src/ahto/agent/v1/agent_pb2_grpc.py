@@ -43,7 +43,7 @@ class AgentServiceStub:
         self.WatchRun = channel.unary_stream(
                 '/ahto.agent.v1.AgentService/WatchRun',
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunRequest.SerializeToString,
-                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.RunResponse.FromString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunResponse.FromString,
                 _registered_method=True)
         self.ListRunEvents = channel.unary_unary(
                 '/ahto.agent.v1.AgentService/ListRunEvents',
@@ -212,7 +212,7 @@ def add_AgentServiceServicer_to_server(servicer, server):
             'WatchRun': grpc.unary_stream_rpc_method_handler(
                     servicer.WatchRun,
                     request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunRequest.FromString,
-                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.RunResponse.SerializeToString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunResponse.SerializeToString,
             ),
             'ListRunEvents': grpc.unary_unary_rpc_method_handler(
                     servicer.ListRunEvents,
@@ -392,7 +392,7 @@ class AgentService:
             target,
             '/ahto.agent.v1.AgentService/WatchRun',
             ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunRequest.SerializeToString,
-            ahto_dot_agent_dot_v1_dot_agent__pb2.RunResponse.FromString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunResponse.FromString,
             options,
             channel_credentials,
             insecure,

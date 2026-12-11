@@ -97,7 +97,7 @@ service AgentService {
   // for an unknown run, one another person started (unless you are an admin) or one pruned;
   // INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
   // table; otherwise the errors of ListRuns.
-  rpc WatchRun(WatchRunRequest) returns (stream RunResponse) {
+  rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse) {
     option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}/watch"};
@@ -250,6 +250,18 @@ message RunResponse {
   // The run table position of the event, when the table keeps it (a delta, and the state
   // event that opens a run, are not kept: 0). Pass the last one to WatchRun as after_seq
   // to read on from there; on REST it is the id: of the server-sent event.
+  int64 seq = 3;
+}
+
+// WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+// gives one of a live run.
+message WatchRunResponse {
+  // The event, as the table kept it.
+  Event event = 1;
+  // The run's id.
+  string run_id = 2;
+  // The event's position in the run table; pass the last one as after_seq to read on, or on
+  // REST it is the id: of the server-sent event.
   int64 seq = 3;
 }
 

@@ -208,7 +208,7 @@ pub mod agent_service_client {
             &mut self,
             request: impl tonic::IntoRequest<super::WatchRunRequest>,
         ) -> std::result::Result<
-            tonic::Response<tonic::codec::Streaming<super::RunResponse>>,
+            tonic::Response<tonic::codec::Streaming<super::WatchRunResponse>>,
             tonic::Status,
         > {
             self.inner
@@ -349,7 +349,7 @@ pub mod agent_service_server {
         ) -> std::result::Result<tonic::Response<super::GetRunResponse>, tonic::Status>;
         /// Server streaming response type for the WatchRun method.
         type WatchRunStream: tonic::codegen::tokio_stream::Stream<
-                Item = std::result::Result<super::RunResponse, tonic::Status>,
+                Item = std::result::Result<super::WatchRunResponse, tonic::Status>,
             >
             + std::marker::Send
             + 'static;
@@ -689,7 +689,7 @@ pub mod agent_service_server {
                         T: AgentService,
                     > tonic::server::ServerStreamingService<super::WatchRunRequest>
                     for WatchRunSvc<T> {
-                        type Response = super::RunResponse;
+                        type Response = super::WatchRunResponse;
                         type ResponseStream = T::WatchRunStream;
                         type Future = BoxFuture<
                             tonic::Response<Self::ResponseStream>,

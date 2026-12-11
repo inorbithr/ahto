@@ -99,7 +99,7 @@ type AgentServiceClient interface {
 	// for an unknown run, one another person started (unless you are an admin) or one pruned;
 	// INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
 	// table; otherwise the errors of ListRuns.
-	WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunResponse], error)
+	WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error)
 	// Lists the events of one run in order: its state changes, its tool calls and their
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
@@ -192,13 +192,13 @@ func (c *agentServiceClient) GetRun(ctx context.Context, in *GetRunRequest, opts
 	return out, nil
 }
 
-func (c *agentServiceClient) WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunResponse], error) {
+func (c *agentServiceClient) WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_WatchRun_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[WatchRunRequest, RunResponse]{ClientStream: stream}
+	x := &grpc.GenericClientStream[WatchRunRequest, WatchRunResponse]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func (c *agentServiceClient) WatchRun(ctx context.Context, in *WatchRunRequest, 
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type AgentService_WatchRunClient = grpc.ServerStreamingClient[RunResponse]
+type AgentService_WatchRunClient = grpc.ServerStreamingClient[WatchRunResponse]
 
 func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -302,7 +302,7 @@ type AgentServiceServer interface {
 	// for an unknown run, one another person started (unless you are an admin) or one pruned;
 	// INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
 	// table; otherwise the errors of ListRuns.
-	WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[RunResponse]) error
+	WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error
 	// Lists the events of one run in order: its state changes, its tool calls and their
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
@@ -351,7 +351,7 @@ func (UnimplementedAgentServiceServer) ListRuns(context.Context, *ListRunsReques
 func (UnimplementedAgentServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
 }
-func (UnimplementedAgentServiceServer) WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[RunResponse]) error {
+func (UnimplementedAgentServiceServer) WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchRun not implemented")
 }
 func (UnimplementedAgentServiceServer) ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error) {
@@ -472,11 +472,11 @@ func _AgentService_WatchRun_Handler(srv interface{}, stream grpc.ServerStream) e
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(AgentServiceServer).WatchRun(m, &grpc.GenericServerStream[WatchRunRequest, RunResponse]{ServerStream: stream})
+	return srv.(AgentServiceServer).WatchRun(m, &grpc.GenericServerStream[WatchRunRequest, WatchRunResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type AgentService_WatchRunServer = grpc.ServerStreamingServer[RunResponse]
+type AgentService_WatchRunServer = grpc.ServerStreamingServer[WatchRunResponse]
 
 func _AgentService_ListRunEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListRunEventsRequest)

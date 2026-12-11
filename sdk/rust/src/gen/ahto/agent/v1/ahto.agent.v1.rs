@@ -144,6 +144,21 @@ pub struct RunResponse {
     #[prost(int64, tag="3")]
     pub seq: i64,
 }
+/// WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+/// gives one of a live run.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WatchRunResponse {
+    /// The event, as the table kept it.
+    #[prost(message, optional, tag="1")]
+    pub event: ::core::option::Option<Event>,
+    /// The run's id.
+    #[prost(string, tag="2")]
+    pub run_id: ::prost::alloc::string::String,
+    /// The event's position in the run table; pass the last one as after_seq to read on, or on
+    /// REST it is the id: of the server-sent event.
+    #[prost(int64, tag="3")]
+    pub seq: i64,
+}
 /// WatchRunRequest is the input of WatchRun.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchRunRequest {

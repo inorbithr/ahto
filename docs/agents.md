@@ -125,7 +125,7 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_watch_run` (the stream, collected into one answer like every stream on MCP), `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs
@@ -173,7 +173,7 @@ an unknown run, another person's run and a pruned run all answer `NOT_FOUND` wit
 with no run table answers `UNAVAILABLE` (`no_run_table`). A run that has ended replays its rows
 and ends; an `after_seq` at or past the last row gives an empty stream, not an error.
 
-Each message is a `RunResponse` with `seq`, the event's position in the table. Over REST each
+Each message is a `WatchRunResponse` (`event`, `run_id`, `seq`), the event's position in the table. Over REST each
 server-sent event has an `id:` line with it, so a client that reconnects sends `Last-Event-ID`
 and a standard event-stream client resumes by itself; `after_seq` in the query wins when both
 are given. `Run` sets `seq` on the events the table keeps (a `delta`, and the first `state`
