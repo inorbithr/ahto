@@ -249,13 +249,23 @@ func (p *Provider) Close() error {
 }
 
 // killAll writes cgroup.kill on the parent group, which kills every sandbox's processes
-// at once, and waits no longer than killWait. It removes nothing: Close or the next
+// at once, and waits no longer than killWait for the group to empty (cgroup2.WaitEmpty). It
+// returns the error of a failed write or of a group that still holds a process, so the
+// caller never reports a clean stop over one. It removes nothing: Close or the next
 // provider's Sweep does.
-func (p *Provider) killAll() {
+func (p *Provider) killAll() error {
 	if p.h.cgroups == "" {
-		return
+		return nil
 	}
-	_ = os.WriteFile(filepath.Join(p.h.cgroups, "cgroup.kill"), []byte("1"), 0)
+	if err := os.WriteFile(filepath.Join(p.h.cgroups, "cgroup.kill"), []byte("1"), 0); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // the group is gone, so nothing runs in it
+		}
+		return fmt.Errorf("firecracker: kill the parent cgroup %s: %w", p.h.cgroups, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), killWait)
+	defer cancel()
+	return cgroup2.WaitEmpty(ctx, p.h.cgroups)
 }
 
 // tidy removes the parent cgroup, the jails directory and, when New made it, the base
@@ -345,9 +355,6 @@ func (p *Provider) create(ctx context.Context, spec sandbox.Spec, relay relayFun
 	if err != nil {
 		return nil, shownError{err}
 	}
-	if err := p.admitDisk(ctx, s.workMiB); err != nil {
-		return nil, shownError{err}
-	}
 	v := &vm{p: p}
 	v.ctx, v.cancel = context.WithCancel(context.Background())
 	if err := p.h.reserve(v, s); err != nil {
@@ -363,7 +370,8 @@ func (p *Provider) create(ctx context.Context, spec sandbox.Spec, relay relayFun
 	return v, nil
 }
 
-// reserve gives v a free uid slot and its jail, refusing an id in use.
+// reserve gives v a free uid slot and its jail, refusing an id in use, a guest the parent
+// cap does not fit and one the host folder's disk bound does not fit, all under h.mu.
 func (h *host) reserve(v *vm, s size) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -389,6 +397,9 @@ func (h *host) reserve(v *vm, s size) error {
 		}
 	}
 	if err := admit(v.p.cfg.ParentMemoryMiB, v.p.cfg.ParentPIDs, s.machine.MemMiB, running); err != nil {
+		return err
+	}
+	if err := h.admitDiskLocked(v.p.cfg.MaxDiskMiB, s.workMiB); err != nil {
 		return err
 	}
 	v.slot = free

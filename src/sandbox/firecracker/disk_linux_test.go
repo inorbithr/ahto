@@ -3,7 +3,6 @@
 package firecracker
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -55,19 +54,29 @@ func TestDirUsedMiBCountsBlocksOnceAndSparseAsWritten(t *testing.T) {
 	}
 }
 
-// Create is refused over the disk bound before anything is made, with the reason
+// reserve is refused over the disk bound before anything is made, with the reason
 // sandbox_disk_full; with room it passes this check.
-func TestProviderAdmitDisk(t *testing.T) {
+func TestReserveAdmitsDisk(t *testing.T) {
 	d := t.TempDir()
 	if err := os.WriteFile(filepath.Join(d, "image"), noise(t, 8<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := &Provider{cfg: Config{MaxDiskMiB: 20}, h: &host{base: d}}
-	err := p.admitDisk(context.Background(), 16) // 8 + 16 > 20
+	p, h := capped(4, 1<<20, 256)
+	h.base = d
+	p.cfg.MaxDiskMiB = 20
+	err := h.reserve(fakeVM(p), size{id: "a", workMiB: 16}) // 8 + 16 > 20
 	if !errors.Is(err, sandbox.ErrDiskFull) || sandbox.RefusalReason(err) != sandbox.ReasonDiskFull {
 		t.Fatalf("over the bound: %v", err)
 	}
-	if err := p.admitDisk(context.Background(), 10); err != nil { // 8 + 10 <= 20
+	if err := h.reserve(fakeVM(p), size{id: "a", workMiB: 10}); err != nil { // 8 + 10 <= 20
 		t.Fatalf("under the bound: %v", err)
+	}
+	// The live guest counts its whole 10 MiB disk though it wrote none: the folder rounds up to
+	// 9 MiB, so 9 + 10 + 1 fits and 9 + 10 + 6 does not.
+	if err := h.reserve(fakeVM(p), size{id: "b", workMiB: 6}); !errors.Is(err, sandbox.ErrDiskFull) {
+		t.Fatalf("a second guest over the full size of the first: %v", err)
+	}
+	if err := h.reserve(fakeVM(p), size{id: "c", workMiB: 1}); err != nil {
+		t.Fatalf("a second guest that fits: %v", err)
 	}
 }

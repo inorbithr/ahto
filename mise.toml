@@ -382,6 +382,10 @@ run = "scripts/dev-limits-test.sh"
 description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"
 run = "scripts/scratch-run-test.sh"
 
+[tasks."sandbox:live-check:test"]
+description = "Prove the sandbox workflow's live-test check: each live host test must pass, a skipped or missing one fails"
+run = "scripts/sandbox-live-check-test.sh"
+
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
 run = "scripts/wait-ready-test.sh"
