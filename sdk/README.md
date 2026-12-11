@@ -57,8 +57,38 @@ fmt.Println(call.Replayed()) // true when the gateway answered again
 
 Without `NewCall` each write makes its own key. With a key, a second write in the same call
 sends a key derived from it, so no write is refused as a reused key. `client.Replayed(md)`
-reads the mark from the headers of a call made with `grpc.Header(&md)`. TypeScript, Python
-and Rust follow, one hand-written file each (RFC 0049, step 6).
+reads the mark from the headers of a call made with `grpc.Header(&md)`. Python and Rust follow,
+one hand-written file each (RFC 0049, step 6).
+
+## TypeScript client with idempotency keys (hand-written)
+
+[`ts/client`](ts/client) is written by hand, not generated (`@ahto/sdk/client`). `idempotent(transport)`
+wraps any [Connect](https://connectrpc.com) transport (gRPC, gRPC-web or Connect) with the same rules as
+the Go client: one random `Idempotency-Key` per keyed write, sent again unchanged on each retry; up to 3
+tries, about 250 ms then 500 ms apart, each pause cut by a random share of up to half; the gateway's own
+"ask again" (`Unavailable` with a `RetryInfo` detail) always tried again; any other `Unavailable` (a reset,
+a proxy's 502, 503 or 504) only when `GetInfo.keeps_request_record` is true, asked once at the first
+keyed write and kept for the transport. Against an older gateway, or one that keeps the record in memory,
+the write is not sent again: it ends `Unavailable` with "the gateway did not answer; the change may or may
+not have been applied (Idempotency-Key ...)", and `outcomeKey(err)` gives the key. Reads and streams carry no
+key and are never tried again. Which calls are keyed is `ts/client/keyed.gen.ts`, written by `mise run proto`
+from the gateway's own rule (`src/protocol/keyrule`), so there is no list to keep.
+
+```ts
+import { createClient } from "@connectrpc/connect";
+import { createGrpcTransport } from "@connectrpc/connect-node";
+import { idempotent, newCall } from "@ahto/sdk/client";
+import { TaskService } from "@ahto/sdk/ahto/task/v1/task_pb.ts";
+
+const tasks = createClient(TaskService, idempotent(createGrpcTransport({ baseUrl, httpVersion: "2" }),
+  { writeToken: token }));
+const call = newCall("order-4711"); // your own key, checked before any call; newCall() uses random keys
+await tasks.addTask({ title: "Ship it" }, { contextValues: call.values });
+console.log(call.replayed()); // true when the gateway answered again
+```
+
+Unlike Go, the "may or may not have been applied" error carries its key in the error metadata
+(`ahto-error-reason`, `idempotency-key`), not in an `ErrorInfo` detail. `mise run sdk:ts:test` runs the tests.
 
 ## Probes for Go services (hand-written)
 
