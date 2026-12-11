@@ -744,3 +744,47 @@ func TestStreamsPerPerson(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// deadWriter is a response writer whose client has gone: every write fails.
+type deadWriter struct{ h http.Header }
+
+func (d *deadWriter) Header() http.Header       { return d.h }
+func (d *deadWriter) WriteHeader(int)           {}
+func (d *deadWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// answerThenWait answers once, then waits for its context, as a watch of a quiet run does.
+type answerThenWait struct {
+	grpc.ClientStream
+	ctx  context.Context
+	sent bool
+}
+
+func (a *answerThenWait) RecvMsg(any) error {
+	if !a.sent {
+		a.sent = true
+		return nil
+	}
+	<-a.ctx.Done()
+	return a.ctx.Err()
+}
+
+func (a *answerThenWait) Header() (metadata.MD, error) { return nil, nil }
+
+// A watch whose client goes away ends writeEvents while its reader goroutine is still in
+// Recv; the Close that follows must not race with that Recv (run with -race).
+func TestStreamCloseAfterClientGone(t *testing.T) {
+	g, _ := serve(t, Settings{})
+	var rpc *transcode.Rpc
+	for _, r := range g.Rpcs() {
+		if r.Streaming() {
+			rpc = r
+			break
+		}
+	}
+	for range 200 {
+		ctx, cancel := context.WithCancel(t.Context())
+		call := &Stream{gateway: g, rpc: rpc, call: &answerThenWait{ctx: ctx}, cancel: cancel}
+		writeEvents(&deadWriter{h: http.Header{}}, call)
+		call.Close()
+	}
+}
