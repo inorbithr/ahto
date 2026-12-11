@@ -784,6 +784,23 @@ export function CommitRow({
   );
 }
 
+/**
+ * One commit in a narrow panel (the inspector's "Its life", the selection bar's Blame): a coloured dot, the subject
+ * and a meta line, the two lines together one link to the commit. Not a `CommitRow`: no avatar, and the meta is text
+ * inside the link, so a `PersonName` button cannot go in it. `meta` is the caller's text and its short id.
+ */
+export function CommitDotRow({ href, title, dot, subject, meta }: { href: string; title?: string; dot: string; subject: ReactNode; meta: ReactNode }) {
+  return (
+    <li className="grid grid-cols-[14px_1fr] gap-x-1.5">
+      <span className="mt-[5px] size-2 rounded-full" style={{ background: dot }} />
+      <a href={href} className="min-w-0 hover:underline" title={title}>
+        <span className="block truncate text-[13px] font-medium">{subject}</span>
+        <span className="text-muted-foreground block truncate text-[11.5px]">{meta}</span>
+      </a>
+    </li>
+  );
+}
+
 /** What a person card can say about someone; every field but the name is optional. */
 export type PersonFacts = { name: string; names?: string[]; profile?: { forge: string; login: string; url: string; bot?: boolean }; commits?: number; first?: number; last?: number };
 
