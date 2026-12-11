@@ -43,7 +43,18 @@ found.
   the peer fan-out in node.go live for one request or one round and end with it, so a panic there
   is not a half-dead gateway and wrapping each would be noise.
   One function builds the line for both the main goroutine and the others:
-  `restartlog.LogPanic` (`cli.LogPanic` and `safego.Recover` only add their message and the name).
+  `safego.LogPanic` (`restartlog.LogPanic`, `cli.LogPanic` and `safego.Recover` only add their message and the name).
+- **safego is light (2026-12-11).** safego imported restartlog only for `PanicText`, and restartlog
+  imports `internal/redact`, which pulls the secret scanner (go-enry, net/http) and the git package
+  (goose, yaml). Any light package that used safego grew: on #1497 the race test binary went from
+  41 MB to 53 MB and the `build:race:test` job ran out of runner disk. The line builder
+  (`LogPanic`) and the redactor hook (`safego.SetText`) now live in safego, which has 99
+  dependencies, none of them another ahto package (297 before, 14 of them ahto packages, restartlog
+  and the module's duckdb-linked ones among them). `restartlog`
+  installs `PanicText` in its `init`, so every binary that links it (the gateway: `cli` calls
+  `restartlog.LogPanic`) still logs the redacted value; one that does not link it logs only the
+  value's type, never the value. `TestDepsStayLight` (src/safego) fails if safego imports
+  restartlog, redact, secscan, git or duckdb again. Related: PRD 0011 (the light build), ADR 0008.
 - **The cause is logged at every unclean start**, not only in a loop (`Report.Cause`), and says
   when the cgroup did not do it (no out-of-memory kill counted, memory below the limit).
 
