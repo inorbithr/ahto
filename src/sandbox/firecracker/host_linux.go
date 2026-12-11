@@ -52,8 +52,8 @@ const HostStopTimeout = 30 * time.Second
 var hostStopTimeout = HostStopTimeout
 
 // hostKiller is what a backend may offer to end every sandbox at once when the stop ran
-// out of time: no wait, no removal.
-type hostKiller interface{ killAll() }
+// out of time: it returns an error when the kill failed or processes are left; no removal.
+type hostKiller interface{ killAll() error }
 
 // hostWaiters caps the egress relays a gateway keeps waiting per sandbox. All sandboxes
 // together keep at most a quarter of hostMaxConns waiting, so waiting relays never take
@@ -88,7 +88,7 @@ func (b providerBackend) create(ctx context.Context, spec sandbox.Spec, relay re
 func (b providerBackend) close() error { return b.p.Close() }
 
 // killAll kills every process of the parent cgroup, so no VMM outlives the host.
-func (b providerBackend) killAll() { b.p.killAll() }
+func (b providerBackend) killAll() error { return b.p.killAll() }
 
 // Host is a running sandbox host. StartHost makes it; Serve runs it until it stops.
 type Host struct {
@@ -285,10 +285,14 @@ func (h *Host) shutdownWithin(log zerolog.Logger, d time.Duration) error {
 		return err
 	case <-t.C:
 	}
+	killed := "its sandboxes' processes were killed"
 	if k, ok := h.be.(hostKiller); ok {
-		k.killAll()
+		if kerr := k.killAll(); kerr != nil {
+			log.Error().Err(kerr).Msg("sandbox host: the kill of the sandboxes' processes failed")
+			killed = "killing its sandboxes' processes failed (" + kerr.Error() + ")"
+		}
 	}
-	err := fmt.Errorf("firecracker: the sandbox host did not stop within %s; its sandboxes' processes were killed and the next start sweeps what is left", d)
+	err := fmt.Errorf("firecracker: the sandbox host did not stop within %s; %s and the next start sweeps what is left", d, killed)
 	h.mu.Lock()
 	stoppers := h.stoppers
 	h.stoppers = nil

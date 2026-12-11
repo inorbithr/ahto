@@ -3,7 +3,6 @@
 package firecracker
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -52,15 +51,33 @@ func dirUsedMiB(dir string) (int64, error) {
 	return (bytes + 1<<20 - 1) >> 20, nil
 }
 
-// admitDisk refuses a sandbox with a work disk of workMiB while the host's folder, with
-// that disk, would pass capMiB. It returns a *sandbox.FullError (Disk) naming the flag.
-func (p *Provider) admitDisk(ctx context.Context, workMiB int) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// fileUsedMiB returns the disk one file takes, in MiB rounded up; a file that is not
+// there yet takes none.
+func fileUsedMiB(path string) int64 {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return 0
 	}
-	used, err := dirUsedMiB(p.h.base)
+	return (st.Blocks*512 + 1<<20 - 1) >> 20
+}
+
+// admitDiskLocked refuses a sandbox with a work disk of workMiB while the host's folder,
+// with that disk, would pass the bound. It returns a *sandbox.FullError (Disk) naming the
+// flag. h.mu must be held: it counts each live guest's whole work disk (its size, not what
+// it has written so far, and a guest still booting has written nothing), so two reserves
+// cannot both pass on room that only one fits. A bound of 0 is no check (New always sets one).
+func (h *host) admitDiskLocked(capMiB, workMiB int) error {
+	if capMiB == 0 {
+		return nil
+	}
+	used, err := dirUsedMiB(h.base)
 	if err != nil {
 		return err
 	}
-	return checkDisk(used, workMiB, p.cfg.MaxDiskMiB)
+	for _, o := range h.slots {
+		if o != nil {
+			used += int64(o.j.workMiB) - fileUsedMiB(o.j.root+jailWork)
+		}
+	}
+	return checkDisk(used, workMiB, capMiB)
 }
