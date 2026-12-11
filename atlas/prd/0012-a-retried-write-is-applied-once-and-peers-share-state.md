@@ -31,7 +31,7 @@ retry safely. Let peers of one network update each other, tasks first.
 1. A write sent twice with one key is applied once, and the second answer says it was replayed.
 2. A gateway killed between "applied" and "recorded" applies a retried write once.
 3. A retry after a dropped connection applies once, through the CLI and each SDK.
-4. A replay costs no rate-limit token and writes no second journal line.
+4. A replay spends no call token and is not journaled. The per-request token of the HTTP guard is taken for every request before it is read, so a replay storm stays bounded by it.
 5. Two gateways of a network that were apart show the same tasks after a sync, whatever the
    delivery order, and an operation delivered twice changes nothing.
 6. Peers never write each other's DuckDB or Parquet files; secrets, tokens, settings, sign-in

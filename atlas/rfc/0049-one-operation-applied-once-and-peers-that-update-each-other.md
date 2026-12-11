@@ -5,7 +5,7 @@ title: One operation applied once, and peers that update each other
 status: proposed
 date: 2026-12-11
 public: false
-summary: "Today a retried write can be applied twice: the idempotency store of RFC 0032 is in memory, no client sends a key, a replay spends a rate-limit token, and two gateways of one network cannot exchange tasks. This RFC adds two ids (a caller's request key, meaningful only inside that caller on one gateway, and an operation id, the hash of the operation's content signed by its origin gateway, the only id peers trust), a stored request record with a crash rule, a replayed marker and snake-case reasons on every surface, free replays, limits per person, keys and bounded retries in every client, and then signed operation sync between peers, tasks first. Merge rule: last change wins per field by hybrid clock then peer id; a stale overwrite is applied and warned about, never refused. Peers never write each other's DuckDB or Parquet files: lane 1 is signed operations, lane 2 (later) is immutable files named by SHA-256 under a signed manifest, accepted from publishers only. The work is four phases; phase 1 is six PR-sized chunks, the CLI chunk first. It folds seven dedup mechanisms, four retry helpers, three limiters and the ReadOnly/ChangesNothing pair. Decisions by the owner, 2026-12-11. Docs only; no code in this PR."
+summary: "Today a retried write can be applied twice: the idempotency store of RFC 0032 is in memory, no client sends a key, a replay spends a call token, and two gateways of one network cannot exchange tasks. This RFC adds two ids (a caller's request key, meaningful only inside that caller on one gateway, and an operation id, the hash of the operation's content signed by its origin gateway, the only id peers trust), a stored request record with a crash rule, a replayed marker and snake-case reasons on every surface, replays free of the call limit, limits per person, keys and bounded retries in every client, and then signed operation sync between peers, tasks first. Merge rule: last change wins per field by hybrid clock then peer id; a stale overwrite is applied and warned about, never refused. Peers never write each other's DuckDB or Parquet files: lane 1 is signed operations, lane 2 (later) is immutable files named by SHA-256 under a signed manifest, accepted from publishers only. The work is four phases; phase 1 is six PR-sized chunks, the CLI chunk first. It folds seven dedup mechanisms, four retry helpers, three limiters and the ReadOnly/ChangesNothing pair. Decisions by the owner, 2026-12-11. Docs only; no code in this PR."
 ---
 
 # One operation applied once, and peers that update each other
@@ -38,7 +38,7 @@ safe failures only, `replayed` on the answer, and a way for the caller to pass i
 |---|---|---|---|
 | Idempotency keys on writes (RFC 0032) | built | In memory, per process, 24 h. Lost on restart. Scope is client address + person + key; fingerprint of method and request. Only REST and gRPC mark a replay. | `src/protocol/limit.go:337`, `src/protocol/invoke.go` |
 | A client that sends a key | none | Not the CLI, not an SDK, not the web app. The feature is unused in practice. | |
-| Rate limits (RFC 0032) | built | Per client address and global. No limit per person or per peer. A replay still spends a token and is journaled again. | `src/protocol/limit.go:200` |
+| Rate limits (RFC 0032) | built | Per client address and global. No limit per person or per peer. A replay still spends a call token and is journaled again. | `src/protocol/limit.go:200` |
 | Task op log (RFC 0020, ADR 0014) | built | `op_id` is the hash of the op's content, with an ed25519 signature and a hybrid clock; import skips known ops; `expected_version` is optional. Transport between peers is a TODO. | `src/task/store.go:236`, `:299` (TODO chunk 4), `src/task/export.go:36` |
 | P2P layer | built, membership only | No lake data and no tasks move between peers. RFC 0008 names "lake over P2P" as chunk 5, not built. | `src/p2p/members.go:539`, `docs/p2p.md` |
 | Signed crawl bundles (RFC 0044) | built | Objects by SHA-256, signed manifest, atomic swap. One way, through an object store, not between peers. | `src/bundle`, `src/lake/manifest.go` |
@@ -52,7 +52,7 @@ safe failures only, `replayed` on the answer, and a way for the caller to pass i
 | A1 Two ids | RFC 0020 `op_id` (hash of content, signed); RFC 0032 key format (1 to 255 printable ASCII, `limit.go:300`) | the rule that a request key is never an operation's identity (ADR 0074), the token hash in the scope |
 | A2 The request record | RFC 0032 fingerprint, TTL and size cap; the DuckDB adapter and goose migrations | a stored table, the crash rule, the key-used fact, retention settings, the size report |
 | A3 Answers | RFC 0032 answers (`Idempotency-Replayed`, 409, 400) | one marker and one set of snake-case reasons on REST, gRPC, JSON-RPC, GraphQL, MCP, WebSocket, MQTT and the CLI; wait-then-`operation_in_progress` |
-| A4 Free replays | the limiter and the journal | skip the token and the journal line when the answer is a replay |
+| A4 Free replays | the limiter and the journal | skip the call token and the journal line when (the per-request token stays) the answer is a replay |
 | A5 Limits per person | `limiter` (token bucket per key) | person and peer keys on the one limiter |
 | A6 Clients | `src/retry`, `protocol.Dial`, `protocol.ReadOnly` (as `protocol.KeyedMethod`) | one key per change, bounded safe retries, `--idempotency-key`, `replayed` in every SDK answer |
 | B1 Operation sync | the task op log, Import/Export, the membership sync shape, `KindGrant` roles | a stream, the per-peer cursor, signature and membership checks, apply order, the TLA+ model |
@@ -77,8 +77,8 @@ below.
 3. **A repeat is answered, not rejected.** Same key, same request, finished: the first
    answer, marked replayed on every surface. In flight: wait briefly, then
    `operation_in_progress` with a retry hint. Same key, different request:
-   `operation_id_reused`. Reasons in lower snake case. A replay spends no rate-limit token
-   and is not journaled as a second change.
+   `operation_id_reused`. Reasons in lower snake case. A replay spends no call token and is
+   not journaled as a second change; the per-request token of the HTTP guard is still taken.
 4. **No guessing.** The gateway never derives an id from a request's content. An operation
    with a natural identity (add this repository URL, create the forge issue for this task)
    answers a repeat in its own service. A caller without a key: each request is new. This
@@ -164,7 +164,7 @@ not (a reason of its own, `answer_expired` (proposed), never a second apply).
 The crash rule has two halves: where the service writes through the same DuckDB handle, the
 record and the change are one transaction (both exist after a restart, or neither); where it
 does not, the record is written first as `pending` and settled after the call. A row is in one
-of four states. The table says what a retry with the same key and the same request gets in
+of five states (`absent` is the row not existing). The table says what a retry with the same key and the same request gets in
 each.
 
 | State | How a row gets there | How it leaves | A retry gets |
@@ -172,6 +172,7 @@ each.
 | absent | never claimed, or `key_ttl` passed, or the call failed and the claim was dropped, or a stale `pending` row was found not applied | claim | the call runs as new |
 | `pending` | the claim, written before the service runs | `done` when the call succeeded and its change is committed; dropped when the call failed; found stale after a restart (below) | wait up to the short window, then `operation_in_progress` with a retry hint |
 | `done` | settle: the answer is written, with the change in one transaction where the handle is shared | `expired` when `ttl` passes or `max_bytes` evicts the answer | the first answer, `replayed` |
+| `stale` | a `pending` row whose boot epoch is not the current one (the restart rule, below) | `done` when the service says the change happened; `absent` when it says it did not; stays `stale` when it cannot tell | inside the settle window, `operation_in_progress` with a retry hint; after it, the service is asked; if it cannot tell, `operation_outcome_unknown` (proposed) |
 | `expired` | the answer is gone, the row stays (the key-used fact) | absent, when `key_ttl` passes | `answer_expired` (proposed); never a second apply; a different request is `operation_id_reused` |
 
 ```mermaid
@@ -324,8 +325,8 @@ table in `src/protocol` names them; docs and the CLI read it.
 
 ### A4. Replays are free
 
-A replay spends no call token and writes no second journal line in `src/identity/journal.go`.
-It does spend the cheap request token (A2, "Order of checks"). The claim happens before the
+A replay is free of the call limit: it spends no call token and is not journaled (no second journal line in `src/identity/journal.go`).
+The per-request token of the HTTP guard is taken for every request before it is read (`admitRequest`, `src/protocol/http.go:108`, defined at `src/protocol/limit.go:267`), so a replay still spends that token (A2, "Order of checks"). The claim happens before the
 call bucket is charged; a replay leaves the claim stage with the stored answer. A hostile repeat storm is still bounded by the
 per-request bucket (a request is a request) and by the per-person limit (A5).
 
@@ -596,7 +597,7 @@ guesses.
 
 ```mermaid
 flowchart LR
-  P1[Phase 1<br/>stored record, clients,<br/>same answers, free replays,<br/>limits per person] --> P2[Phase 2<br/>operation sync between peers,<br/>tasks first]
+  P1[Phase 1<br/>stored record, clients,<br/>same answers, replays free<br/>of the call limit,<br/>limits per person] --> P2[Phase 2<br/>operation sync between peers,<br/>tasks first]
   P2 --> P3[Phase 3, own RFC<br/>lake files by hash<br/>between peers]
   P3 --> P4[Phase 4, own RFC<br/>more state on lane 1]
 ```
@@ -631,8 +632,10 @@ next one.
    `keyed` calls `ChangesNothing`, which changes which calls are keyed (see "ReadOnly and
    ChangesNothing"): the test lists the calls that stop being keyed and compares them with the
    expected set. Tests: the same case table on every surface.
-4. **Replays free of rate limit and journal.** The claim before the call bucket; no token and
-   no second journal line on a replay. Tests: a replay does not move either counter.
+4. **Replays free of rate limit and journal.** The claim before the call bucket; a replay
+   spends no call token and is not journaled; it still spends the per-request token of the HTTP
+   guard (`admitRequest`, `src/protocol/http.go:108`), taken before the request is read.
+   Tests: a replay does not move the call counter or the journal.
 5. **Limits per person.** Person key on the one limiter; fold the journal counter (and the
    sandbox host's limiter where it fits). Tests: two people behind one address.
 6. **SDKs, one language each.** Go first, sharing the CLI's interceptor; then TypeScript,
@@ -701,6 +704,7 @@ proposed, not decided by the owner; the review of the phase that builds each can
 | the far-ahead refusal, its bound and reason | B1, the clock bound |
 | the numbers of the limits, the settle window, the skew default | A2, B1 |
 | a revoked origin's not-yet-held operations are refused | B1 |
+| a replay still counts against the per-request limit | A2, A4 |
 
 ## Not in scope
 

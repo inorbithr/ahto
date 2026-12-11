@@ -242,4 +242,4 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
 
 ## Continued in RFC 0049 (2026-12-11)
 
-The key store here is in memory and no client sends a key. RFC 0049 stores the record with a crash rule, marks a replay with a reason on every surface, makes a replay free of a token and of a journal line, adds limits per person, and has every client send keys. The CLI chunk adds an Update section to this RFC.
+The key store here is in memory and no client sends a key. RFC 0049 stores the record with a crash rule, marks a replay with a reason on every surface, makes a replay free of the call limit and of a journal line (the per-request token is still taken), adds limits per person, and has every client send keys. The CLI chunk adds an Update section to this RFC.
