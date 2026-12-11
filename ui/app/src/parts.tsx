@@ -10,9 +10,10 @@ import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
+import { cueName, cueSides } from "./scroll-cue.ts";
 import { unserved, userError } from "./api.ts";
 import { createPortal } from "react-dom";
-import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ElementType, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
  *  inspector (views/workbench.tsx); a page whose actions live in the inspector shows it inline below that. */
@@ -81,13 +82,61 @@ export function useKeepInView<T extends HTMLElement = HTMLDivElement>(selector: 
     fit();
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     ro?.observe(b);
-    if (ro && b.firstElementChild) ro.observe(b.firstElementChild);
+    // Sideways, the items themselves change width (a count arrives in a tab), and the box does not: watch each.
+    if (ro) for (const c of axis === "x" ? [...b.children].slice(0, 64) : [b.firstElementChild]) c && ro.observe(c);
     return () => {
       ro?.disconnect();
       for (const w of ways) b.removeEventListener(w, hold);
     };
   }, [b, selector, axis, key]);
   return setBox;
+}
+
+/** A row or a table that scrolls sideways, with the one cue that it does (#1478): the edge that has more content past
+ *  it fades out (`.scroll-cue` in styles.css, a mask, so it needs no colour and takes no click or Tab stop), and the
+ *  fade goes when that edge is reached. It follows scrolling, a resize and a change of content. `keep` is a selector for
+ *  the current tab or pane; it is kept in view (`useKeepInView`) on load and when `active` changes, so it is never the
+ *  one that is hidden. Give it the scroller's own classes except the overflow; `as` is the element ("nav", "ul"). */
+export function ScrollStrip<T extends ElementType = "div">({
+  as,
+  keep,
+  active = "",
+  className,
+  children,
+  ...rest
+}: { as?: T; keep?: string; active?: string } & Omit<ComponentProps<T>, "as" | "keep" | "active">) {
+  const Tag: ElementType = as ?? "div";
+  const place = useKeepInView<HTMLElement>(keep ?? ":not(*)", "x", active);
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const ref = useCallback(
+    (e: HTMLElement | null) => {
+      place(e);
+      setEl(e);
+    },
+    [place],
+  );
+  useEffect(() => {
+    if (!el) return;
+    const read = () => {
+      const name = cueName(cueSides(el.scrollLeft, el.scrollWidth, el.clientWidth, getComputedStyle(el).direction === "rtl"));
+      if (name) el.dataset.cue = name;
+      else delete el.dataset.cue;
+    };
+    read();
+    el.addEventListener("scroll", read, { passive: true });
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    ro?.observe(el);
+    for (const c of el.children) ro?.observe(c);
+    return () => {
+      el.removeEventListener("scroll", read);
+      ro?.disconnect();
+    };
+  }, [el, active, children]);
+  return (
+    <Tag ref={ref} className={cn("scroll-cue relative overflow-x-auto", className)} {...rest}>
+      {children}
+    </Tag>
+  );
 }
 
 /** A popover's closing: a press outside the returned box, Escape, or moving to another page closes it. */
@@ -811,7 +860,7 @@ export function TabNav({
   line?: boolean;
 }) {
   return (
-    <nav aria-label={label} className={cn("flex shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]", line && TAB_LINE, className)}>
+    <ScrollStrip as="nav" aria-label={label} keep='[aria-current="page"]' active={current} className={cn("flex shrink-0 items-end gap-1 overflow-y-hidden [scrollbar-width:none]", line && TAB_LINE, className)}>
       {tabs.map((t) => (
         <a key={t.key} href={t.href} aria-current={t.key === current ? "page" : undefined} className={tabClass(t.key === current, true)}>
           {t.icon}
@@ -819,7 +868,7 @@ export function TabNav({
           {t.count !== undefined ? <span className="text-muted-foreground font-mono text-[11.5px] font-normal tabular-nums">{num(t.count)}</span> : null}
         </a>
       ))}
-    </nav>
+    </ScrollStrip>
   );
 }
 

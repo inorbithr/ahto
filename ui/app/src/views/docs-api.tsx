@@ -26,7 +26,7 @@ import {
   type Spec,
   type Values,
 } from "../openapi.ts";
-import { CopyButton, EYEBROW, Facts, FIELD, Note, outlineButton, PICKED, Pill, primaryButton, ReadFailed, Seg } from "../parts.tsx";
+import { CopyButton, EYEBROW, Facts, FIELD, Note, outlineButton, PICKED, Pill, primaryButton, ReadFailed, ScrollStrip, Seg } from "../parts.tsx";
 import { SURFACES } from "../settings-data.ts";
 import { type Answer, CAP, sendOver } from "../surface-call.ts";
 
@@ -257,7 +257,7 @@ export function ApiIndex({ spec, ops, slugs }: { spec: { data: Spec | null; erro
               ]}
             />
           </div>
-          <nav aria-label="Services" className="flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
+          <ScrollStrip as="nav" aria-label="Services" className="flex gap-1.5 [scrollbar-width:none]">
             {tags.map((t) => {
               const n = shown.filter((o) => o.tag === t).length;
               return (
@@ -274,7 +274,7 @@ export function ApiIndex({ spec, ops, slugs }: { spec: { data: Spec | null; erro
                 </a>
               );
             })}
-          </nav>
+          </ScrollStrip>
         </div>
       ) : null}
       {filtered && ops.length ? (

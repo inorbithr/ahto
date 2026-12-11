@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { useLoad, readError } from "../api.ts";
 import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
-import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
+import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import { useMore } from "../paging.ts";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
 import {
@@ -382,7 +382,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
         {!shown && !res.error ? <Note>Searching the feeds…</Note> : null}
         {shown && !rows.length ? <Note>No advisory matches these filters.</Note> : null}
         {rows.length ? (
-          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+          <ScrollStrip className={cn(!res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -420,7 +420,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : null}
         <MoreFooter m={m} size={PAGE} />
       </Panel>
