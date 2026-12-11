@@ -6,6 +6,10 @@
 /** A SQL string literal. */
 export const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
+/** Home's search placeholder: the whole sentence where it fits, a short whole phrase on a phone, where the
+ *  sentence would be cut mid-word by the field's edge (issue 1478, item 10). */
+export const searchPlaceholder = (narrow: boolean) => (narrow ? "Search the lake" : "Search files, people and repositories, or ask a question");
+
 /** Typing that is SQL: it starts with SELECT or WITH, as RunQuery accepts. */
 export const looksLikeSql = (s: string) => /^\s*(select|with)\s/i.test(s);
 
