@@ -13,6 +13,10 @@ Links: PRD 0001 (scope: sign-in only on members networks), PRD 0012 (a retried w
 - Read at: origin/main b7f5ef21 (2026-12-11); the code claims were checked again against origin/main 0cd79797 for the security read of 2026-12-11 (RFC 0050 lists the findings). Read-only: no code changed, nothing run.
 - Web sources were read on 2026-12-11; each is named where used. The scheme survey (4.0) was added the same day; several items rest on search summaries, not the full paper, and say so.
 
+## Owner decision (2026-12-11)
+
+On 2026-12-11 the owner chose, from the options put to the approvals lane, "Threshold BLS group key as the base: rewrite the RFC around DKG". RFC 0050 was rewritten around a threshold BLS group key on BLS12-381 from a Pedersen DKG with resharing; the starting code is an existing internal threshold BLS implementation that the owner licenses to ahto under Apache-2.0. This study keeps its analysis unchanged, including the recommendation of section 5 (scheme A) and the verdict of 4.0b ("a threshold key should not be the base"): those were the study's findings on 2026-12-11 and the owner decided otherwise. Its objections (a ceremony for every membership change, phones and shares, a group signature that hides the approver, no post-quantum scheme, no audited Go library) are the Risks section of RFC 0050, each with a mitigation and a stated limit. Where the study says "scheme C" read the chosen base. Section 4.2 rows for A still describe the first draft and the guardian code that the new design reuses for request, expiry and cancel.
+
 ## What was asked
 
 A destructive action on an ahto network is carried out by a peer only after several approvers co-sign it, so one compromised machine or one person alone cannot push it through ("safe decentralized reviews"). Distributed key generation (a group key held in shares, so no machine ever holds it whole) is to be considered as the basis. This study answers: (a) what is destructive today and how an rpc is marked; (b) who approves and how k and n are set; (c) how a peer verifies before it acts; (d) three schemes compared; (e) a phased plan. RFC 0050 takes the decision.
