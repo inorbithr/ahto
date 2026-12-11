@@ -3220,9 +3220,9 @@ developers ways to do the login properly. This will be open sourced so please ge
   logins off, `StoreLogin` with and without a helper, a call that needs no login finds none;
   plus the token variables per host, `NeedsLogin` and `Login` printing. `go test
   ./src/git/... ./src/adapters/... ./src/crawl/... ./cli/...` and `mise run lint` pass.
-- On a Mac with Git 2.56.1: `ahto login https://github.com/peerdns/peerd` reported that the
+- On a Mac with Git 2.56.1: `ahto login https://github.com/examplecorp/ledgerd` reported that the
   private repository takes the login from the git credential helper, and `ahto crawl
-  --all-branches https://github.com/peerdns/peerd` reached the same snapshot
+  --all-branches https://github.com/examplecorp/ledgerd` reached the same snapshot
   (`ed1277af739e`, 7 refs) as the ssh crawl.
 
 ### Not built
@@ -3309,7 +3309,7 @@ a Dockerfile is not code.
   - `.github/workflows/ci.yml` ci;
   - `testdata/genesis.json` test;
   - `go.mod` config;
-  - `cmd/peerd/main.go` code.
+  - `cmd/ledgerd/main.go` code.
 - `TestChangesAndFileVersions`: a crawl stores build, docs, code and config for its paths.
 - `TestViewAddsMissingColumnsFileRole`: a parquet file without the column gives NULL, and
   `file_role()` gives build.
