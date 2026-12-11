@@ -543,6 +543,11 @@ pub struct Run {
     /// the run's patch event still names it by its hash.
     #[prost(bool, tag="29")]
     pub patch_diff_dropped: bool,
+    /// Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
+    /// is "unknown", not "free". Set from the run's final usage; a run stored before this
+    /// field reads true when its cost_usd is above 0 and false otherwise.
+    #[prost(bool, tag="30")]
+    pub cost_known: bool,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

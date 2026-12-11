@@ -14,7 +14,7 @@ import { parseCommitMessage } from "../commit-message.ts";
 import { dayText, oneLine } from "../format.ts";
 import { loadCard, type Target } from "../name-card.ts";
 import { useAllowed } from "../notifications.tsx";
-import { EYEBROW, HOVER_PANEL, useHoverPanel } from "../parts.tsx";
+import { CommitDotRow, EYEBROW, HOVER_PANEL, useHoverPanel } from "../parts.tsx";
 import { reviewName } from "../review.ts";
 import { enclosing, loadHistory, loadSpans, pinnedLink, selectedLines, changeText, type Span } from "../selection-bar.ts";
 import { getBlame, getCommit, getReview } from "../source.ts";
@@ -39,17 +39,20 @@ export function LineBlame({ repo, commit, path, lines }: { repo: string; commit:
   return (
     <ol className="flex flex-col gap-3">
       {who.map(({ c, lines: n }, i) => (
-        <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
-          <span className="mt-[5px] size-2 rounded-full" style={{ background: i ? "var(--muted-foreground)" : "var(--brand-amber)" }} />
-          <a href={formatCode({ view: "commit", repo, id: c.commit })} className="min-w-0 hover:underline" title={c.subject}>
-            <span className="block truncate text-[13px] font-medium">{c.subject || c.commit.slice(0, 12)}</span>
-            <span className="text-muted-foreground block truncate text-[11.5px]">
+        <CommitDotRow
+          key={c.commit}
+          href={formatCode({ view: "commit", repo, id: c.commit })}
+          title={c.subject}
+          dot={i ? "var(--muted-foreground)" : "var(--brand-amber)"}
+          subject={c.subject || c.commit.slice(0, 12)}
+          meta={
+            <>
               {c.author || "unknown"}
               {blameTime(c) ? ` · ${dayText(blameTime(c))}` : ""} · <span className="font-mono">{c.commit.slice(0, 7)}</span>
               {span > 1 ? ` · ${n} of ${span} lines` : ""}
-            </span>
-          </a>
-        </li>
+            </>
+          }
+        />
       ))}
     </ol>
   );

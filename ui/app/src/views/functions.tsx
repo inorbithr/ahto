@@ -551,7 +551,7 @@ function FunctionDetail({ name }: { name: string }) {
   const runs = useWatch(() => connectRuns(name), foldRuns, (s) => listRuns(name, s), `runs\u0000${name}`, 5000);
   const [open, setOpen] = useState<string | null>(null);
   const f = fn.data?.f;
-  const back = <Back href={functionAt()}text="Functions" />;
+  const back = <Back href={functionAt()} text="Functions" />;
   if (!f)
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-7 max-sm:px-4">

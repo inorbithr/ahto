@@ -412,10 +412,7 @@ func EventFromPB(e *agentv1.Event) Event {
 		out.ExitCode = &c
 	}
 	if u := e.GetUsage(); u != nil {
-		out.Usage = &Usage{
-			InputTokens: u.GetInputTokens(), OutputTokens: u.GetOutputTokens(), CachedTokens: u.GetCachedTokens(),
-			CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()), Final: u.GetFinal(), CostKnown: u.GetCostKnown(),
-		}
+		out.Usage = usageFromPB(u)
 	}
 	if t := e.GetTool(); t != nil {
 		out.Tool = &ToolCall{ID: t.GetId(), Name: t.GetName(), Output: t.GetOutput(), IsError: t.GetIsError()}
@@ -433,6 +430,14 @@ func EventFromPB(e *agentv1.Event) Event {
 		}, Diff: p.GetDiff(), Partial: p.GetPartial()}
 	}
 	return out
+}
+
+// usageFromPB is the inverse of usagePB: the one conversion from the wire usage.
+func usageFromPB(u *agentv1.Usage) *Usage {
+	return &Usage{
+		InputTokens: u.GetInputTokens(), OutputTokens: u.GetOutputTokens(), CachedTokens: u.GetCachedTokens(),
+		CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()), Final: u.GetFinal(), CostKnown: u.GetCostKnown(),
+	}
 }
 
 func usagePB(u *Usage) *agentv1.Usage {
