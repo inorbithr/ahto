@@ -163,6 +163,8 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		cfg.Protocol.WriteToken = token
 		if minted {
 			logWriteTokenMinted(cfg.Protocol.AllowRemote, notKept)
+		} else {
+			warnShortWriteToken(token)
 		}
 	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
@@ -334,6 +336,19 @@ func logWriteTokenMinted(remote bool, notKept error) {
 		return
 	}
 	log.Info().Msgf("%s, kept at %s. %s; `ahto write-token` prints it", what, lakedir.DefaultWriteToken(), needs)
+}
+
+// minWriteTokenLen is the length under which a configured write token gets a warning. The
+// minted token is 64 hex characters (256 bits).
+const minWriteTokenLen = 32
+
+// warnShortWriteToken logs a plain warning when a token the person set (protocol.write_token
+// or AHTO_WRITE_TOKEN) is shorter than minWriteTokenLen characters. It never refuses it, so
+// no running install breaks, and never logs the token or its length.
+func warnShortWriteToken(token string) {
+	if len(token) < minWriteTokenLen {
+		log.Warn().Msg("the configured write token is shorter than 32 characters; it may be guessed. Use a longer one, or remove it so the gateway mints a 256-bit token (`ahto write-token` prints it)")
+	}
 }
 
 // resolveWriteToken returns the write token the gateway requires in the Ahto-Write header,
