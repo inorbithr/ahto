@@ -11,4 +11,4 @@ release tag needs one: the release's first job fails without it. See
 Add a line here when a change alters what an operator sees; write it into `<tag>.md` when the
 release is cut, then empty this list.
 
-None yet. The sandbox host caps (#1465) moved into `v0.2.3.md`.
+None yet.
