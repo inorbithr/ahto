@@ -5,12 +5,15 @@ package firecracker
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/sandbox"
 )
@@ -196,5 +199,106 @@ func TestClaimAcceptsItsOwnLeftoversAndAnEmptyGroup(t *testing.T) {
 	_ = h2.unlock()
 	if err != nil {
 		t.Fatalf("an empty group: %v", err)
+	}
+}
+
+// killAll reports a failed cgroup.kill write and a group that still holds a process, and
+// is clean for an empty group or one that is gone. Plain files stand in for cgroupfs, so
+// no root is needed.
+func TestKillAllReportsWhatFailed(t *testing.T) {
+	old := killWait
+	killWait = 200 * time.Millisecond
+	t.Cleanup(func() { killWait = old })
+	p, h := capped(1, 2048, 256)
+	events := func(populated string) {
+		t.Helper()
+		// killAll creates cgroup.kill with mode 0 as cgroupfs has it; a plain file needs a mode
+		// the test user can open, or a second write and the read below fail for a non-root user.
+		write(t, filepath.Join(h.cgroups, "cgroup.kill"), "")
+		write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated "+populated+"\nfrozen 0\n")
+	}
+
+	h.cgroups = filepath.Join(t.TempDir(), "gone")
+	if err := p.killAll(); err != nil {
+		t.Errorf("a group that is gone: %v", err)
+	}
+
+	h.cgroups = t.TempDir()
+	events("0")
+	if err := p.killAll(); err != nil {
+		t.Errorf("an empty group: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.cgroups, "cgroup.kill")); string(b) != "1" {
+		t.Errorf("cgroup.kill holds %q, want 1", b)
+	}
+
+	events("1")
+	if err := p.killAll(); err == nil || !strings.Contains(err.Error(), "still holds processes") {
+		t.Errorf("a group that stays populated: %v", err)
+	}
+
+	// A kernel without cgroup.kill: the group exists, the write gives ENOENT. A populated
+	// group is an error that names the kernel; an empty one proves the stop.
+	h.cgroups = t.TempDir()
+	oldKill := writeKill
+	writeKill = func(string) error { return &fs.PathError{Op: "open", Path: "cgroup.kill", Err: syscall.ENOENT} } // as root a plain write would create the file
+	t.Cleanup(func() { writeKill = oldKill })
+	write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated 1\n")
+	if err := p.killAll(); err == nil || !strings.Contains(err.Error(), "no cgroup.kill") || !strings.Contains(err.Error(), "still holds processes") {
+		t.Errorf("no cgroup.kill, populated: %v", err)
+	}
+	write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated 0\n")
+	if err := p.killAll(); err != nil {
+		t.Errorf("no cgroup.kill, empty: %v", err)
+	}
+	writeKill = oldKill
+
+	h.cgroups = t.TempDir()
+	if err := os.Mkdir(filepath.Join(h.cgroups, "cgroup.kill"), 0o700); err != nil { // the write fails
+		t.Fatal(err)
+	}
+	if err := p.killAll(); err == nil || !strings.Contains(err.Error(), "kill the parent cgroup") {
+		t.Errorf("a failed write: %v", err)
+	}
+}
+
+// The disk bound is checked inside reserve, under its lock, and counts each live guest's
+// whole work disk: two reserves at once where only one fits admit one, though neither
+// guest has written anything yet.
+func TestReserveDiskBoundHoldsUnderConcurrency(t *testing.T) {
+	p, h := capped(8, 1<<20, 256)
+	h.base = t.TempDir()
+	h.jails = filepath.Join(h.base, "jails")
+	p.cfg.MaxDiskMiB = 1500 // one 1024 MiB work disk fits, two do not
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = h.reserve(fakeVM(p), size{id: "d" + strconv.Itoa(i), workMiB: 1024, machine: machine{MemMiB: 128}})
+		}()
+	}
+	wg.Wait()
+	ok, full := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, sandbox.ErrDiskFull):
+			full++
+		}
+	}
+	if ok != 1 || full != 1 {
+		t.Errorf("admitted %d, refused %d: %v", ok, full, errs)
+	}
+	taken := 0
+	for _, v := range h.slots {
+		if v != nil {
+			taken++
+		}
+	}
+	if taken != 1 {
+		t.Errorf("%d slots taken, want 1: the refused guest takes none", taken)
 	}
 }
