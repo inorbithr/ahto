@@ -580,7 +580,7 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
-    streams: 8                                  # open server streams one person (or one client) holds at once
+    streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
     idempotency: {ttl: 24h, max_bytes: 67108864}
 ```
 
@@ -639,6 +639,14 @@ proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-I
 last `X-Forwarded-For` hop. An IPv6 client is its /64. A call from this machine with none
 of those headers is never limited, so the web app and `ahto` commands on your own machine
 are not slowed.
+
+`streams` counts only long-lived streams: the rpcs that set `(ahto.options.v1.long_lived)` in their
+proto. They are `Run`, `WatchRun` and `Dispatch` (agent), `Watch` and `WatchStatus` (base),
+`WatchSnapshots` and `WatchSyncJobs` (source), `WatchRuns` (function), `WatchPeers` (p2p),
+`WatchTasks` (task) and `WatchAgentTraffic` (debug). A stream that ends by itself, such as
+`StreamQuery`, `StreamHistory` or `StreamFindings`, is not counted: a page opens many of those
+at once, and the call limit bounds them. A test fails when a stream named `Watch*`, `Follow*` or
+`Tail*` does not set the option, so a new long-lived rpc cannot slip past the limit.
 
 ### Idempotency keys
 

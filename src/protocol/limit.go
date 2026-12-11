@@ -64,8 +64,8 @@ type Limits struct {
 	Global Rate `yaml:"global"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
-	// Streams bounds the server streams (a watch of a run, a log tail) one person, or one
-	// client when there is no person, holds open at once. Default 8. A caller on this
+	// Streams bounds the long-lived server streams (a watch of a run; the rpcs that set
+	// long_lived) one person, or one client when there is no person, holds open at once. Default 8. A caller on this
 	// machine with identity off is not limited.
 	Streams int `yaml:"streams"`
 }

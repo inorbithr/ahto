@@ -51,6 +51,7 @@ service AgentService {
   // route, a failed sign-in, a peer that declines) arrive as an error event: read the
   // stream, not the status.
   rpc Run(RunRequest) returns (stream RunResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
       post: "/v1/agents/{name}/runs"
@@ -98,6 +99,7 @@ service AgentService {
   // INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
   // table; otherwise the errors of ListRuns.
   rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}/watch"};
@@ -122,6 +124,7 @@ service AgentService {
   // that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
   // egress host.
   rpc Dispatch(DispatchRequest) returns (stream DispatchResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/agents/dispatch"

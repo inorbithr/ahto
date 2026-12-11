@@ -2692,18 +2692,18 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\tafter_seq\x18\x02 \x01(\x03R\bafterSeq\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"H\n" +
 	"\x15ListRunEventsResponse\x12/\n" +
-	"\x06events\x18\x01 \x03(\v2\x17.ahto.agent.v1.RunEventR\x06events2\xa6\b\n" +
+	"\x06events\x18\x01 \x03(\v2\x17.ahto.agent.v1.RunEventR\x06events2\xb2\b\n" +
 	"\fAgentService\x12l\n" +
 	"\n" +
 	"ListAgents\x12 .ahto.agent.v1.ListAgentsRequest\x1a!.ahto.agent.v1.ListAgentsResponse\"\x19\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\f\x12\n" +
-	"/v1/agents\x90\x02\x01\x12e\n" +
-	"\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\"%\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/agents/{name}/runs0\x01\x12b\n" +
+	"/v1/agents\x90\x02\x01\x12i\n" +
+	"\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\")\xc8\xf3\x18\x06\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/agents/{name}/runs0\x01\x12b\n" +
 	"\x03Ask\x12\x19.ahto.agent.v1.AskRequest\x1a\x1a.ahto.agent.v1.AskResponse\"$\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/agents/{name}/ask\x12k\n" +
 	"\bListRuns\x12\x1e.ahto.agent.v1.ListRunsRequest\x1a\x1f.ahto.agent.v1.ListRunsResponse\"\x1e\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agents/runs\x90\x02\x01\x12j\n" +
-	"\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x90\x02\x01\x12x\n" +
-	"\bWatchRun\x12\x1e.ahto.agent.v1.WatchRunRequest\x1a\x1f.ahto.agent.v1.WatchRunResponse\")\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/agents/runs/{id}/watch\x90\x02\x010\x01\x12\x86\x01\n" +
-	"\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x90\x02\x01\x12q\n" +
-	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01\x12\x8d\x01\n" +
+	"\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x90\x02\x01\x12|\n" +
+	"\bWatchRun\x12\x1e.ahto.agent.v1.WatchRunRequest\x1a\x1f.ahto.agent.v1.WatchRunResponse\"-\xc8\xf3\x18\x06\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/agents/runs/{id}/watch\x90\x02\x010\x01\x12\x86\x01\n" +
+	"\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x90\x02\x01\x12u\n" +
+	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"&\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01\x12\x8d\x01\n" +
 	"\rTestMCPServer\x12#.ahto.agent.v1.TestMCPServerRequest\x1a$.ahto.agent.v1.TestMCPServerResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/agents/mcp-servers/{name}/testB8Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3"
 
 var (

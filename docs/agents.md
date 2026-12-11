@@ -190,8 +190,9 @@ not the structured `tool` field, and a `patch` row its summary; the diff is in `
 A stream that has no first row within 2 seconds gets its headers and an `: open` comment line then, so
 a proxy with a header timeout does not cut a reattach to a quiet run; a call that fails sooner (an unknown run)
 still gets a plain error status. One person holds at most `protocol.limits.streams` (default 8) open
-streams at once; the next is refused with `RESOURCE_EXHAUSTED` (HTTP 429) and the reason `too_many_streams`,
-because each watch reads the run table every second.
+long-lived streams at once; the next is refused with `RESOURCE_EXHAUSTED` (HTTP 429) and the reason
+`too_many_streams`, because each watch reads the run table every second. Only streams that stay open count
+(see Rate limits in docs/gateway.md); a stream that ends by itself does not.
 
 Known limit: a row that the table failed to write (the write errors and is only logged) is lost to every
 watcher. Its seq is never taken, so the stream shows no jump and no gap event; the later rows follow with the

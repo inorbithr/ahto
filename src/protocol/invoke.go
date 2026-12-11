@@ -153,8 +153,10 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person, surface)
 	}
-	if err == nil && rpc.Streaming() {
-		// Each open stream polls its source, so one person holds a few at most.
+	if err == nil && rpc.Streaming() && LongLived(rpc) {
+		// A stream that stays open (a watch of a run) polls its source for as long as it
+		// lasts, so one person holds a few at most. A stream that ends by itself is bounded
+		// by the call limiter and does not count.
 		key := s.person
 		if key == "" && v != nil {
 			key = v.client

@@ -25,3 +25,5 @@ NEED_RUNS_DISPATCH: Need
 NEED_ADMIN: Need
 NEEDS_FIELD_NUMBER: _ClassVar[int]
 needs: _descriptor.FieldDescriptor
+LONG_LIVED_FIELD_NUMBER: _ClassVar[int]
+long_lived: _descriptor.FieldDescriptor

@@ -1790,7 +1790,24 @@ Decided and built: (1) the one SSE writer, `writeEvents` in `src/protocol/http.g
 Proof: `TestStreamQuietBeforeFirstMessage`, with `TestStreamHeartbeat`. (2) `protocol.limits.streams`
 (default 8): the open server streams one person, or one client with no person, holds; the next is
 `RESOURCE_EXHAUSTED` with reason `too_many_streams`, and `Stream.Close` frees the slot. It covers
-every server stream, since all poll alike. Proof: `TestStreamsPerPerson`. (3) Chosen: write it down
+only the long-lived streams (see the 2026-12-11 note below). Proof: `TestStreamsPerPerson`. (3) Chosen: write it down
 as a known limit (docs/agents.md). A gap event would need a seq reserved before the write, a change
 to the store for a case that only happens when the database write itself fails, and `GetRun` keeps
 the final answer. Not proven live: a real proxy in front of the gateway.
+
+#### Addition (2026-12-11): the stream limit counts only long-lived streams
+
+Found in the re-read of #1498: `protocol.limits.streams` counted every server stream, but the web app
+reads through streaming calls (`source.proto` has eight, `StreamQuery` first) and a page opens many at
+once; on a public gateway with sign-in off everyone behind one proxy shares one key, so page loads
+could have become 429s. Chosen (option a): a new method option `(ahto.options.v1.long_lived)`
+(`proto/ahto/options/v1/options.proto`, field 51002) marks the streams that stay open: `Run`, `WatchRun`,
+`Dispatch`, `Watch`, `WatchStatus`, `WatchSnapshots`, `WatchSyncJobs`, `WatchRuns`, `WatchPeers`,
+`WatchTasks`, `WatchAgentTraffic`. `invoke` takes a slot only for those (`LongLived`, `src/protocol/mcp.go`,
+sharing `methodOptions` with `Needs`). A stream that ends by itself is bounded by the call limiter. Why an
+option and not a name rule alone: the option is read from the descriptor, also of a backend served by
+reflection; `TestLongLivedStreamsMarked` fails when a stream named `Watch*`, `Follow*` or `Tail*` lacks it.
+Proof: `TestOnlyLongLivedStreamsCount` (a ninth short `StreamQuery` is served while eight watches are open;
+the ninth watch is `too_many_streams`). Web app: no code reads `too_many_streams`; a watch
+(`keepOpen`, `ui/app/src/watch.ts:43-70`) treats any failure as a drop and opens again after 1 s, 2 s ...
+30 s, showing the error text and keeping the last state (`useWatch`, `watch.ts:100-110`).

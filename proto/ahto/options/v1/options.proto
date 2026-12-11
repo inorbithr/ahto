@@ -37,3 +37,12 @@ extend google.protobuf.MethodOptions {
   // option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
   Need needs = 51001;
 }
+
+extend google.protobuf.MethodOptions {
+  // The rpc is a server stream that stays open until the caller ends it or the thing it
+  // follows ends (a watch, a run, a log tail). Only these count against
+  // protocol.limits.streams; a stream that ends by itself, such as StreamQuery, does not.
+  // Every server-streaming rpc named Watch*, Follow* or Tail* must set it (checked in
+  // TestLongLivedStreamsMarked).
+  bool long_lived = 51002;
+}
