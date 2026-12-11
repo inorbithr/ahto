@@ -5,12 +5,12 @@ title: Co-signed destructive actions, what is destructive, who approves and whic
 status: proposed
 date: 2026-12-11
 public: true
-summary: "A destructive action on an ahto network should run on a peer only after several approvers co-sign it. Nine rpcs qualify today (five destroy data or identity, four weaken a guard) and three already ride the guardian quorum. The k-of-n Ed25519 quorum of RFC 0014 already does the hard part and extends by one kind with no new crypto; FROST threshold Ed25519 and Pedersen DKG with threshold BLS give one group key, which nothing in ahto needs yet, at the cost of an online quorum, a new key type, a new spec and a library nobody has audited for this use."
+summary: "A destructive action on an ahto network should run on a peer only after several approvers co-sign it. Eleven rpcs qualify today (five destroy data or identity, six weaken a guard) and three already ride the guardian quorum. The k-of-n quorum of RFC 0014 supplies the request, sign, expire and cancel shape, but it holds raw Ed25519 keys only and has no person field, so the approver set, person binding, mixed-key signatures, a WebAuthn approval challenge and a used-approval record in the log are new work with a spec impact. FROST threshold Ed25519 and Pedersen DKG with threshold BLS give one group key, which nothing in ahto needs yet, at the cost of an online quorum, a new key type, a new spec and a library nobody has audited for this use. A security read of 2026-12-11 corrected the first draft; its findings are in RFC 0050."
 ---
 
 Links: PRD 0001 (scope: sign-in only on members networks), PRD 0012 (a retried write is applied once), RFC 0014 (identity and the guardian quorum), RFC 0036 (formal specs), RFC 0049 (operation id and request key), ADR 0008 (one binary), ADR 0074 (two ids), RFC 0050 (the design this study feeds).
 
-- Read at: origin/main b7f5ef21 (2026-12-11). Read-only: no code changed, nothing run.
+- Read at: origin/main b7f5ef21 (2026-12-11); the code claims were checked again against origin/main 0cd79797 for the security read of 2026-12-11 (RFC 0050 lists the findings). Read-only: no code changed, nothing run.
 - Web sources were read on 2026-12-11; each is named where used.
 
 ## What was asked
@@ -19,15 +19,17 @@ A destructive action on an ahto network is carried out by a peer only after seve
 
 ## Short answer
 
-- The machinery exists. RFC 0014 built request, sign, expire and cancel for guardians: `QuorumRequest`, `SignQuorumRequest`, `CancelQuorumRequest`, the log kinds `KindGuardians`, `KindRehearsal`, `KindRekey`, and the spec `atlas/specs/GuardianQuorum.tla`. It is k separate Ed25519 signatures counted by the membership log. It gates three actions and no ordinary one.
-- Nine rpcs are worth gating (section 1). Three more already are.
-- Option A (a new quorum kind, "action approval") needs no new crypto, works with every key type the log holds (Ed25519, P-256 passkeys, ML-DSA-65) and records who approved. Options B and C add one group key and hide who signed, and need an online quorum, a second key type and a new spec. Nothing in ahto asks for a single group key today.
-- "No machine holds the key whole" is true of A already: each approver holds only its own key, and nothing is ever assembled.
+- The shape exists. RFC 0014 built request, sign, expire and cancel for guardians: `QuorumRequest`, `SignQuorumRequest`, `CancelQuorumRequest`, the log kinds `KindGuardians`, `KindRehearsal`, `KindRekey`, and the spec `atlas/specs/GuardianQuorum.tla`. It is k separate Ed25519 signatures counted by the membership log, over a set of raw 32-byte Ed25519 keys with no person field (`src/p2p/quorum.go:117`, `:420`; `identity.proto:1069` says "only Ed25519 for now"). It gates three actions and no ordinary one.
+- Eleven rpcs are worth gating (section 1). Three more already are.
+- Option A (a new quorum kind, "action approval") needs no new cryptographic primitive, but it is not "no new crypto": the log holds credential keys of three types (Ed25519, P-256 passkeys, ML-DSA-65) with a person each (`KindCredential`, `VerifyKey`), and the quorum does not use them yet, so the approver set, the person rule, the signature helper over all three types, a WebAuthn approval challenge and a used-approval entry are new code and a spec extension. It records who approved. Options B and C add one group key and hide who signed, and need an online quorum, a second key type and a new spec. Nothing in ahto asks for a single group key today.
+- "No machine holds the key whole" is true of A already: each approver holds only its own key, and nothing is ever assembled. Hiding who approved is not a trigger for B or C; it is a question for the owner (RFC 0050, open question 3).
 - Recommendation: ship A (RFC 0050, phase 1). Move to B or C only on a stated trigger (section 5).
 
 ## 1. What "destructive" means in ahto today
 
-Sources: `proto/` and `cli/` on b7f5ef21. Every write rpc below is `NEED_ADMIN` (`proto/ahto/options/v1/options.proto`, `Need`), checked in one place: `src/identity/authorize.go:45` (`Service.Authorize`), which `Gateway.Invoke` calls for every transport. Identity is on only on a members network; a loopback gateway with sign-in off has no admin and no gate (PRD 0001, RFC 0014 "Scope").
+(Added after the security read of 2026-12-11: `CreateInvite` is class W, section 1.2; the nine of the first draft are eleven.)
+
+Sources: `proto/` and `cli/` on b7f5ef21. Every write rpc below is `NEED_ADMIN` (`proto/ahto/options/v1/options.proto`, `Need`), checked in one function, `authorize` (`src/identity/authorize.go:59`, reached by `Service.Authorize` at `:45` and `Service.Reauthorize` at `:52`), which `Gateway.Invoke` calls (`src/protocol/invoke.go:189`) for every transport (REST, gRPC, WebSocket, JSON-RPC, GraphQL, MQTT, MCP: all end in `Gateway.Invoke` or `Gateway.Call`, read 2026-12-11). `authorize` returns early in six cases, listed in RFC 0050 ("The gate"). Identity is on only on a members network; a gateway with sign-in off, loopback or open to the network with a write token (`invoke.go:79-92`), has no admin and no gate (PRD 0001, RFC 0014 "Scope", ADR 0071).
 
 ### 1.1 Destroys data or identity (class D, five rpcs)
 
@@ -39,16 +41,17 @@ Sources: `proto/` and `cli/` on b7f5ef21. Every write rpc below is `NEED_ADMIN` 
 | `IdentityService.Revoke` (`identity.proto:226`, CLI `ahto p2p revoke` for a node) | revokes a person, credential, workload or invite; ends their sessions on every node | log keeps it, access does not return by itself |
 | `IdentityService.RevokeRole` (`identity.proto:214`) | takes grants back; may raise the minimum reader | re-grant |
 
-### 1.2 Weakens a guard (class W, four rpcs)
+### 1.2 Weakens a guard (class W, six rpcs)
 
 | rpc | Why it counts |
 |---|---|
 | `IdentityService.SetNetworkPolicy` (`:244`) | changes network-wide rules (sign-in methods, session limits) |
 | `IdentityService.GrantRole` (`:198`) | a grant of `network.admin` or a wide resource glob widens who may do all of this; the rest of GrantRole is routine |
+| `IdentityService.CreateInvite` (`identity.proto:167`) and `P2PService.CreateInvite` (`p2p.proto:45`) | an invite may carry the admin role (`grantSet`, `src/identity/invites.go:113`, `roles.go:36`), so it widens who may do all of this by a route that never calls `GrantRole`; the predicate is the same as GrantRole's |
 | `P2PService.AdmitMember` (`p2p.proto:77`, CLI `ahto p2p admit`) | adds a peer to the log: more machines in the trust set |
 | `SettingsService.UpdateSettings` (`settings.proto:34`) | only for the keys that weaken a guard (`allow_remote`, denied rpcs, local roots, the write-token rule, ADR 0027); other keys stay single-admin |
 
-A rule marks the rpc and the request decides: the option says "may need co-signing", a small per-rpc predicate (for GrantRole: the role is admin or the resource is empty; for UpdateSettings: the key is on a guard list) says whether this request does. This is the only place the design needs code that reads a request.
+A rule marks the rpc and the request decides: the option says "may need co-signing", a small per-rpc predicate (for GrantRole and CreateInvite: the role is admin or the resource is empty; for UpdateSettings: the key is on a guard list) says whether this request does. This is the only place the design needs code that reads a request.
 
 ### 1.3 Already co-signed by guardians (class Q, three rpcs)
 
@@ -82,17 +85,17 @@ A test in the style of `TestLongLivedStreamsMarked` makes the list complete: eve
 
 ## 2. Who approves, and how k and n are set
 
-Facts: the guardians are keys of a set held in the log; `CheckGuardians` demands 1 to 32 distinct keys and `n/2 < k <= n`, so two quorums always share a member; a change of set needs k of the set in force and a signature from each new key (`quorum.go:117`, `:460`). Guardians are recovery keys, often kept offline; a request lives up to 7 days (`MaxQuorumAge`).
+Facts: the guardians are raw 32-byte Ed25519 keys of a set held in the log, with no person field; `CheckGuardians` demands 1 to 32 distinct keys and `n/2 < k <= n`, so two quorums always share a member; a change of set needs k of the set in force and a signature from each new key (`quorum.go:117`, `:460`). The log does map a credential key (device key or passkey) to a person (`KindCredential`, `src/p2p/logv2.go:44`; `Snapshot.Credential`, `snapshot.go:325`) and has a signature check for Ed25519, P-256 and ML-DSA-65 (`VerifyKey`, `logv2.go:413`); the quorum uses neither. Guardians are recovery keys, often kept offline; a request lives up to 7 days (`MaxQuorumAge`).
 
 Options:
 
 1. Guardians approve. No new set. But guardians are meant to be rare and cold; asking them to approve a repository removal wears out the recovery path (RFC 0014 rehearses it for that reason).
 2. Admins approve. Admins are the people the gate is meant to check; a stolen admin session would approve itself. Rejected as the only source.
-3. A named approver set per network, same shape as the guardians: keys with labels, a threshold, stored in the log. A person's device key, passkey (P-256) or an offline key can be an approver. Chosen.
+3. A named approver set per network, same shape as the guardians but made of credential keys that already have a person in the log, with a threshold, stored in the log. A person's device key, passkey (P-256) or an offline key can be an approver. Chosen.
 
-k and n: the same rule as guardians (`CheckGuardians`), and a floor of k >= 2 so one person alone cannot approve. The approvers must be distinct persons: the log maps each key to a person, and two keys of one person count once. The requester may be an approver but never completes the count alone. Both limits are checked by the log on every node.
+k and n: the rule of `CheckGuardians` read over persons, a floor of k >= 2, and at least k + 1 distinct persons in the set, so one person alone cannot approve and any one requester leaves k others. The approvers must be distinct persons: the log maps each key to a person, and two keys of one person count once (the first draft let an admin put every key on one person's devices; the security read caught it). The requester's person never counts toward k. These limits are checked by the log on every node.
 
-Changing the set: a request of the same kind as a guardian change (k of the set in force sign, each new key proves itself). Setting up the first set is the one change an admin may make alone, once, at enabling; turning the gate off or lowering k afterwards needs the current set (the downgrade path is a threat, RFC 0050).
+Changing the set: a request like a guardian change (k of the set in force sign, each new key proves itself), except that it voids only the requests signed by a removed key (a guardian change voids every open request, `quorum.go:437-449`). The first set is not written by a session: it needs the CA key or k guardians (the first draft let one admin do it; that was a downgrade path). Turning the gate off or lowering k afterwards needs the current set, or k guardians after a log-visible delay (RFC 0050).
 
 ## 3. How a peer verifies before it acts
 
@@ -108,11 +111,11 @@ For an action approval the payload binds, in one tagged, length-prefixed encodin
 
 A peer that is asked to run the rpc:
 
-1. Computes the digest from the request it received, finds the open or completed approval in its snapshot of the log, checks k distinct persons signed, none revoked, before the expiry on its own clock plus `WallSkew`.
-2. Records the use in the RFC 0049 request record before it acts: the approval id is a key that may be used once. RFC 0049 stores the record (survives a restart) and keeps the key-used fact seven days, longer than any approval lives (24 h), so a replayed approval after a restart or after the answer expired is `operation_id_reused`, never a second apply. ADR 0074 keeps the two ids apart: the request key stays the caller's retry key; the approval is bound to the operation (method plus request digest), which the log signs.
-3. For an action the log itself applies (revoke, role, policy, admit), the check is in `apply`, on every node, and the signatures are in the same log: a compromised gateway cannot get the entry accepted without them. For an action on one gateway's own files (`RemoveRepository`, `Function.Remove`, `RemoveTask`) only that gateway enforces it. Said plainly: co-signing protects against a stolen admin session or a hostile caller; it cannot protect a machine from its own root user.
+1. Builds the payload from the request it received (the first draft hashed the request body only; the read added the caller's person, the RFC 0049 operation id and request key, the resolved target and a summary hash), finds the completed approval in its snapshot of the log, checks k distinct persons signed, none the requester's, none revoked, before the expiry on its own clock plus `WallSkew`.
+2. Writes a used-approval entry to the membership log before it acts, for every action, also one on the gateway's own files. `apply` refuses a second entry with the same approval id, so single use is a fact of the replicated log and survives a lake wipe, a restore and a second gateway. The first draft relied on the RFC 0049 request record; on main that record is partly built (`src/protocol/records.go`), is keyed on the caller's optional `Idempotency-Key` (a call with no key is not recorded, `records.go:470`), lives in the gateway's own data (in memory in the light build), and the operation id and `operation_id_reused` are not in the code. So the record answers a same-key retry; it is not the single-use guarantee. A crash between the entry and the action spends the approval and does nothing (at most once; a new approval is needed). ADR 0074 keeps the two ids apart: the request key stays the caller's retry key; the approval is bound to the operation, the caller and the target, which the log signs.
+3. For an action the log itself applies (revoke, role, invite, policy, admit), the check is in `apply`, on every node, and the signatures are in the same log. A peer applying an entry sees the entry, not the request, so for these the approval binds the ordered list of entries the rpc writes (log entries are signed by the node's own delegated admin key, with the caller only a field: `src/identity/invites.go:73-82`, `snapshot.go:670`). A compromised gateway cannot get the entry accepted without them. For an action on one gateway's own files (`RemoveRepository`, `Function.Remove`, `RemoveTask`) and for `UpdateSettings`, which writes the gateway's saved settings file (`src/settings/settings.go:192`), only that gateway enforces it, and the used-approval entry is the shared record. Said plainly: co-signing protects against a stolen admin session or a hostile caller; it cannot protect a machine from its own root user. The apply path of each rpc is in RFC 0050.
 
-Offline: the log is replicated and hash-chained; a peer that has the entries needs no one else. After a restart the snapshot is rebuilt from the log (`snapshot.go`) and the used-key record is on disk. Fail closed: a peer that cannot show a log head newer than the approval's opening entry, or whose lease check fails, refuses.
+Offline: the log is replicated and hash-chained; a peer that has the entries needs no one else. After a restart the snapshot is rebuilt from the log (`snapshot.go`), which holds the used approvals. Fail closed: a peer that cannot show a log head newer than the approval's opening entry, or whose lease check fails, refuses.
 
 Revocation between approval and use: an approver's key revoked after it signed. Rule (proposed): the approvals count at the time of the use, so a revoked key's signature is dropped when the snapshot shows the revocation; with a 24-hour life this window is small.
 
@@ -135,20 +138,13 @@ Standard: RFC 9591 (IETF, June 2024) defines the signing protocol; it does not s
 
 ### 4.1a Code the owner can license for C
 
-An existing internal Pedersen DKG implementation, whose copyright the owner holds and which the owner licenses to ahto under Apache-2.0 (decision of 2026-12-11), wraps kyber's Pedersen DKG (deals, responses, justifications, epochs) and a threshold BLS signer on BLS12-381 built on kyber's `tbls`. Option C can start from that code instead of from kyber's examples. Read on 2026-12-11, its limits are:
-
-- no test file in its DKG package;
-- a TODO in it says the DKG messages are not signed (an attacker on the transport could forge deals; ahto would sign them with the node key and carry them in the log or over an authenticated stream);
-- it builds against a pre-release kyber v4 (a 2024 pseudo-version, with a local `replace` in its module file), not the v4.0.2 tag;
-- it is shaped for a validator or staking set (participants, epochs, an indexer), which ahto does not have; the approver set of RFC 0050 would replace it.
-
-So it saves the wiring of the DKG rounds and the BLS aggregation, not the review, the tests, the signed transport or the audit. It does not change the comparison below: the costs of C are in the protocol, not in the typing.
+An existing internal Pedersen DKG implementation, which the owner licenses to ahto under Apache-2.0 (decision of 2026-12-11), could be a starting point for option C instead of kyber's examples. It was read on 2026-12-11; nothing about it is described here beyond that. Whatever its state, it would need, before any use in ahto: its own tests, signed DKG messages (ahto would sign them with the node key and carry them in the log or over an authenticated stream), a pinned released kyber tag, and an independent review. It does not change the comparison below: the costs of C are in the protocol, not in the typing.
 
 ### 4.2 The comparison
 
 | Question | A: new kind on k-of-n Ed25519 | B: FROST Ed25519 + DKG | C: Pedersen DKG + threshold BLS |
 |---|---|---|---|
-| New crypto | none | threshold Schnorr, DKG, nonce state | pairings, threshold BLS, DKG |
+| New crypto | no new primitive; new verification code (approver set of credential keys, one helper over three key types, a WebAuthn approval challenge) | threshold Schnorr, DKG, nonce state | pairings, threshold BLS, DKG |
 | Library | standard library, existing code | bytemare/frost + dkg, no tag, no audit | kyber v4.0.2, MPL-2.0, self-declared unaudited |
 | cgo / one binary (ADR 0008) | none | none (pure Go); the audited Rust one would need cgo or FFI | none expected: kyber's bls12381 backends are Go (circl, gnark, kilic); to confirm with a build in `ahto_light` |
 | What a verifier needs | the k signatures, the approver keys from the log | one 32-byte group key; the signature is a plain Ed25519 one, `crypto/ed25519` verifies it | a BLS12-381 group key (a new `KeyType`, a log reader bump) and a pairing verifier |
@@ -161,7 +157,7 @@ So it saves the wiring of the DKG rounds and the BLS aggregation, not the review
 | Compromised share | one key of n; replace it | one share; collusion with k-1 others breaks it; rotation needs everyone online | same |
 | Phone approval | a passkey or a device key signs the digest (P-256 is a log key type) | the share must live in the app's storage as software; no secure enclave does FROST arithmetic | same, plus BLS arithmetic in the app |
 | Key types | any the log has: Ed25519, P-256, ML-DSA-65 | Ed25519 only; not post-quantum | BLS12-381 only; not post-quantum |
-| Formal spec (RFC 0036) | extend `GuardianQuorum.tla` by one kind; same actors, same states, small | a new spec for DKG, rounds, nonces, complaints; TLC cannot check cryptography, so only the protocol around it | same |
+| Formal spec (RFC 0036) | extend `GuardianQuorum.tla` by one kind with its own invariants (persons, single use, a set change that keeps requests; `NoQuorumOutlivesSet` does not hold for it) | a new spec for DKG, rounds, nonces, complaints; TLC cannot check cryptography, so only the protocol around it | same |
 | Failure when a share is lost and k are not left | the set is changed by guardians (recovery path, RFC 0014) | the group key is unrecoverable; the network must re-found trust | same |
 
 ### 4.3 What B and C buy that A does not
@@ -179,14 +175,14 @@ So it saves the wiring of the DKG rounds and the BLS aggregation, not the review
 
 ## 5. Phases
 
-1. Phase 1 (RFC 0050): option A. The option `needs_cosign`, the approver set, the log kind, the gate in `Authorize`, the CLI, the web pages, phone approval by passkey. Visible to a user at once: "this needs 2 of 3 approvers".
-2. Phase 2 only on a trigger, a spike first (no production use of the library): any of (a) a verifier outside the log needs one key, (b) more than 32 approvers, (c) the owner wants who-approved hidden, (d) an audit of a Go library exists. Then B first if the key must stay Ed25519, C if asynchronous signing matters more.
-3. Why DKG need not come first: it solves "who holds the key", a question A does not ask; phase 1 changes no key. A later DKG fits behind the same request and the same single-use rule: the payload stays, only the signature check changes from "k signatures" to "one group signature".
+1. Phase 1 (RFC 0050): option A. The option `needs_cosign`, the spec, the approver set, the log kinds, the gate in `authorize` after the grant check on both call paths, the CLI, the web pages, phone approval by passkey. Visible to a user at once: "this needs 2 of 3 approvers".
+2. Phase 2 only on a trigger, a spike first (no production use of the library): any of (a) a verifier outside the log needs one key, (b) more than 32 approvers, (c) an audit of a Go library exists. Hiding who approved is not a trigger: it conflicts with accountability and is a question for the owner (RFC 0050, open question 3). Then B first if the key must stay Ed25519, C if asynchronous signing matters more.
+3. Why DKG need not come first: it solves "who holds the key", a question A does not ask; phase 1 adds no key class. A later DKG fits behind the same request and the same single-use rule: the payload stays, only the signature check changes from "k signatures" to "one group signature".
 
 ## 6. Duplicates found while reading (to fold, not copied)
 
 1. Two threshold counts: `Quorum.complete` (`src/p2p/quorum.go:460`, list of signers) and `VerifyCert` (`src/p2p/epoch.go`, signer bitmap). RFC 0050 uses the first; folding the bitmap into the same helper is a follow-up.
-2. `signQuorum` and `signRekey` (`quorum.go:420` and `:561`) check a signature against a payload in two places, and `Service.RekeyCA` (`src/identity/guardians.go:488`) checks it a third time before it writes the entry. The new kind must call one helper.
+2. `signQuorum` and `signRekey` (`quorum.go:420` and `:561`) check a signature against a payload in two places, and `Service.RekeyCA` (`src/identity/guardians.go:488`) checks it a third time before it writes the entry, all with `ed25519.Verify`; the log's own `VerifyKey` (`logv2.go:413`) already checks all three key types. The new kind must call one helper over `VerifyKey`.
 3. Tagged payload encoders in several framings: `Quorum.Payload`, `NewCert` (`epoch.go`), the invite and grant messages (`cli/p2p_invite.go:405`, `cli/p2p_grant.go:182`), the bundle domain (`src/bundle/bundle.go:163`). A shared small encoder would remove the drift; not part of phase 1.
 4. Two ways a guardian signs: `Guardian.SignQuorum` (`authority/guardian.go:89`, offline or by CLI, then `SignQuorumRequest` through a session) and the libp2p co-sign of `authority/cosign.go`, which signs only certificate renewals. No approval path over libp2p exists for quorum requests; RFC 0050 does not add one.
 5. No second approval path exists for ordinary actions. `ApproveProbe` is a human click, not a signature; it stays.
@@ -194,8 +190,9 @@ So it saves the wiring of the DKG rounds and the BLS aggregation, not the review
 ## 7. Not proven
 
 - No code ran. Nothing here was measured: signature sizes of B and C are from the schemes, not from a build.
+- The security read of 2026-12-11 checked the first draft against origin/main; this revision was corrected by reading the code again, not by a second reader. The apply path of each rpc, gRPC and MCP routing, the in-process callers and the spec were read for the revision (RFC 0050, "Security read 2026-12-11"); nothing was run.
 - That kyber builds in `ahto_light` with `CGO_ENABLED=0` is expected from its Go backends, not tried.
 - That a passkey assertion can be verified as an approval signature over the digest is expected from the existing sign-in verification (`VerifySignIn`) and the log's P-256 key type, not tried.
-- The internal DKG code of 4.1a was read, not built or run.
+- The internal DKG implementation of 4.1a was read, not built or run.
 - No audit exists for the Go libraries; none was searched beyond their READMEs and repositories on 2026-12-11.
-- The rpc list is from names and comments; a method that writes through a different path (the CLI-only commands of 1.5) is listed, not exhaustively audited.
+- The rpc list is from names, comments and the apply path of each (RFC 0050); `CreateInvite` was missing from the first list and was found in the read. A method that writes through a different path (the CLI-only commands of 1.5, the light CLI) is listed, not exhaustively audited.
