@@ -500,7 +500,7 @@ run = 'if [ -n "${CI:-}" ] || [ -n "${MISE_JOBS:-}" ]; then exec mise run check:
 
 [tasks."check:all"]
 description = "The tasks of `check`, started at once with mise's jobs setting (use `check`, which caps the jobs off CI)"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "sdk:ts:test", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, the light build guard, then the build"

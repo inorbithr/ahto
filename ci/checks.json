@@ -52,6 +52,7 @@
     {"name": "sandbox:live-check:test", "run": "mise run sandbox:live-check:test", "inputs": ["scripts/sandbox-live-check.sh", "scripts/sandbox-live-check-test.sh", "mise.toml"]},
     {"name": "deploy:wait:test", "run": "mise run deploy:wait:test", "inputs": ["scripts/wait-ready.sh", "scripts/wait-ready-test.sh", "scripts/deploy.sh", "mise.toml"]},
     {"name": "release:test", "run": "mise run release:test", "inputs": ["scripts/release-sums.sh", "scripts/release-sums-test.sh", "scripts/release-notes.sh", "scripts/release-notes-test.sh", "docs/releases", "scripts/assets.txt", "scripts/verify-sums.sh", "scripts/verify-sums-test.sh", "scripts/gate.sh", "scripts/gate-test.sh", "scripts/winget.sh", "scripts/winget-test.sh", "scripts/winget", "scripts/lib/msi.sh", "scripts/lib/sums.sh", "scripts/formula.sh", "scripts/tap.sh", "scripts/tap-test.sh", "scripts/checktag.sh", "scripts/assets.txt", ".github/workflows/release.yml", "mise.toml"]},
+    {"name": "sdk:ts:test", "run": "MISE_DISABLE_TOOLS= mise run sdk:ts:test", "inputs": ["sdk/ts", "mise.toml", "mise.lock"], "no_image": true},
     {"name": "merge-markers", "run": "mise run merge-markers", "inputs": ["."], "salt": "commit", "no_image": true},
     {"name": "ui", "run": "MISE_DISABLE_TOOLS= mise run ui:ci", "inputs": ["ui/app", "README.md", "docs", "mise.toml", "mise.lock"], "no_image": true},
     {"name": "secrets","run": "mise run secrets", "inputs": ["."], "salt": "commit", "no_image": true}
