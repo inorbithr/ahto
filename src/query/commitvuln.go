@@ -27,6 +27,15 @@ const (
 // Kinds lists the kinds of finding.
 var Kinds = []string{KindDependency, KindCommit, KindSecret, KindDangerous, KindSensitive}
 
+// GradedKinds are the kinds the grade counts: every kind but the dangerous calls, which are
+// listed and not graded. It is derived from Kinds, so a new kind is graded unless it is
+// excluded here. GetPosture's graded_* fields, ListFindings' graded view, Finding.Graded and
+// Grade all read this one list, so their totals cannot differ.
+var GradedKinds = slices.DeleteFunc(slices.Clone(Kinds), func(k string) bool { return k == KindDangerous })
+
+// IsGradedKind says whether findings of the kind count toward the grade.
+func IsGradedKind(kind string) bool { return slices.Contains(GradedKinds, kind) }
+
 // CodeKinds are the kinds a code scan (ScanCode) finds.
 var CodeKinds = []string{KindSecret, KindDangerous, KindSensitive}
 

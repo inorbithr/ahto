@@ -534,8 +534,9 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		out.Manifests = append(out.Manifests, &securityv1.Manifest{Path: m.Path, Ecosystem: m.Ecosystem,
 			Dependencies: int64(m.Dependencies), Error: m.Error})
 	}
-	bySev, byKind, byAside := map[string]int64{}, map[string]int64{}, map[string]int64{}
-	for r, n := range query.AsideByReason(a.Findings) { // the CLI's posture counts with the same helper
+	bySev, byKind, byAside, byGraded := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
+	graded := query.FindingFilter{Kinds: query.GradedKinds} // ListFindings' kind rule, so the two agree
+	for r, n := range query.AsideByReason(a.Findings) {     // the CLI's posture counts with the same helper
 		byAside[r] = int64(n)
 		out.Aside += int64(n)
 	}
@@ -548,6 +549,13 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		}
 		bySev[f.Severity]++
 		byKind[f.Kind]++
+		if graded.KeepKind(&f) {
+			out.GradedFindings++
+			byGraded[f.Severity]++
+			if f.Fixable() {
+				out.GradedFixable++
+			}
+		}
 		if v := f.VEX; v != nil && out.Vex != nil {
 			switch {
 			case v.Lapsed:
@@ -572,6 +580,7 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		}
 	}
 	out.BySeverity, out.ByKind, out.AsideByReason = severityFacets(bySev), kindFacets(byKind), countFacets(byAside)
+	out.GradedBySeverity = severityFacets(byGraded)
 	out.Advisories = int64(len(ids))
 	out.OldestOpenPublished = microsOpt(oldest)
 	dc := &securityv1.DependencyCounts{Total: int64(len(a.Packages))}

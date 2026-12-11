@@ -31,7 +31,7 @@ func TestRefusalReasons(t *testing.T) {
 		want string
 		text string
 	}{
-		{"remote write", errRemoteWrite, ReasonRemoteWrite, "refuses writes from other machines"},
+		{"remote write", errRemoteWrite, ReasonRemoteWrite, "every write needs the gateway's write token"},
 		{"write token", errWriteToken, ReasonWriteToken, "needs the gateway's write token"},
 		{"folder on remote", ReasonStatus(codes.PermissionDenied, ReasonFolderOnRemote, "a folder", nil), ReasonFolderOnRemote, "a folder"},
 		{"unrelated", other, "", "not for you"},
