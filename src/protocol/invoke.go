@@ -64,7 +64,9 @@ type Stream struct {
 // local: a proxy on the same machine forwards every caller from a loopback socket. Neither
 // a loopback peer nor a peer in protocol.trusted_proxies opens a write: the gateway cannot
 // see whether a proxy authenticated the caller. With no write token such a gateway refuses
-// every write (New refuses to start it while a write rpc is listed).
+// every write (New refuses to start it while a write rpc is listed). On such a gateway a
+// read-only rpc that runs code the caller sends (RunsCallerCode) passes this gate too; it is
+// not in openWrites, so a gateway without a token still starts and refuses it per call.
 func (g *Gateway) allowWrite(c *Caller) error {
 	if g.opts.Authorize != nil || c == nil {
 		return nil
@@ -129,7 +131,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
 	}
-	if !ChangesNothing(rpc, req, g.opts.Builtin) {
+	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
 		if err := g.allowWrite(CallerOf(ctx)); err != nil {
 			return nil, err
 		}

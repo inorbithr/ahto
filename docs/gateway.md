@@ -599,6 +599,8 @@ as before. With no `protocol.write_token` set, `ahto serve` mints one at the fir
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
 container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
 the token and has no field to enter it, so with sign-in off a browser reads only.
+`function.Test` is read-only (it keeps nothing) but runs the module the caller sends, so on
+such a gateway it needs the token too; a public gateway refuses it either way.
 
 A program that builds the gateway without the CLI (`protocol.New`) and gives it no write token
 does not start while it lists a write rpc: the start fails and names the open rpcs and the fixes

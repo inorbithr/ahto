@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,8 +22,12 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/function/functiontest"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -137,6 +142,7 @@ func (w writeCall) over(t *testing.T, surface, base string, client *http.Client,
 // protocol.allow_remote on, sign-in off and testWriteToken (unless the env names another:
 // with allow_remote and sign-in off the gateway starts only with one, atlas/adr/0071),
 // behind a TLS server for gRPC. A remote caller's socket is peerRemote, otherwise loopback.
+// env["PUBLIC"] is AHTO_PUBLIC (off when unset).
 func serveWrites(t *testing.T, env map[string]string, remote bool, check func(base string, client *http.Client)) {
 	t.Helper()
 	serveWritesGateway(t, env, remote, func(_ *protocol.Gateway, base string, client *http.Client) { check(base, client) })
@@ -156,7 +162,7 @@ func serveWritesGateway(t *testing.T, env map[string]string, remote bool, check 
 		t.Setenv(EnvPrefix+k, v)
 	}
 	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
-	runGateway(t, nil, "", func(g *protocol.Gateway) {
+	runGateway(t, nil, env["PUBLIC"], func(g *protocol.Gateway) {
 		h := g.Router()
 		if remote {
 			h = remoteOnly(h)
@@ -203,7 +209,7 @@ func TestRemoteWritesEveryRpc(t *testing.T) {
 		var walked, viaGRPC int
 		paths := map[string]bool{}
 		for _, rpc := range g.Rpcs() {
-			if protocol.ReadOnly(rpc) {
+			if protocol.ReadOnly(rpc) && !protocol.RunsCallerCode(rpc) { // function.Test runs caller code: gated too
 				continue
 			}
 			w := writeCall{class: rpc.Name, method: http.MethodPost, body: `{}`, tool: rpc.Tool, grpc: rpc.FullMethod()}
@@ -497,4 +503,65 @@ func TestInstallDefaultsStartClosed(t *testing.T) {
 			})
 		})
 	}
+}
+
+// functionTestBody is a FunctionService.Test request over REST: the todo_count example,
+// uploaded with its manifest, over no rows. It changes nothing and runs caller-supplied wasm.
+func functionTestBody(t *testing.T) string {
+	t.Helper()
+	const example = "../examples/functions/todo_count"
+	m, err := os.ReadFile(filepath.Join(example, function.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := protojson.Marshal(&functionv1.TestRequest{
+		Source: &functionv1.TestRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: functiontest.Module(t, example)}},
+		Rows:   &functionv1.Batch{Columns: []*functionv1.Column{{Name: "blob_oid", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// function.Test is read-only but runs the wasm the caller sends (protocol.RunsCallerCode),
+// so with allow_remote on and sign-in off it needs the write token like a write: an
+// untokened remote caller is refused with remote_write, one with the token runs it. A public
+// gateway still refuses it, with the token too (the function service's public refusal).
+func TestRemoteFunctionTestNeedsToken(t *testing.T) {
+	body := functionTestBody(t)
+	call := func(t *testing.T, base string, c *http.Client, token string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/functions:test", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Ahto-Write", token)
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		out, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(out)
+	}
+	t.Run("not public", func(t *testing.T) {
+		serveWrites(t, nil, true, func(base string, c *http.Client) {
+			if code, out := call(t, base, c, ""); code != http.StatusForbidden || !strings.Contains(out, protocol.ReasonRemoteWrite) {
+				t.Errorf("untokened remote function.Test answered %d %s, want 403 %s", code, out, protocol.ReasonRemoteWrite)
+			}
+			if code, out := call(t, base, c, testWriteToken); code != http.StatusOK || !strings.Contains(out, `"status":"ok"`) {
+				t.Errorf("function.Test with the write token answered %d %s, want 200 and a run with status ok", code, out)
+			}
+		})
+	})
+	t.Run("public", func(t *testing.T) {
+		serveWrites(t, map[string]string{"PUBLIC": "true"}, true, func(base string, c *http.Client) {
+			for _, tok := range []string{"", testWriteToken} {
+				if code, out := call(t, base, c, tok); code != http.StatusForbidden {
+					t.Errorf("public function.Test (token %q) answered %d %s, want 403", tok, code, out)
+				}
+			}
+		})
+	})
 }

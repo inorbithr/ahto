@@ -219,3 +219,51 @@ check lets the socket through and holds the forwarded call), src/identity/author
 `TestWriteTokenNotKept`. Tests that send a forwarding header to a gateway now run it with
 `allow_remote` (src/protocol/limit_test.go `serveBehindProxy`, discovery_test.go, ui_test.go).
 
+## Update 2026-12-11 (fourth): read-only rpcs that run caller code, and the peer paths
+
+Asked: the final review of the third update found that `FunctionService.Test` is marked
+read-only (it keeps nothing) but compiles and runs the wasm module the caller sends, or one it
+downloads from a URL the caller names (`TestRequest.fetch`). On a gateway with `allow_remote`
+on, sign-in off and not public, an anonymous remote caller could run code through it without
+the write token. Also asked: say how peer runs and the direct p2p channels relate to this rule,
+and check every other read-only rpc for the same class.
+
+Decided and built:
+
+- `protocol.RunsCallerCode` (src/protocol/mcpbuiltin.go) names the read-only rpcs that run code
+  the caller sends; today only `FunctionService.Test`. `Invoke` (src/protocol/invoke.go) sends
+  such a call through `allowWrite` when `allow_remote` is on, so with sign-in off it needs the
+  write token like a write and is refused with `remote_write` without it. A loopback gateway
+  without `allow_remote` is unchanged. A public gateway still refuses it (the function service's
+  public refusal, with the token too).
+- Chosen over dropping the read-only mark of `Test`: that mark is read by the MCP tool hints
+  (`readOnlyHint`), the keyed-write store (src/protocol/limit.go), the grants document, the
+  identity journal (src/identity/authorize.go) and the public-mode check of a visitor; changing
+  it would change all of those for one gate. `Test` is not in `openWrites`, so a gateway
+  without a token still starts and refuses it per call.
+- The sweep of every other read-only rpc (a GET route, `NO_SIDE_EFFECTS`, or a `read_only`
+  tool hint) for the same class: runs caller-supplied code, fetches a caller-chosen URL, or
+  spends budget or CPU on caller input beyond a read.
+  - `RunQuery` and `StreamQuery` (client SQL): not the same class. The engine is locked down
+    (src/query/browse.go `LockDown`: no files outside the lake, no network, configuration
+    locked), the statement is one non-recursive `SELECT` or `WITH`, at most 60 s, under the
+    query memory cap. It reads only what the other reads expose; it is the read surface the
+    rule keeps open, and public mode serves it too.
+  - `ExportAuditEvents` (and `ListAuditEvents`): not open. The identity service answers it to a
+    signed-in admin only (src/identity/audit.go, `signedIn`); with sign-in off nobody can call it.
+  - `CheckUpdate`: asks GitHub at a fixed address at most once an hour; the caller picks
+    nothing. Public mode refuses it.
+  - The rest (the source, security, deps, task, debug, p2p, agent and settings reads, `Watch`,
+    `GetSyntax`, `PlanTasks`, `Search`) read the lake or this node's own state with the
+    caller's arguments as filters; none runs caller code or fetches a caller URL.
+- Peer paths: a peer run goes over the other peer's normal gRPC gateway (`dialPeer`,
+  src/agent/dispatch.go), so it meets that gateway's guard, write gate and authorization;
+  `Dispatch` itself needs a signed-in admin of the network (the same file, the `MDPerson`
+  check). The direct p2p channels carry no gateway calls: the membership sync admits a peer by
+  the member policy, asked again on every read and write (src/p2p/node.go, `handleSync`), and
+  the authority channel serves voters only (src/p2p/authority/transport.go).
+
+Tests (Mac, 2026-12-11): cli/remote_write_test.go `TestRemoteFunctionTestNeedsToken` (through
+the HTTP handler: an untokened remote `function.Test` is 403 `remote_write`, with the token it
+runs and answers status ok, a public gateway refuses it with and without the token; it fails
+without the change). `TestRemoteWritesEveryRpc` now walks the `RunsCallerCode` rpcs too.
