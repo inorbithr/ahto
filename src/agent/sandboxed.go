@@ -64,6 +64,12 @@ const (
 	maxCommand  = 2 << 10
 )
 
+// stoppedCollectTimeout bounds collecting the diff of a run that was stopped on request: the
+// guest may have stalled (that is often why it is stopped), and a second cancel cannot
+// escalate while the run waits. Past it the run ends cancelled without its patch. It is the
+// whole collect step, its copy-outs included, not each command (RFC 0030, C).
+var stoppedCollectTimeout = 30 * time.Second
+
 // sandboxRun is one run of the claude CLI in a sandbox, for another peer (RFC 0030).
 type sandboxRun struct {
 	prov         sandbox.Provider
@@ -163,12 +169,31 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 			r.phases.Done = time.Now()
 		}
 	}()
-	tree, err := r.fetch(ctx, r.repo, r.commit)
+	// sctx is the context of the steps a stop request ends alone: the tree, the boot, the
+	// copy-in and the agent's command. The run's own context is for the caller leaving: that
+	// one kills the run with no patch.
+	sctx := ctx
+	if r.stop != nil {
+		var scancel context.CancelFunc
+		sctx, scancel = context.WithCancel(ctx)
+		defer scancel()
+		defer context.AfterFunc(r.stop, scancel)()
+	}
+	// early ends a run that was stopped before the agent started, with nothing to collect;
+	// any other failure of the setup is the run's error.
+	early := func(err error) (string, *int, error) {
+		if ctx.Err() == nil && r.stopped() {
+			em.send(Event{Kind: EventCancelled, Text: "stopped on request before the agent started; no patch"})
+			return "", nil, nil
+		}
+		return "", nil, err
+	}
+	tree, err := r.fetch(sctx, r.repo, r.commit)
 	if r.phases != nil {
 		r.phases.lap(&r.phases.Fetch, &lapAt)
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("fetching %s at %s: %w", git.Redact(r.repo), r.commit, err)
+		return early(fmt.Errorf("fetching %s at %s: %w", git.Redact(r.repo), r.commit, err))
 	}
 	if int64(len(tree)) > maxCopy {
 		return "", nil, fmt.Errorf("the tree of %s is %d bytes, over the sandbox's %d", r.commit, len(tree), maxCopy)
@@ -217,7 +242,7 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 	if !local {
 		listed = []string{modelHost}
 	}
-	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
+	sb, err := r.prov.Create(sctx, sandbox.Spec{Egress: &sandbox.Egress{
 		Hosts: slices.Concat(listed, r.hosts),
 		Route: gateRoute,
 		Report: func(host string, _ uint16, allowed bool) {
@@ -241,18 +266,18 @@ func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error)
 		if errors.Is(err, sandbox.ErrHostFull) {
 			return "", nil, hostFullStatus(err)
 		}
-		return "", nil, fmt.Errorf("sandbox: %w", err)
+		return early(fmt.Errorf("sandbox: %w", err))
 	}
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		_ = sb.Destroy(dctx)
 	}()
-	if err := sb.CopyIn(ctx, guestTree, tree, 0o644); err != nil {
-		return "", nil, fmt.Errorf("copying the tree in: %w", err)
+	if err := sb.CopyIn(sctx, guestTree, tree, 0o644); err != nil {
+		return early(fmt.Errorf("copying the tree in: %w", err))
 	}
-	if err := sb.CopyIn(ctx, guestPrompt, []byte(r.task.Prompt), 0o644); err != nil {
-		return "", nil, fmt.Errorf("copying the prompt in: %w", err)
+	if err := sb.CopyIn(sctx, guestPrompt, []byte(r.task.Prompt), 0o644); err != nil {
+		return early(fmt.Errorf("copying the prompt in: %w", err))
 	}
 
 	// A clean checkout of the commit at /work, committed so the diff has a base.
@@ -266,8 +291,8 @@ printf 'lost+found\n' >> .git/info/exclude
 git add -A
 git commit -q --no-verify --allow-empty -m base
 git rev-parse HEAD`
-	if err := r.exec(ctx, sb, []string{"/bin/sh", "-c", setup}, gitEnv, setupTimeout, &out); err != nil {
-		return "", nil, fmt.Errorf("unpacking the tree: %w", err)
+	if err := r.exec(sctx, sb, []string{"/bin/sh", "-c", setup}, gitEnv, setupTimeout, &out); err != nil {
+		return early(fmt.Errorf("unpacking the tree: %w", err))
 	}
 	base := strings.TrimSpace(out.String())
 	if _, _, err := git.ParseOID(base); err != nil {
@@ -277,15 +302,7 @@ git rev-parse HEAD`
 	if r.phases != nil {
 		r.phases.lap(&r.phases.CopyIn, &lapAt)
 	}
-	// The agent's command runs on a context a stop request ends alone.
-	actx := ctx
-	if r.stop != nil {
-		var acancel context.CancelFunc
-		actx, acancel = context.WithCancel(ctx)
-		defer acancel()
-		defer context.AfterFunc(r.stop, acancel)()
-	}
-	text, code, commands, runErr := r.agentRun(ctx, actx, sb, em)
+	text, code, commands, runErr := r.agentRun(ctx, sctx, sb, em)
 	if r.phases != nil {
 		r.phases.lap(&r.phases.Agent, &lapAt)
 	}
@@ -303,7 +320,13 @@ git rev-parse HEAD`
 		return text, code, errors.Join(runErr, err)
 	}
 
-	// What the agent changed, against the base even when it committed.
+	// What the agent changed, against the base even when it committed. A stopped run has a
+	// short bound for the whole step (stoppedCollectTimeout), so a stalled guest cannot hold it.
+	if stopped {
+		var ccancel context.CancelFunc
+		ctx, ccancel = context.WithTimeout(ctx, stoppedCollectTimeout)
+		defer ccancel()
+	}
 	out.Reset()
 	collect := `set -e
 git add -A

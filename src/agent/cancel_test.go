@@ -546,3 +546,273 @@ func TestSandboxedStopAndLeave(t *testing.T) {
 		t.Error("the sandbox is left")
 	}
 }
+
+// sandboxedRun runs a sandboxed run on box with the given stop and run contexts, and
+// answers what it sent.
+func sandboxedRun(t *testing.T, stop, ctx context.Context, box *fakeBox) (Result, error) {
+	t.Helper()
+	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
+	a, _ := srv.reg.Get(Claude)
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Collect(context.Background(), sandboxed(ctx, sandboxRun{prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"}, stop: stop}))
+}
+
+// eventKindList is the kinds of a result's events, comma separated.
+func eventKindList(res Result) string {
+	var kinds []string
+	for _, e := range res.Events {
+		kinds = append(kinds, e.Kind)
+	}
+	return strings.Join(kinds, ",")
+}
+
+// A stop that comes during the boot or the copy-in ends the run at once, not when the agent
+// would have started: cancelled and done, no patch, the sandbox destroyed. The hooks wait for
+// the call's context, so they only return if the stop reaches the setup (RFC 0030, C).
+func TestSandboxedStopDuringSetup(t *testing.T) {
+	stall := func(started chan<- struct{}) func(context.Context) error {
+		var once sync.Once
+		return func(ctx context.Context) error {
+			once.Do(func() { close(started) })
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
+	for _, c := range []struct {
+		name string
+		set  func(b *fakeBox, hook func(context.Context) error)
+	}{
+		{"boot", func(b *fakeBox, h func(context.Context) error) { b.createHook = h }},
+		{"copy-in", func(b *fakeBox, h func(context.Context) error) { b.copyInHook = h }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			started := make(chan struct{})
+			box := &fakeBox{}
+			c.set(box, stall(started))
+			stopCtx, stop := context.WithCancel(context.Background())
+			go func() { <-started; stop() }()
+			type out struct {
+				res Result
+				err error
+			}
+			done := make(chan out, 1)
+			go func() { res, err := sandboxedRun(t, stopCtx, context.Background(), box); done <- out{res, err} }()
+			select {
+			case o := <-done:
+				if got := eventKindList(o.res); got != "cancelled,done" || o.err != nil {
+					t.Errorf("events %s, error %v", got, o.err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the stop was not seen during the setup")
+			}
+			if c.name == "copy-in" && !box.destroyed {
+				t.Error("the sandbox is left")
+			}
+			if slices.Contains(box.order, "collect") {
+				t.Error("a run stopped before the agent collected a patch")
+			}
+		})
+	}
+}
+
+// A guest that stalls the diff's collection after a stop holds the run for
+// stoppedCollectTimeout only: it then ends cancelled with an event that the patch was lost.
+func TestSandboxedStopCollectBound(t *testing.T) {
+	old := stoppedCollectTimeout
+	stoppedCollectTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { stoppedCollectTimeout = old })
+	box, started := blockingBox()
+	box.collectHook = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	stopCtx, stop := context.WithCancel(context.Background())
+	go func() { <-started; stop() }()
+	begin := time.Now()
+	res, err := sandboxedRun(t, stopCtx, context.Background(), box)
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Errorf("the stalled collect held the run for %s", d)
+	}
+	if got := eventKindList(res); got != "cancelled,done" || err != nil {
+		t.Fatalf("events %s, error %v", got, err)
+	}
+	if !strings.Contains(res.Events[0].Text, "the partial patch was not kept") {
+		t.Errorf("the cancelled event does not say the patch was lost: %q", res.Events[0].Text)
+	}
+	if !box.destroyed {
+		t.Error("the sandbox is left")
+	}
+}
+
+// settle makes the cancel final: a stop that hears "the run ended first" before the recorder
+// settled takes the cancel back, after it does not (the run is then cancelled in the row and
+// in every read of it).
+func TestLiveRunSettleClosesTheWindow(t *testing.T) {
+	ended := protocol.ReasonStatus(codes.NotFound, ReasonDispatchNotFound, "ended", nil)
+	for _, c := range []struct{ settleFirst, want bool }{{false, false}, {true, true}} {
+		l := &liveRun{id: "r", cancel: func() {}}
+		l.setPeerStop(func(context.Context) error {
+			if c.settleFirst && !l.settle() {
+				t.Error("settle did not see the cancel")
+			}
+			return ended
+		})
+		if !l.request() {
+			t.Fatal("first request not taken")
+		}
+		l.stop(time.Second)
+		if got := l.settle(); got != c.want {
+			t.Errorf("settled first %v: cancel kept %v, want %v", c.settleFirst, got, c.want)
+		}
+		// Whatever settle read stays the answer, however often it is asked.
+		for range 3 {
+			if l.settle() != c.want {
+				t.Fatal("a settled cancel changed")
+			}
+		}
+	}
+}
+
+// Two cancels, one after the other and at once, stop the run once: one cancel row, one ask
+// to the peer, the answer after the end is the row as it is.
+func TestCancelTwice(t *testing.T) {
+	p := &slowPeer{finish: make(chan struct{})}
+	caller, st := newCaller(t, p, 0)
+	c := dial(t, caller)
+	id, stream, _ := startRun(t, c, "p-admin", &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit})
+	accepted(t, stream)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := c.CancelRun(asPerson(context.Background(), "p-admin"), &agentv1.CancelRunRequest{Id: id}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if r := waitFinal(t, st, id); r.State != runs.Cancelled {
+		t.Fatalf("row %+v", r)
+	}
+	_, _ = drain[*agentv1.RunResponse](stream)
+	again, err := c.CancelRun(asPerson(context.Background(), "p-admin"), &agentv1.CancelRunRequest{Id: id})
+	if err != nil || again.GetRun().GetState() != "cancelled" || again.GetStopping() {
+		t.Errorf("a cancel after the end: %v %v", again, err)
+	}
+	p.mu.Lock()
+	asked := p.cancelled
+	p.mu.Unlock()
+	if asked != 1 {
+		t.Errorf("the peer was asked %d times", asked)
+	}
+	_, evs := eventKinds(t, c, id)
+	n := 0
+	for _, e := range evs {
+		if e.GetKind() == RunEventCancel {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d cancel rows, want 1", n)
+	}
+}
+
+// A cancel of a run that is already final (finished, failed, cancelled) answers the row as it
+// is and changes nothing: no cancel row, no new event, the state and the end stay.
+func TestCancelFinalRun(t *testing.T) {
+	g, srv, st := newGated(t, "the answer")
+	c := dial(t, srv)
+	idOK, _, _ := startRun(t, c, "p1", &agentv1.RunRequest{Prompt: "go"})
+	g.release()
+	waitFinal(t, st, idOK)
+	g2, srv2, st2 := newGated(t, "x")
+	g2.fail = true
+	c2 := dial(t, srv2)
+	idBad, _, _ := startRun(t, c2, "p1", &agentv1.RunRequest{Prompt: "go"})
+	g2.release()
+	waitFinal(t, st2, idBad)
+	_, srv3, st3 := newGated(t, "never")
+	c3 := dial(t, srv3)
+	idCut, _, _ := startRun(t, c3, "p1", &agentv1.RunRequest{Prompt: "go"})
+	if _, err := c3.CancelRun(asPerson(context.Background(), "p1"), &agentv1.CancelRunRequest{Id: idCut}); err != nil {
+		t.Fatal(err)
+	}
+	waitFinal(t, st3, idCut)
+	for _, x := range []struct {
+		c    agentv1.AgentServiceClient
+		st   *runs.Store
+		id   string
+		want runs.State
+	}{{c, st, idOK, runs.Finished}, {c2, st2, idBad, runs.Failed}, {c3, st3, idCut, runs.Cancelled}} {
+		before, _ := x.st.Get(context.Background(), x.id)
+		k, _ := eventKindsAs(t, x.c, "p1", x.id)
+		for range 2 {
+			resp, err := x.c.CancelRun(asPerson(context.Background(), "p1"), &agentv1.CancelRunRequest{Id: x.id})
+			if err != nil || resp.GetRun().GetState() != string(x.want) || resp.GetStopping() {
+				t.Errorf("cancel of a %s run: %v %v", x.want, resp, err)
+			}
+		}
+		after, _ := x.st.Get(context.Background(), x.id)
+		if after.State != x.want || after.Error != before.Error || !after.EndedAt.Equal(before.EndedAt) {
+			t.Errorf("a cancel changed a %s run: %+v -> %+v", x.want, before, after)
+		}
+		if k2, _ := eventKindsAs(t, x.c, "p1", x.id); k2 != k {
+			t.Errorf("a cancel of a %s run changed its log: %s -> %s", x.want, k, k2)
+		}
+	}
+}
+
+// A cancel that races the natural end of a local run lands on one of two ends, never a mix:
+// finished (the answer, no cancel) or cancelled (a cancelled event, no finished row).
+// Run it with -race -count=20.
+func TestCancelRacesNaturalFinish(t *testing.T) {
+	g, srv, st := newGated(t, "all done")
+	c := dial(t, srv)
+	id, stream, _ := startRun(t, c, "p1", &agentv1.RunRequest{Prompt: "go"})
+	var wg sync.WaitGroup
+	wg.Go(g.release)
+	wg.Go(func() {
+		if _, err := c.CancelRun(asPerson(context.Background(), "p1"), &agentv1.CancelRunRequest{Id: id}); err != nil {
+			t.Error(err)
+		}
+	})
+	wg.Wait()
+	r := waitFinal(t, st, id)
+	msgs, _ := drain[*agentv1.RunResponse](stream)
+	var seen []string
+	for _, m := range msgs {
+		seen = append(seen, m.GetEvent().GetKind())
+	}
+	cancelledEvent := slices.Contains(seen, EventCancelled)
+	k, _ := eventKindsAs(t, c, "p1", id)
+	switch r.State {
+	case runs.Finished:
+		if cancelledEvent || strings.Contains(k, "state:cancelled") {
+			t.Errorf("a finished run shows a cancel: stream %v, log %s", seen, k)
+		}
+		if !strings.Contains(k, ",answer") {
+			t.Errorf("a finished run has no answer row: %s", k)
+		}
+	case runs.Cancelled:
+		if !cancelledEvent || !strings.HasSuffix(k, "state:cancelled") || strings.Contains(k, "state:finished") {
+			t.Errorf("a cancelled run is inconsistent: stream %v, log %s", seen, k)
+		}
+	default:
+		t.Errorf("the run ended %s", r.State)
+	}
+}
+
+// A cancel that comes after the recorder settled the run as not cancelled is too late: it
+// takes nothing, so the row cannot end cancelled after the client saw the run finish.
+func TestLiveRunLateRequest(t *testing.T) {
+	l := &liveRun{id: "r", cancel: func() { t.Error("a late cancel stopped the run") }}
+	if l.settle() {
+		t.Fatal("settled as cancelled with no request")
+	}
+	if l.request() {
+		t.Error("a request after the settle was taken")
+	}
+	if l.settle() {
+		t.Error("the settled answer changed")
+	}
+}

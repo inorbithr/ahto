@@ -34,20 +34,27 @@ type liveRun struct {
 	// call to the peer closes, which stops the run there and destroys its sandbox.
 	cancel context.CancelFunc
 
-	mu    sync.Mutex
-	taken bool // a cancel was asked for; the row ends cancelled
-	note  string
+	mu sync.Mutex
+	// taken is that a cancel was asked for; the row then ends cancelled. settled is that the
+	// run's recorder has read it for good (settle): from then on stop does not take the
+	// cancel back, so what the recorder read is what the row ends as. Both change only under mu.
+	taken, settled bool
+	note           string
 	// peerStop asks the peer to stop the run and send its partial patch; nil for a local run.
 	peerStop func(ctx context.Context) error
 }
 
-// requested says whether a cancel was asked for.
-func (l *liveRun) requested() bool {
+// settle reads whether a cancel was asked for and makes that final: a stop that learns
+// later that the peer ended the run first (dispatch_not_found) can no longer take the
+// cancel back, so a run is never recorded cancelled in one place and finished in another.
+// The recorder calls it once the run's end is under way, before it picks the state.
+func (l *liveRun) settle() bool {
 	if l == nil {
 		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.settled = true
 	return l.taken
 }
 
@@ -56,6 +63,9 @@ func (l *liveRun) requested() bool {
 func (l *liveRun) request() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.settled && !l.taken {
+		return false // the run's end was settled as not cancelled: too late, it ends by itself
+	}
 	first := !l.taken
 	l.taken = true
 	return first
@@ -95,8 +105,12 @@ func (l *liveRun) stop(bound time.Duration) {
 			return
 		}
 		if protocol.Reason(err) == ReasonDispatchNotFound {
+			// The run ended first: the cancel is taken back, unless the recorder already
+			// settled the row as cancelled (then the cancel came while the run was ending).
 			l.mu.Lock()
-			l.taken = false
+			if !l.settled {
+				l.taken = false
+			}
 			l.mu.Unlock()
 			return
 		}

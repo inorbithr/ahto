@@ -261,15 +261,25 @@ It is a write, so it takes an `Idempotency-Key`. It is not a stream and has no l
   with `partial: true` (a file may be half written), then `cancelled` and `done`, and destroys the sandbox after
   the copy-out. The caller keeps the patch and its diff on the row (`GetRun`), like any run's. If the collect
   fails, the run still ends `cancelled`, with no patch, and the `cancelled` event says why.
+- A stop that arrives before the agent started (while the tree is made, the sandbox boots or the files are
+  copied in) ends the setup at once: the run ends `cancelled` with no patch, as there is nothing to collect.
+- The collect after a stop has its own bound of 30 seconds for the whole step (the diff, the file list and the
+  copies out), not the 5 minutes of a finished run: a guest that stalls it cannot hold the run in `running`.
+  Past the bound the run ends `cancelled` with no patch, and the `cancelled` event says the patch was not kept.
 - A peer that does not answer `CancelDispatch` within 15 seconds is cut off: the call to it is closed, which stops
   the run there and destroys the sandbox as when a caller leaves, and the row ends `cancelled` with an event
   "the partial patch was not kept: the peer did not answer".
 - Asking again is safe. A run already `cancelled`, `finished`, `failed` or `lost` comes back unchanged with
   `stopping: false`; a second request while the stop is under way answers `stopping: true` and asks the peer
   nothing twice. If the run ends by itself first (the peer answers `dispatch_not_found`), the cancel is taken
-  back and the run keeps its own end. A `cancel` row in the run's events records who asked.
+  back and the run keeps its own end, unless the caller's gateway had already recorded the run as cancelled; a
+  cancel that arrives after the run's end was recorded as not cancelled changes nothing. A `cancel` row in the run's events records who asked.
 - A caller that ends its `Run` call without `CancelRun` and without `keep_running` still stops the run, and it
   ends `failed`, as before.
+
+The `cancelled` state needs the run table's migration `run_cancelled`, which rebuilds the table without its
+state CHECK; every row and column is kept. Rolling it back (Down) turns every `cancelled` run into `failed`
+and puts the CHECK back; nothing else in a row changes.
 
 `CancelDispatch` (`POST /v1/agents/dispatch/{run_id}/cancel`) is the peer's side, for a signed-in admin of the
 network. It finds the run by the caller's person and run id, so another person's run is `NOT_FOUND`

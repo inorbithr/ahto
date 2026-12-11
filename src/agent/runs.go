@@ -198,7 +198,7 @@ func (r *recorder) refused(err error) {
 // endedBy is the state a run that never started ends in: cancelled when a cancel was asked
 // for, else failed.
 func (r *recorder) endedBy() runs.State {
-	if r.live.requested() {
+	if r.live.settle() {
 		return runs.Cancelled
 	}
 	return runs.Failed
@@ -270,7 +270,9 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		)
 		// cancelled says whether the run was stopped on request: CancelRun took it, or the
 		// peer ended it with a cancelled event.
-		cancelled := func() bool { return cancelSeen || r.live.requested() }
+		// settle makes the cancel final, so a stop that hears "ended first" later cannot take it
+		// back after this run recorded it (liveRun.settle).
+		cancelled := func() bool { return r.live.settle() || cancelSeen }
 		// sendCancelled lets the client have the cancelled event once, before done.
 		sendCancelled := func() {
 			if cancelSeen {
@@ -343,7 +345,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 				e.Seq = r.add(bg, EventCancelled, e.Text)
 			case EventDone:
 				answer, code = e.Text, e.ExitCode
-				if r.live.requested() {
+				if r.live.settle() {
 					sendCancelled() // the client has the cancel before the end
 				}
 			}
@@ -354,7 +356,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		}
 		close(stop)
 		renew.Wait()
-		if r.live.requested() {
+		if r.live.settle() {
 			sendCancelled()
 		}
 		if note := r.live.noteText(); note != "" {
