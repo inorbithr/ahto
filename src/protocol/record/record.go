@@ -60,8 +60,10 @@ type Table interface {
 	Replayed(ctx context.Context, scope string, at time.Time) error
 	// DropPending removes a pending row written by the epoch, and reports whether it did.
 	DropPending(ctx context.Context, scope, epoch string) (bool, error)
-	// Reclaim gives a pending row to the epoch again.
-	Reclaim(ctx context.Context, scope, epoch string, at time.Time) error
+	// Reclaim gives a pending row of another epoch to this epoch, and reports whether it
+	// did. It is one conditional write: of two callers that reclaim the same row at once,
+	// exactly one gets true, and a row this epoch already holds is never reclaimed again.
+	Reclaim(ctx context.Context, scope, epoch string, at time.Time) (bool, error)
 	// ClearAnswer drops the answer of a row and keeps the row.
 	ClearAnswer(ctx context.Context, scope string) error
 	// OldestAnswers lists up to n kept answers, the oldest settled first.
@@ -144,13 +146,14 @@ func (m *Memory) DropPending(_ context.Context, scope, epoch string) (bool, erro
 	return false, nil
 }
 
-func (m *Memory) Reclaim(_ context.Context, scope, epoch string, at time.Time) error {
+func (m *Memory) Reclaim(_ context.Context, scope, epoch string, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r, ok := m.rows[scope]; ok && r.State == Pending {
+	if r, ok := m.rows[scope]; ok && r.State == Pending && r.Epoch != epoch {
 		r.Epoch, r.Created = epoch, at
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 func (m *Memory) ClearAnswer(_ context.Context, scope string) error {

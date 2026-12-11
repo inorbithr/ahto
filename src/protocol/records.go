@@ -71,8 +71,14 @@ type recordStore struct {
 	rows    int64
 	callers map[string]int64 // rows of each caller (keyed hash of the person, else the client)
 	warned  bool             // the record is past 80 percent of max_keys and the log said so
+	pruned  time.Time        // when a full record last pruned for a newcomer; see pruneFullEvery
 	clock   func() time.Time
 }
+
+// pruneFullEvery is the most often a full record (or a full caller share) prunes to make
+// room for a new key: the prune is two DELETEs and two counts under the global lock, and a
+// burst of refused calls must not run it once each.
+const pruneFullEvery = time.Minute
 
 // openRecords wraps the table (memory when nil) and reads its size.
 func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zerolog.Logger) (*recordStore, error) {
@@ -97,6 +103,10 @@ func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zer
 		return nil, err
 	}
 	r.watch()
+	if set.KeyTTL == Forever {
+		log.Warn().Int64("max_keys", set.MaxKeys).
+			Msg("request record: protocol.limits.idempotency.key_ttl is forever, so no key ever ages out; once the record holds max_keys keys every call with a new Idempotency-Key is refused until max_keys is raised or key_ttl is set to a duration")
+	}
 	return r, nil
 }
 
@@ -227,8 +237,12 @@ func (r *recordStore) insert(ctx context.Context, scope, caller string, rpc *tra
 	if r.rows >= r.set.MaxKeys || r.callers[caller] >= r.set.MaxKeysPerCaller {
 		// Only a row past key_ttl may go (the hourly prune's rule); a row inside it is the
 		// fact that stops a second apply and is never evicted for a newcomer.
-		if err := r.pruneRows(ctx); err != nil {
-			return 0, nil, err
+		// The prune runs at most once a minute while the record stays full.
+		if r.pruned.IsZero() || now.Sub(r.pruned) >= pruneFullEvery {
+			r.pruned = now
+			if err := r.pruneRows(ctx); err != nil {
+				return 0, nil, err
+			}
 		}
 		if r.rows >= r.set.MaxKeys {
 			return recordFull, nil, nil
@@ -290,7 +304,10 @@ func (r *recordStore) settle(ctx context.Context, scope string, answer []byte, o
 	if keep {
 		r.size += int64(len(answer))
 	}
-	return r.evict(ctx)
+	if err := r.evict(ctx); err != nil { // the row is done; only the size trim failed
+		r.log.Warn().Err(err).Msg("request record: could not trim the oldest answers")
+	}
+	return nil
 }
 
 // evict clears the oldest answers while they are over max_bytes. Callers hold mu.
@@ -337,8 +354,10 @@ func (r *recordStore) lose(scope string) {
 }
 
 // reclaim gives a stale row to this process again, after the service said its change did
-// not happen: the retry runs as new under this epoch.
-func (r *recordStore) reclaim(ctx context.Context, scope string) error {
+// not happen: the retry runs as new under this epoch. It reports whether this call won the
+// row: of two retries that reclaim at once exactly one does, and a row this process
+// already holds is not reclaimed again, so the write runs once.
+func (r *recordStore) reclaim(ctx context.Context, scope string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.tbl.Reclaim(ctx, scope, r.epoch, r.now())
@@ -484,8 +503,14 @@ func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token st
 	case recordExpired:
 		return nil, nil, ReasonStatus(codes.FailedPrecondition, ReasonAnswerExpired, "this Idempotency-Key was applied, and its first answer is no longer kept; the call is not run again", nil)
 	case recordFull:
+		if r.set.KeyTTL == Forever {
+			return nil, nil, status.Error(codes.ResourceExhausted, "the record of used Idempotency-Keys is full and never clears, because key_ttl is forever; a call with a new key is refused until protocol.limits.idempotency.max_keys is raised or key_ttl is set to a duration")
+		}
 		return nil, nil, status.Error(codes.ResourceExhausted, "the record of used Idempotency-Keys is full of keys still inside key_ttl; a call with a new key is refused until some age out")
 	case recordCallerFull:
+		if r.set.KeyTTL == Forever {
+			return nil, nil, status.Error(codes.ResourceExhausted, "this caller holds its whole share of the record of used Idempotency-Keys (protocol.limits.idempotency.max_keys_per_caller), and it never clears, because key_ttl is forever; a call with a new key is refused until max_keys_per_caller is raised or key_ttl is set to a duration")
+		}
 		return nil, nil, status.Error(codes.ResourceExhausted, "this caller holds its whole share of the record of used Idempotency-Keys (protocol.limits.idempotency.max_keys_per_caller); a call with a new key is refused until some of its keys age out")
 	case recordLost:
 		return nil, nil, unknownOutcome()
@@ -511,8 +536,12 @@ func (g *Gateway) stale(ctx context.Context, c *idemClaim, v *visit, surface str
 	}
 	switch {
 	case outcome == OutcomeNotHappened:
-		if err := g.rec.reclaim(ctx, c.scope); err != nil {
+		won, err := g.rec.reclaim(ctx, c.scope)
+		if err != nil {
 			return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
+		}
+		if !won { // another retry took the row first, or a reclaimed call still runs
+			return nil, nil, status.Error(codes.Aborted, "the same request is still running")
 		}
 		return c, nil, nil
 	case outcome == OutcomeHappened && out != nil:
@@ -530,8 +559,9 @@ func unknownOutcome() error {
 		"this Idempotency-Key was used by a call that did not finish, and nothing can say whether its change happened; read the state to find out, and repeat the change with a new key if it did not", nil)
 }
 
-// finish settles the row of a call that went well. If the write fails the row stays
-// pending: the change is there and no second apply can happen.
+// finish settles the row of a call that went well. If the write fails (a table error, or
+// the gateway's context ended right after the row was inserted) the row stays pending and
+// is marked lost: the change is there and no second apply can happen.
 func (c *idemClaim) finish(out proto.Message) {
 	if c == nil || c.done {
 		return
@@ -542,7 +572,11 @@ func (c *idemClaim) finish(out proto.Message) {
 		b = []byte{}
 	}
 	if err := c.rec.settle(c.ctx, c.scope, b, err == nil); err != nil {
+		// The row is still pending under this epoch, which a repeat would read as a call
+		// that still runs (Aborted for ever). The change is there: lose it, so a repeat
+		// gets operation_outcome_unknown.
 		c.rec.log.Warn().Err(err).Msg("request record: the answer of a call that went well is not stored")
+		c.rec.lose(c.scope)
 	}
 }
 

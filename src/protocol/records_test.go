@@ -422,6 +422,9 @@ func TestRecordFullRefusesNewKeys(t *testing.T) {
 			}
 			tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Millisecond), Keep(time.Millisecond) })
 			time.Sleep(5 * time.Millisecond)
+			g.rec.mu.Lock() // the refusal above pruned: a full record prunes once a minute
+			g.rec.clock = func() time.Time { return time.Now().Add(2 * pruneFullEvery) }
+			g.rec.mu.Unlock()
 			if c, _, err := claim("d"); c == nil || err != nil {
 				t.Errorf("a new key once the old ones passed key_ttl: %v", err)
 			}

@@ -41,6 +41,7 @@ type Stream struct {
 	done    bool
 	err     error
 	ownErr  bool // err came from the recheck, not from the backend's answer
+	unsent  bool // the call failed before anything reached the backend
 	once    sync.Once
 	req     proto.Message         // what Authorize let through, for Options.Recheck
 	revoked atomic.Pointer[error] // why the recheck ended an open stream
@@ -225,12 +226,14 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	var call grpc.ClientStream
 	if err == nil {
 		call, err = b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
+		s.unsent = err != nil
 	}
 	if err == nil {
 		// io.EOF from SendMsg means the call already ended: Recv has the reason.
 		if err = call.SendMsg(req); errors.Is(err, io.EOF) {
 			err = nil
 		}
+		s.unsent = err != nil
 	}
 	if err == nil {
 		err = call.CloseSend()
@@ -400,7 +403,7 @@ func refusedBeforeEffect(err error) bool {
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
-		if s.ownErr || !refusedBeforeEffect(s.err) {
+		if !s.unsent && (s.ownErr || !refusedBeforeEffect(s.err)) { // unsent: nothing reached the backend, so the key is free
 			s.claim.lose() // the backend may have applied the write: the key stays used
 		} else {
 			s.claim.drop()

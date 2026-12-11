@@ -138,9 +138,13 @@ func (t *Table) DropPending(ctx context.Context, scope, epoch string) (bool, err
 	return n > 0, nil
 }
 
-func (t *Table) Reclaim(ctx context.Context, scope, epoch string, at time.Time) error {
-	_, err := t.db.ExecContext(ctx, `UPDATE request_records SET boot_epoch = ?, created = ? WHERE scope = ? AND state = ?`, epoch, at, scope, record.Pending)
-	return wrap(err)
+func (t *Table) Reclaim(ctx context.Context, scope, epoch string, at time.Time) (bool, error) {
+	res, err := t.db.ExecContext(ctx, `UPDATE request_records SET boot_epoch = ?, created = ? WHERE scope = ? AND state = ? AND boot_epoch <> ?`, epoch, at, scope, record.Pending, epoch)
+	if err != nil {
+		return false, wrap(err)
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
 }
 
 func (t *Table) ClearAnswer(ctx context.Context, scope string) error {
