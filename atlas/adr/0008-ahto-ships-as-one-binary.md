@@ -983,6 +983,13 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Decided.** The template writes `version "<tag without v>"` itself, so Homebrew never guesses. No workflow change: the tap job already runs `scripts/formula.sh`.
 - **Built.** `version "@VERSION@"` in `scripts/ahto.rb.in`; `scripts/tap-test.sh` builds the formula for v0.2.2-rc.1 and v0.2.2 and checks one version line equal to the tag without the v, and `ruby -c`.
 
+### The version line only for a pre-release (2026-12-11)
+
+- **Asked.** The tap PR for v0.2.3 failed two brew checks, both from the `version` line added for #1436.
+- **Found.** `brew style`: `FormulaAudit/ComponentsOrder`, version must come before license. `brew audit`: "Stable: `version 0.2.3` is redundant with version scanned from URL". Tap PR #61 (v0.2.2) passed without the line; the tap PR for v0.2.3 was fixed by hand by dropping it.
+- **Decided.** `scripts/formula.sh` keeps the line only when the tag has a `-` suffix (a pre-release, where the URL parse is wrong) and places it after `homepage`, before `license`. A final tag gets none.
+- **Built.** The marker `@PRERELEASE_ONLY@` on the line in `scripts/ahto.rb.in`, the `case` in `scripts/formula.sh`, and both cases in `scripts/tap-test.sh`.
+
 ## Update 2026-12-11: the mimalloc package is pinned by major and version
 
 Asked: the release rehearsal (run 48696977750, main a9542f9e) failed in "build linux/amd64" with "dist/ahto-linux-amd64.tmp.11 does not contain mimalloc: the allocator override did not link".
