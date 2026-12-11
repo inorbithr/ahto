@@ -259,7 +259,7 @@ func (p *Provider) killAll() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), killWait)
 	defer cancel()
-	if err := os.WriteFile(filepath.Join(p.h.cgroups, "cgroup.kill"), []byte("1"), 0); err != nil {
+	if err := writeKill(p.h.cgroups); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("firecracker: kill the parent cgroup %s: %w", p.h.cgroups, err)
 		}
@@ -683,6 +683,12 @@ func mkdirOwned(dir string, mode fs.FileMode, gid int) error {
 		return fmt.Errorf("firecracker: %w", err)
 	}
 	return nil
+}
+
+// writeKill is a variable so a test as root, which creates cgroup.kill instead of getting
+// ENOENT, can stand in for a kernel that has none.
+var writeKill = func(dir string) error {
+	return os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0)
 }
 
 func errNoCgroupKill(dir string) error {

@@ -5,11 +5,13 @@ package firecracker
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -238,6 +240,9 @@ func TestKillAllReportsWhatFailed(t *testing.T) {
 	// A kernel without cgroup.kill: the group exists, the write gives ENOENT. A populated
 	// group is an error that names the kernel; an empty one proves the stop.
 	h.cgroups = t.TempDir()
+	oldKill := writeKill
+	writeKill = func(string) error { return &fs.PathError{Op: "open", Path: "cgroup.kill", Err: syscall.ENOENT} } // as root a plain write would create the file
+	t.Cleanup(func() { writeKill = oldKill })
 	write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated 1\n")
 	if err := p.killAll(); err == nil || !strings.Contains(err.Error(), "no cgroup.kill") || !strings.Contains(err.Error(), "still holds processes") {
 		t.Errorf("no cgroup.kill, populated: %v", err)
@@ -246,6 +251,7 @@ func TestKillAllReportsWhatFailed(t *testing.T) {
 	if err := p.killAll(); err != nil {
 		t.Errorf("no cgroup.kill, empty: %v", err)
 	}
+	writeKill = oldKill
 
 	h.cgroups = t.TempDir()
 	if err := os.Mkdir(filepath.Join(h.cgroups, "cgroup.kill"), 0o700); err != nil { // the write fails
