@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -131,6 +132,14 @@ var errWriteTokenInvalid = ReasonStatus(codes.PermissionDenied, ReasonWriteToken
 // condition allowWrite enforces, and GetInfo.writes_need_token says it to the page.
 func (g *Gateway) WritesNeedToken() bool {
 	return g.opts.Authorize == nil && g.settings.AllowRemote && g.writeToken != ""
+}
+
+// KeepsRecord reports whether the request record is stored on disk (record.Stored), so a key
+// survives a restart. GetInfo.keeps_request_record says it to a client, which sends a keyed
+// write again after a lost connection only when it is true.
+func (g *Gateway) KeepsRecord() bool {
+	_, stored := g.opts.Records.(record.Stored)
+	return stored
 }
 
 // checkWriteToken checks a token that was sent. The constant-time compare runs first: a

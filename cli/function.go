@@ -21,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/source"
 )
 
@@ -181,6 +182,9 @@ func plain(err error) error {
 		return nil
 	}
 	if st, ok := status.FromError(err); ok {
+		if key, unknown := clientidem.OutcomeKey(err); unknown {
+			return fmt.Errorf("%s. To be safe, run it again with --idempotency-key %s (if the gateway restarted, check the result first)", st.Message(), key)
+		}
 		return errors.New(st.Message())
 	}
 	return err

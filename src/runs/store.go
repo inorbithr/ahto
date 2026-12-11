@@ -37,7 +37,7 @@ type Settings struct {
 	// ExpireEvery is how often the node marks lost the runs whose lease ran out.
 	// Default DefaultExpireEvery.
 	ExpireEvery time.Duration `yaml:"expire_every"`
-	// Keep is how long a finished, failed or lost run and its events stay in the table
+	// Keep is how long a finished, failed, lost or cancelled run and its events stay in the table
 	// after it ended. The node prunes older ones at start and every hour. Default
 	// DefaultKeep; at least an hour.
 	Keep time.Duration `yaml:"keep"`
@@ -246,11 +246,11 @@ type Change struct {
 	// Lease is the lease from now when To is Assigned (required) or Running (optional:
 	// zero keeps the lease the run has).
 	Lease time.Duration
-	// ExitCode is kept when To is Finished or Failed.
+	// ExitCode is kept when To is Finished, Failed or Cancelled.
 	ExitCode int
 	// Error is why the run failed or was lost, kept on the row.
 	Error string
-	// Usage, when set, is kept when To is Finished or Failed.
+	// Usage, when set, is kept when To is Finished, Failed or Cancelled.
 	Usage *Usage
 	// Model, when set, replaces the model the row records: a run sent to another peer
 	// learns the model that peer resolved.
@@ -504,7 +504,7 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 		if c.Lease > 0 {
 			set, args = set+`, lease_until = ?`, append(args, at.Add(c.Lease))
 		}
-	case Finished, Failed:
+	case Finished, Failed, Cancelled:
 		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, clean(c.Error))
 		if u := c.Usage; u != nil {
 			set += `, input_tokens = ?, output_tokens = ?, cached_tokens = ?, cost_usd = ?, turns = ?, tool_calls = ?, failed_tool_calls = ?`

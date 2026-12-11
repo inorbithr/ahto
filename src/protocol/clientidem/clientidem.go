@@ -13,6 +13,8 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -20,7 +22,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/inorbithr/ahto/src/protocol"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/retry"
 )
 
@@ -37,10 +40,18 @@ const (
 	gatewayKeyText = "was used for another request" // the gateway's InvalidArgument for a reused key
 )
 
-// Retry is how a keyed write is tried again: 3 tries in all, 250 ms then 500 ms apart
-// (retry.Base doubled), only when the gateway itself answered that it did not take the call
-// (Unavailable with a RetryInfo detail, "still reading"). A test replaces Sleep.
-var Retry = retry.Policy{Attempts: 3}
+// Retry is how a keyed write is tried again: 3 tries in all, about 250 ms then 500 ms apart
+// (retry.Base doubled, each pause cut by a random share up to half so clients that failed
+// together do not return together), see retryable for when. A test replaces Sleep.
+var Retry = retry.Policy{Attempts: 3, Jitter: true}
+
+// Reason is the ErrorInfo reason of the error a write ends with when the gateway did not
+// answer and the change may or may not have been applied. Its code is Unavailable; the
+// detail's metadata "idempotency_key" is the key the tries used. OutcomeKey reads it.
+const Reason = "OPERATION_OUTCOME_UNKNOWN"
+
+// infoWait is the longest the one GetInfo call at the first keyed write may take.
+const infoWait = 5 * time.Second
 
 // Notes is what one command run shares with its gateway calls: the key the person
 // gave (if any) and whether the gateway answered a call again. It is put in the context
@@ -112,8 +123,8 @@ func (n *Notes) WasReplayed() bool {
 
 // CheckKey refuses a key the gateway would not take, before any call is made.
 func CheckKey(k, name string) error {
-	if k != "" && !protocol.ValidKey(k) {
-		return fmt.Errorf("%s must be 1 to %d printable ASCII characters", name, protocol.MaxIdempotencyKey)
+	if k != "" && !keyrule.ValidKey(k) {
+		return fmt.Errorf("%s must be 1 to %d printable ASCII characters", name, keyrule.MaxIdempotencyKey)
 	}
 	return nil
 }
@@ -127,30 +138,32 @@ func NewKey() string {
 
 // DialOptions returns the dial options of the CLI's gateway client. token, when set,
 // goes in the Ahto-Write header of every call on the connection: the loopback write token
-// (callGateway decides when there is one). A call the gateway may key (protocol.KeyedMethod,
+// (callGateway decides when there is one). A call the gateway may key (keyrule.Method,
 // the gateway's own read-only table) also carries one Idempotency-Key, made once per call
 // and sent again unchanged on every retry; a read carries none and is not retried.
 func DialOptions(token string) []grpc.DialOption {
+	var kept recordState
 	unary := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		if token != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, token)
+			ctx = metadata.AppendToOutgoingContext(ctx, keyrule.WriteHeader, token)
 		}
-		if !protocol.KeyedMethod(method) {
+		if !keyrule.Method(method) {
 			return invoker(ctx, method, req, reply, cc, opts...)
 		}
 		notes := NotesOf(ctx)
 		key := notes.NextKey()
-		ctx = metadata.AppendToOutgoingContext(ctx, protocol.HeaderIdempotencyKey, key)
+		ctx = metadata.AppendToOutgoingContext(ctx, keyrule.HeaderIdempotencyKey, key)
+		keeps := kept.keeps(ctx, cc)
 		err := Retry.Do(ctx, func() (bool, error) {
 			var header metadata.MD
 			err := invoker(ctx, method, req, reply, cc, append(opts[:len(opts):len(opts)], grpc.Header(&header))...)
 			if err == nil {
-				if v := header.Get(protocol.HeaderIdempotencyReplayed); len(v) > 0 && v[0] == "true" {
+				if v := header.Get(keyrule.HeaderIdempotencyReplayed); len(v) > 0 && v[0] == "true" {
 					notes.replay()
 				}
 				return false, nil
 			}
-			return retryable(err), err
+			return retryable(err, keeps), err
 		})
 		if status.Code(err) == codes.Unavailable && !gatewayRefused(err) {
 			return unknownOutcome(key)
@@ -161,22 +174,54 @@ func DialOptions(token string) []grpc.DialOption {
 		// The gateway keeps no answer of a stream (keyed), so a stream carries no key and
 		// is not tried again: a retry of a write could apply it twice.
 		if token != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, token)
+			ctx = metadata.AppendToOutgoingContext(ctx, keyrule.WriteHeader, token)
 		}
 		return streamer(ctx, desc, cc, method, opts...)
 	}
 	return []grpc.DialOption{grpc.WithChainUnaryInterceptor(unary), grpc.WithChainStreamInterceptor(stream)}
 }
 
-// retryable says whether a failed keyed write may be sent again: the gateway itself
-// answered that it did not take the call (gatewayRefused). A dropped connection or a bare
-// transport Unavailable is not: the gateway may have applied the write, and its key store is
-// in memory, so a gateway that restarted would apply it again. Chunk 2 of RFC 0049 (the
-// stored record) widens this to every Unavailable. A refusal (PermissionDenied,
-// InvalidArgument, FailedPrecondition, AlreadyExists, Unauthenticated, ResourceExhausted)
-// and Aborted (the first request still runs) are final.
-func retryable(err error) bool {
-	return status.Code(err) == codes.Unavailable && gatewayRefused(err)
+// recordState is what one connection knows of its gateway's request record: asked once, at
+// the first keyed write, and kept.
+type recordState struct{ v atomic.Int32 } // 0 not known yet, 1 kept on disk, 2 not
+
+// keeps says whether the gateway keeps the request record on disk (GetInfo.keeps_request_record),
+// so a key survives its restart. A gateway from before the record, or one that keeps it in
+// memory, says false (the field is absent or false): the write is then tried again only
+// after the gateway's own "ask again" answer. When the question itself fails by a transport
+// error the answer is false for this call and the question is asked again at the next one.
+func (r *recordState) keeps(ctx context.Context, cc *grpc.ClientConn) bool {
+	if v := r.v.Load(); v != 0 {
+		return v == 1
+	}
+	ctx, cancel := context.WithTimeout(ctx, infoWait)
+	defer cancel()
+	info, err := basev1.NewBaseServiceClient(cc).GetInfo(ctx, &basev1.GetInfoRequest{})
+	if err != nil {
+		if c := status.Code(err); c == codes.Unimplemented || c == codes.PermissionDenied || c == codes.Unauthenticated {
+			r.v.Store(2) // a gateway that will not say, or has no such call, is taken as keeping nothing
+		}
+		return false
+	}
+	if info.GetKeepsRequestRecord() {
+		r.v.Store(1)
+		return true
+	}
+	r.v.Store(2)
+	return false
+}
+
+// retryable says whether a failed keyed write may be sent again. The gateway's own "ask
+// again" (Unavailable with RetryInfo) says the call was not taken: always. Any other
+// Unavailable (a connection reset, a proxy's 502, 503 or 504) may follow a call the gateway
+// applied, so it is sent again only when the gateway keeps its request record on disk
+// (keeps): then the same key gives the first answer (replayed) or operation_outcome_unknown,
+// also across a restart. Against a gateway that does not, a retry after a restart could
+// apply the write twice, so the call ends there. A refusal (PermissionDenied,
+// InvalidArgument, FailedPrecondition, AlreadyExists, Unauthenticated, ResourceExhausted),
+// Aborted (the first request still runs), a deadline and a cancel are final.
+func retryable(err error, keeps bool) bool {
+	return status.Code(err) == codes.Unavailable && (keeps || gatewayRefused(err))
 }
 
 // gatewayRefused says whether err is an Unavailable the gateway sent with a RetryInfo
@@ -192,9 +237,30 @@ func gatewayRefused(err error) bool {
 }
 
 // unknownOutcome is the error of a keyed write that ended Unavailable with no word from the
-// gateway: it is not sent again, and the person is told how to do it safely.
+// gateway: the code stays Unavailable, the message says the change may or may not have been
+// applied and names the key, and an ErrorInfo detail (Reason, OutcomeKey) carries the key for
+// a caller that wants it. The words are the library's; the CLI adds its own hint (dialFailed).
 func unknownOutcome(key string) error {
-	return status.Errorf(codes.Unknown, "the gateway did not answer; the change may or may not have been applied. To be safe, run it again with --idempotency-key %s while the same gateway is running", key)
+	st := status.Newf(codes.Unavailable, "the gateway did not answer; the change may or may not have been applied (Idempotency-Key %s)", key)
+	if d, err := st.WithDetails(&errdetails.ErrorInfo{Reason: Reason, Domain: "ahto.client", Metadata: map[string]string{"idempotency_key": key}}); err == nil {
+		st = d
+	}
+	return st.Err()
+}
+
+// OutcomeKey says whether err is the error of a write that may or may not have been applied,
+// and the Idempotency-Key it was sent with.
+func OutcomeKey(err error) (key string, ok bool) {
+	st, isStatus := status.FromError(err)
+	if !isStatus {
+		return "", false
+	}
+	for _, d := range st.Details() {
+		if i, is := d.(*errdetails.ErrorInfo); is && i.GetReason() == Reason {
+			return i.GetMetadata()["idempotency_key"], true
+		}
+	}
+	return "", false
 }
 
 // idemError words the two refusals a key brings, keeping the code.

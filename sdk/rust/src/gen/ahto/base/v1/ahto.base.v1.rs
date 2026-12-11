@@ -123,6 +123,13 @@ pub struct GetInfoResponse {
     /// gateway is local, or when it has no token.
     #[prost(bool, tag="23")]
     pub writes_need_token: bool,
+    /// Whether the gateway keeps the request record of Idempotency-Key calls on disk
+    /// (protocol.Options.Records is a stored table, as in `ahto serve`), so a key survives a
+    /// restart. A client sends a keyed write again after a lost connection only when this is
+    /// true: against a gateway that keeps the record in memory, or one from before the record,
+    /// a restart between the tries could apply the write twice. False when the field is absent.
+    #[prost(bool, tag="24")]
+    pub keeps_request_record: bool,
 }
 /// BuildHealth is what one kind of background build (a search index, a code index, a
 /// warm-up) has done since the process started. It carries no error text, path or size.

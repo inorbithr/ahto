@@ -60,6 +60,8 @@ type Service struct {
 	LastUncleanStop string
 	// WritesNeedToken says whether every write needs the write token (protocol.Gateway.WritesNeedToken).
 	WritesNeedToken func() bool
+	// KeepsRecord says whether the request record is stored on disk (protocol.Gateway.KeepsRecord).
+	KeepsRecord func() bool
 	// Builds is the record of background builds and warm-ups, and SpillHits the spill cap
 	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
 	Builds    func() []*basev1.BuildHealth
@@ -130,6 +132,9 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	}
 	if s.WritesNeedToken != nil {
 		out.WritesNeedToken = s.WritesNeedToken()
+	}
+	if s.KeepsRecord != nil {
+		out.KeepsRequestRecord = s.KeepsRecord()
 	}
 	if s.Grants != nil {
 		out.Grants = s.Grants(ctx)

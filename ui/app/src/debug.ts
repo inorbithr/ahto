@@ -984,8 +984,9 @@ export type AgentRun = {
 export type RunEvent = { run_id: string; seq: string; time: string | null; kind: string; from: string; to: string; peer: string; text: string };
 export type RunFilter = { agent?: string; peer?: string; states?: string[]; page_size?: number; page_token?: string };
 
-/** The states in the order a run moves through them; the last three are ends. */
-export const RUN_STATES = ["queued", "assigned", "running", "finished", "failed", "lost"] as const;
+/** The states in the order a run moves through them; the last four are ends. `cancelled` is CancelRun's end
+ *  (src/runs: Cancelled), which keeps what the run had. */
+export const RUN_STATES = ["queued", "assigned", "running", "finished", "failed", "lost", "cancelled"] as const;
 /** The agents a run can name (proto/ahto/agent/v1/agent.proto). */
 export const RUN_AGENTS = ["claude", "codex", "grok", "mistral", "ollama"] as const;
 /** The exit code the gateway writes when a run ended with no exit status (src/runs: NoExitCode). */
@@ -1092,6 +1093,14 @@ export function indentJSON(s: string, cut = false): string {
 /** Whether a run can still change: queued, assigned or running. */
 export const runOpen = (r: Pick<AgentRun, "state">) => r.state === "queued" || r.state === "assigned" || r.state === "running";
 
+/** The run views in the address (`state`): every run, the ones that can still change, or one end. The ends come
+ *  from RUN_STATES and are worded by `runStateText`, so a new end state shows here with no second list. */
+export const RUN_VIEWS: [string, string][] = [
+  ["", "All"],
+  ["open", "Open"],
+  ...RUN_STATES.slice(3).map((s): [string, string] => [s, runStateText(s)[0]]),
+];
+
 /** What a run's state means to a person, as [label, tone]. */
 export function runStateText(state: string): [string, "muted" | "info" | "warn" | "live" | "bad"] {
   switch (state) {
@@ -1107,6 +1116,8 @@ export function runStateText(state: string): [string, "muted" | "info" | "warn" 
       return ["Failed", "bad"];
     case "lost":
       return ["Lost", "warn"];
+    case "cancelled":
+      return ["Cancelled", "muted"];
     default:
       return [state || "unknown", "muted"];
   }
@@ -1118,6 +1129,7 @@ export function exitText(r: Pick<AgentRun, "state" | "exit_code">): [string, str
   const c = r.exit_code;
   if (c === undefined || c === null) {
     if (r.state === "lost") return ["—", "None: the run was lost before it ended."];
+    if (r.state === "cancelled") return ["—", "None: the run was cancelled before it ended."];
     return runOpen(r) ? ["", "Not ended yet."] : ["—", "No exit code was recorded."];
   }
   if (c === NO_EXIT) return ["none", "No exit status: the agent talks HTTP, never started a program, or was stopped first."];

@@ -50,6 +50,16 @@ class AgentServiceStub:
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
                 response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.FromString,
                 _registered_method=True)
+        self.CancelRun = channel.unary_unary(
+                '/ahto.agent.v1.AgentService/CancelRun',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelRunRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelRunResponse.FromString,
+                _registered_method=True)
+        self.CancelDispatch = channel.unary_unary(
+                '/ahto.agent.v1.AgentService/CancelDispatch',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelDispatchRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelDispatchResponse.FromString,
+                _registered_method=True)
         self.Dispatch = channel.unary_stream(
                 '/ahto.agent.v1.AgentService/Dispatch',
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.SerializeToString,
@@ -152,6 +162,37 @@ class AgentServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CancelRun(self, request, context):
+        """Stops a run and ends it cancelled, keeping what it did: the answer so far and, for a run
+        on a peer, the partial patch (the diff of what the agent had written, marked partial).
+        It answers at once with the run as it is and stopping, true while the stop is under way
+        (the run is still running); watch the run (WatchRun, or the stream of Run) for the
+        cancelled state, which is the last event. A run that is already final (cancelled,
+        finished, failed or lost) comes back unchanged with stopping false, and a second request
+        while the stop is under way answers stopping true and stops nothing twice. A run on a
+        peer is stopped through the peer; if the peer does not answer within 15 seconds the call
+        to it is closed, which stops the run there, and the run ends cancelled with no patch and
+        an event that says so. Needs the rights of GetRun: an admin, or the person who started
+        the run; another person's run is NOT_FOUND (run_not_found), and so is one this gateway
+        no longer runs and that is not final. UNAVAILABLE (no_run_table) when the server keeps
+        no run table. A write: send an Idempotency-Key to repeat it safely.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CancelDispatch(self, request, context):
+        """The peer's side of CancelRun, called by the gateway that dispatched the run: stops the
+        run this peer holds for that caller (found by the caller's person and caller_run_id),
+        which then sends its partial patch, a cancelled event and done on its Dispatch stream.
+        Answers once the stop is asked for, not when it is done. NOT_FOUND (dispatch_not_found)
+        when this peer holds no live run for that person and id: it ended already, or another
+        person dispatched it. Needs a signed-in admin of the network.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Dispatch(self, request, context):
         """Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
         at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
@@ -218,6 +259,16 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.ListRunEvents,
                     request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.FromString,
                     response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.SerializeToString,
+            ),
+            'CancelRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelRun,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelRunRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelRunResponse.SerializeToString,
+            ),
+            'CancelDispatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelDispatch,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelDispatchRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.CancelDispatchResponse.SerializeToString,
             ),
             'Dispatch': grpc.unary_stream_rpc_method_handler(
                     servicer.Dispatch,
@@ -420,6 +471,60 @@ class AgentService:
             '/ahto.agent.v1.AgentService/ListRunEvents',
             ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
             ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/CancelRun',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.CancelRunRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.CancelRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelDispatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/CancelDispatch',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.CancelDispatchRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.CancelDispatchResponse.FromString,
             options,
             channel_credentials,
             insecure,

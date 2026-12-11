@@ -277,6 +277,17 @@ func (s *Server) dispatchTo(ctx context.Context, h *hold, req task, job string, 
 	if rec != nil {
 		rec.model = model
 		rec.held = func() bool { return !broken.Load() && !quiet() }
+		if rec.live != nil {
+			// CancelRun asks the peer to stop the run: it then sends its partial patch, a
+			// cancelled event and done on the stream above. The session of the call goes along.
+			md, _ := metadata.FromOutgoingContext(sctx)
+			peerRun, callerRun := first.GetRunId(), rec.ID()
+			rec.live.setPeerStop(func(ctx context.Context) error {
+				_, err := agentv1.NewAgentServiceClient(cc).CancelDispatch(metadata.NewOutgoingContext(ctx, md),
+					&agentv1.CancelDispatchRequest{RunId: peerRun, CallerRunId: callerRun})
+				return err
+			})
+		}
 	}
 	if onState != nil {
 		onState(rec.ID(), stateEvent(rec, runs.Assigned, &State{Phase: PhaseAccepted, Peer: on, Model: model, PeerRunID: first.GetRunId()}))
@@ -447,7 +458,11 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return status.Error(codes.FailedPrecondition, "this peer cannot give a run ahto's MCP: its gateway is not on a loopback http address")
 	}
 	person := protocol.FromGateway(ctx, protocol.MDPerson)
-	release, err := s.hold(person, req.GetCallerRunId(), d.maxRuns())
+	// A cancel of the run (CancelDispatch) ends this context, which stops the agent's command
+	// only: the run then collects its patch and ends. It is not the call's own context.
+	stopCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopRun()
+	release, err := s.hold(person, req.GetCallerRunId(), d.maxRuns(), stopRun)
 	if err != nil {
 		return err
 	}
@@ -456,6 +471,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if err != nil {
 		return err
 	}
+	s.setDispatchedRun(person, req.GetCallerRunId(), rec.ID())
 	if rec != nil {
 		rec.add(context.WithoutCancel(ctx), RunEventDispatched, "by "+person+", caller run "+cmp.Or(req.GetCallerRunId(), "none"))
 	}
@@ -487,7 +503,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	}
 	sr := sandboxRun{
 		prov: prov, fetch: fetchShared, agent: ca, cred: cred, repo: run.GetRepoUrl(), commit: run.GetCommit(),
-		hosts: run.GetEgressHosts(), task: t,
+		hosts: run.GetEgressHosts(), task: t, stop: stopCtx,
 	}
 	if wantMCP {
 		sr.mcpBase, sr.mcpCred = s.dispatch.MCPBase, s.dispatch.MCPCredential
@@ -560,28 +576,33 @@ func (s *Server) shareErr(repo string) error {
 // maxCallerRunID is the longest caller_run_id a peer takes.
 const maxCallerRunID = 64
 
+// dispatched is a dispatched run running here: its id in this peer's table, and the stop
+// that ends its agent so the run sends its partial patch (CancelDispatch).
+type dispatched struct {
+	runID string
+	stop  context.CancelFunc
+}
+
 // hold counts a dispatched run in until release: it refuses one over max with
 // RESOURCE_EXHAUSTED, and a second one of the same caller run (person and id) while the
-// first runs with ALREADY_EXISTS. A run with no caller id is only counted.
-func (s *Server) hold(person, callerRun string, max int) (release func(), err error) {
-	key := ""
-	if callerRun != "" {
-		key = person + "\x00" + callerRun
-	}
+// first runs with ALREADY_EXISTS. A run with no caller id is only counted. stop is what
+// CancelDispatch calls for it.
+func (s *Server) hold(person, callerRun string, max int, stop context.CancelFunc) (release func(), err error) {
+	key := dispatchKey(person, callerRun)
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	if s.live == nil {
-		s.live = map[string]bool{}
+		s.live = map[string]*dispatched{}
 	}
 	switch {
-	case key != "" && s.live[key]:
+	case key != "" && s.live[key] != nil:
 		return nil, status.Errorf(codes.AlreadyExists, "run %s of this caller already runs here", callerRun)
 	case s.running >= max:
 		return nil, status.Errorf(codes.ResourceExhausted, "this peer runs %d dispatched runs at once (agents.dispatch.max_runs); try again later", max)
 	}
 	s.running++
 	if key != "" {
-		s.live[key] = true
+		s.live[key] = &dispatched{stop: stop}
 	}
 	return func() {
 		s.liveMu.Lock()
@@ -589,6 +610,36 @@ func (s *Server) hold(person, callerRun string, max int) (release func(), err er
 		s.running--
 		delete(s.live, key)
 	}, nil
+}
+
+// dispatchKey is how a caller's run is found: its person and its id in the caller's table.
+func dispatchKey(person, callerRun string) string {
+	if callerRun == "" {
+		return ""
+	}
+	return person + "\x00" + callerRun
+}
+
+// setDispatchedRun records the run's id in this peer's table for the caller's run.
+func (s *Server) setDispatchedRun(person, callerRun, id string) {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if d := s.live[dispatchKey(person, callerRun)]; d != nil {
+		d.runID = id
+	}
+}
+
+// stopDispatch stops the run this peer holds for person's callerRun, and says whether it
+// held one. A run id that is given must be the run's own.
+func (s *Server) stopDispatch(person, callerRun, runID string) bool {
+	s.liveMu.Lock()
+	d := s.live[dispatchKey(person, callerRun)]
+	s.liveMu.Unlock()
+	if d == nil || (runID != "" && d.runID != "" && d.runID != runID) {
+		return false
+	}
+	d.stop()
+	return true
 }
 
 // leaseSkew is how far a caller's clock may run ahead of this peer's.
