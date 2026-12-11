@@ -248,7 +248,7 @@ export function FindingsTab({ here }: { here: At }) {
               setText("");
               set({ ...none(FINDING_KEYS), forder: params.get("forder") });
             }}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+            className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
           >
             <X className="size-3.5" /> Clear filters
           </button>
@@ -383,7 +383,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
       </td>
       <td className={cn(GRID.td, "max-w-0 min-w-[11rem]")}>
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 font-mono text-[12px] whitespace-normal">
-          <a href={dependenciesHref(hash, { dq: f.package })} className="font-medium [overflow-wrap:anywhere] hover:underline" title={`${f.package} in Dependencies`}>
+          <a href={dependenciesHref(hash, { dq: f.package })} className="hit font-medium [overflow-wrap:anywhere] hover:underline" title={`${f.package} in Dependencies`}>
             {f.package}
           </a>
           <span className="text-muted-foreground shrink-0">@{f.version}</span>
@@ -572,7 +572,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
               setText("");
               set(none(DEP_KEYS));
             }}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+            className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
           >
             <X className="size-3.5" /> Clear filters
           </button>
@@ -685,7 +685,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                 {manifests.map((mf) => (
                   <tr key={mf.path} className="hover:bg-muted/30">
                     <td className={cn(GRID.td, "max-w-0 truncate font-mono text-[12px]")}>
-                      <a href={blobHref(here, mf.path)} className="hover:underline">
+                      <a href={blobHref(here, mf.path)} className="hit-lg hover:underline">
                         {mf.path}
                       </a>
                     </td>

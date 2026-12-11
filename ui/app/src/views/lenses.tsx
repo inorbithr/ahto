@@ -186,7 +186,7 @@ export function Frame({
       <div className="bg-background top-0 z-10 shrink-0 sm:sticky">
       <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
         <a
-          className="text-muted-foreground hover:text-foreground"
+          className="hit text-muted-foreground hover:text-foreground"
           data-crumb-root
           title={`The whole of ${here.repo}`}
           href={formatCode({ view: LENS_VIEW[lens] ?? "overview", repo: here.repo, ref: here.ref || "HEAD", path: "" })}
@@ -197,7 +197,7 @@ export function Frame({
           <span key={i} className="text-muted-foreground contents">
             <span>/</span>
             <a
-              className="hover:text-foreground"
+              className="hit hover:text-foreground"
               href={formatCode({
                 view: LENS_VIEW[lens] ?? "overview",
                 repo: here.repo,
@@ -870,7 +870,7 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
               return (
                 <tr key={f.path}>
                   <td className={cn(GRID.td, GRID.mono, "truncate")}>
-                    <a href={blobHref(here, f.path)} className="hover:underline" title={f.path}>
+                    <a href={blobHref(here, f.path)} className="hit-lg hover:underline" title={f.path}>
                       <span className="text-muted-foreground">{f.path.slice(0, cutAt)}</span>
                       {f.path.slice(cutAt)}
                     </a>

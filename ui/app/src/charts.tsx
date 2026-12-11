@@ -150,7 +150,7 @@ export function HBars({ rows, max, format = num, className }: { rows: readonly H
         return (
           <li key={r.key} {...tip.on(r.tip ?? <TipRow label={r.label} value={format(r.value)} />)}>
             {r.onPick ? (
-              <button type="button" onClick={r.onPick} className={cn(cls, "hover:bg-muted/50 -mx-1 rounded px-1")}>
+              <button type="button" onClick={r.onPick} className={cn(cls, "hit hover:bg-muted/50 -mx-1 rounded px-1")}>
                 {inner}
               </button>
             ) : (

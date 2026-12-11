@@ -75,7 +75,7 @@ export function DocsCallout() {
     <aside aria-label="Docs" className={cn(CARD, "flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3")}>
       <BookOpen aria-hidden className="size-5 shrink-0 text-[var(--brand-amber)]" />
       <div className="min-w-0 flex-1 basis-60">
-        <a href="/docs" onClick={inApp("/docs")} className="text-[14px] font-semibold hover:underline underline-offset-2">
+        <a href="/docs" onClick={inApp("/docs")} className="hit text-[14px] font-semibold hover:underline underline-offset-2">
           Read the docs
         </a>
         <p className="text-muted-foreground text-[12.5px] leading-snug">Connect a coding agent, use the CLI and call the API, with every page also as plain Markdown.</p>
@@ -192,7 +192,7 @@ const Quiet = ({ children, className }: { children: ReactNode; className?: strin
 
 /** A panel heading's link. */
 const More = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} className="hover:text-foreground shrink-0 whitespace-nowrap">
+  <a href={href} className="hit hover:text-foreground shrink-0 whitespace-nowrap">
     {children}
   </a>
 );
@@ -509,7 +509,7 @@ function PAgents() {
       title="Agents"
       description={agents.length ? `${ready} of ${agents.length} ready` : undefined}
       aside={
-        <a href={MANAGE_AGENTS} className="hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Settings › Agents turns agents on, keys and tests them">
+        <a href={MANAGE_AGENTS} className="hit hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Settings › Agents turns agents on, keys and tests them">
           <Settings2 className="size-3.5" /> Manage
         </a>
       }
@@ -608,7 +608,7 @@ function PHot({ repos }: { repos: RepoLake[] }) {
                 <a
                   href={formatCode({ view: "blob", repo: f.repo, ref: "HEAD", path: f.path })}
                   title={`${f.path} in ${shortName(f.repo)}: ${plural(f.commits, "change")}${f.authors ? ` by ${plural(f.authors, "person", "people")}` : ""}`}
-                  className="group flex items-center gap-3"
+                  className="hit group flex items-center gap-3"
                 >
                   <span className="w-[45%] truncate font-mono text-[12px] group-hover:underline">
                     <span className="text-muted-foreground">{f.path.slice(0, cut)}</span>
@@ -749,7 +749,7 @@ function PTasks() {
           <ul className="flex flex-col gap-1">
             {open.slice(0, 3).map((t) => (
               <li key={t.id}>
-                <a href={`#/tasks/${encodeURIComponent(t.id)}`} className="hover:text-foreground text-muted-foreground block truncate text-[12px]">
+                <a href={`#/tasks/${encodeURIComponent(t.id)}`} className="hit hover:text-foreground text-muted-foreground block truncate text-[12px]">
                   {t.title}
                 </a>
               </li>
@@ -775,7 +775,7 @@ function PFunctions() {
         <ul className="flex flex-col gap-1">
           {(added.length ? added : all).slice(0, 5).map((f) => (
             <li key={f.name} className="flex items-center gap-2 text-[12.5px]">
-              <a href={`#/functions/${encodeURIComponent(f.name)}`} className="min-w-0 flex-1 truncate font-mono text-[12px] hover:underline">
+              <a href={`#/functions/${encodeURIComponent(f.name)}`} className="hit min-w-0 flex-1 truncate font-mono text-[12px] hover:underline">
                 {f.name}
               </a>
               <span className="text-muted-foreground shrink-0 text-[11.5px]">{isBuiltin(f) ? "built in" : addedMs(f) ? dayText(addedMs(f)) : "added"}</span>
@@ -839,7 +839,7 @@ function PSync({ repos }: { repos: RepoLake[] }) {
       <ul className="grid gap-x-6 @2xl:grid-cols-2">
         {s.rows.map(({ r, job }) => (
           <li key={r.repo} className="flex min-w-0 items-center gap-2.5 border-b py-1.5 last:border-b-0">
-            <a href={overviewOf(r.repo)} className="min-w-16 flex-1 truncate text-[12.5px] font-medium hover:underline">
+            <a href={overviewOf(r.repo)} className="hit min-w-16 flex-1 truncate text-[12.5px] font-medium hover:underline">
               {shortName(r.repo)}
             </a>
             {/* A running sync's stage can be long: it gets the next-sync room and clips rather than push the row wide. */}

@@ -298,7 +298,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
           <span className="flex min-w-0 flex-1 basis-64 items-center gap-2.5">
             <Avatar name={last.author || last.profile?.login || "?"} size={22} />
             <PersonName name={last.author} profile={last.profile} at={repo} className="shrink-0 font-medium" />
-            <a href={formatCode({ view: "commit", repo, id: last.commit })} className={`text-muted-foreground min-w-0 truncate ${link}`} title={last.subject}>
+            <a href={formatCode({ view: "commit", repo, id: last.commit })} className={`hit-sm text-muted-foreground min-w-0 truncate ${link}`} title={last.subject}>
               {last.subject}
             </a>
           </span>
@@ -308,7 +308,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
         <span className="text-muted-foreground flex shrink-0 items-center gap-2 text-[12px]">
           {last ? (
             <>
-              <a href={formatCode({ view: "commit", repo, id: last.commit })} className="hover:text-foreground font-mono" title={`Commit ${last.commit}`}>
+              <a href={formatCode({ view: "commit", repo, id: last.commit })} className="hit hover:text-foreground font-mono" title={`Commit ${last.commit}`}>
                 {last.commit.slice(0, 7)}
               </a>
               {last.authorTime ? <span>· {whenText(timestampMs(last.authorTime), now)}</span> : null}
@@ -347,10 +347,10 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
           return (
             <li key={e.path} className={row}>
               <span className="text-muted-foreground flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{iconOf(e)}</span>
-              <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-2">
                   {href ? (
-                    <a href={href} className={`truncate font-medium ${link}`} title={e.path}>
+                    <a href={href} className={`hit-sm hit-x truncate font-medium ${link}`} title={e.path}>
                       {e.name}
                     </a>
                   ) : (
@@ -365,7 +365,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
                 {c ? (
                   <a
                     href={formatCode({ view: "commit", repo, id: c.commit })}
-                    className="text-muted-foreground hover:text-foreground mt-0.5 block truncate text-[12px]"
+                    className="hit text-muted-foreground hover:text-foreground block truncate text-[12px]"
                     title={`${c.subject}, ${c.author}`}
                   >
                     {c.subject}
