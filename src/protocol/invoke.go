@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,13 +68,18 @@ type Stream struct {
 // every write (New refuses to start it while a write rpc is listed). On such a gateway a
 // read-only rpc that runs code the caller sends (RunsCallerCode) passes this gate too; it is
 // not in openWrites, so a gateway without a token still starts and refuses it per call.
-func (g *Gateway) allowWrite(c *Caller) error {
+//
+// A write token that was sent and is not the gateway's is refused as write_token_invalid
+// and counts against the client's wrong-token limit (Limits.WrongToken); none sent keeps
+// remote_write or write_token_required.
+func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) error {
 	if g.opts.Authorize != nil || c == nil {
 		return nil
 	}
+	if g.writeToken != "" && c.WriteToken != "" {
+		return g.checkWriteToken(ctx, surface, c.WriteToken)
+	}
 	switch {
-	case g.writeToken != "" && g.writeTokenOK(c.WriteToken):
-		return nil
 	case g.settings.AllowRemote:
 		return errRemoteWrite
 	case g.writeToken == "":
@@ -112,6 +118,42 @@ var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "th
 // surface.
 var errWriteToken = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"", nil)
 
+// errWriteTokenInvalid is the refusal of a write that sent a token that is not the
+// gateway's. It says nothing of the token.
+var errWriteTokenInvalid = ReasonStatus(codes.PermissionDenied, ReasonWriteTokenInvalid, "the write token sent is not this gateway's: check the Ahto-Write header (on /ws, the auth frame). `ahto write-token` prints the right one on the machine that runs the gateway", nil)
+
+// WritesNeedToken reports whether every write needs the write token: the gateway accepts
+// remote callers (protocol.allow_remote), sign-in is off and a write token is set. It is the
+// condition allowWrite enforces, and GetInfo.writes_need_token says it to the page.
+func (g *Gateway) WritesNeedToken() bool {
+	return g.opts.Authorize == nil && g.settings.AllowRemote && g.writeToken != ""
+}
+
+// checkWriteToken checks a token that was sent. A client over its wrong-token limit is
+// refused whatever it sends (ResourceExhausted, with when to retry), a correct token
+// included, or the limit would not slow a guess. A wrong token costs the client one try.
+// A request from this machine that names no client is not limited (clientOf).
+func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) error {
+	var client string
+	if v := visitOf(ctx); v != nil {
+		client = v.client
+	}
+	now := time.Now()
+	if client != "" {
+		if wait := g.wrongTokens.peek(client, now); wait > 0 {
+			visitOf(ctx).setHeader(surface, "Retry-After", strconv.Itoa(retryAfter(wait)))
+			return tooMany("wrong write tokens", wait)
+		}
+	}
+	if g.writeTokenOK(tok) {
+		return nil
+	}
+	if client != "" {
+		g.wrongTokens.take(client, now)
+	}
+	return errWriteTokenInvalid
+}
+
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.writeToken)) == 1
@@ -132,7 +174,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		return nil, err
 	}
 	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
-		if err := g.allowWrite(CallerOf(ctx)); err != nil {
+		if err := g.allowWrite(ctx, surface, CallerOf(ctx)); err != nil {
 			return nil, err
 		}
 	}

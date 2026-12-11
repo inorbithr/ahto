@@ -302,7 +302,7 @@ A name that matches more than one repository, or a short commit id that matches 
 commit, answers `400` `invalid_argument` with an `ErrorInfo` reason `ambiguous`, not
 `not_found`. `metadata.candidates` lists the ids to choose from (up to two commit ids).
 
-A refused write answers `403` `permission_denied` for three different causes. Each carries an
+A refused write answers `403` `permission_denied` for four different causes. Each carries an
 `ErrorInfo` (domain `ahto`) in `details[0]` with its own `reason`, on REST, gRPC, Connect and
 in the text of an MCP tool error (the same JSON body). A program tests the reason, never the
 message; a `permission_denied` with no reason, such as a read refused to a member, is none of these.
@@ -315,6 +315,16 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
   the caller is (ADR 0071). Turn sign-in on, or set `protocol.write_token` and send it.
 - `write_token_required`: a write without the gateway's write token (`Ahto-Write` header) on a
   loopback gateway that has one. `ahto write-token` prints it.
+- `write_token_invalid`: a write that sent a write token which is not the gateway's (the
+  `Ahto-Write` header, or the `/ws` auth frame), on a gateway that has one, with or without
+  `protocol.allow_remote`. No token sent keeps `write_token_required` (or `remote_write`). The
+  message never repeats the token that was sent. A client that sends wrong tokens too often is
+  refused with `resource_exhausted` and when to retry (see below).
+
+`GetInfo.writes_need_token` is true when every change needs the write token: `protocol.allow_remote`
+is on, sign-in is off and a write token is set. The gateway does not give its web app the token
+there, so a client reads this field to ask the person for it before it offers a change. It is
+the same condition the write check uses (`Gateway.WritesNeedToken`).
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
@@ -580,6 +590,7 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
+    wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
     idempotency: {ttl: 24h, max_bytes: 67108864}
 ```
 
@@ -632,6 +643,12 @@ gets:
 
 - 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
+
+Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
+every 12 seconds, per client): a client over it is refused every write that sends a token, a
+correct one too, with `resource_exhausted`, `too many wrong write tokens` and the seconds to wait
+(`Retry-After` on REST and gRPC), and a correct token works again once the bucket refills. The
+token compare stays constant time, and a wrong token is never logged or echoed.
 
 A client is the address that connects. When that address is loopback, as behind a reverse
 proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-IP` and the

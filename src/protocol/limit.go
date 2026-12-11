@@ -38,6 +38,8 @@ const (
 const (
 	DefaultClientRate      = 20
 	DefaultClientBurst     = 200
+	DefaultWrongTokenRate  = 1.0 / 12
+	DefaultWrongTokenBurst = 5
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
 	DefaultIdempotencyTTL  = 24 * time.Hour
@@ -59,6 +61,10 @@ type Limits struct {
 	// Global bounds the calls of all limited clients together, so clients that change
 	// their address cannot add up to more.
 	Global Rate `yaml:"global"`
+	// WrongToken bounds the wrong write tokens of one client (an attempt to guess it). Over
+	// the limit the client is refused whatever it sends, a correct token too, until it
+	// refills. Default 5 at once, then one every 12 seconds.
+	WrongToken Rate `yaml:"wrong_token"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
 }
@@ -92,6 +98,7 @@ func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
+	l.WrongToken.setDefaults(DefaultWrongTokenRate, DefaultWrongTokenBurst)
 	if l.Idempotency.TTL == 0 {
 		l.Idempotency.TTL = DefaultIdempotencyTTL
 	}
@@ -102,7 +109,7 @@ func (l *Limits) setDefaults() {
 
 func (l Limits) validate() []error {
 	var errs []error
-	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global} {
+	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken} {
 		if r.Off {
 			continue
 		}
@@ -238,6 +245,23 @@ func (l *limiter) take(key string, now time.Time) time.Duration {
 		return 0
 	}
 	return time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
+}
+
+// peek is take without spending: 0 when key has a token, else how long until it has.
+func (l *limiter) peek(key string, now time.Time) time.Duration {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.buckets[key]
+	if b == nil {
+		return 0
+	}
+	if tokens := min(l.burst, b.tokens+max(0, now.Sub(b.at).Seconds())*l.rate); tokens < 1 {
+		return time.Duration((1 - tokens) / l.rate * float64(time.Second))
+	}
+	return 0
 }
 
 // prune drops the buckets that are full again, which a new one would equal; when that

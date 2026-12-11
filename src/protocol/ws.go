@@ -127,11 +127,13 @@ func (g *Gateway) wsHandler() http.Handler {
 				switch {
 				case !first:
 					refuse("", codes.InvalidArgument, "the auth frame is the first frame of a connection")
-				case g.writeTokenOK(f.Token):
-					caller.WriteToken = f.Token
 				default:
-					p := FromError(errWriteToken)
-					send(Frame{Type: FrameError, Error: &p})
+					if err := g.checkWriteToken(ctx, SurfaceWS, f.Token); err != nil {
+						p := FromError(err)
+						send(Frame{Type: FrameError, Error: &p})
+					} else {
+						caller.WriteToken = f.Token
+					}
 				}
 			case FrameCancel:
 				mu.Lock()
