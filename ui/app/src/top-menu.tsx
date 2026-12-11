@@ -58,15 +58,19 @@ export function TopMenu({ helpHere }: { helpHere: boolean }) {
   const pages = useContext(ShellNav);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const pagesNav = useRef<HTMLElement>(null);
   const close = useCallback(() => {
     setOpen(false);
     setView("main");
   }, []);
   const box = useDismiss(open, close);
 
-  // Opening, and moving between views, puts the focus in the panel; Escape gives it back to the button.
+  // Opening, and moving between views, puts the focus in the panel (on the first page where the list shows); Escape gives it back to the button.
+  // Where the menu lists the pages (below sm) the focus goes to the first destination; elsewhere to the panel.
   useEffect(() => {
-    if (open) panel.current?.focus();
+    if (!open) return;
+    const first = view === "main" ? [...(pagesNav.current?.querySelectorAll("a") ?? [])].find((a) => a.offsetParent !== null) : undefined;
+    (first ?? panel.current)?.focus();
   }, [open, view]);
 
   const up = !gateway.error && !!gateway.data;
@@ -147,7 +151,7 @@ export function TopMenu({ helpHere }: { helpHere: boolean }) {
 
               {/* The icon rail's destinations, where the rail is not drawn (below sm): the same list the rail is. */}
               {pages ? (
-                <nav className="border-b p-2 sm:hidden" aria-label={pages.label}>
+                <nav ref={pagesNav} className="border-b p-2 sm:hidden" aria-label={pages.label}>
                   {pages.items.map((d) => (
                     <a
                       key={d.href + d.label}

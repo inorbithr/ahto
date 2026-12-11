@@ -25,4 +25,7 @@ test("the Shell hides its rail below sm and gives the menu the same lists; the m
   assert.match(shell, /overflow-y-auto border-r py-2\.5 \[scrollbar-width:none\] max-sm:hidden/);
   const menu = readFileSync(new URL("../src/top-menu.tsx", import.meta.url), "utf8");
   assert.match(menu, /useContext\(ShellNav\)/);
+  // The current page is marked, and opening the menu focuses the first listed page.
+  assert.match(menu, /aria-current=\{d\.active \? "page" : undefined\}/);
+  assert.match(menu, /pagesNav\.current\?\.querySelectorAll\("a"\)/);
 });
