@@ -263,6 +263,9 @@ runs:
   lease: 2m                                    # a run is lost when it goes this long unrenewed; at least 3s
   expire_every: 30s                            # how often lapsed leases are marked lost; at least 100ms
   keep: 720h                                   # how long ended runs stay; at least 1h
+  max_diff_mib: 16                             # the largest diff of one run the table keeps; 0 keeps none
+  diff_budget_mib: 512                         # all kept diffs together; the oldest are dropped first, their rows stay
+  max_answer_kib: 256                          # the most of a run's final answer its row keeps; 0 keeps none
 ```
 
 ## Agents and the debugger
@@ -271,6 +274,8 @@ runs:
 agents:
   enabled: false          # off until set; see agents.md for each agent's keys
   default: claude
+  max_detached_per_person: 2   # runs one person keeps going after their call (keep_running); 0 turns it off
+  max_detached: 8              # the same for the whole gateway
 debug:
   path: ~/.local/share/ahto/debug/debug.duckdb   # the default is debug/debug.duckdb in ahto's data folder
   retention_days: 7                              # 1 to 90

@@ -266,3 +266,7 @@ Not done: keys kept on disk by the gateway, SDK and web app support, peer-to-pee
 Tests: `cli/idempotency_test.go` (replay through a real gateway, retry after a cut
 connection (now: no second attempt, message, exit code), two writes under one key run twice, reads send no key, flag and env, a bad key, token timing, nothing logged) and
 `TestKeyedMethod`.
+
+## Continued in RFC 0049 (2026-12-11)
+
+The key store here is in memory and no client sends a key. RFC 0049 stores the record with a crash rule, marks a replay with a reason on every surface, makes a replay free of the call limit and of a journal line (the per-request token is still taken), adds limits per person, and has every client send keys. The CLI chunk adds an Update section to this RFC.

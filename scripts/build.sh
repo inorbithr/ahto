@@ -34,7 +34,7 @@
 # 128 KiB of stack by default, too little for DuckDB's workers, so the link sets it to 8 MiB
 # (AHTO_STACK_SIZE, in bytes) as glibc's default is; musl reads it from the binary.
 # musl's malloc is slow under DuckDB's many threads (a crawl took 2.3x as long as on glibc), so the
-# release links mimalloc over it: AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a (apk add mimalloc-dev);
+# release links mimalloc over it: AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a (apk add mimalloc2-dev);
 # --allow-multiple-definition lets its operator new win over libstdc++'s (atlas/adr/0008).
 #
 # When ui/app/dist holds a built web app (`mise run ui:build`), it is copied into
@@ -81,7 +81,7 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 		# missing library or a changed link order would build fine and leave musl's slow malloc
 		# in: check the file now and the binary after the build.
 		if [ -n "${AHTO_MALLOC_LIB:-}" ] && [ ! -f "$AHTO_MALLOC_LIB" ]; then
-			echo "AHTO_MALLOC_LIB=$AHTO_MALLOC_LIB does not exist (apk add mimalloc-dev)" >&2
+			echo "AHTO_MALLOC_LIB=$AHTO_MALLOC_LIB does not exist (apk add mimalloc2-dev)" >&2
 			exit 1
 		fi
 		shim="$(mktemp -d)/musl-shim.o"

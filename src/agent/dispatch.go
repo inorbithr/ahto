@@ -181,7 +181,7 @@ func egressName(h string) error {
 // peer, signs in at the peer's gateway, calls Dispatch and follows the run there. The
 // row is renewed only while the peer answers; once it stops, the row is left to its
 // lease and ends lost (runs.Store.ExpireEvery).
-func (s *Server) dispatchTo(ctx context.Context, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
+func (s *Server) dispatchTo(ctx context.Context, h *hold, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
 	on := req.GetOn()
 	peer, ok := s.reg.Dispatch().Peers[on]
 	if !ok {
@@ -201,6 +201,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string, onState f
 	if err != nil {
 		return nil, "", err
 	}
+	rec.hold(h)
 	// The first state event goes out before the peer is dialled: the client has the run's
 	// id at once, not with the agent's first event.
 	if onState != nil {
@@ -491,6 +492,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if wantMCP {
 		sr.mcpBase, sr.mcpCred = s.dispatch.MCPBase, s.dispatch.MCPCredential
 	}
+	rec.noDiff = true // the caller's row keeps the diff
 	ch := rec.follow(ctx, t, Claude, sandboxed(ctx, sr))
 
 	// Heartbeats tell the caller this peer still runs it while the agent is quiet. Each

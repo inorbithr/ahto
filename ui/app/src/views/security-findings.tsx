@@ -5,7 +5,7 @@
 import { Fragment } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
-import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
+import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import {
   CODE_KINDS,
   FINDING_KINDS,
@@ -342,7 +342,7 @@ export function FindingsTab({ here }: { here: At }) {
         {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
         {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "ahto found no flaw that counts at this commit."}</Note> : null}
         {rows.length ? (
-          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+          <ScrollStrip className={cn(!res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -362,7 +362,7 @@ export function FindingsTab({ here }: { here: At }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : null}
         <MoreFooter m={m} shown={rows.length} total={total} size={PAGE} unit="findings" />
       </Panel>
@@ -608,7 +608,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
         {!shown && !res.error ? <Note>Reading the manifests at this commit…</Note> : null}
         {shown && !rows.length ? <Note>{filtered ? "No dependency matches these filters." : "No dependency in this commit's manifests."}</Note> : null}
         {rows.length ? (
-          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+          <ScrollStrip className={cn(!res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -664,14 +664,14 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : null}
         <MoreFooter m={m} shown={rows.length} total={shown ? int(shown.total) : undefined} size={PAGE} unit="dependencies" />
       </Panel>
 
       <Panel title="Manifests" description={posture ? `${num(manifests.length)} read at this commit${posture.manifestsTruncated ? " (more not read)" : ""}` : "Reading…"}>
         {manifests.length ? (
-          <div className="overflow-x-auto">
+          <ScrollStrip>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -698,7 +698,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : (
           <Note>{posture ? "ahto found no manifest it reads at this commit (go.mod, package-lock.json, Cargo.lock and the like)." : "Reading…"}</Note>
         )}

@@ -171,3 +171,15 @@ body.home-dragging {
   .sheet-in,
   .pop-in { animation: none; }
 }
+
+/* The one scroll cue (parts.tsx ScrollStrip, #1478): a row or table that scrolls sideways fades out at the edge that
+   has more past it. A mask, so it needs no background colour and cannot be pressed or tabbed to; ScrollStrip sets
+   data-cue to left, right or both while that is so. Scrolling is never animated here, so reduced motion needs nothing. */
+.scroll-cue { --cue: 28px; }
+.scroll-cue[data-cue] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--cue-l), #000 calc(100% - var(--cue-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--cue-l), #000 calc(100% - var(--cue-r)), transparent 100%);
+}
+.scroll-cue[data-cue="left"] { --cue-l: var(--cue); --cue-r: 0px; }
+.scroll-cue[data-cue="right"] { --cue-l: 0px; --cue-r: var(--cue); }
+.scroll-cue[data-cue="both"] { --cue-l: var(--cue); --cue-r: var(--cue); }

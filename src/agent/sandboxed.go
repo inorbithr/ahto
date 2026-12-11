@@ -657,8 +657,9 @@ func (r sandboxRun) mcpRoute(ctx context.Context) (*egress.Handler, error) {
 }
 
 // hostFullStatus is the refusal of a run whose sandbox would pass the sandbox host's total
-// memory cap: ResourceExhausted with an ErrorInfo whose reason is sandbox.ReasonHostFull, so
+// memory or disk cap: ResourceExhausted with an ErrorInfo whose reason is sandbox.ReasonHostFull
+// or ReasonDiskFull (sandbox.RefusalReason), so
 // a caller tests the reason and sees a refusal, not an out-of-memory kill.
 func hostFullStatus(err error) error {
-	return protocol.ReasonStatus(codes.ResourceExhausted, sandbox.ReasonHostFull, words.Printable(err.Error()), nil)
+	return protocol.ReasonStatus(codes.ResourceExhausted, sandbox.RefusalReason(err), words.Printable(err.Error()), nil)
 }

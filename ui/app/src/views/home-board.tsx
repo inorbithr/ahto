@@ -31,7 +31,7 @@ import {
 import { lakeLine, totalsOf, type RepoLake } from "../lake-data.ts";
 import { localStore } from "../local.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
-import { EYEBROW, Switch } from "../parts.tsx";
+import { EYEBROW, ScrollStrip, Switch } from "../parts.tsx";
 import { ListPopover } from "./agent-picker.tsx";
 import { BOARDS, BOXES, DocsCallout, INTRO, type BoxKind } from "./home-panels.tsx";
 import { BTN, BTN_PRI, LakeLoading, openAdd } from "./lake.tsx";
@@ -149,7 +149,7 @@ function Tabs({ view, home }: { view: View; home: View }) {
     requestAnimationFrame(() => document.getElementById(`home-tab-${next.id}`)?.focus());
   };
   return (
-    <div role="tablist" aria-label="Home layouts" onKeyDown={onKey} className="bg-muted/40 inline-flex max-w-full shrink-0 overflow-x-auto rounded-lg border p-0.5">
+    <ScrollStrip role="tablist" aria-label="Home layouts" onKeyDown={onKey} keep='[aria-selected="true"]' active={view} className="bg-muted/40 inline-flex max-w-full shrink-0 rounded-lg border p-0.5">
       {VIEWS.map((v) => {
         const on = v.id === view;
         return (
@@ -173,7 +173,7 @@ function Tabs({ view, home }: { view: View; home: View }) {
           </button>
         );
       })}
-    </div>
+    </ScrollStrip>
   );
 }
 

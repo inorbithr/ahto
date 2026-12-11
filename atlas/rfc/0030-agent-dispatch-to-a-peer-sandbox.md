@@ -1635,3 +1635,86 @@ What is missing is a name for "every non-final state". B2 adds the value `live` 
 | 6 `kept_until` | B1 | equals end plus `Keep`; live rows carry start plus `Keep` |
 
 A and D take nothing new; E takes only the lower-case `sandbox_host_full`.
+
+## Update 2026-12-11: the host's bounded stop, its disk bound and `sandbox exec` (refs 1253)
+
+Asked: before the one supervised real-VM proof, close the gaps its run sheet (2026-12-10, from main
+`79fc4dff`) found, so the proof runs only shipped code: a command that makes one guest, runs one
+command and destroys it (the sheet used a ten-line Python client); a stop of the root host with a
+stated bound; and a disk bound for the host's folder, which `scripts/scratch-run.sh` does not
+count.
+
+Found (code at main `34eb0350`, 2026-12-11): `Host.Serve` already stopped on SIGTERM and SIGINT
+(the context of `ahto sandbox host`) and `Provider.Close` destroyed guests one after another with
+no deadline over the whole stop. `Sweep` already killed and removed every cgroup and jail of an
+earlier host and `StartHost` already replaced a stale socket and the staged copies; the gap was a
+guest cgroup with a group below it, which `os.Remove` refuses. The base folder had no bound at all.
+
+Decided and built:
+
+- `ahto sandbox exec [--socket S] [--mem-mib N] [--timeout D] -- COMMAND...` (`cli/sandbox_exec.go`)
+  is a client of the existing `Remote` provider (`NewRemote`, `Create`, `Exec`, `Destroy`): no new
+  wire protocol. A refusal prints its reason and the text; the exit code is the command's. It is in
+  the full build only: the light build (`ahto_light`, `src/light`) is a thin client of
+  `ahto query-service` and has no `sandbox` command, and `cli` links DuckDB.
+- Stop bound: `HostStopTimeout` = 30 s (`host_linux.go`). `shutdownWithin` runs the stop under it;
+  past it the host kills the parent cgroup (`cgroup.kill`), answers the stop request with an error
+  and exits non-zero. `Provider.Close` destroys guests in parallel, so many guests cost one kill
+  wait, not one each. `cgroup2.Kill` removes the groups below a guest's group, deepest first.
+- Disk bound: `--max-disk-mib` (`Config.MaxDiskMiB`, default 8192, at least 1024). `Create` refuses
+  a sandbox when the folder's real blocks (hard links once, sparse as written) plus its whole work
+  disk pass it, with `sandbox_disk_full` (`sandbox.ReasonDiskFull`, lower snake case through
+  `protocol.ReasonStatus`). `sandbox.FullError` gained `Disk`; `sandbox.RefusalReason` replaces the
+  one-reason test in the host's reply and in `hostFullStatus`. The check reads the folder before the
+  slot is taken, so two creates at the same moment may both pass; the sandbox count bounds the excess.
+
+Tests: `TestHostSignalDestroysEveryGuestWithinTheBound`, `TestHostStopGivesUpAtTheBound`,
+`TestSweepRemovesWhatAKilledHostLeft`, `TestHostDiskFullReasonRoundTrip`,
+`TestDirUsedMiBCountsBlocksOnceAndSparseAsWritten`, `TestProviderAdmitDisk`, `TestCheckDisk`,
+`TestKillRemovesGroupsBelow`, `TestRunSandboxExec*`. Not run live: no real host, no real cgroupfs, no
+SIGKILLed real host; the Linux-only tests ran in CI only.
+
+Added 2026-12-11, same update: the live test `TestLiveHostParentCap`
+(`src/sandbox/firecracker/live_host_cap_linux_test.go`), run by the CI job `firecracker root tests`
+with the other root tests (the same `AHTO_FIRECRACKER_LIVE=1` gate, no workflow change). It starts
+the root host with `--parent-memory-mib 1024` and the default parent pids, reads the parent
+group's `memory.max` and `pids.max` back, makes a guest of 512 MiB through `Remote` (the client
+`sandbox exec` uses) and runs a command in it, reads `memory.current` of the parent (above 0 and
+within `memory.max`), checks that a second guest of 512 MiB is refused with `sandbox_host_full`
+(2 x (512 + 128) MiB is over 1024), then sends SIGTERM to the host with the first guest alive and
+checks that it stops within `HostStopTimeout` and leaves no guest group, parent group, folder or
+VMM process. `TestLiveHost` and it share `liveHostOptions`.
+
+Added 2026-12-11, same update: the live test `TestLiveHostKilledSweep`
+(`src/sandbox/firecracker/live_host_kill_linux_test.go`) covers the SIGKILLed host. The host runs
+as a child process (a copy of the test binary running `TestLiveHostKillChild`, so the kill does not
+take the test with it) with one live guest held by the same user gateway as `TestLiveHostParentCap`
+(`startLiveCapGateway`, now shared). The test records the VMM processes, kills the host with
+SIGKILL, sets the parent group's `memory.max` and `pids.max` to `max`, starts a new host on the
+same folder and parent group, and checks that the guest group, the jail folder and the VMM process
+are gone and the parent limits are written again; then it stops the new host and checks nothing is
+left. Open item: it is written and lint-clean but has not run yet, since no Linux test host with
+KVM was available in this session; the first run is the CI job `firecracker root tests`. The CI
+PASS loop in `sandbox.yml` does not name it, so it will not count until a separate workflow
+change adds `TestLiveHostKilledSweep` and `TestLiveHostParentCap` to it.
+
+### Update 2026-12-11: B1 hold fixes (PR 1472)
+
+What was asked: a security read of B1 found its rights, caps, bounds and the old path sound
+and held it on four points. Found: (1) `detach` used `context.WithoutCancel` and nothing
+cancelled a kept run when the gateway closed, so agent processes and sandbox VMs were left to
+process exit and the rows stayed `running` until the lease marked them lost; (2) five cases had
+no test; (3) the retention of the answer and the diff, and the shared cap, were not said
+plainly; (4) a backend that never closes its channel would keep the place for ever.
+
+Decided and built: the detached counter keeps the cancel function of every kept run
+(`src/agent/detached.go`); `Server.StopKept` (`src/agent/service.go`) cancels them all, refuses
+new ones (`shutting_down`) and waits up to `KeptStopWait` = 30 seconds for each to end and write
+its final state; `cli/settings.go` calls it before the run table closes. The wait is a bound, not
+a promise: past it the rows fall back to the lease. `follow` stops reading the agent's channel
+after the run's life, `RunCredentialTTL(agent timeout)`, ends the row `failed` and cancels the
+backend, so the place is always given back (`Info.Timeout` carries the agent's timeout). Tests:
+`TestStopKeptEndsLiveRuns`, `TestAdmitOneSlotLeft`, `TestSlotFreedAfterFailedKeptRun`,
+`TestKeptRunEndsAtItsTimeLimit`, `TestKeptRunAnswerAndDiffAreThePersons`,
+`TestMigration00016OnPopulatedTable` (up on a populated table, down, up), `TestCutIsOnARuneBoundary`.
+The retention and cap facts are in docs/agents.md, section "A run that outlives its call".

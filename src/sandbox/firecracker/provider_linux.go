@@ -233,12 +233,29 @@ func (p *Provider) Close() error {
 		}
 	}
 	p.h.mu.Unlock()
-	var errs []error
-	for _, v := range live {
-		errs = append(errs, v.Destroy(context.Background()))
+	// In parallel, so a host with many sandboxes stops in one kill wait, not one per sandbox.
+	errs := make([]error, len(live), len(live)+2)
+	var wg sync.WaitGroup
+	for i, v := range live {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = v.Destroy(context.Background())
+		}()
 	}
+	wg.Wait()
 	errs = append(errs, p.h.tidy(), p.h.unlock())
 	return errors.Join(errs...)
+}
+
+// killAll writes cgroup.kill on the parent group, which kills every sandbox's processes
+// at once, and waits no longer than killWait. It removes nothing: Close or the next
+// provider's Sweep does.
+func (p *Provider) killAll() {
+	if p.h.cgroups == "" {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(p.h.cgroups, "cgroup.kill"), []byte("1"), 0)
 }
 
 // tidy removes the parent cgroup, the jails directory and, when New made it, the base
@@ -326,6 +343,9 @@ func (p *Provider) create(ctx context.Context, spec sandbox.Spec, relay relayFun
 	}
 	s, err := resolve(spec)
 	if err != nil {
+		return nil, shownError{err}
+	}
+	if err := p.admitDisk(ctx, s.workMiB); err != nil {
 		return nil, shownError{err}
 	}
 	v := &vm{p: p}

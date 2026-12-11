@@ -144,6 +144,53 @@ not assign ends `failed`. When the table cannot open (another process holds the 
 runs and asks answer `UNAVAILABLE` with the reason. Other commands that build the gateway keep
 no run table: their runs are not recorded, and the three run calls answer `UNAVAILABLE`.
 
+### A run that outlives its call
+
+Ending a `Run` call stops the run. Set `keep_running` on the request and the run goes on
+without the call: the table keeps its events, its answer and its diff, and the caller reads
+them with `GetRun` and `ListRunEvents`. The agent's `timeout` (10 minutes by default) still
+bounds the run. `keep_running` needs the run table (`FAILED_PRECONDITION`, reason
+`keep_running_needs_run_table`).
+
+A person may have `agents.max_detached_per_person` kept runs live (default 2) and the
+gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused with
+`RESOURCE_EXHAUSTED` and the reason `too_many_detached_runs`. The `ErrorInfo` metadata has
+`cap` (`person` or `gateway`), `limit` and `count`, and for the gateway cap also
+`person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
+gateway's count and both limits. A run without `keep_running` is not counted.
+
+Plainly, so nobody is surprised:
+
+- The cap is shared. Four people at the default of 2 per person fill the gateway cap of 8,
+  and the fifth is refused with `cap: gateway`, by design.
+- With identity off there is no person, so everyone shares one per-person bucket: the first
+  two kept runs of anyone fill it.
+- Closing the gateway stops every kept run. Its agent process or sandbox is cancelled, the
+  run's row is written final (`failed`), and the gateway waits up to 30 seconds for that
+  before it closes the run table. A run still going after that is marked `lost` when its lease
+  runs out. A kept run asked for while the gateway closes is refused (`UNAVAILABLE`, reason
+  `shutting_down`).
+- A kept run ends at its own time limit, the agent's `timeout` plus the steps around the run
+  (unpacking the tree and collecting the diff, as the run credential's lifetime counts them),
+  even if its backend never closes its channel: the row ends `failed`, the backend is
+  cancelled and the place is given back.
+
+What the table keeps, per run, for `runs.keep` (`kept_until` on every run says until when):
+
+- The final answer is stored for every run, kept or not (up to 256 KiB), and the diff of a
+  run on a peer is stored in the caller's table whether or not `keep_running` is set. Both
+  stay until `runs.keep` prunes the run.
+- Event rows are cut at 8 KiB. A cut row has `truncated` and `full_bytes`, its length before
+  the cut. The table also keeps the agent's `text`, `usage` and `error` events.
+- `GetRun` returns the whole final answer (`answer`), up to `runs.max_answer_kib` (default
+  256). A longer one is cut (on a character boundary) and has `answer_truncated` and `answer_bytes`.
+  `answer_bytes` and an event's `full_bytes` are the size before redaction. 0 keeps none.
+- `GetRun` returns the patch diff (`patch_diff`), kept in the caller's table, for a run on a
+  peer. A diff over `runs.max_diff_mib` (default 16) is not kept; its hash and size are in the
+  patch event. When all kept diffs pass `runs.diff_budget_mib` (default 512), the oldest
+  are dropped first and `patch_diff_dropped` is set; their rows stay. 0 for either keeps no
+  diff. The peer's own table keeps no diff.
+
 ## Run on another peer
 
 A laptop can hand a run to a Linux peer of the same network, which runs the agent in a
@@ -314,6 +361,25 @@ flag. It also refuses a `--parent-cgroup` that already exists with processes of 
 with a folder below it that has no jail of this host under the same name, so a typo cannot
 cap, sweep or remove another runtime's group. An existing group with no group below it is
 accepted.
+
+A third flag bounds the host's own folder: `--max-disk-mib` (default 8192, at least 1024) is
+the most the base folder may hold, the staged kernel and image and every guest's work disk.
+Before it makes a sandbox it measures the blocks the folder holds (each hard-linked file once,
+a sparse disk as written) and refuses the sandbox, with the reason `sandbox_disk_full`, when
+that plus the new sandbox's whole work disk passes the flag. The refusal is a ResourceExhausted
+like `sandbox_host_full` and a caller that tests `errors.Is(err, sandbox.ErrHostFull)` sees both.
+
+The host stops within 30 seconds of SIGTERM, SIGINT, `ahto sandbox stop` or its idle timeout:
+it destroys every guest in parallel and removes its folders. If that is not done in time it kills
+every process of the parent cgroup, logs the error and exits non-zero. A host that was killed
+with SIGKILL leaves jails, guest cgroups (with groups below them), vsock sockets, the staged
+copies and its socket; the next `ahto sandbox host` start removes them (it kills what is left in
+each guest cgroup, then removes the cgroup tree and the jail), and replaces a stale socket.
+
+`ahto sandbox exec --mem-mib N -- COMMAND` is a client of the host's socket for one guest: it
+creates it, runs the command, prints its stdout and stderr, destroys the guest and exits with
+the command's code. It is in the full build only: the light build (`ahto_light`) is a client of
+`ahto query-service` and carries no sandbox command.
 
 The controllers must be enabled in the parent's parent (the host reports a clear error if
 memory.max cannot be written). A change takes effect at the host's next start.

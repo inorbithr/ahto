@@ -38,7 +38,7 @@ type cliAgentBase struct {
 type keyRoute struct{ url, token string }
 
 func (b *cliAgentBase) Info() Info {
-	return Info{Name: b.name, Kind: cmp.Or(b.kind, KindCLI), Auth: b.cfg.Auth, Model: b.cfg.Model, Sandbox: b.cfg.Sandbox, Enabled: b.on, AskModel: b.cfg.AskModel, Models: b.cfg.Models}
+	return Info{Name: b.name, Kind: cmp.Or(b.kind, KindCLI), Auth: b.cfg.Auth, Model: b.cfg.Model, Sandbox: b.cfg.Sandbox, Enabled: b.on, AskModel: b.cfg.AskModel, Models: b.cfg.Models, Timeout: b.cfg.Timeout}
 }
 
 func (b *cliAgentBase) Check(ctx context.Context) Status {
