@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/sdk/go/client"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
@@ -32,7 +33,7 @@ const MaxBodyBytes = inproc.DefaultMaxRecv
 // MaxLocalMsgBytes is the largest request a local service takes in-process. The built-in
 // surfaces stop at MaxBodyBytes; a program's own surface may send more, up to this (the
 // function service's upload surface takes a module of up to 64 MiB).
-const MaxLocalMsgBytes = 80 << 20
+const MaxLocalMsgBytes = client.MaxAnswerBytes
 
 // Router returns the HTTP handler of the gateway:
 //

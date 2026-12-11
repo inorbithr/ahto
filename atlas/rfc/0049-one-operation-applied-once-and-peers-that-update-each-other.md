@@ -951,3 +951,19 @@ client work.
   carries an expiry, and the signer recomputes the operation id itself. Every added behaviour
   is proposed, not decided by the owner, and is in that table. Source: `op.hash` at
   `src/task/store.go:236`, read on main on 2026-12-11.
+- 2026-12-11: step 6, Go built (branch feat/sdk-go-idempotency, a draft). One interceptor,
+  `src/protocol/clientidem`, serves the CLI and the Go SDK; the new hand-written package
+  `sdk/go/client` (Dial, NewCall, Replayed) wraps it. The keyed rule moved out of the gateway
+  into the light package `src/protocol/keyrule` (headers, `ValidKey`, `ReadOnly`, `Secret`,
+  `Rpc`, `Method`, the option readers); `protocol.KeyedMethod`, `ReadOnly` and `Secret` are
+  one-line names for it, so there is one rule and `go list -deps sdk/go/client` links no
+  gateway, DuckDB, Arrow, GraphQL, MQTT or MCP server (a deps test). Built as written: key on
+  keyed methods only, the same key on every retry, a call-level own key checked before the call,
+  `replayed` readable on the call and from headers. Decided while building: with the record on
+  disk (chunk 2) the retry widened from "the gateway's own RetryInfo" to every `Unavailable`
+  (a reset included), so a write whose answer was lost is retried and answered `replayed`; the
+  CLI changed with it (it used to stop with "may or may not have been applied", now only after
+  the three tries). Tests against a real in-process gateway (`src/protocol/gatewaytest`, shared
+  with the CLI tests): a write twice applied once, a retry after a dropped connection applied
+  once, a read sends no key, `-race`. Not built: the generated table for TypeScript, Python and
+  Rust (their steps).

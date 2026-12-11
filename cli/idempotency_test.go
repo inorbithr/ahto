@@ -3,17 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -24,35 +20,14 @@ import (
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/clientidem"
+	"github.com/inorbithr/ahto/src/protocol/gatewaytest"
 	"github.com/inorbithr/ahto/src/task"
 )
 
-// taskGateway serves a task store through a gateway, as `ahto serve` does, and answers its
-// address and the store. conf is the CLI config that points at it.
+// taskGateway serves a task store through a gateway, as `ahto serve` does.
 func taskGateway(t *testing.T) (addr string, st *task.Store) {
 	t.Helper()
-	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	local, err := task.NewServer(st, nil).Local()
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(g.Close)
-	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	go func() { _ = protocol.ServeListener(ctx, g, lis) }()
-	return lis.Addr().String(), st
+	return gatewaytest.TaskGateway(t)
 }
 
 func taskCount(t *testing.T, st *task.Store) int {
@@ -187,7 +162,7 @@ func stillReadingErr() error {
 }
 
 // A write sent again after the gateway's own "still reading" answer carries the same key
-// each time; a bare Unavailable (outcome unknown) is not sent again; a read carries none and
+// each time; a bare Unavailable (a reset) is sent again too and ends as "unknown"; a read carries none and
 // is not sent again; a refusal is not sent again.
 func TestIdempotencyRetryRules(t *testing.T) {
 	noPause(t)
@@ -203,11 +178,11 @@ func TestIdempotencyRetryRules(t *testing.T) {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 3, true},
-		// Chunk 2 of RFC 0049 (the stored key record) turns this into a retry.
+		// The stored key record (RFC 0049, chunk 2) makes a bare Unavailable safe to send again.
 		{"write, bare unavailable", status.Error(codes.Unavailable, "no"), codes.Unknown, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
-		}, 1, true},
+		}, 3, true},
 		{"read, unavailable", stillReadingErr(), codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.ListTasks(ctx, &taskv1.ListTasksRequest{})
 			return err
@@ -262,77 +237,26 @@ func TestIdempotencyKeyIsRandom(t *testing.T) {
 }
 
 // A connection that drops after the gateway took the write, before the answer came back,
-// leaves the outcome unknown. Until the gateway keeps its keys on disk (chunk 2 of RFC 0049)
-// a gateway that restarted would apply a retried write again, so the CLI does not send it
-// again: it says so, shows the key, and exits non-zero. Chunk 2 turns this back into a retry
-// whose answer is the first one ("replayed").
+// leaves the outcome unknown. The gateway keeps each key's record on disk (RFC 0049, chunk 2),
+// so the CLI sends the write again with the same key, and the answer is the first one: the
+// write is applied once and the second answer is marked replayed.
 func TestIdempotencyRetryAfterDrop(t *testing.T) {
 	noPause(t)
 	addr, st := taskGateway(t)
-	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lis.Close() })
-	var conns atomic.Int32
-	go func() {
-		for {
-			c, err := lis.Accept()
-			if err != nil {
-				return
-			}
-			n := conns.Add(1)
-			up, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
-			if err != nil {
-				_ = c.Close()
-				continue
-			}
-			go func() { _, _ = io.Copy(up, c) }()
-			if n == 1 {
-				// The gateway's answer is cut: its HTTP/2 connection frames (settings, ping,
-				// window update) pass, and the first frame of the answer itself closes both
-				// sides. The write is applied by then.
-				go func() {
-					defer func() { _ = c.Close(); _ = up.Close() }()
-					var h [9]byte
-					for {
-						if _, err := io.ReadFull(up, h[:]); err != nil {
-							return
-						}
-						size := int(h[0])<<16 | int(h[1])<<8 | int(h[2])
-						body := make([]byte, size)
-						if _, err := io.ReadFull(up, body); err != nil {
-							return
-						}
-						if h[3] != 4 && h[3] != 6 && h[3] != 8 {
-							return
-						}
-						if _, err := c.Write(append(h[:], body...)); err != nil {
-							return
-						}
-					}
-				}()
-				continue
-			}
-			go func() { _, _ = io.Copy(c, up) }()
-		}
-	}()
+	proxy, conns := gatewaytest.DropFirstAnswer(t, addr)
 	const key = "drop-test-key-1"
-	out, errOut, err := runCLI2(t, "", "--idempotency-key", key, "task", "--gateway", lis.Addr().String(), "add", "dropped once", "-o", "json")
-	if err == nil {
-		t.Fatalf("no error after a lost answer:\n%s\n%s", out, errOut)
+	out, errOut, err := runCLI2(t, "", "--idempotency-key", key, "task", "--gateway", proxy, "add", "dropped once", "-o", "json")
+	if err != nil {
+		t.Fatalf("a lost answer was not retried: %v\n%s\n%s", err, out, errOut)
 	}
-	if !strings.Contains(err.Error(), "may or may not have been applied") || !strings.Contains(err.Error(), "--idempotency-key "+key) {
-		t.Errorf("message = %q, want the unknown-outcome text with the key", err)
-	}
-	if c := conns.Load(); c != 1 {
-		t.Errorf("%d connections, want 1: the write must not be sent again", c)
+	if c := conns.Load(); c < 2 {
+		t.Errorf("%d connections, want a second one for the retry", c)
 	}
 	if n := taskCount(t, st); n != 1 {
 		t.Errorf("%d tasks after a write whose answer was lost, want 1", n)
 	}
-	if strings.Contains(errOut, clientidem.ReplayedLine) || strings.Contains(out, "replayed") {
-		t.Errorf("a replay was shown without a second attempt:\n%s\n%s", out, errOut)
+	if !strings.Contains(errOut, clientidem.ReplayedLine) || !strings.Contains(out, `"replayed": true`) {
+		t.Errorf("the retry was not shown as a replay:\n%s\n%s", out, errOut)
 	}
 }
 
