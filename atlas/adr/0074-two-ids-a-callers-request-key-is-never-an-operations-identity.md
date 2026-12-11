@@ -42,6 +42,9 @@ summary: "A request key is chosen by the caller and means something only inside 
 - The request record (RFC 0049, A2) is local to a gateway and never synced; the operation log is.
 - Clients choose keys freely (a UUIDv7 or 128 random bits); the gateway validates only the format
   of RFC 0032.
+- With sign-in off the scope also holds a keyed hash of the presented write token, so two callers
+  behind one address with different tokens do not share keys (RFC 0049, A2). The record is never
+  exported or synced.
 - Tests: a forged operation id is refused by a peer; one key sent twice by one caller is applied
   once; the same key from two callers makes two records.
 

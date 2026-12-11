@@ -49,12 +49,12 @@ safe failures only, `replayed` on the answer, and a way for the caller to pass i
 
 | Section | Reused | New |
 |---|---|---|
-| A1 Two ids | RFC 0020 `op_id` (hash of content, signed); RFC 0032 key format (1 to 255 printable ASCII, `limit.go:300`) | the rule that a request key is never an operation's identity (ADR 0074) |
+| A1 Two ids | RFC 0020 `op_id` (hash of content, signed); RFC 0032 key format (1 to 255 printable ASCII, `limit.go:300`) | the rule that a request key is never an operation's identity (ADR 0074), the token hash in the scope |
 | A2 The request record | RFC 0032 fingerprint, TTL and size cap; the DuckDB adapter and goose migrations | a stored table, the crash rule, the key-used fact, retention settings, the size report |
 | A3 Answers | RFC 0032 answers (`Idempotency-Replayed`, 409, 400) | one marker and one set of snake-case reasons on REST, gRPC, JSON-RPC, GraphQL, MCP, WebSocket, MQTT and the CLI; wait-then-`operation_in_progress` |
 | A4 Free replays | the limiter and the journal | skip the token and the journal line when the answer is a replay |
 | A5 Limits per person | `limiter` (token bucket per key) | person and peer keys on the one limiter |
-| A6 Clients | `src/retry`, `protocol.Dial`, the proto `idempotency_level` | one key per change, bounded safe retries, `--idempotency-key`, `replayed` in every SDK answer |
+| A6 Clients | `src/retry`, `protocol.Dial`, `protocol.ReadOnly` (as `protocol.KeyedMethod`) | one key per change, bounded safe retries, `--idempotency-key`, `replayed` in every SDK answer |
 | B1 Operation sync | the task op log, Import/Export, the membership sync shape, `KindGrant` roles | a stream, the per-peer cursor, signature and membership checks, apply order, the TLA+ model |
 | B2 Merge and warning | ADR 0014 last-writer-wins per field on (hlc, peer id) | a warning on overwrite, an activity line after a sync, one action to put a value back |
 | B3 Lane 2, files | RFC 0044 objects by SHA-256 and signed manifest; atomic swap; RFC 0008 chunk 5 | peer transport for files, publishers only (ADR 0075); later, its own RFC |
@@ -62,7 +62,10 @@ safe failures only, `replayed` on the answer, and a way for the caller to pass i
 
 ## Decisions
 
-All taken by the owner on 2026-12-11. Numbers are the order of the decision list.
+All taken by the owner on 2026-12-11. Numbers are the order of the decision list. The
+details this RFC adds to make them buildable (names, numbers, defaults) are marked
+"proposed" where the owner did not decide them; see "Proposed, not decided by the owner"
+below.
 
 1. **Two ids, not one.** The request key is chosen by the caller and means something only
    inside that caller's identity on that gateway. The operation id is the hash of the
@@ -142,37 +145,136 @@ exists):
 
 | Column | Meaning |
 |---|---|
-| `scope` | client address, person and key, as RFC 0032 scopes them today |
+| `scope` | client address, person, a keyed hash of the presented write token, and the key (RFC 0032 scopes by the first, second and last; the token hash is new, see "Scope") |
 | `method`, `fingerprint` | the rpc and the hash of the request, as `limit.go` computes them |
-| `state` | `pending`, `done` |
+| `state` | `pending`, `done` (see "States") |
 | `answer` | the first answer (bytes), until its retention ends |
 | `operation_id` | the operation the request made, when it made one |
+| `boot_epoch` | the random id of the gateway process that wrote the row as `pending` |
 | `created`, `settled` | times, for retention and for the restart rule |
+| `replays`, `last_replay` | how many times, and when last, the stored answer was replayed (A4) |
 
 The key-used fact is the row without `answer`: scope, method and fingerprint stay for the
 longer period, so a repeat after the answer is gone is still `operation_id_reused` if the
 request differs, and is answered as "applied, the first answer is no longer kept" if it does
-not (a reason of its own, `answer_expired`, never a second apply).
+not (a reason of its own, `answer_expired` (proposed), never a second apply).
 
-Crash rule, the one thing that must hold when the gateway dies at any point:
+#### States
 
-- **Service with its own store** (tasks, settings, identity): the record is written in the
-  same transaction as the change. Either both exist after a restart or neither does. A retry
-  then applies once or replays.
-- **Service without a store the gateway can join** (a call that changes a forge, a file, a
-  process): the record is written first as `pending`. The call runs. The record is settled to
-  `done` with the answer. If the gateway dies in between, the record stays `pending` on
-  restart. A `pending` record older than the restart is not replayed and not re-run
-  silently: a retry with its key gets `operation_in_progress` for a short settle window, then
-  the service's own natural identity (decision 4) decides whether the change happened; if the
-  service cannot tell, the answer is `operation_outcome_unknown` with the reason and what to
-  check. It never guesses and never applies a second time on its own.
+The crash rule has two halves: where the service writes through the same DuckDB handle, the
+record and the change are one transaction (both exist after a restart, or neither); where it
+does not, the record is written first as `pending` and settled after the call. A row is in one
+of four states. The table says what a retry with the same key and the same request gets in
+each.
+
+| State | How a row gets there | How it leaves | A retry gets |
+|---|---|---|---|
+| absent | never claimed, or `key_ttl` passed, or the call failed and the claim was dropped, or a stale `pending` row was found not applied | claim | the call runs as new |
+| `pending` | the claim, written before the service runs | `done` when the call succeeded and its change is committed; dropped when the call failed; found stale after a restart (below) | wait up to the short window, then `operation_in_progress` with a retry hint |
+| `done` | settle: the answer is written, with the change in one transaction where the handle is shared | `expired` when `ttl` passes or `max_bytes` evicts the answer | the first answer, `replayed` |
+| `expired` | the answer is gone, the row stays (the key-used fact) | absent, when `key_ttl` passes | `answer_expired` (proposed); never a second apply; a different request is `operation_id_reused` |
+
+```mermaid
+stateDiagram-v2
+  [*] --> absent
+  absent --> pending: claim
+  pending --> done: settled, change committed
+  pending --> absent: call failed, claim dropped
+  pending --> stale: restart (boot epoch differs)
+  stale --> done: service says it happened
+  stale --> absent: service says it did not happen
+  stale --> stale: service cannot tell (operation_outcome_unknown)
+  done --> expired: ttl or max_bytes
+  expired --> absent: key_ttl
+```
+
+The invariant: **a row is `done` only if the change committed.** Where the handle is shared
+the row and the change are one transaction, so the invariant is the database's. Where it is
+not, the row becomes `done` only after the service returned success, and never before.
+`pending` is the only state that can be true while the change is not known; it never
+expires on time alone, only through the call's end or the restart rule.
+
+#### The restart rule
+
+- **Boot epoch.** At start the gateway makes a random 128-bit id and keeps it in memory only.
+  A `pending` row carries the epoch of the process that wrote it. A `pending` row whose epoch
+  is not the current one is *stale*: its call died with the process that ran it. A `pending`
+  row with the current epoch is simply running (A3).
+- **Settle window.** From start, for `protocol.limits.idempotency.settle_window` (default
+  30 s, proposed), the gateway is still finishing its own recovery (for example the task
+  store's rebuild after an interrupted import, `src/task/store.go:96`). A retry that meets a
+  stale row inside the window gets `operation_in_progress` with a retry hint. After the
+  window the gateway asks the service whether the change happened, through the service's
+  natural identity (decision 4; for example `FindIssue` for "create the issue for this task",
+  `src/forge/issue.go:217`).
+- **The answer is one of three.** The service says the change happened: the row becomes
+  `done` and the retry gets the service's own answer, replayed. The service says it did not:
+  the row is dropped and the retry runs as new. The service cannot tell (no natural identity,
+  which is most calls that change a file or start a process): the row stays stale and the
+  retry gets `operation_outcome_unknown` (proposed). Nothing is guessed and nothing is
+  applied a second time on its own.
+- **What the caller does after `operation_outcome_unknown`.** The answer names the call and
+  what to read to find out (for example "list the tasks of this repository" or "check the
+  file"). The caller reads, then either stops, or repeats the change with a **new** key. The
+  same key keeps answering `operation_outcome_unknown` until `key_ttl`; this is on purpose, so
+  a blind retry cannot apply twice.
+- **Services whose store is not the same DuckDB handle.** The test of "own store" is the
+  handle, not the service: a service that writes through the same DuckDB handle as
+  `request_records` joins the transaction. A service that writes anywhere else (another
+  database file, a file, a process, a remote system such as the forge) uses
+  pending-then-settle, even if it has a store of its own. Chunk 2 lists the rpcs of each kind
+  in one table, and a test fails when a new write rpc is in neither.
+
+#### Scope
+
+Today the scope is the client address, the person and the key (`src/protocol/limit.go:384`).
+With sign-in off the person is empty (`s.person` is set only when an authorizer exists,
+`src/protocol/invoke.go:149`), so the scope is the client address and the key: two callers
+behind one address (a proxy, a shared host) who both hold the write token share their keys,
+and the second can be handed the first's stored answer by sending the same key and request.
+Fix: the scope also holds a keyed hash (HMAC-SHA256 with a random value kept in the store)
+of the write token the call presented (`Caller.WriteToken`, `invoke.go:75`). Callers who
+present different tokens no longer share keys. What remains shared: callers behind one
+address who present the same token (a gateway has one configured `protocol.write_token`,
+`src/protocol/config.go:79`) still share keys; the answer for that case is sign-in, which
+adds the person to the scope. This is stated in the docs of the setting.
+
+#### What the table holds
+
+- Only answers of keyed calls. `keyed()`'s exclusions (streams, the identity/session
+  service, rpcs that carry a secret, `src/protocol/limit.go:331`) are an invariant of the
+  table, not only of the claim: the one function that writes a row refuses an excluded rpc, and
+  a test lists every rpc and fails if a row could be written for an excluded one.
+- The record is local. It is never exported (`Export` does not include it), never synced to a
+  peer and never part of a backup bundle (the rule of ADR 0074, repeated here so the RFC
+  stands alone).
+- With `forever` the size cap still applies to answers (oldest first); the key-used rows are
+  kept.
+
+#### Order of checks, and what a replay costs
+
+Authentication and authorization come first, then the key lookup. On main this is already the
+order: the write gate (`invoke.go:134`) and the authorizer (`invoke.go:149`) run before the
+claim (`invoke.go:156`), so a caller who may not make the call never reaches a stored answer.
+A replay is counted and visible, not journaled as a second change: the answer carries
+`replayed`, the row's `replays` and `last_replay` move, and a counter in the gateway's metrics
+counts replays. A replay costs the cheap request token (the per-request bucket) and **not**
+the call token. Today the call token is spent before the claim (`admitCall`,
+`src/protocol/limit.go:281`, called at `invoke.go:131`), so chunk 4 moves that spend after the
+claim, or gives the token back when the claim is a replay.
+
+#### One store
+
+The in-memory map (`idempotency.entries`, `src/protocol/limit.go:337` to `341`) is replaced
+by the table in chunk 2. The table is the only truth. There is no cache in front of it in
+this plan; if one is ever added after a measurement, it reads through to the table and the
+table still decides.
 
 Retention: two settings under `protocol.limits.idempotency` (RFC 0032): the existing `ttl`
-(answers, default 24 h) and a new `key_ttl` (the fact, default 7 days); each accepts
+(answers, default 24 h) and a new `key_ttl` (the fact, default 7 days; the name is proposed); each accepts
 `forever`. `max_bytes` keeps applying to answers, oldest first, even with `forever`; the fact
 rows are small and are kept. The gateway reports the size of the record (rows, bytes of
-answers, oldest age) in `GetInfo` and in the metrics it has, so "forever" can be watched.
+answers, oldest age) in `GetInfo` (proposed) and in the metrics it has, so "forever" can be watched.
 
 ### A3. Answers on every surface
 
@@ -206,9 +308,12 @@ sequenceDiagram
 | same key, same request, finished | the first answer, marked replayed | none; `replayed: true` |
 | same key, running | wait up to a short window, then refuse with a retry hint | `operation_in_progress` |
 | same key, different request | refused, nothing applied | `operation_id_reused` |
-| same key, same request, answer gone | refused, nothing applied again | `answer_expired` |
-| same key, crashed mid-way, outcome unknown | refused, with what to check | `operation_outcome_unknown` |
+| same key, same request, answer gone | refused, nothing applied again | `answer_expired` (proposed) |
+| same key, crashed mid-way, outcome unknown | refused, with what to check | `operation_outcome_unknown` (proposed) |
 | key not valid | refused before any work | `idempotency_key_invalid` |
+
+A `pending` row left by a process that died is the restart rule of A2, not the "running"
+branch of the diagram.
 
 The marker is one field: `Idempotency-Replayed: true` on REST and gRPC trailers today
 (`limit.go:415`), and the same fact on JSON-RPC, GraphQL, MCP, WebSocket and MQTT frames and
@@ -219,9 +324,9 @@ table in `src/protocol` names them; docs and the CLI read it.
 
 ### A4. Replays are free
 
-A replay spends no token from the request or call buckets and writes no second journal line
-in `src/identity/journal.go`. The claim happens before the call bucket is charged; a replay
-leaves the claim stage with the stored answer. A hostile repeat storm is still bounded by the
+A replay spends no call token and writes no second journal line in `src/identity/journal.go`.
+It does spend the cheap request token (A2, "Order of checks"). The claim happens before the
+call bucket is charged; a replay leaves the claim stage with the stored answer. A hostile repeat storm is still bounded by the
 per-request bucket (a request is a request) and by the per-person limit (A5).
 
 ### A5. Limits per person and per peer
@@ -236,9 +341,14 @@ a gateway without sign-in.
 
 One design, written once here, then one PR per client:
 
-1. Every call whose rpc is not `idempotency_level = NO_SIDE_EFFECTS` gets an
-   `Idempotency-Key` (a UUIDv7 or 128 random bits; never derived from content). The proto's
-   own mark is the only list; no second list in any client.
+1. Every call the gateway would key gets an `Idempotency-Key` (a UUIDv7 or 128 random bits;
+   never derived from content). The rule is `protocol.KeyedMethod(rpc)`: not
+   `protocol.ReadOnly` (the tool `read_only` hint when set, else a GET binding, else
+   `idempotency_level = NO_SIDE_EFFECTS`, `src/protocol/mcp.go:384`), and none of the
+   exclusions `keyed()` has today (`src/protocol/limit.go:331`): streams, the identity/session
+   service, and rpcs that carry a Secret. It is implemented once, in Go, as
+   `protocol.KeyedMethod` (the gateway's `keyed()` calls it), and generated for TypeScript,
+   Python and Rust from the same descriptors. Never four hand lists.
 2. The same key on every retry of that call.
 3. Bounded retries (through `src/retry` in Go) for safe failures only: connection reset,
    `Unavailable` with `Retry-After`, HTTP 502, 503 and 504. Never a refusal. Never a stream
@@ -252,10 +362,11 @@ code: one interceptor that the CLI and the SDK both use. TypeScript, Python and 
 one hand-written interceptor or middleware file outside the generated paths, with a test
 against a real gateway. The web app follows in the UI's own work.
 
-`ReadOnly` is wider than the proto mark (a GET binding or a tool hint also make an rpc
-read-only, `src/protocol/mcp.go:384`). The rule for clients is the proto mark; the gateway
-ignores a key on a read, so the difference costs nothing. A test lists every rpc that
-`ReadOnly` accepts and the proto does not mark, and fails when one is a write.
+The generated table is a build artifact like the other generated SDK files. A test in Go
+compares it, rpc by rpc, with `protocol.KeyedMethod`, and fails when a new rpc differs or when
+a write rpc is not keyed. `KeyedMethod` looks at the method only. The gateway may still ignore
+a key on one call whose request makes it read-only (a built-in function read, A6 and
+"ReadOnly and ChangesNothing"); a client cannot see that, and a key sent there costs nothing.
 
 ## Part B. Peers that update each other (phase 2, and later)
 
@@ -290,13 +401,74 @@ No arrow crosses into the other side's tables or files. Each gateway writes its 
   gateway's key. Phase 2 does not change that hash; it adds the transport and the checks.
 - Sync is symmetric: each side says "from peer X I have up to sequence N" and sends what the
   other lacks. This is the shape of the membership log sync (`src/p2p`).
-- Accepted only from a member, signature checked; when the change came from a signed-in
-  person, the person's passkey signature is carried and checked as well.
 - Receiving is idempotent by construction: the id is the primary key; a known id is skipped.
   A sync that stops half-way and starts again repeats nothing.
-- Order does not depend on arrival. Operations apply in hybrid clock order, then peer id. A
-  peer whose clock is far ahead is refused; the clock never goes backward (ADR 0014).
-- Limits per peer and a size cap per operation (A5).
+- Order does not depend on arrival. Operations apply in hybrid clock order, then peer id; the
+  clock never goes backward (ADR 0014).
+- Limits per peer and per operation, with numbers, below.
+
+#### What is signed, who checks it, and the order of receipt
+
+- **Origin signature.** The origin gateway signs the operation id (the hash of the
+  operation's content, which covers origin peer, sequence, clock, target, kind and body) with
+  its ed25519 key. The field exists today (`task_ops.sig`), but `Import` checks only the hash
+  and the shape (`checkOp`, `src/task/export.go:109`) and nothing in `src/task` verifies a
+  signature: phase 2 adds the check.
+- **Person signature**, when the change was made by a signed-in person. The signed bytes are
+  `ahto-op-person-v1`, a newline, the operation id, a newline, the person id, a newline, the
+  node id (the origin gateway's peer id). Every gateway that receives the operation verifies
+  it, not only the origin. The person's public key comes from the membership log v2 (RFC
+  0014): the credential must be active in the log the receiver holds, and bound to that
+  person id. How a passkey makes this signature without a tap per operation (for example a
+  key that the passkey vouched for at sign-in, RFC 0014) is settled in the phase 2 review;
+  proposed, not decided by the owner.
+- **Sign-in off.** There is no person. The operation carries the origin signature only, which
+  proves that a member gateway made it and not which person asked. This is weaker, and the
+  docs say so. The activity line names a gateway, not a person.
+- **Order of receipt**, each step before the next, all before any state change and before
+  `clock.observe`: (1) the size caps; (2) the hash equals the id, and the shape (`checkOp`);
+  a known id stops here and is skipped; (3) the origin signature, then the person signature if
+  the operation names a person; (4) membership at receive time: the sending peer and the
+  origin are members with the sync role (`KindGrant`), the person (if named) is a member whose
+  credential verified, and the share list names this data; (5) the clock bound (below); (6)
+  only then the operation is stored, the clock observes it, and the tables apply it.
+
+#### The clock bound
+
+Today `Import` takes any well-formed clock reading and moves the local clock to the latest
+one (`src/task/export.go:74` and `:88`, `clock.observe`, `src/task/ids.go:43`). One operation
+dated far ahead would move a gateway's clock, and every later write there would sort after it.
+This RFC changes that. A setting, `p2p.sync.max_clock_skew`, default 10 minutes (proposed),
+is the farthest ahead of the receiver's own wall clock that an operation's clock may be. It is
+checked at step 5, before the operation is stored or observed. An operation beyond the bound
+is **not stored, not observed and not applied**; the sender is told with a reason
+(`clock_too_far_ahead`, proposed) and keeps it, so it is accepted on a later sync when the
+receiver's clock has caught up, and a peer that keeps sending such operations is counted and
+limited like any other fault. There is no bound behind: an old operation held back for a week
+is legitimate. The same check serves `Import` from a file.
+
+#### Limits (proposed defaults, all settings under `p2p.sync`)
+
+| Limit | Default |
+|---|---|
+| One operation, its body | 64 KiB |
+| One batch | 500 operations and 4 MiB, whichever is first |
+| One cursor message ("I have up to sequence N from peer X") | 256 entries |
+| Batches in flight per peer and direction | 1 |
+| Rate per peer | 10 batches a second, burst 20 (the one limiter, A5) |
+
+#### A revoked member, and the share list
+
+A member that is revoked in the membership log can no longer deliver anything: every step 4
+check is made at receive time against the log the receiver holds. Operations the receiver
+already holds from that member **stay**: other operations and other people's tasks were built
+on them, the log is append-only so that every gateway reaches the same state, and removing
+history on one gateway would make it differ from the others. An operation from the revoked
+origin that the receiver does not yet hold is refused, even if an honest third peer delivers
+it (a simple rule; proposed, reviewed in phase 2). The share list applies to lane 1 as it does
+to lane 2: an operation is sent only if the share list names its data, and a receiver refuses
+one it does not name.
+
 - A TLA+ model beside the others in `atlas/specs` checks at-most-once apply and convergence
   of two or three peers with duplicated, reordered and dropped deliveries and a crash between
   "applied" and "recorded". Its configuration files name the cases of "Tests promised".
@@ -321,11 +493,20 @@ The merge rule is ADR 0014's, unchanged: last change wins per field by hybrid cl
 id, a tree move that would make a cycle is skipped, the losing value stays in the log and in
 history. What is new is the warning:
 
-- Our clients send the version of the task they were showing. This is the optional
-  `expected_version` that exists; the gateway never makes it mandatory and never refuses.
-- If the field changed since that version, the gateway applies the change and the answer
-  says so: who changed it, when, the value that was replaced, and one action that puts it
-  back (a single call that writes the old value as a new operation).
+- Today `expected_version` is a **check** that refuses: a write on a stale version gets
+  `ABORTED` with the task as it is (`cas` and `conflict`, `src/task/guards.go:61` to `:76`),
+  and the forge sync relies on it: it writes against the version it read, and treats the
+  `ABORTED` as "left the task as it is, try the next pass" (`src/task/forge_sync.go:258`,
+  `:277`). That stays exactly as it is. It is the optional check, and it stays optional.
+- The warning uses a **separate** optional field that our clients send: the version they were
+  showing (for example `seen_version`). It never refuses. The gateway applies the change, and
+  the answer carries an overwrite notice when the same field changed since that version.
+- "Same field" is worked out from the operation log: the row has one version per task (the
+  hybrid clock of the last operation, `src/task/store.go:381`), so the version alone cannot
+  say which field moved. The gateway looks in the log for the last operation that set that
+  field after `seen_version`. If there is one, the notice names who changed it, when, the value
+  that was replaced, and one action that puts it back (a single call that writes the old value
+  as a new operation). If only other fields changed, there is no notice.
 - After a sync between gateways that were apart, if two operations changed the same field,
   both people get an activity line. Different fields never warn.
 
@@ -337,6 +518,12 @@ produced it and lists repository, commits, schema and parser version and files. 
 announces what it has and fetches what it lacks, checks each hash, and adopts the manifest
 with the lake's atomic swap. Fetching is an optimisation: with no peer, or a failed check,
 the gateway crawls from git as today. A manifest is accepted only from a publisher (ADR 0075).
+Two guard rails are required before any lane 2 code, so phase 3's own RFC starts from them:
+a manifest carries a version that never goes back, and a gateway refuses a signed manifest
+whose version is not above the one it holds (no rollback by replaying an old signed manifest);
+and the RFC says what a revoked publisher's older manifests mean (adopted ones stay as data,
+none is adopted from then on, and the files they name are rechecked against a current
+publisher's manifest or recrawled).
 The share list decides what leaves and is enforced for data. This finishes the open part of
 RFC 0008 (chunk 5) and needs the lake's file names and the manifest checksum to change
 (today files are named by sequence and run id, and the checksum is not signed).
@@ -356,7 +543,7 @@ is extended.
 
 | # | Mechanism | Where on main | Folds into |
 |---|---|---|---|
-| 1 | request key store (in memory) | `src/protocol/limit.go:337` | the stored record (chunk 2) |
+| 1 | request key store (in memory) | `src/protocol/limit.go:337` | replaced by the stored record (chunk 2); no second copy kept |
 | 2 | task op id (hash of content) | `src/task/store.go:236`, insert `:309` | stays: the operation id of ADR 0074 |
 | 3 | run dispatch hold by caller run id | `src/agent/dispatch.go:449` (`caller_run_id` checked `:400`) | an operation with a natural identity, answered in the service (decision 4); the hold stays |
 | 4 | lake "seen" index per kind and format | `src/lake/manifest.go:62` | stays: it dedups git objects, not requests; named so nobody reuses it |
@@ -399,8 +586,10 @@ builtin)` is `ReadOnly` plus the built-in function call that reads the lake
 the write token and the identity checks use `ChangesNothing` (`invoke.go:134`,
 `src/identity/authorize.go:113`). RFC 0047 already plans one per-rpc option as the source for
 authorization. This RFC does not add a third: chunk 3 (the marker and reasons) makes `keyed`
-call `ChangesNothing`, so a key on a built-in function read is ignored like any read, and the
-test of A6 compares both against the proto mark. RFC 0047's option, when built, replaces both
+call `ChangesNothing` on top of `KeyedMethod`, so a key on a built-in function read is ignored
+like any read. That changes which calls are keyed: the chunk's test lists every call that was
+keyed before and is not after, and the list must be exactly the built-in function reads.
+The test of A6 compares `KeyedMethod` with the generated tables. RFC 0047's option, when built, replaces both
 guesses.
 
 ## Phases and chunks
@@ -425,15 +614,23 @@ next one.
    `AHTO_IDEMPOTENCY_KEY`, a plain stderr line and a JSON field on a replay, plain messages
    for in-flight and key-reused, the marker on any surface the CLI uses that lacks it. A PR
    is already being built; this RFC does not re-specify it beyond A6. Adds an "Update"
-   section to RFC 0032.
+   section to RFC 0032. Chunk 1 alone is safe only within one gateway process: the record
+   is still in memory, so a restart loses the key and a retry across a restart can apply
+   twice until chunk 2. The docs of the chunk say so. Test: a retry after a dropped
+   connection applies once (the same test as chunk 6, for the CLI).
 2. **The stored record with its crash rule.** `request_records` table and migration, the
    claim, settle and restart rule of A2, retention settings (`ttl`, `key_ttl`, `forever`),
-   the size report. Folds mechanism 1 of the dedup list. Tests: kill the gateway between
-   applied and recorded; one key twice applied once.
+   the size report. Folds mechanism 1 of the dedup list: the in-memory map is replaced. The
+   token hash in the scope, the table of which rpcs join the transaction, and the invariant
+   that no excluded rpc has a row. Tests: kill the gateway between applied and recorded; one
+   key twice applied once; a stale `pending` row after a restart in each of its three
+   outcomes; two token holders behind one address do not share keys.
 3. **The replay marker and reasons on every surface.** One table of reasons, the marker on
    JSON-RPC, GraphQL, MCP, WebSocket, MQTT and the CLI JSON, wait-then-`operation_in_progress`,
-   `operation_id_reused`, `answer_expired`, `operation_outcome_unknown`. `keyed` calls
-   `ChangesNothing`. Tests: the same case table on every surface.
+   `operation_id_reused`, `answer_expired` (proposed), `operation_outcome_unknown` (proposed).
+   `keyed` calls `ChangesNothing`, which changes which calls are keyed (see "ReadOnly and
+   ChangesNothing"): the test lists the calls that stop being keyed and compares them with the
+   expected set. Tests: the same case table on every surface.
 4. **Replays free of rate limit and journal.** The claim before the call bucket; no token and
    no second journal line on a replay. Tests: a replay does not move either counter.
 5. **Limits per person.** Person key on the one limiter; fold the journal counter (and the
@@ -441,9 +638,23 @@ next one.
 6. **SDKs, one language each.** Go first, sharing the CLI's interceptor; then TypeScript,
    Python, Rust. Each: one hand-written interceptor or middleware file outside the generated
    paths (`sdk/go`, `sdk/ts`, `sdk/python`, `sdk/rust` are generated from the protos), keyed
-   on the proto's `idempotency_level = NO_SIDE_EFFECTS`, a test against a real gateway: a
+   on the table generated from `protocol.KeyedMethod`, a test against a real gateway: a
    write twice applied once, a retry after a dropped connection applied once, a read sends
    no key. One PR per language, in that order. The web app is the UI's own work.
+
+### Migration (phase 1)
+
+- **Existing data folders.** Chunk 2's goose migration adds `request_records` and the
+  boot-epoch value; it touches no existing table. A data folder with no record starts empty:
+  the in-memory keys of the old process are lost at the upgrade, as they are on every restart
+  today.
+- **A downgraded binary.** The older binary does not know the table and ignores it (it is
+  not read by anything else); its in-memory store applies again. A later upgrade finds the
+  old rows: `pending` rows of the older epoch are stale and follow the restart rule, `done`
+  rows replay until their `ttl`. No row is a source of truth for anything but retries.
+- **Keys in flight at the upgrade.** A call whose first try ran on the old binary and whose
+  retry arrives on the new one has no row, so it applies as new. Chunk 1's docs name this one
+  window; it is the same as a restart today.
 
 ### Phase 2 (reviewed before code)
 
@@ -473,8 +684,23 @@ third, in the TLA+ model and in a two-gateway test.
 | A hostile caller reuses another's key | the scope has client and person; a different request under a key is refused |
 | A peer floods operations | membership, signature, per-peer limit, size cap per operation |
 | A peer sends wrong derived data | publishers only (ADR 0075); a hash proves the file is the one the manifest names, not that the manifest is true |
-| Clocks disagree | the hybrid clock never goes backward; a peer far in the future is refused |
+| Clocks disagree | the hybrid clock never goes backward; an operation beyond `max_clock_skew` is refused before it is stored or observed |
 | New attack surface on the peer layer | each stream protocol gets its own security review and its model before code |
+
+## Proposed, not decided by the owner
+
+The 14 decisions are the owner's. These details were added to make them buildable and are
+proposed, not decided by the owner; the review of the phase that builds each can change them.
+
+| Item | Where |
+|---|---|
+| the reason `answer_expired` | A2 states, A3 |
+| the reason `operation_outcome_unknown` | A2 restart rule, A3 |
+| the setting name `key_ttl` (the 7 days of decision 6 are the owner's) | A2 |
+| the size report in `GetInfo` (that the gateway reports the size is decision 6) | A2 |
+| the far-ahead refusal, its bound and reason | B1, the clock bound |
+| the numbers of the limits, the settle window, the skew default | A2, B1 |
+| a revoked origin's not-yet-held operations are refused | B1 |
 
 ## Not in scope
 
@@ -485,3 +711,10 @@ client work.
 ## Status log
 
 - 2026-12-11: proposed. Decisions of the owner recorded. Docs only.
+- 2026-12-11: review edits. A2 gains the state table, the restart rule (boot epoch, settle
+  window, `operation_outcome_unknown`), the scope with a write-token hash, the stored-answer
+  invariant, the order of checks and one store. A6 states the keyed rule exactly
+  (`protocol.KeyedMethod`). B1 defines what is signed, the order of receipt, the clock bound
+  and the limits. B2 keeps the refusing check and adds a separate warning field. B3 gains
+  two guard rails. Chunk notes and a Migration section added. Items not decided by the owner
+  are listed in one table.
