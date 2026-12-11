@@ -365,6 +365,10 @@ func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(EnvPrefix+"PUBLIC", tc.public)
 			t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", tc.remote)
+			if tc.remote != "" {
+				// allow_remote with sign-in off starts only with a write token (atlas/adr/0071).
+				t.Setenv(EnvPrefix+"PROTOCOL_WRITE_TOKEN", testWriteToken)
+			}
 			serveSettings(t, nil, func(h http.Handler) {
 				code, body := stats(h, "127.0.0.1:1234", path)
 				// This node has no p2p network, so a call that reaches the handler is
