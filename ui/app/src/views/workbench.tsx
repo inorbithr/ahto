@@ -68,7 +68,8 @@ import {
 } from "../code-route.ts";
 import { bytesText, dayText, plural } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
-import { ShellEnd, useNow } from "../pages.tsx";
+import { ShellEnd, ShellNav, useNow } from "../pages.tsx";
+import { menuDestinations } from "../shell-nav.ts";
 import { localStore } from "../local.ts";
 import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
@@ -605,6 +606,7 @@ export function Shell({
   const showLeft = (explorer?.open ?? true) && hasLeft;
   const showRight = claims.opened > 0 || (inspector ? inspector.open : claims.right > 0);
   const tip = useRailTip();
+  const nav = useMemo(() => ({ label: railLabel, items: menuDestinations(rail, foot) }), [rail, foot, railLabel]);
   // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
   const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
   const explorerOpen = explorer?.open;
@@ -620,16 +622,17 @@ export function Shell({
   );
   return (
     <Slots.Provider value={slots}>
+      <ShellNav.Provider value={nav}>
       <div
         className={cn(
-          "grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)]",
+          "grid h-full min-h-0 grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)]",
           time ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
         )}
       >
         {top}
         <nav
           aria-label={railLabel}
-          className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none]", !!time && "row-span-2")}
+          className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none] max-sm:hidden", !!time && "row-span-2")}
         >
           {explorer && hasLeft ? (
             // Where the panel can show (lg and up), as the panel toggle sits in Xcode's and VS Code's sidebar edge.
@@ -696,6 +699,7 @@ export function Shell({
         {status}
         {overlay}
       </div>
+      </ShellNav.Provider>
     </Slots.Provider>
   );
 }
@@ -724,7 +728,7 @@ export function TopBar({
 }) {
   const end = useContext(ShellEnd);
   return (
-    <header className="bg-card col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
+    <header className="bg-card sm:col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
       <HomeLink className="flex shrink-0 items-center gap-3 self-stretch">
         <span className="flex w-14 items-center justify-center self-stretch border-r">
           <AhtoMark className="size-[22px]" />
@@ -2544,7 +2548,7 @@ function StatusBar({
 /** The status bar's frame: one mono line under the whole window. */
 export function StatusFooter({ children }: { children: ReactNode }) {
   return (
-    <footer className="bg-card text-muted-foreground col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
+    <footer className="bg-card text-muted-foreground sm:col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
       {children}
     </footer>
   );
