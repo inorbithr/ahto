@@ -1,7 +1,7 @@
 // A commit message read the way GitHub shows a pull request: its subject and pull request number, a
 // Markdown body, the commits a squash merge folded in, and the trailers (Co-authored-by, Signed-off-by…)
 // as names. Written for the commit page (views/code-history.tsx) on 2026-11-24, after the owner found the
-// body of peerdns/peerd cef65ed shown as one block of raw text.
+// body of a commit in a private repository shown as one block of raw text.
 //
 // Privacy: nothing it returns holds an email address. A trailer keeps the name before `<…>`, and an address
 // anywhere else in the text is replaced by EMAIL_HIDDEN.

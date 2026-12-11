@@ -200,7 +200,7 @@ test("off screen: a gateway that refuses networks gets the explainer, the two li
   assert.match(pub, /Invite a machine/);
   assert.match(pub, /Who is connected/);
   assert.doesNotMatch(pub, /Create a network|Join with an invite|Make invite|older build/);
-  assert.doesNotMatch(pub, /peerd|@/);
+  assert.doesNotMatch(pub, /@/);
   assert.match(text(html(createElement(ui.NetworksOffScreen, { off: "remote" }))), /takes clients from other machines/);
   assert.match(text(html(createElement(ui.NetworksOffScreen, { off: "refused" }))), /refuses the networks service/);
 });
