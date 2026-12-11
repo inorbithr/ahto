@@ -547,8 +547,9 @@ protocol:
   admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
                                 # "" or off: none. The container image sets 127.0.0.1:8081
   write_token: ""               # required in the Ahto-Write header on every write with sign-in off.
-                                # Empty: minted once and kept under the data dir; `ahto write-token`
-                                # prints it
+                                # Empty: minted once (256 bits) and kept under the data dir; `ahto write-token`
+                                # prints it. One you set should be 32 characters or more; a
+                                # shorter one is logged as a warning at start, not refused
   trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy in
                                 # front of the gateway: what arrives from them is never a local
                                 # caller. It opens no write; see "Writes on a gateway open to the
@@ -652,11 +653,29 @@ wrong token takes from the budget; when it is empty a wrong token is refused wit
 `resource_exhausted`, `too many wrong write tokens` and the seconds to wait (`Retry-After` on
 REST and gRPC). A wrong token is never logged or echoed.
 
+What this limit does and does not do: it slows the noise of wrong tokens and keeps their
+refusals to a trickle in the logs. It does not cap guesses. Every request still gets a right or
+wrong answer (a correct token passes at once), so a client that rotates addresses, or that you
+do not limit, can keep guessing. The protection against guessing is the length of the token and
+the per-request limits. The token `ahto serve` mints is 32 random bytes, 256 bits, written as 64
+hex characters. A token you set yourself (`protocol.write_token` or `AHTO_WRITE_TOKEN`) is only
+as strong as you make it: use 32 characters or more of random text. At start the gateway logs a
+warning when a configured token is shorter than 32 characters. It does not refuse it, so no
+running install breaks; the warning never shows the token.
+
 A client is the address that connects. When that address is loopback, as behind a reverse
 proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-IP` and the
 last `X-Forwarded-For` hop. An IPv6 client is its /64. A call from this machine with none
 of those headers is never limited, so the web app and `ahto` commands on your own machine
 are not slowed.
+
+Behind a proxy, the proxy must set or overwrite `CF-Connecting-IP`, `X-Real-IP` and
+`X-Forwarded-For` (not pass the visitor's own values through). The gateway reads them only when
+the connecting socket is loopback, whatever `protocol.trusted_proxies` says, and trusts them
+as given. If the proxy leaves a visitor's header in place, that visitor can rotate addresses to
+get a fresh wrong-token budget each time, or name another client's address and spend that
+client's budget. A correct token is never affected by any of this. A proxy on another machine
+is the client: its address is the one the gateway sees, so all its visitors share one budget.
 
 ### Idempotency keys
 

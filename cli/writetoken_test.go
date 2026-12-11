@@ -131,3 +131,26 @@ func TestWriteTokenNotKept(t *testing.T) {
 		t.Errorf("write-token: %q, %v", out, err)
 	}
 }
+
+// A configured write token shorter than 32 characters gets a warning at start; a long one
+// does not, and the token text is never in the log.
+func TestShortWriteTokenWarns(t *testing.T) {
+	short, long := "hunter2-short", strings.Repeat("k", 40)
+	for _, c := range []struct {
+		token string
+		warn  bool
+	}{{short, true}, {strings.Repeat("s", 31), true}, {long, false}, {mintToken(), false}} {
+		var logs bytes.Buffer
+		old := log.Logger
+		log.Logger = zerolog.New(&logs)
+		warnShortWriteToken(c.token)
+		log.Logger = old
+		out := logs.String()
+		if got := strings.Contains(out, "shorter than 32 characters"); got != c.warn {
+			t.Errorf("token of %d chars: warned %v, want %v (%s)", len(c.token), got, c.warn, out)
+		}
+		if c.token != "" && strings.Contains(out, c.token) {
+			t.Errorf("the log holds the token: %s", out)
+		}
+	}
+}
