@@ -8,7 +8,7 @@
 // refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Lock, Search, ShieldCheck, X } from "lucide-react";
+import { Lock, Search, ShieldCheck, X } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
@@ -154,7 +154,7 @@ import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
+import { Back, CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
 import { useRepos } from "./code.tsx";
@@ -3273,15 +3273,6 @@ function Folded({ text, mono, bad }: { text: string; mono: boolean; bad: boolean
         </button>
       ) : null}
     </div>
-  );
-}
-
-export function Back({ href, text }: { href: string; text: string }) {
-  return (
-    <a href={href} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
-      <ArrowLeft className="size-3.5" />
-      {text}
-    </a>
   );
 }
 

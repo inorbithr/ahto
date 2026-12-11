@@ -8,14 +8,14 @@ import { debuggerAt, turnAt, usOf, usText, waterfall } from "../debug.ts";
 import { bytesText as bytesOf, num as numOf, plural } from "../format.ts";
 import { Kpi } from "../charts.tsx";
 import { Snippet } from "../off.tsx";
-import { Facts, InspectorHead, Note, Pill, Seg, TabNav, useHashQuery } from "../parts.tsx";
+import { Back, Facts, InspectorHead, Note, Pill, Seg, TabNav, useHashQuery } from "../parts.tsx";
 import { useWatch } from "../watch.ts";
 import type { AgentPacket } from "../gen/ahto/debug/v1/debug_pb.ts";
 import {
   agentCounts, connectTraffic, foldTraffic, getEfficiency, getTurn, headerRows, isError, isModel, kindMatch, kindText, latencyRows, loadTraffic, offeredTools, packetStats, quantiles,
   sessionRows, splitTurn, tapError, tapNote, timeOf, toolLabel, turnId, turnSpans, KIND_FILTER, type Quantiles, type TapState,
 } from "../agent-tap.ts";
-import { Back, HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
+import { HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
 import { CARD } from "./lake.tsx";
 import { Kv, LeftPanel, RightPanel, Sec } from "./workbench.tsx";
 
