@@ -1635,3 +1635,24 @@ What is missing is a name for "every non-final state". B2 adds the value `live` 
 | 6 `kept_until` | B1 | equals end plus `Keep`; live rows carry start plus `Keep` |
 
 A and D take nothing new; E takes only the lower-case `sandbox_host_full`.
+
+### Update 2026-12-11: B1 hold fixes (PR 1472)
+
+What was asked: a security read of B1 found its rights, caps, bounds and the old path sound
+and held it on four points. Found: (1) `detach` used `context.WithoutCancel` and nothing
+cancelled a kept run when the gateway closed, so agent processes and sandbox VMs were left to
+process exit and the rows stayed `running` until the lease marked them lost; (2) five cases had
+no test; (3) the retention of the answer and the diff, and the shared cap, were not said
+plainly; (4) a backend that never closes its channel would keep the place for ever.
+
+Decided and built: the detached counter keeps the cancel function of every kept run
+(`src/agent/detached.go`); `Server.StopKept` (`src/agent/service.go`) cancels them all, refuses
+new ones (`shutting_down`) and waits up to `KeptStopWait` = 30 seconds for each to end and write
+its final state; `cli/settings.go` calls it before the run table closes. The wait is a bound, not
+a promise: past it the rows fall back to the lease. `follow` stops reading the agent's channel
+after the run's life, `RunCredentialTTL(agent timeout)`, ends the row `failed` and cancels the
+backend, so the place is always given back (`Info.Timeout` carries the agent's timeout). Tests:
+`TestStopKeptEndsLiveRuns`, `TestAdmitOneSlotLeft`, `TestSlotFreedAfterFailedKeptRun`,
+`TestKeptRunEndsAtItsTimeLimit`, `TestKeptRunAnswerAndDiffAreThePersons`,
+`TestMigration00016OnPopulatedTable` (up on a populated table, down, up), `TestCutIsOnARuneBoundary`.
+The retention and cap facts are in docs/agents.md, section "A run that outlives its call".

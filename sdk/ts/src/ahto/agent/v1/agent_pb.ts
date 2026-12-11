@@ -32,7 +32,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/agent/v1/agent.proto.
  */
 export const file_ahto_agent_v1_agent: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiKQoUVGVzdE1DUFNlcnZlclJlcXVlc3QSEQoEbmFtZRgBIAEoCUID4EECIlUKFVRlc3RNQ1BTZXJ2ZXJSZXNwb25zZRIKCgJvaxgBIAEoCBISCgp0b29sX2NvdW50GAIgASgFEg0KBWVycm9yGAMgASgJEg0KBXRvb2xzGAQgAygJIhMKEUxpc3RBZ2VudHNSZXF1ZXN0IlEKEkxpc3RBZ2VudHNSZXNwb25zZRIkCgZhZ2VudHMYASADKAsyFC5haHRvLmFnZW50LnYxLkFnZW50EhUKDWRlZmF1bHRfYWdlbnQYAiABKAki5QEKClJ1blJlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgZwcm9tcHQYAiABKAlCA+BBAhINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBRIKCgJvbhgHIAEoCRIQCghwcm92aWRlchgIIAEoCRIQCghyZXBvX3VybBgJIAEoCRIOCgZjb21taXQYCiABKAkSFAoMZWdyZXNzX2hvc3RzGAsgAygJEhIKCmVkaXRfcGF0aHMYDCADKAkSCwoDbWNwGA0gASgIIkIKC1J1blJlc3BvbnNlEiMKBWV2ZW50GAEgASgLMhQuYWh0by5hZ2VudC52MS5FdmVudBIOCgZydW5faWQYAiABKAki5QEKCkFza1JlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgZwcm9tcHQYAiABKAlCA+BBAhINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBRIKCgJvbhgHIAEoCRIQCghwcm92aWRlchgIIAEoCRIQCghyZXBvX3VybBgJIAEoCRIOCgZjb21taXQYCiABKAkSFAoMZWdyZXNzX2hvc3RzGAsgAygJEhIKCmVkaXRfcGF0aHMYDCADKAkSCwoDbWNwGA0gASgIInYKC0Fza1Jlc3BvbnNlEgwKBHRleHQYASABKAkSIwoFdXNhZ2UYAiABKAsyFC5haHRvLmFnZW50LnYxLlVzYWdlEiQKBmV2ZW50cxgDIAMoCzIULmFodG8uYWdlbnQudjEuRXZlbnQSDgoGcnVuX2lkGAQgASgJIokCCgVFdmVudBIMCgRraW5kGAEgASgJEgwKBHRleHQYAiABKAkSJQoEdG9vbBgDIAEoCzIXLmFodG8uYWdlbnQudjEuVG9vbENhbGwSIwoFdXNhZ2UYBCABKAsyFC5haHRvLmFnZW50LnYxLlVzYWdlEigKBHRpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKCWV4aXRfY29kZRgGIAEoBUgAiAEBEiMKBXBhdGNoGAcgASgLMhQuYWh0by5hZ2VudC52MS5QYXRjaBIjCgVzdGF0ZRgIIAEoCzIULmFodG8uYWdlbnQudjEuU3RhdGVCDAoKX2V4aXRfY29kZSJXCgVTdGF0ZRINCgVzdGF0ZRgBIAEoCRINCgVwaGFzZRgCIAEoCRIMCgRwZWVyGAMgASgJEg0KBW1vZGVsGAQgASgJEhMKC3BlZXJfcnVuX2lkGAUgASgJIqwBCgVQYXRjaBINCgVmaWxlcxgBIAMoCRIQCghjb21tYW5kcxgCIAMoCRINCgVob3N0cxgDIAMoCRITCgtiYXNlX2NvbW1pdBgEIAEoCRITCgtkaWZmX3NoYTI1NhgFIAEoCRIMCgRkaWZmGAYgASgMEhEKCXRydW5jYXRlZBgHIAEoCBIVCg1yZWZ1c2VkX2hvc3RzGAggAygJEhEKCWxpc3RzX2N1dBgJIAEoCCKOAQoPRGlzcGF0Y2hSZXF1ZXN0EiYKA3J1bhgBIAEoCzIZLmFodG8uYWdlbnQudjEuUnVuUmVxdWVzdBIvCgtsZWFzZV91bnRpbBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNY2FsbGVyX3J1bl9pZBgDIAEoCRILCgNqb2IYBCABKAkidgoQRGlzcGF0Y2hSZXNwb25zZRIQCghhY2NlcHRlZBgBIAEoCBIOCgZydW5faWQYAiABKAkSDAoEcGVlchgDIAEoCRIjCgVldmVudBgEIAEoCzIULmFodG8uYWdlbnQudjEuRXZlbnQSDQoFbW9kZWwYBSABKAkiWgoIVG9vbENhbGwSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRISCgppbnB1dF9qc29uGAMgASgJEg4KBm91dHB1dBgEIAEoCRIQCghpc19lcnJvchgFIAEoCCJsCgVVc2FnZRIUCgxpbnB1dF90b2tlbnMYASABKAMSFQoNb3V0cHV0X3Rva2VucxgCIAEoAxIVCg1jYWNoZWRfdG9rZW5zGAMgASgDEhAKCGNvc3RfdXNkGAQgASgBEg0KBXR1cm5zGAUgASgFIucECgNSdW4SCgoCaWQYASABKAkSDQoFYWdlbnQYAiABKAkSDAoEcGVlchgDIAEoCRINCgVzdGF0ZRgEIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglxdWV1ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2Fzc2lnbmVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydGVkX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLbGVhc2VfdW50aWwYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKCWV4aXRfY29kZRgLIAEoBUgAiAEBEg0KBWVycm9yGAwgASgJEgsKA3NlcRgNIAEoAxIPCgd0YXNrX2lkGA4gASgJEhMKC2Jhc2VfY29tbWl0GA8gASgJEg0KBW1vZGVsGBAgASgJEhQKDGlucHV0X3Rva2VucxgRIAEoAxIVCg1vdXRwdXRfdG9rZW5zGBIgASgDEhUKDWNhY2hlZF90b2tlbnMYEyABKAMSEAoIY29zdF91c2QYFCABKAESDQoFdHVybnMYFSABKAUSEgoKdG9vbF9jYWxscxgWIAEoBRIZChFmYWlsZWRfdG9vbF9jYWxscxgXIAEoBUIMCgpfZXhpdF9jb2RlIpUBCghSdW5FdmVudBIOCgZydW5faWQYASABKAkSCwoDc2VxGAIgASgDEigKBHRpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGtpbmQYBCABKAkSDAoEZnJvbRgFIAEoCRIKCgJ0bxgGIAEoCRIMCgRwZWVyGAcgASgJEgwKBHRleHQYCCABKAkiZQoPTGlzdFJ1bnNSZXF1ZXN0Eg0KBWFnZW50GAEgASgJEg4KBnN0YXRlcxgCIAMoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCRIMCgRwZWVyGAUgASgJIk0KEExpc3RSdW5zUmVzcG9uc2USIAoEcnVucxgBIAMoCzISLmFodG8uYWdlbnQudjEuUnVuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIgCg1HZXRSdW5SZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIiMQoOR2V0UnVuUmVzcG9uc2USHwoDcnVuGAEgASgLMhIuYWh0by5hZ2VudC52MS5SdW4iSQoUTGlzdFJ1bkV2ZW50c1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIRCglhZnRlcl9zZXEYAiABKAMSDQoFbGltaXQYAyABKAUiQAoVTGlzdFJ1bkV2ZW50c1Jlc3BvbnNlEicKBmV2ZW50cxgBIAMoCzIXLmFodG8uYWdlbnQudjEuUnVuRXZlbnQyrAcKDEFnZW50U2VydmljZRJsCgpMaXN0QWdlbnRzEiAuYWh0by5hZ2VudC52MS5MaXN0QWdlbnRzUmVxdWVzdBohLmFodG8uYWdlbnQudjEuTGlzdEFnZW50c1Jlc3BvbnNlIhmQAgHI8xgGgtPkkwIMEgovdjEvYWdlbnRzEmUKA1J1bhIZLmFodG8uYWdlbnQudjEuUnVuUmVxdWVzdBoaLmFodG8uYWdlbnQudjEuUnVuUmVzcG9uc2UiJcjzGAaC0+STAhs6ASoiFi92MS9hZ2VudHMve25hbWV9L3J1bnMwARJiCgNBc2sSGS5haHRvLmFnZW50LnYxLkFza1JlcXVlc3QaGi5haHRvLmFnZW50LnYxLkFza1Jlc3BvbnNlIiTI8xgGgtPkkwIaOgEqIhUvdjEvYWdlbnRzL3tuYW1lfS9hc2sSawoITGlzdFJ1bnMSHi5haHRvLmFnZW50LnYxLkxpc3RSdW5zUmVxdWVzdBofLmFodG8uYWdlbnQudjEuTGlzdFJ1bnNSZXNwb25zZSIekAIByPMYBoLT5JMCERIPL3YxL2FnZW50cy9ydW5zEmoKBkdldFJ1bhIcLmFodG8uYWdlbnQudjEuR2V0UnVuUmVxdWVzdBodLmFodG8uYWdlbnQudjEuR2V0UnVuUmVzcG9uc2UiI5ACAcjzGAaC0+STAhYSFC92MS9hZ2VudHMvcnVucy97aWR9EoYBCg1MaXN0UnVuRXZlbnRzEiMuYWh0by5hZ2VudC52MS5MaXN0UnVuRXZlbnRzUmVxdWVzdBokLmFodG8uYWdlbnQudjEuTGlzdFJ1bkV2ZW50c1Jlc3BvbnNlIiqQAgHI8xgGgtPkkwIdEhsvdjEvYWdlbnRzL3J1bnMve2lkfS9ldmVudHMScQoIRGlzcGF0Y2gSHi5haHRvLmFnZW50LnYxLkRpc3BhdGNoUmVxdWVzdBofLmFodG8uYWdlbnQudjEuRGlzcGF0Y2hSZXNwb25zZSIiyPMYB4LT5JMCGDoBKiITL3YxL2FnZW50cy9kaXNwYXRjaDABEo0BCg1UZXN0TUNQU2VydmVyEiMuYWh0by5hZ2VudC52MS5UZXN0TUNQU2VydmVyUmVxdWVzdBokLmFodG8uYWdlbnQudjEuVGVzdE1DUFNlcnZlclJlc3BvbnNlIjHI8xgHgtPkkwInOgEqIiIvdjEvYWdlbnRzL21jcC1zZXJ2ZXJzL3tuYW1lfS90ZXN0QjhaNmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vYWdlbnQvdjE7YWdlbnR2MWIGcHJvdG8z", [file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
+  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiKQoUVGVzdE1DUFNlcnZlclJlcXVlc3QSEQoEbmFtZRgBIAEoCUID4EECIlUKFVRlc3RNQ1BTZXJ2ZXJSZXNwb25zZRIKCgJvaxgBIAEoCBISCgp0b29sX2NvdW50GAIgASgFEg0KBWVycm9yGAMgASgJEg0KBXRvb2xzGAQgAygJIhMKEUxpc3RBZ2VudHNSZXF1ZXN0IlEKEkxpc3RBZ2VudHNSZXNwb25zZRIkCgZhZ2VudHMYASADKAsyFC5haHRvLmFnZW50LnYxLkFnZW50EhUKDWRlZmF1bHRfYWdlbnQYAiABKAki+wEKClJ1blJlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgZwcm9tcHQYAiABKAlCA+BBAhINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBRIKCgJvbhgHIAEoCRIQCghwcm92aWRlchgIIAEoCRIQCghyZXBvX3VybBgJIAEoCRIOCgZjb21taXQYCiABKAkSFAoMZWdyZXNzX2hvc3RzGAsgAygJEhIKCmVkaXRfcGF0aHMYDCADKAkSCwoDbWNwGA0gASgIEhQKDGtlZXBfcnVubmluZxgOIAEoCCJCCgtSdW5SZXNwb25zZRIjCgVldmVudBgBIAEoCzIULmFodG8uYWdlbnQudjEuRXZlbnQSDgoGcnVuX2lkGAIgASgJIuUBCgpBc2tSZXF1ZXN0EgwKBG5hbWUYASABKAkSEwoGcHJvbXB0GAIgASgJQgPgQQISDQoFbW9kZWwYAyABKAkSDgoGc3lzdGVtGAQgASgJEgsKA2RpchgFIAEoCRIRCgltYXhfdHVybnMYBiABKAUSCgoCb24YByABKAkSEAoIcHJvdmlkZXIYCCABKAkSEAoIcmVwb191cmwYCSABKAkSDgoGY29tbWl0GAogASgJEhQKDGVncmVzc19ob3N0cxgLIAMoCRISCgplZGl0X3BhdGhzGAwgAygJEgsKA21jcBgNIAEoCCJ2CgtBc2tSZXNwb25zZRIMCgR0ZXh0GAEgASgJEiMKBXVzYWdlGAIgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIkCgZldmVudHMYAyADKAsyFC5haHRvLmFnZW50LnYxLkV2ZW50Eg4KBnJ1bl9pZBgEIAEoCSKJAgoFRXZlbnQSDAoEa2luZBgBIAEoCRIMCgR0ZXh0GAIgASgJEiUKBHRvb2wYAyABKAsyFy5haHRvLmFnZW50LnYxLlRvb2xDYWxsEiMKBXVzYWdlGAQgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIoCgR0aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYBiABKAVIAIgBARIjCgVwYXRjaBgHIAEoCzIULmFodG8uYWdlbnQudjEuUGF0Y2gSIwoFc3RhdGUYCCABKAsyFC5haHRvLmFnZW50LnYxLlN0YXRlQgwKCl9leGl0X2NvZGUiVwoFU3RhdGUSDQoFc3RhdGUYASABKAkSDQoFcGhhc2UYAiABKAkSDAoEcGVlchgDIAEoCRINCgVtb2RlbBgEIAEoCRITCgtwZWVyX3J1bl9pZBgFIAEoCSKsAQoFUGF0Y2gSDQoFZmlsZXMYASADKAkSEAoIY29tbWFuZHMYAiADKAkSDQoFaG9zdHMYAyADKAkSEwoLYmFzZV9jb21taXQYBCABKAkSEwoLZGlmZl9zaGEyNTYYBSABKAkSDAoEZGlmZhgGIAEoDBIRCgl0cnVuY2F0ZWQYByABKAgSFQoNcmVmdXNlZF9ob3N0cxgIIAMoCRIRCglsaXN0c19jdXQYCSABKAgijgEKD0Rpc3BhdGNoUmVxdWVzdBImCgNydW4YASABKAsyGS5haHRvLmFnZW50LnYxLlJ1blJlcXVlc3QSLwoLbGVhc2VfdW50aWwYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhUKDWNhbGxlcl9ydW5faWQYAyABKAkSCwoDam9iGAQgASgJInYKEERpc3BhdGNoUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKAgSDgoGcnVuX2lkGAIgASgJEgwKBHBlZXIYAyABKAkSIwoFZXZlbnQYBCABKAsyFC5haHRvLmFnZW50LnYxLkV2ZW50Eg0KBW1vZGVsGAUgASgJIloKCFRvb2xDYWxsEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKaW5wdXRfanNvbhgDIAEoCRIOCgZvdXRwdXQYBCABKAkSEAoIaXNfZXJyb3IYBSABKAgibAoFVXNhZ2USFAoMaW5wdXRfdG9rZW5zGAEgASgDEhUKDW91dHB1dF90b2tlbnMYAiABKAMSFQoNY2FjaGVkX3Rva2VucxgDIAEoAxIQCghjb3N0X3VzZBgEIAEoARINCgV0dXJucxgFIAEoBSKHBgoDUnVuEgoKAmlkGAEgASgJEg0KBWFnZW50GAIgASgJEgwKBHBlZXIYAyABKAkSDQoFc3RhdGUYBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJcXVldWVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgthc3NpZ25lZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2xlYXNlX3VudGlsGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYCyABKAVIAIgBARINCgVlcnJvchgMIAEoCRILCgNzZXEYDSABKAMSDwoHdGFza19pZBgOIAEoCRITCgtiYXNlX2NvbW1pdBgPIAEoCRINCgVtb2RlbBgQIAEoCRIUCgxpbnB1dF90b2tlbnMYESABKAMSFQoNb3V0cHV0X3Rva2VucxgSIAEoAxIVCg1jYWNoZWRfdG9rZW5zGBMgASgDEhAKCGNvc3RfdXNkGBQgASgBEg0KBXR1cm5zGBUgASgFEhIKCnRvb2xfY2FsbHMYFiABKAUSGQoRZmFpbGVkX3Rvb2xfY2FsbHMYFyABKAUSLgoKa2VwdF91bnRpbBgYIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGYW5zd2VyGBkgASgJEhgKEGFuc3dlcl90cnVuY2F0ZWQYGiABKAgSFAoMYW5zd2VyX2J5dGVzGBsgASgDEhIKCnBhdGNoX2RpZmYYHCABKAwSGgoScGF0Y2hfZGlmZl9kcm9wcGVkGB0gASgIQgwKCl9leGl0X2NvZGUivAEKCFJ1bkV2ZW50Eg4KBnJ1bl9pZBgBIAEoCRILCgNzZXEYAiABKAMSKAoEdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEa2luZBgEIAEoCRIMCgRmcm9tGAUgASgJEgoKAnRvGAYgASgJEgwKBHBlZXIYByABKAkSDAoEdGV4dBgIIAEoCRIRCgl0cnVuY2F0ZWQYCSABKAgSEgoKZnVsbF9ieXRlcxgKIAEoAyJlCg9MaXN0UnVuc1JlcXVlc3QSDQoFYWdlbnQYASABKAkSDgoGc3RhdGVzGAIgAygJEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJEgwKBHBlZXIYBSABKAkieAoQTGlzdFJ1bnNSZXNwb25zZRIgCgRydW5zGAEgAygLMhIuYWh0by5hZ2VudC52MS5SdW4SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEikKCGRldGFjaGVkGAMgASgLMhcuYWh0by5hZ2VudC52MS5EZXRhY2hlZCJaCghEZXRhY2hlZBIMCgRtaW5lGAEgASgFEhgKEHBlcl9wZXJzb25fbGltaXQYAiABKAUSDwoHZ2F0ZXdheRgDIAEoBRIVCg1nYXRld2F5X2xpbWl0GAQgASgFIiAKDUdldFJ1blJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiIxCg5HZXRSdW5SZXNwb25zZRIfCgNydW4YASABKAsyEi5haHRvLmFnZW50LnYxLlJ1biJJChRMaXN0UnVuRXZlbnRzUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECEhEKCWFmdGVyX3NlcRgCIAEoAxINCgVsaW1pdBgDIAEoBSJAChVMaXN0UnVuRXZlbnRzUmVzcG9uc2USJwoGZXZlbnRzGAEgAygLMhcuYWh0by5hZ2VudC52MS5SdW5FdmVudDKsBwoMQWdlbnRTZXJ2aWNlEmwKCkxpc3RBZ2VudHMSIC5haHRvLmFnZW50LnYxLkxpc3RBZ2VudHNSZXF1ZXN0GiEuYWh0by5hZ2VudC52MS5MaXN0QWdlbnRzUmVzcG9uc2UiGZACAcjzGAaC0+STAgwSCi92MS9hZ2VudHMSZQoDUnVuEhkuYWh0by5hZ2VudC52MS5SdW5SZXF1ZXN0GhouYWh0by5hZ2VudC52MS5SdW5SZXNwb25zZSIlyPMYBoLT5JMCGzoBKiIWL3YxL2FnZW50cy97bmFtZX0vcnVuczABEmIKA0FzaxIZLmFodG8uYWdlbnQudjEuQXNrUmVxdWVzdBoaLmFodG8uYWdlbnQudjEuQXNrUmVzcG9uc2UiJMjzGAaC0+STAho6ASoiFS92MS9hZ2VudHMve25hbWV9L2FzaxJrCghMaXN0UnVucxIeLmFodG8uYWdlbnQudjEuTGlzdFJ1bnNSZXF1ZXN0Gh8uYWh0by5hZ2VudC52MS5MaXN0UnVuc1Jlc3BvbnNlIh6QAgHI8xgGgtPkkwIREg8vdjEvYWdlbnRzL3J1bnMSagoGR2V0UnVuEhwuYWh0by5hZ2VudC52MS5HZXRSdW5SZXF1ZXN0Gh0uYWh0by5hZ2VudC52MS5HZXRSdW5SZXNwb25zZSIjkAIByPMYBoLT5JMCFhIUL3YxL2FnZW50cy9ydW5zL3tpZH0ShgEKDUxpc3RSdW5FdmVudHMSIy5haHRvLmFnZW50LnYxLkxpc3RSdW5FdmVudHNSZXF1ZXN0GiQuYWh0by5hZ2VudC52MS5MaXN0UnVuRXZlbnRzUmVzcG9uc2UiKpACAcjzGAaC0+STAh0SGy92MS9hZ2VudHMvcnVucy97aWR9L2V2ZW50cxJxCghEaXNwYXRjaBIeLmFodG8uYWdlbnQudjEuRGlzcGF0Y2hSZXF1ZXN0Gh8uYWh0by5hZ2VudC52MS5EaXNwYXRjaFJlc3BvbnNlIiLI8xgHgtPkkwIYOgEqIhMvdjEvYWdlbnRzL2Rpc3BhdGNoMAESjQEKDVRlc3RNQ1BTZXJ2ZXISIy5haHRvLmFnZW50LnYxLlRlc3RNQ1BTZXJ2ZXJSZXF1ZXN0GiQuYWh0by5hZ2VudC52MS5UZXN0TUNQU2VydmVyUmVzcG9uc2UiMcjzGAeC0+STAic6ASoiIi92MS9hZ2VudHMvbWNwLXNlcnZlcnMve25hbWV9L3Rlc3RCOFo2Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9hZ2VudC92MTthZ2VudHYxYgZwcm90bzM", [file_ahto_options_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * Agent is one agent and whether it can run.
@@ -321,6 +321,20 @@ export type RunRequest = Message<"ahto.agent.v1.RunRequest"> & {
    * @generated from field: bool mcp = 13;
    */
   mcp: boolean;
+
+  /**
+   * Keep the run going when this call ends (RFC 0030): the run is no longer bound to the
+   * call. Its row, text, usage, patch and answer are kept in the run table for as long
+   * as runs.keep, so a client reads them with GetRun and ListRunEvents. The agent's
+   * timeout still bounds it. Needs a run table (FAILED_PRECONDITION, reason
+   * keep_running_needs_run_table). At most agents.max_detached_per_person runs per person
+   * and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
+   * too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
+   * Off, ending the call stops the run.
+   *
+   * @generated from field: bool keep_running = 14;
+   */
+  keepRunning: boolean;
 };
 
 /**
@@ -1067,6 +1081,52 @@ export type Run = Message<"ahto.agent.v1.Run"> & {
    * @generated from field: int32 failed_tool_calls = 23;
    */
   failedToolCalls: number;
+
+  /**
+   * Until when the server keeps the run, its events, answer and patch: its end (or, while
+   * it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
+   * up to an hour.
+   *
+   * @generated from field: google.protobuf.Timestamp kept_until = 24;
+   */
+  keptUntil?: Timestamp | undefined;
+
+  /**
+   * GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
+   * of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
+   * runs.max_answer_kib is 0.
+   *
+   * @generated from field: string answer = 25;
+   */
+  answer: string;
+
+  /**
+   * Whether answer was cut at runs.max_answer_kib; answer_bytes is its length before.
+   *
+   * @generated from field: bool answer_truncated = 26;
+   */
+  answerTruncated: boolean;
+
+  /**
+   * @generated from field: int64 answer_bytes = 27;
+   */
+  answerBytes: bigint;
+
+  /**
+   * GetRun only: the run's patch diff against its base commit, as git diff --binary
+   * writes it, when the server kept it (runs.max_diff_mib, runs.diff_budget_mib).
+   *
+   * @generated from field: bytes patch_diff = 28;
+   */
+  patchDiff: Uint8Array;
+
+  /**
+   * Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
+   * the run's patch event still names it by its hash.
+   *
+   * @generated from field: bool patch_diff_dropped = 29;
+   */
+  patchDiffDropped: boolean;
 };
 
 /**
@@ -1104,7 +1164,7 @@ export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
   time?: Timestamp | undefined;
 
   /**
-   * state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
+   * state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
    * what the agent did; late_finish for how a run ended after it was marked lost.
    *
    * @generated from field: string kind = 4;
@@ -1138,6 +1198,19 @@ export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
    * @generated from field: string text = 8;
    */
   text: string;
+
+  /**
+   * Whether text was cut: then full_bytes is its length in bytes before the cut. A row
+   * that was not cut has neither.
+   *
+   * @generated from field: bool truncated = 9;
+   */
+  truncated: boolean;
+
+  /**
+   * @generated from field: int64 full_bytes = 10;
+   */
+  fullBytes: bigint;
 };
 
 /**
@@ -1217,6 +1290,13 @@ export type ListRunsResponse = Message<"ahto.agent.v1.ListRunsResponse"> & {
    * @generated from field: string next_page_token = 2;
    */
   nextPageToken: string;
+
+  /**
+   * The runs that were started with keep_running and still live, and the caps on them.
+   *
+   * @generated from field: ahto.agent.v1.Detached detached = 3;
+   */
+  detached?: Detached | undefined;
 };
 
 /**
@@ -1225,6 +1305,48 @@ export type ListRunsResponse = Message<"ahto.agent.v1.ListRunsResponse"> & {
  */
 export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 19);
+
+/**
+ * Detached is how many runs live on after their call ended, and how many may.
+ *
+ * @generated from message ahto.agent.v1.Detached
+ */
+export type Detached = Message<"ahto.agent.v1.Detached"> & {
+  /**
+   * The caller's own detached runs that still live.
+   *
+   * @generated from field: int32 mine = 1;
+   */
+  mine: number;
+
+  /**
+   * agents.max_detached_per_person; 0 means detaching is off.
+   *
+   * @generated from field: int32 per_person_limit = 2;
+   */
+  perPersonLimit: number;
+
+  /**
+   * The gateway's detached runs, of everyone, as a bare number.
+   *
+   * @generated from field: int32 gateway = 3;
+   */
+  gateway: number;
+
+  /**
+   * agents.max_detached; 0 means detaching is off.
+   *
+   * @generated from field: int32 gateway_limit = 4;
+   */
+  gatewayLimit: number;
+};
+
+/**
+ * Describes the message ahto.agent.v1.Detached.
+ * Use `create(DetachedSchema)` to create a new message.
+ */
+export const DetachedSchema: GenMessage<Detached> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 20);
 
 /**
  * GetRunRequest is the input of GetRun.
@@ -1245,7 +1367,7 @@ export type GetRunRequest = Message<"ahto.agent.v1.GetRunRequest"> & {
  * Use `create(GetRunRequestSchema)` to create a new message.
  */
 export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 20);
+  messageDesc(file_ahto_agent_v1_agent, 21);
 
 /**
  * GetRunResponse is the output of GetRun.
@@ -1266,7 +1388,7 @@ export type GetRunResponse = Message<"ahto.agent.v1.GetRunResponse"> & {
  * Use `create(GetRunResponseSchema)` to create a new message.
  */
 export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 21);
+  messageDesc(file_ahto_agent_v1_agent, 22);
 
 /**
  * ListRunEventsRequest is the input of ListRunEvents.
@@ -1301,7 +1423,7 @@ export type ListRunEventsRequest = Message<"ahto.agent.v1.ListRunEventsRequest">
  * Use `create(ListRunEventsRequestSchema)` to create a new message.
  */
 export const ListRunEventsRequestSchema: GenMessage<ListRunEventsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 22);
+  messageDesc(file_ahto_agent_v1_agent, 23);
 
 /**
  * ListRunEventsResponse is the output of ListRunEvents.
@@ -1322,7 +1444,7 @@ export type ListRunEventsResponse = Message<"ahto.agent.v1.ListRunEventsResponse
  * Use `create(ListRunEventsResponseSchema)` to create a new message.
  */
 export const ListRunEventsResponseSchema: GenMessage<ListRunEventsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 23);
+  messageDesc(file_ahto_agent_v1_agent, 24);
 
 /**
  * AgentService lists the agents and runs them.
@@ -1345,7 +1467,7 @@ export const AgentService: GenService<{
    * results, usage, and one done event at the end (after an error event when it failed).
    * Pass name and prompt; dir, model, system and max_turns are optional. The agent may
    * change files in dir, as its sandbox allows. Server stream: the first message may
-   * take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+   * take a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an
    * empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
    * unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
    * PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
