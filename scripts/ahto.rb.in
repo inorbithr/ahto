@@ -2,8 +2,8 @@
 class Ahto < Formula
   desc "Ask questions of your code with SQL: crawl git repositories into a local lake"
   homepage "https://ahto.dev"
+  version "@VERSION@" # @PRERELEASE_ONLY@
   license "Apache-2.0"
-  version "@VERSION@" # explicit: Homebrew would read 64 from ahto-linux-arm64 in a pre-release URL (#1436)
 
   depends_on "git" # crawl runs git
 
