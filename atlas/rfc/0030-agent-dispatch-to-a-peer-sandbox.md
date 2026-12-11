@@ -1920,3 +1920,13 @@ Found (main `0cd79797`, `ui/app`): the run states are listed in one place, `RUN_
 Decided and built: `cancelled` joins `RUN_STATES` as the fourth end, `runStateText` words it "Cancelled" with the quiet tone (it is a choice, not a fault, so not the `bad` of failed nor the `warn` of lost), and `exitText` says "None: the run was cancelled before it ended." when no exit code was kept. `RUN_VIEWS` moves to `debug.ts` and is built from `RUN_STATES` and `runStateText`, so the Runs page gets a Cancelled view and a future end state needs one edit. Tests: `test/debug.test.ts` (the label and tone, `runOpen`, a label for every state, the view list, the exit text).
 
 Not done: a cancel button. The page only reads runs; `CancelRun` (and its `stopping` answer) is called from the CLI and the API.
+
+## Update 2026-12-11: CancelRun lost a race with the run's own end (part C)
+
+Asked: `TestCancelLocalRun` (#1501) turned the check of an unrelated PR red (`cancel_test.go:88: NotFound: no run ...`).
+
+Found (main `92570350`): `CancelRun` (src/agent/cancel.go) read the row, saw it not final, then looked the run up in the registry of live runs. A run that ends removes itself from the registry after it writes its final row, so a cancel that read the row just before the end and looked up just after it found no live run and answered NOT_FOUND for the caller's own run. This is a bug in the cancel path, not only in the test: a second cancel sent while the first one is stopping the run, or a cancel as the run ends by itself, got an error instead of the row. Reproduced under load (12 parallel `-race` copies, 25 runs each): 2 failures in 300 of `TestCancelLocalRun`, both at the second cancel; a new test that cancels from 8 callers while the run ends failed 12 times in 20.
+
+Decided and built: when the registry has no live run, `CancelRun` reads the row again and answers a final row as it does for the first read; only a row that is still not final (a run another gateway holds, which the table marks lost when its lease runs out) stays NOT_FOUND. Test: `TestCancelRacingTheRunsEndAnswersTheRow`; after the change 0 failures in 300 and in 50 `-race` runs of the original test, 0 in 20 of the new one.
+
+Not proven: a cancel on a live gateway under real load; no live data was read.

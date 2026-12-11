@@ -265,7 +265,7 @@ export function ApiIndex({ spec, ops, slugs }: { spec: { data: Spec | null; erro
                   key={t}
                   href={`#tag-${t}`}
                   className={cn(
-                    "bg-muted/50 hover:bg-muted flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[12.5px] transition-colors",
+                    "bg-muted/50 hover:bg-muted flex min-h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[12.5px] transition-colors",
                     n ? "text-foreground" : "text-muted-foreground opacity-50",
                   )}
                 >

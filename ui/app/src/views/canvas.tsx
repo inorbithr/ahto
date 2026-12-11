@@ -1706,7 +1706,7 @@ function AddBox({ here, onAdd, onBoard }: { here: At; onAdd: (items: BoardItem[]
           }}
           placeholder="Add a file or folder…"
           aria-label="Add a file or folder"
-          className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[12.5px] outline-none"
+          className="placeholder:text-muted-foreground min-w-0 flex-1 self-stretch bg-transparent text-[12.5px] outline-none"
         />
       </label>
       {open && hits ? (
