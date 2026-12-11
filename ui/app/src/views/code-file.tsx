@@ -30,7 +30,7 @@ import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNameCard } from "./name-card.tsx";
 import { useSelectionBar } from "./selection-bar.tsx";
-import { Facts, FIELD, InspectorHead, Note, outlineButton, primaryButton, ReadFailed, Seg, useMedia, WIDE } from "../parts.tsx";
+import { Facts, FIELD, InspectorHead, Note, outlineButton, primaryButton, ReadFailed, ScrollStrip, Seg, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
   getCommit,
@@ -164,7 +164,7 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
     setProbing(true);
   };
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container flex h-full min-h-0 flex-col">
       <Tabs repo={repo} at={at} path={path}>
         <Controls
           repo={repo}
@@ -219,7 +219,7 @@ function Tabs({ repo, at, path, children }: { repo: string; at: string; path: st
     // On a phone the open files and the controls are two rows, each scrolling sideways, so neither pushes
     // the page wider than the screen; from sm they share one row as before.
     <div className="bg-card flex shrink-0 flex-col border-b sm:h-10 sm:flex-row sm:items-stretch">
-      <div role="tablist" aria-label="Open files" className="flex h-10 min-w-0 items-stretch overflow-x-auto sm:h-auto sm:flex-1">
+      <ScrollStrip role="tablist" aria-label="Open files" keep='[aria-selected="true"]' active={path} className="flex h-10 min-w-0 items-stretch sm:h-auto sm:flex-1">
         {list.map((p) => {
           const on = p === path;
           const lang = languageOf(p);
@@ -251,8 +251,8 @@ function Tabs({ repo, at, path, children }: { repo: string; at: string; path: st
             </a>
           );
         })}
-      </div>
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] max-sm:h-10 max-sm:border-t">{children}</div>
+      </ScrollStrip>
+      <ScrollStrip className="flex min-w-0 shrink-0 items-center gap-1.5 px-3 [scrollbar-width:none] max-sm:h-10 max-sm:border-t">{children}</ScrollStrip>
     </div>
   );
 }
@@ -584,35 +584,43 @@ function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d
     pkg ? `package ${pkg.name}` : e?.language || "",
   ].filter(Boolean);
   const tree = (p: string) => formatCode({ view: "tree", repo, ref: at, path: p });
+  const owners = d?.file.owners ?? [];
+  // Where the pane is narrow (a phone, or the explorer and inspector open) the strip is two lines: the path, then the facts
+  // and the people. The repository, the lines and the size stay whole; the path ends in an ellipsis and the people give
+  // way: the first one only, its name cut with an ellipsis, and "+N" for the rest.
   return (
-    <div className="bg-background flex h-9 shrink-0 items-center gap-4 border-b px-4 text-[12.5px]">
-      <nav aria-label="Path" className="flex min-w-0 items-center gap-1.5 truncate">
-        <a className="text-muted-foreground hover:text-foreground" href={tree("")}>
+    <div className="bg-background flex h-9 shrink-0 items-center gap-4 border-b px-4 text-[12.5px] @max-2xl:h-auto @max-2xl:min-h-9 @max-2xl:flex-wrap @max-2xl:gap-x-3 @max-2xl:gap-y-0.5 @max-2xl:py-1.5">
+      <nav aria-label="Path" className="flex min-w-0 items-center @max-2xl:basis-full">
+        <a className="text-muted-foreground hover:text-foreground shrink-0" href={tree("")}>
           {repo.replace(/^github\.com\//, "")}
         </a>
-        {parts.map((name, i) => (
-          <Fragment key={i}>
-            <span className="text-muted-foreground/50">/</span>
-            {i < parts.length - 1 ? (
-              <a className="text-muted-foreground hover:text-foreground" href={tree(parts.slice(0, i + 1).join("/"))}>
-                {name}
-              </a>
-            ) : (
-              <span className="font-mono font-semibold">{name}</span>
-            )}
-          </Fragment>
-        ))}
+        <span className="min-w-0 truncate">
+          {parts.map((name, i) => (
+            <Fragment key={i}>
+              <span className="text-muted-foreground/50 mx-1.5">/</span>
+              {i < parts.length - 1 ? (
+                <a className="text-muted-foreground hover:text-foreground" href={tree(parts.slice(0, i + 1).join("/"))}>
+                  {name}
+                </a>
+              ) : (
+                <span className="font-mono font-semibold">{name}</span>
+              )}
+            </Fragment>
+          ))}
+        </span>
       </nav>
       {facts.length ? <span className="text-muted-foreground shrink-0">{facts.join(" · ")}</span> : null}
-      {d?.file.owners.length ? (
-        <span className="ml-auto flex min-w-0 items-center gap-3 truncate">
+      {owners.length ? (
+        <span className="ml-auto flex min-w-0 items-center gap-3 @max-2xl:flex-1 @max-2xl:justify-end">
           {/* Names only: an author's email is never shown on the site. */}
-          {d.file.owners.slice(0, 2).map((o, i) => (
-            <span key={i} className="flex items-center gap-1.5">
-              <span className="size-2 rounded-full" style={{ background: i ? "var(--tone-red)" : "var(--tone-teal)" }} />
-              {o.name || "unknown"} <span className="text-muted-foreground">{Number(o.commits)} commits</span>
+          {owners.slice(0, 2).map((o, i) => (
+            <span key={i} className={cn("flex min-w-0 items-center gap-1.5", i > 0 && "@max-2xl:hidden")}>
+              <span className="size-2 shrink-0 rounded-full" style={{ background: i ? "var(--tone-red)" : "var(--tone-teal)" }} />
+              <span className="min-w-0 truncate">{o.name || "unknown"}</span>
+              <span className="text-muted-foreground shrink-0">{Number(o.commits)} commits</span>
             </span>
           ))}
+          {owners.length > 1 ? <span className="text-muted-foreground shrink-0 @2xl:hidden" title={`${owners.length - 1} more`}>+{owners.length - 1}</span> : null}
         </span>
       ) : null}
     </div>

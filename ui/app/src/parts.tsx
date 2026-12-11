@@ -5,7 +5,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, TriangleAlert, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
-import { sqlHref, withQuery } from "./code-route.ts";
+import { splitCommitIds, sqlHref, withQuery } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
@@ -122,16 +122,26 @@ export function ScrollStrip<T extends ElementType = "div">({
       if (name) el.dataset.cue = name;
       else delete el.dataset.cue;
     };
-    read();
     el.addEventListener("scroll", read, { passive: true });
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
-    ro?.observe(el);
-    for (const c of el.children) ro?.observe(c);
+    // The row's own size and each child's: a child that is added, removed or resized (a count arriving in a tab) moves
+    // the edge. The effect keys on the element, not on `children` (a new object on every render of the parent, which
+    // would subscribe again each time); a MutationObserver on the child list watches the children instead.
+    const watch = () => {
+      ro?.disconnect();
+      ro?.observe(el);
+      for (const c of el.children) ro?.observe(c);
+      read();
+    };
+    watch();
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(watch);
+    mo?.observe(el, { childList: true });
     return () => {
       el.removeEventListener("scroll", read);
       ro?.disconnect();
+      mo?.disconnect();
     };
-  }, [el, active, children]);
+  }, [el]);
   return (
     <Tag ref={ref} className={cn("scroll-cue relative overflow-x-auto", className)} {...rest}>
       {children}
@@ -632,8 +642,21 @@ export class PageBoundary extends Component<{ children: ReactNode; at?: string }
   }
 }
 
-/** A failure as a card: a title, what to do, the raw text folded under Details with a copy button, and
- *  one action. Pages and reads that fail show this, so every failure in ahto looks the same. */
+/** A line of text in which a full commit id shows as 12 characters (`shortRef`), the whole id in its title. */
+export function IdText({ text }: { text: string }) {
+  return splitCommitIds(text).map((w, i) =>
+    w.id ? (
+      <span key={i} className="font-mono" title={w.id}>
+        {w.text}
+      </span>
+    ) : (
+      w.text
+    ),
+  );
+}
+
+/** A failure as a card: a title, what to do (it wraps, and a full commit id in it shows as 12 characters with the whole id in a
+ *  title), the raw text folded under Details with a copy button, and one action. Pages and reads that fail show this, so every failure in ahto looks the same. */
 export function ErrorCard({
   title,
   text,
@@ -654,7 +677,9 @@ export function ErrorCard({
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-foreground text-[14px] font-medium">{title}</div>
-        <p className="text-muted-foreground mt-1 max-w-[70ch] text-[12.5px] leading-relaxed">{text}</p>
+        <p className="text-muted-foreground mt-1 max-w-[70ch] text-[12.5px] leading-relaxed [overflow-wrap:anywhere]">
+          {typeof text === "string" ? <IdText text={text} /> : text}
+        </p>
         {detail ? (
           <details className="mt-3">
             <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-[12px] select-none">Details</summary>
