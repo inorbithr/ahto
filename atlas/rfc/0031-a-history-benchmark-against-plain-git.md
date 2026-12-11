@@ -205,7 +205,7 @@ What it says. On these questions an agent with plain git already answers almost 
 
 - blast_radius-go-04 (5 of 5) and blast_radius-goesl-02 (1 of 5): the files that change with a file.
 - hot_spot-go-04 (5 of 5): the most changed file in a window.
-- regression-go-01 (2), regression-go-04 (1), regression-peerd-01 (2), regression-solgo-02 (1): the commit that added a line.
+- regression-go-01 (2), regression-go-04 (1), regression-ledgerd-01 (2), regression-solgo-02 (1): the commit that added a line.
 
 Index time for the ahto arms was not measured in this run. The repositories were already indexed.
 
