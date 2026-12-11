@@ -56,13 +56,13 @@ func TestMintedWriteTokenIsNotLogged(t *testing.T) {
 	log.Logger = zerolog.New(&logs)
 	t.Cleanup(func() { log.Logger = old })
 
-	token, minted := persistedWriteToken()
-	if !minted || token == "" {
-		t.Fatalf("persistedWriteToken() = %q, %v; want a fresh token", token, minted)
+	token, minted, notKept := persistedWriteToken()
+	if !minted || token == "" || notKept != nil {
+		t.Fatalf("persistedWriteToken() = %q, %v, %v; want a fresh token", token, minted, notKept)
 	}
 	for _, remote := range []bool{false, true} {
 		logs.Reset()
-		logWriteTokenMinted(remote)
+		logWriteTokenMinted(remote, nil)
 		out := logs.String()
 		if strings.Contains(out, token) {
 			t.Fatalf("the log holds the token value: %s", out)
@@ -80,11 +80,11 @@ func TestMintedWriteTokenIsNotLogged(t *testing.T) {
 // mints a fresh in-memory token and writes nothing.
 func TestPersistedWriteToken(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	first, minted := persistedWriteToken()
+	first, minted, _ := persistedWriteToken()
 	if first == "" || !minted {
 		t.Fatalf("first = %q, %v", first, minted)
 	}
-	if again, minted := persistedWriteToken(); again != first || minted {
+	if again, minted, _ := persistedWriteToken(); again != first || minted {
 		t.Fatalf("restart = %q, %v; want %q, false", again, minted, first)
 	}
 	if fi, err := os.Stat(lakedir.DefaultWriteToken()); err != nil || fi.Mode().Perm() != 0o600 {
@@ -93,9 +93,41 @@ func TestPersistedWriteToken(t *testing.T) {
 
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("HOME", "")
-	a, am := persistedWriteToken()
-	b, bm := persistedWriteToken()
+	a, am, _ := persistedWriteToken()
+	b, bm, _ := persistedWriteToken()
 	if lakedir.DefaultWriteToken() != "" || a == "" || a == b || !am || !bm {
 		t.Fatalf("no data dir: %q %v / %q %v", a, am, b, bm)
+	}
+}
+
+// A data dir the gateway cannot write: the token lasts the run, the log says it is not kept
+// and why (never "kept at"), and `ahto write-token` fails with the reason instead of
+// printing a token that would not match the gateway's.
+func TestWriteTokenNotKept(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	t.Setenv("AHTO_WRITE_TOKEN", "")
+	ro := t.TempDir()
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	t.Setenv("XDG_DATA_HOME", ro)
+
+	token, minted, notKept := persistedWriteToken()
+	if token == "" || !minted || notKept == nil || !strings.Contains(notKept.Error(), lakedir.DefaultWriteToken()) {
+		t.Fatalf("persistedWriteToken() = %q, %v, %v; want a run-only token and the path it could not write", token, minted, notKept)
+	}
+	var logs bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = old })
+	logWriteTokenMinted(true, notKept)
+	if out := logs.String(); !strings.Contains(out, "not kept") || strings.Contains(out, "kept at") || strings.Contains(out, token) {
+		t.Errorf("log: %s", out)
+	}
+	if out, err := runCLI(t, "protocol:\n  allow_remote: true\n", "write-token"); err == nil || out != "" || !strings.Contains(err.Error(), "not kept") || !strings.Contains(err.Error(), "could not write") {
+		t.Errorf("write-token: %q, %v", out, err)
 	}
 }

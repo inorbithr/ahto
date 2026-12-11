@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
@@ -164,29 +165,31 @@ func TestGuardLoopback(t *testing.T) {
 		return m
 	}
 	for _, tc := range []struct {
-		name   string
-		g      *Gateway
-		peer   string
-		host   string
-		header map[string]string
-		want   bool
+		name         string
+		g            *Gateway
+		peer         string
+		host         string
+		header       map[string]string
+		want, socket bool // Caller.Loopback, Caller.SocketLocal
 	}{
-		{"loopback peer and host with the token", remote, "127.0.0.1:5000", "localhost:8080", with(), true},
-		{"loopback peer and host without the token", remote, "127.0.0.1:5000", "localhost:8080", nil, false},
-		{"loopback peer, a wrong token", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{WriteHeader: "guess"}, false},
-		{"loopback peer on a gateway with no token", untokened, "127.0.0.1:5000", "localhost:8080", nil, false},
-		{"Host rewritten to localhost from another machine", remote, "198.51.100.5:5000", "localhost:8080", with(), false},
-		{"loopback peer, public Host", remote, "127.0.0.1:5000", "demo.example", with(), false},
-		{"X-Forwarded-For from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", with("X-Forwarded-For", "127.0.0.1"), false},
-		{"Forwarded from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", with("Forwarded", "for=127.0.0.1"), false},
-		{"X-Real-IP from a loopback peer", remote, "127.0.0.1:5000", "127.0.0.1:8080", with("X-Real-IP", "127.0.0.1"), false},
-		{"loopback peer named in trusted_proxies", proxied, "127.0.0.1:5000", "localhost:8080", with(), false},
-		{"another loopback peer, not named", proxied, "[::1]:5000", "localhost:8080", with(), true},
-		{"no allow_remote: a forwarding header changes nothing", local, "127.0.0.1:5000", "localhost:8080", map[string]string{"X-Forwarded-For": "127.0.0.1"}, true},
+		{"loopback peer and host with the token", remote, "127.0.0.1:5000", "localhost:8080", with(), true, true},
+		{"loopback peer and host without the token", remote, "127.0.0.1:5000", "localhost:8080", nil, false, true},
+		{"loopback peer, a wrong token", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{WriteHeader: "guess"}, false, true},
+		{"loopback peer on a gateway with no token", untokened, "127.0.0.1:5000", "localhost:8080", nil, false, true},
+		{"Host rewritten to localhost from another machine", remote, "198.51.100.5:5000", "localhost:8080", with(), false, false},
+		{"loopback peer, public Host", remote, "127.0.0.1:5000", "demo.example", with(), false, false},
+		{"X-Forwarded-For from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", with("X-Forwarded-For", "127.0.0.1"), false, false},
+		{"Forwarded from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", with("Forwarded", "for=127.0.0.1"), false, false},
+		{"X-Real-IP from a loopback peer", remote, "127.0.0.1:5000", "127.0.0.1:8080", with("X-Real-IP", "127.0.0.1"), false, false},
+		{"X-Forwarded-Proto from a loopback peer", remote, "127.0.0.1:5000", "127.0.0.1:8080", with("X-Forwarded-Proto", "https"), false, false},
+		{"loopback peer named in trusted_proxies", proxied, "127.0.0.1:5000", "localhost:8080", with(), false, false},
+		{"another loopback peer, not named", proxied, "[::1]:5000", "localhost:8080", with(), true, true},
+		{"no allow_remote, loopback peer", local, "127.0.0.1:5000", "localhost:8080", nil, true, true},
 	} {
-		var got, reached bool
+		var got, socket, reached bool
 		h := tc.g.guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			reached, got = true, CallerOf(r.Context()).Loopback
+			c := CallerOf(r.Context())
+			reached, got, socket = true, c.Loopback, c.SocketLocal
 		}))
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+tc.host+"/healthz", nil)
 		req.RemoteAddr = tc.peer
@@ -194,8 +197,38 @@ func TestGuardLoopback(t *testing.T) {
 			req.Header.Set(k, v)
 		}
 		h.ServeHTTP(httptest.NewRecorder(), req)
-		if !reached || got != tc.want {
-			t.Errorf("%s: reached %v, loopback %v, want %v", tc.name, reached, got, tc.want)
+		if !reached || got != tc.want || socket != tc.socket {
+			t.Errorf("%s: reached %v, loopback %v socket %v, want %v %v", tc.name, reached, got, socket, tc.want, tc.socket)
+		}
+	}
+}
+
+// Without allow_remote a request that came through a proxy (any forwarding header) is not
+// local, so it is refused with a message that names allow_remote, and the page it asked for
+// does not carry the write token. Without the header the page carries it as before.
+func TestForwardedWithoutAllowRemote(t *testing.T) {
+	const tok = "s3cret-write-token"
+	app := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><head></head><body></body>")}}
+	g, err := New(t.Context(), Settings{WriteToken: tok}, Options{Logger: zerolog.Nop(), UI: app})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	for _, h := range []string{"", "X-Forwarded-For", "Forwarded", "X-Forwarded-Host", "X-Forwarded-Prefix", "X-Real-IP", "CF-Connecting-IP"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:8080/", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Header.Set("Accept", "text/html")
+		if h != "" {
+			req.Header.Set(h, "x")
+		}
+		rec := httptest.NewRecorder()
+		g.Router().ServeHTTP(rec, req)
+		body := rec.Body.String()
+		switch {
+		case h == "" && (rec.Code != http.StatusOK || !strings.Contains(body, "ahtoWriteToken")):
+			t.Errorf("no forwarding header: %d, want the page with the token: %.200s", rec.Code, body)
+		case h != "" && (rec.Code != http.StatusForbidden || strings.Contains(body, "ahtoWriteToken") || !strings.Contains(body, "protocol.allow_remote")):
+			t.Errorf("%s: %d %.200s, want a refusal naming allow_remote and no token", h, rec.Code, body)
 		}
 	}
 }

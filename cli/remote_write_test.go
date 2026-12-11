@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -295,6 +296,105 @@ func TestRemoteWritesAllowed(t *testing.T) {
 type installConfig struct {
 	name, yaml, public string
 	env                map[string]string
+	wantPublic         bool // the install's config makes the gateway public
+}
+
+// roleTemplate is the logic of templates/ahto.yaml.j2, its lines other than comments. The test
+// does not run Jinja: it checks the template still holds exactly these lines and applies the
+// same steps in Go (roleConfig), so a change to the template fails here until it is mirrored.
+var roleTemplate = []string{
+	`{% set cfg = ahto_config_base %}`,
+	`{% if ahto_read_only %}`,
+	`{% set cfg = cfg | combine({'protocol': {'rpcs': {'deny': ahto_rpcs_deny}}}, recursive=True) %}`,
+	`{% endif %}`,
+	`{% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}`,
+	`{{ cfg | to_nice_yaml(indent=2, sort_keys=False) }}`,
+}
+
+// roleConfig is the ahto.yaml the demo role writes from its defaults: ahto_config_base with
+// each "{{ var }}" replaced by that default, then the read-only deny list, then
+// ahto_config_overrides, both merged recursively (a list is replaced), as the template says.
+func roleConfig(t *testing.T, defaults, template []byte) string {
+	t.Helper()
+	var lines []string
+	inComment := false
+	for _, l := range strings.Split(string(template), "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "{#"):
+			inComment = !strings.HasSuffix(l, "#}")
+			continue
+		case inComment:
+			inComment = !strings.HasSuffix(l, "#}")
+			continue
+		case l == "" || strings.HasPrefix(l, "#"):
+			continue
+		}
+		lines = append(lines, l)
+	}
+	if !slices.Equal(lines, roleTemplate) {
+		t.Fatalf("templates/ahto.yaml.j2 changed; mirror it in roleConfig:\n%s", strings.Join(lines, "\n"))
+	}
+	var vars map[string]any
+	if err := yaml.Unmarshal(defaults, &vars); err != nil {
+		t.Fatal(err)
+	}
+	ref := regexp.MustCompile(`^\{\{\s*([a-z_]+)\s*\}\}$`)
+	var expand func(v any) any
+	expand = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			if m := ref.FindStringSubmatch(x); m != nil {
+				val, ok := vars[m[1]]
+				if !ok {
+					t.Fatalf("ahto_config_base names %s, which the defaults do not set", m[1])
+				}
+				return expand(val)
+			}
+			if strings.Contains(x, "{{") {
+				t.Fatalf("roleConfig substitutes whole-value references only: %q", x)
+			}
+		case map[string]any:
+			for k, e := range x {
+				x[k] = expand(e)
+			}
+		case []any:
+			for i, e := range x {
+				x[i] = expand(e)
+			}
+		}
+		return v
+	}
+	var combine func(a, b map[string]any) map[string]any
+	combine = func(a, b map[string]any) map[string]any {
+		for k, bv := range b {
+			am, aok := a[k].(map[string]any)
+			bm, bok := bv.(map[string]any)
+			if aok && bok {
+				a[k] = combine(am, bm)
+				continue
+			}
+			a[k] = bv
+		}
+		return a
+	}
+	asMap := func(v any) map[string]any {
+		m, _ := v.(map[string]any)
+		if m == nil {
+			m = map[string]any{}
+		}
+		return m
+	}
+	cfg := asMap(expand(vars["ahto_config_base"]))
+	if ro, _ := vars["ahto_read_only"].(bool); ro {
+		cfg = combine(cfg, map[string]any{"protocol": map[string]any{"rpcs": map[string]any{"deny": vars["ahto_rpcs_deny"]}}})
+	}
+	cfg = combine(cfg, asMap(expand(vars["ahto_config_overrides"])))
+	out, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 // installConfigs reads the defaults of the demo role, the container image and the Helm chart.
@@ -307,21 +407,7 @@ func installConfigs(t *testing.T) []installConfig {
 		}
 		return b
 	}
-	var role struct {
-		ReadOnly bool     `yaml:"ahto_read_only"`
-		Deny     []string `yaml:"ahto_rpcs_deny"`
-		Listen   string   `yaml:"ahto_listen"`
-	}
-	if err := yaml.Unmarshal(read("deploy", "ansible", "roles", "ahto", "defaults", "main.yml"), &role); err != nil {
-		t.Fatal(err)
-	}
-	demo := "protocol:\n  listen: " + role.Listen + "\n  allow_remote: true\n"
-	if role.ReadOnly {
-		demo += "  rpcs:\n    deny:\n"
-		for _, d := range role.Deny {
-			demo += "      - " + d + "\n"
-		}
-	}
+	demo := roleConfig(t, read("deploy", "ansible", "roles", "ahto", "defaults", "main.yml"), read("deploy", "ansible", "roles", "ahto", "templates", "ahto.yaml.j2"))
 	// The image's ENV lines, and the listen address its CMD gives.
 	image := map[string]string{"PROTOCOL_LISTEN": "0.0.0.0:8080"}
 	for _, line := range strings.Split(string(read("deploy", "docker", "Dockerfile")), "\n") {
@@ -347,7 +433,7 @@ func installConfigs(t *testing.T) []installConfig {
 		t.Fatal(err)
 	}
 	return []installConfig{
-		{name: "demo role", yaml: demo, public: "true"},
+		{name: "demo role", yaml: demo, wantPublic: true},
 		{name: "container image", env: image},
 		{name: "helm chart", yaml: string(chart), env: image},
 	}
@@ -404,6 +490,9 @@ func TestInstallDefaultsStartClosed(t *testing.T) {
 				}
 				if rec := call(http.MethodGet, "/v1/functions"); rec.Code != http.StatusOK {
 					t.Errorf("a read: %d %s", rec.Code, rec.Body)
+				}
+				if rec := call(http.MethodGet, "/v1/base/info"); !strings.Contains(rec.Body.String(), `"public":true`) == ic.wantPublic {
+					t.Errorf("public want %v: %s", ic.wantPublic, rec.Body)
 				}
 			})
 		})

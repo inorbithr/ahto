@@ -86,15 +86,22 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if local && origin != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !OwnOrigin(origin, r.Host) {
 			local = false
 		}
-		// With allow_remote a proxy on this machine forwards every caller from a loopback
-		// socket, and it may set Host to the loopback address. So a request a proxy marks as
-		// forwarded, or whose socket peer is in protocol.trusted_proxies, is not local. A
-		// header can take locality away here, never give it: the socket peer must be loopback.
-		if local && g.settings.AllowRemote && (forwarded(r) || g.trustedPeer(r.RemoteAddr)) {
+		// A proxy on this machine forwards every caller from a loopback socket, and it may set
+		// Host to the loopback address. So a request a proxy marks as forwarded (any forwarding
+		// header), or with allow_remote one whose socket peer is in protocol.trusted_proxies,
+		// is not local. A header can take locality away here, never give it: the socket peer
+		// must be loopback. Without allow_remote such a request is refused: a gateway behind a
+		// proxy sets allow_remote.
+		proxied := forwarded(r)
+		if local && (proxied || (g.settings.AllowRemote && g.trustedPeer(r.RemoteAddr))) {
 			local = false
 		}
 		if !g.settings.AllowRemote && !local {
-			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
+			msg := "the request did not come from this machine; set protocol.allow_remote to accept it"
+			if proxied {
+				msg = "the request came through a proxy (it carries a forwarding header); a gateway behind a proxy needs protocol.allow_remote"
+			}
+			writeProblem(w, FromError(status.Error(codes.PermissionDenied, msg)))
 			return
 		}
 		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
@@ -107,6 +114,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller := callerOf(w, r, local)
+		caller.SocketLocal = local
 		// With allow_remote a proxy on this machine that adds no forwarding header and is not
 		// in trusted_proxies still connects from loopback. So a caller counts as on this
 		// machine (Caller.Loopback, the ahto-loopback metadata) only when it also sends the
@@ -120,14 +128,12 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 	})
 }
 
-// forwardedHeaders are the headers a proxy adds to name the client it forwards (clientOf
-// reads the same ones).
-var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "CF-Connecting-IP"}
-
-// forwarded reports whether r carries a header a proxy adds for the client it forwards.
+// forwarded reports whether r carries a header a proxy adds for what it forwards:
+// Forwarded, any X-Forwarded-*, X-Real-IP or CF-Connecting-IP (clientOf reads some of them).
 func forwarded(r *http.Request) bool {
-	for _, h := range forwardedHeaders {
-		if len(r.Header.Values(h)) > 0 {
+	for k := range r.Header {
+		switch k = http.CanonicalHeaderKey(k); {
+		case k == "Forwarded", k == "X-Real-Ip", k == "Cf-Connecting-Ip", strings.HasPrefix(k, "X-Forwarded-"):
 			return true
 		}
 	}

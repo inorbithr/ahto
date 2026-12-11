@@ -606,13 +606,19 @@ does not start while it lists a write rpc: the start fails and names the open rp
 built-in `function.Call` counts as a read.
 
 Which caller is on this machine (`Caller.Loopback`, which a backend reads as `ahto-loopback`:
-the settings service, a local agent run, identity's lease check) comes from the socket. The
-`Host` and `Origin` headers can only take it away, never give it. With `allow_remote` a request
-that carries `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP` or
-`CF-Connecting-IP`, or whose socket address is in `protocol.trusted_proxies`, is not on this
-machine, and a loopback socket counts only when the request also carries the write token (the
-`ahto` command on this machine reads it from the data dir and sends it), because a proxy on this
-host that adds no forwarding header connects from loopback too. See
+the settings service and a local agent run) comes from the socket. The `Host` and `Origin`
+headers can only take it away, never give it. A request that carries `Forwarded`, any
+`X-Forwarded-*` header, `X-Real-IP` or `CF-Connecting-IP` came through a proxy and is not on this
+machine. A gateway behind any proxy, on this machine or not, must set `protocol.allow_remote`:
+without it such a request is refused. With `allow_remote` a request whose socket address is in
+`protocol.trusted_proxies` is not on this machine either, and a loopback socket counts only when
+the request also carries the write token (the `ahto` command on this machine reads it from the
+data dir and sends it), because a proxy on this host that adds no forwarding header connects
+from loopback too. Listing `127.0.0.1` in `protocol.trusted_proxies` takes locality from every
+program on this machine as well, the `ahto` command included, so an agent run on this machine
+from the command line is then refused; a proxy that adds a forwarding header needs no entry.
+Identity's lease check and the redeeming of an `ahto ui` one-time code look at the socket alone
+(a loopback socket with no forwarding header, not a listed proxy). See
 [ADR 0071](../atlas/adr/0071-a-gateway-open-to-the-network-with-sign-in-off-refuses-writes-from-other-machines.md).
 
 ### Rate limits

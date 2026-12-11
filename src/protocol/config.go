@@ -70,16 +70,19 @@ type Settings struct {
 	// WriteToken, when set, is required in the Ahto-Write header on every write (a
 	// non-read-only rpc) while identity is off, so a loopback gateway without sign-in is
 	// not open to any local process or cross-site page that can reach its port. The CLI
-	// mints one for a loopback gateway without identity; set it here to pin a known value.
-	// With Options.Authorize set (identity on) the write gate is off: identity authorizes
-	// each call. With AllowRemote set and identity off nothing is minted: the operator sets
-	// it, it is the only way a write passes, and the web app is not handed it.
+	// mints one for a gateway without identity, and for any gateway with AllowRemote, and
+	// keeps it under the data dir; set it here to pin a known value. With Options.Authorize
+	// set (identity on) the write gate is off: identity authorizes each call. With AllowRemote
+	// a write without sign-in passes only with it, a loopback caller counts as on this machine
+	// only with it, and the web app is not handed it. New refuses to start a gateway with
+	// AllowRemote, identity off and no token while it lists a write rpc (atlas/adr/0071).
 	WriteToken string `yaml:"write_token"`
 	// TrustedProxies names the socket peers that are proxies in front of the gateway: IP
 	// addresses or CIDR ranges, off by default (empty). With AllowRemote a request whose
 	// socket peer lies in the list is never a caller on this machine (Caller.Loopback),
-	// even from a loopback address with a loopback Host: list the address a proxy on this
-	// host connects from (127.0.0.1) so what it forwards is not taken for a local caller.
+	// even from a loopback address with a loopback Host. Listing 127.0.0.1 takes locality
+	// from every program on this machine too, the `ahto` command included (an agent run on
+	// this machine is then refused); a proxy that sends a forwarding header needs no entry.
 	// It opens nothing: a write still needs sign-in or WriteToken, because the gateway
 	// cannot see whether the proxy authenticated its callers (atlas/adr/0071).
 	TrustedProxies AddressList `yaml:"trusted_proxies"`

@@ -158,10 +158,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// header (atlas/studies/0036). With allow_remote it is minted too, with identity on as
 	// well: there it is what proves a caller is on this machine (atlas/adr/0071). It is set
 	// before the settings service reads it.
-	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
+	if token, minted, notKept := resolveWriteTokenKept(cfg, m != nil); token != "" {
 		cfg.Protocol.WriteToken = token
 		if minted {
-			logWriteTokenMinted(cfg.Protocol.AllowRemote)
+			logWriteTokenMinted(cfg.Protocol.AllowRemote, notKept)
 		}
 	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
@@ -301,19 +301,22 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
-// logWriteTokenMinted says a write token was created and how to read it. The token is a
-// secret that gates writes (ADR 0027), so its value is never logged: anything that
-// captures stderr (a terminal, journald, a log file) would otherwise be able to write.
-func logWriteTokenMinted(remote bool) {
-	where := "it lasts this run only (no data dir)"
-	if path := lakedir.DefaultWriteToken(); path != "" {
-		where = "kept at " + path
-	}
+// logWriteTokenMinted says a write token was created and how to read it, or, when notKept
+// is set, that it lasts this run only and why. The token is a secret that gates writes
+// (ADR 0027), so its value is never logged: anything that captures stderr (a terminal,
+// journald, a log file) would otherwise be able to write.
+func logWriteTokenMinted(remote bool, notKept error) {
+	what := "identity is off: created a write token for this loopback gateway"
+	needs := "A write needs it in the Ahto-Write header"
 	if remote {
-		log.Info().Msgf("protocol.allow_remote is on: created a write token for this gateway, %s. With sign-in off every write needs it in the Ahto-Write header, and a caller counts as on this machine only with it; `ahto write-token` prints it", where)
+		what = "protocol.allow_remote is on: created a write token for this gateway"
+		needs = "With sign-in off every write needs it in the Ahto-Write header, and a caller counts as on this machine only with it"
+	}
+	if notKept != nil {
+		log.Warn().Msgf("%s, not kept: %v. It lasts this run only and `ahto write-token` cannot print it; %s. Set protocol.write_token or AHTO_WRITE_TOKEN to give clients a token that lasts", what, notKept, needs)
 		return
 	}
-	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
+	log.Info().Msgf("%s, kept at %s. %s; `ahto write-token` prints it", what, lakedir.DefaultWriteToken(), needs)
 }
 
 // resolveWriteToken returns the write token the gateway requires in the Ahto-Write header,
@@ -326,32 +329,38 @@ func logWriteTokenMinted(remote bool) {
 // value, then $AHTO_WRITE_TOKEN, then a token minted once and kept at 0600 under the data
 // dir (`ahto write-token` prints it).
 func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
+	t, minted, _ := resolveWriteTokenKept(cfg, identity)
+	return t, minted
+}
+
+// resolveWriteTokenKept is resolveWriteToken that also says why a minted token could not be
+// kept under the data dir (nil when it was kept, or did not need to be).
+func resolveWriteTokenKept(cfg Settings, identity bool) (string, bool, error) {
 	if cfg.Protocol.WriteToken != "" {
-		return cfg.Protocol.WriteToken, false
+		return cfg.Protocol.WriteToken, false, nil
 	}
 	if identity && !cfg.Protocol.AllowRemote {
-		return "", false
+		return "", false, nil
 	}
 	if t := strings.TrimSpace(os.Getenv("AHTO_WRITE_TOKEN")); t != "" {
-		return t, false
+		return t, false, nil
 	}
 	return persistedWriteToken()
 }
 
 // persistedWriteToken reads the write token kept beside the lake under the data dir,
-// minting and writing one (0600) the first time. With no data dir it mints an in-memory
-// token that lasts the run.
-func persistedWriteToken() (string, bool) {
+// minting and writing one (0600) the first time. With no data dir, or a data dir it cannot
+// write, it mints an in-memory token that lasts the run and says why it was not kept.
+func persistedWriteToken() (token string, minted bool, notKept error) {
 	path := lakedir.DefaultWriteToken()
 	if path == "" {
-		return mintToken(), true // no data dir: a fresh token each run
+		return mintToken(), true, errors.New("no data dir (set HOME or XDG_DATA_HOME)")
 	}
-	if t, made, err := lakedir.ReadOrMintToken(path, mintToken); err == nil {
-		return t, made
-	} else {
-		log.Warn().Err(err).Msg("could not persist the gateway write token; minting a fresh one each run")
+	t, made, err := lakedir.ReadOrMintToken(path, mintToken)
+	if err == nil {
+		return t, made, nil
 	}
-	return mintToken(), true
+	return mintToken(), true, fmt.Errorf("could not write %s: %w", path, err)
 }
 
 // mintToken is 32 random bytes as hex.
@@ -1199,7 +1208,10 @@ func WriteTokenCommand() *ucli.Command {
 		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			t, _ := resolveWriteToken(cfg, false)
+			t, _, notKept := resolveWriteTokenKept(cfg, false)
+			if notKept != nil {
+				return fmt.Errorf("write-token: the gateway's token is not kept (%w), so each run makes its own and none can be printed; set protocol.write_token or AHTO_WRITE_TOKEN", notKept)
+			}
 			if t == "" {
 				return nil
 			}

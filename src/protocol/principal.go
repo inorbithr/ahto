@@ -52,15 +52,23 @@ type Caller struct {
 	Origin     string // the Origin header, empty for clients that are not browsers
 	Client     string // the User-Agent
 	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
-	// Loopback: the socket peer, the Host and any Origin are this machine; with
-	// allow_remote also no forwarding header, a peer outside protocol.trusted_proxies and
-	// the gateway's write token sent (guard). It never opens a write on a gateway with
-	// allow_remote (allowWrite).
+	// Loopback: the socket peer, the Host and any Origin are this machine, and no proxy
+	// marked the request (a forwarding header, or with allow_remote a peer in
+	// protocol.trusted_proxies); with allow_remote the gateway's write token is sent too
+	// (guard). It never opens a write on a gateway with allow_remote (allowWrite).
 	Loopback bool
-	TLS      bool
-	grpc     bool
-	w        http.ResponseWriter
+	// SocketLocal is Loopback without the write token: the socket, Host and Origin are this
+	// machine and no proxy marked the request. Only identity reads it (LocalSocket), for
+	// the lease check and the one-time code of `ahto ui`; it never opens a write.
+	SocketLocal bool
+	TLS         bool
+	grpc        bool
+	w           http.ResponseWriter
 }
+
+// LocalSocket reports whether c came from this machine's socket with no proxy marking it
+// (SocketLocal), or is Loopback. False for nil.
+func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.SocketLocal) }
 
 // Authorize decides one call before it reaches its backend: the person it runs as ("" for
 // none), or the status that refuses it. c is nil for a call with no Caller. It runs on

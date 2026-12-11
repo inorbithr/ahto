@@ -103,17 +103,15 @@ Decided:
   and the fixes: set `protocol.write_token`, turn sign-in on, or deny every write rpc in
   `protocol.rpcs.deny`. `allowWrite` refuses such writes anyway (a remote backend's rpcs can load
   after the start); the start check makes the setting fail early instead of every write.
-- Nothing is minted for a remote gateway (unchanged), and the web app it serves is no longer
-  handed the token.
-- The demo role denies every write rpc it lists (27 names in `ahto_rpcs_deny`), so it starts with
-  no token and lists no write tool. A write rpc added to ahto later stops the demo from starting
-  until it is denied there, which is the intended direction.
+- The web app a gateway with `allow_remote` serves is no longer handed the token. (This first
+  step minted no token for such a gateway and had the demo role deny 27 write rpcs; the second
+  update below replaced both: the CLI mints the token, and the role keeps its seven names.)
 
 Built: src/protocol/invoke.go (`allowWrite`, `errRemoteWrite`, `remoteBind` removed),
 src/protocol/http.go (guard, `forwarded`), src/protocol/principal.go (`Caller.Trusted` removed),
 src/protocol/registry.go (`openWrites`, `openWritesError`), src/protocol/ui.go (no token with
 `allow_remote`), src/protocol/config.go (field docs; `WideTrustedProxies` removed),
-deploy/ansible/roles/ahto/defaults/main.yml (deny list), docs/gateway.md, docs/security.md.
+docs/gateway.md, docs/security.md.
 
 Tests (Mac, 2026-12-11): src/protocol/remotewrite_test.go (truth table with the pinned case
 flipped: a loopback bind refuses a write without the token, from a loopback caller too, and
@@ -123,17 +121,16 @@ among them a `Host` rewritten to localhost from another machine and a listed pro
 start refusal and the four configurations that start), src/protocol/ui_test.go (no token in the
 page with `allow_remote`), cli/remote_write_test.go (every write rpc and every audit class over
 REST, gRPC and MCP without the token; with the token; a caller on this machine, a loopback bind,
-a forwarded request and a trusted proxy without the token refused; the demo role's own config
-starts, refuses to start without its deny list, and starts with a token instead),
+a forwarded request and a trusted proxy without the token refused),
 cli/serve_restart_caller_test.go and cli/settings_test.go (run with a token).
 
 Consequences:
 
 - The container image sets `AHTO_PROTOCOL_ALLOW_REMOTE=true` with no token, and the Helm chart
-  uses the image's setting. Both now refuse to start until the operator sets
-  `AHTO_PROTOCOL_WRITE_TOKEN`, turns sign-in on, or denies every write rpc. Before, their writes
-  from a published port were refused already (the peer is the bridge address) and a caller inside
-  the container could write without a token.
+  uses the image's setting. With this first step alone both would have refused to start; the
+  second update below mints the token so they start. Before, their writes from a published port
+  were refused already (the peer is the bridge address) and a caller inside the container could
+  write without a token.
 - An operator who listed a proxy or bridge address in `trusted_proxies` to let it write now sets
   a write token or turns sign-in on.
 - A remote browser with sign-in off reads only, as before for remote callers.
@@ -171,7 +168,8 @@ Decided and built:
   in the app is open work for the UI (RFC 0035 status log).
 
 Tests (Mac, 2026-12-11): cli/remote_write_test.go `TestInstallDefaultsStartClosed` reads the
-demo role defaults, the Dockerfile ENV and the chart's `values.config`, builds each gateway as
+demo role defaults (applied through the steps of templates/ahto.yaml.j2 since the third update),
+the Dockerfile ENV and the chart's `values.config`, builds each gateway as
 `ahto serve` does, and checks a token is minted and kept, a remote write without it is refused
 with `remote_write`, one with it passes the gate, and a read passes.
 src/protocol/remotewrite_test.go `TestGuardLoopback` (locality needs the token) and
@@ -179,4 +177,45 @@ src/protocol/remotewrite_test.go `TestGuardLoopback` (locality needs the token) 
 metadata). cli/serve_restart_caller_test.go (`writeCaller` with `allow_remote`),
 cli/writetoken_test.go and cli/mcpheaders_test.go (the token for `allow_remote`).
 The upgrade note is in docs/releases/README.md.
+
+## Update 2026-12-11 (third): socket locality for identity, proxies without allow_remote
+
+Asked: after the second update a browser on this machine sends no write token, so with
+`allow_remote` and sign-in on it lost the lease bypass of identity (src/identity/authorize.go,
+the lease check) and the redeeming of the `ahto ui` one-time code. A token that cannot be kept
+was logged as "kept at". A same-host proxy in front of a gateway without `allow_remote` still
+made its callers local and got the page with the write token.
+
+Decided and built:
+
+- `Caller.SocketLocal` (src/protocol/principal.go): the socket, `Host` and `Origin` are this
+  machine and no proxy marked the request (no forwarding header; with `allow_remote` not a peer
+  in `trusted_proxies`). It is `Loopback` without the token. Only identity reads it, through
+  `Caller.LocalSocket`, for the lease check and the one-time code. This is safe for both. The
+  one-time code is itself a short-lived, single-use secret that only the node's own key can
+  mint, from the CLI on this machine; a wrong guess spends every live code. So the socket
+  check is a second gate on a secret the caller must already hold. (The CLI turns codes off
+  when `allow_remote` is on, `Owner` unset, so in a CLI-built gateway this path stays closed
+  anyway.) The lease keeps a caller's view of the group current; skipping it for this machine's
+  socket changes no right: the session is still checked. Writes and the `ahto-loopback`
+  metadata keep the token rule.
+- `persistedWriteToken` (cli/settings.go) says why a token was not kept (no data dir, or the
+  file could not be written). The start log then says "not kept" and why, at warning level, and
+  `ahto write-token` fails with that reason instead of printing a token that would not match.
+- The guard (src/protocol/http.go) treats a request with `Forwarded`, any `X-Forwarded-*`,
+  `X-Real-IP` or `CF-Connecting-IP` as not local whether or not `allow_remote` is on. Without
+  `allow_remote` such a request is refused with a message that names it, so it never gets the
+  page with the token. A gateway behind any proxy sets `allow_remote`. The dev server's proxy
+  (ui/app/vite.config.ts) adds no forwarding header, so `mise run dev:all` is unchanged.
+- Docs: listing `127.0.0.1` in `trusted_proxies` takes locality from every program on this
+  machine, the `ahto` command included (docs/gateway.md, the field comment).
+
+Tests (Mac, 2026-12-11): src/identity/code_test.go
+`TestOneTimeCodeAndLeaseThroughHandlerWithAllowRemote` (through the handler: the code redeems
+from this machine's socket without the token and is refused when forwarded; the non-voter lease
+check lets the socket through and holds the forwarded call), src/identity/authorize_test.go (a
+`SocketLocal` caller on a non-voter), src/protocol/remotewrite_test.go `TestGuardLoopback`
+(`SocketLocal` per case) and `TestForwardedWithoutAllowRemote`, cli/writetoken_test.go
+`TestWriteTokenNotKept`. Tests that send a forwarding header to a gateway now run it with
+`allow_remote` (src/protocol/limit_test.go `serveBehindProxy`, discovery_test.go, ui_test.go).
 

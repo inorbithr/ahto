@@ -31,3 +31,8 @@ release is cut, then empty this list.
   a proxy or bridge address to allow writes, send the write token instead. A program that builds
   the gateway itself, without the `ahto` command, refuses to start in that setup with no token
   while it offers a write.
+- A gateway behind a reverse proxy must set `protocol.allow_remote`, even when it listens on
+  127.0.0.1: a request that carries a forwarding header (`Forwarded`, `X-Forwarded-For`,
+  `X-Forwarded-Prefix` and the other `X-Forwarded-*` headers, `X-Real-IP`, `CF-Connecting-IP`)
+  is refused by a gateway without it. If the write token cannot be kept (a read-only data
+  folder), the gateway logs that it is not kept and `ahto write-token` says why.
