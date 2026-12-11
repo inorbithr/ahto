@@ -1076,7 +1076,7 @@ export default function City({ here }: { here: At }) {
                     }
                   }}
                   placeholder="Find a building"
-                  className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+                  className="min-w-0 flex-1 self-stretch bg-transparent text-[13px] outline-none"
                 />
                 {find ? (
                   <button

@@ -186,7 +186,7 @@ export function SettingsPage({ pane }: { pane: string }) {
       <div className="mt-5">
         {/* Command bar: one search through every pane (Mac settings search, as a command bar), and the filter beside it. */}
         <div className="flex flex-col gap-2 sm:flex-row">
-          <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 min-w-0 flex-1 items-center gap-3 rounded-xl border px-4 shadow-sm focus-within:ring-[3px]")}>
+          <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 min-w-0 items-center gap-3 rounded-xl border px-4 sm:flex-1 shadow-sm focus-within:ring-[3px]")}>
             <Search className="text-muted-foreground size-4 shrink-0" />
             <input
               ref={search}
@@ -201,7 +201,7 @@ export function SettingsPage({ pane }: { pane: string }) {
               }}
               placeholder="Search settings and keys"
               aria-label="Search settings"
-              className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+              className="placeholder:text-muted-foreground min-w-0 flex-1 self-stretch bg-transparent text-[13.5px] outline-none"
             />
             {q ? (
               <>
