@@ -117,8 +117,44 @@ func TestDispatchUsageForwardedAndStored(t *testing.T) {
 	if len(rows) != 3 || !strings.HasPrefix(rows[0], "running:") || !strings.HasPrefix(rows[2], "final:") || !strings.Contains(rows[2], "$0.0200") {
 		t.Errorf("usage rows %q", rows)
 	}
-	if r, err := cst.Get(ctx, id); err != nil || r.Usage.InputTokens != 30 || r.Usage.OutputTokens != 9 {
+	if r, err := cst.Get(ctx, id); err != nil || r.Usage.InputTokens != 30 || r.Usage.OutputTokens != 9 || !r.Usage.CostKnown || r.Usage.CostUSD != 0.02 {
 		t.Errorf("row columns %+v %v", r.Usage, err)
+	}
+	// GetRun and ListRuns carry the flag, so a client tells a price from an unknown.
+	if got, err := c.GetRun(asPerson(ctx, "p-admin"), &agentv1.GetRunRequest{Id: id}); err != nil || !got.GetRun().GetCostKnown() || got.GetRun().GetCostUsd() != 0.02 {
+		t.Errorf("GetRun %v %v", got.GetRun(), err)
+	}
+	if list, err := c.ListRuns(asPerson(ctx, "p-admin"), &agentv1.ListRunsRequest{}); err != nil || len(list.GetRuns()) == 0 || !list.GetRuns()[0].GetCostKnown() {
+		t.Errorf("ListRuns %v %v", list.GetRuns(), err)
+	}
+}
+
+// A run whose final usage carries no price stores cost_known false and returns it false
+// on the row, GetRun and ListRuns: $0 there means unknown, not free.
+func TestDispatchUnknownPriceStoredUnknown(t *testing.T) {
+	ctx := context.Background()
+	box, _ := usageBox(false, asst1,
+		`{"type":"result","subtype":"success","result":"done","num_turns":1,"usage":{"input_tokens":30,"output_tokens":9}}`)
+	peer, _ := newPeer(t, peerSettings(), box)
+	caller, cst := newCaller(t, peer, 0)
+	c := dial(t, caller)
+	stream, err := c.Run(asPerson(ctx, "p-admin"), &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := drain[*agentv1.RunResponse](stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := msgs[0].GetRunId()
+	if r, err := cst.Get(ctx, id); err != nil || r.Usage.InputTokens != 30 || r.Usage.CostKnown || r.Usage.CostUSD != 0 {
+		t.Errorf("row %+v %v", r.Usage, err)
+	}
+	if got, err := c.GetRun(asPerson(ctx, "p-admin"), &agentv1.GetRunRequest{Id: id}); err != nil || got.GetRun().GetCostKnown() {
+		t.Errorf("GetRun %v %v", got.GetRun(), err)
+	}
+	if list, err := c.ListRuns(asPerson(ctx, "p-admin"), &agentv1.ListRunsRequest{}); err != nil || len(list.GetRuns()) == 0 || list.GetRuns()[0].GetCostKnown() {
+		t.Errorf("ListRuns %v %v", list.GetRuns(), err)
 	}
 }
 

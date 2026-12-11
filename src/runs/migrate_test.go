@@ -115,6 +115,21 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 	}
 }
 
+// downTo rolls back the migrations newer than version v, then v itself, so a test of one
+// migration does not depend on which one is the latest.
+func downTo(t *testing.T, m *adapters.Migrator, v int64) {
+	t.Helper()
+	for {
+		res, err := m.Down(t.Context())
+		if err != nil || res == nil || res.Version < v {
+			t.Fatalf("down: %+v %v", res, err)
+		}
+		if res.Version == v {
+			return
+		}
+	}
+}
+
 // dumpRuns is every column of every row of runs, by id, as text: the thing a rebuild of the
 // table must keep whole.
 func dumpRuns(t *testing.T, db *duckdb.DB) []string {
@@ -169,10 +184,17 @@ func TestMigration00018RunCancelled(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	after := columns(t, db, "runs")
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 18 {
-		t.Fatalf("down: %+v %v", res, err)
+	// Later migrations are rolled back, so the table is the one 00018 leaves.
+	up18 := func() {
+		t.Helper()
+		if _, err := m.Up(ctx); err != nil {
+			t.Fatal(err)
+		}
+		downTo(t, m, 19)
 	}
+	downTo(t, m, 19)
+	after := columns(t, db, "runs")
+	downTo(t, m, 18)
 	before := columns(t, db, "runs")
 	if len(before) != len(after) {
 		t.Fatalf("columns before %v, after %v", before, after)
@@ -205,9 +227,7 @@ func TestMigration00018RunCancelled(t *testing.T) {
 		t.Fatalf("%d rows", len(old))
 	}
 
-	if _, err := m.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
+	up18()
 	if got := dumpRuns(t, db); !slices.Equal(got, old) {
 		t.Fatalf("a row changed by up:\nbefore %q\nafter  %q", old, got)
 	}
@@ -217,9 +237,7 @@ func TestMigration00018RunCancelled(t *testing.T) {
 	}
 	withCancelled := dumpRuns(t, db)
 
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 18 {
-		t.Fatalf("down with a cancelled run: %+v %v", res, err)
-	}
+	downTo(t, m, 18)
 	// Down turns the cancelled row into failed and changes nothing else in any row.
 	want := slices.Clone(withCancelled)
 	want[6] = strings.Replace(want[6], "state=cancelled|", "state=failed|", 1)
@@ -230,9 +248,7 @@ func TestMigration00018RunCancelled(t *testing.T) {
 		t.Error("the CHECK is not back after down")
 	}
 	// Up again keeps the rows as Down left them.
-	if _, err := m.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
+	up18()
 	if got := dumpRuns(t, db); !slices.Equal(got, want) {
 		t.Errorf("rows after up again:\nwant %q\ngot  %q", want, got)
 	}
@@ -309,4 +325,60 @@ func TestMigration00017OnPopulatedDatabase(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Migration 00019 on a database that holds runs: a row with a cost above 0 was a price
+// (known), a row with a cost of 0 or none is unknown, not free; Down drops the column and
+// keeps the rows; Up again reads them the same way.
+func TestMigration00019RunCostKnown(t *testing.T) {
+	ctx := t.Context()
+	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	downTo(t, m, 19)
+	if columns(t, db, "runs")["cost_known"] {
+		t.Fatal("cost_known exists before 00019")
+	}
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	for id, cost := range map[string]any{"priced": 0.25, "zero": 0.0, "none": nil} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO runs (id, agent, state, created_at, queued_at, ended_at, last_seq, cost_usd) VALUES (?, 'claude', 'finished', ?, ?, ?, 1, ?)`, id, now, now, now, cost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		for id, want := range map[string]bool{"priced": true, "zero": false, "none": false} {
+			var known bool
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(cost_known, false) FROM runs WHERE id = ?`, id).Scan(&known); err != nil || known != want {
+				t.Errorf("%s: run %s cost_known %v %v, want %v", when, id, known, err, want)
+			}
+		}
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("after up")
+	downTo(t, m, 19)
+	if columns(t, db, "runs")["cost_known"] {
+		t.Error("cost_known is still there after down")
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM runs`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("rows after down: %d %v", n, err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("after up again")
 }

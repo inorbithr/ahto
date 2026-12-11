@@ -495,3 +495,24 @@ func TestCancelledIsFinal(t *testing.T) {
 		t.Errorf("a cancelled run is pruned like a final one: %v", err)
 	}
 }
+
+// The row keeps whether the cost is a price: 0 with CostKnown false reads back unknown, a
+// price reads back known, on Get and on List.
+func TestUsageCostKnownStored(t *testing.T) {
+	st, _ := openStore(t)
+	ctx, ok := t.Context(), must[Run](t)
+	for name, u := range map[string]Usage{
+		"unknown": {InputTokens: 5, Turns: 1},
+		"known":   {InputTokens: 5, CostUSD: 0.02, CostKnown: true, Turns: 1},
+		"free":    {InputTokens: 5, CostKnown: true}, // a real price of 0 stays known
+	} {
+		r := ok(st.Create(ctx, New{Agent: name, BaseCommit: "abc"}))
+		r = ok(st.Assign(ctx, r.ID, "p1", time.Minute))
+		r = ok(st.Start(ctx, r.ID, "p1", time.Minute))
+		r = ok(st.Transition(ctx, r.ID, Change{From: Running, To: Finished, Peer: "p1", Usage: &u}))
+		got := ok(st.Get(ctx, r.ID))
+		if got.Usage.CostKnown != u.CostKnown || got.Usage.CostUSD != u.CostUSD {
+			t.Errorf("%s: row reads %+v, want %+v", name, got.Usage, u)
+		}
+	}
+}
