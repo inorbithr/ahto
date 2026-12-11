@@ -291,8 +291,14 @@ func TestMigration00017OnPopulatedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // Down with a row in the table
-		t.Fatalf("down: %+v %v", res, err)
+	for { // Down with a row in the table: the newer migrations first, then 00017
+		res, err := m.Down(ctx)
+		if err != nil || res == nil || res.Version < 17 {
+			t.Fatalf("down: %+v %v", res, err)
+		}
+		if res.Version == 17 {
+			break
+		}
 	}
 	if c := columns(t, db, "request_records"); len(c) != 0 {
 		t.Errorf("request_records after down: %v", c)
