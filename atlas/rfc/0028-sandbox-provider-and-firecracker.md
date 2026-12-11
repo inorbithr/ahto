@@ -818,3 +818,5 @@ Asked: four loose ends after #1475. Found and decided, each with its test:
   zizmor flags the `./` form; it is not a typo, and releases using it passed on 2026-12-11. The
   stale `go get go@1.27.4` line of atlas/roles/go-engineer.md now reads 1.27.5, the pin in
   mise.toml (go.mod says `go 1.27`).
+
+The root-cause study is atlas/studies/0068.
