@@ -30,7 +30,17 @@ func openRuns(t *testing.T) *runs.Store {
 // eventKinds is the run's log as kind or kind:to for a state change.
 func eventKinds(t *testing.T, c agentv1.AgentServiceClient, id string) (string, []*agentv1.RunEvent) {
 	t.Helper()
-	resp, err := c.ListRunEvents(context.Background(), &agentv1.ListRunEventsRequest{Id: id})
+	return eventKindsAs(t, c, "", id)
+}
+
+// eventKindsAs is eventKinds for a call made as person ("" sends none).
+func eventKindsAs(t *testing.T, c agentv1.AgentServiceClient, person, id string) (string, []*agentv1.RunEvent) {
+	t.Helper()
+	ctx := context.Background()
+	if person != "" {
+		ctx = asPerson(ctx, person)
+	}
+	resp, err := c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: id})
 	if err != nil {
 		t.Fatal(err)
 	}

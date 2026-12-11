@@ -8,6 +8,20 @@
   },
   {
     "tag": "agent",
+    "name": "CancelDispatch",
+    "method": "POST",
+    "path": "/v1/agents/dispatch/{run_id}/cancel",
+    "description": "The peer's side of CancelRun, called by the gateway that dispatched the run: stops the\nrun this peer holds for that caller (found by the caller's person and caller_run_id),\nwhich then sends its partial patch, a cancelled event and done on its Dispatch stream.\nAnswers once the stop is asked for, not when it is done. NOT_FOUND (dispatch_not_found)\nwhen this peer holds no live run for that person and id: it ended already, or another\nperson dispatched it. Needs a signed-in admin of the network."
+  },
+  {
+    "tag": "agent",
+    "name": "CancelRun",
+    "method": "POST",
+    "path": "/v1/agents/runs/{id}/cancel",
+    "description": "Stops a run and ends it cancelled, keeping what it did: the answer so far and, for a run\non a peer, the partial patch (the diff of what the agent had written, marked partial).\nIt answers at once with the run as it is and stopping, true while the stop is under way\n(the run is still running); watch the run (WatchRun, or the stream of Run) for the\ncancelled state, which is the last event. A run that is already final (cancelled,\nfinished, failed or lost) comes back unchanged with stopping false, and a second request\nwhile the stop is under way answers stopping true and stops nothing twice. A run on a\npeer is stopped through the peer; if the peer does not answer within 15 seconds the call\nto it is closed, which stops the run there, and the run ends cancelled with no patch and\nan event that says so. Needs the rights of GetRun: an admin, or the person who started\nthe run; another person's run is NOT_FOUND (run_not_found), and so is one this gateway\nno longer runs and that is not final. UNAVAILABLE (no_run_table) when the server keeps\nno run table. A write: send an Idempotency-Key to repeat it safely."
+  },
+  {
+    "tag": "agent",
     "name": "Dispatch",
     "method": "POST",
     "path": "/v1/agents/dispatch",

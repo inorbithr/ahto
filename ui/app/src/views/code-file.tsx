@@ -591,7 +591,7 @@ function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d
   return (
     <div className="bg-background flex h-9 shrink-0 items-center gap-4 border-b px-4 text-[12.5px] @max-2xl:h-auto @max-2xl:min-h-9 @max-2xl:flex-wrap @max-2xl:gap-x-3 @max-2xl:gap-y-0.5 @max-2xl:py-1.5">
       <nav aria-label="Path" className="flex min-w-0 items-center @max-2xl:basis-full">
-        <a className="text-muted-foreground hover:text-foreground shrink-0" href={tree("")}>
+        <a className="hit text-muted-foreground hover:text-foreground shrink-0" href={tree("")}>
           {repo.replace(/^github\.com\//, "")}
         </a>
         <span className="min-w-0 truncate">

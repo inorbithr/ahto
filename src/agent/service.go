@@ -46,8 +46,10 @@ type Server struct {
 	// live are the dispatched runs running here, by the caller's person and run id: one
 	// more than agents.dispatch.max_runs, or a second of the same run, is refused.
 	liveMu  sync.Mutex
-	live    map[string]bool
+	live    map[string]*dispatched
 	running int
+	// active is every run this gateway holds the row of, by run id: CancelRun stops them.
+	active activeRuns
 	// kept counts the runs that live on after their call (RunRequest.keep_running).
 	kept detached
 	// lifeOf, when not 0, is the life of a kept run in place of runLife's (a test seam).
@@ -213,6 +215,17 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 	if err != nil {
 		return nil, "", err
 	}
+	// Every run has its own context, so CancelRun can stop it whether or not it outlives
+	// its call; it is given back with the rest once the row ended.
+	ctx, h.cancel = context.WithCancel(ctx)
+	freed := h.release
+	h.release = func() {
+		freed()
+		h.cancel()
+		if h.live != nil {
+			s.active.remove(h.live.id)
+		}
+	}
 	if keepRunning(req) {
 		h.life = s.runLife(req.GetName())
 	}
@@ -228,6 +241,10 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 type hold struct {
 	reader  context.Context
 	release func()
+	// cancel ends the run's context; live is the run's entry in the registry of live runs,
+	// set once its row exists.
+	cancel context.CancelFunc
+	live   *liveRun
 	// life, when not 0, ends the run's row after that long even if its backend never closes
 	// its channel, so a kept run's place is always given back. Set for kept runs only.
 	life time.Duration
@@ -377,7 +394,7 @@ func eventPB(e Event) *agentv1.Event {
 	if p := e.Patch; p != nil {
 		out.Patch = &agentv1.Patch{
 			Files: p.Files, Commands: p.Commands, Hosts: p.Hosts, BaseCommit: p.BaseCommit,
-			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts, ListsCut: p.ListsCut,
+			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts, ListsCut: p.ListsCut, Partial: p.Partial,
 		}
 	}
 	return out
@@ -413,7 +430,7 @@ func EventFromPB(e *agentv1.Event) Event {
 		out.Patch = &Patch{Patch: runs.Patch{
 			Files: p.GetFiles(), Commands: p.GetCommands(), Hosts: p.GetHosts(), BaseCommit: p.GetBaseCommit(),
 			DiffSHA256: p.GetDiffSha256(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(), ListsCut: p.GetListsCut(),
-		}, Diff: p.GetDiff()}
+		}, Diff: p.GetDiff(), Partial: p.GetPartial()}
 	}
 	return out
 }

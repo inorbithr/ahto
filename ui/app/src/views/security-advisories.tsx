@@ -142,7 +142,7 @@ export function KevMark({ short }: { short?: boolean }) {
 export function Ids({ a, href }: { a: Advisory; href: string }) {
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <a href={href} className="truncate font-mono text-[12px] font-medium hover:underline">
+      <a href={href} className="hit truncate font-mono text-[12px] font-medium hover:underline">
         {a.id}
       </a>
       {a.cve && a.cve !== a.id ? <span className="text-muted-foreground truncate font-mono text-[11px]">{a.cve}</span> : null}
@@ -326,7 +326,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
               setText("");
               set({ q: null, eco: null, sev: null, kev: null, epss: null });
             }}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+            className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
           >
             <X className="size-3.5" /> Clear filters
           </button>

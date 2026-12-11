@@ -1811,3 +1811,70 @@ Proof: `TestOnlyLongLivedStreamsCount` (a ninth short `StreamQuery` is served wh
 the ninth watch is `too_many_streams`). Web app: no code reads `too_many_streams`; a watch
 (`keepOpen`, `ui/app/src/watch.ts:43-70`) treats any failure as a drop and opens again after 1 s, 2 s ...
 30 s, showing the error text and keeping the last state (`useWatch`, `watch.ts:100-110`).
+
+Note (2026-12-11, read on origin/main 087c074c): one web app tab holds at most one long-lived watch. Each view
+opens one stream and no view opens two: `ui/app/src/views/code.tsx:110` (`followLake`, `WatchSnapshots`),
+`views/lake.tsx:474` (`connectSyncJobs`, `WatchSyncJobs`), `views/tasks.tsx:161` (`WatchTasks`),
+`views/functions.tsx:547` (`connectRuns`, `WatchRuns`) and `views/agent-tap.tsx:126` (`connectTraffic`,
+`WatchAgentTraffic`). So the default of 8 long-lived streams per person is eight tabs, not eight
+streams of one page, and a person who also keeps `WatchRun` watchers open (B2) has room for them.
+
+### Update 2026-12-11: C built (cancel a run and keep its partial patch)
+
+What was asked: build part C as the RFC says: `CancelRun`, the `cancelled` state, `CancelDispatch`, the `stop`
+context and the partial collect, with addition 5 (`stopping`), on top of B1 (#1472) and B2 (#1498). PRD 0007
+(every rpc described the same way and the API covers the CLI: the new rpcs carry the shared comment style, the
+REST route and an MCP tool), ADR 0074 (two ids, a caller's request key is never an operation's identity: the
+write takes an `Idempotency-Key`; nothing in C uses a key as a run's identity).
+
+Found (origin/main 087c074c, 2026-12-11): there was no registry of live runs by run id; B1 kept only a cancel
+function per kept run (`detached.cancel`, for `StopKept`), and a run with `keep_running` off had no handle at all
+but its call's context. The state column of `runs` has a CHECK that names the six states (migration 00004), and
+DuckDB cannot change a CHECK. `runStates` in `src/source/runs.go` was a hand copy of `runs.States`.
+
+Built:
+- `proto`: `rpc CancelRun` (`POST /v1/agents/runs/{id}/cancel`), `CancelDispatch`
+  (`POST /v1/agents/dispatch/{run_id}/cancel`, `NEED_ADMIN`), `Patch.partial = 10`, the `cancelled` event kind.
+  Neither is long-lived and neither has `idempotency_level`, so `keyed` (`src/protocol/limit.go`) takes both: the
+  gateway keeps their answers under an `Idempotency-Key` like every write (`TestCancelRunIsKeyed`).
+- `src/runs`: state `cancelled`, final, with `{queued, assigned, running}` to it; nothing leaves it; `Prune`
+  takes it like the other final states. Migration 00018 rebuilds `runs` without the CHECK (every column and row
+  kept; its Down reads cancelled as failed and puts the CHECK back). `runStates` is now built from `runs.States`.
+- `src/agent/cancel.go`: the registry `activeRuns` (every run, kept or not, by id; `Server.start` gives each run
+  its own cancel and `recorder.hold` registers it, released with the run's place), `CancelRun`, `CancelDispatch`.
+  `CancelRun` reads the row under `Refuse`, `ownerOnly` and `readable`; a final run is returned unchanged
+  (`stopping` false); a non-final run this gateway does not hold is `run_not_found`; the first request takes the
+  cancel (a `cancel` row), stops the run and answers `stopping` true; a second request stops nothing twice.
+- Stopping reuses what was there. A local run: ending its context, the same context `StopKept` ends (no second
+  cancel path). A run on a peer: `CancelDispatch` at the peer (bounded by `cancelBound`, 15 s); past the bound the
+  caller ends the context, which closes the call and stops the run on the peer and destroys the sandbox as when a
+  caller leaves, and the row says the patch was not kept. `dispatch_not_found` takes the cancel back.
+- The end. `recorder.follow` is the one place a row ends: a cancel taken, or a `cancelled` event from the peer,
+  makes the end `cancelled` (usage, answer and patch kept) in place of `failed` or `finished`; the client has a
+  `cancelled` event before `done`; a finish after the row is cancelled is a `late_finish` row, as after `lost`; a
+  run cancelled before the peer took it ends `cancelled`, not `failed`. A watcher's last row is the `state` row.
+- The peer: `hold` keeps a stop function per dispatched run (`liveMu`, was a bool map), `CancelDispatch` finds it
+  by person and caller run id. `sandboxRun.stop` ends the agent's `Exec` only; `run` then collects the diff as for
+  a finished run, marks the `Patch` `partial`, sends `patch`, `cancelled`, `done`, and `Destroy` runs after the
+  copy-out. A collect that fails sends only `cancelled` with the reason. The run's own context ending (the caller
+  left) still kills the run with no patch.
+- `ahto agent run` prints a `cancelled` event. No command to cancel was added: the RFC asks for none, and the
+  call is on REST, gRPC and MCP (`agent_cancel_run`).
+
+Proof (all with `-race`): `TestCancelLocalRun`, `TestCancelKeptRunAsAdmin`, `TestCancelRunNotHeld`,
+`TestCancelDispatchedRunKeepsPatch` (partial patch and diff kept, sandbox order collect then destroy),
+`TestCancelDispatchedCollectFails`, `TestCancelPeerNeverAnswers`, `TestCancelRaceWithTheEnd`,
+`TestCancelBeforeAccepted`, `TestCallerLeavingStillFailsRun`, `TestCancelDispatchRights`,
+`TestSandboxedStopAndLeave`, `TestCancelledIsFinal`, `TestMigration00018RunCancelled`, `TestCancelRunIsKeyed`.
+Not proven live: a cancel in a real VM (step 7 of study 0066, chunk 5 of #1253). Not built: the web app's run
+state lists (`ui/app/src/debug.ts` `RUN_STATES`) do not name `cancelled`; the UI is not touched here.
+
+#### Update 2026-12-11: review points on C (stop in setup, collect bound, settled cancel)
+
+A security read of C found no access hole and asked for five changes, built on the same PR:
+
+- A stop during the setup. `sandboxRun.run` now ends the tree's making, the boot, the copy-in and the unpack on a context that the stop request ends (the same context the agent's command runs on), so a cancel is seen at once and not when the agent starts. A run stopped there ends `cancelled` with no patch (there is nothing to collect) and a `cancelled` event that says so; the sandbox is destroyed as always. Proof: `TestSandboxedStopDuringSetup` (boot, copy-in).
+- A bound on the collect after a stop. A finished run's collect keeps `setupTimeout` (5 min). After a stop the whole collect step, its copy-outs included, is bound by `stoppedCollectTimeout` (30 s); a guest that stalls it no longer holds the run in `running` for 5 min while a second cancel can do nothing. Past the bound the run ends `cancelled` without the patch and the event says the patch was not kept. Proof: `TestSandboxedStopCollectBound`.
+- One decision on the end. `liveRun.settle` reads the cancel under the run's lock and makes it final; `stop` takes the cancel back on `dispatch_not_found` only before that, and `request` takes nothing after a settle as not cancelled. The recorder settles once, at the `done` event or the end of the stream, and uses that one answer for the client's `cancelled` event, the row's state and the late-finish row, so a run is never finished in one place and cancelled in another. A run settled as cancelled while the peer answers `dispatch_not_found` stays cancelled (the cancel came while it was ending), with its answer kept. Proof: `TestLiveRunSettleClosesTheWindow`, `TestLiveRunLateRequest`, `TestCancelRacesNaturalFinish` (-race, -count=20).
+- Tests added: `TestCancelTwice` (four at once, one ask to the peer, one `cancel` row), `TestCancelFinalRun` (finished, failed and cancelled runs come back unchanged, log unchanged), `TestCancelRacesNaturalFinish` (a cancel racing a local run's natural end lands on one consistent end).
+- The migration test compares every column of six rows (one per state the old CHECK allows) before and after Up, then a seventh cancelled row through Down (which turns it into failed and changes nothing else) and Up again. `docs/agents.md` says that Down turns `cancelled` into `failed`.

@@ -139,7 +139,7 @@ export function SecuritySummary({ here, now }: { here: At; now: number }) {
       {posture.error && !p ? <Note>{couldNot("check this commit", posture.error)}</Note> : null}
       <Verdict posture={p} view={view} base={base} />
       <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
-      <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
+      <a href={base} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
         Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
       </a>
     </div>
@@ -502,7 +502,7 @@ function FoldersPanel({
                     <td className={cn(GRID.td, "max-w-[220px]")}>
                       <a
                         href={formatCode({ view: "security", repo: here.repo, ref: here.ref || "HEAD", path: paths[i] })}
-                        className="flex min-w-0 items-center gap-2 hover:underline"
+                        className="hit flex min-w-0 items-center gap-2 hover:underline"
                       >
                         <Dot tone={f ? UPKEEP_DOT[f.state] : "idle"} className="size-[7px]" title={f ? UPKEEP_TEXT[f.state] : "no history in the lake"} />
                         <span className="truncate font-mono text-[12px]">{g.name}/</span>

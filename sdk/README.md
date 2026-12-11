@@ -36,7 +36,10 @@ tried again only when the gateway says it keeps its request record on disk
 keyed write): an older gateway, or one that keeps the record in memory, may apply the write
 twice if it restarts between the tries, so the call ends at once. It ends `Unavailable` with
 "the gateway did not answer; the change may or may not have been applied", and
-`clientidem.OutcomeKey(err)` gives the key. A refusal, a read and a stream are never tried
+`clientidem.OutcomeKey(err)` gives the key.
+The `keeps_request_record` answer is cached per connection, so a gateway rolled back to an older
+build, or whose data folder is replaced, behind a live client keeps the wider retry until the client
+redials. A refusal, a read and a stream are never tried
 again. Run a write again with the same key and the gateway gives the first answer, marked
 replayed, for 24 hours (`ttl`); it remembers the key for 7 days (`key_ttl`); both are settable
 in the gateway's `protocol.limits.idempotency`, and after `ttl` a repeat is refused with

@@ -26,6 +26,22 @@ html.dark,
   --sev-unknown: #4a4946;
 }
 
+/* A link or button too short to tap (WCAG 2.5.8 asks 24 px) gets its hit area from padding that a negative margin
+   takes back, so the box the finger lands in grows and nothing on the page moves (#1478). `hit` reaches 24 px
+   from 16 px and `hit-lg` from 13 px (table links). Use it only where the next target is 24 px or more away
+   (centre to centre) so two hit boxes never overlap: a packed list needs real row spacing instead. Its negative
+   margin replaces any other block margin on the element, so keep spacing in a gap or a wrapper. It works on a
+   `truncate` link, where a `::after` would be clipped, but the link must be a block, a flex item or an
+   inline-block: margin-block does nothing on a plain inline one. */
+@utility hit {
+  padding-block: 4px;
+  margin-block: -4px;
+}
+@utility hit-lg {
+  padding-block: 5.5px;
+  margin-block: -5.5px;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

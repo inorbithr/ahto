@@ -66,6 +66,14 @@ type fakeBox struct {
 	files []string
 	// refused are more hosts the egress gate reports refused.
 	refused []string
+	// collectErr, when set, is what the collect step's command fails with.
+	collectErr error
+	// order is what happened to the sandbox, in order: "collect" and "destroy".
+	order []string
+	// createHook, copyInHook and collectHook, when set, run at the start of Create, of each
+	// CopyIn and of the collect step with the call's context; what they return is the call's
+	// error. A hook that waits for ctx.Done stalls the step until the run stops it.
+	createHook, copyInHook, collectHook func(ctx context.Context) error
 }
 
 var agentLines = []string{
@@ -81,7 +89,12 @@ func (f *fakeBox) Capabilities() sandbox.Capabilities {
 	return sandbox.Capabilities{Isolation: "microvm", Network: "egress-gate", MaxCopy: 1 << 20}
 }
 
-func (f *fakeBox) Create(_ context.Context, spec sandbox.Spec) (sandbox.Sandbox, error) {
+func (f *fakeBox) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbox, error) {
+	if f.createHook != nil {
+		if err := f.createHook(ctx); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	f.spec, f.in = spec, map[string][]byte{}
 	f.mu.Unlock()
@@ -114,6 +127,17 @@ func (f *fakeBox) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(s
 			out(l + "\n")
 		}
 	case strings.Contains(script, "git diff --cached"):
+		if f.collectHook != nil {
+			if err := f.collectHook(ctx); err != nil {
+				return 0, err
+			}
+		}
+		if f.collectErr != nil {
+			return 0, f.collectErr
+		}
+		f.mu.Lock()
+		f.order = append(f.order, "collect")
+		f.mu.Unlock()
 		sum := sha256.Sum256(f.diff)
 		out("  " + strconv.Itoa(len(f.diff)) + "\n" + hex.EncodeToString(sum[:]) + "  " + guestPatch + "\n")
 	default:
@@ -122,7 +146,12 @@ func (f *fakeBox) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(s
 	return 0, nil
 }
 
-func (f *fakeBox) CopyIn(_ context.Context, path string, data []byte, _ fs.FileMode) error {
+func (f *fakeBox) CopyIn(ctx context.Context, path string, data []byte, _ fs.FileMode) error {
+	if f.copyInHook != nil {
+		if err := f.copyInHook(ctx); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.in[path] = data
@@ -147,6 +176,7 @@ func (f *fakeBox) Destroy(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.destroyed = true
+	f.order = append(f.order, "destroy")
 	return nil
 }
 

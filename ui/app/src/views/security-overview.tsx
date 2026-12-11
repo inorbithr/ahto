@@ -206,7 +206,7 @@ export function OverviewTab({
           title="Fix these first"
           description="The likeliest to be exploited, worst first"
           aside={
-            <a href={findingsHref(hash, {})} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]">
+            <a href={findingsHref(hash, {})} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]">
               Every finding <ArrowRight className="size-3.5" />
             </a>
           }
@@ -524,7 +524,7 @@ function Landscape({ ecosystem, hash }: { ecosystem: string; hash: string }) {
         <Panel
           title="Likeliest to be exploited"
           aside={
-            <a href={advHref({ order: "epss" })} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]">
+            <a href={advHref({ order: "epss" })} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]">
               Search <ArrowRight className="size-3.5" />
             </a>
           }
@@ -534,7 +534,7 @@ function Landscape({ ecosystem, hash }: { ecosystem: string; hash: string }) {
         <Panel
           title="Newest known exploited"
           aside={
-            <a href={advHref({ kev: "1", order: "published" })} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]">
+            <a href={advHref({ kev: "1", order: "published" })} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]">
               Search <ArrowRight className="size-3.5" />
             </a>
           }
