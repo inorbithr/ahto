@@ -66,6 +66,8 @@ import {
   runMs,
   runOpen,
   runStateText,
+  RUN_STATES,
+  RUN_VIEWS,
   runSteps,
   runUsage,
   runPeers,
@@ -614,10 +616,23 @@ test("run states read as words with a tone, and an unknown one is kept", () => {
   assert.deepEqual(runStateText("finished"), ["Finished", "info"]);
   assert.deepEqual(runStateText("failed"), ["Failed", "bad"]);
   assert.deepEqual(runStateText("lost"), ["Lost", "warn"]);
+  assert.deepEqual(runStateText("cancelled"), ["Cancelled", "muted"]);
   assert.deepEqual(runStateText("paused"), ["paused", "muted"]);
   assert.deepEqual(runStateText(""), ["unknown", "muted"]);
   assert.equal(runOpen(run("running")), true);
   assert.equal(runOpen(run("finished")), false);
+  assert.equal(runOpen(run("cancelled")), false, "a cancelled run is an end");
+});
+
+test("every run state reads as a word, and the run views list the ends from the one list of states", () => {
+  for (const s of RUN_STATES) assert.notEqual(runStateText(s)[0], s, `${s} has a label`);
+  assert.deepEqual(
+    RUN_VIEWS.map(([v]) => v),
+    ["", "open", "finished", "failed", "lost", "cancelled"],
+  );
+  assert.deepEqual(RUN_VIEWS.at(-1), ["cancelled", "Cancelled"]);
+  assert.equal(exitText(run("cancelled"))[0], "—");
+  assert.match(exitText(run("cancelled"))[1], /cancelled before it ended/);
 });
 
 test("a run's tool calls: counted beside turns, the failed ones named, none when not reported", () => {
