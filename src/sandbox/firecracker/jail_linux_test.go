@@ -186,7 +186,13 @@ func (f *fakeProc) set(pid int, exe string, uid, gid int, groups string) {
 	}
 	u, g := strconv.Itoa(uid), strconv.Itoa(gid)
 	st := "Name:\tx\nUid:\t" + strings.Repeat(u+"\t", 3) + u + "\nGid:\t" + strings.Repeat(g+"\t", 3) + g + "\nGroups:\t" + groups + "\n"
-	if err := os.WriteFile(filepath.Join(d, "status"), []byte(st), 0o600); err != nil {
+	// Written to a side file and renamed: the check reads while a goroutine rewrites, and a
+	// truncating write would show it a half-empty file.
+	tmp := filepath.Join(d, "status.new")
+	if err := os.WriteFile(tmp, []byte(st), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(d, "status")); err != nil {
 		f.t.Fatal(err)
 	}
 }
