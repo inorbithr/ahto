@@ -2576,10 +2576,13 @@ function StatusBar({
   return (
     <StatusFooter>
       <LakeDot error={repos.error} ok={!!r} title={r?.lastSnapshot ? `Snapshot ${r.lastSnapshot}` : undefined}>
-        lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+        <span className="sm:hidden">lake</span>
+        <span className="hidden sm:inline">
+          lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+        </span>
       </LakeDot>
-      <span>{here.repo}</span>
-      <span>{shortRef(here.ref || branch || "HEAD")}</span>
+      <span className="hidden sm:inline">{here.repo}</span>
+      <span className="hidden sm:inline">{shortRef(here.ref || branch || "HEAD")}</span>
       {here.commit ? (
         <a
           href={formatCode({
@@ -2604,7 +2607,7 @@ function StatusBar({
           {blob.lines.to > blob.lines.from ? `–${blob.lines.to}` : ""}
         </span>
       ) : null}
-      <span className="ml-auto">⌘K go to file · ⌥1–7 lenses</span>
+      <span className="ml-auto hidden sm:inline">⌘K go to file · ⌥1–7 lenses</span>
       {blob ? <span>{languageOf(blob.path)}</span> : null}
       <span>{RAIL.find((l) => l.id === lens)?.label}</span>
     </StatusFooter>
