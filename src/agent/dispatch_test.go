@@ -66,6 +66,10 @@ type fakeBox struct {
 	files []string
 	// refused are more hosts the egress gate reports refused.
 	refused []string
+	// collectErr, when set, is what the collect step's command fails with.
+	collectErr error
+	// order is what happened to the sandbox, in order: "collect" and "destroy".
+	order []string
 }
 
 var agentLines = []string{
@@ -114,6 +118,12 @@ func (f *fakeBox) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(s
 			out(l + "\n")
 		}
 	case strings.Contains(script, "git diff --cached"):
+		if f.collectErr != nil {
+			return 0, f.collectErr
+		}
+		f.mu.Lock()
+		f.order = append(f.order, "collect")
+		f.mu.Unlock()
 		sum := sha256.Sum256(f.diff)
 		out("  " + strconv.Itoa(len(f.diff)) + "\n" + hex.EncodeToString(sum[:]) + "  " + guestPatch + "\n")
 	default:
@@ -147,6 +157,7 @@ func (f *fakeBox) Destroy(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.destroyed = true
+	f.order = append(f.order, "destroy")
 	return nil
 }
 

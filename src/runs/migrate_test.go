@@ -45,6 +45,9 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // 00017 is the newest
+		t.Fatalf("down of 00017: %+v %v", res, err)
+	}
 	down := func() {
 		t.Helper()
 		res, err := m.Down(ctx)
@@ -88,6 +91,9 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 		t.Errorf("run_diffs: %d %v", diffs, err)
 	}
 
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // 00017 sits on top again
+		t.Fatalf("down of 00017: %+v %v", res, err)
+	}
 	down() // Down with data in the table
 	if c := columns(t, db, "run_events"); c["truncated"] || c["full_bytes"] {
 		t.Errorf("run_events after down: %v", c)
@@ -101,5 +107,64 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 	}
 	if _, err := m.Up(ctx); err != nil { // and up again
 		t.Fatal(err)
+	}
+}
+
+// Migration 00017 rebuilds runs without the CHECK that named the states: every row and column
+// is kept, cancelled is accepted, and its Down puts the CHECK back, reading cancelled as failed.
+func TestMigration00017RunCancelled(t *testing.T) {
+	ctx := t.Context()
+	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := columns(t, db, "runs")
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 {
+		t.Fatalf("down: %+v %v", res, err)
+	}
+	before := columns(t, db, "runs")
+	if len(before) != len(after) {
+		t.Fatalf("columns before %v, after %v", before, after)
+	}
+	for c := range before {
+		if !after[c] {
+			t.Errorf("column %s is gone after 00017", c)
+		}
+	}
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	ins := `INSERT INTO runs (id, agent, state, created_at, queued_at, last_seq, model, cost_usd, started_by) VALUES (?, 'claude', ?, ?, ?, 3, 'sonnet', 0.5, 'ann')`
+	if _, err := db.ExecContext(ctx, ins, "r1", "finished", now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, ins, "r2", "cancelled", now, now); err == nil {
+		t.Fatal("00004's CHECK accepted cancelled")
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var model, by string
+	var cost float64
+	if err := db.QueryRowContext(ctx, `SELECT model, cost_usd, started_by FROM runs WHERE id = 'r1'`).Scan(&model, &cost, &by); err != nil || model != "sonnet" || cost != 0.5 || by != "ann" {
+		t.Fatalf("the run after up: %q %v %q %v", model, cost, by, err)
+	}
+	if _, err := db.ExecContext(ctx, ins, "r2", "cancelled", now, now); err != nil {
+		t.Fatalf("cancelled after up: %v", err)
+	}
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 {
+		t.Fatalf("down with a cancelled run: %+v %v", res, err)
+	}
+	var state string
+	if err := db.QueryRowContext(ctx, `SELECT state FROM runs WHERE id = 'r2'`).Scan(&state); err != nil || state != "failed" {
+		t.Errorf("the cancelled run after down: %q %v", state, err)
 	}
 }

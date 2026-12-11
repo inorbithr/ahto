@@ -205,7 +205,7 @@ class State(_message.Message):
     def __init__(self, state: _Optional[str] = ..., phase: _Optional[str] = ..., peer: _Optional[str] = ..., model: _Optional[str] = ..., peer_run_id: _Optional[str] = ...) -> None: ...
 
 class Patch(_message.Message):
-    __slots__ = ("files", "commands", "hosts", "base_commit", "diff_sha256", "diff", "truncated", "refused_hosts", "lists_cut")
+    __slots__ = ("files", "commands", "hosts", "base_commit", "diff_sha256", "diff", "truncated", "refused_hosts", "lists_cut", "partial")
     FILES_FIELD_NUMBER: _ClassVar[int]
     COMMANDS_FIELD_NUMBER: _ClassVar[int]
     HOSTS_FIELD_NUMBER: _ClassVar[int]
@@ -215,6 +215,7 @@ class Patch(_message.Message):
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     REFUSED_HOSTS_FIELD_NUMBER: _ClassVar[int]
     LISTS_CUT_FIELD_NUMBER: _ClassVar[int]
+    PARTIAL_FIELD_NUMBER: _ClassVar[int]
     files: _containers.RepeatedScalarFieldContainer[str]
     commands: _containers.RepeatedScalarFieldContainer[str]
     hosts: _containers.RepeatedScalarFieldContainer[str]
@@ -224,7 +225,34 @@ class Patch(_message.Message):
     truncated: bool
     refused_hosts: _containers.RepeatedScalarFieldContainer[str]
     lists_cut: bool
-    def __init__(self, files: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[str]] = ..., hosts: _Optional[_Iterable[str]] = ..., base_commit: _Optional[str] = ..., diff_sha256: _Optional[str] = ..., diff: _Optional[bytes] = ..., truncated: _Optional[bool] = ..., refused_hosts: _Optional[_Iterable[str]] = ..., lists_cut: _Optional[bool] = ...) -> None: ...
+    partial: bool
+    def __init__(self, files: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[str]] = ..., hosts: _Optional[_Iterable[str]] = ..., base_commit: _Optional[str] = ..., diff_sha256: _Optional[str] = ..., diff: _Optional[bytes] = ..., truncated: _Optional[bool] = ..., refused_hosts: _Optional[_Iterable[str]] = ..., lists_cut: _Optional[bool] = ..., partial: _Optional[bool] = ...) -> None: ...
+
+class CancelRunRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class CancelRunResponse(_message.Message):
+    __slots__ = ("run", "stopping")
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    STOPPING_FIELD_NUMBER: _ClassVar[int]
+    run: Run
+    stopping: bool
+    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ..., stopping: _Optional[bool] = ...) -> None: ...
+
+class CancelDispatchRequest(_message.Message):
+    __slots__ = ("run_id", "caller_run_id")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    CALLER_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    caller_run_id: str
+    def __init__(self, run_id: _Optional[str] = ..., caller_run_id: _Optional[str] = ...) -> None: ...
+
+class CancelDispatchResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class DispatchRequest(_message.Message):
     __slots__ = ("run", "lease_until", "caller_run_id", "job")

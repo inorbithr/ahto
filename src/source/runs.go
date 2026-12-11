@@ -14,6 +14,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/runs"
 )
 
 // runTable is the agent run table a network admin may read with SQL and the run
@@ -162,7 +163,12 @@ func (s *Server) heldQuery(ctx context.Context, open func(context.Context) (*que
 }
 
 // runStates are the states a run_summary call may ask for (src/runs/state.go).
-var runStates = []string{"any", "queued", "assigned", "running", "finished", "failed", "lost"}
+var runStates = append([]string{"any"}, func() (names []string) {
+	for _, st := range runs.States {
+		names = append(names, string(st))
+	}
+	return names
+}()...)
 
 // runTools are the built-ins over the agent run table, for agentTools: what a run changed,
 // and one line per run. They read no repository; an admin reads every run, a member the runs it started.

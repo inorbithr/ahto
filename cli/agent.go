@@ -264,6 +264,8 @@ func printEvent(w io.Writer, e agent.Event) {
 		r.Println(flat(e.Text, 400))
 	case agent.EventError:
 		r.Styled(ui.Fail, "error: "+agent.Printable(e.Text))
+	case agent.EventCancelled:
+		r.Styled(ui.Muted, "cancelled: "+flat(e.Text, 400))
 	}
 }
 
@@ -284,7 +286,7 @@ func agentRuns() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "agent", Usage: "only the runs of this agent"},
 			&ucli.StringFlag{Name: "peer", Usage: "only the runs this peer holds or held: a dispatch peer's name"},
-			&ucli.StringSliceFlag{Name: "state", Usage: "only runs in these states: queued, assigned, running, finished, failed, lost; repeat for more"},
+			&ucli.StringSliceFlag{Name: "state", Usage: "only runs in these states: queued, assigned, running, finished, failed, lost, cancelled, or live; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "at most this many runs"},
 			outputFlag(),
 		},

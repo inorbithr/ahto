@@ -87,7 +87,14 @@ type sandboxRun struct {
 	mcpSess string // the credential's session, set by run; scrubbed from events like the tokens
 	// phases, when set, is filled with the time of each step of run (LocalRunner reads it).
 	phases *Phases
+	// stop, when set, ends only the agent's command once it is done (CancelDispatch): the
+	// run then collects what the agent wrote, sends it as a partial patch and ends. The run's
+	// own context is for the caller leaving: that one kills the run with no patch.
+	stop context.Context
 }
+
+// stopped says whether the agent was stopped on request.
+func (r sandboxRun) stopped() bool { return r.stop != nil && r.stop.Err() != nil }
 
 // Phases is the wall time of each step of one sandboxed run. Fetch is the tree's making on
 // the host, Boot the provider's Create, CopyIn the copies into the guest and the unpack,
@@ -270,12 +277,30 @@ git rev-parse HEAD`
 	if r.phases != nil {
 		r.phases.lap(&r.phases.CopyIn, &lapAt)
 	}
-	text, code, commands, runErr := r.agentRun(ctx, sb, em)
+	// The agent's command runs on a context a stop request ends alone.
+	actx := ctx
+	if r.stop != nil {
+		var acancel context.CancelFunc
+		actx, acancel = context.WithCancel(ctx)
+		defer acancel()
+		defer context.AfterFunc(r.stop, acancel)()
+	}
+	text, code, commands, runErr := r.agentRun(ctx, actx, sb, em)
 	if r.phases != nil {
 		r.phases.lap(&r.phases.Agent, &lapAt)
 	}
 	if ctx.Err() != nil {
 		return "", nil, ctx.Err()
+	}
+	stopped := r.stopped()
+	// A stopped run collects the patch like a finished one; if that fails it still ends, and
+	// the cancelled event says what it lost. A failure of an unstopped run is its error.
+	fail := func(err error) (string, *int, error) {
+		if stopped {
+			em.send(Event{Kind: EventCancelled, Text: "stopped on request; the partial patch was not kept: " + r.scrub(err.Error())})
+			return text, code, nil
+		}
+		return text, code, errors.Join(runErr, err)
 	}
 
 	// What the agent changed, against the base even when it committed.
@@ -287,19 +312,19 @@ git diff --cached --name-only -z --no-ext-diff ` + base + ` > ` + guestFiles + `
 wc -c < ` + guestPatch + `
 sha256sum ` + guestPatch
 	if err := r.exec(ctx, sb, []string{"/bin/sh", "-c", collect}, gitEnv, setupTimeout, &out); err != nil {
-		return text, code, errors.Join(runErr, fmt.Errorf("collecting the diff: %w", err))
+		return fail(fmt.Errorf("collecting the diff: %w", err))
 	}
 	size, sum, err := sizeAndSum(out.String())
 	if err != nil {
-		return text, code, errors.Join(runErr, fmt.Errorf("collecting the diff: %w", err))
+		return fail(fmt.Errorf("collecting the diff: %w", err))
 	}
 	files, err := sb.CopyOut(ctx, guestFiles)
 	if err != nil {
-		return text, code, errors.Join(runErr, fmt.Errorf("copying the file list out: %w", err))
+		return fail(fmt.Errorf("copying the file list out: %w", err))
 	}
 	// The lists come from the sandbox: each is cut at MaxListed and scrubbed like the
 	// agent's events, as a file or host name can carry the credential too.
-	p := &Patch{Patch: runs.Patch{BaseCommit: r.commit, DiffSHA256: sum, Commands: commands}}
+	p := &Patch{Patch: runs.Patch{BaseCommit: r.commit, DiffSHA256: sum, Commands: commands}, Partial: stopped}
 	for f := range strings.SplitSeq(string(files), "\x00") {
 		if f == "" {
 			continue
@@ -318,7 +343,7 @@ sha256sum ` + guestPatch
 	} else {
 		diff, err := sb.CopyOut(ctx, guestPatch)
 		if err != nil {
-			return text, code, errors.Join(runErr, fmt.Errorf("copying the diff out: %w", err))
+			return fail(fmt.Errorf("copying the diff out: %w", err))
 		}
 		// If the agent wrote a run secret (credential, route or MCP token, session) into the
 		// tree, only the run secrets are masked: a wider redaction would change lines the patch needs to apply.
@@ -337,6 +362,9 @@ sha256sum ` + guestPatch
 		r.phases.lap(&r.phases.PatchOut, &lapAt)
 	}
 	em.send(Event{Kind: EventPatch, Patch: p})
+	if stopped {
+		em.send(Event{Kind: EventCancelled, Text: "stopped on request; the partial patch is kept"})
+	}
 	return text, code, runErr
 }
 
@@ -344,7 +372,7 @@ sha256sum ` + guestPatch
 // sends its API calls to the gate's address in the guest (wire.ProxyAddr) with the
 // route's per-run token, which is good for nothing once the run ends. Every event is
 // still scrubbed of the credential.
-func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitter) (string, *int, []string, error) {
+func (r sandboxRun) agentRun(ctx, actx context.Context, sb sandbox.Sandbox, em *emitter) (string, *int, []string, error) {
 	argv := append([]string{"/bin/sh", "-c", `exec "$0" "$@" < ` + guestPrompt, "claude"}, r.agent.args(r.task, true)...)
 	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
@@ -368,7 +396,7 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 	}()
 	errTail := &tail.Buffer{Max: stderrTail}
 	started := time.Now()
-	code, execErr := sb.Exec(ctx, sandbox.ExecRequest{
+	code, execErr := sb.Exec(actx, sandbox.ExecRequest{
 		Argv: argv, Env: env, UID: sandbox.GuestUser, GID: sandbox.GuestUser, Timeout: r.agent.cfg.Timeout,
 	}, func(e sandbox.Event) {
 		switch e.Type {
@@ -384,6 +412,9 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 	switch {
 	case ctx.Err() != nil:
 		return "", nil, nil, ctx.Err()
+	case r.stopped():
+		// Stopped on request: the command was killed, and what it wrote is collected next.
+		return "", nil, ps.commands, nil
 	case execErr != nil:
 		return "", nil, nil, fmt.Errorf("agent: starting claude: %w", execErr)
 	case scanErr != nil:
