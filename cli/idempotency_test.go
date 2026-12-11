@@ -370,7 +370,7 @@ func TestWriteTokenTiming(t *testing.T) {
 // Neither the key nor the write token is ever printed, not even with --debug.
 func TestIdempotencyNothingLogged(t *testing.T) {
 	addr, _ := taskGateway(t)
-	const key = "secret-key-0123456789"
+	const key = "test-idem-key-0001"
 	t.Setenv("AHTO_WRITE_TOKEN", "secret-token-0123456789")
 	conf := "protocol:\n  write_token: secret-token-0123456789\n"
 	for range 2 { // the second is a replay, which prints its line too
