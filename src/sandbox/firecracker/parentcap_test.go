@@ -184,3 +184,21 @@ func TestParentLimitsWriteFailure(t *testing.T) {
 		t.Errorf("write failure: %v", err)
 	}
 }
+
+// A sandbox is refused over the disk bound with a FullError that carries the reason
+// sandbox_disk_full and names the flag; under it, or exactly at it, it is admitted.
+func TestCheckDisk(t *testing.T) {
+	if err := checkDisk(7000, 1024, 8192); err != nil {
+		t.Fatalf("exactly at the bound: %v", err)
+	}
+	err := checkDisk(7200, 1024, 8192)
+	if err == nil || !errors.Is(err, sandbox.ErrDiskFull) || sandbox.RefusalReason(err) != sandbox.ReasonDiskFull {
+		t.Fatalf("over the bound: %v", err)
+	}
+	if !strings.Contains(err.Error(), "--max-disk-mib") {
+		t.Errorf("the refusal does not name the flag: %v", err)
+	}
+	if sandbox.RefusalReason(&sandbox.FullError{Msg: "x"}) != sandbox.ReasonHostFull || sandbox.RefusalReason(errors.New("x")) != "" {
+		t.Error("RefusalReason names the wrong reason")
+	}
+}

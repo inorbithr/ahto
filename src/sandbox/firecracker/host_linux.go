@@ -42,6 +42,19 @@ var (
 	hostWriteTimeout = 10 * time.Second
 )
 
+// HostStopTimeout is how long a sandbox host takes to stop, after SIGTERM, SIGINT, a
+// stop request or its idle timeout: it destroys every sandbox and removes what it made
+// within this time. When that is not done by then, it kills every process of the parent
+// cgroup, logs what is left and exits with an error; the next start sweeps the rest.
+const HostStopTimeout = 30 * time.Second
+
+// hostStopTimeout is HostStopTimeout; tests shorten it.
+var hostStopTimeout = HostStopTimeout
+
+// hostKiller is what a backend may offer to end every sandbox at once when the stop ran
+// out of time: no wait, no removal.
+type hostKiller interface{ killAll() }
+
 // hostWaiters caps the egress relays a gateway keeps waiting per sandbox. All sandboxes
 // together keep at most a quarter of hostMaxConns waiting, so waiting relays never take
 // the room leases and agent streams need.
@@ -73,6 +86,9 @@ func (b providerBackend) create(ctx context.Context, spec sandbox.Spec, relay re
 }
 
 func (b providerBackend) close() error { return b.p.Close() }
+
+// killAll kills every process of the parent cgroup, so no VMM outlives the host.
+func (b providerBackend) killAll() { b.p.killAll() }
 
 // Host is a running sandbox host. StartHost makes it; Serve runs it until it stops.
 type Host struct {
@@ -252,8 +268,36 @@ func (h *Host) Serve(ctx context.Context) error {
 			}
 		}
 	}
-	log.Info().Str("reason", why).Msg("sandbox host: stopping")
-	return h.shutdown(log)
+	log.Info().Str("reason", why).Dur("bound", hostStopTimeout).Msg("sandbox host: stopping")
+	return h.shutdownWithin(log, hostStopTimeout)
+}
+
+// shutdownWithin is shutdown with a deadline. When it is not done in d, it kills every
+// sandbox's processes at once (hostKiller), answers the stop requests with the error and
+// returns it; what is still on disk is swept by the next host's start.
+func (h *Host) shutdownWithin(log zerolog.Logger, d time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- h.shutdown(log) }()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+	}
+	if k, ok := h.be.(hostKiller); ok {
+		k.killAll()
+	}
+	err := fmt.Errorf("firecracker: the sandbox host did not stop within %s; its sandboxes' processes were killed and the next start sweeps what is left", d)
+	h.mu.Lock()
+	stoppers := h.stoppers
+	h.stoppers = nil
+	h.mu.Unlock()
+	for _, c := range stoppers {
+		fail(c, h.shown(log, "stop in time", err, ""))
+		_ = c.Close()
+	}
+	return err
 }
 
 // idleSince returns how long the host has run no sandbox and held no connection.
@@ -395,9 +439,7 @@ func reply(c net.Conn, rep hostReply) error {
 // fail replies with err.
 func fail(c net.Conn, err error) {
 	rep := hostReply{Error: err.Error()}
-	if errors.Is(err, sandbox.ErrHostFull) {
-		rep.Reason = sandbox.ReasonHostFull
-	}
+	rep.Reason = sandbox.RefusalReason(err)
 	_ = reply(c, rep)
 }
 

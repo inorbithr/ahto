@@ -60,7 +60,7 @@ type hostRequest struct {
 // hostReply is a reply line. Error is set when the request failed.
 type hostReply struct {
 	Error   string `json:"error,omitempty"`
-	Reason  string `json:"reason,omitempty"` // with Error: sandbox.ReasonHostFull for a refusal over the host's cap
+	Reason  string `json:"reason,omitempty"` // with Error: sandbox.ReasonHostFull or ReasonDiskFull for a refusal over the host's caps
 	ID      string `json:"id,omitempty"`
 	Version string `json:"version,omitempty"`
 }

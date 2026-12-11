@@ -102,3 +102,25 @@ func TestKill(t *testing.T) {
 		t.Fatalf("cgroup.kill = %q, %v", b, err)
 	}
 }
+
+// Groups below a group are removed, deepest first; rmdir alone refuses the parent. The
+// group's own files are left.
+func TestRemoveTreeRemovesGroupsBelow(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "g")
+	if err := os.MkdirAll(filepath.Join(d, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	events(t, filepath.Join(d, "a", "b"), "populated 0\n") // a file of a group below goes with it
+	if err := removeTree(filepath.Join(d, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(d, "a")); !os.IsNotExist(err) {
+		t.Fatalf("the group stayed: %v", err)
+	}
+	if err := removeTree(d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d); !os.IsNotExist(err) {
+		t.Fatalf("the top group stayed: %v", err)
+	}
+}

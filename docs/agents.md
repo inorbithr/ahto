@@ -362,6 +362,25 @@ with a folder below it that has no jail of this host under the same name, so a t
 cap, sweep or remove another runtime's group. An existing group with no group below it is
 accepted.
 
+A third flag bounds the host's own folder: `--max-disk-mib` (default 8192, at least 1024) is
+the most the base folder may hold, the staged kernel and image and every guest's work disk.
+Before it makes a sandbox it measures the blocks the folder holds (each hard-linked file once,
+a sparse disk as written) and refuses the sandbox, with the reason `sandbox_disk_full`, when
+that plus the new sandbox's whole work disk passes the flag. The refusal is a ResourceExhausted
+like `sandbox_host_full` and a caller that tests `errors.Is(err, sandbox.ErrHostFull)` sees both.
+
+The host stops within 30 seconds of SIGTERM, SIGINT, `ahto sandbox stop` or its idle timeout:
+it destroys every guest in parallel and removes its folders. If that is not done in time it kills
+every process of the parent cgroup, logs the error and exits non-zero. A host that was killed
+with SIGKILL leaves jails, guest cgroups (with groups below them), vsock sockets, the staged
+copies and its socket; the next `ahto sandbox host` start removes them (it kills what is left in
+each guest cgroup, then removes the cgroup tree and the jail), and replaces a stale socket.
+
+`ahto sandbox exec --mem-mib N -- COMMAND` is a client of the host's socket for one guest: it
+creates it, runs the command, prints its stdout and stderr, destroys the guest and exits with
+the command's code. It is in the full build only: the light build (`ahto_light`) is a client of
+`ahto query-service` and carries no sandbox command.
+
 The controllers must be enabled in the parent's parent (the host reports a clear error if
 memory.max cannot be written). A change takes effect at the host's next start.
 

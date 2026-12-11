@@ -119,3 +119,19 @@ func writeParentLimits(dir string, cfg Config) error {
 	}
 	return nil
 }
+
+// flagMaxDisk is the host's flag that bounds its folder; the messages name it.
+const flagMaxDisk = "--max-disk-mib of `ahto sandbox host`"
+
+// checkDisk refuses a sandbox with a work disk of workMiB when the folder, which holds
+// usedMiB, would then pass capMiB. A work disk is sparse, so the check counts what the
+// folder holds now plus the whole of the new disk, the most this sandbox may add. It
+// returns a *sandbox.FullError with Disk set, which the host sends as sandbox_disk_full.
+func checkDisk(usedMiB int64, workMiB, capMiB int) error {
+	if usedMiB+int64(workMiB) > int64(capMiB) {
+		return &sandbox.FullError{Disk: true, Msg: fmt.Sprintf(
+			"firecracker: the host's disk is full: its folder holds %d of %d MiB, and this sandbox's work disk may add %d MiB (%s); try again when a sandbox ends",
+			usedMiB, capMiB, workMiB, flagMaxDisk)}
+	}
+	return nil
+}
