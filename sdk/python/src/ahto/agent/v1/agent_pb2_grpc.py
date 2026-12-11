@@ -73,7 +73,7 @@ class AgentServiceServicer:
         results, usage, and one done event at the end (after an error event when it failed).
         Pass name and prompt; dir, model, system and max_turns are optional. The agent may
         change files in dir, as its sandbox allows. Server stream: the first message may
-        take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+        take a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an
         empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
         unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
         PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no

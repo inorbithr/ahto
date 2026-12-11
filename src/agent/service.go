@@ -48,6 +48,10 @@ type Server struct {
 	liveMu  sync.Mutex
 	live    map[string]bool
 	running int
+	// kept counts the runs that live on after their call (RunRequest.keep_running).
+	kept detached
+	// lifeOf, when not 0, is the life of a kept run in place of runLife's (a test seam).
+	lifeOf time.Duration
 }
 
 // NewServer serves the agents of reg.
@@ -136,11 +140,62 @@ type task interface {
 	GetMcp() bool
 }
 
+// keepRunning says whether req asks for a run that outlives its call: only a RunRequest does.
+func keepRunning(req task) bool {
+	k, ok := req.(interface{ GetKeepRunning() bool })
+	return ok && k.GetKeepRunning()
+}
+
+// detach makes the run's context when req has keep_running: the run no longer ends with
+// the call, only with its own end, its timeout or the cancel that is returned. The run
+// takes a place under the caps of detached runs, given back by release (which also
+// cancels the context). A run that is not kept returns ctx, a no-op release and no
+// error.
+func (s *Server) detach(ctx context.Context, req task) (context.Context, func(), error) {
+	if !keepRunning(req) {
+		return ctx, func() {}, nil
+	}
+	if s.runs == nil || s.runs.Store == nil {
+		return nil, nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonKeepRunningNeedsRunTable,
+			"keep_running needs the run table, which this server does not keep or has not opened", nil)
+	}
+	person, gateway := s.reg.DetachLimits()
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	free, err := s.kept.admit(protocol.FromGateway(ctx, protocol.MDPerson), person, gateway, cancel)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return rctx, func() { cancel(); free() }, nil
+}
+
+// StopKept is the gateway's close path for the runs that outlived their call: it cancels
+// them all (their agent processes and sandboxes stop), refuses new ones, and waits up to
+// KeptStopWait for each to end and write its final state. It says how many were still going
+// when the wait ran out; their rows are then marked lost once their lease runs out. Call it
+// before the run table closes.
+func (s *Server) StopKept() int { return s.kept.stopAll(KeptStopWait) }
+
+// runLife is how long a kept run of the named agent may go on before its row is ended
+// whatever the backend does: the run's own time limit plus the steps around it
+// (RunCredentialTTL). An agent not known here, as a peer's, gets the default limit.
+func (s *Server) runLife(name string) time.Duration {
+	if s.lifeOf > 0 {
+		return s.lifeOf
+	}
+	var timeout time.Duration
+	if a, err := s.reg.Get(name); err == nil {
+		timeout = a.Info().Timeout
+	}
+	return RunCredentialTTL(timeout)
+}
+
 // start checks the request, makes the run's row and starts the agent, here or, with on
 // set, on that peer. The channel ends after the row does; the string is the run's id, ""
 // when the server keeps no table.
 func (s *Server) start(ctx context.Context, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
-	if err := s.Refuse(ctx); err != nil {
+	var err error
+	if err = s.Refuse(ctx); err != nil {
 		return nil, "", err
 	}
 	// An agent here runs as this machine's user, outside any sandbox, so only a caller
@@ -151,8 +206,38 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 	if req.GetPrompt() == "" {
 		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
 	}
+	// The caller's context only decides who still gets the events once the run is
+	// detached; the table keeps them either way.
+	h := &hold{reader: ctx}
+	ctx, h.release, err = s.detach(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+	if keepRunning(req) {
+		h.life = s.runLife(req.GetName())
+	}
+	ch, id, err := s.begun(ctx, h, req, job, onState)
+	if err != nil {
+		h.release()
+	}
+	return ch, id, err
+}
+
+// hold ties a run to its caller: reader is the caller's context, and release gives back
+// what a detached run holds (its place under the caps, its context) once its row ended.
+type hold struct {
+	reader  context.Context
+	release func()
+	// life, when not 0, ends the run's row after that long even if its backend never closes
+	// its channel, so a kept run's place is always given back. Set for kept runs only.
+	life time.Duration
+}
+
+// begun is start after the checks: it makes the run's row and starts the agent on ctx,
+// here or on a peer.
+func (s *Server) begun(ctx context.Context, h *hold, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
 	if req.GetOn() != "" {
-		return s.dispatchTo(ctx, req, job, onState)
+		return s.dispatchTo(ctx, h, req, job, onState)
 	}
 	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 || len(req.GetEditPaths()) > 0 || req.GetMcp() {
 		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit, egress_hosts, edit_paths and mcp are for a run on another peer: set on")
@@ -177,6 +262,7 @@ func (s *Server) start(ctx context.Context, req task, job string, onState func(i
 	if err != nil {
 		return nil, "", err
 	}
+	rec.hold(h)
 	t := Task{
 		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(),
 		Dir: req.GetDir(), MaxTurns: int(req.GetMaxTurns()),
@@ -217,21 +303,36 @@ func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[
 	if err != nil {
 		return err
 	}
-	if sendErr != nil {
+	// Ending a call stops its run; a kept run goes on without this call, so it is left
+	// at once: the table keeps what it does, and its own end closes ch.
+	leave := func(err error) error {
 		cancel()
-		for range ch {
-		}
-		return sendErr
-	}
-	for e := range ch {
-		if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id}); err != nil {
-			cancel()
+		if !req.GetKeepRunning() {
 			for range ch { // let the run stop and close its channel
 			}
-			return err
+		}
+		return err
+	}
+	if sendErr != nil {
+		return leave(sendErr)
+	}
+	done := ctx.Done()
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id}); err != nil {
+				return leave(err)
+			}
+		case <-done:
+			if req.GetKeepRunning() {
+				return leave(ctx.Err())
+			}
+			done = nil // the run ends with the call: read ch to its end, so the row is final
 		}
 	}
-	return nil
 }
 
 func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.AskResponse, error) {

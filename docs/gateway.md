@@ -307,8 +307,9 @@ A refused write answers `403` `permission_denied` for three different causes. Ea
 in the text of an MCP tool error (the same JSON body). A program tests the reason, never the
 message; a `permission_denied` with no reason, such as a read refused to a member, is none of these.
 
-- `folder_on_remote`: adding a folder (a path on the server's disk) while the gateway accepts
-  remote clients (`protocol.allow_remote`). Give a Git URL.
+- `folder_on_remote`: adding a folder (a path on the server's disk), listing folders
+  (`ListFolders`) or adding a function from a folder, while the gateway accepts remote clients
+  (`protocol.allow_remote`). Give a Git URL (or upload or fetch the function).
 - `remote_write`: a write without the gateway's write token on a gateway that accepts remote
   callers (`protocol.allow_remote`) with sign-in off, whatever its listen address and wherever
   the caller is (ADR 0071). Turn sign-in on, or set `protocol.write_token` and send it.

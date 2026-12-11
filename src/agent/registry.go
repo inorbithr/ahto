@@ -31,7 +31,9 @@ type Registry struct {
 	order    []string // Names, then the custom agents by name
 	fallback string
 	dispatch Dispatch
-	mcp      map[string]MCPServer // every server of agents.mcp.servers, enabled or not
+	// detach are the caps on detached runs (agents.max_detached_per_person, agents.max_detached).
+	detachPerson, detachGateway int
+	mcp                         map[string]MCPServer // every server of agents.mcp.servers, enabled or not
 }
 
 // NewRegistry builds the agents of s.
@@ -74,6 +76,7 @@ func (r *Registry) Reload(s Settings) {
 	}
 	r.mu.Lock()
 	r.agents, r.order, r.fallback, r.dispatch, r.mcp = agents, order, s.Default, s.Dispatch, s.MCP.Servers
+	r.detachPerson, r.detachGateway = s.MaxDetachedPerPerson, s.MaxDetached
 	r.mu.Unlock()
 }
 
@@ -95,6 +98,13 @@ func (r *Registry) Dispatch() Dispatch {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.dispatch
+}
+
+// DetachLimits are the caps on detached runs in use: per person and for the gateway.
+func (r *Registry) DetachLimits() (person, gateway int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.detachPerson, r.detachGateway
 }
 
 // MCPServer is the server of that name under agents.mcp.servers, enabled or not: as the
