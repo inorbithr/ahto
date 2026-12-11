@@ -350,7 +350,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-2">
                   {href ? (
-                    <a href={href} className={`truncate font-medium ${link}`} title={e.path}>
+                    <a href={href} className={`hit truncate font-medium ${link}`} title={e.path}>
                       {e.name}
                     </a>
                   ) : (
@@ -363,14 +363,16 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
                   {e.vendored ? <Pill>vendored</Pill> : null}
                 </span>
                 {c ? (
-                  <a
-                    href={formatCode({ view: "commit", repo, id: c.commit })}
-                    className="text-muted-foreground hover:text-foreground mt-0.5 block truncate text-[12px]"
-                    title={`${c.subject}, ${c.author}`}
-                  >
-                    {c.subject}
-                    <span className="sm:hidden"> · {when}</span>
-                  </a>
+                  <span className="mt-2 flex">
+                    <a
+                      href={formatCode({ view: "commit", repo, id: c.commit })}
+                      className="hit text-muted-foreground hover:text-foreground min-w-0 truncate text-[12px]"
+                      title={`${c.subject}, ${c.author}`}
+                    >
+                      {c.subject}
+                      <span className="sm:hidden"> · {when}</span>
+                    </a>
+                  </span>
                 ) : null}
               </span>
               <span className="text-muted-foreground w-20 shrink-0 text-right text-[12px] max-sm:hidden">{when}</span>

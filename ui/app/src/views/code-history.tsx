@@ -124,7 +124,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                           <a href={href} className={`block text-[13.5px] font-medium break-words max-sm:line-clamp-2 sm:truncate ${link}`} title={c.subject}>
                             {c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
                           </a>
-                          <div className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
+                          <div className="text-muted-foreground mt-2 flex min-w-0 items-center gap-1.5 text-[12px]">
                             <PersonName name={c.author} profile={c.profile} at={repo} className="truncate" />
                             {ms ? (
                               <>

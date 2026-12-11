@@ -72,7 +72,7 @@ export function SeverityBar({ counts, height = 10, className, what = "advisories
 export function SeverityLegend({ counts, className, onPick }: { counts: Record<SeverityKey, number>; className?: string; onPick?: (k: SeverityKey) => void }) {
   const total = SEVERITIES.reduce((n, k) => n + counts[k], 0);
   return (
-    <ul className={cn("flex flex-wrap gap-x-4 gap-y-1 text-[12px]", className)}>
+    <ul className={cn("flex flex-wrap gap-x-4 gap-y-2 text-[12px]", className)}>
       {SEVERITIES.filter((k) => counts[k] > 0).map((k) => {
         const body = (
           <>
@@ -85,7 +85,7 @@ export function SeverityLegend({ counts, className, onPick }: { counts: Record<S
         return (
           <li key={k}>
             {onPick && k !== "unknown" && k !== "none" ? (
-              <button type="button" onClick={() => onPick(k)} className="hover:bg-muted -mx-1 flex items-center gap-1.5 rounded px-1">
+              <button type="button" onClick={() => onPick(k)} className="hit hover:bg-muted -mx-1 flex items-center gap-1.5 rounded px-1">
                 {body}
               </button>
             ) : (

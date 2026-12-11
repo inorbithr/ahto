@@ -382,19 +382,20 @@ export function Switch({
   on: boolean;
   label: string;
   onChange?: (v: boolean) => void;
-  /** The 32 by 18 track of Simple mode's Developer pill. */
+  /** The 36 by 24 track of Simple mode's Developer pill (24 px high: WCAG 2.5.8). */
   small?: boolean;
 }) {
   const knob = (
     <span
       className={cn(
         "bg-background absolute top-0.5 rounded-full shadow transition-all",
-        small ? "size-3.5" : "size-5",
-        on ? (small ? "left-[15px]" : "left-[18px]") : "left-0.5",
+        small ? "size-[18px]" : "size-5",
+        small ? "top-[3px]" : "top-0.5",
+        on ? (small ? "left-[15px]" : "left-[18px]") : small ? "left-[3px]" : "left-0.5",
       )}
     />
   );
-  const cls = cn("relative inline-block shrink-0 rounded-full transition-colors", small ? "h-[18px] w-8" : "h-6 w-10", on ? "bg-foreground" : "bg-muted border");
+  const cls = cn("relative inline-block shrink-0 rounded-full transition-colors", small ? "h-6 w-9" : "h-6 w-10", on ? "bg-foreground" : "bg-muted border");
   // No label: a picture of a switch inside a control that is the switch.
   if (!label)
     return (
@@ -774,7 +775,7 @@ export function PersonName({ name, names, profile, className, at, commits, first
           else show("pinned");
         }}
         className={cn(
-          "focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
+          "hit focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
           nameless && !profile && "text-muted-foreground italic",
         )}
       >
@@ -923,7 +924,7 @@ export function Seg<T extends string>({
           onClick={() => onChange(v)}
           className={cn(
             "whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-            small ? "h-[18px] min-w-[18px] rounded-[5px] px-1 font-mono text-[10.5px] font-medium" : "h-7 rounded-md px-3 text-[12.5px]",
+            small ? "h-6 min-w-6 rounded-[5px] px-1 font-mono text-[10.5px] font-medium" : "h-7 rounded-md px-3 text-[12.5px]",
             value === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground enabled:hover:text-foreground",
           )}
         >
