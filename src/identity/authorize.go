@@ -78,7 +78,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if journal {
 		c.Note("", "")
 	}
-	if (c == nil || !c.Loopback) && (s.lease == nil || !s.lease.Serving()) {
+	// A caller on this machine's socket (Caller.LocalSocket, no forwarding header, not a
+	// listed proxy) is answered without the lease, as before allow_remote asked for the write
+	// token as proof of locality: the lease keeps a remote caller's view of the group current,
+	// and the session is still checked below (atlas/adr/0071).
+	if !c.LocalSocket() && (s.lease == nil || !s.lease.Serving()) {
 		if s.lease != nil && !s.lease.Voter() {
 			return "", errNotVoter
 		}
@@ -90,7 +94,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	// that declares none, or whose option cannot be read, is decided as admin only.
 	need := protocol.NeedFor(rpc, req, s.Builtin)
 	if own && need == optionsv1.Need_NEED_PUBLIC {
-		if (c == nil || !c.Loopback) && local(m.Name(), req) {
+		if !c.LocalSocket() && local(m.Name(), req) {
 			return "", deny(m, "", nil, errLocal)
 		}
 		return allow("", protocol.NeedName(need))

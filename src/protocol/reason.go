@@ -14,8 +14,8 @@ const ErrorDomain = "ahto"
 const (
 	// ReasonFolderOnRemote: a folder add while the gateway accepts remote clients.
 	ReasonFolderOnRemote = "folder_on_remote"
-	// ReasonRemoteWrite: a write from another machine on a gateway open to the network
-	// with sign-in off and no write token (ADR 0071).
+	// ReasonRemoteWrite: a write without the write token on a gateway that accepts remote
+	// callers (protocol.allow_remote) with sign-in off, whatever its listen address (ADR 0071).
 	ReasonRemoteWrite = "remote_write"
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with
 	// identity off.

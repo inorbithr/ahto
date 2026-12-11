@@ -19,7 +19,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -59,34 +58,28 @@ type Stream struct {
 // or a DNS-rebinding attacker can neither set nor read. A call with no Caller is the
 // program's own (a self-call) and passes. The comparison is constant time.
 //
-// A gateway that is open to the network (protocol.allow_remote with a bind that is not
-// loopback) mints no write token. With sign-in off it refuses a write unless the caller
-// is on this machine (Caller.Loopback) or its socket peer is in protocol.trusted_proxies
-// (atlas/adr/0071). A configured write token still decides alone, as before.
+// A gateway that accepts remote callers (protocol.allow_remote) with sign-in off needs the
+// configured protocol.write_token on every write, whatever its listen address and whoever
+// its socket peer is (atlas/adr/0071). A loopback listen address does not make its callers
+// local: a proxy on the same machine forwards every caller from a loopback socket. Neither
+// a loopback peer nor a peer in protocol.trusted_proxies opens a write: the gateway cannot
+// see whether a proxy authenticated the caller. With no write token such a gateway refuses
+// every write (New refuses to start it while a write rpc is listed). On such a gateway a
+// read-only rpc that runs code the caller sends (RunsCallerCode) passes this gate too; it is
+// not in openWrites, so a gateway without a token still starts and refuses it per call.
 func (g *Gateway) allowWrite(c *Caller) error {
 	if g.opts.Authorize != nil || c == nil {
 		return nil
 	}
-	if g.writeToken == "" {
-		if g.remoteBind() && !c.Loopback && !c.Trusted {
-			return errRemoteWrite
-		}
+	switch {
+	case g.writeToken != "" && g.writeTokenOK(c.WriteToken):
 		return nil
-	}
-	if g.writeTokenOK(c.WriteToken) {
+	case g.settings.AllowRemote:
+		return errRemoteWrite
+	case g.writeToken == "":
 		return nil
 	}
 	return errWriteToken
-}
-
-// remoteBind reports whether the gateway is open to the network: allow_remote, and a
-// listen address that is not loopback (an empty host listens on every address).
-func (g *Gateway) remoteBind() bool {
-	if !g.settings.AllowRemote {
-		return false
-	}
-	host, _, err := net.SplitHostPort(g.settings.Listen)
-	return err != nil || !loopback.Host(host)
 }
 
 // trustedPeer reports whether the socket address addr is in protocol.trusted_proxies.
@@ -111,9 +104,9 @@ func (g *Gateway) trustedPeer(addr string) bool {
 	return false
 }
 
-// errRemoteWrite is the refusal of a write on a gateway open to the network with sign-in
-// off, from a caller that is not on this machine and carries no write token.
-var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network and sign-in is off, so it refuses writes from other machines. Fix one of: turn sign-in on, set protocol.write_token and send it in the Ahto-Write header, or make the call from the machine that runs the gateway (a proxy on that machine can be named in protocol.trusted_proxies)", nil)
+// errRemoteWrite is the refusal of a write on a gateway that accepts remote callers with
+// sign-in off, from a caller without the gateway's write token.
+var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so every write needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.
@@ -138,7 +131,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
 	}
-	if !ChangesNothing(rpc, req, g.opts.Builtin) {
+	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
 		if err := g.allowWrite(CallerOf(ctx)); err != nil {
 			return nil, err
 		}

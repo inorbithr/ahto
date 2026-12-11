@@ -682,6 +682,11 @@ func TestAuthorizeNonVoter(t *testing.T) {
 	if _, err := f.svc.Authorize(&protocol.Caller{Loopback: true}, ping, nil); errors.Is(err, errNotVoter) || errors.Is(err, errLease) {
 		t.Errorf("loopback on a non-voter: %v", err)
 	}
+	// With allow_remote a local browser sends no write token, so the gateway marks it
+	// SocketLocal only (atlas/adr/0071): the lease check still lets it through.
+	if _, err := f.svc.Authorize(&protocol.Caller{SocketLocal: true}, ping, nil); errors.Is(err, errNotVoter) || errors.Is(err, errLease) {
+		t.Errorf("a caller on this machine's socket without the token, on a non-voter: %v", err)
+	}
 }
 
 // The build record names repositories, so the names go only to a caller who may list them:
