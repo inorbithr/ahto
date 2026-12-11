@@ -259,7 +259,7 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
           </span>
           {f.title ? <div className="text-muted-foreground mt-0.5 max-w-[34ch] text-[12px]">{f.title}</div> : null}
         </td>
-        <td>
+        <td className="whitespace-nowrap">
           <div>{triggerText(f.trigger)}</div>
           <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
         </td>
@@ -289,7 +289,7 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
           {shortVersion(f.version)}
         </div>
       </td>
-      <td>
+      <td className="whitespace-nowrap">
         <div>{triggerText(f.trigger)}</div>
         <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
       </td>

@@ -9,7 +9,7 @@ import (
 // ErrorDomain is the domain of every google.rpc.ErrorInfo the gateway sends.
 const ErrorDomain = "ahto"
 
-// The reasons of the three refusals that arrive as permission_denied. A caller tells them
+// The reasons of the four refusals that arrive as permission_denied. A caller tells them
 // apart by details[0].reason (an ErrorInfo), never by the message.
 const (
 	// ReasonFolderOnRemote: a folder add while the gateway accepts remote clients.
@@ -20,6 +20,9 @@ const (
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with
 	// identity off.
 	ReasonWriteToken = "write_token_required" //nolint:gosec // a reason code, not a credential
+	// ReasonWriteTokenInvalid: a write that sent a write token which is not the gateway's.
+	// No token sent stays ReasonWriteToken (or ReasonRemoteWrite on a gateway with allow_remote).
+	ReasonWriteTokenInvalid = "write_token_invalid" //nolint:gosec // a reason code, not a credential
 )
 
 // ReasonStatus is a status of code with an ErrorInfo detail: the reason and the metadata a

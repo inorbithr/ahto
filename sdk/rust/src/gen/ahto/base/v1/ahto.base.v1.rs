@@ -116,6 +116,13 @@ pub struct GetInfoResponse {
     pub spill_cap_hits: i32,
     #[prost(int32, tag="22")]
     pub spill_cap_hits_last_hour: i32,
+    /// Whether every change needs the gateway's write token: it accepts calls from other
+    /// machines (allow_remote), sign-in is off and a write token is set. The served page is not
+    /// given the token there, so a client asks the person for it (the Ahto-Write header; on
+    /// /ws, the auth frame) before it offers a change. False when sign-in decides, when the
+    /// gateway is local, or when it has no token.
+    #[prost(bool, tag="23")]
+    pub writes_need_token: bool,
 }
 /// BuildHealth is what one kind of background build (a search index, a code index, a
 /// warm-up) has done since the process started. It carries no error text, path or size.
