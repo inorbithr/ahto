@@ -131,6 +131,9 @@ const (
 	EventUsage      = "usage"       // tokens and cost so far
 	EventError      = "error"       // the run failed
 	EventDone       = "done"        // the run ended; Text holds the final answer
+	// EventCancelled says the run was stopped on request (CancelRun); Text is why. It comes
+	// after the patch event, if any, and before EventDone.
+	EventCancelled = "cancelled"
 	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
 	// EventDone, by a run dispatched to a peer (RFC 0030).
 	EventPatch = runs.KindPatch
@@ -177,6 +180,9 @@ type Patch struct {
 	runs.Patch
 	// Diff is the diff as git diff --binary writes it; nil when Truncated.
 	Diff []byte
+	// Partial is set when the run was stopped by CancelRun: the diff is what the agent had
+	// written then, and may hold a half-written file.
+	Partial bool
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.

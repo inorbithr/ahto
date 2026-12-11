@@ -72,9 +72,10 @@ const (
 	// RunEventDispatched names who dispatched a run here (RFC 0030): the caller's person
 	// and the run's id in the caller's run table.
 	RunEventDispatched = "dispatched"
-	// RunEventLateFinish is how a run ended after it was marked lost: its lease ran out
-	// while it still ran (the machine slept, or the clock jumped). Lost is final, so the
-	// row stays lost, and this event keeps the outcome.
+	// RunEventLateFinish is how a run ended after it was marked lost or cancelled: its
+	// lease ran out while it still ran (the machine slept, or the clock jumped), or the stop
+	// was recorded first. Both are final, so the row stays as it is, and this event keeps
+	// the outcome.
 	RunEventLateFinish = "late_finish"
 	// RunEventRefusedPaths lists the paths a run's patch changed outside the edit paths
 	// the run declared (Task.EditPaths); the patch event still carries every file.
@@ -124,12 +125,22 @@ type recorder struct {
 	// noDiff keeps the run's diff out of the table: a peer's own row of a dispatched run
 	// holds none, the caller's row does.
 	noDiff bool
+	// live is the run's entry in the registry CancelRun reads (hold); nil for a run no one
+	// can cancel here (a dispatched run's row on its peer).
+	live   *liveRun
+	person string
+	active *activeRuns
 }
 
 // hold ties the recorder to the caller it serves (h from start).
 func (r *recorder) hold(h *hold) {
 	if r != nil && h != nil {
 		r.reader, r.onEnd, r.life = h.reader, h.release, h.life
+		if h.cancel != nil {
+			r.live = &liveRun{id: r.id, person: r.person, cancel: h.cancel}
+			h.live = r.live
+			r.active.add(r.live)
+		}
 	}
 }
 
@@ -148,7 +159,7 @@ func (s *Server) begin(ctx context.Context, n runs.New, peer, model string) (*re
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "run table: %v", err)
 	}
-	rec := &recorder{st: st, cfg: s.runs, id: r.ID, peer: peer}
+	rec := &recorder{st: st, cfg: s.runs, id: r.ID, peer: peer, person: n.StartedBy, active: &s.active}
 	if _, err := st.Assign(ctx, r.ID, peer, s.runs.Lease); err != nil {
 		// No peer will take it later: end the row rather than leave it queued for ever.
 		_, ferr := st.Transition(ctx, r.ID, runs.Change{
@@ -179,9 +190,18 @@ func (r *recorder) refused(err error) {
 		return
 	}
 	_, err = r.st.Transition(context.Background(), r.id, runs.Change{
-		From: runs.Assigned, To: runs.Failed, Peer: r.peer, ExitCode: runs.NoExitCode, Error: err.Error(),
+		From: runs.Assigned, To: r.endedBy(), Peer: r.peer, ExitCode: runs.NoExitCode, Error: err.Error(),
 	})
 	r.log(err)
+}
+
+// endedBy is the state a run that never started ends in: cancelled when a cancel was asked
+// for, else failed.
+func (r *recorder) endedBy() runs.State {
+	if r.live.settle() {
+		return runs.Cancelled
+	}
+	return runs.Failed
 }
 
 // declined ends a run the peer it was assigned to refused: the refusal puts it back in
@@ -194,7 +214,7 @@ func (r *recorder) declined(err error) {
 	_, rerr := r.st.Refuse(bg, r.id, r.peer, err.Error())
 	r.log(rerr)
 	_, ferr := r.st.Transition(bg, r.id, runs.Change{
-		From: runs.Queued, To: runs.Failed, ExitCode: runs.NoExitCode, Error: err.Error(),
+		From: runs.Queued, To: r.endedBy(), ExitCode: runs.NoExitCode, Error: err.Error(),
 	})
 	r.log(ferr)
 }
@@ -243,7 +263,27 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			code    *int
 			patch   *Patch
 			tools   runs.Usage // the tool calls, counted from the events as they pass
+			// cancelText is why the run was stopped, from the cancelled event the peer or
+			// this loop made; cancelSent is whether a client has had that event.
+			cancelText string
+			cancelSeen bool
 		)
+		// cancelled says whether the run was stopped on request: CancelRun took it, or the
+		// peer ended it with a cancelled event.
+		// settle makes the cancel final, so a stop that hears "ended first" later cannot take it
+		// back after this run recorded it (liveRun.settle).
+		cancelled := func() bool { return r.live.settle() || cancelSeen }
+		// sendCancelled lets the client have the cancelled event once, before done.
+		sendCancelled := func() {
+			if cancelSeen {
+				return
+			}
+			cancelSeen, cancelText = true, cmp.Or(cancelText, "the run was stopped on request")
+			select {
+			case out <- Event{Kind: EventCancelled, Text: cancelText, Time: time.Now()}:
+			case <-reader.Done():
+			}
+		}
 		var expire <-chan time.Time
 		if r.life > 0 {
 			tm := time.NewTimer(r.life)
@@ -300,8 +340,14 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			case EventError:
 				errText = e.Text
 				e.Seq = r.add(bg, EventError, e.Text)
+			case EventCancelled:
+				cancelSeen, cancelText = true, e.Text
+				e.Seq = r.add(bg, EventCancelled, e.Text)
 			case EventDone:
 				answer, code = e.Text, e.ExitCode
+				if r.live.settle() {
+					sendCancelled() // the client has the cancel before the end
+				}
 			}
 			select {
 			case out <- e:
@@ -310,6 +356,12 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		}
 		close(stop)
 		renew.Wait()
+		if r.live.settle() {
+			sendCancelled()
+		}
+		if note := r.live.noteText(); note != "" {
+			r.add(bg, EventCancelled, note)
+		}
 		if answer != "" {
 			r.add(bg, RunEventAnswer, answer)
 			r.log(r.st.SetAnswer(bg, r.id, answer, r.cfg.MaxAnswer))
@@ -338,6 +390,9 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			}
 		}
 		switch {
+		case cancelled():
+			// Stopped on request: the row keeps the usage, the answer and the patch so far.
+			c.To, c.Reason, c.ExitCode = runs.Cancelled, cmp.Or(cancelText, "the run was stopped on request"), runs.NoExitCode
 		case errText != "":
 			c.To, c.Error, c.ExitCode = runs.Failed, errText, runs.NoExitCode
 			if code != nil {
@@ -348,7 +403,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		}
 		_, err := r.st.Transition(bg, r.id, c)
 		var refused *runs.TransitionError
-		if errors.As(err, &refused) && refused.From == runs.Lost {
+		if errors.As(err, &refused) && (refused.From == runs.Lost || refused.From == runs.Cancelled) {
 			r.add(bg, RunEventLateFinish, lateFinish(c))
 			return
 		}
@@ -410,6 +465,9 @@ func PatchText(p *Patch) string {
 	}
 	if p.ListsCut {
 		b.WriteString("\nsome lists are cut at their cap")
+	}
+	if p.Partial {
+		b.WriteString("\npartial: the run was stopped, so a file may be half written")
 	}
 	return b.String()
 }

@@ -234,8 +234,9 @@ pub struct AskResponse {
 /// Event is one thing an agent did.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
-    /// state, text, delta, tool_call, tool_result, usage, patch, error or done. A state
-    /// event comes first on Run, before the agent has said anything; Ask leaves it out.
+    /// state, text, delta, tool_call, tool_result, usage, patch, error, cancelled or done. A
+    /// cancelled event (text: why) says the run was stopped by CancelRun; it follows the patch
+    /// event and comes before done. A state event comes first on Run, before the agent has said anything; Ask leaves it out.
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
     /// The text of a text, delta, error or done event.
@@ -320,6 +321,43 @@ pub struct Patch {
     /// the diff still holds every change.
     #[prost(bool, tag="9")]
     pub lists_cut: bool,
+    /// Whether the run was stopped by CancelRun: the diff is what the agent had written when
+    /// it was stopped, and may hold a half-written file.
+    #[prost(bool, tag="10")]
+    pub partial: bool,
+}
+/// CancelRunRequest is the input of CancelRun.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelRunRequest {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// CancelRunResponse is the output of CancelRun.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CancelRunResponse {
+    /// The run as it is after the call: its state, running while the stop is under way.
+    #[prost(message, optional, tag="1")]
+    pub run: ::core::option::Option<Run>,
+    /// Whether the stop is under way: the run is still running and the partial collect has not
+    /// ended. running with stopping true means wait; cancelled with stopping false means done.
+    /// A run that was already final comes back unchanged with stopping false.
+    #[prost(bool, tag="2")]
+    pub stopping: bool,
+}
+/// CancelDispatchRequest is the input of CancelDispatch.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelDispatchRequest {
+    /// The run's id in this peer's own run table, from the first message of Dispatch.
+    #[prost(string, tag="1")]
+    pub run_id: ::prost::alloc::string::String,
+    /// The run's id in the caller's run table (DispatchRequest.caller_run_id).
+    #[prost(string, tag="2")]
+    pub caller_run_id: ::prost::alloc::string::String,
+}
+/// CancelDispatchResponse is the output of CancelDispatch.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelDispatchResponse {
 }
 /// DispatchRequest is the input of Dispatch.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -410,8 +448,9 @@ pub struct Run {
     /// dispatched run went to.
     #[prost(string, tag="3")]
     pub peer: ::prost::alloc::string::String,
-    /// queued, assigned, running, finished, failed or lost. Lost means the server stopped
-    /// or restarted while it ran, or its lease ran out.
+    /// queued, assigned, running, finished, failed, lost or cancelled. Lost means the server
+    /// stopped or restarted while it ran, or its lease ran out; cancelled means CancelRun
+    /// stopped it, and it keeps what it had (the answer so far, the partial patch).
     #[prost(string, tag="4")]
     pub state: ::prost::alloc::string::String,
     /// When it was made.
@@ -509,7 +548,8 @@ pub struct RunEvent {
     #[prost(message, optional, tag="3")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
     /// state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
-    /// what the agent did; late_finish for how a run ended after it was marked lost.
+    /// what the agent did; cancel for a CancelRun request; late_finish for how a run ended after it
+    /// was marked lost or cancelled.
     #[prost(string, tag="4")]
     pub kind: ::prost::alloc::string::String,
     /// The states of a state event: from is empty for the first.
