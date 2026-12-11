@@ -1940,3 +1940,13 @@ Found (main `0e442f4d`): `Run` (`agent.proto`) and the `runs` table had `cost_us
 Decided and built: `bool cost_known = 30` on `Run` (an added field, not a breaking change); a `cost_known` column on `runs` (migration 00019); `runs.Usage.CostKnown` written with the final usage and read by `scanRun`, returned by `runPB` and exposed in `runs`, `run_changes` and `run_summary`. The honest default for a row from before the column: `cost_usd > 0` reads known, a cost of 0 or none reads unknown (never "free"); Down drops the column. The two hand conversions of `Usage` named above are folded into one `usageFromPB` beside `usagePB` in `src/agent/service.go`. Tests: `TestMigration00019RunCostKnown` (populated database, up and down), `TestUsageCostKnownStored`, `TestDispatchUsageForwardedAndStored` and `TestDispatchUnknownPriceStoredUnknown` (stored row, GetRun, ListRuns).
 
 Not done: the web UI still prints the number; showing "unknown" for `cost_known` false follows in the UI lane.
+
+## Update 2026-12-12: the debugger shows cost unknown (UI half of part D)
+
+Asked: the debugger's run usage printed `$0.00` for a run whose price the gateway does not know; #1514 adds `bool cost_known = 30` to `Run`.
+
+Found (main `b4541341`): the gateway marshals every REST answer with `transcode.ToJSON`, which uses `UseProtoNames` and `EmitUnpopulated` (`src/protocol/transcode/bind.go`), so a false `cost_known` is written as `false`; only the sparse MCP answers prune it, and a gateway without #1514 sends no field. The only print site of a cost is the run page's usage rows (`usageRows` in `ui/app/src/views/debugger.tsx`); the Runs list and Home show no cost.
+
+Decided and built: one rule, `runCostKnown` in `ui/app/src/debug.ts`: known when `cost_known === true`; when the field is absent, known only if `cost_usd > 0`; otherwise unknown. `runUsage` carries it as `costKnown` and `costText` prints either the dollars or a muted "cost unknown". Test in `ui/app/test/debug.test.ts`.
+
+Not proven: against a live gateway; the demo has no runs table.

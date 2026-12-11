@@ -974,6 +974,8 @@ export type AgentRun = {
   output_tokens?: string | number;
   cached_tokens?: string | number;
   cost_usd?: number;
+  /** Whether the gateway knows the price (RFC 0030 part D). A gateway before it sends no such field. */
+  cost_known?: boolean;
   turns?: number;
   /** The tool calls the run made and how many failed, set when it ends. An older gateway sends neither, and
    *  0 means none or not reported. */
@@ -1285,9 +1287,12 @@ export const int = (s: string | number | null | undefined) => {
 
 /** What a run used, or null when it reported nothing: a run still open, a run made before the gateway kept
  *  usage, or an agent that sends none. */
-export type RunUsage = { input: number; output: number; cached: number; cost: number; turns: number; tools: number; failed: number };
+export type RunUsage = { input: number; output: number; cached: number; cost: number; costKnown: boolean; turns: number; tools: number; failed: number };
+/** The one rule for whether a run's price is known: the gateway says so with cost_known; a gateway or a row
+ *  without the field reads known only when it carries a cost above 0, so a 0 never passes for a price. */
+export const runCostKnown = (r: AgentRun): boolean => (typeof r.cost_known === "boolean" ? r.cost_known : int(r.cost_usd) > 0);
 export const runUsage = (r: AgentRun): RunUsage | null => {
-  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), turns: int(r.turns), tools: int(r.tool_calls), failed: int(r.failed_tool_calls) };
+  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), costKnown: runCostKnown(r), turns: int(r.turns), tools: int(r.tool_calls), failed: int(r.failed_tool_calls) };
   return u.input || u.output || u.cached || u.cost || u.turns || u.tools || u.failed ? u : null;
 };
 
@@ -1297,6 +1302,10 @@ export const toolsText = (u: RunUsage | null): { text: string; failed: string } 
 
 /** A cost in US dollars: cents, or four places under a cent so a cheap run does not read as $0.00. */
 export const usdText = (usd: number) => `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;
+
+/** A run's cost for a cell: the dollars when the price is known, else "cost unknown" (never "$0.00"). */
+export const costText = (u: RunUsage): { text: string; known: boolean } =>
+  u.costKnown ? { text: usdText(u.cost), known: true } : { text: "cost unknown", known: false };
 
 /** An RFC 3339 time in microseconds since the epoch, keeping the fraction Date.parse drops past the
  *  millisecond. NaN when it does not parse. */
