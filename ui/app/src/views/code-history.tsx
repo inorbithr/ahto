@@ -144,7 +144,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                         after={
                           <a
                             href={href}
-                            className="text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
+                            className="hit text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
                             title={c.commit}
                           >
                             {short(c.commit)}

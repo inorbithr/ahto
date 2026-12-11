@@ -6002,6 +6002,21 @@ At 390 px a measure of every input, select and textarea on 24 routes found nine 
 
 The same row (an avatar, the subject as a link, a meta line with a `PersonName`) was written out in `code-history.tsx` and twice in `lenses.tsx` (`CommitList` and `OverviewSide`'s Lately panel). They are now `CommitRow` in `parts.tsx`, beside `Avatar` and `PersonName`; each list passes its own row, subject and meta classes (spacing and type size differ), so the DOM and the classes are the ones each list had. `FunctionRow` wrote the trigger cell (words over identifier) twice, for built-in and user functions; both are `TriggerCell` in `functions.tsx`. Home's Lately panel (`home-panels.tsx`) was left as it is: its whole row is one link with the author as plain text, because `PersonName` is a button and a button inside a link is invalid, so folding it would change the markup or the behaviour. Proved by comparing every element's tag and box under the app root before and after, at 390 and 1440 px, on Home, the overview lens (with and without a path), the history, the commit list and Functions: 0 differences on 13 of 14 page views; the one difference is the width of a "last run" time label on Functions at 1440 px, which reads the clock and sits in a cell this change does not touch. Page scroll width unchanged on every route.
 
+#### Follow-up 2026-12-12: code line numbers and WCAG 2.5.8 (issue 1478)
+
+**Measured.** On main at 468b2436, on 2026-12-12: 29 routes at 390 and 1440 px, two runs each, keeping only what both runs saw. Before the work started there were 704 non-exempt targets under 24 px at 390. Now there are 17 at 390 and 18 at 1440. All of them are code line numbers (the `<a>` in `views/code-file.tsx` with `onClick=pick(n)`, 55.5 x 20 px, one per code line at a 20 px pitch; 17 on one file's first screen at each width), except one commit sha link at 1440 (69.4 x 23.3 px in `views/code-history.tsx`, a neighbour inside 24 px), which this change fixes with the shared `hit` utility (27.3 px high, nothing moves, scroll width unchanged).
+
+**The choice.** The gutter keeps the 20 px code line height. That is a product decision for dense code: making each line 24 px would make every code view 20% taller.
+
+**Our reading of WCAG 2.5.8** (WCAG 2.2, Understanding document updated 16 November 2026). The Inline exception covers a target "in a sentence or its size is otherwise constrained by the line-height of non-target text". A line number's height is set by the line height of the code beside it, and the Understanding document gives readability-driven line height as the reason for the exception. Its examples are all prose, so this is our reading, not a settled case. We do not claim the Equivalent exception: only the line-number link selects a line (shift-click for a range). The code row has no handler, and editing the URL range is not an equivalent control.
+
+**Options not taken.**
+
+1. A 24 px hit area on a 20 px pitch would overlap the next line's target, so two targets would share pixels.
+2. Making the whole code row select the line on click would give an equivalent control, but it would break text selection in code.
+
+The owner can overrule this reading at the merge ask; the fix is then a 24 px line height in the code view.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.
