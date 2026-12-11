@@ -110,6 +110,7 @@ with identity on. A coding agent's MCP connection signs in through `ahto mcp-hea
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
 | `GET /v1/agents/runs/{id}/watch` | a run's events as a stream, from `after_seq` (or the `Last-Event-ID` header) to the run's end; see [Watching a run](#watching-a-run) |
+| `POST /v1/agents/runs/{id}/cancel` | stop a run and keep what it had; see [Cancelling a run](#cancelling-a-run) |
 
 The stream of `POST /v1/agents/{name}/runs` is server-sent events, one `event: message` per step with the message as JSON. Its first message is a `state` event, sent as soon as the run has an id and before the agent (or the peer) has done anything, so a client has the run id at once:
 
@@ -125,14 +126,14 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events`, `agent_watch_run` (the stream, collected into one answer like every stream on MCP), `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_watch_run` (the stream, collected into one answer like every stream on MCP), `agent_cancel_run`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs
 
 `ahto serve` records every run and ask in its run table ([configuration](configuration.md#runs)); a network admin reads it with SQL ([querying](querying.md#agent-runs)).
 Each reply carries the run's `run_id`. A run moves `queued`, `assigned` (to this node),
-`running`, then `finished` or `failed` with the exit code of a CLI agent and the error. Its
+`running`, then `finished`, `failed` or `cancelled` with the exit code of a CLI agent and the error. Its
 events are the state changes, the prompt, each tool call and tool result the agent reports,
 the tokens it used, and the answer.
 
@@ -239,6 +240,50 @@ What the table keeps, per run, for `runs.keep` (`kept_until` on every run says u
   the run's own tokens (the model key, the gateway route token and the session) are masked
   in it; it is not scanned for other secrets, so a secret that is in the repository, or that
   the agent wrote into a file, stays in it. Keep the table's access as tight as the repository's.
+
+### Cancelling a run
+
+`CancelRun` (`POST /v1/agents/runs/{id}/cancel`, gRPC `CancelRun`, MCP tool `agent_cancel_run`) stops a run
+and ends it `cancelled`, a final state that keeps what the run had: its events, its usage and the answer so
+far, and for a run on a peer the patch of what the agent had written. It answers at once with the run and
+`stopping`: `running` with `stopping: true` means the stop is under way, `cancelled` with `stopping: false`
+means done. Watch the run (`WatchRun`, or the stream of `Run`) for the end: the last row is the `state` row to
+`cancelled`, and the `Run` stream has a `cancelled` event before `done`. The call needs the rights of `GetRun`: you
+cancel the runs you started, an admin (or a gateway with identity off) any run, and another person's run, an
+unknown run and a run this gateway does not run and that is not final answer `NOT_FOUND` (`run_not_found`).
+It is a write, so it takes an `Idempotency-Key`. It is not a stream and has no long-lived option.
+
+- A run here (`dir`, or `keep_running`) is stopped by ending its context: the agent stops, the row ends
+  `cancelled`. A run in its own folder has no patch.
+- A run on a peer is stopped through the peer. The caller's gateway calls `CancelDispatch` there, as the same
+  person; the peer kills the agent's command in the sandbox (not the run), collects what it had written exactly
+  as for a finished run (`git add -A`, the diff against the base, the file list), sends it as a `patch` event
+  with `partial: true` (a file may be half written), then `cancelled` and `done`, and destroys the sandbox after
+  the copy-out. The caller keeps the patch and its diff on the row (`GetRun`), like any run's. If the collect
+  fails, the run still ends `cancelled`, with no patch, and the `cancelled` event says why.
+- A stop that arrives before the agent started (while the tree is made, the sandbox boots or the files are
+  copied in) ends the setup at once: the run ends `cancelled` with no patch, as there is nothing to collect.
+- The collect after a stop has its own bound of 30 seconds for the whole step (the diff, the file list and the
+  copies out), not the 5 minutes of a finished run: a guest that stalls it cannot hold the run in `running`.
+  Past the bound the run ends `cancelled` with no patch, and the `cancelled` event says the patch was not kept.
+- A peer that does not answer `CancelDispatch` within 15 seconds is cut off: the call to it is closed, which stops
+  the run there and destroys the sandbox as when a caller leaves, and the row ends `cancelled` with an event
+  "the partial patch was not kept: the peer did not answer".
+- Asking again is safe. A run already `cancelled`, `finished`, `failed` or `lost` comes back unchanged with
+  `stopping: false`; a second request while the stop is under way answers `stopping: true` and asks the peer
+  nothing twice. If the run ends by itself first (the peer answers `dispatch_not_found`), the cancel is taken
+  back and the run keeps its own end, unless the caller's gateway had already recorded the run as cancelled; a
+  cancel that arrives after the run's end was recorded as not cancelled changes nothing. A `cancel` row in the run's events records who asked.
+- A caller that ends its `Run` call without `CancelRun` and without `keep_running` still stops the run, and it
+  ends `failed`, as before.
+
+The `cancelled` state needs the run table's migration `run_cancelled`, which rebuilds the table without its
+state CHECK; every row and column is kept. Rolling it back (Down) turns every `cancelled` run into `failed`
+and puts the CHECK back; nothing else in a row changes.
+
+`CancelDispatch` (`POST /v1/agents/dispatch/{run_id}/cancel`) is the peer's side, for a signed-in admin of the
+network. It finds the run by the caller's person and run id, so another person's run is `NOT_FOUND`
+(`dispatch_not_found`).
 
 ## Run on another peer
 

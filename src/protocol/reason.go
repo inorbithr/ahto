@@ -36,3 +36,14 @@ func ReasonStatus(code codes.Code, reason, msg string, md map[string]string) err
 	}
 	return st.Err()
 }
+
+// Reason is the ErrorInfo reason of err, or "" when err is not a status that carries one:
+// what a program reads from a failed call instead of its message.
+func Reason(err error) string {
+	for _, d := range status.Convert(err).Details() {
+		if ei, ok := d.(*errdetails.ErrorInfo); ok {
+			return ei.GetReason()
+		}
+	}
+	return ""
+}

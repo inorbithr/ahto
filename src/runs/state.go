@@ -8,7 +8,7 @@ import (
 // State is where a run is.
 type State string
 
-// The states of a run. Finished, Failed and Lost are final.
+// The states of a run. Finished, Failed, Lost and Cancelled are final.
 const (
 	Queued   State = "queued"   // waiting for a peer
 	Assigned State = "assigned" // handed to a peer, which has not started it
@@ -16,10 +16,13 @@ const (
 	Finished State = "finished" // it ended well
 	Failed   State = "failed"   // it ended with an error
 	Lost     State = "lost"     // its lease ran out, or its peer no longer runs it
+	// Cancelled is a run stopped on request (agent.CancelRun). It keeps what the run had:
+	// the answer so far and the partial patch.
+	Cancelled State = "cancelled"
 )
 
 // States are every state, in the order a run moves through them.
-var States = []State{Queued, Assigned, Running, Finished, Failed, Lost}
+var States = []State{Queued, Assigned, Running, Finished, Failed, Lost, Cancelled}
 
 // transitions is the one table of the moves a run may make. Every other move is
 // refused, and nothing leaves a final state.
@@ -33,6 +36,10 @@ var transitions = []struct{ From, To State }{
 	{Running, Finished}, // it ended well
 	{Running, Failed},   // it ended with an error
 	{Running, Lost},     // the lease ran out, or the peer does not run it
+	// A stop on request ends a run wherever it is before it ends by itself.
+	{Queued, Cancelled},
+	{Assigned, Cancelled},
+	{Running, Cancelled},
 }
 
 // Allowed says whether a run may move from one state to another.
@@ -46,7 +53,7 @@ func Allowed(from, to State) bool {
 }
 
 // Final says whether s is a state a run never leaves.
-func (s State) Final() bool { return s == Finished || s == Failed || s == Lost }
+func (s State) Final() bool { return s == Finished || s == Failed || s == Lost || s == Cancelled }
 
 // Live says whether s holds a lease: assigned or running.
 func (s State) Live() bool { return s == Assigned || s == Running }

@@ -696,6 +696,24 @@ func TestKeyedMethod(t *testing.T) {
 	}
 }
 
+// CancelRun changes a run's state, so it is a keyed write: a retry with the same
+// Idempotency-Key is answered from the record and stops nothing twice. CancelDispatch is
+// the same write between two gateways. The reads of runs are not keyed.
+func TestCancelRunIsKeyed(t *testing.T) {
+	want := map[string]bool{"agent_cancel_run": true, "agent_cancel_dispatch": true, "agent_get_run": false, "agent_watch_run": false}
+	for _, rpc := range CatalogRpcs() {
+		if k, ok := want[rpc.Tool]; ok {
+			if keyed(rpc) != k {
+				t.Errorf("%s: keyed %v, want %v", rpc.Tool, keyed(rpc), k)
+			}
+			delete(want, rpc.Tool)
+		}
+	}
+	for tool := range want {
+		t.Errorf("%s is not in the catalog", tool)
+	}
+}
+
 // key_ttl shorter than ttl would forget a key while its answer is still kept, and the call
 // could run twice; load refuses it.
 func TestIdempotencyKeyTTLAtLeastTTL(t *testing.T) {
