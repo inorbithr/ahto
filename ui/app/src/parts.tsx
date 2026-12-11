@@ -498,7 +498,6 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
   );
 }
 
-/** A page's empty, loading or error line. */
 /** The muted link with an arrow at the top of a detail page, back to its list ("Functions", "Agent runs"). `className`
  *  adds to it, for the shared `hit` area where the next target is 24 px away. */
 export function Back({ href, text, className }: { href: string; text: string; className?: string }) {
@@ -510,6 +509,7 @@ export function Back({ href, text, className }: { href: string; text: string; cl
   );
 }
 
+/** A page's empty, loading or error line. */
 export const Note = ({ children }: { children: ReactNode }) => <div className="text-muted-foreground px-4 py-10 text-center text-[13px]">{children}</div>;
 
 /** A page's title block: a small eyebrow, the title, one line on what it is; `aside` sits right. */
