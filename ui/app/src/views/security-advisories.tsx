@@ -161,14 +161,18 @@ export function AdvisoryRows({ rows, hash, empty }: { rows: readonly Advisory[];
         const sev = severityKey(a.severity);
         return (
           <li key={a.id}>
-            <a href={advisoryHref(hash, a.id)} className="hover:bg-muted/40 flex items-center gap-3 px-3.5 py-2 transition-colors">
-              <SevBadge sev={sev} score={a.score} />
+            <a href={advisoryHref(hash, a.id)} className="hover:bg-muted/40 flex items-center gap-2 px-3.5 py-2 transition-colors sm:gap-3">
+              {/* one width for the severity, so the id starts at the same x on every row */}
+              <span className="flex w-12 shrink-0 sm:w-[5.5rem]">
+                <SevBadge sev={sev} score={a.score} short />
+              </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-mono text-[12px] font-medium">{a.id}</span>
+                {/* an id is never cut: it keeps its width, and the KEV mark drops under it when the two do not fit */}
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-mono text-[12px] font-medium whitespace-nowrap">{a.id}</span>
                   {a.kev ? <KevMark short /> : null}
                 </span>
-                <span className="text-muted-foreground truncate text-[11.5px]">{a.summary || what(a) || "No summary"}</span>
+                <span className="text-muted-foreground line-clamp-2 text-[11.5px]">{a.summary || what(a) || "No summary"}</span>
               </span>
               <span className="flex w-16 shrink-0 justify-end">
                 <Epss epss={a.epss} percentile={a.epssPercentile} />

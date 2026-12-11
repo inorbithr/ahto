@@ -12,8 +12,8 @@ import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar, KeyHint, Seg, useDebounced, useHashQuery } from "../parts.tsx";
-import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
+import { Avatar, KeyHint, Seg, useDebounced, useHashQuery, useMedia } from "../parts.tsx";
+import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useRepos } from "./code.tsx";
 import { CHIP, useLake } from "./lake.tsx";
@@ -366,6 +366,7 @@ const FIELD = "bg-background focus-within:border-foreground/40 focus-within:ring
  *  the questions to try sit below it. */
 export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: string }) {
   const { canAsk } = useAgentAvailability();
+  const narrow = useMedia("(max-width: 39.99rem)");
   // Until a person focuses or types in the card, the sides follow what is known; after that the answer of that
   // moment is kept, so the card never swaps sides under their hands.
   const [frozen, setFrozen] = useState<boolean>();
@@ -430,7 +431,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
                   else (e.target as HTMLInputElement).blur();
                 } else onKey(e);
               }}
-              placeholder="Search files, people and repositories, or ask a question"
+              placeholder={searchPlaceholder(narrow)}
               aria-label="Search the lake"
               role="combobox"
               aria-expanded={shown}

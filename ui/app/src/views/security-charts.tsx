@@ -26,12 +26,13 @@ export const SEV_COLOR: Record<SeverityKey, string> = {
 // ── Severity ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A severity's badge: its swatch and its name. */
-export function SevBadge({ sev, score, notCounted }: { sev: SeverityKey; score?: number; notCounted?: boolean }) {
+export function SevBadge({ sev, score, notCounted, short }: { sev: SeverityKey; score?: number; notCounted?: boolean; short?: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap" title={notCounted ? "Set aside: not counted" : undefined}>
       {/* a set-aside finding has a hollow swatch: the severity is real, the finding is not counted */}
       <span className="size-2.5 shrink-0 rounded-[3px]" style={notCounted ? { border: `1.5px solid ${SEV_COLOR[sev]}` } : { background: SEV_COLOR[sev] }} />
-      <span className={cn(sev === "unknown" || sev === "none" || notCounted ? "text-muted-foreground" : "text-foreground")}>{SEVERITY_TEXT[sev]}</span>
+      {/* `short`: at phone width the word gives way to the swatch and the score (the word stays for a screen reader) */}
+      <span className={cn(sev === "unknown" || sev === "none" || notCounted ? "text-muted-foreground" : "text-foreground", short && "max-sm:sr-only")}>{SEVERITY_TEXT[sev]}</span>
       {score !== undefined ? <span className="text-muted-foreground font-mono tabular-nums">{score.toFixed(1)}</span> : null}
     </span>
   );
