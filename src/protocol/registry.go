@@ -34,7 +34,6 @@ import (
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
-	"github.com/inorbithr/ahto/src/safego"
 )
 
 const (
@@ -227,7 +226,9 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		g.cancel()
 		return nil, err
 	}
-	safego.Go("request record prune", func() { g.rec.pruneEvery(g.ctx) })
+	// A plain goroutine, not safego: safego links the restart log, the redactor and the git
+	// package into the light build (+12 MB). pruneEvery recovers its own panic.
+	go g.rec.pruneEvery(g.ctx)
 	g.passthru = g.newPassthrough()
 
 	// The local services run in this process, on a listener that lives in memory. The

@@ -449,6 +449,11 @@ func writeTokenOf(c *Caller) string {
 
 // pruneEvery prunes the record at start and every hour until ctx ends.
 func (r *recordStore) pruneEvery(ctx context.Context) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.log.Error().Interface("panic", p).Msg("request record: prune stopped")
+		}
+	}()
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
