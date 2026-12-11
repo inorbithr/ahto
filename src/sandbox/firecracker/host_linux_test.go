@@ -39,10 +39,11 @@ type fakeBackend struct {
 	// hang, when set, makes close wait for it to be closed: a host that cannot stop.
 	hang  chan struct{}
 	kills atomic.Int32 // calls of killAll
+	kerr  error        // what killAll returns
 }
 
 // killAll is what the host asks of a backend when its stop ran out of time.
-func (b *fakeBackend) killAll() { b.kills.Add(1) }
+func (b *fakeBackend) killAll() error { b.kills.Add(1); return b.kerr }
 
 func (b *fakeBackend) create(_ context.Context, spec sandbox.Spec, relay relayFunc) (hosted, error) {
 	b.mu.Lock()
@@ -901,6 +902,7 @@ func TestHostStopGivesUpAtTheBound(t *testing.T) {
 	th := startTestHost(t, os.Getuid(), 0)
 	th.be.mu.Lock()
 	th.be.hang = hang
+	th.be.kerr = errors.New("cgroup stays populated")
 	th.be.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -921,6 +923,10 @@ func TestHostStopGivesUpAtTheBound(t *testing.T) {
 	th.done <- nil // which expects a clean stop; this one is the test's subject
 	if err == nil || !strings.Contains(err.Error(), "did not stop within") {
 		t.Fatalf("the host returned %v, want an error naming the bound", err)
+	}
+	// A kill that failed is not reported as done.
+	if !strings.Contains(err.Error(), "killing its sandboxes' processes failed") || strings.Contains(err.Error(), "processes were killed") {
+		t.Fatalf("the host reported a failed kill as clean: %v", err)
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("the host gave up after %s, the bound here is %s", took, hostStopTimeout)

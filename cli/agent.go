@@ -366,7 +366,7 @@ func withAgents(ctx context.Context, cmd *ucli.Command, fn func(context.Context,
 func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
 	addr := gatewayTarget(cfg, cmd)
-	err := callGateway(ctx, cfg, addr, true, newClient, fn)
+	err := callGateway(ctx, cfg, addr, true, "", newClient, fn)
 	if status.Code(err) == codes.Unavailable {
 		return dialFailed(addr, err)
 	}
@@ -377,25 +377,34 @@ func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(g
 // loopback write token and signs in as signInLocal says, then calls fn with the client
 // newClient makes for the connection. The error is fn's or the sign-in's as it is, for the
 // caller to word.
-func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn bool, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
-	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile)
+func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn bool, writeToken string, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
+	// A loopback gateway with identity off asks a write for its write token; with identity
+	// on it is ignored and never forwarded. The token goes on every call of the connection
+	// (gatewayConn's interceptors), as it went on every call of the context before. writeToken is the
+	// one the caller has (the admin gateway's); a signed-in call to loopback reads its own.
+	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile, callWriteToken(cfg, addr, signIn, writeToken))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
 	if signIn {
-		if protocol.LoopbackAddr(addr) {
-			// A loopback gateway with identity off asks a write for its write token; with
-			// identity on it is ignored and never forwarded.
-			if t, _ := resolveWriteToken(cfg, false); t != "" {
-				ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
-			}
-		}
 		if ctx, err = signInLocal(ctx, cfg, conn, addr); err != nil {
 			return err
 		}
 	}
 	return fn(ctx, newClient(conn))
+}
+
+// callWriteToken is the write token a connection to addr carries: the caller's own when it
+// has one, else, for a signed-in call to a gateway on loopback, this machine's (a gateway
+// elsewhere never gets it). These are the rules that sent the token before the interceptor
+// did, unchanged.
+func callWriteToken(cfg Settings, addr string, signIn bool, own string) string {
+	if own != "" || !signIn || !protocol.LoopbackAddr(addr) {
+		return own
+	}
+	t, _ := resolveWriteToken(cfg, false)
+	return t
 }
 
 // signInLocal signs in at the gateway behind cc with this node's key when addr is on
