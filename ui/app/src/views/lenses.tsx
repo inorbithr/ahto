@@ -26,6 +26,7 @@ import { formatCode, monthOf, OVERVIEW_TABS, overviewTabAt, overviewTabHref, wit
 import { bytesText, dayText, num, plural } from "../format.ts";
 import {
   Avatar,
+  CommitRow,
   GRID,
   HOVER_PANEL,
   Note,
@@ -937,18 +938,22 @@ function CommitList({
           ) : (
             <ul className="max-h-[520px] overflow-auto">
               {rows.map((c) => (
-                <li key={c.commit} className="flex items-start gap-3 border-t px-3.5 py-2.5">
-                  <Avatar name={c.author} />
-                  <div className="min-w-0 flex-1">
-                    <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
-                      {c.subject}
-                    </a>
-                    <div className="text-muted-foreground mt-2 flex min-w-0 items-baseline font-mono text-[11.5px] whitespace-pre">
+                <CommitRow
+                  key={c.commit}
+                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                  subject={c.subject}
+                  author={c.author}
+                  title={c.subject}
+                  className="items-start gap-3 border-t px-3.5 py-2.5"
+                  subjectClassName="line-clamp-1 text-[13px] hover:underline"
+                  metaClassName="items-baseline font-mono text-[11.5px] whitespace-pre"
+                  meta={
+                    <>
                       {c.commit.slice(0, 7)} · {dayText(c.time)} · <PersonName name={c.author} at={here.repo} className="min-w-0" />
                       {c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
-                    </div>
-                  </div>
-                </li>
+                    </>
+                  }
+                />
               ))}
             </ul>
           )}
@@ -1089,18 +1094,22 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
         ) : (
           <ul className="space-y-3">
             {mine.slice(0, 5).map((c) => (
-              <li key={c.commit} className="flex items-start gap-2.5">
-                <Avatar name={c.author} size={20} />
-                <div className="min-w-0 flex-1">
-                  <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-2 text-[13px] leading-snug hover:underline">
-                    {c.subject}
-                  </a>
-                  <div className="text-muted-foreground mt-2 flex min-w-0 items-baseline text-[11.5px] whitespace-pre">
+              <CommitRow
+                key={c.commit}
+                href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                subject={c.subject}
+                author={c.author}
+                size={20}
+                className="items-start gap-2.5"
+                subjectClassName="line-clamp-2 text-[13px] leading-snug hover:underline"
+                metaClassName="items-baseline text-[11.5px] whitespace-pre"
+                meta={
+                  <>
                     <span className="font-mono">{c.commit.slice(0, 7)}</span> · <PersonName name={c.author} at={here.repo} className="min-w-0" /> · {dayText(c.time)}
                     {c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
-                  </div>
-                </div>
-              </li>
+                  </>
+                }
+              />
             ))}
           </ul>
         )}
