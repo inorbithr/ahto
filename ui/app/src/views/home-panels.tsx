@@ -75,7 +75,7 @@ export function DocsCallout() {
     <aside aria-label="Docs" className={cn(CARD, "flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3")}>
       <BookOpen aria-hidden className="size-5 shrink-0 text-[var(--brand-amber)]" />
       <div className="min-w-0 flex-1 basis-60">
-        <a href="/docs" onClick={inApp("/docs")} className="text-[14px] font-semibold hover:underline underline-offset-2">
+        <a href="/docs" onClick={inApp("/docs")} className="hit text-[14px] font-semibold hover:underline underline-offset-2">
           Read the docs
         </a>
         <p className="text-muted-foreground text-[12.5px] leading-snug">Connect a coding agent, use the CLI and call the API, with every page also as plain Markdown.</p>
@@ -192,7 +192,7 @@ const Quiet = ({ children, className }: { children: ReactNode; className?: strin
 
 /** A panel heading's link. */
 const More = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} className="hover:text-foreground shrink-0 whitespace-nowrap">
+  <a href={href} className="hit hover:text-foreground shrink-0 whitespace-nowrap">
     {children}
   </a>
 );
@@ -509,7 +509,7 @@ function PAgents() {
       title="Agents"
       description={agents.length ? `${ready} of ${agents.length} ready` : undefined}
       aside={
-        <a href={MANAGE_AGENTS} className="hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Settings › Agents turns agents on, keys and tests them">
+        <a href={MANAGE_AGENTS} className="hit hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Settings › Agents turns agents on, keys and tests them">
           <Settings2 className="size-3.5" /> Manage
         </a>
       }

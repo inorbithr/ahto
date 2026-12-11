@@ -1458,7 +1458,7 @@ function RepoRow({
           <a
             href={overviewOf(r.repo)}
             onClick={(e) => e.stopPropagation()}
-            className="min-w-0 truncate font-semibold hover:underline"
+            className="hit min-w-0 truncate font-semibold hover:underline"
           >
             {shortName(r.repo)}
           </a>
@@ -2263,7 +2263,7 @@ function LakeStatus() {
       ) : null}
       <a
         href="#/settings?pane=about"
-        className="hover:text-foreground ml-auto"
+        className="hit hover:text-foreground ml-auto"
         title="Settings › About and system"
       >
         {info?.local

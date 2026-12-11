@@ -252,7 +252,7 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
       <tr onClick={onPick} aria-selected={selected} className={row}>
         <td className="pl-4!">
           <span className="flex flex-wrap items-center gap-1.5">
-            <a href={functionAt(f.name)} onClick={(e) => e.stopPropagation()} className="font-mono text-[12.5px] font-semibold hover:underline">
+            <a href={functionAt(f.name)} onClick={(e) => e.stopPropagation()} className="hit font-mono text-[12.5px] font-semibold hover:underline">
               {f.name}
             </a>
             <Pill>Built in</Pill>
@@ -548,7 +548,7 @@ function FunctionDetail({ name }: { name: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const f = fn.data?.f;
   const back = (
-    <a href={functionAt()} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
+    <a href={functionAt()} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
       <ArrowLeft className="size-3.5" /> Functions
     </a>
   );
