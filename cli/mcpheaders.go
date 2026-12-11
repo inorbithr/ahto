@@ -99,7 +99,7 @@ func mcpHeaders(ctx context.Context, cfg Settings, addr string, agent *identity.
 	if !protocol.LoopbackAddr(addr) {
 		return nil, fmt.Errorf("mcp-headers signs in only to a gateway on this machine, not %s: run it where the gateway and the node key are", addr)
 	}
-	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile)
+	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile, "")
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +503,7 @@ func sandboxMCP(cfg Settings, resolve func(string) (string, string, bool)) (stri
 		return "", nil
 	}
 	mint := func(ctx context.Context, repo string, ttl time.Duration) (string, func(context.Context), error) {
-		cc, err := gatewayConn(addr, "")
+		cc, err := gatewayConn(addr, "", "")
 		if err != nil {
 			return "", nil, err
 		}
