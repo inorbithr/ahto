@@ -46,7 +46,7 @@ on:
 permissions: {}
 
 env:
-  # The Linux build image: Go 1.27.4 (the version in mise.toml) on Alpine 3.24.4, the
+  # The Linux build image: Go 1.27.5 (the version in mise.toml) on Alpine 3.25.0, the
   # multi-arch index, so amd64 and arm64 runners both pull their own.
   BUILD_IMAGE: golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d
   # The clean machines the Linux archive is installed and run in.
@@ -162,14 +162,7 @@ jobs:
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_VERSION -e AHTO_BUNDLE_KEY -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
-            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
-              # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
-              apk add --no-cache build-base git mimalloc-dev
-              git config --global --add safe.directory /src
-              scripts/build.sh "$TARGET"
-              chown -R "$HOST_UID:$HOST_GID" dist src/webui/dist'
+        run: scripts/build-linux.sh "$TARGET"
       - env:
           TARGET: ${{ matrix.target }}
         run: |
