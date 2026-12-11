@@ -72,7 +72,7 @@ import { ShellEnd, ShellNav, useNow } from "../pages.tsx";
 import { menuDestinations } from "../shell-nav.ts";
 import { localStore } from "../local.ts";
 import { timeButtonName, timeNote, timeTitle } from "../time-fold.ts";
-import { Dot, EYEBROW, HOVER_PANEL, IdText, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { CommitDotRow, Dot, EYEBROW, HOVER_PANEL, IdText, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -1297,24 +1297,19 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
         {commits.length ? (
           <ol className="flex flex-col gap-3">
             {commits.map((c, i) => (
-              <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
-                <span
-                  className="mt-[5px] size-2 rounded-full"
-                  style={{ background: i ? "var(--muted-foreground)" : "var(--tone-teal)" }}
-                />
-                <a
-                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
-                  className="min-w-0 hover:underline"
-                  title={c.subject}
-                >
-                  <span className="block truncate text-[13px] font-medium">{c.subject}</span>
-                  <span className="text-muted-foreground block truncate text-[11.5px]">
+              <CommitDotRow
+                key={c.commit}
+                href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                title={c.subject}
+                dot={i ? "var(--muted-foreground)" : "var(--tone-teal)"}
+                subject={c.subject}
+                meta={
+                  <>
                     {c.author}
-                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} ·{" "}
-                    <span className="font-mono">{c.commit.slice(0, 7)}</span>
-                  </span>
-                </a>
-              </li>
+                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} · <span className="font-mono">{c.commit.slice(0, 7)}</span>
+                  </>
+                }
+              />
             ))}
           </ol>
         ) : life.data || life.error ? (
