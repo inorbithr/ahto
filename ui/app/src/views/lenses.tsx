@@ -213,7 +213,7 @@ export function Frame({
         <span>{lens}</span>
         {badge}
         {meta ? (
-          <span className="text-muted-foreground ml-auto min-w-0 truncate">
+          <span className="text-muted-foreground min-w-0 truncate max-sm:basis-full max-sm:text-[11.5px] sm:ml-auto">
             {meta}
           </span>
         ) : null}
