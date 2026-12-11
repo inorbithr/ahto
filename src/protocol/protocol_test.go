@@ -630,3 +630,30 @@ func TestHealthzVerboseBuildRecord(t *testing.T) {
 		}
 	}
 }
+
+// A quiet event stream writes a comment line now and then, so a proxy does not close it;
+// the line is not an event, and the messages still arrive (RFC 0030).
+func TestStreamHeartbeat(t *testing.T) {
+	old := heartbeatEvery
+	heartbeatEvery = 20 * time.Millisecond
+	t.Cleanup(func() { heartbeatEvery = old })
+	_, url := serve(t, Settings{})
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", url+"/v1/base/watch", strings.NewReader(`{"count":2,"interval_ms":300}`))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var beats, messages int
+	for sc := bufio.NewScanner(res.Body); sc.Scan(); {
+		switch sc.Text() {
+		case ": heartbeat":
+			beats++
+		case "event: message":
+			messages++
+		}
+	}
+	if beats == 0 || messages != 2 {
+		t.Errorf("%d heartbeats, %d messages", beats, messages)
+	}
+}

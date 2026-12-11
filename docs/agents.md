@@ -106,9 +106,10 @@ with identity on. A coding agent's MCP connection signs in through `ahto mcp-hea
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
 | `POST /v1/agents/{name}/ask` | one question, one answer |
 | `POST /v1/agents/{name}/runs` | a run that streams its steps as they happen |
-| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
+| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` (a state name, or `live` for every state that is not final) and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
+| `GET /v1/agents/runs/{id}/watch` | a run's events as a stream, from `after_seq` (or the `Last-Event-ID` header) to the run's end; see [Watching a run](#watching-a-run) |
 
 The stream of `POST /v1/agents/{name}/runs` is server-sent events, one `event: message` per step with the message as JSON. Its first message is a `state` event, sent as soon as the run has an id and before the agent (or the peer) has done anything, so a client has the run id at once:
 
@@ -158,6 +159,39 @@ gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused w
 `cap` (`person` or `gateway`), `limit` and `count`, and for the gateway cap also
 `person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
 gateway's count and both limits. A run without `keep_running` is not counted.
+
+### Watching a run
+
+`WatchRun` (`GET /v1/agents/runs/{id}/watch?after_seq=N`, gRPC `WatchRun`) streams a run from the
+run table: every event after `after_seq` (0 reads from the first), then each new one as it is
+recorded, and the stream ends clean once the run is final and its last event, the `state` event
+to `finished`, `failed` or `lost`, is sent. Use it to look at a run again after the call that
+started it left, or to watch a run that another call started. It needs the same rights as
+`GetRun`: you read the runs you started, an admin (or a gateway with identity off) reads all, and
+an unknown run, another person's run and a pruned run all answer `NOT_FOUND` with the reason
+`run_not_found`. A negative `after_seq` is `INVALID_ARGUMENT` (`after_seq_negative`); a server
+with no run table answers `UNAVAILABLE` (`no_run_table`). A run that has ended replays its rows
+and ends; an `after_seq` at or past the last row gives an empty stream, not an error.
+
+Each message is a `RunResponse` with `seq`, the event's position in the table. Over REST each
+server-sent event has an `id:` line with it, so a client that reconnects sends `Last-Event-ID`
+and a standard event-stream client resumes by itself; `after_seq` in the query wins when both
+are given. `Run` sets `seq` on the events the table keeps (a `delta`, and the first `state`
+event, are not kept: `seq` is 0), so a client that was reading `Run` can resume with the last
+`seq` it saw. A client that passes the last `seq` it processed gets every later row with no gap
+and no repeat; one that passes an older `seq` gets repeats and drops them by `seq`.
+
+What a watcher sees are the table's rows, not the first connection's live events. Rows are cut
+to 8 KiB: a reattach may see cut text where the first connection saw the whole. A cut row has
+`truncated` and `full_bytes` on its event, the length before the cut. `GetRun` returns the whole
+final answer and the diff. A tool call row carries the text the table kept (name and input),
+not the structured `tool` field, and a `patch` row its summary; the diff is in `GetRun`.
+
+While the run lives, a REST stream with nothing to say writes a comment line `: heartbeat`
+every 15 seconds, so a proxy does not close it (every server stream does this). The server
+reads the caller's rights again every 15 seconds: a person whose standing was taken back stops
+receiving rows. The stream is plain HTTP/1.1 server-sent events, chunked and flushed per event,
+and it is never compressed, whatever `Accept-Encoding` says; a test pins this.
 
 Plainly, so nobody is surprised:
 

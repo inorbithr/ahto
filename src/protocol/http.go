@@ -15,6 +15,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
@@ -281,7 +283,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 			return
 		}
 	}
-	req, err := transcode.Bind(rpc.Method.Input(), b, vars, r.URL.Query(), body)
+	query := r.URL.Query()
+	if last := r.Header.Get("Last-Event-ID"); last != "" && rpc.Streaming() && query.Get("after_seq") == "" &&
+		rpc.Method.Input().Fields().ByName("after_seq") != nil {
+		// A server-sent events client that reconnects says where it was (RFC 0030).
+		query.Set("after_seq", last)
+	}
+	req, err := transcode.Bind(rpc.Method.Input(), b, vars, query, body)
 	if err != nil {
 		writeProblem(w, FromError(invalid(err)))
 		return
@@ -321,14 +329,49 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		}
 		return flush.Flush() == nil
 	}
-	for msg := first; err == nil; msg, err = call.Recv() {
+	// The next answers are read on a goroutine, so a quiet stream still gets a comment
+	// line every heartbeatEvery: a proxy does not close an idle call, and a client sees
+	// the connection live. The goroutine ends with this call (done) or the stream.
+	type answer struct {
+		msg proto.Message
+		err error
+	}
+	next := make(chan answer)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			msg, err := call.Recv()
+			select {
+			case next <- answer{msg, err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	beat := time.NewTicker(heartbeatEvery)
+	defer beat.Stop()
+	for msg := first; err == nil; {
 		out, jerr := transcode.ToJSON(msg)
 		if jerr != nil {
 			err = jerr
 			break
 		}
-		if !send("message", out) {
+		if !sendMessage(w, flush, msg, out) {
 			return
+		}
+		for msg, err = nil, error(nil); msg == nil && err == nil; {
+			select {
+			case a := <-next:
+				msg, err = a.msg, a.err
+			case <-beat.C:
+				if _, werr := fmt.Fprint(w, ": heartbeat\n\n"); werr != nil || flush.Flush() != nil {
+					return
+				}
+			}
 		}
 	}
 	if !errors.Is(err, io.EOF) {
@@ -336,6 +379,28 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		return
 	}
 	send("end", []byte("{}"))
+}
+
+// heartbeatEvery is how often an event stream with nothing to say writes a comment line.
+var heartbeatEvery = 15 * time.Second
+
+// sendMessage writes one message event. A message with a positive int64 field seq also
+// gets an id: line of it, so a client that reconnects sends Last-Event-ID (RFC 0030).
+func sendMessage(w http.ResponseWriter, flush *http.ResponseController, msg proto.Message, data []byte) bool {
+	m := msg.ProtoReflect()
+	if f := m.Descriptor().Fields().ByName("seq"); f != nil && f.Kind() == protoreflect.Int64Kind {
+		if seq := m.Get(f).Int(); seq > 0 {
+			//nolint:gosec // G705: a number in an event stream, not HTML
+			if _, err := fmt.Fprintf(w, "id: %d\n", seq); err != nil {
+				return false
+			}
+		}
+	}
+	//nolint:gosec // G705: an event stream of protojson, not HTML
+	if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", data); err != nil {
+		return false
+	}
+	return flush.Flush() == nil
 }
 
 // WriteJSON answers body as JSON with code, and nosniff so a browser never reads it as

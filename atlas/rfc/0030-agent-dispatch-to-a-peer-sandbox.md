@@ -1718,3 +1718,56 @@ backend, so the place is always given back (`Info.Timeout` carries the agent's t
 `TestKeptRunEndsAtItsTimeLimit`, `TestKeptRunAnswerAndDiffAreThePersons`,
 `TestMigration00016OnPopulatedTable` (up on a populated table, down, up), `TestCutIsOnARuneBoundary`.
 The retention and cap facts are in docs/agents.md, section "A run that outlives its call".
+
+### Update 2026-12-11: B2 built (watch a run and reattach)
+
+What was asked: build B2 as the RFC says: `WatchRun`, `seq` on `RunResponse`, SSE `id:` and
+`Last-Event-ID`, the heartbeat, cut rows marked, SSE on plain HTTP/1.1 with no compression
+(addition 2) and the `live` filter (addition 3), on top of B1 (#1472, 870867a5).
+
+Found (origin/main 54a60f0f, 2026-12-11): B1 already gave the store `Changed()` (a
+`broadcast.Signal` woken by every write, `src/runs/store.go`), `Events(after, limit)` and the
+`truncated`/`full_bytes` columns, so `WatchRun` is a read loop over them, the pattern of
+`function.WatchRuns` (`src/function/service.go`): take the signal, read, send, wait. The
+gateway's stream already rechecks grants every 30 s (`protocol.Stream.watch`); the REST SSE writer
+(`src/protocol/http.go`) is the one writer every server stream uses and had no `id:`, no
+`Last-Event-ID` and no keep-alive.
+
+Built:
+- `proto`: `rpc WatchRun` (`GET /v1/agents/runs/{id}/watch`), `WatchRunRequest`,
+  `RunResponse.seq = 3`, `Event.truncated = 9` and `Event.full_bytes = 10`, the `live` name in
+  `ListRunsRequest.states`. Generated with `mise run proto`.
+- `src/agent/watch.go`: `WatchRun`. Per turn it takes `Changed()`, reads the run state, then the
+  events after `after_seq`, sends them, and ends when the state read was final and all events
+  are sent; the wait is the signal, a 1 s poll as a floor, and a 15 s beat that reads the
+  caller's rights again (`ownerOnly`, `readable`, as `GetRun`). `Run` sets `seq` through
+  `agent.Event.Seq`, filled by the recorder from the row it wrote.
+- Reasons `run_not_found`, `no_run_table`, `after_seq_negative` (`src/agent/runs.go`, through
+  `protocol.ReasonStatus`); `runErr` and `table()` now carry them for `GetRun`, `ListRuns` and
+  `ListRunEvents` too (same status codes as before; one more detail).
+- `src/protocol/http.go` (every gateway links it): an `id:` line on any message with a positive
+  int64 `seq` field; `Last-Event-ID` fills `after_seq` for a server stream whose input has that
+  field and whose query has none; a `: heartbeat` comment every 15 s on a quiet stream, from a
+  reader goroutine so the wait never blocks the writer. No compression was added, and the
+  stream stays chunked and flushed per event.
+- `ListRuns` `states: ["live"]` expands to every state for which `Final()` is false.
+- Docs: docs/agents.md, "Watching a run" and the REST table.
+
+Choices where the RFC left room (smallest taken): the heartbeat comment is written by the
+shared SSE writer, so `Run` and every other REST stream get it too, instead of an empty message
+only `WatchRun` sends; a `patch` row is sent as its summary text, and the diff stays in `GetRun`
+(the RFC's "with the diff, when kept" is not built: the row holds only the summary, and a second
+path to the diff would duplicate `GetRun`); a state row's event is `state.state` = the `to` state
+and `state.peer`.
+
+Proof: `TestWatchRunReattach` (a watcher attached to a live run follows it to the final state
+row; a late watcher after the caller left sees every row the first connection saw, with the same
+seq; `after_seq` resumes without repeats; past the last row is an empty clean end; the cut answer
+row is marked), `TestWatchRunRights` (another person and an unknown run are `run_not_found`,
+negative `after_seq`, standing taken back ends the stream at the next beat), `TestListRunsLive`,
+`TestWatchRunSSEPlainHTTP1` (raw HTTP/1.1, no `Accept-Encoding`: the prompt row arrives while the
+run is still waiting for the model, no `Content-Encoding`, chunked; with `gzip, zstd` offered the
+same uncompressed stream; `id:` lines; `Last-Event-ID` resumes and the query wins),
+`TestStreamHeartbeat`. Not proven live: a reattach across a real peer dispatch in a VM, and a
+proxy in front of the gateway.
+

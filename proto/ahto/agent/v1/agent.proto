@@ -83,6 +83,25 @@ service AgentService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}"};
   }
+  // Streams the events of one run from the run table, in seq order: every event after
+  // after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+  // once the run is in a final state and its last event, the state event to it, is sent.
+  // Use it to look at a run again after the call that started it ended (see keep_running
+  // on RunRequest) and to continue where you left off: pass the seq of the last message
+  // you have, or on REST send Last-Event-ID, which every message sets. The messages are
+  // the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+  // full_bytes on the event set when a row was cut: a reattach may see cut text where the
+  // first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+  // that has ended replays and ends; after_seq at or past the last event gives an empty
+  // stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+  // for an unknown run, one another person started (unless you are an admin) or one pruned;
+  // INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+  // table; otherwise the errors of ListRuns.
+  rpc WatchRun(WatchRunRequest) returns (stream RunResponse) {
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/agents/runs/{id}/watch"};
+  }
   // Lists the events of one run in order: its state changes, its tool calls and their
   // results, its usage and its end. Pass after_seq to read on from the last event you
   // have; limit defaults to 100, at most 1000. The errors of GetRun.
@@ -228,6 +247,19 @@ message RunResponse {
   Event event = 1;
   // The run's id in the run table, on every message; GetRun and ListRunEvents take it.
   string run_id = 2;
+  // The run table position of the event, when the table keeps it (a delta, and the state
+  // event that opens a run, are not kept: 0). Pass the last one to WatchRun as after_seq
+  // to read on from there; on REST it is the id: of the server-sent event.
+  int64 seq = 3;
+}
+
+// WatchRunRequest is the input of WatchRun.
+message WatchRunRequest {
+  // The run's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // Only the events with a seq above this one; 0 reads from the first. On REST the
+  // Last-Event-ID header gives it when the query has none.
+  int64 after_seq = 2;
 }
 
 // AskRequest is the input of Ask, the same as RunRequest.
@@ -294,6 +326,10 @@ message Event {
   Patch patch = 7;
   // Where the run is, on a state event.
   State state = 8;
+  // On an event WatchRun read from the run table: whether text was cut at 8 KiB, and
+  // then its length in bytes before the cut. Unset on a live event.
+  bool truncated = 9;
+  int64 full_bytes = 10;
 }
 
 // State is what a state event says: where the run is before the agent has said anything.
@@ -492,7 +528,7 @@ message RunEvent {
 message ListRunsRequest {
   // Only the runs of this agent; empty for all.
   string agent = 1;
-  // Only the runs in these states; empty for all.
+  // Only the runs in these states, or live for every state that is not final; empty for all.
   repeated string states = 2;
   // At most this many runs; 0 means 50, and more than 200 means 200.
   int32 page_size = 3;
