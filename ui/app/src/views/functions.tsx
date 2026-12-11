@@ -5,7 +5,7 @@
 // two files; a folder on this Mac is offered only when the server serves this machine alone.
 // Written for ahto on 2026-11-24. Every number comes from the server (functions.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, Play, Plus, Replace, SquareFunction, Trash2, Upload, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, Play, Plus, Replace, SquareFunction, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, READ_ONLY, RPC, useLoad } from "../api.ts";
@@ -45,7 +45,7 @@ import {
   type Param as FnParam,
 } from "../functions.ts";
 import { useNow } from "../pages.tsx";
-import { CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, ScrollStrip, Seg, Switch } from "../parts.tsx";
+import { Back, CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, ScrollStrip, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -551,11 +551,7 @@ function FunctionDetail({ name }: { name: string }) {
   const runs = useWatch(() => connectRuns(name), foldRuns, (s) => listRuns(name, s), `runs\u0000${name}`, 5000);
   const [open, setOpen] = useState<string | null>(null);
   const f = fn.data?.f;
-  const back = (
-    <a href={functionAt()} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
-      <ArrowLeft className="size-3.5" /> Functions
-    </a>
-  );
+  const back = <Back href={functionAt()} text="Functions" className="hit" />;
   if (!f)
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-7 max-sm:px-4">
