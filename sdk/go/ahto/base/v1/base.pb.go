@@ -238,8 +238,14 @@ type GetInfoResponse struct {
 	// and how many of those in the last hour.
 	SpillCapHits         int32 `protobuf:"varint,21,opt,name=spill_cap_hits,json=spillCapHits,proto3" json:"spill_cap_hits,omitempty"`
 	SpillCapHitsLastHour int32 `protobuf:"varint,22,opt,name=spill_cap_hits_last_hour,json=spillCapHitsLastHour,proto3" json:"spill_cap_hits_last_hour,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Whether every change needs the gateway's write token: it accepts calls from other
+	// machines (allow_remote), sign-in is off and a write token is set. The served page is not
+	// given the token there, so a client asks the person for it (the Ahto-Write header; on
+	// /ws, the auth frame) before it offers a change. False when sign-in decides, when the
+	// gateway is local, or when it has no token.
+	WritesNeedToken bool `protobuf:"varint,23,opt,name=writes_need_token,json=writesNeedToken,proto3" json:"writes_need_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -424,6 +430,13 @@ func (x *GetInfoResponse) GetSpillCapHitsLastHour() int32 {
 		return x.SpillCapHitsLastHour
 	}
 	return 0
+}
+
+func (x *GetInfoResponse) GetWritesNeedToken() bool {
+	if x != nil {
+		return x.WritesNeedToken
+	}
+	return false
 }
 
 // BuildHealth is what one kind of background build (a search index, a code index, a
@@ -1194,7 +1207,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xfc\x05\n" +
+	"\x0eGetInfoRequest\"\xa8\x06\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1222,7 +1235,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x06grants\x18\x13 \x03(\tR\x06grants\x121\n" +
 	"\x06builds\x18\x14 \x03(\v2\x19.ahto.base.v1.BuildHealthR\x06builds\x12$\n" +
 	"\x0espill_cap_hits\x18\x15 \x01(\x05R\fspillCapHits\x126\n" +
-	"\x18spill_cap_hits_last_hour\x18\x16 \x01(\x05R\x14spillCapHitsLastHour\"\xf9\x01\n" +
+	"\x18spill_cap_hits_last_hour\x18\x16 \x01(\x05R\x14spillCapHitsLastHour\x12*\n" +
+	"\x11writes_need_token\x18\x17 \x01(\bR\x0fwritesNeedToken\"\xf9\x01\n" +
 	"\vBuildHealth\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x120\n" +

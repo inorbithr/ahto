@@ -491,7 +491,7 @@ func (v *vm) boot(ctx context.Context, eg *sandbox.Egress, relay relayFunc) erro
 	if err := v.jailer(bootCtx); err != nil {
 		return err
 	}
-	pid, err := jailPID(j.cgroup, j.uid)
+	pid, err := jailPID(bootCtx, j.cgroup, j.uid, filepath.Join(j.root, filepath.Base(v.p.h.firecracker)))
 	if err != nil {
 		return err
 	}

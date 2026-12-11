@@ -40,6 +40,8 @@ const (
 const (
 	DefaultClientRate      = 20
 	DefaultClientBurst     = 200
+	DefaultWrongTokenRate  = 1.0 / 12
+	DefaultWrongTokenBurst = 5
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
 	DefaultPersonStreams   = 8
@@ -62,6 +64,10 @@ type Limits struct {
 	// Global bounds the calls of all limited clients together, so clients that change
 	// their address cannot add up to more.
 	Global Rate `yaml:"global"`
+	// WrongToken bounds the wrong write tokens of one client (an attempt to guess it). Over
+	// the limit a wrong token is refused with when to retry; a correct token is never limited
+	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
+	WrongToken Rate `yaml:"wrong_token"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
 	// Streams bounds the long-lived server streams (a watch of a run; the rpcs that set
@@ -102,6 +108,7 @@ func (l *Limits) setDefaults() {
 	if l.Streams == 0 {
 		l.Streams = DefaultPersonStreams
 	}
+	l.WrongToken.setDefaults(DefaultWrongTokenRate, DefaultWrongTokenBurst)
 	if l.Idempotency.TTL == 0 {
 		l.Idempotency.TTL = DefaultIdempotencyTTL
 	}
@@ -112,7 +119,7 @@ func (l *Limits) setDefaults() {
 
 func (l Limits) validate() []error {
 	var errs []error
-	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global} {
+	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken} {
 		if r.Off {
 			continue
 		}
