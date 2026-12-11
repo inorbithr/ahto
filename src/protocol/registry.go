@@ -150,6 +150,7 @@ type Local struct {
 
 // Gateway holds the backends and the table of what they offer.
 type Gateway struct {
+	streams    holds // the open streams of each person
 	settings   Settings
 	opts       Options
 	started    time.Time

@@ -495,20 +495,41 @@ func hints(rpc *transcode.Rpc) *basev1.ToolHints {
 // decide it. It reads the option as hints does, so a backend served by reflection,
 // whose options arrive as unknown bytes, is read the same way.
 func Needs(rpc *transcode.Rpc) optionsv1.Need {
-	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
+	opts := methodOptions(rpc, optionsv1.E_Needs)
 	if opts == nil {
 		return optionsv1.Need_NEED_UNSPECIFIED
 	}
-	if !proto.HasExtension(opts, optionsv1.E_Needs) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+	n, _ := proto.GetExtension(opts, optionsv1.E_Needs).(optionsv1.Need)
+	return n
+}
+
+// LongLived says the rpc is declared a server stream that stays open (the long_lived
+// option); only those count against protocol.limits.streams.
+func LongLived(rpc *transcode.Rpc) bool {
+	opts := methodOptions(rpc, optionsv1.E_LongLived)
+	if opts == nil {
+		return false
+	}
+	v, _ := proto.GetExtension(opts, optionsv1.E_LongLived).(bool)
+	return v
+}
+
+// methodOptions are the options of rpc with ext readable: a backend served by reflection
+// sends its options as unknown bytes, which are parsed again here. Nil when unreadable.
+func methodOptions(rpc *transcode.Rpc, ext protoreflect.ExtensionType) *descriptorpb.MethodOptions {
+	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
+	if opts == nil {
+		return nil
+	}
+	if !proto.HasExtension(opts, ext) && len(opts.ProtoReflect().GetUnknown()) > 0 {
 		b, err := proto.Marshal(opts)
 		again := &descriptorpb.MethodOptions{}
 		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
-			return optionsv1.Need_NEED_UNSPECIFIED
+			return nil
 		}
 		opts = again
 	}
-	n, _ := proto.GetExtension(opts, optionsv1.E_Needs).(optionsv1.Need)
-	return n
+	return opts
 }
 
 func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel {

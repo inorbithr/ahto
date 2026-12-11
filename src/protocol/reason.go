@@ -17,6 +17,8 @@ const (
 	// ReasonRemoteWrite: a write without the write token on a gateway that accepts remote
 	// callers (protocol.allow_remote) with sign-in off, whatever its listen address (ADR 0071).
 	ReasonRemoteWrite = "remote_write"
+	// ReasonTooManyStreams: the person holds the most open streams (protocol.limits.streams).
+	ReasonTooManyStreams = "too_many_streams"
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with
 	// identity off.
 	ReasonWriteToken = "write_token_required" //nolint:gosec // a reason code, not a credential

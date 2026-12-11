@@ -111,6 +111,14 @@ var file_ahto_options_v1_options_proto_extTypes = []protoimpl.ExtensionInfo{
 		Tag:           "varint,51001,opt,name=needs,enum=ahto.options.v1.Need",
 		Filename:      "ahto/options/v1/options.proto",
 	},
+	{
+		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
+		ExtensionType: (*bool)(nil),
+		Field:         51002,
+		Name:          "ahto.options.v1.long_lived",
+		Tag:           "varint,51002,opt,name=long_lived",
+		Filename:      "ahto/options/v1/options.proto",
+	},
 }
 
 // Extension fields to descriptorpb.MethodOptions.
@@ -120,6 +128,14 @@ var (
 	//
 	// optional ahto.options.v1.Need needs = 51001;
 	E_Needs = &file_ahto_options_v1_options_proto_extTypes[0]
+	// The rpc is a server stream that stays open until the caller ends it or the thing it
+	// follows ends (a watch, a run, a log tail). Only these count against
+	// protocol.limits.streams; a stream that ends by itself, such as StreamQuery, does not.
+	// Every server-streaming rpc named Watch*, Follow* or Tail* must set it (checked in
+	// TestLongLivedStreamsMarked).
+	//
+	// optional bool long_lived = 51002;
+	E_LongLived = &file_ahto_options_v1_options_proto_extTypes[1]
 )
 
 var File_ahto_options_v1_options_proto protoreflect.FileDescriptor
@@ -137,7 +153,9 @@ const file_ahto_options_v1_options_proto_rawDesc = "" +
 	"\x12NEED_RUNS_DISPATCH\x10\x06\x12\x0e\n" +
 	"\n" +
 	"NEED_ADMIN\x10\a:M\n" +
-	"\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e2\x15.ahto.options.v1.NeedR\x05needsB<Z:github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1b\x06proto3"
+	"\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e2\x15.ahto.options.v1.NeedR\x05needs:?\n" +
+	"\n" +
+	"long_lived\x12\x1e.google.protobuf.MethodOptions\x18\xba\x8e\x03 \x01(\bR\tlongLivedB<Z:github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1b\x06proto3"
 
 var (
 	file_ahto_options_v1_options_proto_rawDescOnce sync.Once
@@ -158,11 +176,12 @@ var file_ahto_options_v1_options_proto_goTypes = []any{
 }
 var file_ahto_options_v1_options_proto_depIdxs = []int32{
 	1, // 0: ahto.options.v1.needs:extendee -> google.protobuf.MethodOptions
-	0, // 1: ahto.options.v1.needs:type_name -> ahto.options.v1.Need
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	1, // [1:2] is the sub-list for extension type_name
-	0, // [0:1] is the sub-list for extension extendee
+	1, // 1: ahto.options.v1.long_lived:extendee -> google.protobuf.MethodOptions
+	0, // 2: ahto.options.v1.needs:type_name -> ahto.options.v1.Need
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	2, // [2:3] is the sub-list for extension type_name
+	0, // [0:2] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
 }
 
@@ -178,7 +197,7 @@ func file_ahto_options_v1_options_proto_init() {
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_options_v1_options_proto_rawDesc), len(file_ahto_options_v1_options_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   0,
-			NumExtensions: 1,
+			NumExtensions: 2,
 			NumServices:   0,
 		},
 		GoTypes:           file_ahto_options_v1_options_proto_goTypes,

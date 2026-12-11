@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 124 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 125 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
@@ -591,6 +591,7 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
+    streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
     wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
     idempotency: {ttl: 24h, key_ttl: 168h, max_bytes: 67108864, max_keys: 1000000, settle_window: 30s}
 ```
@@ -668,6 +669,14 @@ proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-I
 last `X-Forwarded-For` hop. An IPv6 client is its /64. A call from this machine with none
 of those headers is never limited, so the web app and `ahto` commands on your own machine
 are not slowed.
+
+`streams` counts only long-lived streams: the rpcs that set `(ahto.options.v1.long_lived)` in their
+proto. They are `Run`, `WatchRun` and `Dispatch` (agent), `Watch` and `WatchStatus` (base),
+`WatchSnapshots` and `WatchSyncJobs` (source), `WatchRuns` (function), `WatchPeers` (p2p),
+`WatchTasks` (task) and `WatchAgentTraffic` (debug). A stream that ends by itself, such as
+`StreamQuery`, `StreamHistory` or `StreamFindings`, is not counted: a page opens many of those
+at once, and the call limit bounds them. A test fails when a stream named `Watch*`, `Follow*` or
+`Tail*` does not set the option, so a new long-lived rpc cannot slip past the limit.
 
 Behind a proxy, the proxy must set or overwrite `CF-Connecting-IP`, `X-Real-IP` and
 `X-Forwarded-For` (not pass the visitor's own values through). The gateway reads them only when

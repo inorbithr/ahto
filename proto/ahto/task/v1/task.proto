@@ -174,6 +174,7 @@ service TaskService {
   // Streams each op as it is written, from now on, or from after after_hlc first. With
   // task_id, only the ops of that task and its subtree.
   rpc WatchTasks(WatchTasksRequest) returns (stream WatchTasksResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/watch"};

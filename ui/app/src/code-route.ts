@@ -209,6 +209,15 @@ export function shortRef(ref: string): string {
 /** A full SHA-1 (40) or SHA-256 (64) object id, which needs no Resolve. */
 export const isCommitId = (s: string) => /^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s);
 
+/** `text` cut into its words and its full commit ids (`id` is set on those): an error that names a commit can show
+ *  it as `shortRef` (12 characters) with the whole id in a title. */
+export function splitCommitIds(text: string): { text: string; id?: string }[] {
+  return text
+    .split(/\b([0-9a-f]{64}|[0-9a-f]{40})\b/)
+    .map((t, i) => (i % 2 ? { text: shortRef(t), id: t } : { text: t }))
+    .filter((p) => p.text);
+}
+
 /** The folders above a path, root first: "a/b/c" gives ["", "a", "a/b"]. */
 export function parentsOf(path: string): string[] {
   const segs = path.split("/").filter(Boolean);

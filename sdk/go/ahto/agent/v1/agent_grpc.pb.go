@@ -41,6 +41,7 @@ const (
 	AgentService_Ask_FullMethodName           = "/ahto.agent.v1.AgentService/Ask"
 	AgentService_ListRuns_FullMethodName      = "/ahto.agent.v1.AgentService/ListRuns"
 	AgentService_GetRun_FullMethodName        = "/ahto.agent.v1.AgentService/GetRun"
+	AgentService_WatchRun_FullMethodName      = "/ahto.agent.v1.AgentService/WatchRun"
 	AgentService_ListRunEvents_FullMethodName = "/ahto.agent.v1.AgentService/ListRunEvents"
 	AgentService_Dispatch_FullMethodName      = "/ahto.agent.v1.AgentService/Dispatch"
 	AgentService_TestMCPServer_FullMethodName = "/ahto.agent.v1.AgentService/TestMCPServer"
@@ -84,6 +85,21 @@ type AgentServiceClient interface {
 	// Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
 	// NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
+	// Streams the events of one run from the run table, in seq order: every event after
+	// after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+	// once the run is in a final state and its last event, the state event to it, is sent.
+	// Use it to look at a run again after the call that started it ended (see keep_running
+	// on RunRequest) and to continue where you left off: pass the seq of the last message
+	// you have, or on REST send Last-Event-ID, which every message sets. The messages are
+	// the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+	// full_bytes on the event set when a row was cut: a reattach may see cut text where the
+	// first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+	// that has ended replays and ends; after_seq at or past the last event gives an empty
+	// stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+	// for an unknown run, one another person started (unless you are an admin) or one pruned;
+	// INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+	// table; otherwise the errors of ListRuns.
+	WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error)
 	// Lists the events of one run in order: its state changes, its tool calls and their
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
@@ -176,6 +192,25 @@ func (c *agentServiceClient) GetRun(ctx context.Context, in *GetRunRequest, opts
 	return out, nil
 }
 
+func (c *agentServiceClient) WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_WatchRun_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchRunRequest, WatchRunResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_WatchRunClient = grpc.ServerStreamingClient[WatchRunResponse]
+
 func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunEventsResponse)
@@ -188,7 +223,7 @@ func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEvent
 
 func (c *agentServiceClient) Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DispatchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_Dispatch_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[2], AgentService_Dispatch_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +288,21 @@ type AgentServiceServer interface {
 	// Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
 	// NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
+	// Streams the events of one run from the run table, in seq order: every event after
+	// after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+	// once the run is in a final state and its last event, the state event to it, is sent.
+	// Use it to look at a run again after the call that started it ended (see keep_running
+	// on RunRequest) and to continue where you left off: pass the seq of the last message
+	// you have, or on REST send Last-Event-ID, which every message sets. The messages are
+	// the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+	// full_bytes on the event set when a row was cut: a reattach may see cut text where the
+	// first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+	// that has ended replays and ends; after_seq at or past the last event gives an empty
+	// stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+	// for an unknown run, one another person started (unless you are an admin) or one pruned;
+	// INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+	// table; otherwise the errors of ListRuns.
+	WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error
 	// Lists the events of one run in order: its state changes, its tool calls and their
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
@@ -300,6 +350,9 @@ func (UnimplementedAgentServiceServer) ListRuns(context.Context, *ListRunsReques
 }
 func (UnimplementedAgentServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
+}
+func (UnimplementedAgentServiceServer) WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchRun not implemented")
 }
 func (UnimplementedAgentServiceServer) ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRunEvents not implemented")
@@ -414,6 +467,17 @@ func _AgentService_GetRun_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_WatchRun_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchRunRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServiceServer).WatchRun(m, &grpc.GenericServerStream[WatchRunRequest, WatchRunResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_WatchRunServer = grpc.ServerStreamingServer[WatchRunResponse]
+
 func _AgentService_ListRunEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListRunEventsRequest)
 	if err := dec(in); err != nil {
@@ -497,6 +561,11 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Run",
 			Handler:       _AgentService_Run_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchRun",
+			Handler:       _AgentService_WatchRun_Handler,
 			ServerStreams: true,
 		},
 		{

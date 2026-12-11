@@ -85,6 +85,7 @@ service FunctionService {
   // NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
   // It is declared before GetRun so that its route wins over runs/{id}.
   rpc WatchRuns(WatchRunsRequest) returns (stream WatchRunsResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/functions/{name}/runs/watch"};
   }
