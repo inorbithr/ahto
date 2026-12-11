@@ -157,17 +157,43 @@ type Event struct {
 // (agents.dispatch.firecracker.parent_memory_mib).
 const ReasonHostFull = "sandbox_host_full"
 
+// ReasonDiskFull is the ErrorInfo reason of a sandbox the host refuses because its folder
+// already holds, with the new sandbox's work disk, more than the host's disk bound
+// (--max-disk-mib of `ahto sandbox host`).
+const ReasonDiskFull = "sandbox_disk_full"
+
 // ErrHostFull is what a FullError matches with errors.Is.
 var ErrHostFull = errors.New("sandbox: the host is full")
 
-// FullError is the refusal of a sandbox that would pass the host's total cap. Its message
-// names the setting; callers test errors.Is(err, ErrHostFull), not the text.
-type FullError struct{ Msg string }
+// ErrDiskFull is what a FullError over the disk bound matches, besides ErrHostFull.
+var ErrDiskFull = errors.New("sandbox: the host's disk is full")
+
+// FullError is the refusal of a sandbox that would pass the host's total memory or process
+// cap, or, with Disk, its disk bound. Its message names the setting; callers test
+// errors.Is(err, ErrHostFull), not the text.
+type FullError struct {
+	Msg  string
+	Disk bool
+}
 
 func (e *FullError) Error() string { return e.Msg }
 
-// Is reports ErrHostFull.
-func (e *FullError) Is(target error) bool { return target == ErrHostFull }
+// Is reports ErrHostFull, and ErrDiskFull for a refusal over the disk bound.
+func (e *FullError) Is(target error) bool {
+	return target == ErrHostFull || (e.Disk && target == ErrDiskFull)
+}
+
+// RefusalReason returns the ErrorInfo reason of a FullError in err's chain, or "".
+func RefusalReason(err error) string {
+	var f *FullError
+	switch {
+	case !errors.As(err, &f):
+		return ""
+	case f.Disk:
+		return ReasonDiskFull
+	}
+	return ReasonHostFull
+}
 
 // ErrUnsupported is returned by a provider that cannot run on this system.
 var ErrUnsupported = errors.New("sandbox: provider not supported on this system")
