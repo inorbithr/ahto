@@ -54,7 +54,7 @@ func newChat(name string, cfg Config, mcp map[string]MCPServer, on bool, client 
 }
 
 func (a *chatAgent) Info() Info {
-	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on, AskModel: a.cfg.AskModel, Models: a.cfg.Models}
+	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on, AskModel: a.cfg.AskModel, Models: a.cfg.Models, Timeout: a.cfg.Timeout}
 }
 
 func (a *chatAgent) Check(ctx context.Context) Status {

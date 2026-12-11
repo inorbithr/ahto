@@ -118,6 +118,16 @@ pub struct RunRequest {
     /// refused with FAILED_PRECONDITION naming the peer setting.
     #[prost(bool, tag="13")]
     pub mcp: bool,
+    /// Keep the run going when this call ends (RFC 0030): the run is no longer bound to the
+    /// call. Its row, text, usage, patch and answer are kept in the run table for as long
+    /// as runs.keep, so a client reads them with GetRun and ListRunEvents. The agent's
+    /// timeout still bounds it. Needs a run table (FAILED_PRECONDITION, reason
+    /// keep_running_needs_run_table). At most agents.max_detached_per_person runs per person
+    /// and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
+    /// too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
+    /// Off, ending the call stops the run.
+    #[prost(bool, tag="14")]
+    pub keep_running: bool,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -425,6 +435,29 @@ pub struct Run {
     pub tool_calls: i32,
     #[prost(int32, tag="23")]
     pub failed_tool_calls: i32,
+    /// Until when the server keeps the run, its events, answer and patch: its end (or, while
+    /// it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
+    /// up to an hour.
+    #[prost(message, optional, tag="24")]
+    pub kept_until: ::core::option::Option<::prost_types::Timestamp>,
+    /// GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
+    /// of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
+    /// runs.max_answer_kib is 0.
+    #[prost(string, tag="25")]
+    pub answer: ::prost::alloc::string::String,
+    /// Whether answer was cut at runs.max_answer_kib; answer_bytes is its length before.
+    #[prost(bool, tag="26")]
+    pub answer_truncated: bool,
+    #[prost(int64, tag="27")]
+    pub answer_bytes: i64,
+    /// GetRun only: the run's patch diff against its base commit, as git diff --binary
+    /// writes it, when the server kept it (runs.max_diff_mib, runs.diff_budget_mib).
+    #[prost(bytes="vec", tag="28")]
+    pub patch_diff: ::prost::alloc::vec::Vec<u8>,
+    /// Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
+    /// the run's patch event still names it by its hash.
+    #[prost(bool, tag="29")]
+    pub patch_diff_dropped: bool,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -438,7 +471,7 @@ pub struct RunEvent {
     /// When it happened, on the server.
     #[prost(message, optional, tag="3")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
-    /// state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
+    /// state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
     /// what the agent did; late_finish for how a run ended after it was marked lost.
     #[prost(string, tag="4")]
     pub kind: ::prost::alloc::string::String,
@@ -454,6 +487,12 @@ pub struct RunEvent {
     /// What happened, cut to 8 KiB.
     #[prost(string, tag="8")]
     pub text: ::prost::alloc::string::String,
+    /// Whether text was cut: then full_bytes is its length in bytes before the cut. A row
+    /// that was not cut has neither.
+    #[prost(bool, tag="9")]
+    pub truncated: bool,
+    #[prost(int64, tag="10")]
+    pub full_bytes: i64,
 }
 /// ListRunsRequest is the input of ListRuns.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -485,6 +524,25 @@ pub struct ListRunsResponse {
     /// Pass it as page_token for the next page; empty on the last.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// The runs that were started with keep_running and still live, and the caps on them.
+    #[prost(message, optional, tag="3")]
+    pub detached: ::core::option::Option<Detached>,
+}
+/// Detached is how many runs live on after their call ended, and how many may.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Detached {
+    /// The caller's own detached runs that still live.
+    #[prost(int32, tag="1")]
+    pub mine: i32,
+    /// agents.max_detached_per_person; 0 means detaching is off.
+    #[prost(int32, tag="2")]
+    pub per_person_limit: i32,
+    /// The gateway's detached runs, of everyone, as a bare number.
+    #[prost(int32, tag="3")]
+    pub gateway: i32,
+    /// agents.max_detached; 0 means detaching is off.
+    #[prost(int32, tag="4")]
+    pub gateway_limit: i32,
 }
 /// GetRunRequest is the input of GetRun.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
