@@ -319,7 +319,7 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
   `Ahto-Write` header, or the `/ws` auth frame), on a gateway that has one, with or without
   `protocol.allow_remote`. No token sent keeps `write_token_required` (or `remote_write`). The
   message never repeats the token that was sent. A client that sends wrong tokens too often is
-  refused with `resource_exhausted` and when to retry (see below).
+  refused with `resource_exhausted` and when to retry (see below); a correct token is never limited.
 
 `GetInfo.writes_need_token` is true when every change needs the write token: `protocol.allow_remote`
 is on, sign-in is off and a write token is set. The gateway does not give its web app the token
@@ -645,10 +645,12 @@ gets:
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
 
 Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
-every 12 seconds, per client): a client over it is refused every write that sends a token, a
-correct one too, with `resource_exhausted`, `too many wrong write tokens` and the seconds to wait
-(`Retry-After` on REST and gRPC), and a correct token works again once the bucket refills. The
-token compare stays constant time, and a wrong token is never logged or echoed.
+every 12 seconds, per client). The token is compared first, in constant time: a correct token
+is never limited, takes nothing from this budget and is not delayed, so clients behind one
+address cannot lock each other out, and nobody can lock an operator out on purpose. Only a
+wrong token takes from the budget; when it is empty a wrong token is refused with
+`resource_exhausted`, `too many wrong write tokens` and the seconds to wait (`Retry-After` on
+REST and gRPC). A wrong token is never logged or echoed.
 
 A client is the address that connects. When that address is loopback, as behind a reverse
 proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-IP` and the

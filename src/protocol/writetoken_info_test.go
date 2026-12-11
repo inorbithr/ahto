@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
@@ -126,11 +125,11 @@ func TestWriteTokenInvalidVsRequiredWS(t *testing.T) {
 	}
 }
 
-// A client over its wrong-token limit is refused with when to retry, a correct token too;
-// once the window passes the correct token works. Another client is not affected.
+// Wrong tokens past the limit get 429 with Retry-After; a correct token passes at once, also
+// right after the limit is spent, and another client is not affected. Over HTTP.
 func TestWriteTokenWrongAttemptLimit(t *testing.T) {
 	_, url := serveWith(t, Settings{AllowRemote: true, Listen: "0.0.0.0:1", WriteToken: infoToken,
-		Limits: Limits{WrongToken: Rate{PerSecond: 2, Burst: 3}}}, Options{Local: []Local{echo(t, "echo")}})
+		Limits: Limits{WrongToken: Rate{PerSecond: 0.01, Burst: 3}}}, Options{Local: []Local{echo(t, "echo")}})
 	post := func(ip, token string) (int, http.Header, string) {
 		return send(t, "POST", url+"/v1/echo/say", say, proxied, ip, WriteHeader, token)
 	}
@@ -143,16 +142,103 @@ func TestWriteTokenWrongAttemptLimit(t *testing.T) {
 	if code != http.StatusTooManyRequests || h.Get("Retry-After") == "" || !strings.Contains(body, "try again in") {
 		t.Errorf("over the limit: %d %q %s", code, h.Get("Retry-After"), body)
 	}
-	if code, _, _ := post("203.0.113.9", infoToken); code != http.StatusTooManyRequests {
-		t.Errorf("a correct token inside the window: %d, want 429", code)
+	if code, _, body := post("203.0.113.9", infoToken); code != 200 {
+		t.Errorf("a correct token with the limit spent: %d %s", code, body)
+	}
+	if code, _, _ := post("203.0.113.9", "guess"); code != http.StatusTooManyRequests {
+		t.Errorf("a wrong token after a correct one: %d, want 429", code)
 	}
 	if code, _, body := post("203.0.113.10", infoToken); code != 200 {
 		t.Errorf("another client: %d %s", code, body)
 	}
-	time.Sleep(1200 * time.Millisecond)
-	if code, _, body := post("203.0.113.9", infoToken); code != 200 {
-		t.Errorf("a correct token after the window: %d %s", code, body)
-	}
+}
+
+// A correct token never takes from the wrong-token budget: many correct calls, then the
+// full burst of wrong ones is still allowed. Over HTTP, gRPC (Invoke) and the /ws auth frame.
+func TestWriteTokenCorrectNeverConsumes(t *testing.T) {
+	s := Settings{AllowRemote: true, Listen: "0.0.0.0:1", WriteToken: infoToken,
+		Limits: Limits{WrongToken: Rate{PerSecond: 0.01, Burst: 5}}}
+	opts := func() Options { return Options{Local: []Local{echo(t, "echo")}} }
+
+	t.Run("http", func(t *testing.T) {
+		_, url := serveWith(t, s, opts())
+		for range 30 {
+			if code, _, body := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, infoToken); code != 200 {
+				t.Fatalf("correct: %d %s", code, body)
+			}
+		}
+		for i := range 5 {
+			if code, _, _ := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, "guess"); code != http.StatusForbidden {
+				t.Fatalf("wrong %d: %d, want 403", i, code)
+			}
+		}
+		if code, h, _ := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, "guess"); code != http.StatusTooManyRequests || h.Get("Retry-After") == "" {
+			t.Errorf("6th wrong: %d %q, want 429 with Retry-After", code, h.Get("Retry-After"))
+		}
+		if code, _, _ := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, infoToken); code != 200 {
+			t.Errorf("correct after the limit: %d", code)
+		}
+	})
+
+	t.Run("grpc", func(t *testing.T) {
+		g, err := New(t.Context(), s, opts())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Close()
+		rpc, _ := g.Lookup("echo_say")
+		call := func(tok string) (string, error) {
+			h := http.Header{}
+			ctx := withVisit(WithCaller(t.Context(), &Caller{WriteToken: tok}), &visit{client: "203.0.113.9", header: h})
+			st, err := g.Invoke(ctx, SurfaceGRPC, rpc, proto.Message(dynamicpb.NewMessage(rpc.Method.Input())))
+			if st != nil {
+				st.Close()
+			}
+			return h.Get("Retry-After"), err
+		}
+		for range 30 {
+			if _, err := call(infoToken); err != nil {
+				t.Fatalf("correct: %v", err)
+			}
+		}
+		for i := range 5 {
+			if _, err := call("guess"); status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("wrong %d: %v", i, err)
+			}
+		}
+		if ra, err := call("guess"); status.Code(err) != codes.ResourceExhausted || ra == "" || !strings.Contains(err.Error(), "try again in") {
+			t.Errorf("6th wrong: %v retry-after %q", err, ra)
+		}
+		if _, err := call(infoToken); err != nil {
+			t.Errorf("correct after the limit: %v", err)
+		}
+	})
+
+	t.Run("ws", func(t *testing.T) {
+		_, url := serveWith(t, s, opts())
+		auth := func(tok string) string {
+			send, recv := wsRaw(t, url, proxied, "203.0.113.9")
+			send(`{"type":"auth","token":"` + tok + `"}`)
+			send(`{"type":"call","id":"w","rpc":"echo.Say","body":{"text":"x"}}`)
+			return recv()
+		}
+		for range 10 {
+			if got := auth(infoToken); strings.Contains(got, "write_token") || strings.Contains(got, "resource_exhausted") || strings.Contains(got, "too many") {
+				t.Fatalf("correct: %s", got)
+			}
+		}
+		for i := range 5 {
+			if got := auth("guess"); !strings.Contains(got, `"reason":"write_token_invalid"`) {
+				t.Fatalf("wrong %d: %s", i, got)
+			}
+		}
+		if got := auth("guess"); !strings.Contains(got, "too many wrong write tokens") || !strings.Contains(got, "try again in") {
+			t.Errorf("6th wrong: %s", got)
+		}
+		if got := auth(infoToken); strings.Contains(got, "write_token") || strings.Contains(got, "too many") {
+			t.Errorf("correct after the limit: %s", got)
+		}
+	})
 }
 
 // Neither the gateway's token nor a wrong one reaches the log.

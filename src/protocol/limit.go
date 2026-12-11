@@ -62,8 +62,8 @@ type Limits struct {
 	// their address cannot add up to more.
 	Global Rate `yaml:"global"`
 	// WrongToken bounds the wrong write tokens of one client (an attempt to guess it). Over
-	// the limit the client is refused whatever it sends, a correct token too, until it
-	// refills. Default 5 at once, then one every 12 seconds.
+	// the limit a wrong token is refused with when to retry; a correct token is never limited
+	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
 	WrongToken Rate `yaml:"wrong_token"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
@@ -245,23 +245,6 @@ func (l *limiter) take(key string, now time.Time) time.Duration {
 		return 0
 	}
 	return time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
-}
-
-// peek is take without spending: 0 when key has a token, else how long until it has.
-func (l *limiter) peek(key string, now time.Time) time.Duration {
-	if l == nil {
-		return 0
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b := l.buckets[key]
-	if b == nil {
-		return 0
-	}
-	if tokens := min(l.burst, b.tokens+max(0, now.Sub(b.at).Seconds())*l.rate); tokens < 1 {
-		return time.Duration((1 - tokens) / l.rate * float64(time.Second))
-	}
-	return 0
 }
 
 // prune drops the buckets that are full again, which a new one would equal; when that

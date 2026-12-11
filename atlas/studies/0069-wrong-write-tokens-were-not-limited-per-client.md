@@ -5,7 +5,7 @@ title: Wrong write tokens were not limited per client
 status: built
 date: 2026-12-11
 public: true
-summary: "Before this change nothing limited wrong write tokens per client: the request and call guards count every request alike, so a guess cost one of a 200-request burst. A per-client limit on wrong tokens (5 at once, then one per 12 seconds) now refuses even a correct token while it is over, and says when to retry."
+summary: "Before this change nothing limited wrong write tokens per client: the request and call guards count every request alike, so a guess cost one of a 200-request burst. A per-client limit on wrong tokens (5 at once, then one per 12 seconds) now refuses a wrong token while it is over, says when to retry, and never limits a correct token."
 ---
 
 Links: Issue 1488 (gateway half), ADR 0071 (the write rule, with its 2026-12-11 note), RFC 0035 (the write token), RFC 0032 (the rate limits).
@@ -21,8 +21,10 @@ With `protocol.allow_remote` on and sign-in off, every write needs the write tok
 
 ## The fix
 
-`Limits.WrongToken` (a `Rate`, default 5 at once then one every 12 s) reuses the existing `limiter` (src/protocol/limit.go) with a non-spending `peek`. `Gateway.checkWriteToken` (src/protocol/invoke.go) is used by `allowWrite` and the `/ws` auth frame: a client over the limit is refused with `resource_exhausted`, the seconds to wait and `Retry-After`, even with the correct token (or the limit would not slow a guess); a wrong token costs one try and answers `write_token_invalid`. The compare stays `subtle.ConstantTimeCompare`. A request from this machine naming no client is not limited, as for the other limits.
+`Limits.WrongToken` (a `Rate`, default 5 at once then one every 12 s) reuses the existing `limiter` (src/protocol/limit.go). `Gateway.checkWriteToken` (src/protocol/invoke.go) is used by `allowWrite` and the `/ws` auth frame. The constant-time compare (`subtle.ConstantTimeCompare`) runs first: a correct token always passes, takes nothing from the limiter and is not delayed. Only a wrong token takes from the client's budget; when it is empty the wrong token gets `resource_exhausted`, the seconds to wait and `Retry-After`, else `write_token_invalid`. A request from this machine naming no client is not limited, as for the other limits.
+
+Why a correct token is never limited (revised 2026-12-11, same PR): the first version refused every token, a correct one too, while the budget was spent. Clients behind one address (a proxy, an office) then locked each other out, and an attacker who spent the budget on purpose could lock the operator out of writes. Refusing the correct token added nothing against guessing: a guess is wrong, and every wrong guess is limited. The non-spending `peek` that version needed was removed.
 
 ## Proved
 
-src/protocol/writetoken_info_test.go: `TestWriteTokenWrongAttemptLimit` (429 with Retry-After, a correct token refused inside the window, another client unaffected, a correct token works after the window), `TestWriteTokenNeverLogged`. Not run live.
+src/protocol/writetoken_info_test.go: `TestWriteTokenWrongAttemptLimit` (HTTP: 429 with Retry-After for wrong tokens past the limit, a correct token passes at once with the limit spent, another client unaffected), `TestWriteTokenCorrectNeverConsumes` (HTTP, gRPC and the /ws auth frame: many correct calls, then 5 wrong ones are still allowed and the 6th is refused), `TestWriteTokenNeverLogged`. Not run live.

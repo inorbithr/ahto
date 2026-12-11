@@ -129,27 +129,21 @@ func (g *Gateway) WritesNeedToken() bool {
 	return g.opts.Authorize == nil && g.settings.AllowRemote && g.writeToken != ""
 }
 
-// checkWriteToken checks a token that was sent. A client over its wrong-token limit is
-// refused whatever it sends (ResourceExhausted, with when to retry), a correct token
-// included, or the limit would not slow a guess. A wrong token costs the client one try.
-// A request from this machine that names no client is not limited (clientOf).
+// checkWriteToken checks a token that was sent. The constant-time compare runs first: a
+// correct token always passes, takes nothing from the wrong-token limit and is not delayed,
+// so clients behind one address cannot lock each other (or an operator) out. Only a wrong
+// token takes from the client's budget (Limits.WrongToken); when it is empty the answer is
+// ResourceExhausted with when to retry, else write_token_invalid. A request from this
+// machine that names no client is not limited (clientOf).
 func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) error {
-	var client string
-	if v := visitOf(ctx); v != nil {
-		client = v.client
-	}
-	now := time.Now()
-	if client != "" {
-		if wait := g.wrongTokens.peek(client, now); wait > 0 {
-			visitOf(ctx).setHeader(surface, "Retry-After", strconv.Itoa(retryAfter(wait)))
-			return tooMany("wrong write tokens", wait)
-		}
-	}
 	if g.writeTokenOK(tok) {
 		return nil
 	}
-	if client != "" {
-		g.wrongTokens.take(client, now)
+	if v := visitOf(ctx); v != nil && v.client != "" {
+		if wait := g.wrongTokens.take(v.client, time.Now()); wait > 0 {
+			v.setHeader(surface, "Retry-After", strconv.Itoa(retryAfter(wait)))
+			return tooMany("wrong write tokens", wait)
+		}
 	}
 	return errWriteTokenInvalid
 }
