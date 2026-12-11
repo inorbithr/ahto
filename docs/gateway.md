@@ -536,7 +536,8 @@ protocol:
   admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
                                 # "" or off: none. The container image sets 127.0.0.1:8081
   write_token: ""               # required in the Ahto-Write header on every write with sign-in off.
-                                # Minted for a loopback gateway; with allow_remote you set it.
+                                # Empty: minted once and kept under the data dir; `ahto write-token`
+                                # prints it
   trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy in
                                 # front of the gateway: what arrives from them is never a local
                                 # caller. It opens no write; see "Writes on a gateway open to the
@@ -594,21 +595,24 @@ proxy that forwards every visitor, and the gateway cannot see whether a proxy ch
 callers are. A write without the token fails with `PermissionDenied`, reason `remote_write`, and
 says how to fix it: turn sign-in on, or set `protocol.write_token` and send it. It holds on REST,
 gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without `allow_remote` are
-as before. Nothing is minted for such a gateway, and the web app it serves is not handed the
-token: with sign-in off a remote browser reads only.
+as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
+it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
+container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
+the token and has no field to enter it, so with sign-in off a browser reads only.
 
-Such a gateway does not start with no write token while it lists a write rpc: the start fails
-and names the open rpcs and the fixes (set `protocol.write_token`, turn sign-in on, or deny every
-write rpc in `protocol.rpcs.deny`). A read-only gateway that denies every write rpc starts with no
-token; a built-in `function.Call` counts as a read.
+A program that builds the gateway without the CLI (`protocol.New`) and gives it no write token
+does not start while it lists a write rpc: the start fails and names the open rpcs and the fixes
+(set `protocol.write_token`, turn sign-in on, or deny every write rpc in `protocol.rpcs.deny`). A
+built-in `function.Call` counts as a read.
 
-Which caller is on this machine (`Caller.Loopback`, which a backend reads as `ahto-loopback`)
-comes from the socket. The `Host` and `Origin` headers can only take it away, never give it. With
-`allow_remote` a request that carries `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`,
-`X-Real-IP` or `CF-Connecting-IP`, or whose socket address is in `protocol.trusted_proxies`, is
-not on this machine either. Name the address a proxy on this host connects from (`127.0.0.1`) in
-`protocol.trusted_proxies` (`AHTO_PROTOCOL_TRUSTED_PROXIES="127.0.0.1"`) when the proxy adds none
-of those headers. See
+Which caller is on this machine (`Caller.Loopback`, which a backend reads as `ahto-loopback`:
+the settings service, a local agent run, identity's lease check) comes from the socket. The
+`Host` and `Origin` headers can only take it away, never give it. With `allow_remote` a request
+that carries `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP` or
+`CF-Connecting-IP`, or whose socket address is in `protocol.trusted_proxies`, is not on this
+machine, and a loopback socket counts only when the request also carries the write token (the
+`ahto` command on this machine reads it from the data dir and sends it), because a proxy on this
+host that adds no forwarding header connects from loopback too. See
 [ADR 0071](../atlas/adr/0071-a-gateway-open-to-the-network-with-sign-in-off-refuses-writes-from-other-machines.md).
 
 ### Rate limits

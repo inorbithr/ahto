@@ -5,7 +5,7 @@ title: A gateway open to the network with sign-in off refuses writes from other 
 status: accepted
 date: 2026-12-09
 public: false
-summary: "With protocol.allow_remote on and sign-in off, every write needs the configured protocol.write_token, whatever the listen address and wherever the caller is; such a gateway does not start without a token while it lists a write rpc. protocol.trusted_proxies opens nothing: it marks proxy peers as not local. First decision by the owner, approval apr_01M9DRN21Z0NEMJ9BNBGNB1EV4, 2026-12-09, option B; rule widened 2026-12-11 (see the update)."
+summary: "With protocol.allow_remote on and sign-in off, every write needs the write token (set, or minted by the CLI under the data dir), whatever the listen address and wherever the caller is; a gateway built without the CLI does not start without a token while it lists a write rpc. With allow_remote a loopback caller counts as local only with the token. protocol.trusted_proxies opens nothing: it marks proxy peers as not local. First decision by the owner, approval apr_01M9DRN21Z0NEMJ9BNBGNB1EV4, 2026-12-09, option B; rule widened 2026-12-11 (see the update)."
 ---
 
 ## Context
@@ -137,4 +137,46 @@ Consequences:
 - An operator who listed a proxy or bridge address in `trusted_proxies` to let it write now sets
   a write token or turns sign-in on.
 - A remote browser with sign-in off reads only, as before for remote callers.
+
+## Update 2026-12-11 (second): installs keep starting, locality needs the token
+
+Asked: an upgrade must never leave a running install refusing to start. The container image
+(deploy/docker/Dockerfile sets `AHTO_PROTOCOL_ALLOW_REMOTE=true`) and the Helm chart (it runs
+that image) set no token, so the start refusal above would stop them. Also close the remaining
+case where a same-host proxy that adds no forwarding header and is not in `trusted_proxies`
+makes its callers local for the settings service (`writeCaller`), a local agent run
+(src/agent/service.go, the `ahto-loopback` check) and identity's lease check
+(src/identity/authorize.go).
+
+Decided and built:
+
+- `resolveWriteToken` (cli/settings.go) mints and keeps the token for a gateway with
+  `allow_remote` too, sign-in on included: the same 0600 file under the data dir, printed by
+  `ahto write-token`. The CLI resolves it before the settings service is built, so that service
+  sees the token. Docker and Helm installs start, and take no write without the token. The start
+  refusal in `protocol.New` stays for a gateway built without the CLI. The admin listener keeps
+  only an explicit `protocol.write_token` (`adminWriteToken`), so a sidecar works as before.
+- The guard (src/protocol/http.go): with `allow_remote`, `Caller.Loopback` also needs the write
+  token in the request. One rule covers the three sites, because identity reads
+  `Caller.Loopback` and the settings and agent services read the `ahto-loopback` metadata
+  written from it. The `ahto` command on this machine reads the token from the data dir and sends
+  it (`callGateway`, `mcp-headers`), so it is still local. The Origin kept for passkeys still
+  follows the socket. `writeCaller` also ignores the loopback metadata with `allow_remote`.
+- The demo role's deny list is back to its seven names. With the minted token it starts without
+  more, and a visitor's other writes keep the same `403 permission_denied` (now refused first by
+  the write gate, reason `remote_write`) where denying them would have made them unknown rpcs and
+  changed what the web app offers (it reads `denied_rpcs`).
+- The web app has no field to enter a write token (it reads only `window.ahtoWriteToken`), so a
+  browser on a gateway with `allow_remote` and sign-in off reads only. A way to enter the token
+  in the app is open work for the UI (RFC 0035 status log).
+
+Tests (Mac, 2026-12-11): cli/remote_write_test.go `TestInstallDefaultsStartClosed` reads the
+demo role defaults, the Dockerfile ENV and the chart's `values.config`, builds each gateway as
+`ahto serve` does, and checks a token is minted and kept, a remote write without it is refused
+with `remote_write`, one with it passes the gate, and a read passes.
+src/protocol/remotewrite_test.go `TestGuardLoopback` (locality needs the token) and
+`TestLoopbackDecisionsNeedTheToken` (what identity's Authorize sees and the `ahto-loopback`
+metadata). cli/serve_restart_caller_test.go (`writeCaller` with `allow_remote`),
+cli/writetoken_test.go and cli/mcpheaders_test.go (the token for `allow_remote`).
+The upgrade note is in docs/releases/README.md.
 

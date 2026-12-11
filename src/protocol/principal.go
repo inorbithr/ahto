@@ -53,8 +53,9 @@ type Caller struct {
 	Client     string // the User-Agent
 	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
 	// Loopback: the socket peer, the Host and any Origin are this machine; with
-	// allow_remote also no forwarding header and a peer outside protocol.trusted_proxies
-	// (guard). It never opens a write on a gateway with allow_remote (allowWrite).
+	// allow_remote also no forwarding header, a peer outside protocol.trusted_proxies and
+	// the gateway's write token sent (guard). It never opens a write on a gateway with
+	// allow_remote (allowWrite).
 	Loopback bool
 	TLS      bool
 	grpc     bool

@@ -153,6 +153,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if cmd.IsSet("stdio") && cmd.Bool("stdio") {
 		cfg.Protocol.Listen, cfg.Protocol.AllowRemote = protocol.DefaultListen, false
 	}
+	// Without identity the gateway has no caller to authorize, so it mints a write token:
+	// every write (a non-read-only rpc, on every surface) must carry it in the Ahto-Write
+	// header (atlas/studies/0036). With allow_remote it is minted too, with identity on as
+	// well: there it is what proves a caller is on this machine (atlas/adr/0071). It is set
+	// before the settings service reads it.
+	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
+		cfg.Protocol.WriteToken = token
+		if minted {
+			logWriteTokenMinted(cfg.Protocol.AllowRemote)
+		}
+	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return nil, nil, nil, err
@@ -271,15 +282,6 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible = m.svc.MayListRepositories
 	}
-	// Without identity a loopback gateway has no caller to authorize, so it mints a write
-	// token: every write (a non-read-only rpc, on every surface) must carry it in the
-	// Ahto-Write header. This closes the loopback write gap (atlas/studies/0036).
-	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
-		cfg.Protocol.WriteToken = token
-		if minted {
-			logWriteTokenMinted()
-		}
-	}
 	opts.Local = local
 	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
@@ -302,26 +304,32 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 // logWriteTokenMinted says a write token was created and how to read it. The token is a
 // secret that gates writes (ADR 0027), so its value is never logged: anything that
 // captures stderr (a terminal, journald, a log file) would otherwise be able to write.
-func logWriteTokenMinted() {
+func logWriteTokenMinted(remote bool) {
 	where := "it lasts this run only (no data dir)"
 	if path := lakedir.DefaultWriteToken(); path != "" {
 		where = "kept at " + path
 	}
+	if remote {
+		log.Info().Msgf("protocol.allow_remote is on: created a write token for this gateway, %s. With sign-in off every write needs it in the Ahto-Write header, and a caller counts as on this machine only with it; `ahto write-token` prints it", where)
+		return
+	}
 	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
 }
 
-// resolveWriteToken returns the write token a gateway without identity requires in the
-// Ahto-Write header, and whether this call minted it. It is empty when identity is on, and
-// when the gateway allows remote callers and the config sets none: nothing is minted for a
-// remote gateway, whose writes then need the operator's protocol.write_token, and
-// protocol.New refuses to start it while a write rpc is listed (atlas/adr/0071). Order: the
-// config's own value, then $AHTO_WRITE_TOKEN, then a token minted once and kept at 0600
-// under the data dir.
+// resolveWriteToken returns the write token the gateway requires in the Ahto-Write header,
+// and whether this call minted it. It is empty only when identity is on and the gateway
+// takes no remote callers. With protocol.allow_remote it is minted as for a loopback
+// gateway, so an install that opens the gateway is closed for writes from its first start
+// and never refuses to start for want of a token (protocol.New refuses that combination for
+// a gateway built without the CLI): with sign-in off every write needs it, and with sign-in
+// on it is what proves a caller is on this machine (atlas/adr/0071). Order: the config's own
+// value, then $AHTO_WRITE_TOKEN, then a token minted once and kept at 0600 under the data
+// dir (`ahto write-token` prints it).
 func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
 	if cfg.Protocol.WriteToken != "" {
 		return cfg.Protocol.WriteToken, false
 	}
-	if identity || cfg.Protocol.AllowRemote {
+	if identity && !cfg.Protocol.AllowRemote {
 		return "", false
 	}
 	if t := strings.TrimSpace(os.Getenv("AHTO_WRITE_TOKEN")); t != "" {
@@ -803,7 +811,7 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		return nil, err
 	}
 	out := cmd.Root().ErrWriter
-	caller := writeCaller(standingOf(m), cfg.Protocol.WriteToken != "")
+	caller := writeCaller(standingOf(m), cfg.Protocol.WriteToken != "", cfg.Protocol.AllowRemote)
 	return settings.New(settings.Options{
 		Trace:     trace,
 		Running:   running,
@@ -874,10 +882,11 @@ func restartBy(r *restarter, allow func(ctx context.Context) (string, error)) fu
 // sign-in on it is a person who holds admin network-wide (the same Standing check adminOf
 // uses), and it answers the person's id. With sign-in off the call must come from this
 // machine (the gateway's own loopback metadata) or the gateway must hold a write token,
-// which allowWrite has then checked on every surface. With allow_remote allowWrite already
-// asked every caller for the token, a loopback one included (atlas/adr/0071). Anything else
-// is refused: an anonymous remote caller can neither save settings nor restart the gateway.
-func writeCaller(standing func(context.Context) (string, bool, error), hasToken bool) func(context.Context) (string, error) {
+// which allowWrite has then checked on every surface. With allow_remote (remote) the loopback
+// metadata does not count here: only the token does, which allowWrite asks of every caller,
+// a loopback one included (atlas/adr/0071). Anything else is refused: an anonymous remote
+// caller can neither save settings nor restart the gateway.
+func writeCaller(standing func(context.Context) (string, bool, error), hasToken, remote bool) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		if standing != nil {
 			if person, ok := adminStanding(standing)(ctx); ok {
@@ -885,7 +894,7 @@ func writeCaller(standing func(context.Context) (string, bool, error), hasToken 
 			}
 			return "", status.Error(codes.PermissionDenied, "settings: only an admin changes settings or restarts the gateway")
 		}
-		if hasToken || protocol.FromGateway(ctx, protocol.MDLoopback) == "1" {
+		if hasToken || (!remote && protocol.FromGateway(ctx, protocol.MDLoopback) == "1") {
 			return "", nil
 		}
 		return "", status.Error(codes.PermissionDenied, "settings: sign-in is off, so a change must come from this machine or carry the gateway's write token")

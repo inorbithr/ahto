@@ -121,10 +121,13 @@ func TestMCPHeadersIdentityOff(t *testing.T) {
 	if _, err := os.Stat(cache); err == nil {
 		t.Fatal("a session was kept with identity off")
 	}
+	// A gateway open to remote callers mints its token as a loopback one does (ADR 0071),
+	// and the headers carry the one kept under the data dir.
 	t.Setenv("AHTO_WRITE_TOKEN", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	h, err = mcpHeadersOn(t.Context(), Settings{Protocol: protocol.Settings{AllowRemote: true}}, off, "127.0.0.1:1", "")
-	if err != nil || len(h) != 0 {
-		t.Fatalf("a gateway with no token: %v %v", h, err)
+	if err != nil || len(h) != 1 || h[protocol.WriteHeader] == "" || h[protocol.WriteHeader] != lakedir.ReadWriteToken(lakedir.Default()) {
+		t.Fatalf("allow_remote: %v %v", h, err)
 	}
 }
 

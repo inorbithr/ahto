@@ -15,7 +15,7 @@ import (
 // ahto write-token prints the token a loopback gateway without identity requires, from the
 // same order the gateway resolves it in, so a client registered with it may write: the
 // config's value, then $AHTO_WRITE_TOKEN, then the one kept beside the lake, minted once.
-// A gateway open to remote callers uses none and it prints nothing.
+// A gateway open to remote callers uses the same minted token (atlas/adr/0071).
 func TestWriteTokenCommand(t *testing.T) {
 	out, err := runCLI(t, "", "write-token")
 	if err != nil || out != testWriteToken+"\n" {
@@ -42,8 +42,8 @@ func TestWriteTokenCommand(t *testing.T) {
 	if again, err := runCLI(t, "", "write-token"); err != nil || again != first {
 		t.Fatalf("second run: %q, %v; want %q", again, err, first)
 	}
-	if out, err := runCLI(t, "protocol:\n  allow_remote: true\n", "write-token"); err != nil || out != "" {
-		t.Fatalf("allow_remote: %q, %v", out, err)
+	if out, err := runCLI(t, "protocol:\n  allow_remote: true\n", "write-token"); err != nil || out != first {
+		t.Fatalf("allow_remote: %q, %v; want the kept token %q", out, err, first)
 	}
 }
 
@@ -60,14 +60,17 @@ func TestMintedWriteTokenIsNotLogged(t *testing.T) {
 	if !minted || token == "" {
 		t.Fatalf("persistedWriteToken() = %q, %v; want a fresh token", token, minted)
 	}
-	logWriteTokenMinted()
-	out := logs.String()
-	if strings.Contains(out, token) {
-		t.Fatalf("the log holds the token value: %s", out)
-	}
-	for _, want := range []string{"created a write token", lakedir.WriteToken(lakedir.Default()), "ahto write-token"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("log %q lacks %q", out, want)
+	for _, remote := range []bool{false, true} {
+		logs.Reset()
+		logWriteTokenMinted(remote)
+		out := logs.String()
+		if strings.Contains(out, token) {
+			t.Fatalf("the log holds the token value: %s", out)
+		}
+		for _, want := range []string{"created a write token", lakedir.WriteToken(lakedir.Default()), "ahto write-token"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("remote %v: log %q lacks %q", remote, out, want)
+			}
 		}
 	}
 }

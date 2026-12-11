@@ -8,6 +8,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
@@ -139,8 +140,10 @@ func TestRemoteWriteForwarded(t *testing.T) {
 // Which requests the guard takes for a caller on this machine. A header can take locality
 // away, never give it: a Host rewritten to localhost from another machine is not local.
 // With allow_remote a forwarding header or a socket peer in trusted_proxies makes a loopback
-// peer remote; without allow_remote nothing changes.
+// peer remote, and a loopback peer without the write token is not local either (a proxy that
+// adds no header looks the same); without allow_remote nothing changes.
 func TestGuardLoopback(t *testing.T) {
+	const tok = "s3cret-write-token"
 	gw := func(s Settings) *Gateway {
 		g, err := New(t.Context(), s, Options{Logger: zerolog.Nop()})
 		if err != nil {
@@ -149,9 +152,17 @@ func TestGuardLoopback(t *testing.T) {
 		t.Cleanup(g.Close)
 		return g
 	}
-	remote := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080"})
-	proxied := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080", TrustedProxies: AddressList{"127.0.0.1"}})
+	remote := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok})
+	untokened := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080"})
+	proxied := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok, TrustedProxies: AddressList{"127.0.0.1"}})
 	local := gw(Settings{})
+	with := func(h ...string) map[string]string {
+		m := map[string]string{WriteHeader: tok}
+		for i := 0; i+1 < len(h); i += 2 {
+			m[h[i]] = h[i+1]
+		}
+		return m
+	}
 	for _, tc := range []struct {
 		name   string
 		g      *Gateway
@@ -160,14 +171,17 @@ func TestGuardLoopback(t *testing.T) {
 		header map[string]string
 		want   bool
 	}{
-		{"loopback peer and host", remote, "127.0.0.1:5000", "localhost:8080", nil, true},
-		{"Host rewritten to localhost from another machine", remote, "198.51.100.5:5000", "localhost:8080", nil, false},
-		{"loopback peer, public Host", remote, "127.0.0.1:5000", "demo.example", nil, false},
-		{"X-Forwarded-For from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{"X-Forwarded-For": "127.0.0.1"}, false},
-		{"Forwarded from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{"Forwarded": "for=127.0.0.1"}, false},
-		{"X-Real-IP from a loopback peer", remote, "127.0.0.1:5000", "127.0.0.1:8080", map[string]string{"X-Real-IP": "127.0.0.1"}, false},
-		{"loopback peer named in trusted_proxies", proxied, "127.0.0.1:5000", "localhost:8080", nil, false},
-		{"another loopback peer, not named", proxied, "[::1]:5000", "localhost:8080", nil, true},
+		{"loopback peer and host with the token", remote, "127.0.0.1:5000", "localhost:8080", with(), true},
+		{"loopback peer and host without the token", remote, "127.0.0.1:5000", "localhost:8080", nil, false},
+		{"loopback peer, a wrong token", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{WriteHeader: "guess"}, false},
+		{"loopback peer on a gateway with no token", untokened, "127.0.0.1:5000", "localhost:8080", nil, false},
+		{"Host rewritten to localhost from another machine", remote, "198.51.100.5:5000", "localhost:8080", with(), false},
+		{"loopback peer, public Host", remote, "127.0.0.1:5000", "demo.example", with(), false},
+		{"X-Forwarded-For from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", with("X-Forwarded-For", "127.0.0.1"), false},
+		{"Forwarded from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", with("Forwarded", "for=127.0.0.1"), false},
+		{"X-Real-IP from a loopback peer", remote, "127.0.0.1:5000", "127.0.0.1:8080", with("X-Real-IP", "127.0.0.1"), false},
+		{"loopback peer named in trusted_proxies", proxied, "127.0.0.1:5000", "localhost:8080", with(), false},
+		{"another loopback peer, not named", proxied, "[::1]:5000", "localhost:8080", with(), true},
 		{"no allow_remote: a forwarding header changes nothing", local, "127.0.0.1:5000", "localhost:8080", map[string]string{"X-Forwarded-For": "127.0.0.1"}, true},
 	} {
 		var got, reached bool
@@ -182,6 +196,49 @@ func TestGuardLoopback(t *testing.T) {
 		h.ServeHTTP(httptest.NewRecorder(), req)
 		if !reached || got != tc.want {
 			t.Errorf("%s: reached %v, loopback %v, want %v", tc.name, reached, got, tc.want)
+		}
+	}
+}
+
+// The three decisions that read "on this machine" get it from the gateway: identity's
+// Authorize reads Caller.Loopback (the lease check), and the settings and agent services
+// read the ahto-loopback metadata Caller.outgoing writes from it. With allow_remote and
+// sign-in on, a same-host proxy's request without the write token reaches Authorize as not
+// local, and no ahto-loopback goes to the backend; with the token both say local.
+func TestLoopbackDecisionsNeedTheToken(t *testing.T) {
+	const tok = "s3cret-write-token"
+	var seen []bool
+	auth := func(c *Caller, _ *transcode.Rpc, _ proto.Message) (string, error) {
+		seen = append(seen, c.Loopback)
+		return "", nil
+	}
+	g, err := New(t.Context(), Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Logger: zerolog.Nop(), Authorize: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	for _, tc := range []struct {
+		name   string
+		header map[string]string
+		want   bool
+	}{
+		{"same-host proxy, no forwarding header, no token", nil, false},
+		{"same-host caller with the token", map[string]string{WriteHeader: tok}, true},
+	} {
+		seen = nil
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/v1/base/ping?message=x", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		for k, v := range tc.header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		g.Router().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || len(seen) != 1 || seen[0] != tc.want {
+			t.Errorf("%s: %d, Authorize saw loopback %v, want %v", tc.name, rec.Code, seen, tc.want)
+		}
+		md, _ := metadata.FromOutgoingContext((&Caller{Loopback: len(seen) == 1 && seen[0]}).outgoing(t.Context(), "", SurfaceREST))
+		if got := len(md.Get(MDLoopback)) == 1; got != tc.want {
+			t.Errorf("%s: ahto-loopback sent %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

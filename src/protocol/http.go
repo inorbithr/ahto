@@ -107,6 +107,14 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller := callerOf(w, r, local)
+		// With allow_remote a proxy on this machine that adds no forwarding header and is not
+		// in trusted_proxies still connects from loopback. So a caller counts as on this
+		// machine (Caller.Loopback, the ahto-loopback metadata) only when it also sends the
+		// gateway's write token, which the CLI on this machine reads from the data dir. The
+		// Origin kept for passkeys still follows the socket (callerOf).
+		if caller.Loopback && g.settings.AllowRemote && (g.writeToken == "" || !g.writeTokenOK(caller.WriteToken)) {
+			caller.Loopback = false
+		}
 		ctx := WithCaller(withVisit(r.Context(), v), caller)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

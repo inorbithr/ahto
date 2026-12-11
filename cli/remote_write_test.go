@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -290,59 +290,122 @@ func TestRemoteWritesAllowed(t *testing.T) {
 	})
 }
 
-// startWith builds the gateway as `ahto mcp-tools` does (the builder `ahto serve` uses) from
-// the config body and returns the error, if any. Sign-in stays off.
-func startWith(t *testing.T, body string) error {
-	t.Helper()
-	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "PUBLIC", "PROTOCOL_WRITE_TOKEN", "PROTOCOL_ALLOW_REMOTE", "PROTOCOL_LISTEN", "PROTOCOL_TRUSTED_PROXIES"} {
-		t.Setenv(EnvPrefix+k, "")
-	}
-	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
-	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "ahto.yaml")
-	body += "lake:\n  dir: " + filepath.Join(dir, "lake") + "\ntasks:\n  path: " + filepath.Join(dir, "tasks.duckdb") + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := New("test")
-	cmd.Writer, cmd.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
-	return cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "mcp-tools"})
+// installConfig is one install's own defaults, read from its files in deploy/: the env the
+// image or unit sets, the ahto.yaml it renders, and whether it is public.
+type installConfig struct {
+	name, yaml, public string
+	env                map[string]string
 }
 
-// The demo's role (deploy/ansible/roles/ahto) runs a public gateway on a loopback address
-// behind its proxy, with allow_remote, sign-in off, no write token and ahto_rpcs_deny. It
-// starts because that list denies every write rpc the gateway lists; the same config with
-// the deny list taken out, or a write rpc added later and not denied, refuses to start and
-// names the fix (atlas/adr/0071).
-func TestDemoConfigStarts(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "deploy", "ansible", "roles", "ahto", "defaults", "main.yml"))
-	if err != nil {
-		t.Fatal(err)
+// installConfigs reads the defaults of the demo role, the container image and the Helm chart.
+func installConfigs(t *testing.T) []installConfig {
+	t.Helper()
+	read := func(path ...string) []byte {
+		b, err := os.ReadFile(filepath.Join(append([]string{".."}, path...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
 	var role struct {
 		ReadOnly bool     `yaml:"ahto_read_only"`
 		Deny     []string `yaml:"ahto_rpcs_deny"`
+		Listen   string   `yaml:"ahto_listen"`
 	}
-	if err := yaml.Unmarshal(raw, &role); err != nil {
+	if err := yaml.Unmarshal(read("deploy", "ansible", "roles", "ahto", "defaults", "main.yml"), &role); err != nil {
 		t.Fatal(err)
 	}
-	if !role.ReadOnly || len(role.Deny) == 0 {
-		t.Fatalf("the demo role is not read-only: %+v", role)
+	demo := "protocol:\n  listen: " + role.Listen + "\n  allow_remote: true\n"
+	if role.ReadOnly {
+		demo += "  rpcs:\n    deny:\n"
+		for _, d := range role.Deny {
+			demo += "      - " + d + "\n"
+		}
 	}
-	demo := "public: true\nprotocol:\n  listen: 127.0.0.1:8080\n  allow_remote: true\n"
-	deny := "  rpcs:\n    deny:\n"
-	for _, d := range role.Deny {
-		deny += "      - " + d + "\n"
+	// The image's ENV lines, and the listen address its CMD gives.
+	image := map[string]string{"PROTOCOL_LISTEN": "0.0.0.0:8080"}
+	for _, line := range strings.Split(string(read("deploy", "docker", "Dockerfile")), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue // the comments name variables an operator may set
+		}
+		for _, m := range regexp.MustCompile(`\bAHTO_([A-Z_]+)=(\S+)`).FindAllStringSubmatch(line, -1) {
+			image[m[1]] = m[2]
+		}
 	}
-	if err := startWith(t, demo+deny); err != nil {
-		t.Errorf("the demo config does not start: %v", err)
+	if image["PROTOCOL_ALLOW_REMOTE"] != "true" {
+		t.Fatalf("the image no longer sets allow_remote: %v", image)
 	}
-	err = startWith(t, demo)
-	if err == nil || !strings.Contains(err.Error(), "protocol.write_token") || !strings.Contains(err.Error(), "refusing to start") {
-		t.Errorf("the demo config without its deny list: %v, want a refusal to start", err)
+	// The chart renders values.config to the mounted ahto.yaml and runs the image.
+	var values struct {
+		Config map[string]any `yaml:"config"`
 	}
-	if err := startWith(t, demo+"  write_token: "+testWriteToken+"\n"); err != nil {
-		t.Errorf("the demo config with a write token instead: %v", err)
+	if err := yaml.Unmarshal(read("deploy", "helm", "ahto", "values.yaml"), &values); err != nil {
+		t.Fatal(err)
+	}
+	chart, err := yaml.Marshal(values.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []installConfig{
+		{name: "demo role", yaml: demo, public: "true"},
+		{name: "container image", env: image},
+		{name: "helm chart", yaml: string(chart), env: image},
+	}
+}
+
+// An upgrade never leaves an install refusing to start: the demo role, the container image
+// and the Helm chart, each with its own defaults (allow_remote, sign-in off, no write token
+// set), start with a write token minted and kept under the data dir, the one `ahto
+// write-token` prints. A write from another machine without it is refused with remote_write,
+// one with it passes the gate, and a read needs none (atlas/adr/0071).
+func TestInstallDefaultsStartClosed(t *testing.T) {
+	for _, ic := range installConfigs(t) {
+		t.Run(ic.name, func(t *testing.T) {
+			t.Setenv("AHTO_WRITE_TOKEN", "")
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+			for _, k := range []string{"ENV", "LOG_LEVEL", "PROTOCOL_WRITE_TOKEN", "PROTOCOL_TRUSTED_PROXIES", "PROTOCOL_ALLOW_REMOTE", "PROTOCOL_LISTEN", "PROTOCOL_ADMIN_LISTEN"} {
+				t.Setenv(EnvPrefix+k, "")
+			}
+			t.Setenv(EnvPrefix+"CONFIG", "")
+			if ic.yaml != "" {
+				path := filepath.Join(t.TempDir(), "ahto.yaml")
+				if err := os.WriteFile(path, []byte(ic.yaml), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv(EnvPrefix+"CONFIG", path)
+			}
+			for k, v := range ic.env {
+				t.Setenv(EnvPrefix+k, v)
+			}
+			defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+			runGateway(t, nil, ic.public, func(g *protocol.Gateway) {
+				tok := g.WriteToken()
+				if tok == "" || tok != lakedir.ReadWriteToken(lakedir.Default()) {
+					t.Fatalf("token %q, kept %q", tok, lakedir.ReadWriteToken(lakedir.Default()))
+				}
+				h := remoteOnly(g.Router())
+				call := func(method, path string, header ...string) *httptest.ResponseRecorder {
+					req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(`{}`))
+					req.Header.Set("Content-Type", "application/json")
+					for i := 0; i+1 < len(header); i += 2 {
+						req.Header.Set(header[i], header[i+1])
+					}
+					rec := httptest.NewRecorder()
+					h.ServeHTTP(rec, req)
+					return rec
+				}
+				// task add: a write every install lists, refused in public mode by its service.
+				if rec := call(http.MethodPost, "/v1/tasks"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), protocol.ReasonRemoteWrite) {
+					t.Errorf("a write without the token: %d %s", rec.Code, rec.Body)
+				}
+				if rec := call(http.MethodPost, "/v1/tasks", protocol.WriteHeader, tok); strings.Contains(rec.Body.String(), protocol.ReasonRemoteWrite) {
+					t.Errorf("a write with the token was refused by the gate: %d %s", rec.Code, rec.Body)
+				}
+				if rec := call(http.MethodGet, "/v1/functions"); rec.Code != http.StatusOK {
+					t.Errorf("a read: %d %s", rec.Code, rec.Body)
+				}
+			})
+		})
 	}
 }
