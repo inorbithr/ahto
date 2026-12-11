@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
   sumGraded,
+  sevLabel,
   unreadNote,
   advisoryDots,
   asideLabel,
@@ -413,4 +414,16 @@ test("unreadNote: a repository whose graded read failed is counted and named, ne
   // The sums cover only the read ones.
   const read = { total: 5n, kev: 0n, fixable: 4n, severities: [{ value: "high", count: 5n }] };
   assert.equal(sumGraded([read]).findings, 5);
+});
+
+test("sevLabel: the word gives way on a phone only to a score", () => {
+  // A score with `short`: the word is not shown on a phone (still in the text for a screen reader).
+  assert.deepEqual(sevLabel("high", 7.5, true), { text: "High", phoneHidden: true });
+  // No score with `short`: the word stays visible.
+  assert.deepEqual(sevLabel("critical", undefined, true), { text: "Critical", phoneHidden: false });
+  // No score and no severity: "Not rated", visible.
+  assert.deepEqual(sevLabel("unknown", undefined, true), { text: "Not rated", phoneHidden: false });
+  // Without `short`: unchanged, scored or not.
+  assert.deepEqual(sevLabel("high", 7.5), { text: "High", phoneHidden: false });
+  assert.deepEqual(sevLabel("low", undefined), { text: "Low", phoneHidden: false });
 });

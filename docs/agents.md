@@ -190,6 +190,10 @@ What the table keeps, per run, for `runs.keep` (`kept_until` on every run says u
   patch event. When all kept diffs pass `runs.diff_budget_mib` (default 512), the oldest
   are dropped first and `patch_diff_dropped` is set; their rows stay. 0 for either keeps no
   diff. The peer's own table keeps no diff.
+- The stored diff is the repository's own content, as the run changed it. Before it is kept
+  the run's own tokens (the model key, the gateway route token and the session) are masked
+  in it; it is not scanned for other secrets, so a secret that is in the repository, or that
+  the agent wrote into a file, stays in it. Keep the table's access as tight as the repository's.
 
 ## Run on another peer
 

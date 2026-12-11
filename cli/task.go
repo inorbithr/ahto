@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/task"
@@ -790,7 +791,7 @@ func viaGateway(ctx context.Context, cfg Settings, addr string, fn func(taskv1.T
 		fwd = &mdConn{ClientConnInterface: cc}
 		return taskv1.NewTaskServiceClient(fwd)
 	}
-	return callGateway(ctx, cfg, addr, true, newClient, func(c context.Context, tc taskv1.TaskServiceClient) error {
+	return callGateway(ctx, cfg, addr, true, "", newClient, func(c context.Context, tc taskv1.TaskServiceClient) error {
 		fwd.md, _ = metadata.FromOutgoingContext(c)
 		return fn(tc)
 	})
@@ -817,7 +818,7 @@ func outgoing(ctx context.Context) metadata.MD {
 
 // gatewayConn is a client of the gateway at addr: plaintext gRPC (h2c), or TLS trusting
 // certFile when the gateway serves one.
-func gatewayConn(addr, certFile string) (*grpc.ClientConn, error) {
+func gatewayConn(addr, certFile, writeToken string) (*grpc.ClientConn, error) {
 	var creds credentials.TransportCredentials
 	if certFile != "" {
 		c, err := credentials.NewClientTLSFromFile(certFile, "")
@@ -826,7 +827,7 @@ func gatewayConn(addr, certFile string) (*grpc.ClientConn, error) {
 		}
 		creds = c
 	}
-	return protocol.Dial(addr, creds)
+	return protocol.Dial(addr, creds, clientidem.DialOptions(writeToken)...)
 }
 
 // gatewayAddr is the address to call a gateway listening on listen: an unspecified host

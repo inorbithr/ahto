@@ -26,6 +26,8 @@ summary: "A request key is chosen by the caller and means something only inside 
    caller's identity on that gateway. The operation id is the hash of the operation's content,
    made and signed by the gateway that applied the change. Only the operation id travels to
    peers and only it is trusted there.
+   The content that is hashed includes the network id (RFC 0049, B1; proposed, not decided by
+   the owner), so the same content in two networks has two ids.
 2. A caller-chosen value is never the identity of a change across the network.
 3. The gateway never derives an id from a request's content. An operation with a natural
    identity (add this repository URL, create the forge issue for this task) answers a repeat in

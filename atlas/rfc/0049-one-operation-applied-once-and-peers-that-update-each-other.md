@@ -398,8 +398,12 @@ No arrow crosses into the other side's tables or files. Each gateway writes its 
 ### B1. Lane 1: operations (phase 2)
 
 - An operation's id is the hash of its content (origin peer, sequence, clock time, target,
-  kind, body), as `op.hash` does (`src/task/store.go:236`), and it is signed by the origin
-  gateway's key. Phase 2 does not change that hash; it adds the transport and the checks.
+  kind, body), as `op.hash` does today (`src/task/store.go:236`: sha256 of
+  `peer\nseq\nhlc\ntask\nkind\nbody`, read on main on 2026-12-11), and it is signed by the
+  origin gateway's key. That hash names no network, so an operation signed for network A by a
+  node that is also in network B would verify if it were offered in B. Phase 2 therefore adds
+  a versioned hash (v2, below) as well as the transport and the checks. Proposed, not decided
+  by the owner.
 - Sync is symmetric: each side says "from peer X I have up to sequence N" and sends what the
   other lacks. This is the shape of the membership log sync (`src/p2p`).
 - Receiving is idempotent by construction: the id is the primary key; a known id is skipped.
@@ -410,14 +414,29 @@ No arrow crosses into the other side's tables or files. Each gateway writes its 
 
 #### What is signed, who checks it, and the order of receipt
 
+**The network is part of what is signed (proposed, not decided by the owner).**
+
+- **Op hash v2**, for the synced log: sha256 of `ahto-op-v2`, the network id, and the six
+  fields of v1 (peer, sequence, clock, target, kind, body), each separated by a newline. The
+  network id is the id of the network whose log the operation belongs to (RFC 0014).
+- **v1 ops already stored keep their hash.** Nothing is rewritten. A v1 operation is never
+  imported into another network and never sent to a peer: it belongs to the local, unsynced
+  log of the gateway that made it. Only v2 operations travel.
+- The hash version is part of the stored operation, so a receiver knows which bytes to
+  recompute; an unknown version is refused (`unknown_op_version`, proposed).
+- A node that is in two networks makes two different ids for the same content, one per
+  network. An operation signed for network A therefore cannot verify in network B, because
+  the id the receiver recomputes differs.
+
 - **Origin signature.** The origin gateway signs the operation id (the hash of the
   operation's content, which covers origin peer, sequence, clock, target, kind and body) with
   its ed25519 key. The field exists today (`task_ops.sig`), but `Import` checks only the hash
   and the shape (`checkOp`, `src/task/export.go:109`) and nothing in `src/task` verifies a
   signature: phase 2 adds the check.
 - **Person signature**, when the change was made by a signed-in person. The signed bytes are
-  `ahto-op-person-v1`, a newline, the operation id, a newline, the person id, a newline, the
-  node id (the origin gateway's peer id). Every gateway that receives the operation verifies
+  `ahto-op-person-v2`, a newline, the operation id, a newline, the person id, a newline, the
+  node id (the origin gateway's peer id), a newline, the network id (proposed, not decided by
+  the owner; v1 of these bytes had no network id). Every gateway that receives the operation verifies
   it, not only the origin. The person's public key comes from the membership log v2 (RFC
   0014): the credential must be active in the log the receiver holds, and bound to that
   person id. How a passkey makes this signature without a tap per operation (for example a
@@ -426,13 +445,54 @@ No arrow crosses into the other side's tables or files. Each gateway writes its 
 - **Sign-in off.** There is no person. The operation carries the origin signature only, which
   proves that a member gateway made it and not which person asked. This is weaker, and the
   docs say so. The activity line names a gateway, not a person.
+- **What the person signs, and what the signer checks (proposed, not decided by the owner).**
+  The person's signature binds the operation, so two points are fixed here.
+  - Expiry is inside the signed operation, as a field of its body, or the operation states
+    `none, valid until the item closes`. A signature with neither is refused. A receiver
+    refuses an operation whose expiry has passed at receive time, unless the operation was
+    already held in the log before it passed.
+  - The signer recomputes the operation id itself, from the operation it is about to sign,
+    and never signs an id that the gateway returns. A client that signs a returned id could
+    be made to sign a different operation than the one shown. The gateway checks that the id
+    in the signed bytes equals the id it computes; a mismatch is refused (`op_id_mismatch`,
+    proposed).
 - **Order of receipt**, each step before the next, all before any state change and before
-  `clock.observe`: (1) the size caps; (2) the hash equals the id, and the shape (`checkOp`);
-  a known id stops here and is skipped; (3) the origin signature, then the person signature if
-  the operation names a person; (4) membership at receive time: the sending peer and the
-  origin are members with the sync role (`KindGrant`), the person (if named) is a member whose
-  credential verified, and the share list names this data; (5) the clock bound (below); (6)
-  only then the operation is stored, the clock observes it, and the tables apply it.
+  `clock.observe` (the whole list is proposed, not decided by the owner; steps 1, 2 and 12 are
+  the earlier text of this RFC, the rest are written out here so none is implied):
+  1. The size caps.
+  2. The hash equals the id (v2 hash for a v2 operation) and the shape (`checkOp`). A known id
+     stops here and is skipped.
+  3. **Network.** The operation's network equals this network. If not, refuse with the plain
+     reason `wrong_network` (proposed), right after the size caps and the shape, before any
+     signature work. An operation the receiver holds as v1 is never taken from a peer.
+  4. **Live admission of the origin node:** it is a member now, with the sync role
+     (`KindGrant`), and not revoked, in the membership log the receiver holds today. A key
+     that was valid once is not enough.
+  5. **Live admission of the sending peer**, the same test, for the node that sent this
+     stream. The sender and the origin may be different nodes.
+  6. **The origin signature**, by strict verification (below).
+  7. **A live, unrevoked credential of the person**, if the operation names a person: the
+     credential is active in the log the receiver holds and is bound to this person id.
+  8. **The person's grant permits this kind of change on this target.** Being a member is not
+     enough: the grant must allow this operation kind (create, edit, comment, close) on this
+     task, not only membership of the network.
+  9. **The person signature**, by strict verification, over the v2 bytes above.
+  10. The share list names this data.
+  11. The clock bound (below).
+  12. Only then the operation is stored, the clock observes it, and the tables apply it.
+- **Strict signature verification (proposed, not decided by the owner).** The code must check
+  that:
+  - an ed25519 signature is refused when its scalar S is not below the group order L
+    (non-canonical S), and when the public key is a small-order point. Go's
+    `crypto/ed25519` already rejects S >= L; the code relies on it and does not replace it
+    with a looser verifier. Small-order public keys are refused by a check of our own before
+    verifying, because Go's verifier does not refuse them on its own;
+  - if the person signature is a passkey signature (ECDSA P-256), only a low-s signature is
+    accepted (s <= n/2), so one signature cannot be turned into a second valid one. A
+    high-s signature is refused.
+  - A test covers each: a signature with S >= L, one made with a small-order key, and a
+    high-s ECDSA signature must each be refused, and the same operation with a valid
+    signature must be accepted.
 
 #### The clock bound
 
@@ -441,7 +501,7 @@ one (`src/task/export.go:74` and `:88`, `clock.observe`, `src/task/ids.go:43`). 
 dated far ahead would move a gateway's clock, and every later write there would sort after it.
 This RFC changes that. A setting, `p2p.sync.max_clock_skew`, default 10 minutes (proposed),
 is the farthest ahead of the receiver's own wall clock that an operation's clock may be. It is
-checked at step 5, before the operation is stored or observed. An operation beyond the bound
+checked at step 11, before the operation is stored or observed. An operation beyond the bound
 is **not stored, not observed and not applied**; the sender is told with a reason
 (`clock_too_far_ahead`, proposed) and keeps it, so it is accepted on a later sync when the
 receiver's clock has caught up, and a peer that keeps sending such operations is counted and
@@ -460,8 +520,8 @@ is legitimate. The same check serves `Import` from a file.
 
 #### A revoked member, and the share list
 
-A member that is revoked in the membership log can no longer deliver anything: every step 4
-check is made at receive time against the log the receiver holds. Operations the receiver
+A member that is revoked in the membership log can no longer deliver anything: every check of
+steps 4 to 8 is made at receive time against the log the receiver holds. Operations the receiver
 already holds from that member **stay**: other operations and other people's tasks were built
 on them, the log is append-only so that every gateway reaches the same state, and removing
 history on one gateway would make it differ from the others. An operation from the revoked
@@ -677,6 +737,9 @@ Kill the gateway between applied and recorded. Deliver every operation twice and
 order. Forged ids. One key twice applied once. A retry after a dropped connection applied
 once. Chunks 2, 3 and 6 carry the first, fourth and fifth; phase 2 carries the second and
 third, in the TLA+ model and in a two-gateway test.
+Phase 2 also tests (proposed): an operation signed for network A refused in network B
+(`wrong_network`); a revoked origin or sender refused; a person without the grant refused; S >= L,
+a small-order key and a high-s ECDSA signature refused; an expired person signature refused.
 
 ## Risks
 
@@ -705,6 +768,12 @@ proposed, not decided by the owner; the review of the phase that builds each can
 | the numbers of the limits, the settle window, the skew default | A2, B1 |
 | a revoked origin's not-yet-held operations are refused | B1 |
 | a replay still counts against the per-request limit | A2, A4 |
+| op hash v2 with the network id, and the `ahto-op-v2` prefix; v1 ops keep their hash and never leave their gateway | B1, what is signed |
+| the person's signed bytes `ahto-op-person-v2` with the network id | B1, what is signed |
+| the `wrong_network`, `unknown_op_version` and `op_id_mismatch` reasons | B1, what is signed |
+| the receipt order as twelve separate steps (live admission of origin and sender, live credential, grant for this kind of change, strict signatures) | B1, order of receipt |
+| strict verification: S >= L, small-order keys, high-s ECDSA refused, with a test for each | B1, strict verification |
+| the person signature carries an expiry (or `none, valid until the item closes`); the signer recomputes the operation id itself | B1, what the person signs |
 
 ## Not in scope
 
@@ -755,3 +824,13 @@ client work.
   `src/protocol/record/duck`, opened by `ahto serve` and injected as `Options.Records`. Light,
   and any gateway given none, keeps the record in memory: a restart loses it. The tests run the
   same rules over both tables.
+- 2026-12-11: security read, docs only. B1 binds the network into the operation: hash v2 and
+  the person's signed bytes v2 carry the network id, v1 operations are never imported into
+  another network, and the receipt refuses `wrong_network` right after the size caps and the
+  shape. The order of receipt is now twelve listed steps (live admission of the origin node and
+  of the sending peer, a live unrevoked credential of the person, the person's grant for this
+  kind of change on this target, strict signatures). Strict verification is stated (S >= L,
+  small-order keys, low-s for a passkey signature) with a test promised. The person signature
+  carries an expiry, and the signer recomputes the operation id itself. Every added behaviour
+  is proposed, not decided by the owner, and is in that table. Source: `op.hash` at
+  `src/task/store.go:236`, read on main on 2026-12-11.
