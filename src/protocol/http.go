@@ -352,8 +352,16 @@ func writeEvents(w http.ResponseWriter, call *Stream) {
 	}
 	next := make(chan answer)
 	done := make(chan struct{})
-	defer close(done)
+	reader := make(chan struct{})
+	// The reader goroutine must be gone before this returns: the caller's Close reads
+	// the fields Recv writes. Canceling the call unblocks a Recv that waits on the backend.
+	defer func() {
+		close(done)
+		call.cancel()
+		<-reader
+	}()
 	go func() {
+		defer close(reader)
 		for {
 			msg, err := call.Recv()
 			select {

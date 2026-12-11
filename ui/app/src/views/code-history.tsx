@@ -37,7 +37,7 @@ import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen
 import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, ReadFailed, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
+import { Avatar, Card, CommitRow, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, ReadFailed, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
 import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
 import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
@@ -118,13 +118,18 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                     const ms = landedMs(c);
                     const written = c.authorTime ? timestampMs(c.authorTime) : ms;
                     return (
-                      <li key={c.commit} className="hover:bg-muted/40 flex min-w-0 items-center gap-3 px-3 py-2.5 transition-colors">
-                        <Avatar name={c.author || "?"} size={28} />
-                        <div className="min-w-0 flex-1">
-                          <a href={href} className={`block text-[13.5px] font-medium break-words max-sm:line-clamp-2 sm:truncate ${link}`} title={c.subject}>
-                            {c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
-                          </a>
-                          <div className="text-muted-foreground mt-2 flex min-w-0 items-center gap-1.5 text-[12px]">
+                      <CommitRow
+                        key={c.commit}
+                        href={href}
+                        subject={c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
+                        author={c.author || "?"}
+                        size={28}
+                        title={c.subject}
+                        className="hover:bg-muted/40 min-w-0 items-center gap-3 px-3 py-2.5 transition-colors"
+                        subjectClassName={`block text-[13.5px] font-medium break-words max-sm:line-clamp-2 sm:truncate ${link}`}
+                        metaClassName="items-center gap-1.5 text-[12px]"
+                        meta={
+                          <>
                             <PersonName name={c.author} profile={c.profile} at={repo} className="truncate" />
                             {ms ? (
                               <>
@@ -134,16 +139,18 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                                 </span>
                               </>
                             ) : null}
-                          </div>
-                        </div>
-                        <a
-                          href={href}
-                          className="text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
-                          title={c.commit}
-                        >
-                          {short(c.commit)}
-                        </a>
-                      </li>
+                          </>
+                        }
+                        after={
+                          <a
+                            href={href}
+                            className="text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
+                            title={c.commit}
+                          >
+                            {short(c.commit)}
+                          </a>
+                        }
+                      />
                     );
                   })}
                 </ol>

@@ -816,3 +816,35 @@ func TestLiveRunLateRequest(t *testing.T) {
 		t.Error("the settled answer changed")
 	}
 }
+
+// CancelRun reads the row, then the registry of live runs; a run that ends between the two
+// leaves the registry after it wrote its row, so the cancel must answer the final row, not
+// NOT_FOUND (a flake of TestCancelLocalRun on a loaded host). Callers that cancel again and
+// again while the first cancel ends the run must each get the run, never an error.
+func TestCancelRacingTheRunsEndAnswersTheRow(t *testing.T) {
+	_, srv, st := newGated(t, "never")
+	srv.SetStanding(func(ctx context.Context) (string, bool, error) {
+		return protocol.FromGateway(ctx, protocol.MDPerson), false, nil
+	})
+	c := dial(t, srv)
+	id, _, _ := startRun(t, c, "p1", &agentv1.RunRequest{Prompt: "go"})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 200 {
+				resp, err := c.CancelRun(asPerson(context.Background(), "p1"), &agentv1.CancelRunRequest{Id: id})
+				if err != nil {
+					t.Errorf("cancel while the run ends: %v", err)
+					return
+				}
+				if resp.GetRun().GetState() == "cancelled" {
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if r := waitFinal(t, st, id); r.State != runs.Cancelled {
+		t.Errorf("run ended %s", r.State)
+	}
+}

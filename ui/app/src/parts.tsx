@@ -3,7 +3,7 @@
 // button is a plain one (the sdk's Button is not used here).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
-import { Check, Copy, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, TriangleAlert, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
 import { splitCommitIds, sqlHref, withQuery } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
@@ -498,6 +498,17 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
   );
 }
 
+/** The muted link with an arrow at the top of a detail page, back to its list ("Functions", "Agent runs"). `className`
+ *  adds to it, for the shared `hit` area where the next target is 24 px away. */
+export function Back({ href, text, className }: { href: string; text: string; className?: string }) {
+  return (
+    <a href={href} className={cn("text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]", className)}>
+      <ArrowLeft className="size-3.5" />
+      {text}
+    </a>
+  );
+}
+
 /** A page's empty, loading or error line. */
 export const Note = ({ children }: { children: ReactNode }) => <div className="text-muted-foreground px-4 py-10 text-center text-[13px]">{children}</div>;
 
@@ -728,6 +739,48 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
     >
       {initials(name)}
     </span>
+  );
+}
+
+/**
+ * One commit in a list: the author's avatar, the subject as a link, and a meta line under it (a short id, a
+ * `PersonName`, a date). The caller gives the row's own classes (`className`, `subjectClassName`, `metaClassName`),
+ * since the lists differ in spacing and type size; `after` sits at the row's end (the id chip of the history).
+ */
+export function CommitRow({
+  href,
+  subject,
+  author,
+  size,
+  title,
+  className,
+  subjectClassName,
+  metaClassName,
+  meta,
+  after,
+}: {
+  href: string;
+  subject: ReactNode;
+  author: string;
+  size?: number;
+  title?: string;
+  className: string;
+  subjectClassName: string;
+  metaClassName: string;
+  meta: ReactNode;
+  after?: ReactNode;
+}) {
+  return (
+    <li className={cn("flex", className)}>
+      <Avatar name={author} size={size} />
+      <div className="min-w-0 flex-1">
+        <a href={href} className={subjectClassName} title={title}>
+          {subject}
+        </a>
+        <div className={cn("text-muted-foreground mt-2 flex min-w-0", metaClassName)}>{meta}</div>
+      </div>
+      {after}
+    </li>
   );
 }
 

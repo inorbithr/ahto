@@ -176,6 +176,15 @@ func (s *Server) CancelRun(ctx context.Context, req *agentv1.CancelRunRequest) (
 	}
 	l := s.active.get(id)
 	if l == nil {
+		// The run may have ended between the read above and the lookup (its end writes the
+		// row, then leaves the registry): read the row again, and answer a final one as
+		// the first read would have.
+		if r, err = st.Get(ctx, id); err != nil {
+			return nil, runErr(id, err)
+		}
+		if r.State.Final() {
+			return &agentv1.CancelRunResponse{Run: s.runPB(r)}, nil
+		}
 		// Not final and not run by this gateway: its row is marked lost when its lease runs out.
 		return nil, runErr(id, runs.ErrNotFound)
 	}

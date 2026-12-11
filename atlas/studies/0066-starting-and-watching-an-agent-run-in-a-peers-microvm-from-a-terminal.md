@@ -161,6 +161,16 @@ Open for the supervisor: the root sandbox host and the Firecracker processes run
 - A tap tee on the peer's model route, if packets are wanted for peer runs.
 - Fix the stale comment at `src/agent/dispatch.go:73`.
 
+## Update 2026-12-11: cancel lost a race with the run's own end
+
+Asked: `TestCancelLocalRun` (added with #1501, part C) turned the check of an unrelated pull request red with `cancel_test.go:88: NotFound: no run ...`.
+
+Found (main `92570350`): `CancelRun` (`src/agent/cancel.go`) read the run's row, saw it not final, then looked the run up in the registry of live runs. A run that ends writes its final row and then removes itself from the registry, so a cancel that read the row just before the end and looked it up just after found no live run and answered NOT_FOUND for the caller's own run. That is a bug in the cancel path, not only in the test. Rates under parallel load before the fix: the original test failed 2 in 300 runs; a new test that forces the window failed 12 in 20.
+
+Decided and built: when the registry has no live run, `CancelRun` reads the row again and answers a final row the same way the first read does. Only a row that is still not final (a run another gateway holds, which the table marks lost when its lease runs out) stays NOT_FOUND. Test `TestCancelRacingTheRunsEndAnswersTheRow`. After the fix: 0 in 300 runs of the original test, 0 in 50 `-race` runs, 0 in 20 runs of the new test.
+
+Not proven: a cancel on a live gateway under real load; no live data was read. RFC 0030 carries a dated pointer to this section.
+
 ## Sources
 
 Code read at origin/main d8271963, 2026-12-10, as cited. Documents: RFC 0030 (live sections 2026-11-30 to 2026-12-04, MCP update 2026-12-08 to 2026-12-09), RFC 0028 (live test results), RFC 0045, docs/agents.md, docs/development.md (scratch-run.sh). GitHub: PRs #1295, #1301, #1307, #1313, #1314, #1373 (open), #1411 (open); issues #1253, #1220, read 2026-12-10.
