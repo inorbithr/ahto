@@ -1838,7 +1838,7 @@ Built:
   Neither is long-lived and neither has `idempotency_level`, so `keyed` (`src/protocol/limit.go`) takes both: the
   gateway keeps their answers under an `Idempotency-Key` like every write (`TestCancelRunIsKeyed`).
 - `src/runs`: state `cancelled`, final, with `{queued, assigned, running}` to it; nothing leaves it; `Prune`
-  takes it like the other final states. Migration 00017 rebuilds `runs` without the CHECK (every column and row
+  takes it like the other final states. Migration 00018 rebuilds `runs` without the CHECK (every column and row
   kept; its Down reads cancelled as failed and puts the CHECK back). `runStates` is now built from `runs.States`.
 - `src/agent/cancel.go`: the registry `activeRuns` (every run, kept or not, by id; `Server.start` gives each run
   its own cancel and `recorder.hold` registers it, released with the run's place), `CancelRun`, `CancelDispatch`.
@@ -1865,7 +1865,7 @@ Proof (all with `-race`): `TestCancelLocalRun`, `TestCancelKeptRunAsAdmin`, `Tes
 `TestCancelDispatchedRunKeepsPatch` (partial patch and diff kept, sandbox order collect then destroy),
 `TestCancelDispatchedCollectFails`, `TestCancelPeerNeverAnswers`, `TestCancelRaceWithTheEnd`,
 `TestCancelBeforeAccepted`, `TestCallerLeavingStillFailsRun`, `TestCancelDispatchRights`,
-`TestSandboxedStopAndLeave`, `TestCancelledIsFinal`, `TestMigration00017RunCancelled`, `TestCancelRunIsKeyed`.
+`TestSandboxedStopAndLeave`, `TestCancelledIsFinal`, `TestMigration00018RunCancelled`, `TestCancelRunIsKeyed`.
 Not proven live: a cancel in a real VM (step 7 of study 0066, chunk 5 of #1253). Not built: the web app's run
 state lists (`ui/app/src/debug.ts` `RUN_STATES`) do not name `cancelled`; the UI is not touched here.
 

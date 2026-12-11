@@ -31,7 +31,8 @@ func columns(t *testing.T, db *duckdb.DB, table string) map[string]bool {
 }
 
 // Migration 00016 applied to a table that holds runs: the rows from before it read back
-// with the defaults, and its Down leaves them and drops what it added.
+// with the defaults, and its Down leaves them and drops what it added. Later migrations are
+// rolled back first and applied again, so adding one does not change the test.
 func TestMigration00016OnPopulatedTable(t *testing.T) {
 	ctx := t.Context()
 	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
@@ -48,14 +49,18 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // 00017 is the newest
-		t.Fatalf("down of 00017: %+v %v", res, err)
-	}
 	down := func() {
 		t.Helper()
-		res, err := m.Down(ctx)
-		if err != nil || res == nil || res.Version != 16 {
-			t.Fatalf("down: %+v %v", res, err)
+		// Roll back the migrations newer than 00016, then 00016 itself: the test is about
+		// 00016 and must not depend on which migration is the latest.
+		for {
+			res, err := m.Down(ctx)
+			if err != nil || res == nil || res.Version < 16 {
+				t.Fatalf("down: %+v %v", res, err)
+			}
+			if res.Version == 16 {
+				return
+			}
 		}
 	}
 	down() // the table as it was before 00016
@@ -94,9 +99,6 @@ func TestMigration00016OnPopulatedTable(t *testing.T) {
 		t.Errorf("run_diffs: %d %v", diffs, err)
 	}
 
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // 00017 sits on top again
-		t.Fatalf("down of 00017: %+v %v", res, err)
-	}
 	down() // Down with data in the table
 	if c := columns(t, db, "run_events"); c["truncated"] || c["full_bytes"] {
 		t.Errorf("run_events after down: %v", c)
@@ -148,10 +150,10 @@ func dumpRuns(t *testing.T, db *duckdb.DB) []string {
 	return out
 }
 
-// Migration 00017 rebuilds runs without the CHECK that named the states: every column of
+// Migration 00018 rebuilds runs without the CHECK that named the states: every column of
 // every row is kept (compared whole, before and after Up and after Down), cancelled is
 // accepted, and its Down puts the CHECK back, reading cancelled as failed.
-func TestMigration00017RunCancelled(t *testing.T) {
+func TestMigration00018RunCancelled(t *testing.T) {
 	ctx := t.Context()
 	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
 	ds.SetDefaults()
@@ -168,7 +170,7 @@ func TestMigration00017RunCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := columns(t, db, "runs")
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 {
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 18 {
 		t.Fatalf("down: %+v %v", res, err)
 	}
 	before := columns(t, db, "runs")
@@ -177,7 +179,7 @@ func TestMigration00017RunCancelled(t *testing.T) {
 	}
 	for c := range before {
 		if !after[c] {
-			t.Errorf("column %s is gone after 00017", c)
+			t.Errorf("column %s is gone after 00018", c)
 		}
 	}
 
@@ -215,7 +217,7 @@ func TestMigration00017RunCancelled(t *testing.T) {
 	}
 	withCancelled := dumpRuns(t, db)
 
-	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 {
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 18 {
 		t.Fatalf("down with a cancelled run: %+v %v", res, err)
 	}
 	// Down turns the cancelled row into failed and changes nothing else in any row.
@@ -233,5 +235,72 @@ func TestMigration00017RunCancelled(t *testing.T) {
 	}
 	if got := dumpRuns(t, db); !slices.Equal(got, want) {
 		t.Errorf("rows after up again:\nwant %q\ngot  %q", want, got)
+	}
+}
+
+// Migration 00017 (the request record) applied to a database that already holds runs, as
+// the gateway's data folder does after an upgrade: the runs read back unchanged, the two
+// tables are new and empty, and its Down drops them and leaves the runs.
+func TestMigration00017OnPopulatedDatabase(t *testing.T) {
+	ctx := t.Context()
+	ds := duckdb.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for { // back to the schema at version 16, the one before the record
+		res, err := m.Down(ctx)
+		if err != nil || res == nil || res.Version < 17 {
+			t.Fatalf("down: %+v %v", res, err)
+		}
+		if res.Version == 17 {
+			break
+		}
+	}
+	if c := columns(t, db, "request_records"); len(c) != 0 {
+		t.Fatalf("request_records at version 16: %v", c)
+	}
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := db.ExecContext(ctx, `INSERT INTO runs (id, agent, state, created_at, queued_at, ended_at, last_seq) VALUES ('old1', 'claude', 'finished', ?, ?, ?, 1)`, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Up(ctx); err != nil { // 00017 on the populated database
+		t.Fatal(err)
+	}
+	for _, table := range []string{"request_records", "request_meta"} {
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s: %d rows, %v; want an empty table", table, n, err)
+		}
+	}
+	var id string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM runs`).Scan(&id); err != nil || id != "old1" {
+		t.Errorf("the run after up: %q %v", id, err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO request_records (scope, method, fingerprint, state, boot_epoch, created) VALUES ('s', '/a.B/C', ?, 'pending', 'e', ?)`, []byte("p"), now); err != nil {
+		t.Fatal(err)
+	}
+
+	if res, err := m.Down(ctx); err != nil || res == nil || res.Version != 17 { // Down with a row in the table
+		t.Fatalf("down: %+v %v", res, err)
+	}
+	if c := columns(t, db, "request_records"); len(c) != 0 {
+		t.Errorf("request_records after down: %v", c)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT id FROM runs`).Scan(&id); err != nil || id != "old1" {
+		t.Errorf("the run after down: %q %v", id, err)
+	}
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

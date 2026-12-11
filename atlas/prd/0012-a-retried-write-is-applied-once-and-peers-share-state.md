@@ -44,3 +44,4 @@ Lake files between peers and more state beyond tasks (their own RFCs).
 ## Status log
 
 - 2026-12-11: draft, with RFC 0049.
+- 2026-12-11: chunk 2 of RFC 0049 built (stored request record, crash rule, restart rule); success criterion 2 holds for a gateway that is restarted, proven by tests in `src/protocol/records_test.go`. Not yet live-proven.

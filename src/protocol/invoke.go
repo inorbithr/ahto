@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -39,6 +40,8 @@ type Stream struct {
 	items   int
 	done    bool
 	err     error
+	ownErr  bool // err came from the recheck, not from the backend's answer
+	unsent  bool // the call failed before anything reached the backend
 	once    sync.Once
 	req     proto.Message         // what Authorize let through, for Options.Recheck
 	revoked atomic.Pointer[error] // why the recheck ended an open stream
@@ -206,7 +209,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		}
 	}
 	if err == nil {
-		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)
+		s.claim, s.replay, err = g.claim(ctx, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
 		if s.replay != nil {
 			return s, nil
 		}
@@ -223,12 +226,14 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	var call grpc.ClientStream
 	if err == nil {
 		call, err = b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
+		s.unsent = err != nil
 	}
 	if err == nil {
 		// io.EOF from SendMsg means the call already ended: Recv has the reason.
 		if err = call.SendMsg(req); errors.Is(err, io.EOF) {
 			err = nil
 		}
+		s.unsent = err != nil
 	}
 	if err == nil {
 		err = call.CloseSend()
@@ -309,9 +314,10 @@ func (s *Stream) Recv() (proto.Message, error) {
 	err := s.call.RecvMsg(out)
 	if r := s.revoked.Load(); r != nil {
 		err = *r // the recheck ended the stream: that is its status, not the cancel's
+		s.ownErr = true
 	} else if err == nil && s.req != nil {
 		if rerr := s.recheck(); rerr != nil {
-			err = rerr
+			err, s.ownErr = rerr, true
 		}
 	}
 	if err == nil {
@@ -366,12 +372,42 @@ func callEvent(l zerolog.Logger, code codes.Code) *zerolog.Event {
 	return l.Warn()
 }
 
+// refusedBeforeEffect says whether err proves the backend changed nothing, so the key of a
+// keyed write may be used again: the codes a service answers before it acts, and any answer
+// that carries a RetryInfo (the backend's "ask again"). A deadline, a cancel, Unavailable,
+// Internal, Unknown, a call that was never read to the end (nil) and any other code leave
+// the outcome unknown (atlas/rfc/0049, A2).
+func refusedBeforeEffect(err error) bool {
+	if err == nil {
+		return false
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	switch st.Code() {
+	case codes.InvalidArgument, codes.NotFound, codes.PermissionDenied, codes.FailedPrecondition,
+		codes.Unauthenticated, codes.ResourceExhausted:
+		return true
+	}
+	for _, d := range st.Details() {
+		if _, ok := d.(*errdetails.RetryInfo); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // Close ends the call and writes its log line: what was called and how it went, never
 // the arguments or the answers.
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
-		s.claim.drop()
+		if !s.unsent && (s.ownErr || !refusedBeforeEffect(s.err)) { // unsent: nothing reached the backend, so the key is free
+			s.claim.lose() // the backend may have applied the write: the key stays used
+		} else {
+			s.claim.drop()
+		}
 		if s.holdKey != "" {
 			s.gateway.streams.release(s.holdKey)
 		}
