@@ -774,7 +774,7 @@ export function PersonName({ name, names, profile, className, at, commits, first
           else show("pinned");
         }}
         className={cn(
-          "hit focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
+          "focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
           nameless && !profile && "text-muted-foreground italic",
         )}
       >

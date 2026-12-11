@@ -85,7 +85,7 @@ export function SeverityLegend({ counts, className, onPick }: { counts: Record<S
         return (
           <li key={k}>
             {onPick && k !== "unknown" && k !== "none" ? (
-              <button type="button" onClick={() => onPick(k)} className="hit hover:bg-muted -mx-1 flex items-center gap-1.5 rounded px-1">
+              <button type="button" onClick={() => onPick(k)} className="hover:bg-muted -mx-1 flex items-center gap-1.5 rounded px-1">
                 {body}
               </button>
             ) : (
