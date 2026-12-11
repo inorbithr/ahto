@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
   agentFailure,
+  costText,
   agentSessionAt,
   answerSummary,
   argsLine,
@@ -69,6 +70,7 @@ import {
   RUN_STATES,
   RUN_VIEWS,
   runSteps,
+  runCostKnown,
   runUsage,
   runPeers,
   runQuery,
@@ -664,7 +666,7 @@ test("an exit as a person reads it: none yet, none at all, good and bad", () => 
 test("a run's usage: int64 counts as strings, none when nothing was reported, cost under a cent kept", () => {
   assert.equal(runUsage(run("finished")), null);
   assert.equal(runUsage(run("finished", { input_tokens: "0", output_tokens: "0", cached_tokens: "0", cost_usd: 0, turns: 0 })), null);
-  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1, tools: 0, failed: 0 });
+  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, costKnown: false, turns: 1, tools: 0, failed: 0 });
   assert.equal(runUsage(run("finished", { cost_usd: 0.0123 }))?.cost, 0.0123);
   assert.equal(usdText(1.5), "$1.50");
   assert.equal(usdText(0.0042), "$0.0042");
@@ -1481,4 +1483,17 @@ test("the Debugger's failure titles read the server's text from the hook's detai
   const [e2, d2] = held(new ApiError("no grant of yours allows this call", 403, "permission_denied"));
   assert.equal(d2, "");
   assert.equal(runFailure(e2, d2).title, "Runs are for admins");
+});
+
+test("a run's cost reads known only when the gateway says so, or a cost above 0 says so on an older one", () => {
+  const known = runUsage(run("finished", { input_tokens: "10", cost_usd: 0.0123, cost_known: true }))!;
+  assert.equal(known.costKnown, true);
+  assert.deepEqual(costText(known), { text: "$0.01", known: true });
+  const unknown = runUsage(run("finished", { input_tokens: "10", cost_usd: 0, cost_known: false }))!;
+  assert.equal(unknown.costKnown, false);
+  assert.deepEqual(costText(unknown), { text: "cost unknown", known: false });
+  assert.equal(runCostKnown(run("finished", { cost_usd: 0.5 })), true);
+  assert.equal(runCostKnown(run("finished", { cost_usd: 0 })), false);
+  assert.equal(runCostKnown(run("finished")), false);
+  assert.equal(runCostKnown(run("finished", { cost_usd: 0.5, cost_known: false })), false);
 });

@@ -96,10 +96,10 @@ import {
   runStateText,
   RUN_VIEWS,
   runSteps,
+  costText,
   runUsage,
   seqGaps,
   toolParts,
-  usdText,
   type AgentRun,
   type RunEvent,
   type Probe,
@@ -3090,7 +3090,10 @@ function runUseRows(x: AgentRun, open: boolean): [string, ReactNode][] {
   if (u?.turns) rows.push(["Turns", <span key="n" className="tabular-nums">{num(u.turns)}</span>]);
   const tools = toolsText(u);
   if (tools) rows.push(["Tool calls", <span key="tc" className="tabular-nums">{tools.text}{tools.failed ? <span className="text-destructive"> · {tools.failed}</span> : null}</span>]);
-  if (u?.cost) rows.push(["Cost", <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{usdText(u.cost)}</span>]);
+  if (u) {
+    const c = costText(u);
+    rows.push(["Cost", c.known ? <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{c.text}</span> : <span key="u" className="text-muted-foreground">{c.text}</span>]);
+  }
   return rows;
 }
 
