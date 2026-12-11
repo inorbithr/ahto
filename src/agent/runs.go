@@ -93,9 +93,9 @@ func (s *Server) peer() string {
 func (s *Server) table() (*runs.Store, error) {
 	switch {
 	case s.runs == nil:
-		return nil, status.Error(codes.Unavailable, "this server keeps no run table; ahto serve opens it")
+		return nil, protocol.ReasonStatus(codes.Unavailable, ReasonNoRunTable, "this server keeps no run table; ahto serve opens it", nil)
 	case s.runs.Store == nil:
-		return nil, status.Errorf(codes.Unavailable, "the run table is not open: %v", s.runs.Down)
+		return nil, protocol.ReasonStatus(codes.Unavailable, ReasonNoRunTable, fmt.Sprintf("the run table is not open: %v", s.runs.Down), nil)
 	}
 	return s.runs.Store, nil
 }
@@ -273,11 +273,11 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			}
 			switch e.Kind {
 			case EventText:
-				r.add(bg, EventText, e.Text)
+				e.Seq = r.add(bg, EventText, e.Text)
 			case EventToolCall:
 				if e.Tool != nil {
 					tools.ToolCalls++
-					r.add(bg, EventToolCall, strings.TrimSpace(e.Tool.Name+" "+string(e.Tool.Input)))
+					e.Seq = r.add(bg, EventToolCall, strings.TrimSpace(e.Tool.Name+" "+string(e.Tool.Input)))
 				}
 			case EventToolResult:
 				if e.Tool != nil {
@@ -288,18 +288,18 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 					if e.Tool.IsError {
 						text = e.Tool.Name + " failed: " + e.Tool.Output
 					}
-					r.add(bg, EventToolResult, text)
+					e.Seq = r.add(bg, EventToolResult, text)
 				}
 			case EventUsage:
 				usage = e.Usage
 				if u := e.Usage; u != nil {
-					r.add(bg, EventUsage, fmt.Sprintf("input %d, output %d, cached %d, cost $%.4f, turns %d", u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns))
+					e.Seq = r.add(bg, EventUsage, fmt.Sprintf("input %d, output %d, cached %d, cost $%.4f, turns %d", u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns))
 				}
 			case EventPatch:
 				patch = e.Patch
 			case EventError:
 				errText = e.Text
-				r.add(bg, EventError, e.Text)
+				e.Seq = r.add(bg, EventError, e.Text)
 			case EventDone:
 				answer, code = e.Text, e.ExitCode
 			}
@@ -414,9 +414,11 @@ func PatchText(p *Patch) string {
 	return b.String()
 }
 
-func (r *recorder) add(ctx context.Context, kind, text string) {
-	_, err := r.st.AddEvent(ctx, r.id, kind, text)
+// add writes one event of the run and gives its seq, 0 when the write failed.
+func (r *recorder) add(ctx context.Context, kind, text string) int64 {
+	e, err := r.st.AddEvent(ctx, r.id, kind, text)
 	r.log(err)
+	return e.Seq
 }
 
 // started is the text of the event that marks a run running.
@@ -491,9 +493,19 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	}
 	f := runs.Filter{StartedBy: own, Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: after, Limit: size}
 	for _, v := range req.GetStates() {
+		if v == StateLive {
+			// Every state a run has not left for good, so a client does not list them one
+			// by one and break when a state is added.
+			for _, state := range runs.States {
+				if !state.Final() {
+					f.States = append(f.States, state)
+				}
+			}
+			continue
+		}
 		state := runs.State(v)
 		if !state.Valid() {
-			return nil, status.Errorf(codes.InvalidArgument, "state %q is not one of %v", v, runs.States)
+			return nil, status.Errorf(codes.InvalidArgument, "state %q is not one of %v or %s", v, runs.States, StateLive)
 		}
 		f.States = append(f.States, state)
 	}
@@ -556,8 +568,11 @@ func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRe
 	if err != nil {
 		return nil, err
 	}
-	if req.GetAfterSeq() < 0 || req.GetLimit() < 0 {
-		return nil, status.Error(codes.InvalidArgument, "after_seq and limit are not negative")
+	if req.GetAfterSeq() < 0 {
+		return nil, protocol.ReasonStatus(codes.InvalidArgument, ReasonAfterSeqNegative, "after_seq is not negative", nil)
+	}
+	if req.GetLimit() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "limit is not negative")
 	}
 	if own != "" {
 		r, err := st.Get(ctx, req.GetId())
@@ -582,9 +597,19 @@ func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRe
 	return resp, nil
 }
 
+// The ErrorInfo reasons of the run calls, lower snake case (RFC 0030).
+const (
+	ReasonRunNotFound      = "run_not_found"      // unknown, another person's, or pruned: one answer for all three
+	ReasonNoRunTable       = "no_run_table"       // the server keeps no run table, or has not opened it
+	ReasonAfterSeqNegative = "after_seq_negative" // after_seq below 0
+)
+
+// StateLive is the name ListRuns takes for every state that is not final.
+const StateLive = "live"
+
 func runErr(id string, err error) error {
 	if errors.Is(err, runs.ErrNotFound) {
-		return status.Errorf(codes.NotFound, "no run %q", id)
+		return protocol.ReasonStatus(codes.NotFound, ReasonRunNotFound, fmt.Sprintf("no run %q", id), nil)
 	}
 	return status.Error(codes.Internal, err.Error())
 }

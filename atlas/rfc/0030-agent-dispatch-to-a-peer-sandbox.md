@@ -1718,3 +1718,96 @@ backend, so the place is always given back (`Info.Timeout` carries the agent's t
 `TestKeptRunEndsAtItsTimeLimit`, `TestKeptRunAnswerAndDiffAreThePersons`,
 `TestMigration00016OnPopulatedTable` (up on a populated table, down, up), `TestCutIsOnARuneBoundary`.
 The retention and cap facts are in docs/agents.md, section "A run that outlives its call".
+
+### Update 2026-12-11: B2 built (watch a run and reattach)
+
+What was asked: build B2 as the RFC says: `WatchRun`, `seq` on `RunResponse`, SSE `id:` and
+`Last-Event-ID`, the heartbeat, cut rows marked, SSE on plain HTTP/1.1 with no compression
+(addition 2) and the `live` filter (addition 3), on top of B1 (#1472, 870867a5).
+
+Found (origin/main 54a60f0f, 2026-12-11): B1 already gave the store `Changed()` (a
+`broadcast.Signal` woken by every write, `src/runs/store.go`), `Events(after, limit)` and the
+`truncated`/`full_bytes` columns, so `WatchRun` is a read loop over them, the pattern of
+`function.WatchRuns` (`src/function/service.go`): take the signal, read, send, wait. The
+gateway's stream already rechecks grants every 30 s (`protocol.Stream.watch`); the REST SSE writer
+(`src/protocol/http.go`) is the one writer every server stream uses and had no `id:`, no
+`Last-Event-ID` and no keep-alive.
+
+Built:
+- `proto`: `rpc WatchRun` (`GET /v1/agents/runs/{id}/watch`), `WatchRunRequest`,
+  `RunResponse.seq = 3`, `Event.truncated = 9` and `Event.full_bytes = 10`, the `live` name in
+  `ListRunsRequest.states`. Generated with `mise run proto`.
+- `src/agent/watch.go`: `WatchRun`. Per turn it takes `Changed()`, reads the run state, then the
+  events after `after_seq`, sends them, and ends when the state read was final and all events
+  are sent; the wait is the signal, a 1 s poll as a floor, and a 15 s beat that reads the
+  caller's rights again (`ownerOnly`, `readable`, as `GetRun`). `Run` sets `seq` through
+  `agent.Event.Seq`, filled by the recorder from the row it wrote.
+- Reasons `run_not_found`, `no_run_table`, `after_seq_negative` (`src/agent/runs.go`, through
+  `protocol.ReasonStatus`); `runErr` and `table()` now carry them for `GetRun`, `ListRuns` and
+  `ListRunEvents` too (same status codes as before; one more detail).
+- `src/protocol/http.go` (every gateway links it): an `id:` line on any message with a positive
+  int64 `seq` field; `Last-Event-ID` fills `after_seq` for a server stream whose input has that
+  field and whose query has none; a `: heartbeat` comment every 15 s on a quiet stream, from a
+  reader goroutine so the wait never blocks the writer. No compression was added, and the
+  stream stays chunked and flushed per event.
+- `ListRuns` `states: ["live"]` expands to every state for which `Final()` is false.
+- Docs: docs/agents.md, "Watching a run" and the REST table.
+
+The RFC proposed no MCP tool for `WatchRun`; the gateway makes one for every rpc (`agent_watch_run`, a collected page like `function_watch_runs`), so there is one. The RFC has `WatchRun` reply with `RunResponse`; `buf lint` refuses a message shared by two rpcs and wants `WatchRunResponse`, so it has its own message with the same three fields (`event`, `run_id`, `seq`). The CI run of the first push failed on these two and on the rpc count in docs/gateway.md; fixed in a second push.
+
+Choices where the RFC left room (smallest taken): the heartbeat comment is written by the
+shared SSE writer, so `Run` and every other REST stream get it too, instead of an empty message
+only `WatchRun` sends; a `patch` row is sent as its summary text, and the diff stays in `GetRun`
+(the RFC's "with the diff, when kept" is not built: the row holds only the summary, and a second
+path to the diff would duplicate `GetRun`); a state row's event is `state.state` = the `to` state
+and `state.peer`.
+
+Proof: `TestWatchRunReattach` (a watcher attached to a live run follows it to the final state
+row; a late watcher after the caller left sees every row the first connection saw, with the same
+seq; `after_seq` resumes without repeats; past the last row is an empty clean end; the cut answer
+row is marked), `TestWatchRunRights` (another person and an unknown run are `run_not_found`,
+negative `after_seq`, standing taken back ends the stream at the next beat), `TestListRunsLive`,
+`TestWatchRunSSEPlainHTTP1` (raw HTTP/1.1, no `Accept-Encoding`: the prompt row arrives while the
+run is still waiting for the model, no `Content-Encoding`, chunked; with `gzip, zstd` offered the
+same uncompressed stream; `id:` lines; `Last-Event-ID` resumes and the query wins),
+`TestStreamHeartbeat`. Not proven live: a reattach across a real peer dispatch in a VM, and a
+proxy in front of the gateway.
+
+### Update 2026-12-11: B2 security read, three answers (PR 1498)
+
+Asked by the security read of B2: (1) headers went out only after the first answer, so a reattach to
+a quiet live run sent no byte and a proxy with a header timeout cut it; (2) no bound on watchers;
+(3) a failed `AddEvent` loses the event with only a log line.
+
+Found (2026-12-11, `src/protocol/limit.go`, `invoke.go`): `admitCall` and `admitRequest` are token
+buckets per client that count calls started, not streams held open, so they do not bound watchers
+(each polls `Get` and `Events` every second). `AddEvent` takes the next seq inside the write
+(`src/runs/store.go`), so a failed write takes no seq.
+
+Decided and built: (1) the one SSE writer, `writeEvents` in `src/protocol/http.go`, waits up to
+`openAfter` (2 s) for the first answer, so a call that fails at once keeps its plain status
+(`run_not_found` stays 404); after that it sends the headers and `: open`, then heartbeats.
+Proof: `TestStreamQuietBeforeFirstMessage`, with `TestStreamHeartbeat`. (2) `protocol.limits.streams`
+(default 8): the open server streams one person, or one client with no person, holds; the next is
+`RESOURCE_EXHAUSTED` with reason `too_many_streams`, and `Stream.Close` frees the slot. It covers
+only the long-lived streams (see the 2026-12-11 note below). Proof: `TestStreamsPerPerson`. (3) Chosen: write it down
+as a known limit (docs/agents.md). A gap event would need a seq reserved before the write, a change
+to the store for a case that only happens when the database write itself fails, and `GetRun` keeps
+the final answer. Not proven live: a real proxy in front of the gateway.
+
+#### Addition (2026-12-11): the stream limit counts only long-lived streams
+
+Found in the re-read of #1498: `protocol.limits.streams` counted every server stream, but the web app
+reads through streaming calls (`source.proto` has eight, `StreamQuery` first) and a page opens many at
+once; on a public gateway with sign-in off everyone behind one proxy shares one key, so page loads
+could have become 429s. Chosen (option a): a new method option `(ahto.options.v1.long_lived)`
+(`proto/ahto/options/v1/options.proto`, field 51002) marks the streams that stay open: `Run`, `WatchRun`,
+`Dispatch`, `Watch`, `WatchStatus`, `WatchSnapshots`, `WatchSyncJobs`, `WatchRuns`, `WatchPeers`,
+`WatchTasks`, `WatchAgentTraffic`. `invoke` takes a slot only for those (`LongLived`, `src/protocol/mcp.go`,
+sharing `methodOptions` with `Needs`). A stream that ends by itself is bounded by the call limiter. Why an
+option and not a name rule alone: the option is read from the descriptor, also of a backend served by
+reflection; `TestLongLivedStreamsMarked` fails when a stream named `Watch*`, `Follow*` or `Tail*` lacks it.
+Proof: `TestOnlyLongLivedStreamsCount` (a ninth short `StreamQuery` is served while eight watches are open;
+the ninth watch is `too_many_streams`). Web app: no code reads `too_many_streams`; a watch
+(`keepOpen`, `ui/app/src/watch.ts:43-70`) treats any failure as a drop and opens again after 1 s, 2 s ...
+30 s, showing the error text and keeping the last state (`useWatch`, `watch.ts:100-110`).

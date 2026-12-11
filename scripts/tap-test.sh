@@ -42,12 +42,21 @@ grep -q 'proposed ahto v0.1.9' "$t/out" || { echo "FAIL: no success line" >&2; e
 grep -q 'pr create' "$t/calls" || { echo "FAIL: no pull request opened" >&2; exit 1; }
 grep -q '^Docs in inorbithr/ahto: PRD: .*RFC .*ADR: ' "$t/body" || { echo "FAIL: the PR body lacks the Docs line" >&2; exit 1; }
 grep -q '^Monitors: none (' "$t/body" || { echo "FAIL: the PR body lacks the Monitors line" >&2; exit 1; }
-# The formula states its version, so Homebrew never guesses it from the URL (#1436: a
-# pre-release URL .../v0.2.2-rc.1/ahto-linux-arm64.tar.gz was read as version 64).
+# The formula states its version only for a pre-release, right after homepage and before license
+# (#1436: a URL .../v0.2.2-rc.1/ahto-linux-arm64.tar.gz was read as version 64). A final tag has
+# none: brew audit calls it redundant with the URL.
 for tag in v0.2.2-rc.1 v0.2.2; do
   "$here/formula.sh" "$tag" "$sums" >"$t/ahto.rb" || { echo "FAIL: formula.sh failed for $tag" >&2; exit 1; }
-  [ "$(grep -c '^  version "' "$t/ahto.rb")" = 1 ] || { echo "FAIL: $tag formula needs exactly one version line" >&2; exit 1; }
-  [ "$(sed -n 's/^  version "\([^"]*\)".*/\1/p' "$t/ahto.rb")" = "${tag#v}" ] || { echo "FAIL: $tag formula version is not ${tag#v}" >&2; exit 1; }
+  if grep -q '@' "$t/ahto.rb"; then echo "FAIL: $tag formula keeps a placeholder" >&2; exit 1; fi
+  case "$tag" in
+  *-*)
+    [ "$(grep -c '^  version "' "$t/ahto.rb")" = 1 ] || { echo "FAIL: $tag formula needs exactly one version line" >&2; exit 1; }
+    [ "$(sed -n 's/^  version "\([^"]*\)".*/\1/p' "$t/ahto.rb")" = "${tag#v}" ] || { echo "FAIL: $tag formula version is not ${tag#v}" >&2; exit 1; }
+    [ "$(grep -n '^  homepage ' "$t/ahto.rb" | cut -d: -f1)" -lt "$(grep -n '^  version ' "$t/ahto.rb" | cut -d: -f1)" ] || { echo "FAIL: $tag version is before homepage" >&2; exit 1; }
+    [ "$(grep -n '^  version ' "$t/ahto.rb" | cut -d: -f1)" -lt "$(grep -n '^  license ' "$t/ahto.rb" | cut -d: -f1)" ] || { echo "FAIL: $tag version is not before license" >&2; exit 1; }
+    ;;
+  *) if grep -q '^  version ' "$t/ahto.rb"; then echo "FAIL: $tag formula must have no version line" >&2; exit 1; fi ;;
+  esac
   if command -v ruby >/dev/null 2>&1; then ruby -c "$t/ahto.rb" >/dev/null || { echo "FAIL: $tag formula is not valid ruby" >&2; exit 1; }; fi
 done
 echo "tap-test.sh: ok"

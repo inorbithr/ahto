@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 124 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 125 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
@@ -302,7 +302,7 @@ A name that matches more than one repository, or a short commit id that matches 
 commit, answers `400` `invalid_argument` with an `ErrorInfo` reason `ambiguous`, not
 `not_found`. `metadata.candidates` lists the ids to choose from (up to two commit ids).
 
-A refused write answers `403` `permission_denied` for three different causes. Each carries an
+A refused write answers `403` `permission_denied` for four different causes. Each carries an
 `ErrorInfo` (domain `ahto`) in `details[0]` with its own `reason`, on REST, gRPC, Connect and
 in the text of an MCP tool error (the same JSON body). A program tests the reason, never the
 message; a `permission_denied` with no reason, such as a read refused to a member, is none of these.
@@ -315,6 +315,16 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
   the caller is (ADR 0071). Turn sign-in on, or set `protocol.write_token` and send it.
 - `write_token_required`: a write without the gateway's write token (`Ahto-Write` header) on a
   loopback gateway that has one. `ahto write-token` prints it.
+- `write_token_invalid`: a write that sent a write token which is not the gateway's (the
+  `Ahto-Write` header, or the `/ws` auth frame), on a gateway that has one, with or without
+  `protocol.allow_remote`. No token sent keeps `write_token_required` (or `remote_write`). The
+  message never repeats the token that was sent. A client that sends wrong tokens too often is
+  refused with `resource_exhausted` and when to retry (see below); a correct token is never limited.
+
+`GetInfo.writes_need_token` is true when every change needs the write token: `protocol.allow_remote`
+is on, sign-in is off and a write token is set. The gateway does not give its web app the token
+there, so a client reads this field to ask the person for it before it offers a change. It is
+the same condition the write check uses (`Gateway.WritesNeedToken`).
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
@@ -537,8 +547,9 @@ protocol:
   admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
                                 # "" or off: none. The container image sets 127.0.0.1:8081
   write_token: ""               # required in the Ahto-Write header on every write with sign-in off.
-                                # Empty: minted once and kept under the data dir; `ahto write-token`
-                                # prints it
+                                # Empty: minted once (256 bits) and kept under the data dir; `ahto write-token`
+                                # prints it. One you set should be 32 characters or more; a
+                                # shorter one is logged as a warning at start, not refused
   trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy in
                                 # front of the gateway: what arrives from them is never a local
                                 # caller. It opens no write; see "Writes on a gateway open to the
@@ -580,6 +591,8 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
+    streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
+    wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
     idempotency: {ttl: 24h, max_bytes: 67108864}
 ```
 
@@ -633,11 +646,45 @@ gets:
 - 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
 
+Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
+every 12 seconds, per client). The token is compared first, in constant time: a correct token
+is never limited, takes nothing from this budget and is not delayed, so clients behind one
+address cannot lock each other out, and nobody can lock an operator out on purpose. Only a
+wrong token takes from the budget; when it is empty a wrong token is refused with
+`resource_exhausted`, `too many wrong write tokens` and the seconds to wait (`Retry-After` on
+REST and gRPC). A wrong token is never logged or echoed.
+
+What this limit does and does not do: it slows the noise of wrong tokens and keeps their
+refusals to a trickle in the logs. It does not cap guesses. Every request still gets a right or
+wrong answer (a correct token passes at once), so a client that rotates addresses, or that you
+do not limit, can keep guessing. The protection against guessing is the length of the token and
+the per-request limits. The token `ahto serve` mints is 32 random bytes, 256 bits, written as 64
+hex characters. A token you set yourself (`protocol.write_token` or `AHTO_WRITE_TOKEN`) is only
+as strong as you make it: use 32 characters or more of random text. At start the gateway logs a
+warning when a configured token is shorter than 32 characters. It does not refuse it, so no
+running install breaks; the warning never shows the token.
+
 A client is the address that connects. When that address is loopback, as behind a reverse
 proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-IP` and the
 last `X-Forwarded-For` hop. An IPv6 client is its /64. A call from this machine with none
 of those headers is never limited, so the web app and `ahto` commands on your own machine
 are not slowed.
+
+`streams` counts only long-lived streams: the rpcs that set `(ahto.options.v1.long_lived)` in their
+proto. They are `Run`, `WatchRun` and `Dispatch` (agent), `Watch` and `WatchStatus` (base),
+`WatchSnapshots` and `WatchSyncJobs` (source), `WatchRuns` (function), `WatchPeers` (p2p),
+`WatchTasks` (task) and `WatchAgentTraffic` (debug). A stream that ends by itself, such as
+`StreamQuery`, `StreamHistory` or `StreamFindings`, is not counted: a page opens many of those
+at once, and the call limit bounds them. A test fails when a stream named `Watch*`, `Follow*` or
+`Tail*` does not set the option, so a new long-lived rpc cannot slip past the limit.
+
+Behind a proxy, the proxy must set or overwrite `CF-Connecting-IP`, `X-Real-IP` and
+`X-Forwarded-For` (not pass the visitor's own values through). The gateway reads them only when
+the connecting socket is loopback, whatever `protocol.trusted_proxies` says, and trusts them
+as given. If the proxy leaves a visitor's header in place, that visitor can rotate addresses to
+get a fresh wrong-token budget each time, or name another client's address and spend that
+client's budget. A correct token is never affected by any of this. A proxy on another machine
+is the client: its address is the one the gateway sees, so all its visitors share one budget.
 
 ### Idempotency keys
 
@@ -664,6 +711,12 @@ person with an identical method and body replay the same answer on any surface.
 - The same key with another request answers 400.
 - The same key while the first call still runs answers 409 (`aborted`). Retry it later.
 - A call that fails keeps nothing, so a retry runs it again.
+
+#### The CLI sends keys
+
+The `ahto` commands that call a gateway over gRPC send a key on every write (every rpc the gateway does not mark read-only, the same table it uses to decide which calls are keyed) and none on a read. The key is 128 random bits made once per call, never derived from the request. The CLI tries a keyed write up to 3 times in all, 250 ms then 500 ms apart, with the same key, and only when the gateway itself answered that it did not take the call: `Unavailable` with a retry delay (the gateway's "still reading, ask again" answer). A dropped or reset connection, or an `Unavailable` that carries no such answer, leaves the outcome unknown: the gateway may have applied the write, and its key store is in memory, so a gateway that restarted would apply it again. The CLI then does not send it again; it prints `the gateway did not answer; the change may or may not have been applied. To be safe, run it again with --idempotency-key <key> while the same gateway is running` (with the key it used) on stderr and exits non-zero. Retrying every `Unavailable` comes with the stored key record (RFC 0049, chunk 2). A refusal (`PermissionDenied`, `InvalidArgument`, `FailedPrecondition`, `AlreadyExists`, `Unauthenticated`, `ResourceExhausted`) and `Aborted` are final. Streams carry no key and are not tried again. `--idempotency-key` or `AHTO_IDEMPOTENCY_KEY` sets the key for a script. A command that makes several keyed writes sends the key you gave on the first and, on the nth (n from 2), the hex SHA-256 of `<key>/<n>`, so no write is refused as a reused key and running the same command again replays every write. The ordinal counts the writes in the order the command makes them.
+
+When the gateway answers again the CLI prints `already applied; showing the first result` on stderr and adds `"replayed": true` to `-o json` output; a key still running says `the same request is still running; try again shortly`, and a key used for another request says `this key was used for a different request; use a new key`. Neither the key nor the write token is logged or printed, also with `--log-level debug`.
 - A key belongs to the client and the signed-in person that sent it, so two clients never share one.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
 - A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.

@@ -7,7 +7,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	ucli "github.com/urfave/cli/v3"
@@ -74,11 +73,7 @@ func withP2PGateway[C any](ctx context.Context, cmd *ucli.Command, newClient fun
 	cfg, _ := config.FromContext[Settings](ctx)
 	if addr := adminAddr(cfg, false); addr != "" && !gatewayDialed(cmd) {
 		if h, p, err := net.SplitHostPort(addr); err == nil {
-			actx := ctx
-			if t := adminWriteToken(cfg); t != "" {
-				actx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
-			}
-			err = callGateway(actx, cfg, net.JoinHostPort(h, p), false, newClient, fn)
+			err = callGateway(ctx, cfg, net.JoinHostPort(h, p), false, adminWriteToken(cfg), newClient, fn)
 			if status.Code(err) != codes.Unavailable {
 				return plain(err)
 			}

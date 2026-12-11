@@ -40,6 +40,11 @@ class AgentServiceStub:
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunRequest.SerializeToString,
                 response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunResponse.FromString,
                 _registered_method=True)
+        self.WatchRun = channel.unary_stream(
+                '/ahto.agent.v1.AgentService/WatchRun',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunResponse.FromString,
+                _registered_method=True)
         self.ListRunEvents = channel.unary_unary(
                 '/ahto.agent.v1.AgentService/ListRunEvents',
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
@@ -118,6 +123,26 @@ class AgentServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WatchRun(self, request, context):
+        """Streams the events of one run from the run table, in seq order: every event after
+        after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+        once the run is in a final state and its last event, the state event to it, is sent.
+        Use it to look at a run again after the call that started it ended (see keep_running
+        on RunRequest) and to continue where you left off: pass the seq of the last message
+        you have, or on REST send Last-Event-ID, which every message sets. The messages are
+        the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+        full_bytes on the event set when a row was cut: a reattach may see cut text where the
+        first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+        that has ended replays and ends; after_seq at or past the last event gives an empty
+        stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+        for an unknown run, one another person started (unless you are an admin) or one pruned;
+        INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+        table; otherwise the errors of ListRuns.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListRunEvents(self, request, context):
         """Lists the events of one run in order: its state changes, its tool calls and their
         results, its usage and its end. Pass after_seq to read on from the last event you
@@ -183,6 +208,11 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.GetRun,
                     request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunRequest.FromString,
                     response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunResponse.SerializeToString,
+            ),
+            'WatchRun': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchRun,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunResponse.SerializeToString,
             ),
             'ListRunEvents': grpc.unary_unary_rpc_method_handler(
                     servicer.ListRunEvents,
@@ -336,6 +366,33 @@ class AgentService:
             '/ahto.agent.v1.AgentService/GetRun',
             ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunRequest.SerializeToString,
             ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/WatchRun',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.WatchRunResponse.FromString,
             options,
             channel_credentials,
             insecure,

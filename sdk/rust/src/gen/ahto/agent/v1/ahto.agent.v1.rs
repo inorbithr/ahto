@@ -138,6 +138,37 @@ pub struct RunResponse {
     /// The run's id in the run table, on every message; GetRun and ListRunEvents take it.
     #[prost(string, tag="2")]
     pub run_id: ::prost::alloc::string::String,
+    /// The run table position of the event, when the table keeps it (a delta, and the state
+    /// event that opens a run, are not kept: 0). Pass the last one to WatchRun as after_seq
+    /// to read on from there; on REST it is the id: of the server-sent event.
+    #[prost(int64, tag="3")]
+    pub seq: i64,
+}
+/// WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+/// gives one of a live run.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WatchRunResponse {
+    /// The event, as the table kept it.
+    #[prost(message, optional, tag="1")]
+    pub event: ::core::option::Option<Event>,
+    /// The run's id.
+    #[prost(string, tag="2")]
+    pub run_id: ::prost::alloc::string::String,
+    /// The event's position in the run table; pass the last one as after_seq to read on, or on
+    /// REST it is the id: of the server-sent event.
+    #[prost(int64, tag="3")]
+    pub seq: i64,
+}
+/// WatchRunRequest is the input of WatchRun.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchRunRequest {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// Only the events with a seq above this one; 0 reads from the first. On REST the
+    /// Last-Event-ID header gives it when the query has none.
+    #[prost(int64, tag="2")]
+    pub after_seq: i64,
 }
 /// AskRequest is the input of Ask, the same as RunRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -229,6 +260,12 @@ pub struct Event {
     /// Where the run is, on a state event.
     #[prost(message, optional, tag="8")]
     pub state: ::core::option::Option<State>,
+    /// On an event WatchRun read from the run table: whether text was cut at 8 KiB, and
+    /// then its length in bytes before the cut. Unset on a live event.
+    #[prost(bool, tag="9")]
+    pub truncated: bool,
+    #[prost(int64, tag="10")]
+    pub full_bytes: i64,
 }
 /// State is what a state event says: where the run is before the agent has said anything.
 /// Run sends one as its first message, with the run's id, and a run on a peer sends a
@@ -500,7 +537,7 @@ pub struct ListRunsRequest {
     /// Only the runs of this agent; empty for all.
     #[prost(string, tag="1")]
     pub agent: ::prost::alloc::string::String,
-    /// Only the runs in these states; empty for all.
+    /// Only the runs in these states, or live for every state that is not final; empty for all.
     #[prost(string, repeated, tag="2")]
     pub states: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// At most this many runs; 0 means 50, and more than 200 means 200.

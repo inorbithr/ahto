@@ -17,7 +17,7 @@ import type { UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/options/v1/options.proto.
  */
 export const file_ahto_options_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("Ch1haHRvL29wdGlvbnMvdjEvb3B0aW9ucy5wcm90bxIPYWh0by5vcHRpb25zLnYxKqMBCgROZWVkEhQKEE5FRURfVU5TUEVDSUZJRUQQABIPCgtORUVEX1BVQkxJQxABEhAKDE5FRURfU0VTU0lPThACEg0KCU5FRURfUkVBRBADEhQKEE5FRURfVEFTS1NfV1JJVEUQBBIVChFORUVEX1NPVVJDRV9XUklURRAFEhYKEk5FRURfUlVOU19ESVNQQVRDSBAGEg4KCk5FRURfQURNSU4QBzpNCgVuZWVkcxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLmOAyABKA4yFS5haHRvLm9wdGlvbnMudjEuTmVlZFIFbmVlZHNCPFo6Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9vcHRpb25zL3YxO29wdGlvbnN2MWIGcHJvdG8z", [file_google_protobuf_descriptor]);
+  fileDesc("Ch1haHRvL29wdGlvbnMvdjEvb3B0aW9ucy5wcm90bxIPYWh0by5vcHRpb25zLnYxKqMBCgROZWVkEhQKEE5FRURfVU5TUEVDSUZJRUQQABIPCgtORUVEX1BVQkxJQxABEhAKDE5FRURfU0VTU0lPThACEg0KCU5FRURfUkVBRBADEhQKEE5FRURfVEFTS1NfV1JJVEUQBBIVChFORUVEX1NPVVJDRV9XUklURRAFEhYKEk5FRURfUlVOU19ESVNQQVRDSBAGEg4KCk5FRURfQURNSU4QBzpNCgVuZWVkcxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLmOAyABKA4yFS5haHRvLm9wdGlvbnMudjEuTmVlZFIFbmVlZHM6PwoKbG9uZ19saXZlZBIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLqOAyABKAhSCWxvbmdMaXZlZEI8WjpnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL29wdGlvbnMvdjE7b3B0aW9uc3YxYgZwcm90bzM", [file_google_protobuf_descriptor]);
 
 /**
  * Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
@@ -107,4 +107,16 @@ export const NeedSchema: GenEnum<Need> = /*@__PURE__*/
  */
 export const needs: GenExtension<MethodOptions, Need> = /*@__PURE__*/
   extDesc(file_ahto_options_v1_options, 0);
+
+/**
+ * The rpc is a server stream that stays open until the caller ends it or the thing it
+ * follows ends (a watch, a run, a log tail). Only these count against
+ * protocol.limits.streams; a stream that ends by itself, such as StreamQuery, does not.
+ * Every server-streaming rpc named Watch*, Follow* or Tail* must set it (checked in
+ * TestLongLivedStreamsMarked).
+ *
+ * @generated from extension: bool long_lived = 51002;
+ */
+export const long_lived: GenExtension<MethodOptions, boolean> = /*@__PURE__*/
+  extDesc(file_ahto_options_v1_options, 1);
 

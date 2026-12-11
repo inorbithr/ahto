@@ -17,6 +17,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
@@ -38,8 +40,11 @@ const (
 const (
 	DefaultClientRate      = 20
 	DefaultClientBurst     = 200
+	DefaultWrongTokenRate  = 1.0 / 12
+	DefaultWrongTokenBurst = 5
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
+	DefaultPersonStreams   = 8
 	DefaultIdempotencyTTL  = 24 * time.Hour
 	DefaultIdempotencyMax  = 64 << 20
 	maxBuckets             = 100_000 // per limiter; past it full buckets go, then all
@@ -59,8 +64,16 @@ type Limits struct {
 	// Global bounds the calls of all limited clients together, so clients that change
 	// their address cannot add up to more.
 	Global Rate `yaml:"global"`
+	// WrongToken bounds the wrong write tokens of one client (an attempt to guess it). Over
+	// the limit a wrong token is refused with when to retry; a correct token is never limited
+	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
+	WrongToken Rate `yaml:"wrong_token"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
+	// Streams bounds the long-lived server streams (a watch of a run; the rpcs that set
+	// long_lived) one person, or one client when there is no person, holds open at once. Default 8. A caller on this
+	// machine with identity off is not limited.
+	Streams int `yaml:"streams"`
 }
 
 // Rate is a token bucket: Burst at once, then PerSecond. Off turns it off.
@@ -92,6 +105,10 @@ func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
+	if l.Streams == 0 {
+		l.Streams = DefaultPersonStreams
+	}
+	l.WrongToken.setDefaults(DefaultWrongTokenRate, DefaultWrongTokenBurst)
 	if l.Idempotency.TTL == 0 {
 		l.Idempotency.TTL = DefaultIdempotencyTTL
 	}
@@ -102,7 +119,7 @@ func (l *Limits) setDefaults() {
 
 func (l Limits) validate() []error {
 	var errs []error
-	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global} {
+	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken} {
 		if r.Off {
 			continue
 		}
@@ -112,6 +129,9 @@ func (l Limits) validate() []error {
 		if r.Burst < 1 {
 			errs = append(errs, fmt.Errorf("protocol.limits.%s.burst must be 1 or more", name))
 		}
+	}
+	if l.Streams < 1 {
+		errs = append(errs, fmt.Errorf("protocol.limits.streams must be 1 or more"))
 	}
 	if l.Idempotency.TTL <= 0 {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.ttl must be above 0"))
@@ -251,6 +271,42 @@ func (l *limiter) prune(now time.Time) {
 	if len(l.buckets) >= maxBuckets {
 		clear(l.buckets)
 	}
+}
+
+// holds counts what a key has open at once: the streams of one person.
+type holds struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+// acquire takes one of max for key; false when key already holds max.
+func (h *holds) acquire(key string, max int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n[key] >= max {
+		return false
+	}
+	if h.n == nil {
+		h.n = map[string]int{}
+	}
+	h.n[key]++
+	return true
+}
+
+func (h *holds) release(key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n[key] <= 1 {
+		delete(h.n, key)
+		return
+	}
+	h.n[key]--
+}
+
+// errTooManyStreams is the refusal of a person who holds the most open streams.
+func errTooManyStreams(max int) error {
+	return ReasonStatus(codes.ResourceExhausted, ReasonTooManyStreams,
+		fmt.Sprintf("you already hold %d open streams, the most one person may; close one (a watch of a run polls the run table every second) and try again", max), nil)
 }
 
 // retryAfter is a wait in whole seconds, at least 1.
@@ -489,4 +545,40 @@ func (s *idempotency) evict(now time.Time) {
 		clear(s.order[len(live):])
 		s.order = live
 	}
+}
+
+// ValidKey reports whether k is an Idempotency-Key a gateway takes: 1 to 255 printable
+// ASCII characters. A client checks its key with it before any call.
+func ValidKey(k string) bool { return validKey(k) }
+
+// KeyedMethod says whether a call to the gRPC method (the "/package.Service/Method" path)
+// may carry an Idempotency-Key: the gateway's own rule (keyed), applied to the method's
+// descriptor in this binary. A method this binary does not know is not keyed. A client uses
+// it to send a key on a write and none on a read, from the same table the gateway reads.
+func KeyedMethod(fullMethod string) bool {
+	name := protoreflect.FullName(strings.ReplaceAll(strings.TrimPrefix(fullMethod, "/"), "/", "."))
+	d, err := protoregistry.GlobalFiles.FindDescriptorByName(name)
+	if err != nil {
+		return false
+	}
+	md, ok := d.(protoreflect.MethodDescriptor)
+	if !ok {
+		return false
+	}
+	// The backend is the second part of the package, "identity" in ahto.identity.v1: Secret
+	// reads it in the tool name (openapi.go names backends the same way).
+	parts := strings.Split(string(md.ParentFile().Package()), ".")
+	if len(parts) < 2 {
+		return false
+	}
+	rpcs, err := transcode.Rpcs(parts[1], []protoreflect.ServiceDescriptor{md.Parent().(protoreflect.ServiceDescriptor)})
+	if err != nil {
+		return false
+	}
+	for i := range rpcs {
+		if rpcs[i].Method == md {
+			return keyed(&rpcs[i])
+		}
+	}
+	return false
 }

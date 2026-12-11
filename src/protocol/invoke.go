@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +44,7 @@ type Stream struct {
 	revoked atomic.Pointer[error] // why the recheck ended an open stream
 	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
 	replay  proto.Message         // the kept answer of a keyed write sent again
+	holdKey string                // whose open-stream slot this call holds, "" for none
 }
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
@@ -67,13 +69,18 @@ type Stream struct {
 // every write (New refuses to start it while a write rpc is listed). On such a gateway a
 // read-only rpc that runs code the caller sends (RunsCallerCode) passes this gate too; it is
 // not in openWrites, so a gateway without a token still starts and refuses it per call.
-func (g *Gateway) allowWrite(c *Caller) error {
+//
+// A write token that was sent and is not the gateway's is refused as write_token_invalid
+// and counts against the client's wrong-token limit (Limits.WrongToken); none sent keeps
+// remote_write or write_token_required.
+func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) error {
 	if g.opts.Authorize != nil || c == nil {
 		return nil
 	}
+	if g.writeToken != "" && c.WriteToken != "" {
+		return g.checkWriteToken(ctx, surface, c.WriteToken)
+	}
 	switch {
-	case g.writeToken != "" && g.writeTokenOK(c.WriteToken):
-		return nil
 	case g.settings.AllowRemote:
 		return errRemoteWrite
 	case g.writeToken == "":
@@ -112,6 +119,36 @@ var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "th
 // surface.
 var errWriteToken = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"", nil)
 
+// errWriteTokenInvalid is the refusal of a write that sent a token that is not the
+// gateway's. It says nothing of the token.
+var errWriteTokenInvalid = ReasonStatus(codes.PermissionDenied, ReasonWriteTokenInvalid, "the write token sent is not this gateway's: check the Ahto-Write header (on /ws, the auth frame). `ahto write-token` prints the right one on the machine that runs the gateway", nil)
+
+// WritesNeedToken reports whether every write needs the write token: the gateway accepts
+// remote callers (protocol.allow_remote), sign-in is off and a write token is set. It is the
+// condition allowWrite enforces, and GetInfo.writes_need_token says it to the page.
+func (g *Gateway) WritesNeedToken() bool {
+	return g.opts.Authorize == nil && g.settings.AllowRemote && g.writeToken != ""
+}
+
+// checkWriteToken checks a token that was sent. The constant-time compare runs first: a
+// correct token always passes, takes nothing from the wrong-token limit and is not delayed,
+// so clients behind one address cannot lock each other (or an operator) out. Only a wrong
+// token takes from the client's budget (Limits.WrongToken); when it is empty the answer is
+// ResourceExhausted with when to retry, else write_token_invalid. A request from this
+// machine that names no client is not limited (clientOf).
+func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) error {
+	if g.writeTokenOK(tok) {
+		return nil
+	}
+	if v := visitOf(ctx); v != nil && v.client != "" {
+		if wait := g.wrongTokens.take(v.client, time.Now()); wait > 0 {
+			v.setHeader(surface, "Retry-After", strconv.Itoa(retryAfter(wait)))
+			return tooMany("wrong write tokens", wait)
+		}
+	}
+	return errWriteTokenInvalid
+}
+
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.writeToken)) == 1
@@ -132,7 +169,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		return nil, err
 	}
 	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
-		if err := g.allowWrite(CallerOf(ctx)); err != nil {
+		if err := g.allowWrite(ctx, surface, CallerOf(ctx)); err != nil {
 			return nil, err
 		}
 	}
@@ -151,6 +188,22 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	}
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person, surface)
+	}
+	if err == nil && rpc.Streaming() && LongLived(rpc) {
+		// A stream that stays open (a watch of a run) polls its source for as long as it
+		// lasts, so one person holds a few at most. A stream that ends by itself is bounded
+		// by the call limiter and does not count.
+		key := s.person
+		if key == "" && v != nil {
+			key = v.client
+		}
+		if key != "" {
+			if !g.streams.acquire(key, g.settings.Limits.Streams) {
+				err = errTooManyStreams(g.settings.Limits.Streams)
+			} else {
+				s.holdKey = key
+			}
+		}
 	}
 	if err == nil {
 		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)
@@ -319,6 +372,9 @@ func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
 		s.claim.drop()
+		if s.holdKey != "" {
+			s.gateway.streams.release(s.holdKey)
+		}
 		code := status.Code(s.err)
 		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).

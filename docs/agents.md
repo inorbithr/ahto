@@ -106,9 +106,10 @@ with identity on. A coding agent's MCP connection signs in through `ahto mcp-hea
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
 | `POST /v1/agents/{name}/ask` | one question, one answer |
 | `POST /v1/agents/{name}/runs` | a run that streams its steps as they happen |
-| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
+| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` (a state name, or `live` for every state that is not final) and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
+| `GET /v1/agents/runs/{id}/watch` | a run's events as a stream, from `after_seq` (or the `Last-Event-ID` header) to the run's end; see [Watching a run](#watching-a-run) |
 
 The stream of `POST /v1/agents/{name}/runs` is server-sent events, one `event: message` per step with the message as JSON. Its first message is a `state` event, sent as soon as the run has an id and before the agent (or the peer) has done anything, so a client has the run id at once:
 
@@ -124,7 +125,7 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_watch_run` (the stream, collected into one answer like every stream on MCP), `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs
@@ -159,6 +160,50 @@ gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused w
 `person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
 gateway's count and both limits. A run without `keep_running` is not counted.
 
+### Watching a run
+
+`WatchRun` (`GET /v1/agents/runs/{id}/watch?after_seq=N`, gRPC `WatchRun`) streams a run from the
+run table: every event after `after_seq` (0 reads from the first), then each new one as it is
+recorded, and the stream ends clean once the run is final and its last event, the `state` event
+to `finished`, `failed` or `lost`, is sent. Use it to look at a run again after the call that
+started it left, or to watch a run that another call started. It needs the same rights as
+`GetRun`: you read the runs you started, an admin (or a gateway with identity off) reads all, and
+an unknown run, another person's run and a pruned run all answer `NOT_FOUND` with the reason
+`run_not_found`. A negative `after_seq` is `INVALID_ARGUMENT` (`after_seq_negative`); a server
+with no run table answers `UNAVAILABLE` (`no_run_table`). A run that has ended replays its rows
+and ends; an `after_seq` at or past the last row gives an empty stream, not an error.
+
+Each message is a `WatchRunResponse` (`event`, `run_id`, `seq`), the event's position in the table. Over REST each
+server-sent event has an `id:` line with it, so a client that reconnects sends `Last-Event-ID`
+and a standard event-stream client resumes by itself; `after_seq` in the query wins when both
+are given. `Run` sets `seq` on the events the table keeps (a `delta`, and the first `state`
+event, are not kept: `seq` is 0), so a client that was reading `Run` can resume with the last
+`seq` it saw. A client that passes the last `seq` it processed gets every later row with no gap
+and no repeat; one that passes an older `seq` gets repeats and drops them by `seq`.
+
+What a watcher sees are the table's rows, not the first connection's live events. Rows are cut
+to 8 KiB: a reattach may see cut text where the first connection saw the whole. A cut row has
+`truncated` and `full_bytes` on its event, the length before the cut. `GetRun` returns the whole
+final answer and the diff. A tool call row carries the text the table kept (name and input),
+not the structured `tool` field, and a `patch` row its summary; the diff is in `GetRun`.
+
+A stream that has no first row within 2 seconds gets its headers and an `: open` comment line then, so
+a proxy with a header timeout does not cut a reattach to a quiet run; a call that fails sooner (an unknown run)
+still gets a plain error status. One person holds at most `protocol.limits.streams` (default 8) open
+long-lived streams at once; the next is refused with `RESOURCE_EXHAUSTED` (HTTP 429) and the reason
+`too_many_streams`, because each watch reads the run table every second. Only streams that stay open count
+(see Rate limits in docs/gateway.md); a stream that ends by itself does not.
+
+Known limit: a row that the table failed to write (the write errors and is only logged) is lost to every
+watcher. Its seq is never taken, so the stream shows no jump and no gap event; the later rows follow with the
+next seq. `GetRun` still has the final answer and the diff.
+
+While the run lives, a REST stream with nothing to say writes a comment line `: heartbeat`
+every 15 seconds, so a proxy does not close it (every server stream does this). The server
+reads the caller's rights again every 15 seconds: a person whose standing was taken back stops
+receiving rows. The stream is plain HTTP/1.1 server-sent events, chunked and flushed per event,
+and it is never compressed, whatever `Accept-Encoding` says; a test pins this.
+
 Plainly, so nobody is surprised:
 
 - The cap is shared. Four people at the default of 2 per person fill the gateway cap of 8,
@@ -190,6 +235,10 @@ What the table keeps, per run, for `runs.keep` (`kept_until` on every run says u
   patch event. When all kept diffs pass `runs.diff_budget_mib` (default 512), the oldest
   are dropped first and `patch_diff_dropped` is set; their rows stay. 0 for either keeps no
   diff. The peer's own table keeps no diff.
+- The stored diff is the repository's own content, as the run changed it. Before it is kept
+  the run's own tokens (the model key, the gateway route token and the session) are masked
+  in it; it is not scanned for other secrets, so a secret that is in the repository, or that
+  the agent wrote into a file, stays in it. Keep the table's access as tight as the repository's.
 
 ## Run on another peer
 

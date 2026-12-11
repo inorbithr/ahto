@@ -25,7 +25,14 @@ sha_darwin_amd64="$(sum_of "$sums" "$asset_prefix-darwin-amd64$archive_ext")"
 sha_linux_arm64="$(sum_of "$sums" "$asset_prefix-linux-arm64$archive_ext")"
 sha_linux_amd64="$(sum_of "$sums" "$asset_prefix-linux-amd64$archive_ext")"
 
-sed -e "s|@VERSION@|${tag#v}|g" -e "s|@BASE@|$base|g" \
+# The version line is for a pre-release only: Homebrew would read 64 from .../v0.2.3-rc.1/
+# ahto-linux-arm64.tar.gz (#1436). For a final tag it is redundant, and brew audit refuses it.
+case "${tag#v}" in
+*-*) version_edit='s| # @PRERELEASE_ONLY@$||' ;;
+*) version_edit='/@PRERELEASE_ONLY@$/d' ;;
+esac
+
+sed -e "$version_edit" -e "s|@VERSION@|${tag#v}|g" -e "s|@BASE@|$base|g" \
 	-e "s|@PREFIX@|$asset_prefix|g" -e "s|@EXT@|$archive_ext|g" -e "s|@ENTRY@|$archive_entry|g" \
 	-e "s|@SHA_DARWIN_ARM64@|$sha_darwin_arm64|" \
 	-e "s|@SHA_DARWIN_AMD64@|$sha_darwin_amd64|" \

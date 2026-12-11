@@ -296,7 +296,7 @@ func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[
 	var sendErr error
 	onState := func(id string, e Event) {
 		if sendErr == nil {
-			sendErr = stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id})
+			sendErr = stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id, Seq: e.Seq})
 		}
 	}
 	ch, id, err := s.start(ctx, req, JobRun, onState)
@@ -323,7 +323,7 @@ func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[
 			if !ok {
 				return nil
 			}
-			if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id}); err != nil {
+			if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id, Seq: e.Seq}); err != nil {
 				return leave(err)
 			}
 		case <-done:

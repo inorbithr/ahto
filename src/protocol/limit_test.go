@@ -659,3 +659,20 @@ func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
 	o.Authorize = func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
 	return serveWith(t, s, o)
 }
+
+// KeyedMethod is the gateway's keyed rule for a gRPC method path: a write is keyed, a read, a
+// sign-in, a stream and an unknown method are not.
+func TestKeyedMethod(t *testing.T) {
+	for method, want := range map[string]bool{
+		"/ahto.task.v1.TaskService/AddTask":            true,
+		"/ahto.task.v1.TaskService/ListTasks":          false,
+		"/ahto.task.v1.TaskService/GetTask":            false,
+		"/ahto.identity.v1.IdentityService/GetSession": false,
+		"/ahto.nothing.v1.Nothing/Do":                  false,
+		"garbage":                                      false,
+	} {
+		if got := KeyedMethod(method); got != want {
+			t.Errorf("KeyedMethod(%q) = %v, want %v", method, got, want)
+		}
+	}
+}
