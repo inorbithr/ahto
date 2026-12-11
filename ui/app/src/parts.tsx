@@ -3,7 +3,7 @@
 // button is a plain one (the sdk's Button is not used here).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
-import { Check, Copy, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, TriangleAlert, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
 import { splitCommitIds, sqlHref, withQuery } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
@@ -495,6 +495,17 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
       {done ? <Check /> : <Copy />}
       {done ? "Copied" : label}
     </button>
+  );
+}
+
+/** The muted link with an arrow at the top of a detail page, back to its list ("Functions", "Agent runs"). `className`
+ *  adds to it, for the shared `hit` area where the next target is 24 px away. */
+export function Back({ href, text, className }: { href: string; text: string; className?: string }) {
+  return (
+    <a href={href} className={cn("text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]", className)}>
+      <ArrowLeft className="size-3.5" />
+      {text}
+    </a>
   );
 }
 
