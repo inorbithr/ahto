@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/task"
@@ -826,7 +827,7 @@ func gatewayConn(addr, certFile, writeToken string) (*grpc.ClientConn, error) {
 		}
 		creds = c
 	}
-	return protocol.Dial(addr, creds, gatewayIntercept(writeToken)...)
+	return protocol.Dial(addr, creds, clientidem.DialOptions(writeToken)...)
 }
 
 // gatewayAddr is the address to call a gateway listening on listen: an unspecified host

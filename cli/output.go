@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"io"
 	"slices"
 
@@ -37,7 +38,7 @@ func writeTable(w io.Writer, t table) error { return records.WriteTable(w, t) }
 // csv from t, json as doc (records when doc is nil), jsonl one element of records per
 // line. Output goes through one buffer.
 func printRecords(cmd *ucli.Command, recs any, doc any, t table) error {
-	if n, _ := cmd.Root().Metadata[notesMeta].(*callNotes); n.wasReplayed() && cmd.String("output") == "json" {
+	if n, _ := cmd.Root().Metadata[notesMeta].(*clientidem.Notes); n.WasReplayed() && cmd.String("output") == "json" {
 		doc = markReplayed(recs, doc)
 	}
 	return records.Write(cmd.Writer, cmd.String("output"), recs, doc, t)

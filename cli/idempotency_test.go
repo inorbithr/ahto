@@ -19,6 +19,7 @@ import (
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/task"
 )
 
@@ -62,9 +63,9 @@ func taskCount(t *testing.T, st *task.Store) int {
 // noPause makes the retry wait nothing.
 func noPause(t *testing.T) {
 	t.Helper()
-	old := idemRetry
-	idemRetry.Sleep = func(time.Duration) {}
-	t.Cleanup(func() { idemRetry = old })
+	old := clientidem.Retry
+	clientidem.Retry.Sleep = func(time.Duration) {}
+	t.Cleanup(func() { clientidem.Retry = old })
 }
 
 // A write sent twice with one key is applied once, and the second says so on stderr and in
@@ -80,14 +81,14 @@ func TestIdempotencyKeyReplay(t *testing.T) {
 		return out, errOut
 	}
 	first, firstErr, err := runCLI2(t, "", "--idempotency-key", "key-2", "task", "--gateway", addr, "add", "one write", "-o", "json")
-	if err != nil || strings.Contains(firstErr, replayedLine) || strings.Contains(first, "replayed") {
+	if err != nil || strings.Contains(firstErr, clientidem.ReplayedLine) || strings.Contains(first, "replayed") {
 		t.Fatalf("first send: %v\nstdout %s\nstderr %s", err, first, firstErr)
 	}
 	second, secondErr, err := runCLI2(t, "", "--idempotency-key", "key-2", "task", "--gateway", addr, "add", "one write", "-o", "json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(secondErr, replayedLine) || !strings.Contains(second, `"replayed": true`) {
+	if !strings.Contains(secondErr, clientidem.ReplayedLine) || !strings.Contains(second, `"replayed": true`) {
 		t.Errorf("second send says nothing of the replay:\nstdout %s\nstderr %s", second, secondErr)
 	}
 	if idOf(t, first) != idOf(t, second) {
@@ -104,8 +105,8 @@ func TestIdempotencyKeyReplay(t *testing.T) {
 	}
 	// The same key for another request is refused in plain words.
 	_, _, err = runCLI2(t, "", "--idempotency-key", "key-2", "task", "--gateway", addr, "add", "a different one")
-	if err == nil || err.Error() != keyReusedLine {
-		t.Errorf("a reused key: %v, want %q", err, keyReusedLine)
+	if err == nil || err.Error() != clientidem.KeyReused {
+		t.Errorf("a reused key: %v, want %q", err, clientidem.KeyReused)
 	}
 }
 
@@ -223,7 +224,7 @@ func TestIdempotencyRetryRules(t *testing.T) {
 			if tc.keyed && len(keys) != 1 {
 				t.Errorf("the tries used %d different keys, want 1", len(keys))
 			}
-			if tc.code == codes.Aborted && (err == nil || status.Convert(err).Message() != stillRunning) {
+			if tc.code == codes.Aborted && (err == nil || status.Convert(err).Message() != clientidem.StillRunning) {
 				t.Errorf("in flight: %v", err)
 			}
 		})
@@ -232,7 +233,7 @@ func TestIdempotencyRetryRules(t *testing.T) {
 
 // Keys are 128 random bits: two calls never share one, and a key never shows the request.
 func TestIdempotencyKeyIsRandom(t *testing.T) {
-	a, b := newIdemKey(), newIdemKey()
+	a, b := clientidem.NewKey(), clientidem.NewKey()
 	if a == b || len(a) != 32 || !protocol.ValidKey(a) {
 		t.Errorf("keys %q %q", a, b)
 	}
@@ -301,7 +302,7 @@ func TestIdempotencyRetryAfterDrop(t *testing.T) {
 	if n := taskCount(t, st); n != 1 {
 		t.Errorf("%d tasks after a write whose answer was lost, want 1", n)
 	}
-	if !strings.Contains(errOut, replayedLine) || !strings.Contains(out, `"replayed": true`) {
+	if !strings.Contains(errOut, clientidem.ReplayedLine) || !strings.Contains(out, `"replayed": true`) {
 		t.Errorf("the retry did not show the replay:\n%s\n%s", out, errOut)
 	}
 }

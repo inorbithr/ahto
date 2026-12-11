@@ -245,7 +245,7 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
 When this RFC was built no client sent a key. The `ahto` CLI now does (the owner asked that every write command send one). What was found: the CLI has one gRPC dial
 (`gatewayConn`, `protocol.Dial`), and wrote the `Ahto-Write` token by hand in two places
 (`callGateway` and the p2p admin call); `src/retry` was used elsewhere but not on calls.
-What was decided: one client interceptor pair on that dial (`cli/idempotency.go`) sends the
+What was decided: one client interceptor pair on that dial (the exported package `src/protocol/clientidem`, which knows nothing of the CLI so the Go SDK can reuse it; the CLI wires it into `gatewayConn`) sends the
 write token as before (same rules for when) and, for a unary rpc that
 `protocol.KeyedMethod` says the gateway keys (its own `keyed` rule, so no second list of
 reads), one `Idempotency-Key` of 128 random bits per call, or the value of

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"io"
 	"os"
 	"path/filepath"
@@ -320,12 +321,12 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			},
 		})
 		ctx = config.WithContext(config.WithContext(ctx, base), cfg)
-		notes := &callNotes{key: cmd.String(idemFlag), stderr: cmd.Root().ErrWriter}
+		notes := &clientidem.Notes{Key: cmd.String(idemFlag), Stderr: cmd.Root().ErrWriter}
 		if cmd.Root().Metadata == nil {
 			cmd.Root().Metadata = map[string]any{}
 		}
 		cmd.Root().Metadata[notesMeta] = notes
-		ctx = withNotes(ctx, notes)
+		ctx = clientidem.WithNotes(ctx, notes)
 		p, ok := any(&cfg).(interface{ PublicMode() bool })
 		return startPerf(ctx, cmd, ok && p.PublicMode())
 	}

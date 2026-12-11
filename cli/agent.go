@@ -380,7 +380,7 @@ func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(g
 func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn bool, writeToken string, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	// A loopback gateway with identity off asks a write for its write token; with identity
 	// on it is ignored and never forwarded. The token goes on every call of the connection
-	// (gatewayIntercept), as it went on every call of the context before. writeToken is the
+	// (gatewayConn's interceptors), as it went on every call of the context before. writeToken is the
 	// one the caller has (the admin gateway's); a signed-in call to loopback reads its own.
 	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile, callWriteToken(cfg, addr, signIn, writeToken))
 	if err != nil {
