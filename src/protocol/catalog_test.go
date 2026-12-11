@@ -73,7 +73,7 @@ func echoGated(t *testing.T, name string, runs *atomic.Int32, gate <-chan struct
 			ServiceName: pkg + ".EchoService",
 			HandlerType: (*any)(nil),
 			Metadata:    path,
-			Methods: []grpc.MethodDesc{{MethodName: "Say", Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+			Methods: []grpc.MethodDesc{{MethodName: "Say", Handler: func(_ any, ctx context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
 				req := dynamicpb.NewMessage(in)
 				if err := dec(req); err != nil {
 					return nil, err
@@ -82,6 +82,13 @@ func echoGated(t *testing.T, name string, runs *atomic.Int32, gate <-chan struct
 					return nil, status.Error(codes.FailedPrecondition, "asked to fail")
 				}
 				runs.Add(1)
+				switch req.Get(in.Fields().ByName("text")).String() {
+				case "internal": // the change may be there, and the call says it broke
+					return nil, status.Error(codes.Internal, "broke after the change")
+				case "slow": // the change is there, and the call outlives its deadline
+					<-ctx.Done()
+					return nil, status.FromContextError(ctx.Err()).Err()
+				}
 				if gate != nil && req.Get(in.Fields().ByName("text")).String() == "hold" {
 					<-gate
 				}

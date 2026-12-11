@@ -71,6 +71,7 @@ import { go, ownLink } from "../nav.ts";
 import { ShellEnd, ShellNav, useNow } from "../pages.tsx";
 import { menuDestinations } from "../shell-nav.ts";
 import { localStore } from "../local.ts";
+import { timeButtonName, timeNote, timeTitle } from "../time-fold.ts";
 import { Dot, EYEBROW, HOVER_PANEL, IdText, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
@@ -330,6 +331,14 @@ function Workbench({
   );
   const [inspector, toggleInspector] = usePanelOpen(INSPECTOR_KEY);
   const [explorer, toggleExplorer] = usePanelOpen(EXPLORER_KEY);
+  const [timeScale, setTimeScale] = useState<Scale>("month");
+  // On a phone the time panel is folded to a bar; the button that opens it and the one that closes it are
+  // different elements (the bar, then the panel's title row), so focus is put back on whichever is there.
+  const [timeOpen, flipTime] = usePanelOpen(TIME_KEY, false);
+  const toggleTime = useCallback(() => {
+    flipTime();
+    setTimeout(() => document.querySelector<HTMLElement>("[data-time-fold]")?.focus(), 60);
+  }, [flipTime]);
   // The frame the time bar's Play shows (chunk 40): the views under it draw that bucket's files in place, the
   // address and `here` stay where they were.
   const [play, setPlay] = useState<Playing | null>(null);
@@ -400,6 +409,7 @@ function Workbench({
         toggle: toggleInspector,
         content: commit ? <Inspector here={here} route={route} /> : null,
       }}
+      timeFold={{ title: timeTitle(lens, !!blob, timeScale), note: timeNote(monthOf(location.hash)), open: timeOpen, toggle: toggleTime }}
       time={
         commit || timeRepo.current === repo ? (
           <TimeBar
@@ -413,6 +423,8 @@ function Workbench({
             travel={travel}
             play={play}
             onFrame={setPlay}
+            onScale={setTimeScale}
+            fold={{ open: timeOpen, toggle: toggleTime, name: timeButtonName(timeOpen, timeTitle(lens, !!blob, timeScale), timeNote(monthOf(location.hash))) }}
           />
         ) : (
           <span />
@@ -569,6 +581,7 @@ export function Shell({
   explorer,
   inspector,
   time,
+  timeFold,
   status,
   overlay,
   mainClass = "overflow-auto",
@@ -588,6 +601,9 @@ export function Shell({
   /** The inspector, opened and closed by the person (⌘J). None: it shows only when a page claims it. */
   inspector?: { open: boolean; toggle: () => void; content: ReactNode };
   time?: ReactNode;
+  /** Below sm the time panel is a slim bar (its title, and what it is filtered to) over the panel, which one
+   *  tap opens and closes; kept per viewer in this browser, closed until chosen. From sm up it is always open. */
+  timeFold?: { title: string; note: string; open: boolean; toggle: () => void };
   status: ReactNode;
   overlay?: ReactNode;
   mainClass?: string;
@@ -606,6 +622,7 @@ export function Shell({
   const showLeft = (explorer?.open ?? true) && hasLeft;
   const showRight = claims.opened > 0 || (inspector ? inspector.open : claims.right > 0);
   const tip = useRailTip();
+  const folded = !!time && !!timeFold && !timeFold.open;
   const nav = useMemo(() => ({ label: railLabel, items: menuDestinations(rail, foot) }), [rail, foot, railLabel]);
   // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
   const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
@@ -626,7 +643,13 @@ export function Shell({
       <div
         className={cn(
           "grid h-full min-h-0 grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)]",
-          time ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
+          !time
+            ? "grid-rows-[46px_minmax(0,1fr)_28px]"
+            : !timeFold
+              ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]"
+              : folded
+                ? "grid-rows-[46px_minmax(0,1fr)_36px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]"
+                : "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]",
         )}
       >
         {top}
@@ -695,7 +718,29 @@ export function Shell({
             <div ref={setRight} className={claims.right ? "min-h-0 flex-1 overflow-auto" : "hidden"} />
           </aside>
         </div>
-        {time ? <div className="bg-card min-w-0 border-t">{time}</div> : null}
+        {time ? (
+          <div className="bg-card flex min-h-0 min-w-0 flex-col border-t">
+            {folded && timeFold ? (
+              <button
+                type="button"
+                onClick={timeFold.toggle}
+                aria-expanded={false}
+                aria-controls="time-panel"
+                aria-label={timeButtonName(false, timeFold.title, timeFold.note)}
+                data-time-fold
+                className="hover:bg-muted flex h-9 w-full shrink-0 items-center gap-2 px-3 text-left sm:hidden"
+              >
+                <span className="min-w-0 truncate text-[12.5px] font-semibold">{timeFold.title}</span>
+                {timeFold.note ? <span className="text-muted-foreground min-w-0 truncate font-mono text-[11px]">{timeFold.note}</span> : null}
+                <ChevronDown className="text-muted-foreground ml-auto size-4 shrink-0" aria-hidden />
+              </button>
+            ) : null}
+            {/* Folded, the panel stays mounted (Play and the bars keep their place) but is out of layout, focus and the accessibility tree. */}
+            <div id="time-panel" className={cn("min-h-0 min-w-0 flex-1", folded && "max-sm:hidden")}>
+              {time}
+            </div>
+          </div>
+        ) : null}
         {status}
         {overlay}
       </div>
@@ -1827,6 +1872,8 @@ function TimeBar({
   travel,
   play: shown,
   onFrame,
+  onScale,
+  fold,
 }: {
   here: At;
   lens: LensId;
@@ -1837,6 +1884,10 @@ function TimeBar({
   /** The frame Play shows in place (null: the views show `here`). */
   play: Playing | null;
   onFrame: (p: Playing | null) => void;
+  /** Told the scale the bars are at, so the page's folded bar names them. */
+  onScale?: (s: Scale) => void;
+  /** Below sm the panel can be folded away: its title row carries the button that closes it. */
+  fold?: { open: boolean; toggle: () => void; name: string };
 }) {
   const away = isCommitId(here.ref);
   // Where Play started from, to come back to and to read the bars and stops at; arriving at a commit by its
@@ -1849,6 +1900,7 @@ function TimeBar({
   // Off a commit, the tip is this ref once it has resolved (the bar stays mounted while it does).
   const tip = !away ? (here.commit ? { ref: here.ref, commit: here.commit } : null) : (home ?? (head.data ? { ref: "", commit: head.data } : null));
   const [scale, setScale] = useState<Scale>("month");
+  useEffect(() => onScale?.(scale), [onScale, scale]);
   const { buckets, error } = useActivity({ ...here, commit: tip?.commit ?? here.commit }, here.path, scale);
   const now = useNow();
   // When the commit you are at was made, to mark its bucket.
@@ -2312,8 +2364,22 @@ function TimeBar({
     // On a phone the bars take a line of their own under the controls, so they keep the full width.
     <div className="flex h-full flex-wrap content-center items-stretch gap-x-2.5 gap-y-2 px-3 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-4" aria-label="Time bar">
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 sm:w-[150px] sm:flex-none sm:shrink-0">
-        <span className="truncate text-[12.5px] font-semibold">
-          {lens === "city" ? "Rebuild the city at" : file ? "This file in time" : `Commits per ${scale}`}
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate text-[12.5px] font-semibold">{timeTitle(lens, file, scale)}</span>
+          {fold ? (
+            <button
+              type="button"
+              onClick={fold.toggle}
+              aria-expanded={fold.open}
+              aria-controls="time-panel"
+              aria-label={fold.name}
+              title="Hide the panel"
+              data-time-fold
+              className="text-muted-foreground hover:bg-muted ml-auto flex size-6 shrink-0 items-center justify-center rounded-md sm:hidden"
+            >
+              <ChevronDown className="size-4" aria-hidden />
+            </button>
+          ) : null}
         </span>
         <span
           className={cn("truncate font-mono text-[10.5px]", failed ? "text-destructive" : "text-muted-foreground")}
@@ -2757,15 +2823,17 @@ export function Finder({
 
 const INSPECTOR_KEY = "ahto.workbench.inspector";
 const EXPLORER_KEY = "ahto.workbench.explorer";
+const TIME_KEY = "ahto.workbench.time";
 
 /** Whether a side panel is open: the inspector (⌘J or its X) or the explorer (⌘B or its own button). Kept
- *  per viewer in this browser under `key`; open by default. */
-export function usePanelOpen(key: string) {
+ *  per viewer in this browser under `key`; open by default, or as `open0` says until the person has chosen. */
+export function usePanelOpen(key: string, open0 = true) {
   const [open, setOpen] = useState(() => {
     try {
-      return localStore()?.getItem(key) !== "0";
+      const v = localStore()?.getItem(key);
+      return v == null ? open0 : v !== "0";
     } catch {
-      return true;
+      return open0;
     }
   });
   const toggle = useCallback(

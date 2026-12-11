@@ -58,5 +58,13 @@ for tag in v0.2.2-rc.1 v0.2.2; do
   *) if grep -q '^  version ' "$t/ahto.rb"; then echo "FAIL: $tag formula must have no version line" >&2; exit 1; fi ;;
   esac
   if command -v ruby >/dev/null 2>&1; then ruby -c "$t/ahto.rb" >/dev/null || { echo "FAIL: $tag formula is not valid ruby" >&2; exit 1; }; fi
+  # Homebrew's own style rules (study 0067: v0.2.3 broke the tap on a version line after license).
+  # Runs only where brew exists; CI's ubuntu-latest has none, so there the step is skipped.
+  if command -v brew >/dev/null 2>&1; then
+    mkdir -p "$t/style-$tag/Formula" && cp "$t/ahto.rb" "$t/style-$tag/Formula/ahto.rb"
+    brew style "$t/style-$tag/Formula/ahto.rb" >"$t/style.out" 2>&1 || { cat "$t/style.out" >&2; echo "FAIL: brew style rejects the $tag formula" >&2; exit 1; }
+  else
+    echo "tap-test.sh: brew style skipped for $tag (brew not found)"
+  fi
 done
 echo "tap-test.sh: ok"

@@ -73,3 +73,10 @@ Where it would run:
 - Decided in #1489: the version line is for a pre-release only, before `license`.
 - Recommended, not built here (this pull request is docs only): add a `brew style` run on the rendered final and rc formula to `scripts/tap-test.sh`, guarded by `command -v brew`, and a `brew audit` of the same files through a throwaway local tap when `brew` exists. Run it on a Mac or host with Homebrew before any change to `scripts/ahto.rb.in` or `scripts/formula.sh`, and let the tap's CI stay the final gate. Do not add a CI job until the script step has shown it is stable; if it is added, put it on the existing release-script path filter, not on every pull request.
 - Follow-up to file: the script step above (area release, priority p2).
+
+## Update 2026-12-11: the guarded step exists
+
+- `scripts/tap-test.sh` now runs `brew style` on the rendered final and rc formula when `command -v brew` succeeds, and fails on any offence; without brew it prints one line saying the step was skipped.
+- The file is copied to `<tmp>/Formula/ahto.rb` first, because `brew style` on a path outside a `Formula` directory adds non-formula rules (Sorbet sigils, frozen string literal) that the tap's own file does not meet.
+- Where it runs: `release:test` (`ci/checks.json`) runs on `ubuntu-latest`, which has no brew, so in CI the step is skipped. It runs only locally, on a Mac or host with Homebrew. The tap's CI stays the final gate; `brew audit` is still not covered.
+- Proof: a run with brew passes; a temp copy with the version line moved after `license` (and the script's own order check removed) fails with `FormulaAudit/ComponentsOrder`.
