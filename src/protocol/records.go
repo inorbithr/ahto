@@ -69,7 +69,8 @@ type recordStore struct {
 	lost    map[string]struct{} // scopes of this process whose call ended with an unknown outcome
 	size    int64               // bytes of kept answers
 	rows    int64
-	maxRows int64 // the cap on rows; a test lowers it
+	callers map[string]int64 // rows of each caller (keyed hash of the person, else the client)
+	warned  bool             // the record is past 80 percent of max_keys and the log said so
 	clock   func() time.Time
 }
 
@@ -82,7 +83,7 @@ func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zer
 	if _, err := rand.Read(e[:]); err != nil {
 		return nil, fmt.Errorf("request record: boot epoch: %w", err)
 	}
-	r := &recordStore{tbl: tbl, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, lost: map[string]struct{}{}, maxRows: maxIdempotencyEntries, clock: time.Now}
+	r := &recordStore{tbl: tbl, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, lost: map[string]struct{}{}, clock: time.Now}
 	var err error
 	if r.secret, err = tbl.Secret(ctx); err != nil {
 		return nil, err
@@ -92,7 +93,27 @@ func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zer
 		return nil, err
 	}
 	r.rows, r.size = tot.Rows, tot.AnswerBytes
+	if r.callers, err = tbl.Callers(ctx); err != nil {
+		return nil, err
+	}
+	r.watch()
 	return r, nil
+}
+
+// nearFull is whether the rows passed 80 percent of max_keys.
+func (r *recordStore) nearFull() bool { return r.rows*5 >= r.set.MaxKeys*4 }
+
+// watch logs one warning each time the record passes 80 percent of max_keys, and rearms
+// when it falls back under. Callers hold mu (or are the only user).
+func (r *recordStore) watch() {
+	switch {
+	case r.nearFull() && !r.warned:
+		r.warned = true
+		r.log.Warn().Int64("rows", r.rows).Int64("max_keys", r.set.MaxKeys).
+			Msg("request record: over 80 percent of protocol.limits.idempotency.max_keys; at the cap a call with a new Idempotency-Key is refused until keys pass key_ttl; raise max_keys or lower key_ttl")
+	case !r.nearFull() && r.warned:
+		r.warned = false
+	}
 }
 
 func (r *recordStore) close() error {
@@ -122,24 +143,37 @@ func (r *recordStore) scope(client, person, token, key string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// caller names who owns a row's share of the record: the signed-in person, else the
+// client address. Keyed and hashed like the scope, so the table holds neither.
+func (r *recordStore) caller(client, person string) string {
+	who := "c:" + client
+	if person != "" {
+		who = "p:" + person
+	}
+	m := hmac.New(sha256.New, r.secret)
+	m.Write([]byte(who))
+	return hex.EncodeToString(m.Sum(nil))[:32]
+}
+
 // recordKind is what a claim found.
 type recordKind int
 
 const (
-	recordNew     recordKind = iota // no row: the call runs
-	recordReplay                    // done: answer is the first answer
-	recordRunning                   // pending, written by this process: the first call still runs
-	recordReused                    // the key was used for another request
-	recordExpired                   // done, and the answer is gone: applied, never again
-	recordStale                     // pending, written by an older process
-	recordFull                      // no row: and the record is full of rows still inside key_ttl
-	recordLost                      // pending, and its call ended with an outcome nobody knows
+	recordNew        recordKind = iota // no row: the call runs
+	recordReplay                       // done: answer is the first answer
+	recordRunning                      // pending, written by this process: the first call still runs
+	recordReused                       // the key was used for another request
+	recordExpired                      // done, and the answer is gone: applied, never again
+	recordStale                        // pending, written by an older process
+	recordFull                         // no row: and the record is full of rows still inside key_ttl
+	recordCallerFull                   // no row: and this caller holds its whole share of the record
+	recordLost                         // pending, and its call ended with an outcome nobody knows
 )
 
 // claim looks the key up and, when there is no row, writes it pending. It refuses an rpc
 // keyed() excludes (streams, the identity and session service, calls that carry a secret):
 // this is the one function that writes a row, so no excluded rpc has one.
-func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rpc, print []byte) (recordKind, []byte, error) {
+func (r *recordStore) claim(ctx context.Context, scope, caller string, rpc *transcode.Rpc, print []byte) (recordKind, []byte, error) {
 	if !keyed(rpc) {
 		return 0, nil, fmt.Errorf("request record: %s is never keyed", rpc.FullMethod())
 	}
@@ -151,19 +185,16 @@ func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rp
 		return 0, nil, err
 	}
 	if !found {
-		return r.insert(ctx, scope, rpc, print, now)
+		return r.insert(ctx, scope, caller, rpc, print, now)
 	}
-	began := row.Created
-	if !row.Settled.IsZero() {
-		began = row.Settled
-	}
+	began := lastTouched(row)
 	_, lost := r.lost[scope]
 	running := row.State == record.Pending && row.Epoch == r.epoch && !lost
 	if !running && r.set.KeyTTL.Over(began, now) { // the key is forgotten: the call runs as new
-		if err := r.delete(ctx, scope, int64(len(row.Answer))); err != nil {
+		if err := r.delete(ctx, scope, row.Caller, int64(len(row.Answer))); err != nil {
 			return 0, nil, err
 		}
-		return r.insert(ctx, scope, rpc, print, now)
+		return r.insert(ctx, scope, caller, rpc, print, now)
 	}
 	if !bytes.Equal(row.Print, print) {
 		return recordReused, nil, nil
@@ -192,30 +223,44 @@ func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rp
 	return recordReplay, row.Answer, nil
 }
 
-func (r *recordStore) insert(ctx context.Context, scope string, rpc *transcode.Rpc, print []byte, now time.Time) (recordKind, []byte, error) {
-	if r.rows >= r.maxRows {
+func (r *recordStore) insert(ctx context.Context, scope, caller string, rpc *transcode.Rpc, print []byte, now time.Time) (recordKind, []byte, error) {
+	if r.rows >= r.set.MaxKeys || r.callers[caller] >= r.set.MaxKeysPerCaller {
 		// Only a row past key_ttl may go (the hourly prune's rule); a row inside it is the
 		// fact that stops a second apply and is never evicted for a newcomer.
 		if err := r.pruneRows(ctx); err != nil {
 			return 0, nil, err
 		}
-		if r.rows >= r.maxRows {
+		if r.rows >= r.set.MaxKeys {
 			return recordFull, nil, nil
 		}
+		if r.callers[caller] >= r.set.MaxKeysPerCaller {
+			return recordCallerFull, nil, nil
+		}
 	}
-	err := r.tbl.Insert(ctx, record.Row{Scope: scope, Method: rpc.FullMethod(), Print: print, State: record.Pending, Epoch: r.epoch, Created: now})
+	err := r.tbl.Insert(ctx, record.Row{Scope: scope, Method: rpc.FullMethod(), Caller: caller, Print: print, State: record.Pending, Epoch: r.epoch, Created: now})
 	if err != nil {
 		return 0, nil, err
 	}
 	r.rows++
+	r.callers[caller]++
+	r.watch()
 	return recordNew, nil, nil
 }
 
-func (r *recordStore) delete(ctx context.Context, scope string, answer int64) error {
+// uncount takes one row of a caller off the counts.
+func (r *recordStore) uncount(caller string) {
+	r.rows--
+	if r.callers[caller]--; r.callers[caller] <= 0 {
+		delete(r.callers, caller)
+	}
+	r.watch()
+}
+
+func (r *recordStore) delete(ctx context.Context, scope, caller string, answer int64) error {
 	if err := r.tbl.Delete(ctx, scope); err != nil {
 		return err
 	}
-	r.rows--
+	r.uncount(caller)
 	r.size -= answer
 	delete(r.lost, scope)
 	return nil
@@ -269,7 +314,7 @@ func (r *recordStore) evict(ctx context.Context) error {
 
 // drop forgets the key of a call that failed, so it may be sent again. Only a pending row
 // of this process goes: a row another process wrote is the restart rule's.
-func (r *recordStore) drop(ctx context.Context, scope string) {
+func (r *recordStore) drop(ctx context.Context, scope, caller string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	gone, err := r.tbl.DropPending(ctx, scope, r.epoch)
@@ -278,7 +323,7 @@ func (r *recordStore) drop(ctx context.Context, scope string) {
 		return
 	}
 	if gone {
-		r.rows--
+		r.uncount(caller)
 	}
 }
 
@@ -320,12 +365,51 @@ func (r *recordStore) pruneRows(ctx context.Context) error {
 	if err := r.tbl.Prune(ctx, answers, keys, r.epoch); err != nil {
 		return err
 	}
+	if err := r.pruneLost(ctx, keys); err != nil {
+		return err
+	}
 	tot, err := r.tbl.Totals(ctx)
 	if err != nil {
 		return err
 	}
+	if r.callers, err = r.tbl.Callers(ctx); err != nil {
+		return err
+	}
 	r.rows, r.size = tot.Rows, tot.AnswerBytes
+	r.watch()
 	return nil
+}
+
+// pruneLost deletes the rows of calls this process lost once they pass key_ttl, and
+// forgets the scopes whose row is gone. The table's prune keeps every pending row of this
+// process, because it may still run; a lost one does not, so without this the rows and
+// the lost set would only grow. Past a restart the rule is the stale row's (the epoch
+// differs), and the table's prune takes it.
+func (r *recordStore) pruneLost(ctx context.Context, keys time.Time) error {
+	for scope := range r.lost {
+		row, found, err := r.tbl.Get(ctx, scope)
+		if err != nil {
+			return err
+		}
+		if found && (keys.IsZero() || !lastTouched(row).Before(keys)) {
+			continue
+		}
+		if found {
+			if err := r.tbl.Delete(ctx, scope); err != nil {
+				return err
+			}
+		}
+		delete(r.lost, scope)
+	}
+	return nil
+}
+
+// lastTouched is the time key_ttl counts from: the settle time, else the claim time.
+func lastTouched(row record.Row) time.Time {
+	if !row.Settled.IsZero() {
+		return row.Settled
+	}
+	return row.Created
 }
 
 // RecordStats is the size of the stored record: rows, bytes of kept answers and the
@@ -333,12 +417,14 @@ func (r *recordStore) pruneRows(ctx context.Context) error {
 type RecordStats struct {
 	Rows, AnswerBytes int64
 	Oldest            time.Duration
+	MaxKeys           int64 // the cap on rows (protocol.limits.idempotency.max_keys)
+	NearFull          bool  // rows are at or past 80 percent of MaxKeys
 }
 
 // RecordStats reports the size of the request record.
 func (g *Gateway) RecordStats(ctx context.Context) (RecordStats, error) {
 	tot, err := g.rec.tbl.Totals(ctx)
-	s := RecordStats{Rows: tot.Rows, AnswerBytes: tot.AnswerBytes}
+	s := RecordStats{Rows: tot.Rows, AnswerBytes: tot.AnswerBytes, MaxKeys: g.rec.set.MaxKeys, NearFull: tot.Rows*5 >= g.rec.set.MaxKeys*4}
 	if !tot.Oldest.IsZero() {
 		s.Oldest = time.Since(tot.Oldest)
 	}
@@ -347,10 +433,11 @@ func (g *Gateway) RecordStats(ctx context.Context) (RecordStats, error) {
 
 // idemClaim is a keyed call that runs: finish settles its row, drop forgets the key.
 type idemClaim struct {
-	rec   *recordStore
-	ctx   context.Context
-	scope string
-	done  bool
+	rec    *recordStore
+	ctx    context.Context
+	scope  string
+	caller string
+	done   bool
 }
 
 // claim starts a keyed call. A key seen before with the same request gives its answer to
@@ -381,11 +468,12 @@ func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token st
 	}
 	r := g.rec
 	scope := r.scope(v.client, person, token, v.key)
-	kind, answer, err := r.claim(ctx, scope, rpc, print)
+	caller := r.caller(v.client, person)
+	kind, answer, err := r.claim(ctx, scope, caller, rpc, print)
 	if err != nil {
 		return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
 	}
-	c := &idemClaim{rec: r, ctx: g.ctx, scope: scope}
+	c := &idemClaim{rec: r, ctx: g.ctx, scope: scope, caller: caller}
 	switch kind {
 	case recordNew:
 		return c, nil, nil
@@ -397,6 +485,8 @@ func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token st
 		return nil, nil, ReasonStatus(codes.FailedPrecondition, ReasonAnswerExpired, "this Idempotency-Key was applied, and its first answer is no longer kept; the call is not run again", nil)
 	case recordFull:
 		return nil, nil, status.Error(codes.ResourceExhausted, "the record of used Idempotency-Keys is full of keys still inside key_ttl; a call with a new key is refused until some age out")
+	case recordCallerFull:
+		return nil, nil, status.Error(codes.ResourceExhausted, "this caller holds its whole share of the record of used Idempotency-Keys (protocol.limits.idempotency.max_keys_per_caller); a call with a new key is refused until some of its keys age out")
 	case recordLost:
 		return nil, nil, unknownOutcome()
 	case recordStale:
@@ -472,7 +562,7 @@ func (c *idemClaim) drop() {
 		return
 	}
 	c.done = true
-	c.rec.drop(c.ctx, c.scope)
+	c.rec.drop(c.ctx, c.scope, c.caller)
 }
 
 // writeTokenOf is the write token a caller presented; "" for no caller.

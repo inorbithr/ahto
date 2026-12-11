@@ -67,7 +67,7 @@ func TestLimitSettings(t *testing.T) {
 	l := s.Limits
 	if l.Requests != (Rate{PerSecond: DefaultClientRate, Burst: DefaultClientBurst}) || l.Calls != l.Requests ||
 		l.Global != (Rate{PerSecond: DefaultGlobalRate, Burst: DefaultGlobalBurst}) ||
-		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, SettleWindow: DefaultSettleWindow}) {
+		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, MaxKeys: DefaultIdempotencyKeys, MaxKeysPerCaller: DefaultIdempotencyKeys / 4, SettleWindow: DefaultSettleWindow}) {
 		t.Errorf("defaults = %+v", l)
 	}
 	// A field set is kept; only the zero ones are filled.
@@ -712,6 +712,7 @@ func TestIdempotencyKeyTTLAtLeastTTL(t *testing.T) {
 		var l Limits
 		l.setDefaults()
 		l.Idempotency = tc.i
+		l.Idempotency.MaxKeys, l.Idempotency.MaxKeysPerCaller = 1, 1
 		errs := l.validate()
 		if (len(errs) == 0) != tc.ok {
 			t.Errorf("%s: %v", name, errs)
@@ -721,5 +722,33 @@ func TestIdempotencyKeyTTLAtLeastTTL(t *testing.T) {
 	l.setDefaults()
 	if errs := l.validate(); len(errs) != 0 {
 		t.Errorf("the defaults: %v", errs)
+	}
+}
+
+func TestIdempotencyMaxKeys(t *testing.T) {
+	var l Limits
+	l.setDefaults()
+	if i := l.Idempotency; i.MaxKeys != DefaultIdempotencyKeys || i.MaxKeysPerCaller != DefaultIdempotencyKeys/4 {
+		t.Errorf("defaults: %d keys, %d a caller", i.MaxKeys, i.MaxKeysPerCaller)
+	}
+	for name, tc := range map[string]struct {
+		keys, caller int64
+		ok           bool
+	}{
+		"share follows a lowered cap": {100, 0, true},
+		"share equal to the cap":      {100, 100, true},
+		"share over the cap":          {100, 101, false},
+		"negative cap":                {-1, 0, false},
+		"negative share":              {100, -1, false},
+	} {
+		var l Limits
+		l.Idempotency.MaxKeys, l.Idempotency.MaxKeysPerCaller = tc.keys, tc.caller
+		l.setDefaults()
+		if errs := l.validate(); (len(errs) == 0) != tc.ok {
+			t.Errorf("%s: %v", name, errs)
+		}
+		if tc.keys == 100 && tc.caller == 0 && l.Idempotency.MaxKeysPerCaller != 25 {
+			t.Errorf("%s: share %d, want 25", name, l.Idempotency.MaxKeysPerCaller)
+		}
 	}
 }

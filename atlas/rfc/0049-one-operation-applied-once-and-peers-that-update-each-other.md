@@ -258,13 +258,41 @@ restart rule gives the same answer. Test: `TestRecordKeepsKeyOfCallWithUnknownOu
 
 #### The row cap
 
-At most 100,000 rows. A row inside `key_ttl` is never evicted for a newcomer: it is the fact
-that stops a second apply, and one writer must not be able to flush another caller's keys.
-At the cap the record first removes rows past `key_ttl` (the hourly prune's rule), and if it
-is still full a call with a NEW key is refused with `ResourceExhausted`; keys it already knows
-keep replaying. The smaller honest change was this global refusal; a per-scope cap is not
-built. `ttl` must not exceed `key_ttl` (checked at load). Test: `TestRecordFullRefusesNewKeys`,
-`TestIdempotencyKeyTTLAtLeastTTL`.
+The cap is a setting, `protocol.limits.idempotency.max_keys`, default 1,000,000 rows. A first
+cap of 100,000 was a constant and was wrong: the CLI sends a key on every write, so with
+`key_ttl` forever the gateway would refuse every keyed write for good after 100,000 writes, and
+with 7 days a busy CI (10 writes a minute) or one caller could lock every CLI write out for
+days. The default is sized from the row's measured disk cost: 341 bytes a row at 50,000 rows
+(17 MB file, 2026-12-11, `TestRowDiskCost` in `src/protocol/record/duck`), so about 340 MB a
+million keys, plus up to `max_bytes` (64 MiB) of kept answers. That is 1,000,000 keys for about
+340 MB; raise it to 10,000,000 for about 3.4 GB.
+
+A row inside `key_ttl` is never evicted for a newcomer: it is the fact that stops a second
+apply, and one writer must not be able to flush another caller's keys. At the cap the record
+first removes rows past `key_ttl` (the hourly prune's rule), and if it is still full a call
+with a NEW key is refused with `ResourceExhausted`; keys it already knows keep replaying.
+With `key_ttl` forever no row ever passes it, so at the cap new keyed writes are refused
+until the cap is raised (`max_keys`) or `key_ttl` is set to a duration.
+
+One caller cannot fill the record. Each row carries its caller: the signed-in person, else
+the client address, as a keyed hash (the table holds neither). A caller may hold at most
+`protocol.limits.idempotency.max_keys_per_caller` rows, default a quarter of `max_keys`
+(never above it); a caller over it is refused with `ResourceExhausted` and others are not
+touched. Keys it already holds keep replaying.
+
+The record logs one warning when its rows pass 80 percent of `max_keys` (again only after it
+fell under and passed again), and `Gateway.RecordStats` carries `MaxKeys` and `NearFull`.
+
+`ttl` must not exceed `key_ttl` (checked at load); `max_keys` must be above 0 and
+`max_keys_per_caller` between 1 and `max_keys`. Tests: `TestRecordFullRefusesNewKeys`,
+`TestRecordCallerShare`, `TestRecordNearFullWarns`, `TestIdempotencyKeyTTLAtLeastTTL`.
+
+The lost set (`recordStore.lost`, the calls of this process that ended with an unknown
+outcome) is bounded: the table's prune keeps every pending row of the running process, so
+`prune` also deletes the lost rows past `key_ttl` and forgets their scopes
+(`TestRecordPrunesLostRows`; before 2026-12-11 they were never pruned). After a restart a lost
+row is a pending row of an older epoch, so a repeat is `operation_outcome_unknown` after the
+settle window (`TestRecordLostRowSurvivesRestart`).
 
 #### What the table holds
 
@@ -826,7 +854,7 @@ client work.
   `answer_expired` (both FailedPrecondition, reason in ErrorInfo), `ttl` and `key_ttl` (7 days) with
   `forever`, `max_bytes` evicting answers oldest first and keeping the key rows, a keyed HMAC of
   the write token in the scope when sign-in is off, `claim` refusing any rpc `keyed()` excludes,
-  a row cap (`maxIdempotencyEntries`) that refuses new keys (no row inside `key_ttl` is evicted), auth before the key lookup
+  a row cap (`max_keys`) that refuses new keys (no row inside `key_ttl` is evicted), auth before the key lookup
   (unchanged order). Decided while building, and not in the text above: (1) the handle. The
   record is its own DuckDB file, `protocol/requests.duckdb` in the data folder, opened by
   `ahto serve` only (as the task store and run table are); every other gateway keeps it in an
@@ -855,6 +883,11 @@ client work.
   (`TestFunctionTestIsNeverKeyed`). Migration 00017 was run on a populated database in
   `TestMigration00017OnPopulatedDatabase` (`src/runs/migrate_test.go`): down to version 16, a
   run inserted, up to 17, the run intact and the two tables empty, down with a row, up again.
+- 2026-12-11 (re-read of fix 2): a constant cap of 100,000 opened a lockout (see "The row cap").
+  Now `max_keys` (default 1,000,000, about 340 MB measured), a per-caller share
+  (`max_keys_per_caller`), an 80 percent warning and `RecordStats.NearFull`, lost rows pruned
+  past `key_ttl`, a restart test for a lost row. Migration 00017 gained the `caller` column
+  (it had not shipped).
 - 2026-12-11 (later): CI of the chunk 2 PR failed: `src/protocol` imported `src/adapters/duckdb`,
   which pulled DuckDB into the light build (`mise run build:light` guard, atlas/studies/0052).
   Fix: `src/protocol` has no DuckDB. `src/protocol/record` holds the `Table` interface (rows

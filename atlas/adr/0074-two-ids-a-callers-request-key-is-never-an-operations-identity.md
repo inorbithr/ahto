@@ -54,3 +54,4 @@ summary: "A request key is chosen by the caller and means something only inside 
 
 - 2026-12-11: accepted, with RFC 0049 (decision 1 and 4 of its list).
 - 2026-12-11: built in RFC 0049 chunk 2: the request record is a local table (`request_records`), never exported or synced, scoped by client, person, keyed token hash and key. A key stays used unless the service refused the call before acting; no row inside `key_ttl` is evicted, and a full record refuses new keys.
+- 2026-12-11 (re-read): the row cap is a setting, `protocol.limits.idempotency.max_keys` (default 1,000,000, about 340 MB), with a share per caller (`max_keys_per_caller`, the person or else the client) so one caller cannot fill the record; the table keeps a keyed hash of the caller. Still no eviction inside `key_ttl`. RFC 0049, "The row cap".

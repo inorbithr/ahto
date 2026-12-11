@@ -44,9 +44,9 @@ const (
 	DefaultIdempotencyKey  = 7 * 24 * time.Hour // how long a key is remembered after its answer is gone (atlas/rfc/0049)
 	DefaultIdempotencyMax  = 64 << 20
 	DefaultSettleWindow    = 30 * time.Second
-	maxBuckets             = 100_000 // per limiter; past it full buckets go, then all
-	maxIdempotencyEntries  = 100_000 // rows of the record; at it a new key is refused (ResourceExhausted), no row is evicted
-	idempotencyAnswerShare = 16      // one answer takes at most max_bytes / this
+	maxBuckets             = 100_000   // per limiter; past it full buckets go, then all
+	DefaultIdempotencyKeys = 1_000_000 // rows of the record; at it a new key is refused (ResourceExhausted), no row is evicted
+	idempotencyAnswerShare = 16        // one answer takes at most max_bytes / this
 )
 
 // Limits bound what clients on the network send (atlas/rfc/0032). A client is the
@@ -121,6 +121,14 @@ type Idempotency struct {
 	// MaxBytes is the most answer bytes kept; the oldest answers go first, and their keys
 	// stay. An answer larger than a sixteenth of it is not kept. Default 64 MiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+	// MaxKeys is the most rows (keys) the record holds. At it a call with a new key is
+	// refused with ResourceExhausted until keys pass key_ttl; no key is evicted, because a
+	// key is what stops a second apply. Default 1,000,000 (about 340 MB of disk; docs/gateway.md).
+	MaxKeys int64 `yaml:"max_keys"`
+	// MaxKeysPerCaller is the most rows one caller (the signed-in person, else the client
+	// address) may hold, so one caller cannot fill the record: a caller over it is refused
+	// with ResourceExhausted and others are not. Default a quarter of max_keys.
+	MaxKeysPerCaller int64 `yaml:"max_keys_per_caller"`
 	// SettleWindow is how long after a start the gateway answers operation_in_progress to
 	// a repeat that meets a call the last process left running, while it finishes its own
 	// recovery. After it the repeat is answered operation_outcome_unknown unless the
@@ -158,6 +166,12 @@ func (l *Limits) setDefaults() {
 	if l.Idempotency.MaxBytes == 0 {
 		l.Idempotency.MaxBytes = DefaultIdempotencyMax
 	}
+	if l.Idempotency.MaxKeys == 0 {
+		l.Idempotency.MaxKeys = DefaultIdempotencyKeys
+	}
+	if l.Idempotency.MaxKeysPerCaller == 0 && l.Idempotency.MaxKeys > 0 {
+		l.Idempotency.MaxKeysPerCaller = max(l.Idempotency.MaxKeys/4, 1)
+	}
 }
 
 func (l Limits) validate() []error {
@@ -187,6 +201,12 @@ func (l Limits) validate() []error {
 	}
 	if l.Idempotency.MaxBytes <= 0 {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_bytes must be above 0"))
+	}
+	if l.Idempotency.MaxKeys <= 0 {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_keys must be above 0"))
+	}
+	if c := l.Idempotency.MaxKeysPerCaller; c <= 0 || c > l.Idempotency.MaxKeys {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_keys_per_caller must be above 0 and at most max_keys"))
 	}
 	return errs
 }

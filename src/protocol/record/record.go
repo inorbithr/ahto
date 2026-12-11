@@ -23,6 +23,7 @@ const (
 type Row struct {
 	Scope     string // a hash of client, person, token hash and key; never the key itself
 	Method    string
+	Caller    string // a keyed hash of the person, else of the client address
 	Print     []byte // the hash of the rpc and the request
 	State     string // Pending or Done
 	Answer    []byte
@@ -68,6 +69,8 @@ type Table interface {
 	// Prune clears the answers settled before answers and deletes the rows settled (or, if
 	// pending, created) before keys, except a pending row of the epoch. A zero time skips.
 	Prune(ctx context.Context, answers, keys time.Time, epoch string) error
+	// Callers counts the rows of each caller.
+	Callers(ctx context.Context) (map[string]int64, error)
 	// Totals reports the rows, the bytes of kept answers and the oldest row.
 	Totals(ctx context.Context) (Totals, error)
 	// Secret returns the key of the token hash: made once, and kept with the rows.
@@ -195,6 +198,16 @@ func (m *Memory) Prune(_ context.Context, answers, keys time.Time, epoch string)
 		}
 	}
 	return nil
+}
+
+func (m *Memory) Callers(context.Context) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]int64{}
+	for _, r := range m.rows {
+		out[r.Caller]++
+	}
+	return out, nil
 }
 
 func (m *Memory) Totals(context.Context) (Totals, error) {

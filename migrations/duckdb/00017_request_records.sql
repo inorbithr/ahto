@@ -13,6 +13,7 @@ CREATE TABLE request_records (
     state        VARCHAR NOT NULL,        -- pending or done; stale and expired are read from the rest
     answer       BLOB,                    -- the first answer; NULL once it is gone (ttl, max_bytes, too large)
     operation_id VARCHAR NOT NULL DEFAULT '',
+    caller       VARCHAR NOT NULL DEFAULT '', -- keyed hash of the person (else the client address): the share of one caller
     boot_epoch   VARCHAR NOT NULL,        -- the process that wrote the row as pending
     created      TIMESTAMPTZ NOT NULL,
     settled      TIMESTAMPTZ,

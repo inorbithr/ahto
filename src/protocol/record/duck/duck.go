@@ -82,8 +82,8 @@ func (t *Table) Get(ctx context.Context, scope string) (record.Row, bool, error)
 	r := record.Row{Scope: scope}
 	var gone bool
 	var settled sql.NullTime
-	err := t.db.QueryRowContext(ctx, `SELECT method, fingerprint, state, answer, answer IS NULL, boot_epoch, created, settled FROM request_records WHERE scope = ?`, scope).
-		Scan(&r.Method, &r.Print, &r.State, &r.Answer, &gone, &r.Epoch, &r.Created, &settled)
+	err := t.db.QueryRowContext(ctx, `SELECT method, caller, fingerprint, state, answer, answer IS NULL, boot_epoch, created, settled FROM request_records WHERE scope = ?`, scope).
+		Scan(&r.Method, &r.Caller, &r.Print, &r.State, &r.Answer, &gone, &r.Epoch, &r.Created, &settled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return record.Row{}, false, nil
 	}
@@ -98,8 +98,8 @@ func (t *Table) Get(ctx context.Context, scope string) (record.Row, bool, error)
 }
 
 func (t *Table) Insert(ctx context.Context, r record.Row) error {
-	_, err := t.db.ExecContext(ctx, `INSERT INTO request_records (scope, method, fingerprint, state, boot_epoch, created) VALUES (?, ?, ?, ?, ?, ?)`,
-		r.Scope, r.Method, r.Print, r.State, r.Epoch, r.Created)
+	_, err := t.db.ExecContext(ctx, `INSERT INTO request_records (scope, method, caller, fingerprint, state, boot_epoch, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		r.Scope, r.Method, r.Caller, r.Print, r.State, r.Epoch, r.Created)
 	return wrap(err)
 }
 
@@ -177,6 +177,24 @@ func (t *Table) Prune(ctx context.Context, answers, keys time.Time, epoch string
 		}
 	}
 	return nil
+}
+
+func (t *Table) Callers(ctx context.Context) (map[string]int64, error) {
+	rows, err := t.db.QueryContext(ctx, `SELECT caller, count(*) FROM request_records GROUP BY caller`)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	out := map[string]int64{}
+	for rows.Next() {
+		var c string
+		var n int64
+		if err := rows.Scan(&c, &n); err != nil {
+			_ = rows.Close()
+			return nil, wrap(err)
+		}
+		out[c] = n
+	}
+	return out, wrap(errors.Join(rows.Err(), rows.Close()))
 }
 
 func (t *Table) Totals(ctx context.Context) (record.Totals, error) {
