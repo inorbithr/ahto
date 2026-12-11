@@ -6016,6 +6016,8 @@ The same row (an avatar, the subject as a link, a meta line with a `PersonName`)
 2. Making the whole code row select the line on click would give an equivalent control, but it would break text selection in code.
 
 The owner can overrule this reading at the merge ask; the fix is then a 24 px line height in the code view.
+
+
 #### Follow-up 2026-12-11: the Back link has the shared hit area (issue 1478)
 
 Merged change 1515 made one `Back` in `parts.tsx`, but only the Functions page passed it the `hit` utility, so the Debugger detail pages (trace, crash, run, agent session, probe, agent tap) and the function designer kept a 18.8 px high link. `hit` is now inside `Back`, and its `className` prop is gone (no caller needs it): every caller puts `Back` first in a column with a gap of 12 px or more, so the pitch to the next target is 53.9 px or more at 1440 and 62.1 px or more at 390 (71.9 px on the designer), well over the 24 px that `hit` needs. Measured at 390 and 1440 on eight routes: the box goes from 18.8 to 26.8 px high (width unchanged), no box overlaps another, and the page scroll width stays 390 and 1440. The Debugger routes were measured with the gateway info answer patched to "not public" because the public demo shows only the Debugger's landing page; their reads fail, so the failure card is the next target, and pages with data were not measured. The two button-shaped back links (an arrow in an `outlineButton`, in `docs.tsx` "Not found" and `networks.tsx` "All networks") are 32 px high with a border and a 13 px label, so folding them into `Back` would change their boxes; they stay as they are and are a follow-up.
