@@ -2,7 +2,7 @@
 // what a crawl wrote, and a repository's sync times (proto/ahto/source/v1/source.proto, commit e5fb68b).
 // The calls themselves are in source.ts. Written for ahto on 2026-11-24 (atlas/prd/0002, chunk 20).
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { ApiError, refusalReason, serverText } from "./api.ts";
+import { ApiError, errorReason, refusalReason, serverText } from "./api.ts";
 import type { AddRequest, Repository, SyncJob, SyncResult, WatchSyncJobsResponse } from "./source.ts";
 
 /** SetSyncSchedule's bounds: 0 is off, else one minute to 30 days. */
@@ -153,6 +153,16 @@ export function folderCrumbs(path: string, home: string): { name: string; path: 
   const rest = (fromHome ? short.slice(1) : path).split("/").filter(Boolean);
   let at = first.path;
   return [first, ...rest.map((name) => ({ name, path: (at = at === "/" ? `/${name}` : `${at}/${name}`) }))];
+}
+
+/** Whether a failed folder listing means "this server accepts other machines, so it lists no folders" (the picker hides).
+ *  A 403 with no reason is that (the gateway's ListFolders sends none yet, an older gateway never does); a 403 whose
+ *  reason is `folder_on_remote` is that; a 403 with any other reason (remote_write, write_token_required) is a different
+ *  refusal and shows its own words, never this one. */
+export function foldersHidden(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.status !== 403) return false;
+  const reason = errorReason(e);
+  return reason === "" || reason === "folder_on_remote";
 }
 
 /** The folder above a path as written ("~/a/b" gives "~/a", "/a" gives "/"); "" when there is none. */
