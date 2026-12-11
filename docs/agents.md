@@ -53,6 +53,14 @@ is https, or plain http to a loopback address (a model on the same machine, such
 For a model that does not bill like Claude, the run's cost stays empty: the CLI's own price
 assumes Claude tokens, so ahto drops it unless the base URL is the Anthropic API.
 
+A `usage` event says what the run used so far. `final` is true on the end-of-run total and false on a
+running total, so a client keeps the latest and never adds them up. A `claude` run sends a running total
+per assistant message (the CLI's per-message usage, each message counted once; its output tokens are a
+lower bound until the end) and the final one when the CLI's result line arrives; a cancelled or lost run has
+only running totals, and its row keeps the last. `cost_known` is false when `cost_usd` is 0 because the
+CLI gave no price or the route is not Anthropic's: 0 with `cost_known` false is unknown, not free. ahto has
+no price table. A run on a peer carries the peer's usage events unchanged.
+
 `protocol` says how an API agent is spoken to: `anthropic` (it runs through the `claude`
 program, with its tools) or `openai` (an OpenAI-style chat endpoint, with ahto's tool loop).
 `deepseek` and custom agents prefer `anthropic`; `grok`, `mistral` and `ollama` use `openai`.

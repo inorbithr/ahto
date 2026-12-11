@@ -1878,3 +1878,35 @@ A security read of C found no access hole and asked for five changes, built on t
 - One decision on the end. `liveRun.settle` reads the cancel under the run's lock and makes it final; `stop` takes the cancel back on `dispatch_not_found` only before that, and `request` takes nothing after a settle as not cancelled. The recorder settles once, at the `done` event or the end of the stream, and uses that one answer for the client's `cancelled` event, the row's state and the late-finish row, so a run is never finished in one place and cancelled in another. A run settled as cancelled while the peer answers `dispatch_not_found` stays cancelled (the cancel came while it was ending), with its answer kept. Proof: `TestLiveRunSettleClosesTheWindow`, `TestLiveRunLateRequest`, `TestCancelRacesNaturalFinish` (-race, -count=20).
 - Tests added: `TestCancelTwice` (four at once, one ask to the peer, one `cancel` row), `TestCancelFinalRun` (finished, failed and cancelled runs come back unchanged, log unchanged), `TestCancelRacesNaturalFinish` (a cancel racing a local run's natural end lands on one consistent end).
 - The migration test compares every column of six rows (one per state the old CHECK allows) before and after Up, then a seventh cancelled row through Down (which turns it into failed and changes nothing else) and Up again. `docs/agents.md` says that Down turns `cancelled` into `failed`.
+
+### Update 2026-12-11: D built (usage events say whether they are final and whether the cost is known)
+
+What was asked: part D as the RFC says (section "Usage events with tokens and cost"), on top of A, B1, B2 and C.
+PRD 0007 (the API describes a field the same way everywhere), ADR 0074 (no key is an identity; nothing here uses one).
+
+Found (2026-12-11), the first check of the PR. The CLI's `assistant` lines do carry per-message usage. No fixture
+in the repo shows it (`cli_test.go`, `dispatch_test.go` have assistant lines with no `usage`), so the source is the
+Claude Agent SDK's public cost-tracking page (code.claude.com/docs/en/agent-sdk/cost-tracking, read 2026-12-11):
+each assistant message holds `message.id` and `message.usage`; parallel tool calls in one turn are several lines
+with the same id and identical usage, to be counted once; the per-message `output_tokens` is a placeholder (the
+count at `message_start`), and the real output total is only on the `result` line; `total_cost_usd` is a client-side
+estimate. Not run against a real CLI here.
+
+Decided and built:
+- `claudeLine` reads `message.id` and `message.usage`. The parser counts each id once and sends a running `usage`
+  event per new message (`final` false): input (with cache creation), cached and turns are sound; output is a lower
+  bound (the placeholder). A cancelled run (C) therefore keeps its last running total in the row, with output
+  understated, and no event says `final`; the price is unknown.
+- `Usage.final = 6`: true on the end-of-run total (the `result` line; the chat agent's last round or failed round;
+  codex's `turn.completed`), false on a running total. A later event replaces an earlier one.
+- `Usage.cost_known = 7`: true only when the CLI gave `total_cost_usd` and the route is Anthropic's (`noCost` off).
+  `total_cost_usd` is now read as a pointer so "absent" and 0 differ. Running totals and chat agents have it false.
+  No price table.
+- The run table already kept `usage` events (B1); the row text now starts with `running:` or `final:` and says
+  `cost unknown`. The row's columns are set from the last usage the run had, so a cancelled run keeps its running total.
+  `WatchRun` reads the same rows, so a reattach sees them. The peer's usage rides `Dispatch` as an `Event` and the
+  caller forwards it with no filter; the test checks it end to end.
+- Tests: `TestClaudeParserRunningUsage`, `TestDispatchUsageForwardedAndStored`, `TestCancelledRunKeepsRunningUsage`.
+- UI check: `RUN_STATES` in `ui/app/src/debug.ts:988` still lists six states and lacks `cancelled` (not edited here).
+- Duplicate found: `Usage` is converted by hand in `usagePB` and in the Dispatch reader (`service.go`), two copies of
+  one mapping; both took the two fields here. A shared converter would remove the pair.

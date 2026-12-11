@@ -333,7 +333,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			case EventUsage:
 				usage = e.Usage
 				if u := e.Usage; u != nil {
-					e.Seq = r.add(bg, EventUsage, fmt.Sprintf("input %d, output %d, cached %d, cost $%.4f, turns %d", u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns))
+					e.Seq = r.add(bg, EventUsage, usageRow(u))
 				}
 			case EventPatch:
 				patch = e.Patch
@@ -724,4 +724,18 @@ func (s *Server) detachedPB(ctx context.Context) *agentv1.Detached {
 	person, gateway := s.reg.DetachLimits()
 	mine, all := s.kept.count(protocol.FromGateway(ctx, protocol.MDPerson))
 	return &agentv1.Detached{Mine: int32(mine), PerPersonLimit: int32(person), Gateway: int32(all), GatewayLimit: int32(gateway)} //nolint:gosec // G115: counts
+}
+
+// usageRow is the text of a usage row: a running total says so, and a price that is
+// not known is "unknown", not $0.
+func usageRow(u *Usage) string {
+	cost := "unknown"
+	if u.CostKnown {
+		cost = fmt.Sprintf("$%.4f", u.CostUSD)
+	}
+	state := "running"
+	if u.Final {
+		state = "final"
+	}
+	return fmt.Sprintf("%s: input %d, output %d, cached %d, cost %s, turns %d", state, u.InputTokens, u.OutputTokens, u.CachedTokens, cost, u.Turns)
 }

@@ -207,6 +207,8 @@ type claudeParser struct {
 	text    string
 	isError bool
 	done    bool
+	seen    map[string]bool           // assistant message ids already counted: parallel tool calls share one id
+	run     Usage                     // the running total, from the assistant lines' message.usage
 	noCost  bool                      // the base URL is not the Anthropic API: the CLI's price is a guess, drop it
 	onInit  func(apiKeySource string) // Task.OnInit
 }
@@ -216,6 +218,13 @@ type claudeLine struct {
 	Subtype      string `json:"subtype"`
 	APIKeySource string `json:"apiKeySource"`
 	Message      struct {
+		ID    string `json:"id"`
+		Usage *struct {
+			InputTokens   int64 `json:"input_tokens"`
+			OutputTokens  int64 `json:"output_tokens"`
+			CacheRead     int64 `json:"cache_read_input_tokens"`
+			CacheCreation int64 `json:"cache_creation_input_tokens"`
+		} `json:"usage"`
 		Content []struct {
 			Type      string          `json:"type"`
 			Text      string          `json:"text"`
@@ -227,10 +236,10 @@ type claudeLine struct {
 			IsError   bool            `json:"is_error"`
 		} `json:"content"`
 	} `json:"message"`
-	Result   string  `json:"result"`
-	IsError  bool    `json:"is_error"`
-	NumTurns int     `json:"num_turns"`
-	CostUSD  float64 `json:"total_cost_usd"`
+	Result   string   `json:"result"`
+	IsError  bool     `json:"is_error"`
+	NumTurns int      `json:"num_turns"`
+	CostUSD  *float64 `json:"total_cost_usd"`
 	Usage    struct {
 		InputTokens   int64 `json:"input_tokens"`
 		OutputTokens  int64 `json:"output_tokens"`
@@ -251,6 +260,22 @@ func (p *claudeParser) line(b []byte) []Event {
 			p.onInit(l.APIKeySource)
 		}
 	case "assistant":
+		if u := l.Message.Usage; u != nil && l.Message.ID != "" && !p.seen[l.Message.ID] {
+			// The CLI's assistant lines carry the API message's usage (Agent SDK cost-tracking
+			// docs, read 2026-12-11): count each message id once. Its output_tokens is the
+			// count at message_start, a placeholder, so the running total's output is a lower
+			// bound; the result line has the real one. No price comes with it.
+			if p.seen == nil {
+				p.seen = map[string]bool{}
+			}
+			p.seen[l.Message.ID] = true
+			p.run.InputTokens += u.InputTokens + u.CacheCreation
+			p.run.OutputTokens += u.OutputTokens
+			p.run.CachedTokens += u.CacheRead
+			p.run.Turns++
+			r := p.run
+			out = append(out, Event{Kind: EventUsage, Usage: &r})
+		}
 		for _, c := range l.Message.Content {
 			switch c.Type {
 			case "text":
@@ -271,19 +296,22 @@ func (p *claudeParser) line(b []byte) []Event {
 		}
 	case "result":
 		p.done, p.text, p.isError = true, l.Result, l.IsError
+		cost, known := p.cost(l.CostUSD)
 		out = append(out, Event{Kind: EventUsage, Usage: &Usage{InputTokens: l.Usage.InputTokens + l.Usage.CacheCreation,
-			OutputTokens: l.Usage.OutputTokens, CachedTokens: l.Usage.CacheRead, CostUSD: p.cost(l.CostUSD), Turns: l.NumTurns}})
+			OutputTokens: l.Usage.OutputTokens, CachedTokens: l.Usage.CacheRead, CostUSD: cost, Turns: l.NumTurns,
+			Final: true, CostKnown: known}})
 	}
 	return out
 }
 
-// cost is the CLI's total_cost_usd, or 0 when the tokens were not Anthropic's: the CLI
-// prices them as Claude tokens whatever the base URL is.
-func (p *claudeParser) cost(c float64) float64 {
-	if p.noCost {
-		return 0
+// cost is the CLI's total_cost_usd and whether it is a price: 0 and unknown when the CLI
+// gave none or the tokens were not Anthropic's (the CLI prices them as Claude tokens
+// whatever the base URL is).
+func (p *claudeParser) cost(c *float64) (float64, bool) {
+	if p.noCost || c == nil {
+		return 0, false
 	}
-	return c
+	return *c, true
 }
 
 func (p *claudeParser) result() (string, error) {

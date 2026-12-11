@@ -1756,7 +1756,14 @@ type Usage struct {
 	// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
 	CostUsd float64 `protobuf:"fixed64,4,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// How many rounds the agent took.
-	Turns         int32 `protobuf:"varint,5,opt,name=turns,proto3" json:"turns,omitempty"`
+	Turns int32 `protobuf:"varint,5,opt,name=turns,proto3" json:"turns,omitempty"`
+	// True on the end-of-run total, false on a running total sent while the run goes. A
+	// later usage event replaces an earlier one; a client does not add them up. A run that
+	// is cancelled or lost has none with final set: its last running total is what it had.
+	Final bool `protobuf:"varint,6,opt,name=final,proto3" json:"final,omitempty"`
+	// Whether cost_usd is a price: false when the CLI gave none or the tokens were not
+	// Anthropic's, so 0 with cost_known false is "unknown", not "free". ahto holds no price table.
+	CostKnown     bool `protobuf:"varint,7,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1824,6 +1831,20 @@ func (x *Usage) GetTurns() int32 {
 		return x.Turns
 	}
 	return 0
+}
+
+func (x *Usage) GetFinal() bool {
+	if x != nil {
+		return x.Final
+	}
+	return false
+}
+
+func (x *Usage) GetCostKnown() bool {
+	if x != nil {
+		return x.CostKnown
+	}
+	return false
 }
 
 // Run is one row of the run table: one agent run, from queued to its end.
@@ -2825,13 +2846,16 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"input_json\x18\x03 \x01(\tR\tinputJson\x12\x16\n" +
 	"\x06output\x18\x04 \x01(\tR\x06output\x12\x19\n" +
-	"\bis_error\x18\x05 \x01(\bR\aisError\"\xa5\x01\n" +
+	"\bis_error\x18\x05 \x01(\bR\aisError\"\xda\x01\n" +
 	"\x05Usage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x03R\vinputTokens\x12#\n" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x04 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xb4\b\n" +
+	"\x05turns\x18\x05 \x01(\x05R\x05turns\x12\x14\n" +
+	"\x05final\x18\x06 \x01(\bR\x05final\x12\x1d\n" +
+	"\n" +
+	"cost_known\x18\a \x01(\bR\tcostKnown\"\xb4\b\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +

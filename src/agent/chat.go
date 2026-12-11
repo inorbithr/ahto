@@ -311,11 +311,13 @@ func (a *chatAgent) loop(ctx context.Context, t Task, em *emitter) (string, erro
 			// A failed turn still reports the tokens it used.
 			if usage != (Usage{Turns: turn}) {
 				u := usage
+				u.Final = true
 				em.send(Event{Kind: EventUsage, Usage: &u})
 			}
 			return "", err
 		}
 		u := usage
+		u.Final = len(msg.ToolCalls) == 0 // the last round's total ends the run; the max-turns error has none
 		if !em.send(Event{Kind: EventUsage, Usage: &u}) {
 			return "", errStopped
 		}

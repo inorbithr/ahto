@@ -434,6 +434,15 @@ pub struct Usage {
     /// How many rounds the agent took.
     #[prost(int32, tag="5")]
     pub turns: i32,
+    /// True on the end-of-run total, false on a running total sent while the run goes. A
+    /// later usage event replaces an earlier one; a client does not add them up. A run that
+    /// is cancelled or lost has none with final set: its last running total is what it had.
+    #[prost(bool, tag="6")]
+    pub r#final: bool,
+    /// Whether cost_usd is a price: false when the CLI gave none or the tokens were not
+    /// Anthropic's, so 0 with cost_known false is "unknown", not "free". ahto holds no price table.
+    #[prost(bool, tag="7")]
+    pub cost_known: bool,
 }
 /// Run is one row of the run table: one agent run, from queued to its end.
 #[derive(Clone, PartialEq, ::prost::Message)]
