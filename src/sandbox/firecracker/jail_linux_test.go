@@ -210,13 +210,13 @@ func TestJailPIDWaitsForTheVMM(t *testing.T) {
 		time.Sleep(40 * time.Millisecond)
 		f.set(77, f.fc, 900000, 900000, "")
 	}()
-	pid, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+	pid, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer)
 	if err != nil || pid != 77 {
 		t.Fatalf("%d %v", pid, err)
 	}
 	// An empty group and a gid-only group list pass too.
 	f.set(77, f.fc, 900000, 900000, "900000 ")
-	if pid, err := jailPID(context.Background(), f.cg, 900000, f.fc); err != nil || pid != 77 {
+	if pid, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer); err != nil || pid != 77 {
 		t.Fatalf("%d %v", pid, err)
 	}
 }
@@ -226,7 +226,7 @@ func TestJailPIDRefusesARootVMM(t *testing.T) {
 	f := newFakeProc(t)
 	f.pids(77)
 	f.set(77, f.fc, 0, 0, "")
-	_, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+	_, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer)
 	if err == nil || !strings.Contains(err.Error(), "uids [0 0 0 0], not 900000") || !strings.Contains(err.Error(), f.fc) {
 		t.Fatalf("a root VMM: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestJailPIDRefusesWrongGidOrGroupsAtOnce(t *testing.T) {
 			jailWait = time.Minute // a wait to the deadline would fail the test by its time
 			defer func() { jailWait = old }()
 			start := time.Now()
-			_, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+			_, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer)
 			if err == nil || time.Since(start) > 2*time.Second {
 				t.Fatalf("%v after %v", err, time.Since(start))
 			}
@@ -259,7 +259,7 @@ func TestJailPIDRefusesTwoProcesses(t *testing.T) {
 	f.pids(77, 78)
 	f.set(77, f.fc, 900000, 900000, "")
 	f.set(78, f.fc, 900000, 900000, "")
-	if _, err := jailPID(context.Background(), f.cg, 900000, f.fc); err == nil || !strings.Contains(err.Error(), "2 processes") {
+	if _, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer); err == nil || !strings.Contains(err.Error(), "2 processes") {
 		t.Fatalf("two processes: %v", err)
 	}
 }
@@ -271,19 +271,19 @@ func TestJailPIDDeadline(t *testing.T) {
 	f := newFakeProc(t)
 	f.pids(77)
 	f.set(77, f.jailer, 900000, 900000, "")
-	_, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+	_, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer)
 	if err == nil || !strings.Contains(err.Error(), "last seen: exe "+f.jailer) {
 		t.Fatalf("a process that stays the jailer: %v", err)
 	}
 	f.pids()
-	if _, err := jailPID(context.Background(), f.cg, 900000, f.fc); err == nil || !strings.Contains(err.Error(), "no process") {
+	if _, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer); err == nil || !strings.Contains(err.Error(), "no process") {
 		t.Fatalf("an empty group: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f.pids(77)
 	f.set(77, f.fc, 900000, 900000, "")
-	if _, err := jailPID(ctx, f.cg, 900000, f.fc); err == nil {
+	if _, err := jailPID(ctx, f.cg, 900000, f.fc, f.jailer); err == nil {
 		t.Fatal("an ended context passed the check")
 	}
 }
@@ -370,4 +370,22 @@ func privateTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// A process that is neither the jailer nor the jail's Firecracker is refused at once, not at
+// the deadline; the jailer's own file still waits.
+func TestJailPIDRefusesAnotherProgramAtOnce(t *testing.T) {
+	f := newFakeProc(t)
+	other := filepath.Join(t.TempDir(), "sh")
+	mustWrite(t, other, 0o700)
+	f.pids(77)
+	f.set(77, other, 0, 0, "")
+	old := jailWait
+	jailWait = time.Minute
+	defer func() { jailWait = old }()
+	start := time.Now()
+	_, err := jailPID(context.Background(), f.cg, 900000, f.fc, f.jailer)
+	if err == nil || !strings.Contains(err.Error(), "neither the jailer") || time.Since(start) > 2*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
 }
