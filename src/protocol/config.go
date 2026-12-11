@@ -58,7 +58,9 @@ type Settings struct {
 	Listen string `yaml:"listen"`
 	// AllowRemote lets Listen be a non-loopback address and turns off the Host and
 	// Origin checks. Without Options.Authorize (identity off) the gateway has no
-	// authentication: anyone who can reach it can call every backend.
+	// authentication: anyone who can reach it can call every read. Every write then needs
+	// WriteToken, whatever Listen is (allowWrite), and New refuses to start such a gateway
+	// with no WriteToken while a write rpc is listed (atlas/adr/0071).
 	AllowRemote bool `yaml:"allow_remote"`
 	// AdminListen is a loopback host:port where `ahto serve` runs the admin gateway
 	// (NewAdmin) when AllowRemote is set and sign-in is off: it serves P2PService only, so
@@ -69,17 +71,17 @@ type Settings struct {
 	// non-read-only rpc) while identity is off, so a loopback gateway without sign-in is
 	// not open to any local process or cross-site page that can reach its port. The CLI
 	// mints one for a loopback gateway without identity; set it here to pin a known value.
-	// With Options.Authorize set (identity on) or AllowRemote set, the write gate is off:
-	// identity authorizes each call, and a remote gateway requires it.
+	// With Options.Authorize set (identity on) the write gate is off: identity authorizes
+	// each call. With AllowRemote set and identity off nothing is minted: the operator sets
+	// it, it is the only way a write passes, and the web app is not handed it.
 	WriteToken string `yaml:"write_token"`
-	// TrustedProxies names the socket peers that count as this machine for the one rule
-	// that refuses a write on a remote gateway without sign-in (see allowWrite): IP
-	// addresses or CIDR ranges. It is off by default (empty). A request whose socket peer
-	// lies in the list may write as if it were on this machine; nothing else changes: no
-	// header is read, the Host and Origin checks stay as they are, and sign-in and the
-	// write token are decided as before. Set it only for a proxy or a container port
-	// publish on this host (for example the Docker bridge address) that no outside caller
-	// can use to reach the port, because every request that arrives through it is trusted.
+	// TrustedProxies names the socket peers that are proxies in front of the gateway: IP
+	// addresses or CIDR ranges, off by default (empty). With AllowRemote a request whose
+	// socket peer lies in the list is never a caller on this machine (Caller.Loopback),
+	// even from a loopback address with a loopback Host: list the address a proxy on this
+	// host connects from (127.0.0.1) so what it forwards is not taken for a local caller.
+	// It opens nothing: a write still needs sign-in or WriteToken, because the gateway
+	// cannot see whether the proxy authenticated its callers (atlas/adr/0071).
 	TrustedProxies AddressList `yaml:"trusted_proxies"`
 	// LocalRoots bounds which folders on this machine a local-folder write may reach:
 	// source_add_repository, function_add and the folder picker (source_list_folders).
@@ -387,45 +389,11 @@ func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
 		if p.Bits() == 0 {
-			return nil, fmt.Errorf("protocol.trusted_proxies: %q matches every address, so it would turn the remote-write rule off; list the proxy or bridge address instead", e)
+			return nil, fmt.Errorf("protocol.trusted_proxies: %q matches every address; list the address the proxy connects from instead", e)
 		}
 		out = append(out, p.Masked())
 	}
 	return out, nil
-}
-
-// privateRanges are the loopback and private ranges a wide trusted_proxies entry may sit in
-// without a warning.
-var privateRanges = []netip.Prefix{
-	netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("::1/128"), netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"),
-}
-
-// WideTrustedProxies returns the entries wider than /8 (IPv4) or /32 (IPv6) that do not lie
-// inside a private or loopback range: ranges that let strangers write to a gateway with
-// sign-in off. The gateway logs them at start.
-func WideTrustedProxies(list []netip.Prefix) []netip.Prefix {
-	var out []netip.Prefix
-	for _, p := range list {
-		limit := 8
-		if !p.Addr().Is4() {
-			limit = 32
-		}
-		if p.Bits() >= limit {
-			continue
-		}
-		private := false
-		for _, r := range privateRanges {
-			if r.Bits() <= p.Bits() && r.Contains(p.Addr()) {
-				private = true
-			}
-		}
-		if !private {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // LoopbackAddr reports whether a host:port names this machine: for code outside src that

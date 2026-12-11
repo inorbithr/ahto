@@ -309,11 +309,11 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
 
 - `folder_on_remote`: adding a folder (a path on the server's disk) while the gateway accepts
   remote clients (`protocol.allow_remote`). Give a Git URL.
-- `remote_write`: a write from another machine on a gateway open to the network with sign-in off
-  and no write token (ADR 0071). Turn sign-in on, set `protocol.write_token`, or call from the
-  gateway's machine.
+- `remote_write`: a write without the gateway's write token on a gateway that accepts remote
+  callers (`protocol.allow_remote`) with sign-in off, whatever its listen address and wherever
+  the caller is (ADR 0071). Turn sign-in on, or set `protocol.write_token` and send it.
 - `write_token_required`: a write without the gateway's write token (`Ahto-Write` header) on a
-  gateway that has one. `ahto write-token` prints it.
+  loopback gateway that has one. `ahto write-token` prints it.
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
@@ -535,9 +535,12 @@ protocol:
   allow_remote: false           # true: accept a non-loopback address and remote callers
   admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
                                 # "" or off: none. The container image sets 127.0.0.1:8081
-  trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy or
-                                # container port publish on this host whose writes count as local;
-                                # see "Writes on a gateway open to the network". AHTO_PROTOCOL_TRUSTED_PROXIES
+  write_token: ""               # required in the Ahto-Write header on every write with sign-in off.
+                                # Minted for a loopback gateway; with allow_remote you set it.
+  trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy in
+                                # front of the gateway: what arrives from them is never a local
+                                # caller. It opens no write; see "Writes on a gateway open to the
+                                # network". AHTO_PROTOCOL_TRUSTED_PROXIES
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 
@@ -582,22 +585,30 @@ Keep the TLS key outside the repository; the config holds only its path.
 
 ### Writes on a gateway open to the network
 
-With `protocol.allow_remote` on, a listen address that is not loopback and sign-in off, the
-gateway has no write token, and it refuses a write (a call that is not read-only) from any caller that is
-not on this machine. The call fails with `PermissionDenied` and says how to fix it: turn sign-in
-on, set `protocol.write_token` and send it in the `Ahto-Write` header, or call from the machine that
-runs the gateway. It holds on REST, gRPC, MCP, WebSocket and MQTT. Reads, a call from this machine
-(the socket, the `Host` and any `Origin` are loopback), a signed-in gateway, a gateway with a write
-token (which decides alone) and a loopback listen address are as before. A header such as
-`Ahto-Loopback` or `X-Forwarded-For` changes nothing: the gateway reads the socket.
+With `protocol.allow_remote` on and sign-in off, every write (a call that is not read-only) needs
+the gateway's write token, `protocol.write_token`, in the `Ahto-Write` header (on `/ws`, in the
+auth frame). This holds whatever the listen address is and wherever the caller is: a loopback
+listen address behind a proxy on the same machine, a caller on this machine, and a proxy named in
+`protocol.trusted_proxies` all need the token. A loopback socket cannot tell a local program from a
+proxy that forwards every visitor, and the gateway cannot see whether a proxy checked who its
+callers are. A write without the token fails with `PermissionDenied`, reason `remote_write`, and
+says how to fix it: turn sign-in on, or set `protocol.write_token` and send it. It holds on REST,
+gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without `allow_remote` are
+as before. Nothing is minted for such a gateway, and the web app it serves is not handed the
+token: with sign-in off a remote browser reads only.
 
-A proxy or a container port publish on the same host shows the gateway a socket that is not loopback,
-so its writes are refused too. `protocol.trusted_proxies` names the socket addresses (IP or CIDR,
-comma separated; `AHTO_PROTOCOL_TRUSTED_PROXIES="<the proxy or bridge address>"`) whose requests may write as if they
-were local. It is off by default. It trusts every request that arrives from those addresses and
-nothing else: it reads no header, does not change the `Host` or `Origin` checks, and does not
-replace sign-in or the write token. List only an address that outside callers cannot use to reach
-the port. See
+Such a gateway does not start with no write token while it lists a write rpc: the start fails
+and names the open rpcs and the fixes (set `protocol.write_token`, turn sign-in on, or deny every
+write rpc in `protocol.rpcs.deny`). A read-only gateway that denies every write rpc starts with no
+token; a built-in `function.Call` counts as a read.
+
+Which caller is on this machine (`Caller.Loopback`, which a backend reads as `ahto-loopback`)
+comes from the socket. The `Host` and `Origin` headers can only take it away, never give it. With
+`allow_remote` a request that carries `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`,
+`X-Real-IP` or `CF-Connecting-IP`, or whose socket address is in `protocol.trusted_proxies`, is
+not on this machine either. Name the address a proxy on this host connects from (`127.0.0.1`) in
+`protocol.trusted_proxies` (`AHTO_PROTOCOL_TRUSTED_PROXIES="127.0.0.1"`) when the proxy adds none
+of those headers. See
 [ADR 0071](../atlas/adr/0071-a-gateway-open-to-the-network-with-sign-in-off-refuses-writes-from-other-machines.md).
 
 ### Rate limits

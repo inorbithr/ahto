@@ -141,6 +141,13 @@ func TestWebAppWriteToken(t *testing.T) {
 		t.Errorf("index.html carries a token with none set:\n%.200s", b)
 	}
 
+	// allow_remote: the page goes to anyone who reaches the port or a proxy in front of it,
+	// so it never carries the token, whatever the listen address (atlas/adr/0071).
+	_, remote := serveWith(t, Settings{WriteToken: token, AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{UI: app})
+	if b := get(t, remote+"/").body; strings.Contains(b, "Ahto-Write") || strings.Contains(b, "ahtoWriteToken") {
+		t.Errorf("index.html carries the token on a gateway with allow_remote:\n%.200s", b)
+	}
+
 	// Identity on (Authorize set): identity decides every call, so no token is injected.
 	auth := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "someone", nil }
 	_, ident := serveWith(t, Settings{WriteToken: token}, Options{UI: app, Authorize: auth})

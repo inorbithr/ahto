@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -13,35 +15,39 @@ import (
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
-// TestRemoteWriteRule is the truth table of the write rule for a gateway open to the
-// network (atlas/adr/0071): with sign-in off and no write token, a write needs the caller
-// to be on this machine or its socket peer to be in trusted_proxies. Nothing changes on a
-// loopback bind, with sign-in on, with the write token, for a read or for a self-call.
+// TestRemoteWriteRule is the truth table of the write rule for a gateway that accepts remote
+// callers (atlas/adr/0071): with sign-in off a write needs the configured write token,
+// whatever the listen address and whoever the caller is. A loopback caller, a loopback bind
+// and a trusted proxy open nothing. Sign-in, a read and a self-call are unchanged, and so
+// is a gateway without allow_remote.
 func TestRemoteWriteRule(t *testing.T) {
 	ctx := t.Context()
 	auth := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
 	const token = "s3cret-write-token"
-	remote := Settings{AllowRemote: true, Listen: "0.0.0.0:8080", TrustedProxies: AddressList{"192.0.2.0/24", "2001:db8::1"}}
+	remote := Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: token}
+	loBind := Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: token, TrustedProxies: AddressList{"127.0.0.1"}}
 	cases := []struct {
 		name   string
 		set    Settings
 		opts   Options
 		caller *Caller
-		peer   string
 		rpc    string
-		refuse bool
+		reason string // "" passes
 	}{
-		{"remote write refused", remote, Options{}, &Caller{}, "198.51.100.5:1", "echo_say", true},
-		{"forged loopback origin does not count", remote, Options{}, &Caller{Origin: "http://localhost:3000"}, "198.51.100.5:1", "echo_say", true},
-		{"empty host binds every address", Settings{AllowRemote: true, Listen: ":8080"}, Options{}, &Caller{}, "", "echo_say", true},
-		{"loopback caller passes", remote, Options{}, &Caller{Loopback: true}, "127.0.0.1:1", "echo_say", false},
-		{"self-call passes", remote, Options{}, nil, "", "echo_say", false},
-		{"read passes", remote, Options{}, &Caller{}, "198.51.100.5:1", "find_find", false},
-		{"signed-in gateway passes", remote, Options{Authorize: auth}, &Caller{}, "198.51.100.5:1", "echo_say", false},
-		{"loopback bind passes", Settings{AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{}, &Caller{}, "198.51.100.5:1", "echo_say", false},
-		{"trusted peer passes", remote, Options{}, &Caller{Trusted: true}, "192.0.2.9:1", "echo_say", false},
-		{"write token decides alone: missing", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: token}, Options{}, &Caller{Loopback: true}, "", "echo_say", true},
-		{"write token decides alone: sent", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: token}, Options{}, &Caller{WriteToken: token}, "", "echo_say", false},
+		{"loopback bind: a forwarded write without the token is refused", loBind, Options{}, &Caller{}, "echo_say", ReasonRemoteWrite},
+		{"loopback bind: a loopback caller without the token is refused", loBind, Options{}, &Caller{Loopback: true}, "echo_say", ReasonRemoteWrite},
+		{"loopback bind: the write token passes", loBind, Options{}, &Caller{WriteToken: token}, "echo_say", ""},
+		{"remote bind: a write without the token is refused", remote, Options{}, &Caller{}, "echo_say", ReasonRemoteWrite},
+		{"remote bind: a loopback caller without the token is refused", remote, Options{}, &Caller{Loopback: true}, "echo_say", ReasonRemoteWrite},
+		{"remote bind: a wrong token is refused", remote, Options{}, &Caller{WriteToken: "guess"}, "echo_say", ReasonRemoteWrite},
+		{"remote bind: the write token passes", remote, Options{}, &Caller{WriteToken: token}, "echo_say", ""},
+		{"empty host binds every address", Settings{AllowRemote: true, Listen: ":8080", WriteToken: token}, Options{}, &Caller{}, "echo_say", ReasonRemoteWrite},
+		{"self-call passes", remote, Options{}, nil, "echo_say", ""},
+		{"read passes", remote, Options{}, &Caller{}, "find_find", ""},
+		{"signed-in gateway passes without a token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{Authorize: auth}, &Caller{}, "echo_say", ""},
+		{"loopback gateway: the token is missing", Settings{WriteToken: token}, Options{}, &Caller{Loopback: true}, "echo_say", ReasonWriteToken},
+		{"loopback gateway: the token is sent", Settings{WriteToken: token}, Options{}, &Caller{Loopback: true, WriteToken: token}, "echo_say", ""},
+		{"loopback gateway without a token is unchanged", Settings{}, Options{}, &Caller{Loopback: true}, "echo_say", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,16 +69,159 @@ func TestRemoteWriteRule(t *testing.T) {
 			if s != nil {
 				s.Close()
 			}
-			if got := status.Code(err) == codes.PermissionDenied; got != tc.refuse {
-				t.Errorf("refused %v, want %v (%v)", got, tc.refuse, err)
+			if refused := status.Code(err) == codes.PermissionDenied; refused != (tc.reason != "") {
+				t.Fatalf("refused %v, want reason %q (%v)", refused, tc.reason, err)
 			}
-			if want := map[bool]string{true: ReasonWriteToken, false: ReasonRemoteWrite}[tc.set.WriteToken != ""]; tc.refuse && reasonOf(err) != want {
-				t.Errorf("refusal reason %q, want %q", reasonOf(err), want)
+			if tc.reason != "" && reasonOf(err) != tc.reason {
+				t.Errorf("refusal reason %q, want %q", reasonOf(err), tc.reason)
 			}
-			if tc.refuse && tc.set.WriteToken == "" && !strings.Contains(err.Error(), "sign-in") {
+			if tc.reason == ReasonRemoteWrite && (!strings.Contains(err.Error(), "sign-in") || !strings.Contains(err.Error(), "protocol.write_token")) {
 				t.Errorf("the refusal does not name the fix: %v", err)
 			}
 		})
+	}
+
+	// A write rpc that appears after start (a remote backend whose descriptors load later)
+	// on a gateway with no write token is refused too: the rule does not lean on New.
+	g, err := New(ctx, Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: token}, Options{Logger: zerolog.Nop(), Local: []Local{echo(t, "echo")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	g.writeToken = ""
+	rpc, _ := g.Lookup("echo_say")
+	s, err := g.Invoke(WithCaller(ctx, &Caller{Loopback: true}), "rest", rpc, proto.Message(dynamicpb.NewMessage(rpc.Method.Input())))
+	if s != nil {
+		s.Close()
+	}
+	if reasonOf(err) != ReasonRemoteWrite {
+		t.Errorf("no token, allow_remote, loopback caller: %v, want %s", err, ReasonRemoteWrite)
+	}
+}
+
+// Through the router as a proxy on this machine forwards it: a loopback bind with
+// allow_remote, a loopback socket peer and the Host rewritten to localhost. A forwarded
+// write without the token is refused with remote_write, and passes with it.
+func TestRemoteWriteForwarded(t *testing.T) {
+	const token = "s3cret-write-token"
+	g, err := New(t.Context(), Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: token},
+		Options{Logger: zerolog.Nop(), Local: []Local{echo(t, "echo")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	for _, tc := range []struct {
+		name   string
+		header map[string]string
+		code   int
+	}{
+		{"forwarded, no token", map[string]string{"X-Forwarded-For": "198.51.100.5"}, http.StatusForbidden},
+		{"no forwarding header, no token", nil, http.StatusForbidden},
+		{"forwarded, with the token", map[string]string{"X-Forwarded-For": "198.51.100.5", WriteHeader: token}, http.StatusOK},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost:8080/v1/echo/say", strings.NewReader(`{"text":"x"}`))
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range tc.header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		g.Router().ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Errorf("%s: %d, want %d: %s", tc.name, rec.Code, tc.code, rec.Body)
+		}
+		if tc.code == http.StatusForbidden && !strings.Contains(rec.Body.String(), ReasonRemoteWrite) {
+			t.Errorf("%s: the refusal is not remote_write: %s", tc.name, rec.Body)
+		}
+	}
+}
+
+// Which requests the guard takes for a caller on this machine. A header can take locality
+// away, never give it: a Host rewritten to localhost from another machine is not local.
+// With allow_remote a forwarding header or a socket peer in trusted_proxies makes a loopback
+// peer remote; without allow_remote nothing changes.
+func TestGuardLoopback(t *testing.T) {
+	gw := func(s Settings) *Gateway {
+		g, err := New(t.Context(), s, Options{Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		return g
+	}
+	remote := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080"})
+	proxied := gw(Settings{AllowRemote: true, Listen: "127.0.0.1:8080", TrustedProxies: AddressList{"127.0.0.1"}})
+	local := gw(Settings{})
+	for _, tc := range []struct {
+		name   string
+		g      *Gateway
+		peer   string
+		host   string
+		header map[string]string
+		want   bool
+	}{
+		{"loopback peer and host", remote, "127.0.0.1:5000", "localhost:8080", nil, true},
+		{"Host rewritten to localhost from another machine", remote, "198.51.100.5:5000", "localhost:8080", nil, false},
+		{"loopback peer, public Host", remote, "127.0.0.1:5000", "demo.example", nil, false},
+		{"X-Forwarded-For from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{"X-Forwarded-For": "127.0.0.1"}, false},
+		{"Forwarded from a loopback peer", remote, "127.0.0.1:5000", "localhost:8080", map[string]string{"Forwarded": "for=127.0.0.1"}, false},
+		{"X-Real-IP from a loopback peer", remote, "127.0.0.1:5000", "127.0.0.1:8080", map[string]string{"X-Real-IP": "127.0.0.1"}, false},
+		{"loopback peer named in trusted_proxies", proxied, "127.0.0.1:5000", "localhost:8080", nil, false},
+		{"another loopback peer, not named", proxied, "[::1]:5000", "localhost:8080", nil, true},
+		{"no allow_remote: a forwarding header changes nothing", local, "127.0.0.1:5000", "localhost:8080", map[string]string{"X-Forwarded-For": "127.0.0.1"}, true},
+	} {
+		var got, reached bool
+		h := tc.g.guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			reached, got = true, CallerOf(r.Context()).Loopback
+		}))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+tc.host+"/healthz", nil)
+		req.RemoteAddr = tc.peer
+		for k, v := range tc.header {
+			req.Header.Set(k, v)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if !reached || got != tc.want {
+			t.Errorf("%s: reached %v, loopback %v, want %v", tc.name, reached, got, tc.want)
+		}
+	}
+}
+
+// New refuses to start a gateway whose writes would be open: allow_remote, sign-in off, no
+// write token and a write rpc listed. The message names the fix and the open rpcs. Denying
+// every write (as the read-only demo does), a write token or sign-in lets it start.
+func TestOpenWritesRefuseStart(t *testing.T) {
+	auth := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+	locals := func() []Local { return []Local{echo(t, "echo"), find(t)} }
+	for _, listen := range []string{"127.0.0.1:8080", "0.0.0.0:8080"} {
+		_, err := New(t.Context(), Settings{AllowRemote: true, Listen: listen}, Options{Logger: zerolog.Nop(), Local: locals()})
+		if err == nil {
+			t.Fatalf("%s: an open gateway started", listen)
+		}
+		for _, want := range []string{"refusing to start", "protocol.write_token", "sign-in", "protocol.rpcs.deny", "echo.Say"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal does not say %q: %v", listen, want, err)
+			}
+		}
+		if strings.Contains(err.Error(), "find.Find") {
+			t.Errorf("%s: a read is named as an open write: %v", listen, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		set  Settings
+		opts Options
+	}{
+		"every write denied (the read-only demo)": {Settings{AllowRemote: true, Listen: "127.0.0.1:8080", Rpcs: Policy{Deny: []string{"echo.Say"}}}, Options{}},
+		"a write token":   {Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: "t"}, Options{}},
+		"sign-in on":      {Settings{AllowRemote: true, Listen: "0.0.0.0:8080"}, Options{Authorize: auth}},
+		"no allow_remote": {Settings{}, Options{}},
+	} {
+		tc.opts.Logger, tc.opts.Local = zerolog.Nop(), locals()
+		g, err := New(t.Context(), tc.set, tc.opts)
+		if err != nil {
+			t.Errorf("%s: refused to start: %v", name, err)
+			continue
+		}
+		g.Close()
 	}
 }
 
@@ -100,39 +249,9 @@ func TestTrustedPeer(t *testing.T) {
 			t.Errorf("trusted_proxies %v passed validation", bad)
 		}
 	}
-}
-
-// A prefix with no bits is refused by name; an entry wider than /8 (IPv4) or /32 (IPv6) that is not a
-// private or loopback range is warned about at start, and the warning reaches the gateway log.
-func TestTrustedProxiesWide(t *testing.T) {
 	for _, e := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/0 "} {
-		_, err := ParseTrustedProxies(AddressList{e})
-		if err == nil || !strings.Contains(err.Error(), "matches every address") {
+		if _, err := ParseTrustedProxies(AddressList{e}); err == nil || !strings.Contains(err.Error(), "matches every address") {
 			t.Errorf("%q: error %v", e, err)
 		}
-	}
-	for list, want := range map[string]int{
-		"8.0.0.0/7": 1, "128.0.0.0/1": 1, "2000::/3": 1, "2001::/16": 1, // wide and public
-		"10.0.0.0/8": 0, "172.16.0.0/12": 0, "192.168.0.0/16": 0, "127.0.0.1": 0, "fc00::/7": 0, "fe80::/10": 0, "::1": 0, // private
-		"8.8.0.0/16": 0, "2001:db8::/32": 0, "192.0.2.0/24": 0, // public but narrow enough
-		"172.0.0.0/8": 0, "1.0.0.0/8": 0,
-	} {
-		ps, err := ParseTrustedProxies(AddressList{list})
-		if err != nil {
-			t.Fatal(list, err)
-		}
-		if got := len(WideTrustedProxies(ps)); got != want {
-			t.Errorf("%s: %d warnings, want %d", list, got, want)
-		}
-	}
-	var buf strings.Builder
-	g, err := New(t.Context(), Settings{AllowRemote: true, Listen: "0.0.0.0:8080", TrustedProxies: AddressList{"8.0.0.0/7", "10.0.0.0/8"}},
-		Options{Logger: zerolog.New(&buf), Local: []Local{echo(t, "echo")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer g.Close()
-	if !strings.Contains(buf.String(), "8.0.0.0/7") || strings.Contains(buf.String(), "10.0.0.0/8") || !strings.Contains(buf.String(), `"level":"warn"`) {
-		t.Errorf("start log: %s", buf.String())
 	}
 }

@@ -3,8 +3,10 @@
 package cli
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -130,7 +133,8 @@ func (w writeCall) over(t *testing.T, surface, base string, client *http.Client,
 }
 
 // serveWrites runs the gateway as `ahto serve` builds it, bound to every address with
-// protocol.allow_remote on and sign-in off (and no write token unless the env names one),
+// protocol.allow_remote on, sign-in off and testWriteToken (unless the env names another:
+// with allow_remote and sign-in off the gateway starts only with one, atlas/adr/0071),
 // behind a TLS server for gRPC. A remote caller's socket is peerRemote, otherwise loopback.
 func serveWrites(t *testing.T, env map[string]string, remote bool, check func(base string, client *http.Client)) {
 	t.Helper()
@@ -144,7 +148,7 @@ func serveWritesGateway(t *testing.T, env map[string]string, remote bool, check 
 	t.Setenv(EnvPrefix+"ENV", "development")
 	t.Setenv(EnvPrefix+"LOG_LEVEL", "")
 	t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", "true")
-	for k, v := range map[string]string{"PROTOCOL_LISTEN": "0.0.0.0:8088", "PROTOCOL_WRITE_TOKEN": "", "PROTOCOL_TRUSTED_PROXIES": ""} {
+	for k, v := range map[string]string{"PROTOCOL_LISTEN": "0.0.0.0:8088", "PROTOCOL_WRITE_TOKEN": testWriteToken, "PROTOCOL_TRUSTED_PROXIES": ""} {
 		if x, ok := env[k]; ok {
 			v = x
 		}
@@ -168,10 +172,10 @@ func serveWritesGateway(t *testing.T, env map[string]string, remote bool, check 
 
 var writeSurfaces = []string{"rest", "grpc", "mcp"}
 
-// With sign-in off and protocol.allow_remote on a bind that is not loopback, every class of
-// write in the audit is refused over REST, gRPC and MCP for a caller that is not on this
-// machine, with a message that names the fix. Forged loopback markers change nothing: the
-// gateway reads the socket, not a header a caller sets.
+// With sign-in off and protocol.allow_remote on, every class of write in the audit is
+// refused over REST, gRPC and MCP for a caller without the write token, with a message that
+// names the fix. Forged loopback markers change nothing: the gateway reads the socket, not a
+// header a caller sets.
 func TestRemoteWritesRefused(t *testing.T) {
 	forged := map[string]string{"Ahto-Loopback": "1", "X-Forwarded-For": "127.0.0.1", "Forwarded": "for=127.0.0.1", "Host": "localhost:8088"}
 	serveWrites(t, nil, true, func(base string, c *http.Client) {
@@ -230,45 +234,47 @@ func TestRemoteWritesEveryRpc(t *testing.T) {
 	})
 }
 
-// A read is never refused, and a write passes the gate (and is answered by its backend, not
-// the gate) from this machine, with the write token, or from a trusted peer.
+// A read is never refused. With allow_remote and sign-in off a write passes the gate (and
+// is answered by its backend, not the gate) only with the write token: a caller on this
+// machine, a loopback bind, a forwarded request and a trusted proxy peer open nothing
+// (atlas/adr/0071).
 func TestRemoteWritesAllowed(t *testing.T) {
 	probe := remoteWrites[2] // function remove: a name nothing holds answers not found
-	const token = "a-long-enough-test-write-token"
+	withToken := map[string]string{"Ahto-Write": testWriteToken}
 	cases := []struct {
 		name   string
 		env    map[string]string
 		remote bool
 		header map[string]string
+		pass   bool
 	}{
-		{"caller on this machine", nil, false, nil},
-		{"remote caller with the write token", map[string]string{"PROTOCOL_WRITE_TOKEN": token}, true, map[string]string{"Ahto-Write": token}},
-		{"loopback bind, remote-looking caller", map[string]string{"PROTOCOL_LISTEN": "127.0.0.1:8088"}, true, nil},
-		{"trusted proxy peer", map[string]string{"PROTOCOL_TRUSTED_PROXIES": "192.0.2.0/24"}, true, nil},
-		{"trusted proxy peer by address", map[string]string{"PROTOCOL_TRUSTED_PROXIES": peerRemote}, true, nil},
+		{"remote caller with the write token", nil, true, withToken, true},
+		{"caller on this machine with the write token", nil, false, withToken, true},
+		{"caller on this machine without the token", nil, false, nil, false},
+		{"loopback bind, remote-looking caller", map[string]string{"PROTOCOL_LISTEN": "127.0.0.1:8088"}, true, nil, false},
+		{"loopback bind, forwarded from a loopback peer and Host", map[string]string{"PROTOCOL_LISTEN": "127.0.0.1:8088"}, false,
+			map[string]string{"X-Forwarded-For": peerRemote, "Host": "localhost:8088"}, false},
+		{"loopback bind, forwarded with the token", map[string]string{"PROTOCOL_LISTEN": "127.0.0.1:8088"}, false,
+			map[string]string{"X-Forwarded-For": peerRemote, "Ahto-Write": testWriteToken}, true},
+		{"trusted proxy peer", map[string]string{"PROTOCOL_TRUSTED_PROXIES": "192.0.2.0/24"}, true, nil, false},
+		{"trusted proxy peer by address", map[string]string{"PROTOCOL_TRUSTED_PROXIES": peerRemote}, true, nil, false},
+		{"trusted proxy peer with the token", map[string]string{"PROTOCOL_TRUSTED_PROXIES": peerRemote}, true, withToken, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			serveWrites(t, tc.env, tc.remote, func(base string, c *http.Client) {
 				for _, s := range writeSurfaces {
-					if got := probe.over(t, s, base, c, tc.header); got != "" {
+					got := probe.over(t, s, base, c, tc.header)
+					if tc.pass && got != "" {
 						t.Errorf("%s: refused: %s", s, got)
+					}
+					if !tc.pass && !strings.Contains(got, remoteRefusal) {
+						t.Errorf("%s: not refused as a remote write: %q", s, got)
 					}
 				}
 			})
 		})
 	}
-
-	// Off by default, and only the listed peers: another address in the same setting is refused.
-	t.Run("trusted proxies off by default and exact", func(t *testing.T) {
-		serveWrites(t, map[string]string{"PROTOCOL_TRUSTED_PROXIES": "192.0.2.99, 198.51.100.0/24"}, true, func(base string, c *http.Client) {
-			for _, s := range writeSurfaces {
-				if got := probe.over(t, s, base, c, nil); !strings.Contains(got, remoteRefusal) {
-					t.Errorf("%s: a peer outside trusted_proxies was not refused: %q", s, got)
-				}
-			}
-		})
-	})
 	t.Run("reads are not refused", func(t *testing.T) {
 		serveWrites(t, nil, true, func(base string, c *http.Client) {
 			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/v1/functions", nil)
@@ -282,4 +288,61 @@ func TestRemoteWritesAllowed(t *testing.T) {
 			}
 		})
 	})
+}
+
+// startWith builds the gateway as `ahto mcp-tools` does (the builder `ahto serve` uses) from
+// the config body and returns the error, if any. Sign-in stays off.
+func startWith(t *testing.T, body string) error {
+	t.Helper()
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "PUBLIC", "PROTOCOL_WRITE_TOKEN", "PROTOCOL_ALLOW_REMOTE", "PROTOCOL_LISTEN", "PROTOCOL_TRUSTED_PROXIES"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ahto.yaml")
+	body += "lake:\n  dir: " + filepath.Join(dir, "lake") + "\ntasks:\n  path: " + filepath.Join(dir, "tasks.duckdb") + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := New("test")
+	cmd.Writer, cmd.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
+	return cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "mcp-tools"})
+}
+
+// The demo's role (deploy/ansible/roles/ahto) runs a public gateway on a loopback address
+// behind its proxy, with allow_remote, sign-in off, no write token and ahto_rpcs_deny. It
+// starts because that list denies every write rpc the gateway lists; the same config with
+// the deny list taken out, or a write rpc added later and not denied, refuses to start and
+// names the fix (atlas/adr/0071).
+func TestDemoConfigStarts(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "deploy", "ansible", "roles", "ahto", "defaults", "main.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role struct {
+		ReadOnly bool     `yaml:"ahto_read_only"`
+		Deny     []string `yaml:"ahto_rpcs_deny"`
+	}
+	if err := yaml.Unmarshal(raw, &role); err != nil {
+		t.Fatal(err)
+	}
+	if !role.ReadOnly || len(role.Deny) == 0 {
+		t.Fatalf("the demo role is not read-only: %+v", role)
+	}
+	demo := "public: true\nprotocol:\n  listen: 127.0.0.1:8080\n  allow_remote: true\n"
+	deny := "  rpcs:\n    deny:\n"
+	for _, d := range role.Deny {
+		deny += "      - " + d + "\n"
+	}
+	if err := startWith(t, demo+deny); err != nil {
+		t.Errorf("the demo config does not start: %v", err)
+	}
+	err = startWith(t, demo)
+	if err == nil || !strings.Contains(err.Error(), "protocol.write_token") || !strings.Contains(err.Error(), "refusing to start") {
+		t.Errorf("the demo config without its deny list: %v, want a refusal to start", err)
+	}
+	if err := startWith(t, demo+"  write_token: "+testWriteToken+"\n"); err != nil {
+		t.Errorf("the demo config with a write token instead: %v", err)
+	}
 }

@@ -47,8 +47,9 @@ func remoteOnly(h http.Handler) http.Handler {
 // gateway can name (ADR 0069, issue 1372). With sign-in off and protocol.allow_remote on and
 // no write token, the write gate is off, so before this check an anonymous remote caller
 // saved settings and restarted the gateway. Both are refused now over REST, gRPC and MCP (a
-// MCP view pinned to a repository also refuses the restart, see TestScopeRepoPin); a caller
-// on this machine, or one with the gateway's write token, is allowed; and ahto-loopback,
+// MCP view pinned to a repository also refuses the restart, see TestScopeRepoPin). Since
+// ADR 0071's correction such a gateway starts only with a write token, and a caller with it
+// is allowed while one without is refused, from this machine too; and ahto-loopback,
 // ahto-person and ahto-surface sent by a remote caller as gRPC metadata or HTTP headers do
 // not pass for one.
 func TestRestartGatewayCallerCheck(t *testing.T) {
@@ -186,32 +187,39 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 		}
 	}
 
+	// With allow_remote and sign-in off the gateway starts only with a write token
+	// (atlas/adr/0071), so every case below runs with one.
+	const token = "a-long-enough-test-write-token"
 	t.Run("anonymous remote caller is refused", func(t *testing.T) {
-		each(t, "", true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+		each(t, token, true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
 			if err := s.call(t, base, c, "", false); err == nil || done() {
 				t.Errorf("%s %s: an anonymous remote caller got through (%v)", op.name, s.name, err)
 			}
 		})
 	})
 	t.Run("forged ahto-loopback, ahto-person and ahto-surface from a remote caller are refused", func(t *testing.T) {
-		each(t, "", true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+		each(t, token, true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
 			if err := s.call(t, base, c, "", true); err == nil || done() {
 				t.Errorf("%s %s: forged headers got through (%v)", op.name, s.name, err)
 			}
 		})
 	})
-	t.Run("caller on this machine is allowed", func(t *testing.T) {
-		each(t, "", false, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
-			if err := s.call(t, base, c, "", false); err != nil {
+	// A loopback socket may be a proxy on this machine, so with allow_remote a caller on it
+	// needs the token like any other.
+	t.Run("caller on this machine is refused without the token, allowed with it", func(t *testing.T) {
+		each(t, token, false, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
+			if err := s.call(t, base, c, "", false); err == nil || done() {
+				t.Errorf("%s %s: a loopback call without the token got through (%v)", op.name, s.name, err)
+			}
+			if err := s.call(t, base, c, token, false); err != nil {
 				t.Errorf("%s %s: %v", op.name, s.name, err)
 			}
 			if !done() {
-				t.Errorf("%s %s: a loopback call had no effect", op.name, s.name)
+				t.Errorf("%s %s: a loopback call with the token had no effect", op.name, s.name)
 			}
 		})
 	})
 	t.Run("remote caller with the write token is allowed, without it refused", func(t *testing.T) {
-		const token = "a-long-enough-test-write-token"
 		each(t, token, true, func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool) {
 			if err := s.call(t, base, c, "", false); err == nil || done() {
 				t.Errorf("%s %s: a remote call without the token got through (%v)", op.name, s.name, err)

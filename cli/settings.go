@@ -310,11 +310,13 @@ func logWriteTokenMinted() {
 	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
 }
 
-// resolveWriteToken returns the write token a loopback gateway without identity requires in
-// the Ahto-Write header, and whether this call minted it. It is empty (the gate stays off)
-// when identity is on, when the gateway allows remote callers, or when no data dir is known
-// to persist one. Order: the config's own value, then $AHTO_WRITE_TOKEN, then a token
-// minted once and kept at 0600 under the data dir.
+// resolveWriteToken returns the write token a gateway without identity requires in the
+// Ahto-Write header, and whether this call minted it. It is empty when identity is on, and
+// when the gateway allows remote callers and the config sets none: nothing is minted for a
+// remote gateway, whose writes then need the operator's protocol.write_token, and
+// protocol.New refuses to start it while a write rpc is listed (atlas/adr/0071). Order: the
+// config's own value, then $AHTO_WRITE_TOKEN, then a token minted once and kept at 0600
+// under the data dir.
 func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
 	if cfg.Protocol.WriteToken != "" {
 		return cfg.Protocol.WriteToken, false
@@ -870,11 +872,11 @@ func restartBy(r *restarter, allow func(ctx context.Context) (string, error)) fu
 // writeCaller decides who may change the gateway through the settings service (UpdateSettings
 // and RestartGateway), on top of what Authorize and the write token gate decided. With
 // sign-in on it is a person who holds admin network-wide (the same Standing check adminOf
-// uses), and it answers the person's id. With sign-in off the write gate is off too when the
-// gateway allows remote callers and sets no token (resolveWriteToken gives ""), so the call
-// must come from this machine (the gateway's own loopback metadata) or the gateway must hold
-// a write token, which allowWrite has then checked on every surface. Anything else is
-// refused: an anonymous remote caller can neither save settings nor restart the gateway.
+// uses), and it answers the person's id. With sign-in off the call must come from this
+// machine (the gateway's own loopback metadata) or the gateway must hold a write token,
+// which allowWrite has then checked on every surface. With allow_remote allowWrite already
+// asked every caller for the token, a loopback one included (atlas/adr/0071). Anything else
+// is refused: an anonymous remote caller can neither save settings nor restart the gateway.
 func writeCaller(standing func(context.Context) (string, bool, error), hasToken bool) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		if standing != nil {

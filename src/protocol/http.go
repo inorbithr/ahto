@@ -86,6 +86,13 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if local && origin != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !OwnOrigin(origin, r.Host) {
 			local = false
 		}
+		// With allow_remote a proxy on this machine forwards every caller from a loopback
+		// socket, and it may set Host to the loopback address. So a request a proxy marks as
+		// forwarded, or whose socket peer is in protocol.trusted_proxies, is not local. A
+		// header can take locality away here, never give it: the socket peer must be loopback.
+		if local && g.settings.AllowRemote && (forwarded(r) || g.trustedPeer(r.RemoteAddr)) {
+			local = false
+		}
 		if !g.settings.AllowRemote && !local {
 			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 			return
@@ -100,10 +107,23 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		g.refreshSoon()
 		caller := callerOf(w, r, local)
-		caller.Trusted = g.trustedPeer(r.RemoteAddr)
 		ctx := WithCaller(withVisit(r.Context(), v), caller)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// forwardedHeaders are the headers a proxy adds to name the client it forwards (clientOf
+// reads the same ones).
+var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "CF-Connecting-IP"}
+
+// forwarded reports whether r carries a header a proxy adds for the client it forwards.
+func forwarded(r *http.Request) bool {
+	for _, h := range forwardedHeaders {
+		if len(r.Header.Values(h)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // healthz answers {"status":"ok"}; with ?verbose it adds the start time, the restart

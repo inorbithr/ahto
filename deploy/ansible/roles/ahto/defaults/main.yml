@@ -22,7 +22,12 @@ ahto_binary_path: ""  # path only
 ahto_apt_url: https://lake.ahto.dev/apt
 
 # --- read-only demo mode ---
-# Every rpc that changes the lake or runs code is denied, so it does not exist on any surface.
+# Every write rpc is denied, so it does not exist on any surface. The gateway has
+# allow_remote, sign-in off and no write token, so it refuses to start while any write rpc
+# is listed (atlas/adr/0071): a write rpc added to ahto must be added here, or the demo
+# must set protocol.write_token. function.Call stays: a built-in call only reads, and the
+# gateway refuses any other call without the write token. debug.* and p2p.* are denied by
+# the gateway itself on a public one; identity.* does not exist with sign-in off.
 ahto_read_only: true
 ahto_rpcs_deny:
   - source.AddRepository
@@ -32,6 +37,26 @@ ahto_rpcs_deny:
   - function.Add
   - function.Remove
   - security.SyncAdvisories
+  - deps.SyncVersions
+  - agent.Ask
+  - agent.Dispatch
+  - agent.Run
+  - agent.TestMCPServer
+  - decide.Decide
+  - decide.RecordOutcome
+  - settings.UpdateSettings
+  - settings.RestartGateway
+  - task.AddTask
+  - task.UpdateTask
+  - task.MoveTask
+  - task.SetState
+  - task.AddLink
+  - task.RemoveLink
+  - task.AddComment
+  - task.RemoveTask
+  - task.Import
+  - task.CreateTaskIssue
+  - task.SyncIssues
 
 # --- limits (the demo's) ---
 ahto_memory_max: 10G

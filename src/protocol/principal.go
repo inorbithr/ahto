@@ -52,11 +52,13 @@ type Caller struct {
 	Origin     string // the Origin header, empty for clients that are not browsers
 	Client     string // the User-Agent
 	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
-	Loopback   bool   // the socket, the Host and any Origin are this machine
-	Trusted    bool   // the socket peer is in protocol.trusted_proxies (allowWrite only)
-	TLS        bool
-	grpc       bool
-	w          http.ResponseWriter
+	// Loopback: the socket peer, the Host and any Origin are this machine; with
+	// allow_remote also no forwarding header and a peer outside protocol.trusted_proxies
+	// (guard). It never opens a write on a gateway with allow_remote (allowWrite).
+	Loopback bool
+	TLS      bool
+	grpc     bool
+	w        http.ResponseWriter
 }
 
 // Authorize decides one call before it reaches its backend: the person it runs as ("" for
