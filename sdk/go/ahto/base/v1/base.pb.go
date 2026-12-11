@@ -244,8 +244,14 @@ type GetInfoResponse struct {
 	// /ws, the auth frame) before it offers a change. False when sign-in decides, when the
 	// gateway is local, or when it has no token.
 	WritesNeedToken bool `protobuf:"varint,23,opt,name=writes_need_token,json=writesNeedToken,proto3" json:"writes_need_token,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Whether the gateway keeps the request record of Idempotency-Key calls on disk
+	// (protocol.Options.Records is a stored table, as in `ahto serve`), so a key survives a
+	// restart. A client sends a keyed write again after a lost connection only when this is
+	// true: against a gateway that keeps the record in memory, or one from before the record,
+	// a restart between the tries could apply the write twice. False when the field is absent.
+	KeepsRequestRecord bool `protobuf:"varint,24,opt,name=keeps_request_record,json=keepsRequestRecord,proto3" json:"keeps_request_record,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -435,6 +441,13 @@ func (x *GetInfoResponse) GetSpillCapHitsLastHour() int32 {
 func (x *GetInfoResponse) GetWritesNeedToken() bool {
 	if x != nil {
 		return x.WritesNeedToken
+	}
+	return false
+}
+
+func (x *GetInfoResponse) GetKeepsRequestRecord() bool {
+	if x != nil {
+		return x.KeepsRequestRecord
 	}
 	return false
 }
@@ -1207,7 +1220,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xa8\x06\n" +
+	"\x0eGetInfoRequest\"\xda\x06\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1236,7 +1249,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x06builds\x18\x14 \x03(\v2\x19.ahto.base.v1.BuildHealthR\x06builds\x12$\n" +
 	"\x0espill_cap_hits\x18\x15 \x01(\x05R\fspillCapHits\x126\n" +
 	"\x18spill_cap_hits_last_hour\x18\x16 \x01(\x05R\x14spillCapHitsLastHour\x12*\n" +
-	"\x11writes_need_token\x18\x17 \x01(\bR\x0fwritesNeedToken\"\xf9\x01\n" +
+	"\x11writes_need_token\x18\x17 \x01(\bR\x0fwritesNeedToken\x120\n" +
+	"\x14keeps_request_record\x18\x18 \x01(\bR\x12keepsRequestRecord\"\xf9\x01\n" +
 	"\vBuildHealth\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x120\n" +

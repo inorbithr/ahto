@@ -22,6 +22,44 @@ security, settings, source and task.
 The server speaks gRPC (HTTP/2, plaintext on loopback) and HTTP/JSON on the same port. See
 [`docs/gateway.md`](../docs/gateway.md).
 
+## Go client with idempotency keys (hand-written)
+
+[`go/client`](go/client) is written by hand, not generated. `client.Dial` is a gRPC
+connection to a gateway that sends an `Idempotency-Key` on every keyed write, the calls
+`protocol.KeyedMethod` names (a unary write: not a read, a stream, a sign-in, or a call that
+carries a secret), and none on a read. The key is 128 random bits made once per call and sent
+unchanged on each retry. A keyed write is tried up to three times in all, about 250 ms then
+500 ms apart with a random cut of up to half of each pause. The gateway's own "ask again" is
+always tried again. Any other `Unavailable` (a connection reset, a proxy's 502, 503 or 504) is
+tried again only when the gateway says it keeps its request record on disk
+(`GetInfo.keeps_request_record`, true for `ahto serve`; the client asks once, at the first
+keyed write): an older gateway, or one that keeps the record in memory, may apply the write
+twice if it restarts between the tries, so the call ends at once. It ends `Unavailable` with
+"the gateway did not answer; the change may or may not have been applied", and
+`clientidem.OutcomeKey(err)` gives the key.
+The `keeps_request_record` answer is cached per connection, so a gateway rolled back to an older
+build, or whose data folder is replaced, behind a live client keeps the wider retry until the client
+redials. A refusal, a read and a stream are never tried
+again. Run a write again with the same key and the gateway gives the first answer, marked
+replayed, for 24 hours (`ttl`); it remembers the key for 7 days (`key_ttl`); both are settable
+in the gateway's `protocol.limits.idempotency`, and after `ttl` a repeat is refused with
+`answer_expired` rather than run again. It is the code the `ahto` CLI uses on its
+one dial (`src/protocol/clientidem`), so the two never differ, and it does not link the gateway.
+
+```go
+conn, err := client.Dial("127.0.0.1:8080", client.WithWriteToken(token))
+tasks := taskv1.NewTaskServiceClient(conn)
+
+call, err := client.NewCall("order-4711") // your own key; checked before any call
+_, err = tasks.AddTask(call.Context(ctx), &taskv1.AddTaskRequest{Title: "Ship it"})
+fmt.Println(call.Replayed()) // true when the gateway answered again
+```
+
+Without `NewCall` each write makes its own key. With a key, a second write in the same call
+sends a key derived from it, so no write is refused as a reused key. `client.Replayed(md)`
+reads the mark from the headers of a call made with `grpc.Header(&md)`. TypeScript, Python
+and Rust follow, one hand-written file each (RFC 0049, step 6).
+
 ## Probes for Go services (hand-written)
 
 [`go/probe`](go/probe) is written by hand, not generated. A Go service links it to take the

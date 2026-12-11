@@ -16,22 +16,20 @@ import (
 	yaml "go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
-	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 )
 
 // Headers of idempotent requests (atlas/rfc/0032).
 const (
 	// HeaderIdempotencyKey names one write a client may send again: the gateway runs it
 	// once and answers a repeat with the first answer.
-	HeaderIdempotencyKey = "Idempotency-Key"
+	HeaderIdempotencyKey = keyrule.HeaderIdempotencyKey
 	// HeaderIdempotencyReplayed is "true" on an answer given again for a repeated key.
-	HeaderIdempotencyReplayed = "Idempotency-Replayed"
+	HeaderIdempotencyReplayed = keyrule.HeaderIdempotencyReplayed
 	// MaxIdempotencyKey is the longest key, in bytes.
-	MaxIdempotencyKey = 255
+	MaxIdempotencyKey = keyrule.MaxIdempotencyKey
 )
 
 // Defaults of Limits.
@@ -437,21 +435,7 @@ func (g *Gateway) admitCall(v *visit, surface string) error {
 	return tooMany("calls", wait)
 }
 
-// validKey reports whether an Idempotency-Key is one the gateway takes: 1 to 255
-// printable ASCII characters.
-func validKey(k string) bool {
-	if k == "" || len(k) > MaxIdempotencyKey {
-		return false
-	}
-	for i := range len(k) {
-		if k[i] < 0x20 || k[i] > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-// errBadKey is the refusal of a key that validKey does not take.
+// errBadKey is the refusal of a key that keyrule.ValidKey does not take.
 func errBadKey(name string) error {
 	return status.Errorf(codes.InvalidArgument, "%s must be 1 to %d printable ASCII characters", name, MaxIdempotencyKey)
 }
@@ -461,53 +445,14 @@ func errBadKey(name string) error {
 // property. The key of the upgrade request names none. The key is checked here, so a
 // frame, a user property and a header share one rule.
 func callVisit(client, key, name string) (*visit, error) {
-	if key != "" && !validKey(key) {
+	if key != "" && !keyrule.ValidKey(key) {
 		return nil, errBadKey(name)
 	}
 	return &visit{client: client, key: key}, nil
 }
 
-// keyed says whether an Idempotency-Key applies to a call: a unary write that is not a
-// sign-in or sign-out, nor one that carries a secret (Secret). A request over REST,
-// JSON-RPC, GraphQL, gRPC or MCP is one call under its header; a WebSocket or MQTT call
-// has the key of its own frame (callVisit).
-func keyed(rpc *transcode.Rpc) bool {
-	return !rpc.Streaming() && !ReadOnly(rpc) && rpc.Method.Parent().FullName() != sessionService &&
-		!Secret(rpc)
-}
-
-// ValidKey reports whether k is an Idempotency-Key a gateway takes: 1 to 255 printable
-// ASCII characters. A client checks its key with it before any call.
-func ValidKey(k string) bool { return validKey(k) }
-
 // KeyedMethod says whether a call to the gRPC method (the "/package.Service/Method" path)
-// may carry an Idempotency-Key: the gateway's own rule (keyed), applied to the method's
+// may carry an Idempotency-Key: the gateway's own rule (keyrule.Rpc), applied to the method's
 // descriptor in this binary. A method this binary does not know is not keyed. A client uses
 // it to send a key on a write and none on a read, from the same table the gateway reads.
-func KeyedMethod(fullMethod string) bool {
-	name := protoreflect.FullName(strings.ReplaceAll(strings.TrimPrefix(fullMethod, "/"), "/", "."))
-	d, err := protoregistry.GlobalFiles.FindDescriptorByName(name)
-	if err != nil {
-		return false
-	}
-	md, ok := d.(protoreflect.MethodDescriptor)
-	if !ok {
-		return false
-	}
-	// The backend is the second part of the package, "identity" in ahto.identity.v1: Secret
-	// reads it in the tool name (openapi.go names backends the same way).
-	parts := strings.Split(string(md.ParentFile().Package()), ".")
-	if len(parts) < 2 {
-		return false
-	}
-	rpcs, err := transcode.Rpcs(parts[1], []protoreflect.ServiceDescriptor{md.Parent().(protoreflect.ServiceDescriptor)})
-	if err != nil {
-		return false
-	}
-	for i := range rpcs {
-		if rpcs[i].Method == md {
-			return keyed(&rpcs[i])
-		}
-	}
-	return false
-}
+func KeyedMethod(fullMethod string) bool { return keyrule.Method(fullMethod) }

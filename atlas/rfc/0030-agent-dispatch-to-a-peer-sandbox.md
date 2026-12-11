@@ -1910,3 +1910,13 @@ Decided and built:
 - UI check: `RUN_STATES` in `ui/app/src/debug.ts:988` still lists six states and lacks `cancelled` (not edited here).
 - Duplicate found: `Usage` is converted by hand in `usagePB` and in the Dispatch reader (`service.go`), two copies of
   one mapping; both took the two fields here. A shared converter would remove the pair.
+
+## Update 2026-12-11: the debugger names a cancelled run (part C, web UI)
+
+Asked: since CancelRun (#1501) a run can end `cancelled`; the debugger must show it as cancelled, not as an unknown state.
+
+Found (main `0cd79797`, `ui/app`): the run states are listed in one place, `RUN_STATES` in `src/debug.ts`, and worded by one function, `runStateText`; every page that shows a state (the Runs list, a run's page and its log, Home's runs panel) reads that function. They stopped at `lost`, so a `cancelled` run showed its raw word in lower case with a grey tone, and the Runs page had no view for it. A second list, `RUN_VIEWS` in `views/debugger.tsx`, repeated the four ends by hand and had no cancelled filter. `runOpen` is correct already (a cancelled run is not open). `src/runs/state.go` and the proto comment on `AgentRun.state` are the server's lists and already name `cancelled`.
+
+Decided and built: `cancelled` joins `RUN_STATES` as the fourth end, `runStateText` words it "Cancelled" with the quiet tone (it is a choice, not a fault, so not the `bad` of failed nor the `warn` of lost), and `exitText` says "None: the run was cancelled before it ended." when no exit code was kept. `RUN_VIEWS` moves to `debug.ts` and is built from `RUN_STATES` and `runStateText`, so the Runs page gets a Cancelled view and a future end state needs one edit. Tests: `test/debug.test.ts` (the label and tone, `runOpen`, a label for every state, the view list, the exit text).
+
+Not done: a cancel button. The page only reads runs; `CancelRun` (and its `stopping` answer) is called from the CLI and the API.

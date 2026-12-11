@@ -81,6 +81,11 @@ type Table interface {
 	Close() error
 }
 
+// Stored marks a Table whose rows survive a restart of the process (package duck). The
+// gateway tells its clients so (GetInfo.keeps_request_record); a table with no Stored method,
+// such as Memory, is told as not kept.
+type Stored interface{ Stored() }
+
 // Memory is a Table in memory: the same rows with no file, gone at the end of the process.
 // The light build uses it, and a gateway that is not `ahto serve` does.
 type Memory struct {

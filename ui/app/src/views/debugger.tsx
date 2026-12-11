@@ -94,6 +94,7 @@ import {
   runMs,
   runOpen,
   runStateText,
+  RUN_VIEWS,
   runSteps,
   runUsage,
   seqGaps,
@@ -2559,14 +2560,6 @@ function Crashes(p: ListProps) {
 
 // ── Agent runs (chunk 4) ─────────────────────────────────────────────────────
 
-/** The run views in the address (`state`): every run, the ones that can still change, or one end. */
-const RUN_VIEWS: [string, string][] = [
-  ["", "All"],
-  ["open", "Open"],
-  ["finished", "Finished"],
-  ["failed", "Failed"],
-  ["lost", "Lost"],
-];
 /** The states a run view asks the gateway for. */
 const runStates = (view: string) => (view === "open" ? ["queued", "assigned", "running"] : view ? [view] : []);
 /** A run's short id: the end of its ULID. The start is the time it was made, so runs made together share it. */

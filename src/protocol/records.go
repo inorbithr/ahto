@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -181,10 +182,10 @@ const (
 )
 
 // claim looks the key up and, when there is no row, writes it pending. It refuses an rpc
-// keyed() excludes (streams, the identity and session service, calls that carry a secret):
+// keyrule.Rpc excludes (streams, the identity and session service, calls that carry a secret):
 // this is the one function that writes a row, so no excluded rpc has one.
 func (r *recordStore) claim(ctx context.Context, scope, caller string, rpc *transcode.Rpc, print []byte) (recordKind, []byte, error) {
-	if !keyed(rpc) {
+	if !keyrule.Rpc(rpc) {
 		return 0, nil, fmt.Errorf("request record: %s is never keyed", rpc.FullMethod())
 	}
 	r.mu.Lock()
@@ -467,7 +468,7 @@ type idemClaim struct {
 // gate ran before this, so a caller who may not make the call never reaches a stored
 // answer.
 func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token string, rpc *transcode.Rpc, req proto.Message) (*idemClaim, proto.Message, error) {
-	if v == nil || v.key == "" || !keyed(rpc) {
+	if v == nil || v.key == "" || !keyrule.Rpc(rpc) {
 		return nil, nil, nil
 	}
 	if !v.keyed.CompareAndSwap(false, true) {

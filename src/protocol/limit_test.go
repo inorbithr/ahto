@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
@@ -650,7 +651,7 @@ func TestKeyedSkipsSecretRPCs(t *testing.T) {
 	want := map[string]bool{"p2p_create_invite": false, "p2p_join_network": false, "p2p_admit_member": false, "p2p_finish_join": false}
 	for _, rpc := range CatalogRpcs() {
 		if Secret(rpc) {
-			if keyed(rpc) {
+			if keyrule.Rpc(rpc) {
 				t.Errorf("%s is keyed: its answer would be kept for a replay", rpc.Method.FullName())
 			}
 			if !keepsNothing(rpc.Tool) {
@@ -703,8 +704,8 @@ func TestCancelRunIsKeyed(t *testing.T) {
 	want := map[string]bool{"agent_cancel_run": true, "agent_cancel_dispatch": true, "agent_get_run": false, "agent_watch_run": false}
 	for _, rpc := range CatalogRpcs() {
 		if k, ok := want[rpc.Tool]; ok {
-			if keyed(rpc) != k {
-				t.Errorf("%s: keyed %v, want %v", rpc.Tool, keyed(rpc), k)
+			if keyrule.Rpc(rpc) != k {
+				t.Errorf("%s: keyed %v, want %v", rpc.Tool, keyrule.Rpc(rpc), k)
 			}
 			delete(want, rpc.Tool)
 		}
