@@ -210,6 +210,9 @@ func TestKillAllReportsWhatFailed(t *testing.T) {
 	p, h := capped(1, 2048, 256)
 	events := func(populated string) {
 		t.Helper()
+		// killAll creates cgroup.kill with mode 0 as cgroupfs has it; a plain file needs a mode
+		// the test user can open, or a second write and the read below fail for a non-root user.
+		write(t, filepath.Join(h.cgroups, "cgroup.kill"), "")
 		write(t, filepath.Join(h.cgroups, "cgroup.events"), "populated "+populated+"\nfrozen 0\n")
 	}
 
