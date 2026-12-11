@@ -41,7 +41,7 @@ func TestRemoteWriteRule(t *testing.T) {
 		{"loopback bind: the write token passes", loBind, Options{}, &Caller{WriteToken: token}, "echo_say", ""},
 		{"remote bind: a write without the token is refused", remote, Options{}, &Caller{}, "echo_say", ReasonRemoteWrite},
 		{"remote bind: a loopback caller without the token is refused", remote, Options{}, &Caller{Loopback: true}, "echo_say", ReasonRemoteWrite},
-		{"remote bind: a wrong token is refused", remote, Options{}, &Caller{WriteToken: "guess"}, "echo_say", ReasonRemoteWrite},
+		{"remote bind: a wrong token is refused", remote, Options{}, &Caller{WriteToken: "guess"}, "echo_say", ReasonWriteTokenInvalid},
 		{"remote bind: the write token passes", remote, Options{}, &Caller{WriteToken: token}, "echo_say", ""},
 		{"empty host binds every address", Settings{AllowRemote: true, Listen: ":8080", WriteToken: token}, Options{}, &Caller{}, "echo_say", ReasonRemoteWrite},
 		{"self-call passes", remote, Options{}, nil, "echo_say", ""},

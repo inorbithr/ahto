@@ -152,8 +152,8 @@ type Gateway struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 
-	requests, calls, global *limiter // nil when off (atlas/rfc/0032)
-	idem                    *idempotency
+	requests, calls, global, wrongTokens *limiter // nil when off (atlas/rfc/0032)
+	idem                                 *idempotency
 
 	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
 	lastTry time.Time
@@ -208,7 +208,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		opts.Version = "dev"
 	}
 	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
-		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
+		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
+		wrongTokens: newLimiter(settings.Limits.WrongToken)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
@@ -228,7 +229,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
-			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
+			WritesNeedToken: g.WritesNeedToken,
+			Builds:          opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,
 	}}, opts.Local...)
