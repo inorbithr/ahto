@@ -22,6 +22,7 @@ import (
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -974,11 +975,19 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 		}
 		return srv.searchIndex(t.Context(), st, r, head, true)
 	}
-	if x, err := build("4MB", "1KB"); x != nil || err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
-		t.Fatalf("under a 1KB spill cap: index %v, err %v, want an error naming max_temp_directory_size", x != nil, err)
+	// With a 1KB cap DuckDB cannot make room for a block, and says so in one of two ways that
+	// depend on timing, not on the memory limit (4MB, 8MB and 16MB all show both under a
+	// loaded host, #1514): "failed to offload data block ... max_temp_directory_size" (the
+	// cap) or "could not allocate block" (nothing was evictable yet, an Out of Memory
+	// error). Either way the caller gets an error and never an index, and the record names
+	// it as one of the two outcomes; "other" or no record is the bug (the lower-case
+	// "out of memory error" of the engine's SQLError was once recorded as "other").
+	x, err := build("4MB", "1KB")
+	if x != nil || err == nil {
+		t.Fatalf("under a 1KB spill cap: index %v, err %v, want an error and no index", x != nil, err)
 	}
-	// The failure is on the record GetInfo and /healthz?verbose report: the spill cap as the
-	// outcome, a count, and no error text (#1418).
+	// The failure is on the record GetInfo and /healthz?verbose report: the outcome, a
+	// count, and no error text (#1418).
 	record := func() *basev1.BuildHealth {
 		for _, b := range last.BuildLog().Builds() {
 			if b.GetKind() == "search_index" {
@@ -987,11 +996,24 @@ func TestSearchIndexUnderTinySpillCapSurfacesTheError(t *testing.T) {
 		}
 		return nil
 	}
-	if b := record(); b == nil || b.GetLastOutcome() != "spill_cap" || b.GetFailuresSinceStart() < 1 || b.GetConsecutiveFailures() != b.GetFailuresSinceStart() || b.GetName() != "repo" {
-		t.Fatalf("build record after a spill cap failure: %v", b)
+	b := record()
+	if b == nil || b.GetFailuresSinceStart() < 1 || b.GetConsecutiveFailures() != b.GetFailuresSinceStart() || b.GetName() != "repo" {
+		t.Fatalf("build record after a failure under a 1KB cap (err %v): %v", err, b)
 	}
-	if total, hour := last.BuildLog().SpillCapHits(); total < 1 || hour != total { // no warm-ups run (no Start): at least one, all in the last hour
-		t.Errorf("spill cap hits = %d, %d, want at least 1, all in the last hour", total, hour)
+	switch b.GetLastOutcome() {
+	case buildhealth.OutcomeSpillCap:
+		if !buildhealth.IsSpillCap(err) && !strings.Contains(err.Error(), "search index of repo failed") {
+			t.Errorf("spill cap outcome with an unrelated error: %v", err)
+		}
+		if total, hour := last.BuildLog().SpillCapHits(); total < 1 || hour != total { // no warm-ups run (no Start): at least one, all in the last hour
+			t.Errorf("spill cap hits = %d, %d, want at least 1, all in the last hour", total, hour)
+		}
+	case buildhealth.OutcomeMemory:
+		if !buildhealth.IsOutOfMemory(err) && !strings.Contains(err.Error(), "search index of repo failed") {
+			t.Errorf("memory outcome with an unrelated error: %v", err)
+		}
+	default:
+		t.Fatalf("outcome %q after a failure under a 1KB cap (err %v), want spill_cap or memory", b.GetLastOutcome(), err)
 	}
 	if x, err := build("", ""); err != nil || x == nil {
 		t.Fatalf("under the default cap: index %v, err %v", x != nil, err)

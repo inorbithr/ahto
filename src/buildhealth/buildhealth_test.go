@@ -81,6 +81,10 @@ func TestClassifiersAreOne(t *testing.T) {
 	if !IsOutOfMemory(oom) || IsOutOfMemory(nil) || IsSpillCap(oom) || Classify(oom) != OutcomeMemory {
 		t.Error("out of memory is not classified as one")
 	}
+	// An error through the engine's SQLError has the kind in lower case (#1514's flake).
+	if low := errors.New("out of memory error: could not allocate block of size 256.0 KiB"); !IsOutOfMemory(low) || Classify(low) != OutcomeMemory {
+		t.Error("a lower-case out of memory error is not classified as one")
+	}
 	if !IsSpillCap(errors.New("max_temp_directory_size")) || IsSpillCap(nil) {
 		t.Error("spill cap is not classified")
 	}

@@ -38,9 +38,11 @@ func IsSpillCap(err error) bool {
 
 // IsOutOfMemory is whether err is DuckDB's out of memory error. It is the one place that
 // matches the text, for the record here and for the compaction that cuts a range in two
-// (src/query).
+// (src/query). The match ignores case: DuckDB writes "Out of Memory Error", but an error
+// that went through the engine's own SQLError (src/adapters/duckdb) reads "out of memory
+// error", and a case-sensitive match missed it, so such a failure was recorded as "other".
 func IsOutOfMemory(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "Out of Memory")
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "out of memory")
 }
 
 // Classify names the outcome of err: OutcomeOK for nil.

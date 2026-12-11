@@ -498,11 +498,12 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
   );
 }
 
-/** The muted link with an arrow at the top of a detail page, back to its list ("Functions", "Agent runs"). `className`
- *  adds to it, for the shared `hit` area where the next target is 24 px away. */
-export function Back({ href, text, className }: { href: string; text: string; className?: string }) {
+/** The muted link with an arrow at the top of a detail page, back to its list ("Functions", "Agent runs"). It has the
+ *  shared `hit` area (24 px to tap): every page puts it at the top of a column with a 12 px or larger gap, so the next
+ *  target is 24 px or more from it. */
+export function Back({ href, text }: { href: string; text: string }) {
   return (
-    <a href={href} className={cn("text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]", className)}>
+    <a href={href} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
       <ArrowLeft className="size-3.5" />
       {text}
     </a>
