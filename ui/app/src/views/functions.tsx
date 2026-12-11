@@ -244,6 +244,16 @@ const ADDED = "\u0000added";
 const catOf = (f: FunctionInfo) => (isBuiltin(f) ? f.category || "other" : ADDED);
 const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 
+/** A function's trigger: its words over its identifier. */
+function TriggerCell({ trigger }: { trigger: FunctionInfo["trigger"] }) {
+  return (
+    <td className="whitespace-nowrap">
+      <div>{triggerText(trigger)}</div>
+      <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(trigger)}</div>
+    </td>
+  );
+}
+
 function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boolean; onPick: () => void }) {
   const added = addedMs(f);
   const row = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-3 [&>td]:align-top";
@@ -259,10 +269,7 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
           </span>
           {f.title ? <div className="text-muted-foreground mt-0.5 max-w-[34ch] text-[12px]">{f.title}</div> : null}
         </td>
-        <td className="whitespace-nowrap">
-          <div>{triggerText(f.trigger)}</div>
-          <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
-        </td>
+        <TriggerCell trigger={f.trigger} />
         <td>
           <div className="line-clamp-2 max-w-[38ch] font-mono text-[12px]">
             {f.params.length ? f.params.map((p) => p.name).join(", ") : <span className="text-muted-foreground">no args</span>}
@@ -289,10 +296,7 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
           {shortVersion(f.version)}
         </div>
       </td>
-      <td className="whitespace-nowrap">
-        <div>{triggerText(f.trigger)}</div>
-        <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
-      </td>
+      <TriggerCell trigger={f.trigger} />
       <td>
         <div className="font-mono text-[12px]">
           {f.inputColumns.length ? f.inputColumns.join(", ") : <span className="text-muted-foreground">no columns</span>}

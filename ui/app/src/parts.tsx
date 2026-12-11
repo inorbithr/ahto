@@ -742,6 +742,48 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
   );
 }
 
+/**
+ * One commit in a list: the author's avatar, the subject as a link, and a meta line under it (a short id, a
+ * `PersonName`, a date). The caller gives the row's own classes (`className`, `subjectClassName`, `metaClassName`),
+ * since the lists differ in spacing and type size; `after` sits at the row's end (the id chip of the history).
+ */
+export function CommitRow({
+  href,
+  subject,
+  author,
+  size,
+  title,
+  className,
+  subjectClassName,
+  metaClassName,
+  meta,
+  after,
+}: {
+  href: string;
+  subject: ReactNode;
+  author: string;
+  size?: number;
+  title?: string;
+  className: string;
+  subjectClassName: string;
+  metaClassName: string;
+  meta: ReactNode;
+  after?: ReactNode;
+}) {
+  return (
+    <li className={cn("flex", className)}>
+      <Avatar name={author} size={size} />
+      <div className="min-w-0 flex-1">
+        <a href={href} className={subjectClassName} title={title}>
+          {subject}
+        </a>
+        <div className={cn("text-muted-foreground mt-2 flex min-w-0", metaClassName)}>{meta}</div>
+      </div>
+      {after}
+    </li>
+  );
+}
+
 /** What a person card can say about someone; every field but the name is optional. */
 export type PersonFacts = { name: string; names?: string[]; profile?: { forge: string; login: string; url: string; bot?: boolean }; commits?: number; first?: number; last?: number };
 
