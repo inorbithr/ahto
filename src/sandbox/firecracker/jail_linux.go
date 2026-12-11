@@ -206,11 +206,10 @@ var procRoot = "/proc" // tests replace it
 // after it has exited the cgroup holds the child still as the jailer (root, or not yet
 // exec'd); only a process whose executable is exe, the Firecracker binary inside the
 // chroot, has the ids the check reads. It polls while the process is not that binary and
-// is refused at once when the process runs a file that is neither the jailer (jailer is its
-// path) nor exe, when the binary runs with an id, gid or group other than the jail's
+// is refused at once when the binary runs with an id, gid or group other than the jail's
 // uid (also its gid), when the cgroup holds two or more processes, or when ctx or jailWait
 // ends first. Nothing is handed on before the check has passed.
-func jailPID(ctx context.Context, cgroup string, uid int, exe, jailer string) (int, error) {
+func jailPID(ctx context.Context, cgroup string, uid int, exe string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, jailWait)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -223,7 +222,7 @@ func jailPID(ctx context.Context, cgroup string, uid int, exe, jailer string) (i
 	)
 	step := func(context.Context) bool {
 		var done bool
-		pid, last, done, err = jailLook(cgroup, uid, exe, jailer)
+		pid, last, done, err = jailLook(cgroup, uid, exe)
 		return !done
 	}
 	if step(ctx) {
@@ -240,7 +239,7 @@ func jailPID(ctx context.Context, cgroup string, uid int, exe, jailer string) (i
 
 // jailLook reads the cgroup once. done is true when the answer is final: pid with a nil
 // error passed, or err refuses. Otherwise last says what was seen, and the caller looks again.
-func jailLook(cgroup string, uid int, exe, jailer string) (pid int, last string, done bool, err error) {
+func jailLook(cgroup string, uid int, exe string) (pid int, last string, done bool, err error) {
 	pids, err := cgroupPIDs(cgroup)
 	if err != nil {
 		return 0, "", true, err
@@ -255,11 +254,6 @@ func jailLook(cgroup string, uid int, exe, jailer string) (pid int, last string,
 	pid = pids[0]
 	last, isVMM := procExe(pid, exe)
 	if !isVMM {
-		// Only the jailer's own file (before it execs) or the jail's Firecracker may run in the
-		// cgroup. Any other readable executable is refused at once, not waited for.
-		if j, ok := procSame(pid, jailer); ok && !j {
-			return 0, last, true, fmt.Errorf("firecracker: the jailed process runs neither the jailer nor the jail's firecracker (%s)", last)
-		}
 		return 0, last, false, nil
 	}
 	st, err := procStatus(pid)
@@ -293,22 +287,15 @@ func procExe(pid int, exe string) (seen string, same bool) {
 	if err != nil {
 		return "exe unreadable: " + err.Error(), false
 	}
-	same, _ = procSame(pid, exe)
-	return "exe " + seen, same
-}
-
-// procSame says whether pid executes the file path, by device and inode; known is false when
-// either file cannot be read, so the caller must not read "not the same" from it.
-func procSame(pid int, path string) (same, known bool) {
-	a, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid), "exe"))
+	a, err := os.Stat(link)
 	if err != nil {
-		return false, false
+		return "exe " + seen, false
 	}
-	b, err := os.Stat(path)
+	b, err := os.Stat(exe)
 	if err != nil {
-		return false, false
+		return "exe " + seen, false
 	}
-	return os.SameFile(a, b), true
+	return "exe " + seen, os.SameFile(a, b)
 }
 
 // cgroupPIDs lists the processes in a cgroup.

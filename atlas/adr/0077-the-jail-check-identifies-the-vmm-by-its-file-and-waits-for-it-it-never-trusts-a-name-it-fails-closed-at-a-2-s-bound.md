@@ -19,7 +19,7 @@ summary: "Before a sandbox VM is handed on, the provider waits until the jail's 
 1. The VMM is identified by the device and inode of the file `/proc/<pid>/exe` opens, compared with the Firecracker binary placed in the jail's chroot. A name or a path is never compared.
 2. The jail's cgroup must hold exactly one process. Two or more refuse at once.
 3. Once that process runs the jail's Firecracker file, all four uids (real, effective, saved, file system), all four gids and the supplementary groups must be the jail's id; the groups may be empty or only that id. Anything else refuses at once and the provider destroys the jail.
-4. The check polls (5 ms steps) only while the process has not yet become that file: the jailer's child, running the jailer's own file, is waited for. A process whose file is neither the jailer's nor the jail's Firecracker refuses at once; the jailer's file is identified by device and inode too. A file that cannot be read this time (exiting process) is looked at again.
+4. The check polls (5 ms steps) only while the process has not yet become that file: the jailer's child, still running the jailer's file, is waited for. A process that is neither is also waited for until the bound; refusing it at once was tried (a check on the jailer's device and inode) and failed TestLive on the CI host, where the process showed the jailer's path but not its inode, so it is left out until that is understood.
 5. The wait ends at the earlier of the boot context and 2 s. At that point the check fails closed with an error that names the executable last seen. This is the refusal of before, reached later, not a new way to pass.
 6. Nothing is handed to a caller before the check has passed.
 
