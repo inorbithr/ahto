@@ -201,6 +201,12 @@ type Usage struct {
 	CachedTokens int64
 	CostUSD      float64
 	Turns        int
+	// Final is true on the end-of-run total and false on a running total: a later usage
+	// event replaces an earlier one.
+	Final bool
+	// CostKnown is false when CostUSD is 0 because the CLI gave no price or the tokens were
+	// not Anthropic's.
+	CostKnown bool
 }
 
 // Errors of the package.

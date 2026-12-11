@@ -506,6 +506,13 @@ message Usage {
   double cost_usd = 4;
   // How many rounds the agent took.
   int32 turns = 5;
+  // True on the end-of-run total, false on a running total sent while the run goes. A
+  // later usage event replaces an earlier one; a client does not add them up. A run that
+  // is cancelled or lost has none with final set: its last running total is what it had.
+  bool final = 6;
+  // Whether cost_usd is a price: false when the CLI gave none or the tokens were not
+  // Anthropic's, so 0 with cost_known false is "unknown", not "free". ahto holds no price table.
+  bool cost_known = 7;
 }
 
 // Run is one row of the run table: one agent run, from queued to its end.

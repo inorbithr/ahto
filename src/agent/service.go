@@ -414,7 +414,7 @@ func EventFromPB(e *agentv1.Event) Event {
 	if u := e.GetUsage(); u != nil {
 		out.Usage = &Usage{
 			InputTokens: u.GetInputTokens(), OutputTokens: u.GetOutputTokens(), CachedTokens: u.GetCachedTokens(),
-			CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()),
+			CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()), Final: u.GetFinal(), CostKnown: u.GetCostKnown(),
 		}
 	}
 	if t := e.GetTool(); t != nil {
@@ -441,7 +441,7 @@ func usagePB(u *Usage) *agentv1.Usage {
 	}
 	return &agentv1.Usage{
 		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens,
-		CostUsd: u.CostUSD, Turns: int32(u.Turns),
+		CostUsd: u.CostUSD, Turns: int32(u.Turns), Final: u.Final, CostKnown: u.CostKnown,
 	}
 }
 
