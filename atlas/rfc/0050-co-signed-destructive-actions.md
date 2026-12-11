@@ -383,6 +383,23 @@ A field holds at most 1000 bytes of a record body; the deal, the opening and the
 
 **Not proven here.** No network, no concurrency between nodes, no timing under load. G2 points at infinity and garbage are refused, but the off-subgroup test builds a G1 point only (a G2 point outside the subgroup was not constructed); both groups use the same circl check. The proof of possession and the decryption proof are Schnorr and Chaum-Pedersen proofs written for the spike with a SHA-512 hash to scalar; they are not reviewed. Constant-time behaviour, serialization corner cases and the rogue-key and share-substitution cases beyond the tests are for the independent review (Audit gap). The TLA+ models are not written. Nothing in this section replaces the review.
 
+### Security read of the spike (2026-12-11, head 9d748037)
+
+An independent read of the spike put it on HOLD for any wiring and found it sound as an unwired spike (subgroup and infinity checks, the proof-of-possession transcript, the proven complaint deciding first, deterministic replay and the robustness finding were confirmed). Each finding and its resolution in the next commit:
+
+| # | Sev | Finding | Resolution |
+|---|---|---|---|
+| 1 | MED | Phase windows and the finish gate used the entry's own time, which its signer chooses | The ledger uses the log head's time and one entry moves it at most 3600 s, so a forward-dated finish cannot cut a phase short by more than that (`TestHeadTimeNotEntryTime`). The real log already refuses an entry older than the one before it (`Add` and `Append`), so a backdated entry cannot be made; it has no upper bound. Phase 2: the log enforces a monotone, bounded entry time |
+| 2 | MED-LOW | A response could carry up to 255 unchecked, duplicate complaints (cost) | A response is refused if it has more complaints than dealers, a duplicate, or a dealer that is not a dealer slot (`TestComplaintCapsAndCanonicalChunks`) |
+| 3 | LOW | KEM keys in the opening carry no holder signature, so an opener could list a key it knows | A holder refuses to deal or respond in an opening that lists another KEM key for its slot (`TestOwnKEMAndMethod`) |
+| 4 | LOW | Unsolicited, repeated or unverified justifications | Refused unless a complaint asked for it; the first one wins; `DeriveShare` checks a justified share against the commitments |
+| 5 | LOW | The decryption proof's transcript omitted the ceremony and the recipient | Both are in the challenge |
+| 6 | LOW | A reshare approval's method was not checked | The request's method must be `reshare` (`TestReshareOpenBinding` uses it) |
+| 7 | LOW | Different chunk splits of one body gave different request ids | `joinFields` requires every chunk but the last to be full and the last non-empty (`TestCanonicalChunks`) |
+| 8 | LOW | Shares, KEM key and plain shares are never zeroed | Follow-up for phase 2 (a share store and wiping belong with the share storage design) |
+
+Not checked by that read: constant-time behaviour, the TLA+ models, the hash to curve beyond the vector.
+
 ## Security read 2026-12-11
 
 > Written against the first draft's design (an approver set of k separate signatures). Where it says "approver set" read "holder set", and where it says "k approvers" read "t holders". The gate, binding, single-use and early-return findings are unchanged by the owner decision of 2026-12-11; the findings on `CheckGuardians` over keys (6), the quorum's Ed25519-only check (1) and set-change voiding (5) now concern the holder set and the partial check as described above. Question numbers in the table (3, 5, 7, 8, 9) are the first draft's and no longer match the list at the top. The security read has not been repeated on this revision (Not proven).

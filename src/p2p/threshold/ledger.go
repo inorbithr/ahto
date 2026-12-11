@@ -39,6 +39,9 @@ const (
 	ceremonyDomain = "ahto-ceremony-cred"
 	version        = 1
 	maxExpiry      = 24 * 3600
+	maxSkew        = 3600 // the most one entry advances the ledger's clock
+	// ReshareMethod is the method an approval must name to open a reshare.
+	ReshareMethod = "reshare"
 )
 
 // Directory is what the ledger asks the membership log: who holds a credential key.
@@ -107,6 +110,7 @@ type request struct {
 	counted   map[string]Partial // by person
 	used      bool
 	target    [32]byte
+	method    string
 }
 
 // Ledger replays the spike's records from a membership log and decides, deterministically
@@ -171,7 +175,15 @@ func (l *Ledger) Apply(raw []byte) error {
 		return err
 	}
 	l.n++
-	l.now = max(l.now, int64(e.Time)) //nolint:gosec // unix seconds
+	// The head's time, not the entry's own: an entry cannot backdate itself into a closed
+	// window, and one entry cannot move the head more than maxSkew, so a forward-dated finish
+	// does not cut a phase short by more than that. Phase 2: the log itself enforces a
+	// monotone, bounded entry time.
+	et := int64(e.Time) //nolint:gosec // unix seconds
+	if l.now == 0 {
+		l.now = et
+	}
+	l.now = max(l.now, min(et, l.now+maxSkew))
 	if e.Kind < KindCeremonyOpen || e.Kind > KindApprovalUsed {
 		return nil
 	}
@@ -182,8 +194,11 @@ func (l *Ledger) Apply(raw []byte) error {
 }
 
 func (l *Ledger) apply(e p2p.EntryV2, raw []byte) error {
-	hdr, body := joinFields(e.F[:e.N])
-	t := int64(e.Time) //nolint:gosec // unix seconds
+	hdr, body, err := joinFields(e.F[:e.N])
+	if err != nil {
+		return err
+	}
+	t := l.now
 	switch e.Kind {
 	case KindCeremonyOpen:
 		return l.applyOpen(e, raw, hdr, body, t)
@@ -297,6 +312,8 @@ func (l *Ledger) checkApproval(appr []byte, target [32]byte, st *EpochState, now
 	switch {
 	case rq == nil:
 		return errors.New("no such approval request")
+	case rq.method != ReshareMethod:
+		return errors.New("the approval is not for a reshare")
 	case rq.target != target:
 		return errors.New("the approval names another ceremony opening")
 	case rq.used:
@@ -429,8 +446,17 @@ func acceptResponse(c *Ceremony, slot uint16, body []byte) error {
 	x := &r{b: body}
 	n := int(x.u8())
 	cs := []Complaint{}
+	if n > len(c.dealers) {
+		return errors.New("more complaints than dealers")
+	}
+	seen := map[uint16]bool{}
 	for range n {
-		cs = append(cs, Complaint{Dealer: x.u16(), K: x.bytes(), Proof: x.bytes()})
+		cp := Complaint{Dealer: x.u16(), K: x.bytes(), Proof: x.bytes()}
+		if _, ok := c.dealers[cp.Dealer]; !ok || seen[cp.Dealer] {
+			return errors.New("a complaint names no dealer, or names one twice")
+		}
+		seen[cp.Dealer] = true
+		cs = append(cs, cp)
 	}
 	if err := x.done(); err != nil {
 		return err
@@ -456,6 +482,18 @@ func acceptJustify(c *Ceremony, dealer uint16, body []byte) error {
 	}
 	if err := x.done(); err != nil {
 		return err
+	}
+	for k := range got {
+		asked := false
+		for _, cp := range c.Resp[k[1]] {
+			asked = asked || cp.Dealer == dealer
+		}
+		if !asked {
+			return errors.New("a justification nobody asked for")
+		}
+		if _, dup := c.Justs[k]; dup {
+			return errors.New("a second justification")
+		}
 	}
 	for k, v := range got {
 		c.Justs[k] = v
@@ -676,7 +714,7 @@ func (l *Ledger) applyRequest(hdr, body, raw []byte, now int64) error {
 	p := Payload{Network: l.network, RequestID: id, Executor: a.Executor, Expiry: a.Expiry, GroupKeyID: l.cur.GroupKeyID,
 		Epoch: l.cur.Epoch, Requester: string(hdr), Method: a.Method, Operation: a.Operation, Target: a.Target, Summary: a.Summary}
 	l.reqs[id] = &request{id: id, requester: string(hdr), executor: a.Executor, expiry: a.Expiry, payload: p.Bytes(), epoch: l.cur.Epoch,
-		counted: map[string]Partial{}, target: a.Target}
+		counted: map[string]Partial{}, target: a.Target, method: a.Method}
 	return nil
 }
 

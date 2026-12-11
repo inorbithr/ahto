@@ -95,13 +95,19 @@ func fields(hdr, body []byte) ([][]byte, error) {
 	return f, nil
 }
 
-// joinFields is the body of a record's fields after the header.
-func joinFields(f [][]byte) (hdr, body []byte) {
+// joinFields is the body of a record's fields after the header. The split is canonical:
+// every chunk but the last is exactly maxChunk bytes and the last is not empty, so one body
+// has one encoding and one request id.
+func joinFields(f [][]byte) (hdr, body []byte, err error) {
 	if len(f) == 0 {
-		return nil, nil
+		return nil, nil, errShort
 	}
-	for _, c := range f[1:] {
+	for i, c := range f[1:] {
+		last := i == len(f)-2
+		if (!last && len(c) != maxChunk) || len(c) == 0 || len(c) > maxChunk {
+			return nil, nil, errors.New("threshold: the body is not split into canonical chunks")
+		}
 		body = append(body, c...)
 	}
-	return f[0], body
+	return f[0], body, nil
 }

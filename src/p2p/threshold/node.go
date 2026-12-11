@@ -3,6 +3,7 @@
 package threshold
 
 import (
+	"bytes"
 	"crypto"
 	"errors"
 	"fmt"
@@ -74,8 +75,22 @@ func (n *Node) msg(kind byte, c *Ceremony, body []byte, at int64) (p2p.Draft, er
 	return draft(kind, h, body, at)
 }
 
+// checkOwnKEM refuses to act in a ceremony whose opening lists another KEM key than this
+// holder's own for its slot: a key the opener chose would let it read this holder's shares.
+func (n *Node) checkOwnKEM(c *Ceremony) error {
+	for _, h := range c.Spec.Holders {
+		if h.Slot == n.Slot && !bytes.Equal(h.KEM, n.Holder().KEM) {
+			return errors.New("threshold: the opening lists another KEM key for this holder")
+		}
+	}
+	return nil
+}
+
 // DealDraft makes this holder's deal. A reshare deal's constant term is the holder's old share.
 func (n *Node) DealDraft(c *Ceremony, at int64) (p2p.Draft, *Deal, error) {
+	if err := n.checkOwnKEM(c); err != nil {
+		return p2p.Draft{}, nil, err
+	}
 	var secret kyber.Scalar
 	if c.Spec.Reshare {
 		secret = n.Share
@@ -91,11 +106,14 @@ func (n *Node) DealDraft(c *Ceremony, at int64) (p2p.Draft, *Deal, error) {
 // ResponseDraft checks every accepted deal and complains, with a decryption proof, about each
 // whose share does not match its commitments.
 func (n *Node) ResponseDraft(c *Ceremony, at int64) (p2p.Draft, error) {
+	if err := n.checkOwnKEM(c); err != nil {
+		return p2p.Draft{}, err
+	}
 	var cs []Complaint
 	for s, d := range c.Deals {
 		sh, err := d.Open(c.ID, n.Slot, n.kem)
 		if err != nil || !checkShare(d.Commits, n.Slot, sh) {
-			cp, err := NewComplaint(d, n.kem)
+			cp, err := NewComplaint(c.ID, n.Slot, d, n.kem)
 			if err != nil {
 				return p2p.Draft{}, err
 			}
@@ -149,8 +167,8 @@ func (n *Node) DeriveShare(l *Ledger) error {
 			if !ok {
 				return fmt.Errorf("threshold: no usable share from dealer %d", s)
 			}
-			if sh, err = decodeScalar(js); err != nil {
-				return err
+			if sh, err = decodeScalar(js); err != nil || !checkShare(d.Commits, n.Slot, sh) {
+				return fmt.Errorf("threshold: the justified share of dealer %d does not match its commitments", s)
 			}
 		}
 		if c.Spec.Reshare {

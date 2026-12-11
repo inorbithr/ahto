@@ -274,12 +274,12 @@ type Complaint struct {
 	Proof  []byte // c (32) || z (32)
 }
 
-func dleqChallenge(e, pk, k, a, b kyber.Point) kyber.Scalar {
-	return hashScalar([]byte("ahto-dkg-dleq"), encodePoint(e), encodePoint(pk), encodePoint(k), encodePoint(a), encodePoint(b))
+func dleqChallenge(id [32]byte, slot uint16, e, pk, k, a, b kyber.Point) kyber.Scalar {
+	return hashScalar([]byte("ahto-dkg-dleq"), id[:], new(w).u16(slot).out(), encodePoint(e), encodePoint(pk), encodePoint(k), encodePoint(a), encodePoint(b))
 }
 
 // NewComplaint makes a complaint with a decryption proof against deal d.
-func NewComplaint(d *Deal, x kyber.Scalar) (Complaint, error) {
+func NewComplaint(id [32]byte, slot uint16, d *Deal, x kyber.Scalar) (Complaint, error) {
 	e, err := decodeG1(d.E)
 	if err != nil {
 		return Complaint{}, err
@@ -288,7 +288,7 @@ func NewComplaint(d *Deal, x kyber.Scalar) (Complaint, error) {
 	k := grpSig.Point().Mul(x, e)
 	v := randScalar()
 	a, b := grpSig.Point().Mul(v, nil), grpSig.Point().Mul(v, e)
-	c := dleqChallenge(e, pk, k, a, b)
+	c := dleqChallenge(id, slot, e, pk, k, a, b)
 	z := newScalar().Add(v, newScalar().Mul(c, x))
 	return Complaint{Dealer: d.Dealer, K: encodePoint(k), Proof: append(encodeScalar(c), encodeScalar(z)...)}, nil
 }
@@ -310,7 +310,7 @@ func (c Complaint) provenShare(id [32]byte, d *Deal, slot uint16, kem []byte) (k
 	// z*G - c*PK and z*E - c*K are the commitments a and b of an honest proof.
 	a := grpSig.Point().Sub(grpSig.Point().Mul(z, nil), grpSig.Point().Mul(cs, pk))
 	b := grpSig.Point().Sub(grpSig.Point().Mul(z, e), grpSig.Point().Mul(cs, k))
-	if !dleqChallenge(e, pk, k, a, b).Equal(cs) {
+	if !dleqChallenge(id, slot, e, pk, k, a, b).Equal(cs) {
 		return nil, false
 	}
 	s, err := d.unmask(id, slot, k)

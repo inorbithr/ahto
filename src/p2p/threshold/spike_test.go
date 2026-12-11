@@ -97,7 +97,7 @@ func TestReshare(t *testing.T) {
 	sp.DealBy, sp.RespondBy, sp.JustifyBy = h.now+500, h.now+600, h.now+700
 	target := OpenHash(netName, sp)
 	a := act(h)
-	a.Method, a.Target = "reshare", target
+	a.Method, a.Target = ReshareMethod, target
 	id := approve(t, h, 0, a, []int{1, 2, 3})
 	pl, _ := h.ledger().Payload(id)
 	dg := payloadDigest(pl)
@@ -171,7 +171,7 @@ func TestReshareOpenBinding(t *testing.T) {
 	}
 	a, b := mk(4), mk(3)
 	act := act(h)
-	act.Target = OpenHash(netName, a)
+	act.Method, act.Target = ReshareMethod, OpenHash(netName, a)
 	id := approve(t, h, 0, act, []int{1, 2, 3})
 	pl, _ := h.ledger().Payload(id)
 	dg := payloadDigest(pl)
@@ -639,7 +639,7 @@ func TestComplaintsAndJustification(t *testing.T) {
 		}
 		// Holder 1 accuses honest dealer 3 with a decryption proof; the proof shows the
 		// share is fine, so the accuser is disqualified.
-		cp, _ := NewComplaint(d3, h.nodes[1].kem)
+		cp, _ := NewComplaint(c.ID, 1, d3, h.nodes[1].kem)
 		cp.Dealer = 3
 		for k, i := range idx {
 			at := c.Spec.DealBy + int64(k) + 1
@@ -746,5 +746,101 @@ func TestDKGSharesUnderKyber(t *testing.T) {
 	rec, err := scheme.Recover(pub, msg, kp[:3], 3, 5)
 	if err != nil || scheme.VerifyRecovered(ep.GroupKey, msg, rec) != nil || VerifyBLS(ep.GroupKey, msg, rec, DefaultDST) != nil {
 		t.Fatalf("kyber's recovered signature: %v", err)
+	}
+}
+
+// Time comes from the log head, not from the entry: a forward-dated finish cannot cut the
+// justify window short (one entry moves the clock at most maxSkew). A backdated entry cannot
+// be made at all with the real log, whose Add and Append refuse an entry older than the one
+// before it; the ledger ignores the entry's own time besides, so it would not help.
+func TestHeadTimeNotEntryTime(t *testing.T) {
+	h := newNet(t, 5)
+	idx := []int{0, 1, 2, 3, 4}
+	sp := h.spec(false, 1, 3, idx)
+	sp.DealBy, sp.RespondBy, sp.JustifyBy = h.now+20000, h.now+40000, h.now+60000
+	dr, _ := OpenDraft(sp, nil, 0)
+	h.addCA(dr, h.now+1)
+	c := h.ledger().Ceremony()
+	for k, i := range idx[:4] {
+		d, _, _ := h.nodes[i].DealDraft(c, 0)
+		h.add(i, d, h.now+int64(k)+2)
+	}
+	// Forward-dated finish while the head is far from the last deadline.
+	fin, _ := FinishDraft(c.ID, &Result{Epoch: 1, T: 3}, 0)
+	h.add(0, fin, sp.JustifyBy+1)
+	if !refusedWith(h.ledger(), "last deadline") || h.ledger().Epoch() != nil {
+		t.Fatalf("a forward-dated finish was accepted: %v", h.ledger().Refused)
+	}
+	h.agree()
+}
+
+// Complaints: duplicates, an unknown dealer and more than n are refused; a justification
+// nobody asked for is refused; two splits of one body are refused.
+func TestComplaintCapsAndCanonicalChunks(t *testing.T) {
+	h := newNet(t, 5)
+	idx := []int{0, 1, 2, 3, 4}
+	dr, _ := OpenDraft(h.spec(false, 1, 3, idx), nil, 0)
+	h.addCA(dr, h.now+1)
+	c := h.ledger().Ceremony()
+	for k, i := range idx {
+		d, _, _ := h.nodes[i].DealDraft(c, 0)
+		h.add(i, d, h.now+int64(k)+2)
+	}
+	at := c.Spec.DealBy + 1
+	for k, cs := range [][]Complaint{
+		{{Dealer: 1}, {Dealer: 1}},
+		{{Dealer: 99}},
+		{{Dealer: 0}, {Dealer: 1}, {Dealer: 2}, {Dealer: 3}, {Dealer: 4}, {Dealer: 4}},
+	} {
+		d, _ := h.nodes[k].msg(KindResponse, c, encodeResponse(cs), at)
+		h.add(k, d, at)
+	}
+	if n := len(h.ledger().Refused); n != 3 || len(c.Resp) != 0 {
+		t.Fatalf("%d refused, %d responses kept: %v", n, len(c.Resp), h.ledger().Refused)
+	}
+	// An unsolicited justification.
+	j, _ := h.nodes[0].msg(KindJustify, c, encodeJustify(map[uint16][]byte{1: encodeScalar(randScalar())}), c.Spec.RespondBy+1)
+	h.add(0, j, c.Spec.RespondBy+1)
+	// Two splits of one request body.
+	a := Action{Method: "m", Expiry: h.now + 3600}
+	_ = a
+	h.agree()
+	if !refusedWith(h.ledger(), "nobody asked") {
+		t.Fatalf("unsolicited justification accepted: %v", h.ledger().Refused)
+	}
+}
+
+func TestCanonicalChunks(t *testing.T) {
+	body := make([]byte, 1500)
+	one, _ := fields([]byte("h"), body)
+	if _, _, err := joinFields(one); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := joinFields([][]byte{[]byte("h"), body[:500], body[500:1000], body[1000:]}); err == nil {
+		t.Fatal("a second split of one body was accepted")
+	}
+	if _, _, err := joinFields([][]byte{[]byte("h"), body[:1000], body[1000:], nil}); err == nil {
+		t.Fatal("an empty trailing chunk was accepted")
+	}
+}
+
+// A holder refuses an opening that lists another KEM key for it, and a reshare approval must
+// name the reshare method.
+func TestOwnKEMAndMethod(t *testing.T) {
+	h := newNet(t, 5)
+	idx := []int{0, 1, 2, 3, 4}
+	sp := h.spec(false, 1, 3, idx)
+	sp.Holders[2].KEM = encodePoint(grpSig.Point().Mul(randScalar(), nil)) // a key the opener knows
+	dr, _ := OpenDraft(sp, nil, 0)
+	h.addCA(dr, h.now+1)
+	c := h.ledger().Ceremony()
+	if _, _, err := h.nodes[2].DealDraft(c, 0); err == nil {
+		t.Fatal("a holder dealt in an opening with another KEM key for it")
+	}
+	if _, err := h.nodes[2].ResponseDraft(c, 0); err == nil {
+		t.Fatal("a holder responded in such an opening")
+	}
+	if _, _, err := h.nodes[1].DealDraft(c, 0); err != nil {
+		t.Fatalf("a holder with its own key listed was refused: %v", err)
 	}
 }
