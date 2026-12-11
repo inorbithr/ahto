@@ -14,7 +14,7 @@ Links: Issue 1488 (gateway half), ADR 0071 (the write rule, with its 2026-12-11 
 
 With `protocol.allow_remote` on and sign-in off, every write needs the write token (ADR 0071). A client could try tokens as fast as the general limits allowed. Evidence on main at 870867a5, 2026-12-11:
 
-- src/protocol/limit.go:290 `admitRequest` and :304 `admitCall` take one token of a per-client bucket for every request or call (burst 200, 20 a second by default). Neither looks at the outcome of a token check.
+- src/protocol/limit.go:267 `admitRequest` and :281 `admitCall` take one token of a per-client bucket for every request or call (burst 200, 20 a second by default). Neither looks at the outcome of a token check.
 - src/protocol/invoke.go:70 `allowWrite` compared the token with `writeTokenOK` and returned a refusal; nothing recorded the failure.
 - src/protocol/ws.go:130 did the same for the `/ws` auth frame, with no limit at all besides the connection itself.
 - A wrong token and a missing token were also the same refusal under `allow_remote` (`remote_write`), so a client could not tell a typo from no token.
