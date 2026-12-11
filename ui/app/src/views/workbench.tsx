@@ -2587,7 +2587,7 @@ function StatusBar({
             repo: here.repo,
             id: here.commit,
           })}
-          className="hover:text-foreground flex items-center gap-1"
+          className="hit hover:text-foreground flex items-center gap-1"
           title={here.commit}
         >
           <GitCommitHorizontal className="size-3" />
