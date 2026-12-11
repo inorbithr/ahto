@@ -32,6 +32,7 @@ import (
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
+	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/safego"
 )
@@ -127,6 +128,9 @@ type Options struct {
 	// example "is there an issue for this task"). Nil, or OutcomeUnknown, answers the
 	// repeat operation_outcome_unknown and applies nothing.
 	Outcome func(ctx context.Context, rpc *transcode.Rpc, req proto.Message) (Outcome, proto.Message)
+	// Records is the table of the request record (atlas/rfc/0049). The gateway closes it.
+	// Nil keeps the record in memory: a restart loses it. `ahto serve` gives a stored one.
+	Records record.Table
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -219,7 +223,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	var err error
-	if g.rec, err = openRecords(ctx, settings.Limits.Idempotency, opts.Logger); err != nil {
+	if g.rec, err = openRecords(ctx, opts.Records, settings.Limits.Idempotency, opts.Logger); err != nil {
 		g.cancel()
 		return nil, err
 	}

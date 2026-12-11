@@ -673,7 +673,7 @@ Reads and streams ignore the key, and so do the sign-in service and calls that c
 
 #### The record survives a restart
 
-The record is a table in a DuckDB file of its own, `protocol/requests.duckdb` in the data folder (`protocol.limits.idempotency.path` moves it). Only `ahto serve` keeps the file; any other gateway keeps the record in memory. The record is local: it is never exported, never sent to a peer and never in a backup. A row is written `pending` before the call runs and `done` only after the call succeeded, so a row is `done` only if the change happened.
+The record is a table in a DuckDB file of its own, `protocol/requests.duckdb` in the data folder (`protocol.limits.idempotency.path` moves it). Only `ahto serve` keeps the file; any other gateway keeps the record in memory, and so does `ahto light`, which has no DuckDB: there a restart loses the record (the same rules run over the in-memory table). A program that embeds the gateway gives it a table with `protocol.Options.Records` (`record.NewMemory` or the stored `record/duck`). The record is local: it is never exported, never sent to a peer and never in a backup. A row is written `pending` before the call runs and `done` only after the call succeeded, so a row is `done` only if the change happened.
 
 If the gateway stops after the change and before the row is settled, the next process finds a `pending` row from an older start. A repeat of that key then gets:
 

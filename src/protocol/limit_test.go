@@ -394,7 +394,13 @@ func TestIdempotencyBatch(t *testing.T) {
 // The store: a key whose call still runs is refused with Aborted, a finished one replays,
 // an answer too large or expired is not kept, and forgotten keys do not pile up.
 func TestIdempotencyClaim(t *testing.T) {
-	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) { testIdempotencyClaim(t, kind) })
+	}
+}
+
+func testIdempotencyClaim(t *testing.T, kind string) {
+	g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
 	rpc, ok := g.Lookup("echo.Say")
 	if !ok {
 		t.Fatal("echo.Say not found")

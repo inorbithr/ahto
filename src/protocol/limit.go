@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -87,6 +86,9 @@ func (k Keep) String() string {
 	return time.Duration(k).String()
 }
 
+// MarshalYAML writes the duration as text, or the word forever.
+func (k Keep) MarshalYAML() (any, error) { return k.String(), nil }
+
 // UnmarshalYAML reads a duration such as 24h, or the word forever.
 func (k *Keep) UnmarshalYAML(n *yaml.Node) error {
 	var text string
@@ -122,12 +124,11 @@ type Idempotency struct {
 	// recovery. After it the repeat is answered operation_outcome_unknown unless the
 	// service says what happened (Options.Outcome). Default 30 seconds.
 	SettleWindow time.Duration `yaml:"settle_window"`
-	// Path is the DuckDB file of the record. Empty keeps it in memory (a gateway that is
-	// not `ahto serve`, or a test); `ahto serve` sets it to protocol/requests.duckdb in
-	// the data folder.
+	// Path is the DuckDB file of the record, which `ahto serve` opens (record/duck) and
+	// gives the gateway as Options.Records; it defaults to protocol/requests.duckdb in the
+	// data folder. A gateway given no table (any other command, a test, the light build,
+	// which has no DuckDB) keeps the record in memory and a restart loses it.
 	Path string `yaml:"path"`
-	// Limits cap the file's DuckDB threads and memory; the node sets them, not a setting.
-	Limits duckdb.StoreLimits `yaml:"-"`
 }
 
 func (r *Rate) setDefaults(perSecond float64, burst int) {

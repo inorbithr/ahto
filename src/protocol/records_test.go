@@ -18,6 +18,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/protocol/record"
+	"github.com/inorbithr/ahto/src/protocol/record/duck"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -30,7 +33,8 @@ import (
 func recordGateway(t *testing.T, path string, settle time.Duration, o Options, runs *atomic.Int32) (*Gateway, string) {
 	t.Helper()
 	s := Settings{}
-	s.Limits.Idempotency.Path, s.Limits.Idempotency.SettleWindow = path, settle
+	s.Limits.Idempotency.SettleWindow = settle
+	o.Records = stored(t, path)
 	o.Local = []Local{echoCounting(t, "echo", runs)}
 	o.Version, o.Environment, o.Logger = "test", "development", zerolog.Nop()
 	g, err := New(t.Context(), s, o)
@@ -40,6 +44,31 @@ func recordGateway(t *testing.T, path string, settle time.Duration, o Options, r
 	srv := httptest.NewServer(g.Router())
 	t.Cleanup(func() { srv.Close(); g.Close() })
 	return g, srv.URL
+}
+
+// stored opens the DuckDB table of the record at path; "" is the in-memory table (nil).
+func stored(t *testing.T, path string) record.Table {
+	t.Helper()
+	if path == "" {
+		return nil
+	}
+	tbl, err := duck.Open(t.Context(), path, duckdb.StoreLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tbl
+}
+
+// tables are the two implementations of the record: the same rules run over both.
+var tables = []string{"memory", "duck"}
+
+// tableOptions gives Options the table of a kind.
+func tableOptions(t *testing.T, kind string, o Options) Options {
+	t.Helper()
+	if kind == "duck" {
+		o.Records = stored(t, recordPath(t))
+	}
+	return o
 }
 
 // recordPath is a record file in a folder of its own: the file is private, so is its folder.
@@ -198,71 +227,95 @@ func mustRpc(t *testing.T, g *Gateway) *transcode.Rpc {
 // With sign-in off the scope holds a keyed hash of the write token: callers behind one
 // address with different tokens do not see each other's answers; the same token does.
 func TestRecordScopeHoldsWriteToken(t *testing.T) {
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) {
+			var runs atomic.Int32
+			_, url := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echoCounting(t, "echo", &runs)}}))
+			_, h, one := say(t, url, "k", "a", WriteHeader, "token-one")
+			if h.Get(HeaderIdempotencyReplayed) != "" {
+				t.Fatal("first call replayed")
+			}
+			_, h, other := say(t, url, "k", "a", WriteHeader, "token-two")
+			if h.Get(HeaderIdempotencyReplayed) != "" || runs.Load() != 2 {
+				t.Errorf("another token got the first token's answer: %v runs=%d (%s %s)", h, runs.Load(), one, other)
+			}
+			if _, h, _ := say(t, url, "k", "a", WriteHeader, "token-one"); h.Get(HeaderIdempotencyReplayed) != "true" || runs.Load() != 2 {
+				t.Errorf("the same token: %v runs=%d", h, runs.Load())
+			}
+		})
+	}
+}
+
+// Without a stored table the record is in memory: a restart loses it, and the docs say so.
+func TestRecordInMemoryIsLostOnRestart(t *testing.T) {
 	var runs atomic.Int32
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
-	_, h, one := say(t, url, "k", "a", WriteHeader, "token-one")
-	if h.Get(HeaderIdempotencyReplayed) != "" {
-		t.Fatal("first call replayed")
-	}
-	_, h, other := say(t, url, "k", "a", WriteHeader, "token-two")
-	if h.Get(HeaderIdempotencyReplayed) != "" || runs.Load() != 2 {
-		t.Errorf("another token got the first token's answer: %v runs=%d (%s %s)", h, runs.Load(), one, other)
-	}
-	if _, h, _ := say(t, url, "k", "a", WriteHeader, "token-one"); h.Get(HeaderIdempotencyReplayed) != "true" || runs.Load() != 2 {
-		t.Errorf("the same token: %v runs=%d", h, runs.Load())
+	a, url := recordGateway(t, "", 0, Options{}, &runs)
+	say(t, url, "k", "a")
+	a.Close()
+	_, url = recordGateway(t, "", 0, Options{}, &runs)
+	if _, h, _ := say(t, url, "k", "a"); h.Get(HeaderIdempotencyReplayed) != "" || runs.Load() != 2 {
+		t.Errorf("an in-memory record survived a restart: %v runs=%d", h, runs.Load())
 	}
 }
 
 // No rpc that keyed() excludes can have a row: the one function that writes one refuses it.
 func TestRecordNeverStoresExcludedRPCs(t *testing.T) {
-	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
-	var excluded, kept int
-	for _, rpc := range g.Rpcs() {
-		_, _, err := g.rec.claim(t.Context(), g.rec.scope("c", "", "", rpc.FullMethod()), rpc, []byte("x"))
-		if keyed(rpc) != (err == nil) {
-			t.Errorf("%s: keyed=%v, claim error %v", rpc.FullMethod(), keyed(rpc), err)
-		}
-		if keyed(rpc) {
-			kept++
-			continue
-		}
-		excluded++
-		var n int
-		if err := g.rec.db.QueryRowContext(t.Context(), `SELECT count(*) FROM request_records WHERE method = ?`, rpc.FullMethod()).Scan(&n); err != nil || n != 0 {
-			t.Errorf("%s has %d rows: %v", rpc.FullMethod(), n, err)
-		}
-	}
-	if excluded == 0 || kept == 0 {
-		t.Errorf("the catalog has %d excluded and %d keyed rpcs: the test proves nothing", excluded, kept)
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) {
+			g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
+			var excluded, kept int
+			for _, rpc := range g.Rpcs() {
+				scope := g.rec.scope("c", "", "", rpc.FullMethod())
+				_, _, err := g.rec.claim(t.Context(), scope, rpc, []byte("x"))
+				if keyed(rpc) != (err == nil) {
+					t.Errorf("%s: keyed=%v, claim error %v", rpc.FullMethod(), keyed(rpc), err)
+				}
+				if keyed(rpc) {
+					kept++
+					continue
+				}
+				excluded++
+				if _, found, err := g.rec.tbl.Get(t.Context(), scope); found || err != nil {
+					t.Errorf("%s has a row: %v", rpc.FullMethod(), err)
+				}
+			}
+			if excluded == 0 || kept == 0 {
+				t.Errorf("the catalog has %d excluded and %d keyed rpcs: the test proves nothing", excluded, kept)
+			}
+		})
 	}
 }
 
 // prune clears answers past ttl and rows past key_ttl; pending rows are not touched by ttl.
 func TestRecordPrune(t *testing.T) {
-	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
-	rpc := mustRpc(t, g)
-	claim := func(key string) *idemClaim {
-		c, _, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
-		if c == nil || err != nil {
-			t.Fatalf("claim %s: %v %v", key, c, err)
-		}
-		return c
-	}
-	claim("done").finish(sayMsg(rpc, "echo: a"))
-	claim("running")
-	g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Hour)
-	time.Sleep(5 * time.Millisecond)
-	if err := g.rec.prune(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := g.RecordStats(t.Context()); st.Rows != 2 || st.AnswerBytes != 0 {
-		t.Errorf("after ttl: %+v", st)
-	}
-	g.rec.set.KeyTTL = Keep(time.Millisecond)
-	if err := g.rec.prune(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := g.RecordStats(t.Context()); st.Rows != 1 { // the call this process still runs stays
-		t.Errorf("after key_ttl: %+v", st)
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) {
+			g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
+			rpc := mustRpc(t, g)
+			claim := func(key string) *idemClaim {
+				c, _, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+				if c == nil || err != nil {
+					t.Fatalf("claim %s: %v %v", key, c, err)
+				}
+				return c
+			}
+			claim("done").finish(sayMsg(rpc, "echo: a"))
+			claim("running")
+			g.rec.set.TTL, g.rec.set.KeyTTL = Keep(time.Millisecond), Keep(time.Hour)
+			time.Sleep(5 * time.Millisecond)
+			if err := g.rec.prune(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if st, _ := g.RecordStats(t.Context()); st.Rows != 2 || st.AnswerBytes != 0 {
+				t.Errorf("after ttl: %+v", st)
+			}
+			g.rec.set.KeyTTL = Keep(time.Millisecond)
+			if err := g.rec.prune(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if st, _ := g.RecordStats(t.Context()); st.Rows != 1 { // the call this process still runs stays
+				t.Errorf("after key_ttl: %+v", st)
+			}
+		})
 	}
 }

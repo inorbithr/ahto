@@ -748,3 +748,10 @@ client work.
   at once; chunk 3). Migration as written: a data folder with no record starts empty; the table
   is added to every store file because the stores share one migration set, and only the
   gateway's file uses it.
+- 2026-12-11 (later): CI of the chunk 2 PR failed: `src/protocol` imported `src/adapters/duckdb`,
+  which pulled DuckDB into the light build (`mise run build:light` guard, atlas/studies/0052).
+  Fix: `src/protocol` has no DuckDB. `src/protocol/record` holds the `Table` interface (rows
+  only; the rules stay in `src/protocol/records.go`) and `record.NewMemory`; the stored table is
+  `src/protocol/record/duck`, opened by `ahto serve` and injected as `Options.Records`. Light,
+  and any gateway given none, keeps the record in memory: a restart loses it. The tests run the
+  same rules over both tables.

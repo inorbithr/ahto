@@ -6,9 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -20,9 +18,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/inorbithr/ahto/src/adapters"
-	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -50,23 +47,18 @@ const (
 	OutcomeNotHappened
 )
 
-const (
-	statePending = "pending"
-	stateDone    = "done"
-	recordKey    = "token_key"
-)
-
-// recordStore is the stored request record: the table request_records of the gateway's
-// own DuckDB file (atlas/rfc/0049, A2). It is the only truth: no map sits in front of it.
+// recordStore is the request record of the gateway (atlas/rfc/0049, A2): the rules over a
+// record.Table. The table is the only truth: no map sits in front of it. `ahto serve` gives
+// the gateway a stored table (record/duck); with none, or in the light build, the table is
+// in memory and a restart loses it.
 //
 // The invariant is that a row is done only if the change committed. No service writes
-// through this handle (the file is the gateway's own), so every keyed rpc takes the
-// pending-then-settle half of the crash rule: the row is written pending before the call
-// runs, and done only after the call returned success. A crash between the two leaves a
-// pending row of the old boot epoch, which the restart rule answers.
+// through the table's handle, so every keyed rpc takes the pending-then-settle half of the
+// crash rule: the row is written pending before the call runs, and done only after the call
+// returned success. A crash between the two leaves a pending row of the old boot epoch,
+// which the restart rule answers.
 type recordStore struct {
-	db     *sql.DB
-	closeF func() error
+	tbl    record.Table
 	set    Idempotency
 	epoch  string // random 128 bits of this process, in memory only
 	start  time.Time
@@ -79,84 +71,36 @@ type recordStore struct {
 	clock func() time.Time
 }
 
-// openRecords opens the record: the file at set.Path, or a database in memory when it is
-// empty, and brings its schema up to date with the migrations the stores share.
-func openRecords(ctx context.Context, set Idempotency, log zerolog.Logger) (*recordStore, error) {
-	var db *duckdb.DB
-	var err error
-	if set.Path != "" {
-		db, _, err = duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "request record", Migrations: "requests", Key: "protocol.limits.idempotency.path", Path: set.Path, Private: true, Limits: set.Limits})
-	} else {
-		db, err = openMemoryRecords(ctx)
-	}
-	if err != nil {
-		return nil, err
+// openRecords wraps the table (memory when nil) and reads its size.
+func openRecords(ctx context.Context, tbl record.Table, set Idempotency, log zerolog.Logger) (*recordStore, error) {
+	if tbl == nil {
+		tbl = record.NewMemory()
 	}
 	var e [16]byte
 	if _, err := rand.Read(e[:]); err != nil {
-		_ = db.Close()
 		return nil, fmt.Errorf("request record: boot epoch: %w", err)
 	}
-	r := &recordStore{db: db.SQLDB(), closeF: db.Close, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, clock: time.Now}
-	if r.secret, err = r.loadSecret(ctx); err != nil {
-		_ = db.Close()
+	r := &recordStore{tbl: tbl, set: set, epoch: hex.EncodeToString(e[:]), start: time.Now(), log: log, clock: time.Now}
+	var err error
+	if r.secret, err = tbl.Secret(ctx); err != nil {
 		return nil, err
 	}
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(octet_length(answer)), 0) FROM request_records`).Scan(&r.rows, &r.size); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("request record: %w", err)
+	tot, err := tbl.Totals(ctx)
+	if err != nil {
+		return nil, err
 	}
+	r.rows, r.size = tot.Rows, tot.AnswerBytes
 	return r, nil
-}
-
-// openMemoryRecords is the record of a gateway with no file: the same table, gone at
-// Close. It uses one thread and little memory.
-func openMemoryRecords(ctx context.Context) (*duckdb.DB, error) {
-	ds := duckdb.Settings{Threads: 1, MemoryLimit: "128MiB"}
-	ds.SetDefaults()
-	db, err := duckdb.Open(ctx, ds)
-	if err != nil {
-		return nil, fmt.Errorf("request record: %w", err)
-	}
-	m, err := adapters.NewMigrator("requests", duckdb.Kind, db, &ds)
-	if err == nil {
-		_, err = m.Up(ctx)
-	}
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("request record: %w", err)
-	}
-	return db, nil
 }
 
 func (r *recordStore) close() error {
 	if r == nil {
 		return nil
 	}
-	return r.closeF()
+	return r.tbl.Close()
 }
 
 func (r *recordStore) now() time.Time { return r.clock().UTC().Truncate(time.Microsecond) }
-
-// loadSecret returns the key of the token hash, made once and kept in the file.
-func (r *recordStore) loadSecret(ctx context.Context) ([]byte, error) {
-	var v string
-	err := r.db.QueryRowContext(ctx, `SELECT value FROM request_meta WHERE name = ?`, recordKey).Scan(&v)
-	if err == nil {
-		return hex.DecodeString(v)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("request record: %w", err)
-	}
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
-		return nil, fmt.Errorf("request record: key: %w", err)
-	}
-	if _, err := r.db.ExecContext(ctx, `INSERT INTO request_meta (name, value) VALUES (?, ?)`, recordKey, hex.EncodeToString(k)); err != nil {
-		return nil, fmt.Errorf("request record: %w", err)
-	}
-	return k, nil
-}
 
 // scope names who may replay a key: the client address, the person, a keyed hash of the
 // write token the call presented when sign-in is off (so two callers behind one address
@@ -198,54 +142,46 @@ func (r *recordStore) claim(ctx context.Context, scope string, rpc *transcode.Rp
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	var (
-		fp, answer   []byte
-		state, epoch string
-		created      time.Time
-		settledAt    sql.NullTime
-		gone         bool
-	)
-	err := r.db.QueryRowContext(ctx, `SELECT fingerprint, state, answer, answer IS NULL, boot_epoch, created, settled FROM request_records WHERE scope = ?`, scope).
-		Scan(&fp, &state, &answer, &gone, &epoch, &created, &settledAt)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	row, found, err := r.tbl.Get(ctx, scope)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !found {
 		return r.insert(ctx, scope, rpc, print, now)
-	case err != nil:
-		return 0, nil, fmt.Errorf("request record: %w", err)
 	}
-	began := created
-	if settledAt.Valid {
-		began = settledAt.Time
+	began := row.Created
+	if !row.Settled.IsZero() {
+		began = row.Settled
 	}
-	running := state == statePending && epoch == r.epoch
+	running := row.State == record.Pending && row.Epoch == r.epoch
 	if !running && r.set.KeyTTL.Over(began, now) { // the key is forgotten: the call runs as new
-		if err := r.delete(ctx, scope, int64(len(answer))); err != nil {
+		if err := r.delete(ctx, scope, int64(len(row.Answer))); err != nil {
 			return 0, nil, err
 		}
 		return r.insert(ctx, scope, rpc, print, now)
 	}
-	if !bytes.Equal(fp, print) {
+	if !bytes.Equal(row.Print, print) {
 		return recordReused, nil, nil
 	}
-	if state == statePending {
-		if epoch == r.epoch {
+	if row.State == record.Pending {
+		if running {
 			return recordRunning, nil, nil
 		}
 		return recordStale, nil, nil
 	}
-	if gone {
+	if !row.HasAnswer {
 		return recordExpired, nil, nil
 	}
 	if r.set.TTL.Over(began, now) {
-		if err := r.forgetAnswer(ctx, scope, int64(len(answer))); err != nil {
+		if err := r.forgetAnswer(ctx, scope, int64(len(row.Answer))); err != nil {
 			return 0, nil, err
 		}
 		return recordExpired, nil, nil
 	}
-	if _, err := r.db.ExecContext(ctx, `UPDATE request_records SET replays = replays + 1, last_replay = ? WHERE scope = ?`, now, scope); err != nil {
-		return 0, nil, fmt.Errorf("request record: %w", err)
+	if err := r.tbl.Replayed(ctx, scope, now); err != nil {
+		return 0, nil, err
 	}
-	return recordReplay, answer, nil
+	return recordReplay, row.Answer, nil
 }
 
 func (r *recordStore) insert(ctx context.Context, scope string, rpc *transcode.Rpc, print []byte, now time.Time) (recordKind, []byte, error) {
@@ -254,18 +190,17 @@ func (r *recordStore) insert(ctx context.Context, scope string, rpc *transcode.R
 			return 0, nil, err
 		}
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO request_records (scope, method, fingerprint, state, boot_epoch, created) VALUES (?, ?, ?, ?, ?, ?)`,
-		scope, rpc.FullMethod(), print, statePending, r.epoch, now)
+	err := r.tbl.Insert(ctx, record.Row{Scope: scope, Method: rpc.FullMethod(), Print: print, State: record.Pending, Epoch: r.epoch, Created: now})
 	if err != nil {
-		return 0, nil, fmt.Errorf("request record: %w", err)
+		return 0, nil, err
 	}
 	r.rows++
 	return recordNew, nil, nil
 }
 
 func (r *recordStore) delete(ctx context.Context, scope string, answer int64) error {
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM request_records WHERE scope = ?`, scope); err != nil {
-		return fmt.Errorf("request record: %w", err)
+	if err := r.tbl.Delete(ctx, scope); err != nil {
+		return err
 	}
 	r.rows--
 	r.size -= answer
@@ -274,8 +209,8 @@ func (r *recordStore) delete(ctx context.Context, scope string, answer int64) er
 
 // forgetAnswer drops the answer of a row and keeps the row: the fact the key was used.
 func (r *recordStore) forgetAnswer(ctx context.Context, scope string, n int64) error {
-	if _, err := r.db.ExecContext(ctx, `UPDATE request_records SET answer = NULL WHERE scope = ?`, scope); err != nil {
-		return fmt.Errorf("request record: %w", err)
+	if err := r.tbl.ClearAnswer(ctx, scope); err != nil {
+		return err
 	}
 	r.size -= n
 	return nil
@@ -288,47 +223,26 @@ func (r *recordStore) forgetAnswer(ctx context.Context, scope string, n int64) e
 func (r *recordStore) settle(ctx context.Context, scope string, answer []byte, ok bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var keep any = answer // a nil []byte would bind as an empty blob, not NULL
-	if !ok || int64(len(answer)) > r.set.MaxBytes/idempotencyAnswerShare {
-		keep, answer = nil, nil
+	keep := ok && int64(len(answer)) <= r.set.MaxBytes/idempotencyAnswerShare
+	done, err := r.tbl.Settle(ctx, scope, answer, keep, r.now())
+	if err != nil || !done {
+		return err
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE request_records SET state = ?, answer = ?, settled = ? WHERE scope = ? AND state = ?`,
-		stateDone, keep, r.now(), scope, statePending)
-	if err != nil {
-		return fmt.Errorf("request record: %w", err)
+	if keep {
+		r.size += int64(len(answer))
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil
-	}
-	r.size += int64(len(answer))
 	return r.evict(ctx)
 }
 
 // evict clears the oldest answers while they are over max_bytes. Callers hold mu.
 func (r *recordStore) evict(ctx context.Context) error {
 	for r.size > r.set.MaxBytes {
-		rows, err := r.db.QueryContext(ctx, `SELECT scope, octet_length(answer) FROM request_records WHERE answer IS NOT NULL ORDER BY settled LIMIT 64`)
-		if err != nil {
-			return fmt.Errorf("request record: %w", err)
-		}
-		type old struct {
-			scope string
-			n     int64
-		}
-		var olds []old
-		for rows.Next() {
-			var o old
-			if err := rows.Scan(&o.scope, &o.n); err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("request record: %w", err)
-			}
-			olds = append(olds, o)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(olds) == 0 {
+		olds, err := r.tbl.OldestAnswers(ctx, 64)
+		if err != nil || len(olds) == 0 {
 			return err
 		}
 		for _, o := range olds {
-			if err := r.forgetAnswer(ctx, o.scope, o.n); err != nil {
+			if err := r.forgetAnswer(ctx, o.Scope, o.Size); err != nil {
 				return err
 			}
 			if r.size <= r.set.MaxBytes {
@@ -344,13 +258,13 @@ func (r *recordStore) evict(ctx context.Context) error {
 func (r *recordStore) drop(ctx context.Context, scope string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	res, err := r.db.ExecContext(ctx, `DELETE FROM request_records WHERE scope = ? AND state = ? AND boot_epoch = ?`, scope, statePending, r.epoch)
+	gone, err := r.tbl.DropPending(ctx, scope, r.epoch)
 	if err != nil {
 		r.log.Warn().Err(err).Msg("request record: could not drop the key of a failed call")
 		return
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		r.rows -= n
+	if gone {
+		r.rows--
 	}
 }
 
@@ -359,31 +273,30 @@ func (r *recordStore) drop(ctx context.Context, scope string) {
 func (r *recordStore) reclaim(ctx context.Context, scope string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, err := r.db.ExecContext(ctx, `UPDATE request_records SET boot_epoch = ?, created = ? WHERE scope = ? AND state = ?`, r.epoch, r.now(), scope, statePending)
-	if err != nil {
-		return fmt.Errorf("request record: %w", err)
-	}
-	return nil
+	return r.tbl.Reclaim(ctx, scope, r.epoch, r.now())
 }
 
-// prune clears answers past ttl and deletes rows past key_ttl.
+// prune clears answers past ttl and deletes rows past key_ttl. A call this process still
+// runs is not deleted: it is the only fact about a change that may be under way.
 func (r *recordStore) prune(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
+	var answers, keys time.Time
 	if r.set.TTL != Forever {
-		if _, err := r.db.ExecContext(ctx, `UPDATE request_records SET answer = NULL WHERE answer IS NOT NULL AND settled < ?`, now.Add(-time.Duration(r.set.TTL))); err != nil {
-			return fmt.Errorf("request record: %w", err)
-		}
+		answers = now.Add(-time.Duration(r.set.TTL))
 	}
 	if r.set.KeyTTL != Forever {
-		if _, err := r.db.ExecContext(ctx, `DELETE FROM request_records WHERE coalesce(settled, created) < ? AND NOT (state = 'pending' AND boot_epoch = ?)`, now.Add(-time.Duration(r.set.KeyTTL)), r.epoch); err != nil {
-			return fmt.Errorf("request record: %w", err)
-		}
+		keys = now.Add(-time.Duration(r.set.KeyTTL))
 	}
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(octet_length(answer)), 0) FROM request_records`).Scan(&r.rows, &r.size); err != nil {
-		return fmt.Errorf("request record: %w", err)
+	if err := r.tbl.Prune(ctx, answers, keys, r.epoch); err != nil {
+		return err
 	}
+	tot, err := r.tbl.Totals(ctx)
+	if err != nil {
+		return err
+	}
+	r.rows, r.size = tot.Rows, tot.AnswerBytes
 	if r.rows > maxIdempotencyEntries {
 		return r.trimRows(ctx)
 	}
@@ -391,16 +304,11 @@ func (r *recordStore) prune(ctx context.Context) error {
 }
 
 // trimRows deletes the oldest finished rows while there are too many. A pending row is
-// kept: it is the only fact about a call that may have changed something. Callers hold mu.
+// kept. Callers hold mu.
 func (r *recordStore) trimRows(ctx context.Context) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM request_records WHERE scope IN (SELECT scope FROM request_records WHERE state = ? ORDER BY settled LIMIT ?)`,
-		stateDone, r.rows-maxIdempotencyEntries+1024)
-	if err != nil {
-		return fmt.Errorf("request record: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	r.rows -= n
-	return nil
+	gone, err := r.tbl.TrimDone(ctx, r.rows-maxIdempotencyEntries+1024)
+	r.rows -= gone
+	return err
 }
 
 // RecordStats is the size of the stored record: rows, bytes of kept answers and the
@@ -412,11 +320,10 @@ type RecordStats struct {
 
 // RecordStats reports the size of the request record.
 func (g *Gateway) RecordStats(ctx context.Context) (RecordStats, error) {
-	var s RecordStats
-	var oldest sql.NullTime
-	err := g.rec.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(octet_length(answer)), 0), min(created) FROM request_records`).Scan(&s.Rows, &s.AnswerBytes, &oldest)
-	if oldest.Valid {
-		s.Oldest = time.Since(oldest.Time)
+	tot, err := g.rec.tbl.Totals(ctx)
+	s := RecordStats{Rows: tot.Rows, AnswerBytes: tot.AnswerBytes}
+	if !tot.Oldest.IsZero() {
+		s.Oldest = time.Since(tot.Oldest)
 	}
 	return s, err
 }
