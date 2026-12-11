@@ -943,7 +943,7 @@ function CommitList({
                     <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
                       {c.subject}
                     </a>
-                    <div className="text-muted-foreground flex min-w-0 items-baseline font-mono text-[11.5px] whitespace-pre">
+                    <div className="text-muted-foreground mt-2 flex min-w-0 items-baseline font-mono text-[11.5px] whitespace-pre">
                       {c.commit.slice(0, 7)} · {dayText(c.time)} · <PersonName name={c.author} at={here.repo} className="min-w-0" />
                       {c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
                     </div>
@@ -1095,7 +1095,7 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
                   <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-2 text-[13px] leading-snug hover:underline">
                     {c.subject}
                   </a>
-                  <div className="text-muted-foreground mt-0.5 flex min-w-0 items-baseline text-[11.5px] whitespace-pre">
+                  <div className="text-muted-foreground mt-2 flex min-w-0 items-baseline text-[11.5px] whitespace-pre">
                     <span className="font-mono">{c.commit.slice(0, 7)}</span> · <PersonName name={c.author} at={here.repo} className="min-w-0" /> · {dayText(c.time)}
                     {c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
                   </div>
@@ -1162,7 +1162,7 @@ export function People({
     );
   const top = authors[0].commits || 1;
   return (
-    <ul className="space-y-1.5 text-[12.5px]">
+    <ul className="space-y-2 text-[12.5px]">
       {authors.slice(0, max).map((o, i) => (
         <li key={`${o.name}\u0000${i}`} className="flex items-center gap-3">
           <PersonName {...o} at={here.repo} className="w-32 shrink-0" />
