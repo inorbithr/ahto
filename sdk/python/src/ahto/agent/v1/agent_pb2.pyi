@@ -97,12 +97,32 @@ class RunRequest(_message.Message):
     def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ..., edit_paths: _Optional[_Iterable[str]] = ..., mcp: _Optional[bool] = ..., keep_running: _Optional[bool] = ...) -> None: ...
 
 class RunResponse(_message.Message):
-    __slots__ = ("event", "run_id")
+    __slots__ = ("event", "run_id", "seq")
     EVENT_FIELD_NUMBER: _ClassVar[int]
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
     event: Event
     run_id: str
-    def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ...) -> None: ...
+    seq: int
+    def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ..., seq: _Optional[int] = ...) -> None: ...
+
+class WatchRunResponse(_message.Message):
+    __slots__ = ("event", "run_id", "seq")
+    EVENT_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    event: Event
+    run_id: str
+    seq: int
+    def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ..., seq: _Optional[int] = ...) -> None: ...
+
+class WatchRunRequest(_message.Message):
+    __slots__ = ("id", "after_seq")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    AFTER_SEQ_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    after_seq: int
+    def __init__(self, id: _Optional[str] = ..., after_seq: _Optional[int] = ...) -> None: ...
 
 class AskRequest(_message.Message):
     __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts", "edit_paths", "mcp")
@@ -147,7 +167,7 @@ class AskResponse(_message.Message):
     def __init__(self, text: _Optional[str] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., events: _Optional[_Iterable[_Union[Event, _Mapping]]] = ..., run_id: _Optional[str] = ...) -> None: ...
 
 class Event(_message.Message):
-    __slots__ = ("kind", "text", "tool", "usage", "time", "exit_code", "patch", "state")
+    __slots__ = ("kind", "text", "tool", "usage", "time", "exit_code", "patch", "state", "truncated", "full_bytes")
     KIND_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     TOOL_FIELD_NUMBER: _ClassVar[int]
@@ -156,6 +176,8 @@ class Event(_message.Message):
     EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
     PATCH_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    FULL_BYTES_FIELD_NUMBER: _ClassVar[int]
     kind: str
     text: str
     tool: ToolCall
@@ -164,7 +186,9 @@ class Event(_message.Message):
     exit_code: int
     patch: Patch
     state: State
-    def __init__(self, kind: _Optional[str] = ..., text: _Optional[str] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., patch: _Optional[_Union[Patch, _Mapping]] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
+    truncated: bool
+    full_bytes: int
+    def __init__(self, kind: _Optional[str] = ..., text: _Optional[str] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., patch: _Optional[_Union[Patch, _Mapping]] = ..., state: _Optional[_Union[State, _Mapping]] = ..., truncated: _Optional[bool] = ..., full_bytes: _Optional[int] = ...) -> None: ...
 
 class State(_message.Message):
     __slots__ = ("state", "phase", "peer", "model", "peer_run_id")

@@ -156,6 +156,8 @@ type Event struct {
 	Patch *Patch
 	// State is set on an EventState.
 	State *State
+	// Seq is the event's position in the run table, set on the events the table keeps.
+	Seq int64
 }
 
 // State is what an EventState says (RFC 0030): the run's state and how far its start has

@@ -44,6 +44,7 @@ type Stream struct {
 	revoked atomic.Pointer[error] // why the recheck ended an open stream
 	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
 	replay  proto.Message         // the kept answer of a keyed write sent again
+	holdKey string                // whose open-stream slot this call holds, "" for none
 }
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
@@ -187,6 +188,22 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	}
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person, surface)
+	}
+	if err == nil && rpc.Streaming() && LongLived(rpc) {
+		// A stream that stays open (a watch of a run) polls its source for as long as it
+		// lasts, so one person holds a few at most. A stream that ends by itself is bounded
+		// by the call limiter and does not count.
+		key := s.person
+		if key == "" && v != nil {
+			key = v.client
+		}
+		if key != "" {
+			if !g.streams.acquire(key, g.settings.Limits.Streams) {
+				err = errTooManyStreams(g.settings.Limits.Streams)
+			} else {
+				s.holdKey = key
+			}
+		}
 	}
 	if err == nil {
 		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)
@@ -355,6 +372,9 @@ func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
 		s.claim.drop()
+		if s.holdKey != "" {
+			s.gateway.streams.release(s.holdKey)
+		}
 		code := status.Code(s.err)
 		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).

@@ -139,6 +139,7 @@ service P2PService {
   // server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
   // for a network this node does not run.
   rpc WatchPeers(WatchPeersRequest) returns (stream WatchPeersResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/peers/watch"};
   }
