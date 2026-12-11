@@ -175,30 +175,39 @@ func (l *Ledger) Apply(raw []byte) error {
 		return err
 	}
 	l.n++
-	// The head's time, not the entry's own: an entry cannot backdate itself into a closed
-	// window, and one entry cannot move the head more than maxSkew, so a forward-dated finish
-	// does not cut a phase short by more than that. Phase 2: the log itself enforces a
-	// monotone, bounded entry time.
+	// The ledger's clock is the head's time, never an entry's own. The first entry (the
+	// genesis, trusted) sets it uncapped. After that only an accepted record that a holder
+	// signed (open, deal, response, justification, partial) advances it, by at most maxSkew
+	// per record; entries of any other kind, refused records and node-written records
+	// (request, finish, used-approval) never move it, so no number of cheap entries
+	// accumulates. A node-written record is judged at min(its time, clock + maxSkew) without
+	// moving the clock. Residual: a writer can still skew a deadline or an expiry by up to
+	// maxSkew, and a holder's record by the same per record. Phase 2: the log itself enforces
+	// a monotone, bounded entry time.
 	et := int64(e.Time) //nolint:gosec // unix seconds
 	if l.now == 0 {
 		l.now = et
 	}
-	l.now = max(l.now, min(et, l.now+maxSkew))
 	if e.Kind < KindCeremonyOpen || e.Kind > KindApprovalUsed {
 		return nil
 	}
-	if err := l.apply(e, raw); err != nil {
+	t := max(l.now, min(et, l.now+maxSkew))
+	if err := l.apply(e, raw, t); err != nil {
 		l.Refused = append(l.Refused, Refusal{Index: e.Index, Kind: e.Kind, Reason: err.Error()})
+		return nil //nolint:nilerr // a refused record is recorded, not an error of the log
+	}
+	switch e.Kind {
+	case KindCeremonyOpen, KindDeal, KindResponse, KindJustify, KindPartial:
+		l.now = t
 	}
 	return nil
 }
 
-func (l *Ledger) apply(e p2p.EntryV2, raw []byte) error {
+func (l *Ledger) apply(e p2p.EntryV2, raw []byte, t int64) error {
 	hdr, body, err := joinFields(e.F[:e.N])
 	if err != nil {
 		return err
 	}
-	t := l.now
 	switch e.Kind {
 	case KindCeremonyOpen:
 		return l.applyOpen(e, raw, hdr, body, t)
@@ -478,7 +487,11 @@ func acceptJustify(c *Ceremony, dealer uint16, body []byte) error {
 	n := int(x.u8())
 	got := map[[2]uint16][]byte{}
 	for range n {
-		got[[2]uint16{dealer, x.u16()}] = x.raw(scalarLen)
+		k := [2]uint16{dealer, x.u16()}
+		if _, dup := got[k]; dup {
+			return errors.New("a slot twice in one justification")
+		}
+		got[k] = x.raw(scalarLen)
 	}
 	if err := x.done(); err != nil {
 		return err

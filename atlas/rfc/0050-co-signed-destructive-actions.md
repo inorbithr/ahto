@@ -389,16 +389,17 @@ An independent read of the spike put it on HOLD for any wiring and found it soun
 
 | # | Sev | Finding | Resolution |
 |---|---|---|---|
-| 1 | MED | Phase windows and the finish gate used the entry's own time, which its signer chooses | The ledger uses the log head's time and one entry moves it at most 3600 s, so a forward-dated finish cannot cut a phase short by more than that (`TestHeadTimeNotEntryTime`). The real log already refuses an entry older than the one before it (`Add` and `Append`), so a backdated entry cannot be made; it has no upper bound. Phase 2: the log enforces a monotone, bounded entry time |
+| 1 | MED | Phase windows and the finish gate used the entry's own time, which its signer chooses | First read: the ledger used the log head's time with a cap of 3600 s per entry. Second read (head f0daa6be): that cap added up across entries and ran before the kind filter, so N cheap entries moved the clock N hours. Now the clock is the head's time and only an accepted record signed by a holder (open, deal, response, justification, partial) advances it, by at most 3600 s per record; entries of other kinds, refused records and node-written records (request, finish, used-approval) never move it, and a node-written record is judged at min(its time, clock + 3600 s) without moving the clock (`TestCheapEntriesDoNotMoveClock`, `TestHeadTimeNotEntryTime`). The first entry, the genesis, sets the clock uncapped because the genesis is trusted. The real log refuses an entry older than the one before it, so backdating is closed. Residual: a writer can still skew a deadline or an expiry by up to 3600 s, and a holder's own record by the same per record. Phase 2: the log enforces a monotone, bounded entry time |
 | 2 | MED-LOW | A response could carry up to 255 unchecked, duplicate complaints (cost) | A response is refused if it has more complaints than dealers, a duplicate, or a dealer that is not a dealer slot (`TestComplaintCapsAndCanonicalChunks`) |
 | 3 | LOW | KEM keys in the opening carry no holder signature, so an opener could list a key it knows | A holder refuses to deal or respond in an opening that lists another KEM key for its slot (`TestOwnKEMAndMethod`) |
 | 4 | LOW | Unsolicited, repeated or unverified justifications | Refused unless a complaint asked for it; the first one wins; `DeriveShare` checks a justified share against the commitments |
-| 5 | LOW | The decryption proof's transcript omitted the ceremony and the recipient | Both are in the challenge |
+| 5 | LOW | The decryption proof's transcript omitted the ceremony and the recipient | Both are in the challenge; the second read also added the dealer slot |
+| 9 | LOW | (second read) A repeated slot inside one justification body collapsed silently | Refused while reading |
 | 6 | LOW | A reshare approval's method was not checked | The request's method must be `reshare` (`TestReshareOpenBinding` uses it) |
 | 7 | LOW | Different chunk splits of one body gave different request ids | `joinFields` requires every chunk but the last to be full and the last non-empty (`TestCanonicalChunks`) |
 | 8 | LOW | Shares, KEM key and plain shares are never zeroed | Follow-up for phase 2 (a share store and wiping belong with the share storage design) |
 
-Not checked by that read: constant-time behaviour, the TLA+ models, the hash to curve beyond the vector.
+The second read (head f0daa6be) passed the complaint limits, the own-KEM check, the justification rule, the reshare method, the canonical chunks and the hashed ElGamal, and found no kyber or circl in any shipped binary; its one MEDIUM is finding 1 above. Not checked by the reads: constant-time behaviour, the TLA+ models, the hash to curve beyond the vector.
 
 ## Security read 2026-12-11
 

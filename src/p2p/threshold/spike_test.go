@@ -844,3 +844,62 @@ func TestOwnKEMAndMethod(t *testing.T) {
 		t.Fatalf("a holder with its own key listed was refused: %v", err)
 	}
 }
+
+// junk writes n cheap entries a step apart: a non-spike entry (a person) and a refused spike
+// entry (a request with an empty body), each stamped an hour after the one before.
+func (h *net) junk(n int) {
+	for k := range n {
+		h.now += 3600
+		h.seal(h.admin, p2p.Draft{Kind: p2p.KindPerson, Time: uint64(h.now), F: [][]byte{[]byte("junk" + itoa(k%10) + itoa(k/10)), []byte("j")}})
+		h.now += 3600
+		h.seal(h.nodeKeys[1], p2p.Draft{Kind: KindRequest, Flags: p2p.FlagNonCritical, Time: uint64(h.now), F: [][]byte{[]byte("x")}})
+	}
+	h.sync()
+}
+
+// Many cheap entries, of other kinds and of the spike's own, do not move the ledger's clock: not
+// past a deal window, not to the finish gate, not to an approval's expiry.
+func TestCheapEntriesDoNotMoveClock(t *testing.T) {
+	h := newNet(t, 5)
+	idx := []int{0, 1, 2, 3, 4}
+	sp := h.spec(false, 1, 3, idx)
+	sp.DealBy, sp.RespondBy, sp.JustifyBy = h.now+400000, h.now+500000, h.now+600000
+	dr, _ := OpenDraft(sp, nil, 0)
+	h.addCA(dr, h.now+1)
+	clock := h.ledger().now
+	h.junk(50) // 100 entries over 100 hours; each, if it counted, would add an hour
+	if got := h.ledger().now; got != clock {
+		t.Fatalf("100 cheap entries moved the clock by %d s", got-clock)
+	}
+	c := h.ledger().Ceremony()
+	for k, i := range idx {
+		d, _, _ := h.nodes[i].DealDraft(c, 0)
+		h.add(i, d, h.now+int64(k)+1)
+	}
+	if h.ledger().Ceremony().Deals[4] == nil {
+		t.Fatalf("a deal inside its window was refused: %v", h.ledger().Refused[len(h.ledger().Refused)-1])
+	}
+	if got := h.ledger().now; got > clock+int64(len(idx))*maxSkew {
+		t.Fatalf("the clock ran to %d s past its start", got-clock)
+	}
+	fin, _ := FinishDraft(c.ID, &Result{Epoch: 1, T: 3}, 0)
+	h.add(0, fin, sp.JustifyBy+1)
+	if !refusedWith(h.ledger(), "last deadline") || h.ledger().Epoch() != nil {
+		t.Fatalf("the finish gate was reached: %v", h.ledger().Refused)
+	}
+
+	// An approval is not expired by cheap entries either.
+	g := newNet(t, 5)
+	g.dkg(3, idx)
+	g.derive(idx)
+	id := g.request(0, Action{Method: "m", Expiry: g.now + 3600}, g.now+1)
+	g.junk(30)
+	g.partial(1, id, g.now+1)
+	if refusedWith(g.ledger(), "expired") {
+		t.Fatal("cheap entries expired the approval")
+	}
+	if len(g.ledger().Counted(id)) != 1 {
+		t.Fatal("cheap entries expired the approval")
+	}
+	g.agree()
+}
