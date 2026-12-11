@@ -7,11 +7,14 @@ package clientidem
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -35,8 +38,8 @@ const (
 )
 
 // Retry is how a keyed write is tried again: 3 tries in all, 250 ms then 500 ms apart
-// (retry.Base doubled), only when the call ended Unavailable (connection reset, gateway
-// restarting, "still reading"). A test replaces Sleep.
+// (retry.Base doubled), only when the gateway itself answered that it did not take the call
+// (Unavailable with a RetryInfo detail, "still reading"). A test replaces Sleep.
 var Retry = retry.Policy{Attempts: 3}
 
 // Notes is what one command run shares with its gateway calls: the key the person
@@ -48,6 +51,7 @@ type Notes struct {
 
 	mu       sync.Mutex
 	replayed bool
+	calls    int // keyed writes of this run so far, for the ordinal of a derived key
 }
 
 type notesCtxKey struct{}
@@ -59,6 +63,27 @@ func WithNotes(ctx context.Context, n *Notes) context.Context {
 func NotesOf(ctx context.Context) *Notes {
 	n, _ := ctx.Value(notesCtxKey{}).(*Notes)
 	return n
+}
+
+// NextKey is the key of the next keyed write of this run. With no key given it is a new
+// random one. With a key given the first write sends it as it is, and the nth (n >= 2)
+// sends the hex SHA-256 of key + "/" + n: stable across a run of the same command, within
+// the 1 to 255 printable ASCII rule for any key length, and never shared by two writes
+// (the gateway refuses one key for two requests). The ordinal counts writes in the order
+// the command makes them.
+func (n *Notes) NextKey() string {
+	if n == nil || n.Key == "" {
+		return NewKey()
+	}
+	n.mu.Lock()
+	n.calls++
+	i := n.calls
+	n.mu.Unlock()
+	if i == 1 {
+		return n.Key
+	}
+	sum := sha256.Sum256([]byte(n.Key + "/" + strconv.Itoa(i)))
+	return hex.EncodeToString(sum[:])
 }
 
 // replay notes that the gateway answered again, and says so once on stderr.
@@ -114,10 +139,7 @@ func DialOptions(token string) []grpc.DialOption {
 			return invoker(ctx, method, req, reply, cc, opts...)
 		}
 		notes := NotesOf(ctx)
-		key := NewKey()
-		if notes != nil && notes.Key != "" {
-			key = notes.Key
-		}
+		key := notes.NextKey()
 		ctx = metadata.AppendToOutgoingContext(ctx, protocol.HeaderIdempotencyKey, key)
 		err := Retry.Do(ctx, func() (bool, error) {
 			var header metadata.MD
@@ -130,6 +152,9 @@ func DialOptions(token string) []grpc.DialOption {
 			}
 			return retryable(err), err
 		})
+		if status.Code(err) == codes.Unavailable && !gatewayRefused(err) {
+			return unknownOutcome(key)
+		}
 		return idemError(err)
 	}
 	stream := func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
@@ -143,12 +168,33 @@ func DialOptions(token string) []grpc.DialOption {
 	return []grpc.DialOption{grpc.WithChainUnaryInterceptor(unary), grpc.WithChainStreamInterceptor(stream)}
 }
 
-// retryable says whether a failed keyed write may be sent again: the call never got an
-// answer (Unavailable: connection reset, gateway restarting, "still reading"). A refusal
-// (PermissionDenied, InvalidArgument, FailedPrecondition, AlreadyExists, Unauthenticated,
-// ResourceExhausted) and Aborted (the first request still runs) are final.
+// retryable says whether a failed keyed write may be sent again: the gateway itself
+// answered that it did not take the call (gatewayRefused). A dropped connection or a bare
+// transport Unavailable is not: the gateway may have applied the write, and its key store is
+// in memory, so a gateway that restarted would apply it again. Chunk 2 of RFC 0049 (the
+// stored record) widens this to every Unavailable. A refusal (PermissionDenied,
+// InvalidArgument, FailedPrecondition, AlreadyExists, Unauthenticated, ResourceExhausted)
+// and Aborted (the first request still runs) are final.
 func retryable(err error) bool {
-	return status.Code(err) == codes.Unavailable
+	return status.Code(err) == codes.Unavailable && gatewayRefused(err)
+}
+
+// gatewayRefused says whether err is an Unavailable the gateway sent with a RetryInfo
+// detail: its own "still reading, ask again" answer (src/source stillReading), the only
+// Unavailable that says the call was not taken. A transport error carries no detail.
+func gatewayRefused(err error) bool {
+	for _, d := range status.Convert(err).Details() {
+		if _, ok := d.(*errdetails.RetryInfo); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownOutcome is the error of a keyed write that ended Unavailable with no word from the
+// gateway: it is not sent again, and the person is told how to do it safely.
+func unknownOutcome(key string) error {
+	return status.Errorf(codes.Unknown, "the gateway did not answer; the change may or may not have been applied. To be safe, run it again with --idempotency-key %s while the same gateway is running", key)
 }
 
 // idemError words the two refusals a key brings, keeping the code.

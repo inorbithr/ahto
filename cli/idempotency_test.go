@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,10 +14,12 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -171,36 +175,54 @@ func (r *recorder) serve(t *testing.T) string {
 	return lis.Addr().String()
 }
 
-// A write sent again after an Unavailable carries the same key each time; a read carries
-// none and is not sent again; a refusal is not sent again.
+// stillReadingErr is the gateway's own "ask again" answer: Unavailable with a RetryInfo detail
+// (src/source stillReading).
+func stillReadingErr() error {
+	st := status.New(codes.Unavailable, "ahto is still reading the repositories; ask again")
+	d, err := st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(time.Minute)})
+	if err != nil {
+		return st.Err()
+	}
+	return d.Err()
+}
+
+// A write sent again after the gateway's own "still reading" answer carries the same key
+// each time; a bare Unavailable (outcome unknown) is not sent again; a read carries none and
+// is not sent again; a refusal is not sent again.
 func TestIdempotencyRetryRules(t *testing.T) {
 	noPause(t)
 	for _, tc := range []struct {
 		name  string
-		code  codes.Code
+		reply error
+		code  codes.Code // the code the caller sees
 		call  func(context.Context, taskv1.TaskServiceClient) error
 		calls int
 		keyed bool
 	}{
-		{"write, unavailable", codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		{"write, gateway still reading", stillReadingErr(), codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 3, true},
-		{"read, unavailable", codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
-			_, err := c.ListTasks(ctx, &taskv1.ListTasksRequest{})
-			return err
-		}, 1, false},
-		{"write, refused", codes.PermissionDenied, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		// Chunk 2 of RFC 0049 (the stored key record) turns this into a retry.
+		{"write, bare unavailable", status.Error(codes.Unavailable, "no"), codes.Unknown, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 1, true},
-		{"write, in flight", codes.Aborted, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+		{"read, unavailable", stillReadingErr(), codes.Unavailable, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+			_, err := c.ListTasks(ctx, &taskv1.ListTasksRequest{})
+			return err
+		}, 1, false},
+		{"write, refused", status.Error(codes.PermissionDenied, "no"), codes.PermissionDenied, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
+			return err
+		}, 1, true},
+		{"write, in flight", status.Error(codes.Aborted, "no"), codes.Aborted, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 			_, err := c.AddTask(ctx, &taskv1.AddTaskRequest{})
 			return err
 		}, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := &recorder{reply: func(int) error { return status.Error(tc.code, "no") }}
+			rec := &recorder{reply: func(int) error { return tc.reply }}
 			addr := rec.serve(t)
 			err := callGateway(t.Context(), Settings{}, addr, false, "", taskv1.NewTaskServiceClient, func(ctx context.Context, c taskv1.TaskServiceClient) error {
 				return tc.call(ctx, c)
@@ -240,7 +262,10 @@ func TestIdempotencyKeyIsRandom(t *testing.T) {
 }
 
 // A connection that drops after the gateway took the write, before the answer came back,
-// is a retry with the same key: the write is applied once, and the answer is the first one.
+// leaves the outcome unknown. Until the gateway keeps its keys on disk (chunk 2 of RFC 0049)
+// a gateway that restarted would apply a retried write again, so the CLI does not send it
+// again: it says so, shows the key, and exits non-zero. Chunk 2 turns this back into a retry
+// whose answer is the first one ("replayed").
 func TestIdempotencyRetryAfterDrop(t *testing.T) {
 	noPause(t)
 	addr, st := taskGateway(t)
@@ -292,18 +317,105 @@ func TestIdempotencyRetryAfterDrop(t *testing.T) {
 			go func() { _, _ = io.Copy(c, up) }()
 		}
 	}()
-	out, errOut, err := runCLI2(t, "", "task", "--gateway", lis.Addr().String(), "add", "dropped once", "-o", "json")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, errOut)
+	const key = "drop-test-key-1"
+	out, errOut, err := runCLI2(t, "", "--idempotency-key", key, "task", "--gateway", lis.Addr().String(), "add", "dropped once", "-o", "json")
+	if err == nil {
+		t.Fatalf("no error after a lost answer:\n%s\n%s", out, errOut)
 	}
-	if conns.Load() < 2 {
-		t.Fatalf("%d connections: the drop did not happen", conns.Load())
+	if !strings.Contains(err.Error(), "may or may not have been applied") || !strings.Contains(err.Error(), "--idempotency-key "+key) {
+		t.Errorf("message = %q, want the unknown-outcome text with the key", err)
+	}
+	if c := conns.Load(); c != 1 {
+		t.Errorf("%d connections, want 1: the write must not be sent again", c)
 	}
 	if n := taskCount(t, st); n != 1 {
 		t.Errorf("%d tasks after a write whose answer was lost, want 1", n)
 	}
-	if !strings.Contains(errOut, clientidem.ReplayedLine) || !strings.Contains(out, `"replayed": true`) {
-		t.Errorf("the retry did not show the replay:\n%s\n%s", out, errOut)
+	if strings.Contains(errOut, clientidem.ReplayedLine) || strings.Contains(out, "replayed") {
+		t.Errorf("a replay was shown without a second attempt:\n%s\n%s", out, errOut)
+	}
+}
+
+// With --idempotency-key a command that makes several keyed writes sends the given key on
+// the first and a key derived from it and the call's ordinal on the others, so the gateway
+// does not refuse the second as a reused key, and a second run of the same command replays
+// every write and applies none twice.
+func TestIdempotencyKeyTwoWrites(t *testing.T) {
+	addr, st := taskGateway(t)
+	run := func() *clientidem.Notes {
+		t.Helper()
+		notes := &clientidem.Notes{Key: "two-writes-key"}
+		ctx := clientidem.WithNotes(t.Context(), notes)
+		err := callGateway(ctx, Settings{}, addr, true, "", taskv1.NewTaskServiceClient, func(ctx context.Context, c taskv1.TaskServiceClient) error {
+			for _, title := range []string{"first", "second", "third"} {
+				if _, err := c.AddTask(ctx, &taskv1.AddTaskRequest{Title: title}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return notes
+	}
+	if run().WasReplayed() {
+		t.Error("the first run was answered again")
+	}
+	if n := taskCount(t, st); n != 3 {
+		t.Fatalf("%d tasks after three writes, want 3", n)
+	}
+	if !run().WasReplayed() {
+		t.Error("the second run was not answered again")
+	}
+	if n := taskCount(t, st); n != 3 {
+		t.Errorf("%d tasks after the same command ran twice, want 3", n)
+	}
+}
+
+// A key derived for the nth write is valid, stable and different for each write, whatever
+// the length of the key the person gave.
+func TestIdempotencyDerivedKeys(t *testing.T) {
+	for _, base := range []string{"k", strings.Repeat("k", protocol.MaxIdempotencyKey)} {
+		var a, b []string
+		for _, out := range []*[]string{&a, &b} {
+			n := &clientidem.Notes{Key: base}
+			for range 3 {
+				*out = append(*out, n.NextKey())
+			}
+		}
+		seen := map[string]bool{}
+		for i, k := range a {
+			if k != b[i] || !protocol.ValidKey(k) || seen[k] {
+				t.Errorf("key %d of %q: %q (again %q), valid %v, duplicate %v", i+1, base[:1], k, b[i], protocol.ValidKey(k), seen[k])
+			}
+			seen[k] = true
+		}
+		if a[0] != base {
+			t.Errorf("the first write sends %q, want the key as given", a[0])
+		}
+	}
+}
+
+// markReplayed adds one "replayed" field, and none when the answer has its own.
+func TestMarkReplayed(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`{"id":"t1"}`, `{"replayed":true,"id":"t1"}`},
+		{`{}`, `{"replayed":true}`},
+		{`{"id":"t1","replayed":false}`, `{"id":"t1","replayed":false}`},
+		{`["a"]`, `["a"]`},
+	} {
+		var doc any
+		if err := json.Unmarshal([]byte(tc.in), &doc); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(markReplayed(nil, doc))
+		var got, want any
+		_ = json.Unmarshal(b, &got)
+		_ = json.Unmarshal([]byte(tc.want), &want)
+		if !reflect.DeepEqual(got, want) || strings.Count(string(b), `"replayed"`) > 1 {
+			t.Errorf("%s: got %s, want %s", tc.in, b, tc.want)
+		}
 	}
 }
 

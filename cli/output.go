@@ -3,12 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"io"
 	"slices"
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/records"
 )
 
@@ -54,6 +54,13 @@ func markReplayed(recs, doc any) any {
 	b, err := json.Marshal(doc)
 	if err != nil || len(b) < 2 || b[0] != '{' {
 		return doc
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(b, &fields) != nil {
+		return doc
+	}
+	if _, has := fields["replayed"]; has {
+		return doc // the answer has its own "replayed": a second one would be a duplicate key
 	}
 	if len(b) == 2 {
 		return json.RawMessage(`{"replayed":true}`)
