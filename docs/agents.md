@@ -187,6 +187,16 @@ to 8 KiB: a reattach may see cut text where the first connection saw the whole. 
 final answer and the diff. A tool call row carries the text the table kept (name and input),
 not the structured `tool` field, and a `patch` row its summary; the diff is in `GetRun`.
 
+A stream that has no first row within 2 seconds gets its headers and an `: open` comment line then, so
+a proxy with a header timeout does not cut a reattach to a quiet run; a call that fails sooner (an unknown run)
+still gets a plain error status. One person holds at most `protocol.limits.streams` (default 8) open
+streams at once; the next is refused with `RESOURCE_EXHAUSTED` (HTTP 429) and the reason `too_many_streams`,
+because each watch reads the run table every second.
+
+Known limit: a row that the table failed to write (the write errors and is only logged) is lost to every
+watcher. Its seq is never taken, so the stream shows no jump and no gap event; the later rows follow with the
+next seq. `GetRun` still has the final answer and the diff.
+
 While the run lives, a REST stream with nothing to say writes a comment line `: heartbeat`
 every 15 seconds, so a proxy does not close it (every server stream does this). The server
 reads the caller's rights again every 15 seconds: a person whose standing was taken back stops

@@ -42,6 +42,7 @@ const (
 	DefaultClientBurst     = 200
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
+	DefaultPersonStreams   = 8
 	DefaultIdempotencyTTL  = 24 * time.Hour
 	DefaultIdempotencyMax  = 64 << 20
 	maxBuckets             = 100_000 // per limiter; past it full buckets go, then all
@@ -63,6 +64,10 @@ type Limits struct {
 	Global Rate `yaml:"global"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
+	// Streams bounds the server streams (a watch of a run, a log tail) one person, or one
+	// client when there is no person, holds open at once. Default 8. A caller on this
+	// machine with identity off is not limited.
+	Streams int `yaml:"streams"`
 }
 
 // Rate is a token bucket: Burst at once, then PerSecond. Off turns it off.
@@ -94,6 +99,9 @@ func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
+	if l.Streams == 0 {
+		l.Streams = DefaultPersonStreams
+	}
 	if l.Idempotency.TTL == 0 {
 		l.Idempotency.TTL = DefaultIdempotencyTTL
 	}
@@ -114,6 +122,9 @@ func (l Limits) validate() []error {
 		if r.Burst < 1 {
 			errs = append(errs, fmt.Errorf("protocol.limits.%s.burst must be 1 or more", name))
 		}
+	}
+	if l.Streams < 1 {
+		errs = append(errs, fmt.Errorf("protocol.limits.streams must be 1 or more"))
 	}
 	if l.Idempotency.TTL <= 0 {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.ttl must be above 0"))
@@ -253,6 +264,42 @@ func (l *limiter) prune(now time.Time) {
 	if len(l.buckets) >= maxBuckets {
 		clear(l.buckets)
 	}
+}
+
+// holds counts what a key has open at once: the streams of one person.
+type holds struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+// acquire takes one of max for key; false when key already holds max.
+func (h *holds) acquire(key string, max int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n[key] >= max {
+		return false
+	}
+	if h.n == nil {
+		h.n = map[string]int{}
+	}
+	h.n[key]++
+	return true
+}
+
+func (h *holds) release(key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n[key] <= 1 {
+		delete(h.n, key)
+		return
+	}
+	h.n[key]--
+}
+
+// errTooManyStreams is the refusal of a person who holds the most open streams.
+func errTooManyStreams(max int) error {
+	return ReasonStatus(codes.ResourceExhausted, ReasonTooManyStreams,
+		fmt.Sprintf("you already hold %d open streams, the most one person may; close one (a watch of a run polls the run table every second) and try again", max), nil)
 }
 
 // retryAfter is a wait in whole seconds, at least 1.

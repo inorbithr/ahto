@@ -580,6 +580,7 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
+    streams: 8                                  # open server streams one person (or one client) holds at once
     idempotency: {ttl: 24h, max_bytes: 67108864}
 ```
 

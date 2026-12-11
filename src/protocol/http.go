@@ -304,23 +304,24 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		return
 	}
 
-	// A stream goes out as server-sent events. The first answer is read before any
-	// header, so a call that fails at once gets a plain error response.
+	// A stream goes out as server-sent events.
 	call, err := g.Invoke(r.Context(), SurfaceREST, rpc, req)
 	if err != nil {
 		writeProblem(w, FromError(err))
 		return
 	}
 	defer call.Close()
-	first, err := call.Recv()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeProblem(w, FromError(err))
-		return
-	}
+	writeEvents(w, call)
+}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+// writeEvents is the one writer of server-sent events. The first answer is waited for
+// up to openAfter before any header, so a call that fails at once gets a plain error
+// response; a call that is quiet that long gets its headers and a ": open" comment, so
+// a proxy with a header timeout does not cut a reattach to a quiet stream. After that
+// a quiet stream writes a comment line every heartbeatEvery, so a proxy does not close
+// an idle call and a client sees the connection live. The goroutine that reads the
+// call ends with the call (done) or the stream.
+func writeEvents(w http.ResponseWriter, call *Stream) {
 	flush := http.NewResponseController(w)
 	send := func(event string, data []byte) bool {
 		//nolint:gosec // G705: an event stream of protojson, not HTML
@@ -329,9 +330,20 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		}
 		return flush.Flush() == nil
 	}
-	// The next answers are read on a goroutine, so a quiet stream still gets a comment
-	// line every heartbeatEvery: a proxy does not close an idle call, and a client sees
-	// the connection live. The goroutine ends with this call (done) or the stream.
+	comment := func(text string) bool {
+		//nolint:gosec // G705: a fixed comment line, not HTML
+		if _, err := fmt.Fprintf(w, ": %s\n\n", text); err != nil {
+			return false
+		}
+		return flush.Flush() == nil
+	}
+	opened := false
+	open := func() {
+		opened = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+	}
 	type answer struct {
 		msg proto.Message
 		err error
@@ -352,34 +364,53 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 			}
 		}
 	}()
+	first := time.NewTimer(openAfter)
+	defer first.Stop()
 	beat := time.NewTicker(heartbeatEvery)
 	defer beat.Stop()
-	for msg := first; err == nil; {
-		out, jerr := transcode.ToJSON(msg)
-		if jerr != nil {
-			err = jerr
-			break
-		}
-		if !sendMessage(w, flush, msg, out) {
-			return
-		}
-		for msg, err = nil, error(nil); msg == nil && err == nil; {
-			select {
-			case a := <-next:
-				msg, err = a.msg, a.err
-			case <-beat.C:
-				if _, werr := fmt.Fprint(w, ": heartbeat\n\n"); werr != nil || flush.Flush() != nil {
+	for {
+		select {
+		case <-first.C:
+			if !opened {
+				open()
+				if !comment("open") {
 					return
 				}
 			}
+		case <-beat.C:
+			if opened && !comment("heartbeat") {
+				return
+			}
+		case a := <-next:
+			if a.err != nil && !opened && !errors.Is(a.err, io.EOF) {
+				writeProblem(w, FromError(a.err))
+				return
+			}
+			if !opened {
+				open()
+			}
+			if a.err != nil {
+				if !errors.Is(a.err, io.EOF) {
+					send("error", FromError(a.err).JSON())
+					return
+				}
+				send("end", []byte("{}"))
+				return
+			}
+			out, jerr := transcode.ToJSON(a.msg)
+			if jerr != nil {
+				send("error", FromError(jerr).JSON())
+				return
+			}
+			if !sendMessage(w, flush, a.msg, out) {
+				return
+			}
 		}
 	}
-	if !errors.Is(err, io.EOF) {
-		send("error", FromError(err).JSON())
-		return
-	}
-	send("end", []byte("{}"))
 }
+
+// openAfter is the longest a stream waits for its first answer before it sends headers.
+var openAfter = 2 * time.Second
 
 // heartbeatEvery is how often an event stream with nothing to say writes a comment line.
 var heartbeatEvery = 15 * time.Second

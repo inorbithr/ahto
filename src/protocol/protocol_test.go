@@ -20,13 +20,16 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/buildhealth"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
 
@@ -655,5 +658,89 @@ func TestStreamHeartbeat(t *testing.T) {
 	}
 	if beats == 0 || messages != 2 {
 		t.Errorf("%d heartbeats, %d messages", beats, messages)
+	}
+}
+
+// quietCall is a call that sends nothing until release closes, then ends.
+type quietCall struct {
+	grpc.ClientStream
+	release chan struct{}
+}
+
+func (q *quietCall) RecvMsg(any) error {
+	<-q.release
+	return io.EOF
+}
+
+func (q *quietCall) Header() (metadata.MD, error) { return nil, nil }
+
+// A stream that is quiet before its first message still gets its headers and an ": open"
+// comment, then heartbeats, so a proxy with a header timeout does not cut a reattach to
+// a quiet run (RFC 0030).
+func TestStreamQuietBeforeFirstMessage(t *testing.T) {
+	oldBeat, oldOpen := heartbeatEvery, openAfter
+	heartbeatEvery, openAfter = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { heartbeatEvery, openAfter = oldBeat, oldOpen })
+	g, _ := serve(t, Settings{})
+	var rpc *transcode.Rpc
+	for _, r := range g.Rpcs() {
+		if r.Streaming() {
+			rpc = r
+			break
+		}
+	}
+	q := &quietCall{release: make(chan struct{})}
+	_, cancel := context.WithCancel(t.Context())
+	call := &Stream{gateway: g, rpc: rpc, call: q, cancel: cancel}
+	rec := httptest.NewRecorder()
+	go func() { time.Sleep(150 * time.Millisecond); close(q.release) }()
+	writeEvents(rec, call)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" {
+		t.Errorf("status %d, type %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if !strings.HasPrefix(body, ": open\n\n") || !strings.Contains(body, ": heartbeat") || !strings.HasSuffix(body, "event: end\ndata: {}\n\n") {
+		t.Errorf("body %q", body)
+	}
+}
+
+// One person holds a few streams at most: the next is refused with a reason, and a
+// closed stream frees its slot.
+func TestStreamsPerPerson(t *testing.T) {
+	_, url := serveWith(t, Settings{Limits: Limits{Streams: 1}}, Options{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+		return "alice", nil
+	}})
+	open := func() (*http.Response, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req, _ := http.NewRequestWithContext(ctx, "POST", url+"/v1/base/watch", strings.NewReader(`{"count":2,"interval_ms":5000}`))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, cancel
+	}
+	first, cancel := open()
+	defer func() { _ = first.Body.Close() }()
+	second, cancel2 := open()
+	body, _ := io.ReadAll(second.Body)
+	_ = second.Body.Close()
+	cancel2()
+	if second.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), ReasonTooManyStreams) {
+		t.Fatalf("second stream: %d %s", second.StatusCode, body)
+	}
+	cancel()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		third, cancel3 := open()
+		ok := third.StatusCode == http.StatusOK
+		_ = third.Body.Close()
+		cancel3()
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slot not freed: %d", third.StatusCode)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

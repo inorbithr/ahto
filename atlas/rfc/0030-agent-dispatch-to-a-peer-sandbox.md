@@ -1773,3 +1773,24 @@ same uncompressed stream; `id:` lines; `Last-Event-ID` resumes and the query win
 `TestStreamHeartbeat`. Not proven live: a reattach across a real peer dispatch in a VM, and a
 proxy in front of the gateway.
 
+### Update 2026-12-11: B2 security read, three answers (PR 1498)
+
+Asked by the security read of B2: (1) headers went out only after the first answer, so a reattach to
+a quiet live run sent no byte and a proxy with a header timeout cut it; (2) no bound on watchers;
+(3) a failed `AddEvent` loses the event with only a log line.
+
+Found (2026-12-11, `src/protocol/limit.go`, `invoke.go`): `admitCall` and `admitRequest` are token
+buckets per client that count calls started, not streams held open, so they do not bound watchers
+(each polls `Get` and `Events` every second). `AddEvent` takes the next seq inside the write
+(`src/runs/store.go`), so a failed write takes no seq.
+
+Decided and built: (1) the one SSE writer, `writeEvents` in `src/protocol/http.go`, waits up to
+`openAfter` (2 s) for the first answer, so a call that fails at once keeps its plain status
+(`run_not_found` stays 404); after that it sends the headers and `: open`, then heartbeats.
+Proof: `TestStreamQuietBeforeFirstMessage`, with `TestStreamHeartbeat`. (2) `protocol.limits.streams`
+(default 8): the open server streams one person, or one client with no person, holds; the next is
+`RESOURCE_EXHAUSTED` with reason `too_many_streams`, and `Stream.Close` frees the slot. It covers
+every server stream, since all poll alike. Proof: `TestStreamsPerPerson`. (3) Chosen: write it down
+as a known limit (docs/agents.md). A gap event would need a seq reserved before the write, a change
+to the store for a case that only happens when the database write itself fails, and `GetRun` keeps
+the final answer. Not proven live: a real proxy in front of the gateway.
