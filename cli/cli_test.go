@@ -212,7 +212,7 @@ func TestProtocolSection(t *testing.T) {
 		names = append(names, tool.Name)
 		titles[tool.Name] = tool.Title
 	}
-	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_dispatch,agent_get_run,agent_list_agents,agent_list_run_events,agent_list_runs,agent_run,agent_test_mcp_server,agent_watch_run,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
+	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_cancel_dispatch,agent_cancel_run,agent_dispatch,agent_get_run,agent_list_agents,agent_list_run_events,agent_list_runs,agent_run,agent_test_mcp_server,agent_watch_run,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
 		"debug_create_probe,debug_find_traces,debug_get_crash,debug_get_node_stats,debug_get_probe_sites,debug_get_trace,debug_list_crashes,debug_list_logs,debug_list_probes,debug_list_targets,debug_remove_probe,debug_report_crash,"+
 		"decide_decide,decide_record_outcome,"+
 		"deps_list_outdated,deps_sync_versions,"+
@@ -314,9 +314,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                            no migrations", "local    duckdb   00001_schema_info.sql        pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_run_cancelled.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql        applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 16"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 17"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00017_run_cancelled.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00016_run_kept_output.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00015_task_issue_intent.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00014_task_issue.sql"}},
