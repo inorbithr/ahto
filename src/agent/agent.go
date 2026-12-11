@@ -64,6 +64,8 @@ type Info struct {
 	// models the agent may use; empty allows Model alone.
 	AskModel string
 	Models   []string
+	// Timeout bounds one run of the agent (0 is DefaultTimeout).
+	Timeout time.Duration
 }
 
 // allowed are the models the agent may use.

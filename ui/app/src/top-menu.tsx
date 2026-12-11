@@ -6,9 +6,11 @@
 // menu's (views/signin.tsx); its rows are the repository menu's (MENU_ITEM in parts.tsx).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, ChevronLeft, ChevronRight, KeyRound, LifeBuoy, Menu } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { personName, roleOf } from "./identity.ts";
 import { go, plainClick } from "./nav.ts";
+import { ShellNav } from "./pages.tsx";
+import { destinationName } from "./shell-nav.ts";
 import { useNotifications } from "./notifications.tsx";
 import { Avatar, MENU_ITEM, Pill, useDismiss } from "./parts.tsx";
 import { useLakeMoved } from "./views/code.tsx";
@@ -53,17 +55,22 @@ export function TopMenu({ helpHere }: { helpHere: boolean }) {
   const moved = useLakeMoved();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("main");
+  const pages = useContext(ShellNav);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const pagesNav = useRef<HTMLElement>(null);
   const close = useCallback(() => {
     setOpen(false);
     setView("main");
   }, []);
   const box = useDismiss(open, close);
 
-  // Opening, and moving between views, puts the focus in the panel; Escape gives it back to the button.
+  // Opening, and moving between views, puts the focus in the panel (on the first page where the list shows); Escape gives it back to the button.
+  // Where the menu lists the pages (below sm) the focus goes to the first destination; elsewhere to the panel.
   useEffect(() => {
-    if (open) panel.current?.focus();
+    if (!open) return;
+    const first = view === "main" ? [...(pagesNav.current?.querySelectorAll("a") ?? [])].find((a) => a.offsetParent !== null) : undefined;
+    (first ?? panel.current)?.focus();
   }, [open, view]);
 
   const up = !gateway.error && !!gateway.data;
@@ -141,6 +148,30 @@ export function TopMenu({ helpHere }: { helpHere: boolean }) {
                   </p>
                 ) : null}
               </section>
+
+              {/* The icon rail's destinations, where the rail is not drawn (below sm): the same list the rail is. */}
+              {pages ? (
+                <nav ref={pagesNav} className="border-b p-2 sm:hidden" aria-label={pages.label}>
+                  {pages.items.map((d) => (
+                    <a
+                      key={d.href + d.label}
+                      href={d.href}
+                      aria-label={destinationName(d)}
+                      aria-current={d.active ? "page" : undefined}
+                      onClick={close}
+                      className={cn(MENU_ITEM, "gap-3 py-2 text-[13px]", d.active && "bg-muted", d.dim && "opacity-60")}
+                    >
+                      {d.icon}
+                      <span className="flex-1">{d.label}</span>
+                      {d.badge ? (
+                        <span aria-hidden className="min-w-4 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[10px] leading-4 font-semibold text-black">
+                          {d.badge}
+                        </span>
+                      ) : null}
+                    </a>
+                  ))}
+                </nav>
+              ) : null}
 
               {me || off ? (
                 <section className="border-b p-2">
