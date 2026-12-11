@@ -903,3 +903,27 @@ func TestCheapEntriesDoNotMoveClock(t *testing.T) {
 	}
 	g.agree()
 }
+
+// DOCUMENTED LIMIT, not a wanted behaviour (RFC 0050, Phase 1 results, "Stalled clock"): the
+// clock moves only on accepted holder-signed records, so once the last partial is in, a
+// used-approval entry stamped ten days later is judged at most an hour after that partial and
+// an approval that should long have expired is accepted. Phase 2 must fix this with a
+// log-enforced, monotone, bounded time; when it does, this test must flip to expect a refusal.
+func TestStalledClockDoesNotExpireApproval(t *testing.T) {
+	h := newNet(t, 5)
+	idx := []int{0, 1, 2, 3, 4}
+	h.dkg(3, idx)
+	h.derive(idx)
+	a := act(h)
+	a.Executor = h.nodeHex[4]
+	a.Expiry = h.now + 7200
+	id := approve(t, h, 0, a, []int{1, 2, 3})
+	dr, err := UsedDraft(h.ledger(), id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.add(4, dr, h.now+10*24*3600) // ten days after an approval that expires in two hours
+	if !h.ledger().Used(id) {
+		t.Fatalf("the known-unsafe outcome changed (good news, update the RFC): %v", h.ledger().Refused)
+	}
+}

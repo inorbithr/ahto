@@ -33,6 +33,7 @@
     {"name": "test:plain", "run": "mise run test:plain", "inputs": ["@go"], "needs": ["go"]},
     {"name": "test:caps", "run": "mise run test:caps", "inputs": ["@go"], "needs": ["go"]},
     {"name": "test:lease", "run": "mise run test:lease", "inputs": ["src/p2p", "scripts/lease-skips.sh", "go.mod", "go.sum", "mise.toml"], "needs": ["go"]},
+    {"name": "test:threshold", "run": "mise run test:threshold", "inputs": ["src/p2p/threshold", "go.mod", "go.sum", "mise.toml", "mise.lock"], "needs": ["go"]},
     {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
