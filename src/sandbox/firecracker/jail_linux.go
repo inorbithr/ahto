@@ -13,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/sandbox"
 )
@@ -189,26 +191,111 @@ func (p *Provider) jailerCmd(ctx context.Context, j jail) *exec.Cmd {
 	return cmd
 }
 
-// jailPID returns the one process in the jail's cgroup and checks that it runs as the
-// jail's uid. The jailer has exited by then, so that process is Firecracker.
-func jailPID(cgroup string, uid int) (int, error) {
+// jailWait bounds how long jailPID waits for the VMM to exec; jailStep is the pause
+// between two looks.
+var (
+	jailWait = 2 * time.Second // tests shorten it
+	jailStep = 5 * time.Millisecond
+)
+
+// procRoot is where /proc is mounted.
+var procRoot = "/proc" // tests replace it
+
+// jailPID waits for the one process in the jail's cgroup to be the jail's Firecracker and
+// returns its pid. With --new-pid-ns the jailer forks a child and exits, so for a moment
+// after it has exited the cgroup holds the child still as the jailer (root, or not yet
+// exec'd); only a process whose executable is exe, the Firecracker binary inside the
+// chroot, has the ids the check reads. It polls while the process is not that binary and
+// is refused at once when the binary runs with an id, gid or group other than the jail's
+// uid (also its gid), when the cgroup holds two or more processes, or when ctx or jailWait
+// ends first. Nothing is handed on before the check has passed.
+func jailPID(ctx context.Context, cgroup string, uid int, exe string) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, jailWait)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("firecracker: the jail check did not start: %w", context.Cause(ctx))
+	}
+	var (
+		pid  int
+		err  error
+		last = "no process"
+	)
+	step := func(context.Context) bool {
+		var done bool
+		pid, last, done, err = jailLook(cgroup, uid, exe)
+		return !done
+	}
+	if step(ctx) {
+		tick.Until(ctx, jailStep, nil, step)
+	}
+	switch {
+	case err != nil:
+		return 0, err
+	case pid == 0:
+		return 0, fmt.Errorf("firecracker: the jailed process never became the jail's firecracker (last seen: %s)", last)
+	}
+	return pid, nil
+}
+
+// jailLook reads the cgroup once. done is true when the answer is final: pid with a nil
+// error passed, or err refuses. Otherwise last says what was seen, and the caller looks again.
+func jailLook(cgroup string, uid int, exe string) (pid int, last string, done bool, err error) {
 	pids, err := cgroupPIDs(cgroup)
 	if err != nil {
-		return 0, err
+		return 0, "", true, err
 	}
-	if len(pids) != 1 {
-		return 0, fmt.Errorf("firecracker: the jail's cgroup holds %d processes, not one", len(pids))
+	switch len(pids) {
+	case 0:
+		return 0, "no process", false, nil
+	case 1:
+	default:
+		return 0, "", true, fmt.Errorf("firecracker: the jail's cgroup holds %d processes, not one", len(pids))
 	}
-	ids, err := procUIDs(pids[0])
+	pid = pids[0]
+	last, isVMM := procExe(pid, exe)
+	if !isVMM {
+		return 0, last, false, nil
+	}
+	st, err := procStatus(pid)
 	if err != nil {
-		return 0, err
+		return 0, last, true, err
 	}
-	for _, id := range ids {
-		if id != uid {
-			return 0, fmt.Errorf("firecracker: the jailed process runs as uids %v, not %d", ids, uid)
+	for _, c := range []struct {
+		name string
+		ids  []int
+	}{{"uids", st.uids}, {"gids", st.gids}} {
+		for _, id := range c.ids {
+			if id != uid {
+				return 0, last, true, fmt.Errorf("firecracker: the jailed process runs as %s %v, not %d (%s)", c.name, c.ids, uid, last)
+			}
 		}
 	}
-	return pids[0], nil
+	for _, g := range st.groups {
+		if g != uid {
+			return 0, last, true, fmt.Errorf("firecracker: the jailed process has supplementary groups %v, not only %d (%s)", st.groups, uid, last)
+		}
+	}
+	return pid, last, true, nil
+}
+
+// procExe says what pid executes and whether that is the file exe. The file is compared by
+// identity (device and inode of what /proc/<pid>/exe opens), not by the path the kernel
+// reports, which a process in its own mount namespace sees differently.
+func procExe(pid int, exe string) (seen string, same bool) {
+	link := filepath.Join(procRoot, strconv.Itoa(pid), "exe")
+	seen, err := os.Readlink(link)
+	if err != nil {
+		return "exe unreadable: " + err.Error(), false
+	}
+	a, err := os.Stat(link)
+	if err != nil {
+		return "exe " + seen, false
+	}
+	b, err := os.Stat(exe)
+	if err != nil {
+		return "exe " + seen, false
+	}
+	return "exe " + seen, os.SameFile(a, b)
 }
 
 // cgroupPIDs lists the processes in a cgroup.
@@ -228,29 +315,50 @@ func cgroupPIDs(dir string) ([]int, error) {
 	return pids, nil
 }
 
-// procUIDs returns the real, effective, saved and file-system uids of pid.
-func procUIDs(pid int) ([]int, error) {
-	f, err := os.Open("/proc/" + strconv.Itoa(pid) + "/status")
+// procIDs are the ids of one process.
+type procIDs struct {
+	uids, gids []int // real, effective, saved and file-system
+	groups     []int // supplementary
+}
+
+// procStatus reads the ids of pid from /proc/<pid>/status.
+func procStatus(pid int) (procIDs, error) {
+	f, err := os.Open(filepath.Join(procRoot, strconv.Itoa(pid), "status"))
 	if err != nil {
-		return nil, fmt.Errorf("firecracker: %w", err)
+		return procIDs{}, fmt.Errorf("firecracker: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	var st procIDs
+	var haveU, haveG, haveGroups bool
 	s := bufio.NewScanner(f)
 	for s.Scan() {
-		if rest, ok := strings.CutPrefix(s.Text(), "Uid:"); ok {
-			var ids []int
-			for _, f := range strings.Fields(rest) {
-				n, err := strconv.Atoi(f)
-				if err != nil {
-					return nil, fmt.Errorf("firecracker: pid %d: bad Uid line", pid)
-				}
-				ids = append(ids, n)
+		line := s.Text()
+		var dst *[]int
+		var four bool
+		switch {
+		case strings.HasPrefix(line, "Uid:"):
+			dst, four, haveU = &st.uids, true, true
+		case strings.HasPrefix(line, "Gid:"):
+			dst, four, haveG = &st.gids, true, true
+		case strings.HasPrefix(line, "Groups:"):
+			dst, haveGroups = &st.groups, true
+		default:
+			continue
+		}
+		_, rest, _ := strings.Cut(line, ":")
+		for _, f := range strings.Fields(rest) {
+			n, err := strconv.Atoi(f)
+			if err != nil {
+				return procIDs{}, fmt.Errorf("firecracker: pid %d: bad %s line", pid, strings.SplitN(line, ":", 2)[0])
 			}
-			if len(ids) != 4 {
-				return nil, fmt.Errorf("firecracker: pid %d: bad Uid line", pid)
-			}
-			return ids, nil
+			*dst = append(*dst, n)
+		}
+		if four && len(*dst) != 4 {
+			return procIDs{}, fmt.Errorf("firecracker: pid %d: bad %s line", pid, strings.SplitN(line, ":", 2)[0])
 		}
 	}
-	return nil, fmt.Errorf("firecracker: pid %d has no Uid line", pid)
+	if !haveU || !haveG || !haveGroups {
+		return procIDs{}, fmt.Errorf("firecracker: pid %d has no Uid, Gid or Groups line", pid)
+	}
+	return st, nil
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The provider runs as root and runs or boots what Config names. A path that a user
@@ -131,17 +132,159 @@ func TestCgroupFiles(t *testing.T) {
 	if pids, err := cgroupPIDs(d); err != nil || !slices.Equal(pids, []int{12, 34}) {
 		t.Fatalf("%v %v", pids, err)
 	}
-	if _, err := jailPID(d, 0); err == nil {
-		t.Fatal("two processes accepted")
+}
+
+// fakeProc makes a /proc under a temp dir (procRoot) for the jail check: the cgroup file
+// lists pids, and each pid has an exe link and a status file.
+type fakeProc struct {
+	t      *testing.T
+	cg     string
+	fc     string // the Firecracker file inside the "chroot"
+	jailer string
+}
+
+func newFakeProc(t *testing.T) *fakeProc {
+	t.Helper()
+	d := t.TempDir()
+	old := procRoot
+	procRoot = filepath.Join(d, "proc")
+	t.Cleanup(func() { procRoot = old })
+	f := &fakeProc{t: t, cg: filepath.Join(d, "cg"), fc: filepath.Join(d, "root-firecracker"), jailer: filepath.Join(d, "jailer")}
+	for _, p := range []string{procRoot, f.cg} {
+		mustMkdir(t, p, 0o755)
 	}
-	if err := os.WriteFile(filepath.Join(d, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{f.fc, f.jailer} {
+		if err := os.WriteFile(p, []byte(filepath.Base(p)), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if pid, err := jailPID(d, os.Getuid()); err != nil || pid != os.Getpid() {
+	return f
+}
+
+func (f *fakeProc) pids(pids ...int) {
+	f.t.Helper()
+	var b strings.Builder
+	for _, p := range pids {
+		b.WriteString(strconv.Itoa(p) + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(f.cg, "cgroup.procs"), []byte(b.String()), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// set makes pid run exe with the given ids; groups is the Groups: line.
+func (f *fakeProc) set(pid int, exe string, uid, gid int, groups string) {
+	f.t.Helper()
+	d := filepath.Join(procRoot, strconv.Itoa(pid))
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	link := filepath.Join(d, "exe")
+	_ = os.Remove(link)
+	if err := os.Symlink(exe, link); err != nil {
+		f.t.Fatal(err)
+	}
+	u, g := strconv.Itoa(uid), strconv.Itoa(gid)
+	st := "Name:\tx\nUid:\t" + strings.Repeat(u+"\t", 3) + u + "\nGid:\t" + strings.Repeat(g+"\t", 3) + g + "\nGroups:\t" + groups + "\n"
+	if err := os.WriteFile(filepath.Join(d, "status"), []byte(st), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func shortJailWait(t *testing.T) {
+	t.Helper()
+	old := jailWait
+	jailWait = 300 * time.Millisecond
+	t.Cleanup(func() { jailWait = old })
+}
+
+// The jailer forks the VMM and exits; for a moment the cgroup's one process is the jailer,
+// root, still. The check keeps looking until it is the jail's Firecracker.
+func TestJailPIDWaitsForTheVMM(t *testing.T) {
+	f := newFakeProc(t)
+	f.pids(77)
+	f.set(77, f.jailer, 0, 0, "")
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		f.set(77, f.jailer, 900000, 900000, "") // chrooted and setuid, not yet exec'd
+		time.Sleep(40 * time.Millisecond)
+		f.set(77, f.fc, 900000, 900000, "")
+	}()
+	pid, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+	if err != nil || pid != 77 {
 		t.Fatalf("%d %v", pid, err)
 	}
-	if _, err := jailPID(d, os.Getuid()+1); err == nil {
-		t.Fatal("a process of another uid accepted")
+	// An empty group and a gid-only group list pass too.
+	f.set(77, f.fc, 900000, 900000, "900000 ")
+	if pid, err := jailPID(context.Background(), f.cg, 900000, f.fc); err != nil || pid != 77 {
+		t.Fatalf("%d %v", pid, err)
+	}
+}
+
+// A VMM that stays root is refused, and the message says what was seen.
+func TestJailPIDRefusesARootVMM(t *testing.T) {
+	f := newFakeProc(t)
+	f.pids(77)
+	f.set(77, f.fc, 0, 0, "")
+	_, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+	if err == nil || !strings.Contains(err.Error(), "uids [0 0 0 0], not 900000") || !strings.Contains(err.Error(), f.fc) {
+		t.Fatalf("a root VMM: %v", err)
+	}
+}
+
+// Once the exe is Firecracker the refusal is at once, not at the deadline.
+func TestJailPIDRefusesWrongGidOrGroupsAtOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		gid    int
+		groups string
+	}{"gid": {0, ""}, "other gid": {900001, ""}, "extra group": {900000, "900000 27"}, "root group": {900000, "0"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeProc(t)
+			f.pids(77)
+			f.set(77, f.fc, 900000, c.gid, c.groups)
+			old := jailWait
+			jailWait = time.Minute // a wait to the deadline would fail the test by its time
+			defer func() { jailWait = old }()
+			start := time.Now()
+			_, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+			if err == nil || time.Since(start) > 2*time.Second {
+				t.Fatalf("%v after %v", err, time.Since(start))
+			}
+		})
+	}
+}
+
+func TestJailPIDRefusesTwoProcesses(t *testing.T) {
+	f := newFakeProc(t)
+	f.pids(77, 78)
+	f.set(77, f.fc, 900000, 900000, "")
+	f.set(78, f.fc, 900000, 900000, "")
+	if _, err := jailPID(context.Background(), f.cg, 900000, f.fc); err == nil || !strings.Contains(err.Error(), "2 processes") {
+		t.Fatalf("two processes: %v", err)
+	}
+}
+
+// A process that stays the jailer, or an empty group, is refused at the deadline and the
+// message names what was last seen; a ended context ends the wait too.
+func TestJailPIDDeadline(t *testing.T) {
+	shortJailWait(t)
+	f := newFakeProc(t)
+	f.pids(77)
+	f.set(77, f.jailer, 900000, 900000, "")
+	_, err := jailPID(context.Background(), f.cg, 900000, f.fc)
+	if err == nil || !strings.Contains(err.Error(), "last seen: exe "+f.jailer) {
+		t.Fatalf("a process that stays the jailer: %v", err)
+	}
+	f.pids()
+	if _, err := jailPID(context.Background(), f.cg, 900000, f.fc); err == nil || !strings.Contains(err.Error(), "no process") {
+		t.Fatalf("an empty group: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.pids(77)
+	f.set(77, f.fc, 900000, 900000, "")
+	if _, err := jailPID(ctx, f.cg, 900000, f.fc); err == nil {
+		t.Fatal("an ended context passed the check")
 	}
 }
 

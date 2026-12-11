@@ -788,3 +788,7 @@ RFC 0030's run-lifecycle design (PR #1464) owns the wider lifecycle and is not e
 Built: parentcap.go (`guestLimitMiB`, `checkParentCaps`, `admit`, `checkParentGroup`, `writeParentLimits`), the Config fields and
 validation, the flags, the reason mapping in src/agent/sandboxed.go, docs/agents.md. Tests run on
 the Mac against a fake cgroup directory; not proven on a live host.
+
+## Update 2026-12-11: the jail check waits for the VMM to exec (study 0070)
+
+With `--new-pid-ns` the jailer's parent exits while its child may not yet have chrooted, dropped its ids and exec'd, so the check in `boot` once saw the jailer, root, and refused (run 48717213476). `jailPID` now waits (5 ms steps, bounded by the boot context and 2 s) until the cgroup's one process runs the jail's Firecracker file, then requires all four uids and gids to be the jail's id and the supplementary groups empty or only that id; a mismatch of the running VMM refuses at once and the jail is destroyed; two processes are refused; the deadline error names the exe last seen. TestLive repeats create and destroy 20 times. Built: jail_linux.go (`jailPID`, `jailLook`, `procExe`, `procStatus`, `procRoot`). Not proven live.
