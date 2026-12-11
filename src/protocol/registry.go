@@ -32,6 +32,7 @@ import (
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
+	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -120,6 +121,15 @@ type Options struct {
 	// uses it while the heads of the repositories load after a start (source.Server.Loading),
 	// so the port can open at once. Nil adds nothing.
 	NotReady func() (backend, reason string)
+	// Outcome tells the request record whether the change of a keyed call happened, when
+	// the process that ran it stopped before it was recorded (atlas/rfc/0049, the restart
+	// rule). A service with a natural identity for its change answers from it (for
+	// example "is there an issue for this task"). Nil, or OutcomeUnknown, answers the
+	// repeat operation_outcome_unknown and applies nothing.
+	Outcome func(ctx context.Context, rpc *transcode.Rpc, req proto.Message) (Outcome, proto.Message)
+	// Records is the table of the request record (atlas/rfc/0049). The gateway closes it.
+	// Nil keeps the record in memory: a restart loses it. `ahto serve` gives a stored one.
+	Records record.Table
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -153,8 +163,8 @@ type Gateway struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 
-	requests, calls, global, wrongTokens *limiter // nil when off (atlas/rfc/0032)
-	idem                                 *idempotency
+	requests, calls, global, wrongTokens *limiter     // nil when off (atlas/rfc/0032)
+	rec                                  *recordStore // the stored request record (atlas/rfc/0049)
 
 	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
 	lastTry time.Time
@@ -208,11 +218,19 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
+	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken,
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens: newLimiter(settings.Limits.WrongToken)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	var err error
+	if g.rec, err = openRecords(ctx, opts.Records, settings.Limits.Idempotency, opts.Logger); err != nil {
+		g.cancel()
+		return nil, err
+	}
+	// A plain goroutine, not safego: safego links the restart log, the redactor and the git
+	// package into the light build (+12 MB). pruneEvery recovers its own panic.
+	go g.rec.pruneEvery(g.ctx)
 	g.passthru = g.newPassthrough()
 
 	// The local services run in this process, on a listener that lives in memory. The
@@ -338,6 +356,7 @@ func (g *Gateway) Close() {
 	for _, b := range g.backends {
 		_ = b.conn.Close()
 	}
+	_ = g.rec.close()
 	g.broker.close()
 	if g.passthru != nil {
 		g.passthru.Stop()

@@ -42,6 +42,7 @@ import (
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/record/duck"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/safego"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -285,8 +286,24 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		opts.NamesVisible = m.svc.MayListRepositories
 	}
 	opts.Local = local
+	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for
+	// the task store and the run table); any other gateway keeps it in memory.
+	if cmd.Name == "serve" && cfg.Protocol.Limits.Idempotency.Path == "" {
+		cfg.Protocol.Limits.Idempotency.Path = protocol.RecordPath()
+	}
+	if cmd.Name == "serve" {
+		tbl, err := duck.Open(ctx, cfg.Protocol.Limits.Idempotency.Path, storeLimits(cfg))
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		opts.Records = tbl
+	}
 	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
+		if opts.Records != nil {
+			_ = opts.Records.Close()
+		}
 		closeBack()
 		return nil, nil, nil, err
 	}

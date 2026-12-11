@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/mochi-mqtt/server/v2/packets"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -66,7 +67,7 @@ func TestLimitSettings(t *testing.T) {
 	l := s.Limits
 	if l.Requests != (Rate{PerSecond: DefaultClientRate, Burst: DefaultClientBurst}) || l.Calls != l.Requests ||
 		l.Global != (Rate{PerSecond: DefaultGlobalRate, Burst: DefaultGlobalBurst}) ||
-		l.Idempotency != (Idempotency{TTL: DefaultIdempotencyTTL, MaxBytes: DefaultIdempotencyMax}) {
+		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, MaxKeys: DefaultIdempotencyKeys, MaxKeysPerCaller: DefaultIdempotencyKeys / 4, SettleWindow: DefaultSettleWindow}) {
 		t.Errorf("defaults = %+v", l)
 	}
 	// A field set is kept; only the zero ones are filled.
@@ -79,13 +80,20 @@ func TestLimitSettings(t *testing.T) {
 		t.Errorf("valid limits: %v", errs)
 	}
 	bad := Limits{Requests: Rate{PerSecond: -1, Burst: 1}, Calls: Rate{PerSecond: 1}, Global: Rate{Off: true, PerSecond: -1},
-		Idempotency: Idempotency{TTL: -time.Second}}
+		Idempotency: Idempotency{TTL: Keep(-time.Second), KeyTTL: Keep(-time.Second)}}
+	var forever Idempotency
+	if err := yaml.Unmarshal([]byte("ttl: forever\nkey_ttl: 36h\nsettle_window: 5s"), &forever); err != nil || forever.TTL != Forever || forever.KeyTTL != Keep(36*time.Hour) || forever.SettleWindow != 5*time.Second {
+		t.Errorf("forever: %+v %v", forever, err)
+	}
+	if err := yaml.Unmarshal([]byte("ttl: soon"), &forever); err == nil {
+		t.Error("ttl: soon was accepted")
+	}
 	var all []string
 	for _, err := range bad.validate() {
 		all = append(all, err.Error())
 	}
 	got := strings.Join(all, "\n")
-	for _, want := range []string{"protocol.limits.requests.per_second", "protocol.limits.calls.burst", "protocol.limits.idempotency.ttl", "protocol.limits.idempotency.max_bytes"} {
+	for _, want := range []string{"protocol.limits.requests.per_second", "protocol.limits.calls.burst", "protocol.limits.idempotency.ttl", "protocol.limits.idempotency.key_ttl", "protocol.limits.idempotency.max_bytes"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("validate lacks %q:\n%s", want, got)
 		}
@@ -386,7 +394,13 @@ func TestIdempotencyBatch(t *testing.T) {
 // The store: a key whose call still runs is refused with Aborted, a finished one replays,
 // an answer too large or expired is not kept, and forgotten keys do not pile up.
 func TestIdempotencyClaim(t *testing.T) {
-	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) { testIdempotencyClaim(t, kind) })
+	}
+}
+
+func testIdempotencyClaim(t *testing.T, kind string) {
+	g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
 	rpc, ok := g.Lookup("echo.Say")
 	if !ok {
 		t.Fatal("echo.Say not found")
@@ -399,7 +413,7 @@ func TestIdempotencyClaim(t *testing.T) {
 	req := msg(rpc.Method.Input(), "a")
 	claim := func(key string) (*idemClaim, *dynamicpb.Message, error) {
 		t.Helper()
-		c, replay, err := g.claim(&visit{client: "c", key: key}, SurfaceREST, "", rpc, req)
+		c, replay, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, req)
 		out, _ := replay.(*dynamicpb.Message)
 		return c, out, err
 	}
@@ -417,47 +431,52 @@ func TestIdempotencyClaim(t *testing.T) {
 	}
 
 	v := &visit{client: "c", key: "one"}
-	if c, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); c == nil || err != nil {
+	if c, _, err := g.claim(t.Context(), v, SurfaceJSONRPC, "", "", rpc, req); c == nil || err != nil {
 		t.Fatalf("first call of a request: %v", err)
 	}
-	if _, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); status.Code(err) != codes.InvalidArgument {
+	if _, _, err := g.claim(t.Context(), v, SurfaceJSONRPC, "", "", rpc, req); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("second call of a request: %v", err)
 	}
-	if c, _, err := g.claim(&visit{client: "c", key: "ws"}, SurfaceWS, "", rpc, req); c == nil || err != nil {
+	if c, _, err := g.claim(t.Context(), &visit{client: "c", key: "ws"}, SurfaceWS, "", "", rpc, req); c == nil || err != nil {
 		t.Errorf("a key on a WebSocket call: %v %v", c, err)
 	}
 
-	// Too large: an answer over max_bytes/16 is not kept.
-	g.idem.maxBytes = idempotencyAnswerShare
+	// Too large: an answer over max_bytes/16 is not kept, and the key stays used: a repeat
+	// is answer_expired, never a second apply.
+	g.rec.set.MaxBytes = idempotencyAnswerShare
 	c, _, _ = claim("big")
 	c.finish(msg(rpc.Method.Output(), "echo: more than one byte"))
-	if c, _, err := claim("big"); c == nil || err != nil {
+	if c, _, err := claim("big"); c != nil || reasonOf(err) != ReasonAnswerExpired {
 		t.Errorf("the key of an answer too large: %v %v", c, err)
 	}
-	g.idem.maxBytes = DefaultIdempotencyMax
+	g.rec.set.MaxBytes = DefaultIdempotencyMax
 
-	// Expired: the key is free again.
-	g.idem.ttl = int64(time.Millisecond)
+	// Expired: the answer is gone and the key stays used until key_ttl.
+	g.rec.set.TTL = Keep(time.Millisecond)
 	c, _, _ = claim("old")
 	c.finish(msg(rpc.Method.Output(), "echo: a"))
 	time.Sleep(5 * time.Millisecond)
-	if c, _, err := claim("old"); c == nil || err != nil {
-		t.Errorf("an expired key: %v %v", c, err)
+	if c, _, err := claim("old"); c != nil || reasonOf(err) != ReasonAnswerExpired {
+		t.Errorf("an expired answer: %v %v", c, err)
 	}
-	g.idem.ttl = int64(DefaultIdempotencyTTL)
+	g.rec.set.KeyTTL = Keep(time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	if c, _, err := claim("old"); c == nil || err != nil {
+		t.Errorf("a key past key_ttl: %v %v", c, err)
+	}
+	g.rec.set.TTL, g.rec.set.KeyTTL = Keep(DefaultIdempotencyTTL), Keep(DefaultIdempotencyKey)
 
-	// Keys forgotten behind a live one do not pile up in the order.
-	c, _, _ = claim("live")
-	c.finish(msg(rpc.Method.Output(), "echo: a"))
-	for i := range 5000 {
-		c, _, _ := claim("gone" + string(rune('a'+i%26)) + time.Duration(i).String())
+	// Keys of failed calls leave no row behind.
+	before, err := g.RecordStats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		c, _, _ := claim("gone" + time.Duration(i).String())
 		c.drop()
 	}
-	g.idem.mu.Lock()
-	n, live := len(g.idem.order), len(g.idem.entries)
-	g.idem.mu.Unlock()
-	if n > 2*live+1025 {
-		t.Errorf("%d entries in the order for %d live keys", n, live)
+	if after, err := g.RecordStats(t.Context()); err != nil || after.Rows != before.Rows {
+		t.Errorf("rows %d -> %d after dropped keys: %v", before.Rows, after.Rows, err)
 	}
 }
 
@@ -673,6 +692,63 @@ func TestKeyedMethod(t *testing.T) {
 	} {
 		if got := KeyedMethod(method); got != want {
 			t.Errorf("KeyedMethod(%q) = %v, want %v", method, got, want)
+		}
+	}
+}
+
+// key_ttl shorter than ttl would forget a key while its answer is still kept, and the call
+// could run twice; load refuses it.
+func TestIdempotencyKeyTTLAtLeastTTL(t *testing.T) {
+	for name, tc := range map[string]struct {
+		i  Idempotency
+		ok bool
+	}{
+		"key_ttl below ttl":       {Idempotency{TTL: Keep(48 * time.Hour), KeyTTL: Keep(24 * time.Hour), MaxBytes: 1}, false},
+		"ttl forever, key_ttl 7d": {Idempotency{TTL: Forever, KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: 1}, false},
+		"equal":                   {Idempotency{TTL: Keep(24 * time.Hour), KeyTTL: Keep(24 * time.Hour), MaxBytes: 1}, true},
+		"both forever":            {Idempotency{TTL: Forever, KeyTTL: Forever, MaxBytes: 1}, true},
+		"key_ttl forever":         {Idempotency{TTL: Keep(24 * time.Hour), KeyTTL: Forever, MaxBytes: 1}, true},
+	} {
+		var l Limits
+		l.setDefaults()
+		l.Idempotency = tc.i
+		l.Idempotency.MaxKeys, l.Idempotency.MaxKeysPerCaller = 1, 1
+		errs := l.validate()
+		if (len(errs) == 0) != tc.ok {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	var l Limits
+	l.setDefaults()
+	if errs := l.validate(); len(errs) != 0 {
+		t.Errorf("the defaults: %v", errs)
+	}
+}
+
+func TestIdempotencyMaxKeys(t *testing.T) {
+	var l Limits
+	l.setDefaults()
+	if i := l.Idempotency; i.MaxKeys != DefaultIdempotencyKeys || i.MaxKeysPerCaller != DefaultIdempotencyKeys/4 {
+		t.Errorf("defaults: %d keys, %d a caller", i.MaxKeys, i.MaxKeysPerCaller)
+	}
+	for name, tc := range map[string]struct {
+		keys, caller int64
+		ok           bool
+	}{
+		"share follows a lowered cap": {100, 0, true},
+		"share equal to the cap":      {100, 100, true},
+		"share over the cap":          {100, 101, false},
+		"negative cap":                {-1, 0, false},
+		"negative share":              {100, -1, false},
+	} {
+		var l Limits
+		l.Idempotency.MaxKeys, l.Idempotency.MaxKeysPerCaller = tc.keys, tc.caller
+		l.setDefaults()
+		if errs := l.validate(); (len(errs) == 0) != tc.ok {
+			t.Errorf("%s: %v", name, errs)
+		}
+		if tc.keys == 100 && tc.caller == 0 && l.Idempotency.MaxKeysPerCaller != 25 {
+			t.Errorf("%s: share %d, want 25", name, l.Idempotency.MaxKeysPerCaller)
 		}
 	}
 }

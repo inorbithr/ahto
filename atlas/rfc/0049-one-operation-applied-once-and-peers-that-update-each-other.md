@@ -169,8 +169,8 @@ each.
 
 | State | How a row gets there | How it leaves | A retry gets |
 |---|---|---|---|
-| absent | never claimed, or `key_ttl` passed, or the call failed and the claim was dropped, or a stale `pending` row was found not applied | claim | the call runs as new |
-| `pending` | the claim, written before the service runs | `done` when the call succeeded and its change is committed; dropped when the call failed; found stale after a restart (below) | wait up to the short window, then `operation_in_progress` with a retry hint |
+| absent | never claimed, or `key_ttl` passed, or the call was refused before it acted and the claim was dropped (see "When a failed call frees its key"), or a stale `pending` row was found not applied | claim | the call runs as new |
+| `pending` | the claim, written before the service runs | `done` when the call succeeded and its change is committed; dropped when the service refused it before acting; kept, and answered `operation_outcome_unknown`, when it ended any other way; found stale after a restart (below) | wait up to the short window, then `operation_in_progress` with a retry hint |
 | `done` | settle: the answer is written, with the change in one transaction where the handle is shared | `expired` when `ttl` passes or `max_bytes` evicts the answer | the first answer, `replayed` |
 | `stale` | a `pending` row whose boot epoch is not the current one (the restart rule, below) | `done` when the service says the change happened; `absent` when it says it did not; stays `stale` when it cannot tell | inside the settle window, `operation_in_progress` with a retry hint; after it, the service is asked; if it cannot tell, `operation_outcome_unknown` (proposed) |
 | `expired` | the answer is gone, the row stays (the key-used fact) | absent, when `key_ttl` passes | `answer_expired` (proposed); never a second apply; a different request is `operation_id_reused` |
@@ -180,7 +180,8 @@ stateDiagram-v2
   [*] --> absent
   absent --> pending: claim
   pending --> done: settled, change committed
-  pending --> absent: call failed, claim dropped
+  pending --> absent: refused before acting, claim dropped
+  pending --> pending: ended with an unknown outcome, kept (outcome_unknown)
   pending --> stale: restart (boot epoch differs)
   stale --> done: service says it happened
   stale --> absent: service says it did not happen
@@ -238,7 +239,99 @@ of the write token the call presented (`Caller.WriteToken`, `invoke.go:75`). Cal
 present different tokens no longer share keys. What remains shared: callers behind one
 address who present the same token (a gateway has one configured `protocol.write_token`,
 `src/protocol/config.go:79`) still share keys; the answer for that case is sign-in, which
-adds the person to the scope. This is stated in the docs of the setting.
+adds the person to the scope. A rotated token is a new scope (a key sent again with the new
+token runs as new). Callers that send no token (loopback, sign-in off) share one scope. The
+HMAC value sits in the same database file as the scope hashes (`request_meta`), so a reader of
+the file can test guessed tokens against the scopes: a configured token must be long and
+random (128 bits or more). This is stated in docs/gateway.md.
+
+#### Reclaiming a stale row
+
+When the service says a stale row's change did not happen, the retry reclaims the row: one
+conditional write (`Table.Reclaim`: pending and `boot_epoch` not this epoch) that reports
+whether it won. Of two retries that reclaim at once, exactly one wins and runs the write;
+the other gets `Aborted` ("the same request is still running"). A row this process already
+reclaimed cannot be reclaimed again, so a retry that arrives while the reclaimed call runs
+is `Aborted` too. The memory table applies the same rule under its lock. Tests:
+`TestRecordReclaimOnce` (both tables).
+
+#### When a failed call frees its key
+
+A key is freed (the row dropped) only by a code that proves the service changed nothing:
+`InvalidArgument`, `NotFound`, `PermissionDenied`, `FailedPrecondition`, `Unauthenticated`,
+`ResourceExhausted`, and any answer that carries a RetryInfo. Every other ending (a deadline,
+a caller who left, `Unavailable`, `Internal`, `Unknown`, a call never read to the end, a
+recheck that cut the call) may have applied the change: the row stays `pending` and a repeat
+is `operation_outcome_unknown` until `key_ttl`, never a second apply, and not "in progress"
+(the call is over). The mark lives in memory; after a restart the row is stale and the
+restart rule gives the same answer. Test: `TestRecordKeepsKeyOfCallWithUnknownOutcome`.
+
+Two cases sit beside the codes. A call that failed before anything reached the backend
+(`NewStream` or `SendMsg` returned an error) frees its key whatever the error code, because
+the backend never saw it (`TestRecordUnsentCallFreesKey`). A call that went well but whose
+row could not be settled (a table error, or the gateway's context ended right after the row
+was written) keeps the key as lost: the change is there, so a repeat is
+`operation_outcome_unknown`, never `Aborted` for ever (`TestRecordFinishLosesRowOnSettleError`).
+
+#### The row cap
+
+The cap is a setting, `protocol.limits.idempotency.max_keys`, default 1,000,000 rows. A first
+cap of 100,000 was a constant and was wrong: the CLI sends a key on every write, so with
+`key_ttl` forever the gateway would refuse every keyed write for good after 100,000 writes, and
+with 7 days a busy CI (10 writes a minute) or one caller could lock every CLI write out for
+days. The default is sized from the row's measured disk cost: 341 bytes a row at 50,000 rows
+(17 MB file, 2026-12-11, `TestRowDiskCost` in `src/protocol/record/duck`), so about 340 MB a
+million keys, plus up to `max_bytes` (64 MiB) of kept answers. That is 1,000,000 keys for about
+340 MB; raise it to 10,000,000 for about 3.4 GB.
+
+A row inside `key_ttl` is never evicted for a newcomer: it is the fact that stops a second
+apply, and one writer must not be able to flush another caller's keys. At the cap the record
+first removes rows past `key_ttl` (the hourly prune's rule), and if it is still full a call
+with a NEW key is refused with `ResourceExhausted`; keys it already knows keep replaying.
+With `key_ttl` forever no row ever passes it, so at the cap new keyed writes are refused
+until the cap is raised (`max_keys`) or `key_ttl` is set to a duration; the refusal says the
+record never clears and names `max_keys`, and the gateway logs a warning at start for
+`key_ttl` forever (the cap is always finite). The prune a full record runs to make room
+(two deletes and two counts under the record's lock) runs at most once a minute while the
+record stays full, so a burst of refused calls does not repeat it (`TestRecordFullPrunesOncePerMinute`,
+`TestRecordFullForever`).
+
+One caller cannot fill the record. Each row carries its caller: the signed-in person, else
+the client address, as a keyed hash (the table holds neither). A caller may hold at most
+`protocol.limits.idempotency.max_keys_per_caller` rows, default a quarter of `max_keys`
+(never above it); a caller over it is refused with `ResourceExhausted` and others are not
+touched. Keys it already holds keep replaying.
+
+The record logs one warning when its rows pass 80 percent of `max_keys` (again only after it
+fell under and passed again), and `Gateway.RecordStats` carries `MaxKeys` and `NearFull`.
+
+`ttl` must not exceed `key_ttl` (checked at load); `max_keys` must be above 0 and
+`max_keys_per_caller` between 1 and `max_keys`. Tests: `TestRecordFullRefusesNewKeys`,
+`TestRecordCallerShare`, `TestRecordNearFullWarns`, `TestIdempotencyKeyTTLAtLeastTTL`.
+
+The lost set (`recordStore.lost`, the calls of this process that ended with an unknown
+outcome) is bounded: the table's prune keeps every pending row of the running process, so
+`prune` also deletes the lost rows past `key_ttl` and forgets their scopes
+(`TestRecordPrunesLostRows`; before 2026-12-11 they were never pruned). After a restart a lost
+row is a pending row of an older epoch, so a repeat is `operation_outcome_unknown` after the
+settle window (`TestRecordLostRowSurvivesRestart`).
+
+#### Known limits
+
+Written down, not fixed in chunk 2:
+
+- The scope holds the client address. A signed-in person who retries from another address
+  (a phone moving between networks) has a new scope, so the retry runs as new. The person
+  alone cannot replace the address in the scope without letting two sessions of one person
+  share keys; that is a decision for a later chunk.
+- `refusedBeforeEffect` trusts a backend that answers `FailedPrecondition` or
+  `ResourceExhausted` to mean it changed nothing. A backend that answers one of them after it
+  acted frees the key and a retry runs twice. Every service in this repository follows the
+  rule; a service from outside must too.
+- The key that hashes the write token and the caller sits in the same database file as the
+  rows (`request_meta`), so a reader of the file can test guessed tokens against the scopes.
+- Callers on loopback without a signed-in person all have the client address `127.0.0.1`, so
+  they share one caller bucket (`max_keys_per_caller`) and one scope per key.
 
 #### What the table holds
 
@@ -250,7 +343,7 @@ adds the person to the scope. This is stated in the docs of the setting.
   peer and never part of a backup bundle (the rule of ADR 0074, repeated here so the RFC
   stands alone).
 - With `forever` the size cap still applies to answers (oldest first); the key-used rows are
-  kept.
+  kept, and a full record refuses new keys.
 
 #### Order of checks, and what a replay costs
 
@@ -791,6 +884,63 @@ client work.
   and the limits. B2 keeps the refusing check and adds a separate warning field. B3 gains
   two guard rails. Chunk notes and a Migration section added. Items not decided by the owner
   are listed in one table.
+- 2026-12-11: chunk 2 built (PR for branch feat/idempotency-stored-record, a draft). The in-memory
+  map `idempotency.entries` is gone; `request_records` (goose migration 00017, with `request_meta`
+  for the token-hash key) is the only truth, with no cache in front of it. Code:
+  `src/protocol/records.go` (claim, settle, restart rule, prune), settings in
+  `src/protocol/limit.go`. Built as written: boot epoch (random 128 bits, in memory), settle window
+  (30 s), `pending`/`done`/`stale`/`expired` read from one row, `operation_outcome_unknown` and
+  `answer_expired` (both FailedPrecondition, reason in ErrorInfo), `ttl` and `key_ttl` (7 days) with
+  `forever`, `max_bytes` evicting answers oldest first and keeping the key rows, a keyed HMAC of
+  the write token in the scope when sign-in is off, `claim` refusing any rpc `keyed()` excludes,
+  a row cap (`max_keys`) that refuses new keys (no row inside `key_ttl` is evicted), auth before the key lookup
+  (unchanged order). Decided while building, and not in the text above: (1) the handle. The
+  record is its own DuckDB file, `protocol/requests.duckdb` in the data folder, opened by
+  `ahto serve` only (as the task store and run table are); every other gateway keeps it in an
+  in-memory DuckDB, so there is one code path. No service writes through that handle, so every
+  keyed rpc takes the pending-then-settle half of the crash rule and none joins a transaction.
+  The "one transaction" half is not built, and the table of which rpcs join it is empty by
+  construction; it needs a service to share the handle, which is a later change per service.
+  (2) The service's word after a restart is a hook, `Options.Outcome`; no service registers one
+  yet, so today every stale row after the settle window is `operation_outcome_unknown`. (3) An
+  answer too large to keep now leaves the key used (a repeat is `answer_expired`) where the
+  in-memory map forgot it and let the call run again. (4) Not built here: the size report in
+  `GetInfo` (needs a proto change; `Gateway.RecordStats` and the open-time row count are the
+  data for it) and the wait-then-in-progress of A3 (a running call still answers `aborted`
+  at once; chunk 3). Migration as written: a data folder with no record starts empty; the table
+  is added to every store file because the stores share one migration set, and only the
+  gateway's file uses it.
+- 2026-12-11 (security read, hold): fixed in the chunk 2 PR. (1) A call that ended with an
+  unknown outcome keeps its row and a repeat is `operation_outcome_unknown`; only the codes in
+  "When a failed call frees its key" free it. (2) `trimRows` and `TrimDone` are gone: no row is
+  evicted inside `key_ttl`; a full record refuses new keys with `ResourceExhausted` (see "The row
+  cap"). (3) `key_ttl >= ttl` is checked at load. (4, 5) docs: the HMAC key shares the database
+  file, a rotated token is a new scope, token-less callers share one scope. (6) concurrent
+  same-key test; `function.Test` is excluded because its proto says `NO_SIDE_EFFECTS`
+  (`proto/ahto/function/v1/service.proto:107`), `ReadOnly` reads that (`mcp.go:384`), and
+  `keyed` requires `!ReadOnly` (`limit.go`), so `claim` never writes a row for it
+  (`TestFunctionTestIsNeverKeyed`). Migration 00017 was run on a populated database in
+  `TestMigration00017OnPopulatedDatabase` (`src/runs/migrate_test.go`): down to version 16, a
+  run inserted, up to 17, the run intact and the two tables empty, down with a row, up again.
+- 2026-12-11 (re-read of fix 2): a constant cap of 100,000 opened a lockout (see "The row cap").
+  Now `max_keys` (default 1,000,000, about 340 MB measured), a per-caller share
+  (`max_keys_per_caller`), an 80 percent warning and `RecordStats.NearFull`, lost rows pruned
+  past `key_ttl`, a restart test for a lost row. Migration 00017 gained the `caller` column
+  (it had not shipped).
+- 2026-12-11 (third independent read, hold): fixed in the chunk 2 PR. (1) Double apply: `Reclaim`
+  is conditional on another epoch and reports whether it won; the loser is `Aborted`; the same
+  rule in the memory table (see "Reclaiming a stale row"). (2) A full record prunes at most
+  once a minute. (3) The full message with `key_ttl` forever says the record never clears and
+  names `max_keys`; a start-up warning; the loopback bucket is documented. (4) A settle error
+  loses the row. (5) A call that never reached the backend frees its key. (6) A test that
+  `key_ttl` below `ttl` is refused at load. (7) Known limits written down.
+- 2026-12-11 (later): CI of the chunk 2 PR failed: `src/protocol` imported `src/adapters/duckdb`,
+  which pulled DuckDB into the light build (`mise run build:light` guard, atlas/studies/0052).
+  Fix: `src/protocol` has no DuckDB. `src/protocol/record` holds the `Table` interface (rows
+  only; the rules stay in `src/protocol/records.go`) and `record.NewMemory`; the stored table is
+  `src/protocol/record/duck`, opened by `ahto serve` and injected as `Options.Records`. Light,
+  and any gateway given none, keeps the record in memory: a restart loses it. The tests run the
+  same rules over both tables.
 - 2026-12-11: security read, docs only. B1 binds the network into the operation: hash v2 and
   the person's signed bytes v2 carry the network id, v1 operations are never imported into
   another network, and the receipt refuses `wrong_network` right after the size caps and the

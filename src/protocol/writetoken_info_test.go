@@ -17,7 +17,7 @@ import (
 
 const (
 	infoToken = "info-write-token-0123456789"
-	say       = `{"text":"x"}`
+	sayBody   = `{"text":"x"}`
 )
 
 // GetInfo.writes_need_token follows the one condition the write check uses
@@ -98,15 +98,15 @@ func TestWriteTokenInvalidVsRequiredGRPC(t *testing.T) {
 // The same two reasons over HTTP/JSON.
 func TestWriteTokenInvalidVsRequiredHTTP(t *testing.T) {
 	_, url := serveWith(t, Settings{WriteToken: infoToken}, Options{Local: []Local{echo(t, "echo")}})
-	code, _, body := send(t, "POST", url+"/v1/echo/say", say)
+	code, _, body := send(t, "POST", url+"/v1/echo/say", sayBody)
 	if code != http.StatusForbidden || !strings.Contains(body, `"reason":"write_token_required"`) {
 		t.Errorf("none sent: %d %s", code, body)
 	}
-	code, _, body = send(t, "POST", url+"/v1/echo/say", say, WriteHeader, "guess")
+	code, _, body = send(t, "POST", url+"/v1/echo/say", sayBody, WriteHeader, "guess")
 	if code != http.StatusForbidden || !strings.Contains(body, `"reason":"write_token_invalid"`) || strings.Contains(body, "guess") {
 		t.Errorf("wrong: %d %s", code, body)
 	}
-	if code, _, body = send(t, "POST", url+"/v1/echo/say", say, WriteHeader, infoToken); code != 200 {
+	if code, _, body = send(t, "POST", url+"/v1/echo/say", sayBody, WriteHeader, infoToken); code != 200 {
 		t.Errorf("right: %d %s", code, body)
 	}
 }
@@ -134,7 +134,7 @@ func TestWriteTokenWrongAttemptLimit(t *testing.T) {
 	_, url := serveWith(t, Settings{AllowRemote: true, Listen: "0.0.0.0:1", WriteToken: infoToken,
 		Limits: Limits{WrongToken: Rate{PerSecond: 0.01, Burst: 3}}}, Options{Local: []Local{echo(t, "echo")}})
 	post := func(ip, token string) (int, http.Header, string) {
-		return send(t, "POST", url+"/v1/echo/say", say, proxied, ip, WriteHeader, token)
+		return send(t, "POST", url+"/v1/echo/say", sayBody, proxied, ip, WriteHeader, token)
 	}
 	for i := range 3 {
 		if code, _, body := post("203.0.113.9", "guess"); code != http.StatusForbidden || !strings.Contains(body, "write_token_invalid") {
@@ -166,19 +166,19 @@ func TestWriteTokenCorrectNeverConsumes(t *testing.T) {
 	t.Run("http", func(t *testing.T) {
 		_, url := serveWith(t, s, opts())
 		for range 30 {
-			if code, _, body := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, infoToken); code != 200 {
+			if code, _, body := send(t, "POST", url+"/v1/echo/say", sayBody, proxied, "203.0.113.9", WriteHeader, infoToken); code != 200 {
 				t.Fatalf("correct: %d %s", code, body)
 			}
 		}
 		for i := range 5 {
-			if code, _, _ := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, "guess"); code != http.StatusForbidden {
+			if code, _, _ := send(t, "POST", url+"/v1/echo/say", sayBody, proxied, "203.0.113.9", WriteHeader, "guess"); code != http.StatusForbidden {
 				t.Fatalf("wrong %d: %d, want 403", i, code)
 			}
 		}
-		if code, h, _ := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, "guess"); code != http.StatusTooManyRequests || h.Get("Retry-After") == "" {
+		if code, h, _ := send(t, "POST", url+"/v1/echo/say", sayBody, proxied, "203.0.113.9", WriteHeader, "guess"); code != http.StatusTooManyRequests || h.Get("Retry-After") == "" {
 			t.Errorf("6th wrong: %d %q, want 429 with Retry-After", code, h.Get("Retry-After"))
 		}
-		if code, _, _ := send(t, "POST", url+"/v1/echo/say", say, proxied, "203.0.113.9", WriteHeader, infoToken); code != 200 {
+		if code, _, _ := send(t, "POST", url+"/v1/echo/say", sayBody, proxied, "203.0.113.9", WriteHeader, infoToken); code != 200 {
 			t.Errorf("correct after the limit: %d", code)
 		}
 	})
