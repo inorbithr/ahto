@@ -17,8 +17,9 @@ others hold. The owner decided on 2026-12-12 that history is private to the pers
 
 ## Decision
 
-1. The owner is the person `Authorize` returns (`local` with identity off, behind the write
-   token). A session is created private; the client cannot set owner or visibility.
+1. The owner is the person `Authorize` returns (with identity off, the reserved owner kind
+   `local`, behind a token checked on every call, reads included; an empty person is refused with
+   identity on). A session is created private; the client cannot set owner or visibility.
 2. The store enforces it, not the gateway grant: every method of `src/inspect` takes the acting
    person, and the owner check is in the store, so an admin passes the gateway and still gets
    `NOT_FOUND`. Not-found and not-allowed look the same.
@@ -29,7 +30,9 @@ others hold. The owner decided on 2026-12-12 that history is private to the pers
 5. No admin override in v1, no break-glass path. An admin reads `GetInspectStatus` (counts,
    bytes, retention, shared-session metadata). A later break-glass path needs notice to the
    person, an audit record and a legal review first.
-6. The capability answer says `private_visibility: true` only while the owner check is live.
+6. Never offered on MCP, GraphQL or `Call`, by a code rule and not by config. No owner's data is
+   evicted for another's writes.
+7. The capability answer says `private_visibility: true` only while the owner check is live.
 
 ## Alternatives rejected
 

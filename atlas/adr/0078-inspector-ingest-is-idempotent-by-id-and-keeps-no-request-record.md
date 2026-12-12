@@ -21,8 +21,9 @@ summary: "The Inspector history rpcs are made safe to retry by their own ids (pr
 
 1. Ingest is idempotent by those ids. A repeated session, event or part is counted as a
    duplicate and changes nothing.
-2. The ingest rpcs are sent without an `Idempotency-Key` and the gateway does not fingerprint a
-   body it has no key for; a key sent anyway is ignored and no answer is stored.
+2. Every inspect rpc carries the `(ahto.base.v1.tool) secret` hint, so `keyrule` never keys it,
+   no replay store keeps an answer and the call log keeps no argument or result (read
+   2026-12-12: without the hint a batch would be keyed by rule). A key sent anyway stores nothing.
 3. The store is its own file, `inspect/inspect.duckdb`, 0600 in a 0700 folder; it is not in the
    backup bundle, not synced to a peer, not exported, and the service writes no id, line, title,
    digest or body to ahto's logs.

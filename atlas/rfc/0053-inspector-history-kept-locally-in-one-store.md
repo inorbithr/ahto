@@ -23,16 +23,22 @@ why the store is ahto's.
 ## Questions for the owner (answer first; each has a one-line recommendation)
 
 1. **Identity off (the single-user default): is it private?** With sign-in off nobody is a
-   person, so there is no owner to read as. Recommend: the owner is the fixed name `local`;
-   reads and writes both need the gateway's write token (RFC 0035), and the capability answer
-   says `private_visibility: true` only then. With identity on the owner is the signed-in
-   person and no token is needed.
+   person, so there is no owner to read as. Recommend: the owner is a reserved
+   owner of kind `local` (not the string "local", which a member could be named); every call,
+   reads included, needs the gateway's write token, checked by this service itself. Today the
+   gateway asks for the token only on writes and only with `protocol.allow_remote` set
+   (`WritesNeedToken`, `src/protocol/invoke.go`), so the existing rule is not enough (finding
+   S1). With no token set ahto makes one when history is first turned on and keeps it in a 0600
+   file in the 0700 `inspect/` folder; the capability answer says `private_visibility: true`
+   only with a token in force. With identity on the owner is the signed-in person and no token
+   is needed.
 2. **A grant for one's own history?** Recommend none: any signed-in person writes, reads,
    shares and forgets their own history (the existing `session` need, RFC 0047), because the
    store only serves them their own rows. The first draft said admin; that is withdrawn.
 3. **Cap per owner or for the store?** Recommend 2 GB per owner (as asked) plus a store
-   ceiling `inspect.max_total_bytes` (default 8 GB); at the ceiling the oldest conversation of
-   the largest owner goes first.
+   ceiling `inspect.max_total_bytes` (default 8 GB); at the ceiling new
+   writes are refused with `RESOURCE_EXHAUSTED` (`store_full`); no owner's data is ever evicted
+   because of another owner (finding S9). Each owner's own 2 GB cap drops that owner's oldest.
 4. **Dedupe across members?** Recommend no: a part is stored once per owner. A shared pool
    would tell one member that another holds the same text.
 5. **Encryption at rest.** The API keeps members apart; whoever runs the machine, or root, can
@@ -41,7 +47,8 @@ why the store is ahto's.
 6. **Parts inside the one DuckDB file or as files beside it?** Recommend inside: one
    transaction, no orphan files.
 7. **Refuse a part the secret scanner flags, or store it?** Recommend refuse (a part is never
-   rewritten, its hash must stay exact) and report which row lost it.
+   rewritten, its hash must stay exact), keep the event with that slot marked withheld, and
+   report which row lost it. The scanner is the existing `src/secscan` (`Scan(path, data)`).
 8. **May zero-copy ingest alias the request buffer?** Recommend yes: the protobuf alias-buffer
    unmarshal for this one rpc, with a test that no slice outlives the call.
 9. **Keyframe every 64th request** for the part-list delta. Recommend 64 until the read bench
@@ -50,6 +57,16 @@ why the store is ahto's.
     APFS snapshots and Time Machine are out of reach.
 11. **Name.** "history" is already git history in ahto (`ListHistory`, `src/bench/history`).
     Recommend `inspect` in every name.
+
+12. **Identity turned on after `local` history exists: who gets it?** Recommend nobody: it is
+    sealed (no rpc reads it), counted for the admin as bytes, and removed by `ahto inspect
+    forget --local` with the token, or by retention.
+13. **A removed or revoked member's history.** Recommend no one inherits and no one reads it; it
+    ages out at 30 days; an admin may delete it earlier (delete only, never read).
+14. **Which credentials count as the person?** Recommend an interactive sign-in session only;
+    a scoped or tool credential of that person is refused on every inspect rpc.
+15. **Forget one: compaction at once or within a minute?** Recommend within 60 s, coalesced,
+    with `purge: true` meaning at once; the response says which.
 
 Decided by the owner, not asked again: private by default, per-session sharing, no admin
 override in v1 (a break-glass path with notice to the person and an audit record is designed
@@ -101,8 +118,12 @@ Checked in `src/protocol/record/duck/duck.go` and ADR 0074: the record keeps one
 masked prompts) that is a second hash and a second stored copy of private text, in a table that
 is in the lake and in backups, for a result that ids already give. Every object has a client id
 (session id, event id and position, part sha256), so primary keys make a replay a no-op. The
-gateway fingerprints only when a key is present; the ingest rpcs are sent without one and a key
-sent anyway is ignored (step 1 test). This also keeps private bodies out of a table that the
+gateway keys every unary write by rule (`keyrule.Rpc`: not read-only, not secret), so
+`PutInspectBatch` would be keyed unless it is marked. Every `InspectService` rpc therefore
+carries the `(ahto.base.v1.tool) secret` hint: `keyrule.Secret` keeps it out of the keyed
+table, no replay store keeps its answer, and the call log keeps none of its arguments or
+result. `HasInspectParts` (a POST that changes nothing) is marked `NO_SIDE_EFFECTS`. Step 1
+test: `KeyedMethods()` holds no inspect rpc, and a key sent anyway stores no record (finding S2). This also keeps private bodies out of a table that the
 privacy rules would otherwise have to cover.
 
 ## Design
@@ -150,8 +171,8 @@ after it drops or forgets a session.
 ### Service, methods, messages, fields (ADR 0004 conventions)
 
 New `proto/ahto/inspect/v1/inspect.proto`, `package ahto.inspect.v1`, `service InspectService`.
-Like the tap it refuses on a non-loopback gateway, is not offered to MCP, and is listed in
-`GetInfo.denied_rpcs` there. "Need" is the existing need of RFC 0047: `session` (any signed-in
+Like the tap it refuses on a non-loopback gateway and is not offered to MCP, GraphQL or `Call`
+(a code rule, not the config policy; see the read paths table). "Need" is the existing need of RFC 0047: `session` (any signed-in
 person; with identity off the write token, question 1) or `admin`. Every rpc below except the
 admin ones runs as the owner and sees only the owner's sessions plus sessions shared with them.
 
@@ -191,8 +212,10 @@ batch sent twice, in any split, leaves the same store (ADR 0078). Sharing and un
 idempotent by value.
 
 Limits (memory stays flat): a batch is at most 8 MiB on the wire, 512 events, 256 parts; a part
-at most 16 MiB raw; `line` at most 256 B (cut after masking); one writer goroutine with a queue
-of 4 batches. A full queue answers `RESOURCE_EXHAUSTED` with `retry_after_ms`; ahto buffers
+at most 4 MiB raw (a part larger than the batch cap could never arrive; the client splits);
+`title` at most 256 B and `client` at most 64 B, both masked like `line`; `line` at most 256 B (cut after masking); one writer goroutine; the queue is fair per owner (one batch waiting per owner, 4 in all), so
+one member cannot fill it and starve the rest; at most 4 request bodies are read at once, which
+fixes the 8 MiB buffers in the memory figure; at most 4 part reads decompress at once. A full queue answers `RESOURCE_EXHAUSTED` with `retry_after_ms`; ahto buffers
 nothing beyond it, and the client writes its own gap row (RFC 0007).
 
 ### Ingest path (zero copy, hash once, compress once)
@@ -203,7 +226,7 @@ nothing beyond it, and the client writes its own gap row (RFC 0007).
    in the owner's `inspect_parts` is skipped without reading `data`: a duplicate costs one probe.
 3. A new part is hashed once (sha256 over the slice) and compared with `digest`; mismatch is
    rejected. Then once through the secret scanner (read-only, same slice, no allocation), then
-   compressed once into a pooled buffer (zstd level 3, `EncodeAll`, checksum on). No
+   compressed once into a pooled buffer (parts over 1 MiB are scanned in windows; the scan cost at 4 MiB is a bench, unproven) (zstd level 3, `EncodeAll`, checksum on). No
    decode-then-encode.
 4. The writer appends rows and parts in one transaction through the DuckDB appender; a batch is
    one transaction, so a crash leaves a whole batch or none.
@@ -228,14 +251,14 @@ sharee, one `inspect_shares` probe), no allocation on a pass, and no lock beyond
   512; at least 150 MB/s of new part bytes compressed on one core; a duplicate part at least 1
   million probes/s. Steady load is tens of rows per second; the targets protect the gateway
   from a burst.
-- Memory: DuckDB `memory_limit` 256 MiB, queue 4 x 8 MiB = 32 MiB, pooled encoder buffers 2 x 16
-  MiB, a part index of 400,000 parts about 40 MB. About 350 MiB, set by config, not by the number
+- Memory: DuckDB `memory_limit` 256 MiB, queue 4 x 8 MiB = 32 MiB, pooled encoder buffers 2 x 4
+  MiB, request bodies 4 x 8 MiB, a part index of 400,000 parts about 40 MB. About 400 MiB, set by config, not by the number
   of sessions or owners.
 - Retention sweeper. Every 10 minutes (`tick.Every`) and after an ingest that moved an owner's
   live bytes past 95% of the cap: one `DELETE` of sessions whose `last_event` is older than 30
   days, then, while an owner's `bytes_live` exceeds the cap, that owner's oldest session, then one
-  orphan anti-join per owner touched. `bytes_live` per owner is an in-memory counter (one
-  `SUM(stored_size) GROUP BY owner_no` at open), so the common sweep is two indexed range probes.
+  orphan anti-join per owner touched. `bytes_live` per owner (parts plus an estimate of 550 B per event row, so a session of tiny
+  rows still counts) is an in-memory counter (one aggregate per owner at open), so the common sweep is two indexed range probes.
   Worst case (10 sessions, 400,000 parts): tens of milliseconds, in one transaction on the writer
   goroutine, so ingest waits and never fails. Target: a sweep under 200 ms at 2 GB.
 
@@ -244,10 +267,19 @@ sharee, one `inspect_shares` probe), no allocation on a pass, and no lock beyond
 - `ForgetInspectSession`: delete the session's events, event-part rows, shares and session in one
   transaction, then the owner's orphan anti-join, then `CHECKPOINT`. DuckDB reuses freed blocks
   but does not shrink the file, so the bytes stay on disk until overwritten. Hence a compaction
-  runs when free space passes 25% of the file or `purge` is true: `ATTACH` a new 0600 file, `COPY
+  runs within 60 s of a forget (coalesced), when free space passes 25% of the file, or at once
+  when `purge` is true (question 15): `ATTACH` a new 0600 file, `COPY
   FROM DATABASE`, fsync, rename over the old, delete the old file and WAL. O(live bytes) I/O
   (about 10 to 20 s at 2 GB on an SSD); writes get `UNAVAILABLE` with `retry_after_ms`, reads are
   served from the old file until the rename.
+- Forget one while the client still sends: a tombstone `(owner_no, id, forgotten_at)` with no
+  content is kept for 24 hours and a batch event of that session with `at` before it is rejected,
+  so a client replay does not bring the session back (finding S7).
+- A part is forgotten with the last session of the same owner that references it; one still
+  referenced by another live session stays, and the response counts only what was freed.
+- DuckDB's spill folder (`temp_directory`) is set inside the 0700 `inspect/` folder and emptied at
+  open and close, since a spill holds plaintext parts; a half-written compaction file is deleted
+  at open (finding S7).
 - `ForgetInspectAll`: removes every row of the caller's owner (sessions, shares, events,
   event-parts, parts), then compacts as above (`purge` implied). When the caller is the only
   owner in the file (the identity-off case, or a one-person ahto) it closes the handle, deletes
@@ -279,7 +311,9 @@ sharee, one `inspect_shares` probe), no allocation on a pass, and no lock beyond
   | Path | Closed by |
   |---|---|
   | RPC and REST (`InspectService`) | owner check in the store on every method; `NOT_FOUND` for others; admin passes the gateway's check but not the store's |
-  | MCP tools | the service is not offered to MCP and is in `denied_rpcs`; a catalog test fails if any `inspect` rpc has an MCP tool |
+  | MCP tools, GraphQL, WebSocket, the generic `Call` | MCP is allow-all by default (`buildMCP` reads `protocol.mcp` policy) and GraphQL is built from the same table, and `denied_rpcs` (`protocol.rpcs`) removes an rpc from every surface, REST included, so it cannot serve here. Instead a code rule skips the inspect service in `buildMCP`, `buildGraphQL`, the direct entries and `Call`, whatever the config says; a catalog test fails if any inspect rpc has an MCP tool, a GraphQL field or a `Call` route (finding S3) |
+  | `GetInspectPart` by a sharee | the digest must be referenced by the named, shared session; a digest the owner holds elsewhere answers `NOT_FOUND` (finding S6) |
+  | `src/debug/agent.go` agent session views, `agenttap` ring | no code path reads the inspect store; a test greps the package imports (finding S3) |
   | ahto's own handoff, Improver, evals, search | they have no access: the store's API has no call without a person, and no internal consumer is written in v1 (their later use is by the owner's own session only, a separate RFC) |
   | Search and indexes (`src/query`, parsers, source search) | the file is never attached to the lake or the query service; a test lists the attached databases; the source indexes read git, never this folder |
   | Call log, tap, OTLP, debug store, `GetNodeStats` | no ids, lines, titles, digests or bytes; counts only; the REST path (which holds a session id) is logged as the rpc name, a test plants a canary in the id |
@@ -295,14 +329,20 @@ sharee, one `inspect_shares` probe), no allocation on a pass, and no lock beyond
   the host's bridge address as peer, so inside one the store is allowed only when the published
   port is bound to the host's loopback and `inspect.container_peer` names the bridge subnet;
   otherwise it refuses. This container rule is unproven (step 2).
-- Capability honesty. `private_visibility` is true only when the owner check is live: identity on
-  with a person on the call, or identity off and the write token required for reads. Otherwise
-  false, so the client keeps history off.
+- Capability honesty. `private_visibility` is true only when all hold: the owner check is live;
+  identity is on with a person on the call, or off with the token required on every call; the
+  folder is 0700 and the file 0600 as read back at open; the gateway is loopback. Otherwise
+  false, so the client keeps history off. The same call, made by a client that sent no token with
+  identity off, answers `write_token_required` and nothing else.
+- The empty person. `Authorize` returns "" for identity off and for a public visitor; the store
+  refuses an empty person when identity is on, and `local` is a kind, not a name (finding S4).
 - Never in ahto's logs. The service logs, at debug, only the rpc name, status, counts and
   durations. Decode errors map to fixed text. OTLP spans carry no request attributes for these
   rpcs. A panic is recovered with the value only. A test greps the full log of a run for a
   canary planted in a line, a title, a session id and a part (step 1).
-- File permissions: folder 0700, file and WAL 0600 through `OpenStore(Private: true)`; the
+- File permissions: folder 0700, file and WAL 0600 through `OpenStore(Private: true)`
+  (`chmodPrivate` runs once at open, so a WAL made later follows the umask and the 0700 folder is
+  the guard; a test reads the modes after a write and after a compaction); the
   compaction file is 0600 before any byte is written. Not encrypted (question 5).
 - What local access gets. The same OS user or root: the whole file, every owner, readable (bodies
   are masked but compressed, not encrypted). Another OS user: nothing. Another program of the
@@ -345,6 +385,32 @@ count and RSS, and the soak.
    other-owner-untouched test.
 7. Docs (`docs/inspect.md`, `docs/configuration.md`), the `ahto inspect` CLI (`status`, `forget`),
    the client contract fixture.
+
+## Security and privacy read 2026-12-12
+
+A fresh read of this RFC against the code on origin/main, trying to break it. Severity is of the
+flaw if the original text were built as written. All are resolved in text above or put to the
+owner.
+
+| # | Finding | Sev | Resolution |
+|---|---|---|---|
+| S1 | The "write token for reads" rule does not exist: the token is checked only on writes and only when `allow_remote` is on (`WritesNeedToken`, `src/protocol/invoke.go`). With identity off any local process or OS user reached the whole history over 127.0.0.1. | High | The service checks a token itself on every call, reads too (constant time, `writeTokenOK`); generated and kept 0600 if none; `private_visibility` false without it. Question 1. Residual: same OS user or root, stated. |
+| S2 | "A key sent anyway is ignored" was not true: `keyrule.Rpc` keys every unary write, so a batch would have stored a fingerprint and answer in `request_records`. | High | `(ahto.base.v1.tool) secret` on every inspect rpc; `NO_SIDE_EFFECTS` on `HasInspectParts`; test on `KeyedMethods`. |
+| S3 | "Not offered to MCP" and `denied_rpcs` were the wrong mechanism: MCP and GraphQL are built from the same table by config (default allow), and `protocol.rpcs` denial removes the rpc from REST too. | High | A code rule skips the service in MCP, GraphQL, direct entries and `Call`; catalog test over every surface. |
+| S4 | Owner `local` could equal a member named "local"; turning identity on later left history with no defined reader; an empty person could be an owner. | High | `local` is an owner kind; empty person refused with identity on; question 12. |
+| S5 | A removed or revoked member's rows had no rule; a scoped or tool credential of a person would read their history. | Medium | Questions 13 and 14. |
+| S6 | `GetInspectPart` by a sharee could fetch any part of the owner by digest; unshare while a page token is live; removed sharee; share to an unknown name. | Medium | Digest must belong to the shared session; every page and part re-checks current shares and current membership in the read's own transaction; share and forget run on the single writer so a read sees before or after, never between; unknown names accepted without error (no membership oracle); `MEMBERS` means current members at read time. Timing: lookup keyed by the caller's own `owner_no` first, same work for absent and not allowed (low). |
+| S7 | Forget: a replay after forget brought the session back; DuckDB spill files held plaintext; a half-written compaction file could outlive the forget; bytes stayed on disk until compaction. | Medium | Tombstone, spill folder, startup cleanup, compaction within 60 s (question 15). Parts shared by hash are per owner, so another owner's copy is never involved. |
+| S8 | Masking: `title` and `client` were unmasked and unbounded; a flagged part left an event pointing at nothing; the scanner was unnamed. | Medium | Masked and capped; withheld slot; reuse `src/secscan`. Question 7. |
+| S9 | Ceiling: evicting "the largest owner" let one member's writes delete another's history. | Medium | Refuse writes at the ceiling; evict only within an owner's own cap. Question 3. |
+| S10 | DoS: one global queue let one member starve others; 16 MiB part exceeded the 8 MiB batch; row bytes were outside the cap; unbounded concurrent bodies broke the memory figure. | Medium | Fair per-owner queue, 4 MiB part, rows counted, 4 bodies and 4 part reads at once; memory restated at about 400 MiB. |
+| S11 | WAL mode: `chmodPrivate` runs once at open. | Low | The 0700 folder is the guard; mode test after write and compaction. |
+| S12 | Dedupe oracle, id collision, `HasInspectParts`, error text: checked. Keys are `(owner, id)` and `(owner, digest)`, counts are the caller's own, not-found equals not-allowed. | None | No change. |
+
+Not checked in this read: whether `RunQuery` or the function host can `ATTACH` a file outside the
+lake (the RFC's test lists attached databases, not the SQL guard); where the lake's own backups
+are taken (no backup code was located, only the crawl bundle publisher in `src/bundle`, which
+writes crawl results); real timing differences.
 
 ## Not proven
 
