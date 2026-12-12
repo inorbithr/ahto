@@ -11,7 +11,7 @@ import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
-import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
+import { lakeContext, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar, KeyHint, Seg, useDebounced, useHashQuery, useMedia } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
@@ -25,17 +25,6 @@ import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem,
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
  *  pages at the lake, the lenses in a repository. */
 export type SearchScope = { here?: At; pages: RailItem[] };
-
-/** The questions' context and the repository Query opens at, from the lake: the repository changed last, the
- *  year of its last change and its busiest file. */
-export function lakeContext(lake: RepoLake[]): { at: string; ctx: QuestionContext } {
-  const last = latestOf(lake, 1)[0];
-  const hot = hotSpotsOf(lake, 1)[0];
-  return {
-    at: last?.repo ?? lake[0]?.repo ?? "",
-    ctx: { year: new Date(last?.time || Date.now()).getUTCFullYear(), hot: hot ? { repo: hot.repo, path: hot.path } : undefined },
-  };
-}
 
 type Hit = FinderItem & { score: number };
 type Group = { name: string; hits: Hit[] };

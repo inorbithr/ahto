@@ -208,6 +208,11 @@ type Limits struct {
 	MaxPeers int `yaml:"max_peers"`
 	// MaxConnsPerIP is the most connections from one IP address. Default 8.
 	MaxConnsPerIP int `yaml:"max_conns_per_ip"`
+	// MaxConnRate is the most new connections per second from one IP address, with a burst
+	// of twice that. The gater counts them before the security handshake (TCP). IPv6 is
+	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
+	// no limit. A positive value turns the limiter on.
+	MaxConnRate int `yaml:"max_conn_rate"`
 }
 
 // Network is one closed network the node is in.
@@ -495,6 +500,9 @@ func (s Settings) Validate() error {
 	if s.Limits.MaxPeers < 1 || s.Limits.MaxConnsPerIP < 1 {
 		bad("limits", "max_peers and max_conns_per_ip must be at least 1")
 	}
+	if s.Limits.MaxConnRate < 0 {
+		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
+	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")
 	}
@@ -578,6 +586,9 @@ func (s Settings) Validate() error {
 			if err := check(b); err != nil {
 				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", err)
 			}
+		}
+		if n.PSKFile != "" && s.NAT.RelayClient {
+			bad("nat.relay_client", "network %s has a psk_file: a keyed network is TCP only and meant for sites, not phones; drop the psk_file (the log decides who is a member) or turn relay_client off", n.ID)
 		}
 		if n.PSKFile != "" && nquic {
 			bad(f+".psk_file", "a psk works over TCP only; remove the quic listen addresses")

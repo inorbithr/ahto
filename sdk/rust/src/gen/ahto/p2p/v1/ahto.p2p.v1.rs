@@ -7,7 +7,8 @@ pub struct ListNetworksRequest {
 /// ListNetworksResponse is the output of ListNetworks.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListNetworksResponse {
-    /// The networks, in config order.
+    /// The networks the node runs, in config order, then the ones the saved settings hold
+    /// that no node runs (restart_required).
     #[prost(message, repeated, tag="1")]
     pub networks: ::prost::alloc::vec::Vec<Network>,
 }
@@ -46,6 +47,11 @@ pub struct Network {
     /// new reads and runs; it does not recall what members already fetched.
     #[prost(message, repeated, tag="10")]
     pub shares: ::prost::alloc::vec::Vec<Share>,
+    /// True for a network the saved settings hold and no node runs: it starts at the next
+    /// restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
+    /// for a running network.
+    #[prost(bool, tag="11")]
+    pub restart_required: bool,
 }
 /// Share is one entry of a network's share list.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

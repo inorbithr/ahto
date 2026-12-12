@@ -23,7 +23,7 @@ class ListNetworksResponse(_message.Message):
     def __init__(self, networks: _Optional[_Iterable[_Union[Network, _Mapping]]] = ...) -> None: ...
 
 class Network(_message.Message):
-    __slots__ = ("id", "admission", "ca", "fingerprint", "peer_id", "mode", "reachability", "members", "connected", "shares")
+    __slots__ = ("id", "admission", "ca", "fingerprint", "peer_id", "mode", "reachability", "members", "connected", "shares", "restart_required")
     ID_FIELD_NUMBER: _ClassVar[int]
     ADMISSION_FIELD_NUMBER: _ClassVar[int]
     CA_FIELD_NUMBER: _ClassVar[int]
@@ -34,6 +34,7 @@ class Network(_message.Message):
     MEMBERS_FIELD_NUMBER: _ClassVar[int]
     CONNECTED_FIELD_NUMBER: _ClassVar[int]
     SHARES_FIELD_NUMBER: _ClassVar[int]
+    RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
     id: str
     admission: str
     ca: str
@@ -44,7 +45,8 @@ class Network(_message.Message):
     members: int
     connected: int
     shares: _containers.RepeatedCompositeFieldContainer[Share]
-    def __init__(self, id: _Optional[str] = ..., admission: _Optional[str] = ..., ca: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., reachability: _Optional[str] = ..., members: _Optional[int] = ..., connected: _Optional[int] = ..., shares: _Optional[_Iterable[_Union[Share, _Mapping]]] = ...) -> None: ...
+    restart_required: bool
+    def __init__(self, id: _Optional[str] = ..., admission: _Optional[str] = ..., ca: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., reachability: _Optional[str] = ..., members: _Optional[int] = ..., connected: _Optional[int] = ..., shares: _Optional[_Iterable[_Union[Share, _Mapping]]] = ..., restart_required: _Optional[bool] = ...) -> None: ...
 
 class Share(_message.Message):
     __slots__ = ("repo", "access")

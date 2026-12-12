@@ -6,7 +6,6 @@
 // Sources (the advisory feeds and when they last synced). Every number is ahto's: SecurityService (RFC 0009)
 // for the flaws and the feeds, SourceService.GetUpkeep and StreamActivity for the upkeep.
 // People are shown by name only: GetUpkeep carries emails and they never reach the page.
-import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowRight } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -31,10 +30,10 @@ import {
   type Ecosystem,
   type Person,
 } from "../security-data.ts";
-import { getUpkeep, streamActivity, type ActivityBucket, type GetSourcesResponse } from "../source.ts";
+import { getUpkeep, ms, streamActivity, type ActivityBucket, type GetSourcesResponse } from "../source.ts";
 import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month, type UpkeepState } from "../workbench-data.ts";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
-import { AdvisoriesTab, AdvisoryDrawer, ms, useSources } from "./security-advisories.tsx";
+import { AdvisoriesTab, AdvisoryDrawer, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, Verdict } from "./security-overview.tsx";
@@ -50,7 +49,6 @@ function useUpkeep(here: At) {
   const a = useLoad(
     async () => {
       const r = await getUpkeep(here.repo, commit, here.path, asOf);
-      const ms = (t?: Parameters<typeof timestampMs>[0]) => (t ? timestampMs(t) : undefined);
       return {
         key,
         last: ms(r.lastChange),

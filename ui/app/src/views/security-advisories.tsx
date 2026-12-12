@@ -2,12 +2,11 @@
 // EPSS) searched through SecurityService, with filters in the address, charts over what the search found, the
 // table, and one advisory in a drawer (its CVSS vector in words, the KEV entry, the affected ranges, references
 // and the commits of it that are in the lake). Every number is ahto's; the page only lays it out.
-import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ExternalLink, Search, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useLoad, readError } from "../api.ts";
+import { abortable, cached, useLoad, readError } from "../api.ts";
 import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
 import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
@@ -17,6 +16,7 @@ import {
   advisoriesAddress,
   getAdvisory,
   getSources,
+  ms,
   searchAdvisories,
   type Advisory,
   type AdvisoryQuery,
@@ -50,31 +50,6 @@ export function useSearchText(name: string, params: URLSearchParams, set: (patch
 export const advisoryHref = (hash: string, id: string) => withQuery(hash, { id });
 
 // ── Reads ───────────────────────────────────────────────────────────────────────────────────────────────
-
-/** One read shared by every part of the page that asks the same thing within a minute (the Overview asks
- *  for the same searches as its tiles); a failed read is forgotten so the next ask tries again. */
-const CACHE = new Map<string, { at: number; p: Promise<unknown> }>();
-export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const hit = CACHE.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.p as Promise<T>;
-  const p = load();
-  CACHE.set(key, { at: Date.now(), p });
-  p.catch(() => {
-    if (CACHE.get(key)?.p === p) CACHE.delete(key);
-  });
-  while (CACHE.size > 120) CACHE.delete(CACHE.keys().next().value as string);
-  return p;
-}
-
-/** `p`, but rejected with an AbortError as soon as `signal` stops (the shared read goes on for the others). */
-export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
-  return new Promise<T>((ok, fail) => {
-    const stop = () => fail(new DOMException("The operation was aborted.", "AbortError"));
-    signal.addEventListener("abort", stop, { once: true });
-    p.then(ok, fail).finally(() => signal.removeEventListener("abort", stop));
-  });
-}
 
 /** One SecurityService read named by its address `key` (null `load` asks nothing), shared through `cached`.
  *  `data` is the answer to this very key or null while it loads; `last` keeps the previous answer meanwhile,
@@ -122,8 +97,6 @@ function useAdvisory(id: string) {
 }
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────────────────
-
-export const ms = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : undefined);
 
 /** The KEV mark: an icon and the words, never colour alone. */
 export function KevMark({ short }: { short?: boolean }) {
