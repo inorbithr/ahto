@@ -724,3 +724,40 @@ func TestRelayCapAlertLine(t *testing.T) {
 	}
 	(&relayStats{}).ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED) // zero logger: silent
 }
+
+// A member past the cap that retries writes one line per interval, not one per request.
+func TestRelayCapAlertRateLimit(t *testing.T) {
+	var buf strings.Builder
+	st := &relayStats{lg: zerolog.New(&buf)}
+	for range 1000 {
+		st.ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED)
+	}
+	if n := strings.Count(buf.String(), "\n"); n != 1 {
+		t.Fatalf("1000 refusals wrote %d lines, want 1", n)
+	}
+	// The interval passes (the last write moves back): the next refusal writes one more.
+	st.capLast.Add(-int64(capAlertEvery))
+	st.ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED)
+	if n := strings.Count(buf.String(), "\n"); n != 2 {
+		t.Fatalf("after the interval %d lines, want 2", n)
+	}
+}
+
+// BenchmarkRelayRefused is a refused reservation through the tracer: the rate-limited path
+// (the logger is silent, as when the line is suppressed) and, as a control, a granted one.
+func BenchmarkRelayRefused(b *testing.B) {
+	st := &relayStats{lg: zerolog.New(io.Discard)}
+	st.ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED) // the one line is written here
+	b.Run("refused", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			st.ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED)
+		}
+	})
+	b.Run("granted", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			st.ReservationRequestHandled(pbv2.Status_OK)
+		}
+	})
+}

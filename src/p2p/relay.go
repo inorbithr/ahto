@@ -40,8 +40,14 @@ type RelayStats struct{ Reservations, Circuits, Bytes int64 }
 // per-chunk call is BytesTransferred.
 type relayStats struct {
 	reservations, circuits, bytes atomic.Int64
+	capLast                       atomic.Int64   // unix nanos of the last cap line; 0 = none yet
+	capEvery                      time.Duration  // minimum gap between cap lines; 0 = capAlertEvery
 	lg                            zerolog.Logger // zero value logs nothing
 }
+
+// capAlertEvery is the most one cap line is written per this long, so a member past the cap
+// that retries cannot fill the log.
+const capAlertEvery = time.Minute
 
 func (*relayStats) RelayStatus(bool)                     {}
 func (c *relayStats) ConnectionOpened()                  { c.circuits.Add(1) }
@@ -50,8 +56,18 @@ func (*relayStats) ConnectionRequestHandled(pbv2.Status) {}
 func (c *relayStats) ReservationRequestHandled(st pbv2.Status) {
 	// An ACL refusal is PERMISSION_DENIED, logged by the ACL; RESERVATION_REFUSED is the
 	// library's cap (total, per address or per network): the alert line of RFC 0051 section
-	// 3. It names the count and no peer or address, and costs nothing on a granted request.
+	// 3. It names the count and no peer or address, costs nothing on a granted request, and is
+	// written at most once per capAlertEvery: one atomic compare-and-swap, no allocation.
 	if st == pbv2.Status_RESERVATION_REFUSED {
+		every := c.capEvery
+		if every == 0 {
+			every = capAlertEvery
+		}
+		now := time.Now().UnixNano()
+		last := c.capLast.Load()
+		if last != 0 && now-last < int64(every) || !c.capLast.CompareAndSwap(last, now) {
+			return
+		}
 		c.lg.Warn().Int64("reservations", c.reservations.Load()).Msg("p2p: relay reservations at the cap")
 	}
 }
