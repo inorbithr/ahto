@@ -22,6 +22,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   globalThis.setTimeout = realTimeout;
   resetOutage();
+  apiMod?.forgetGateway(); // the gateway's kept answers belong to one test
 });
 
 /** A fetch that answers `script` in turn (a number is a status with a JSON body, "net" a network error). */

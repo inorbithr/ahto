@@ -144,7 +144,7 @@ Later, not ordered:
 | Parse the protobuf JSON once, or ask for binary on large lists, instead of `JsonValue` then schema copy (`source.ts:147`, `:169`) | Removes the largest copy on Home (the 7 MB authors list) |
 | Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings (to be measured) |
 | Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth |
-| Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions |
+| Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions. Measured in PR 6: no leak; the heap levels off. Built: `kept` in `source.ts` gets a cap (1000); `lakeCache` is one slot, the other caches were capped already |
 
 ## Decided and built
 
@@ -153,6 +153,12 @@ The audit itself changed no code. Next step for the owner: take the fixes in the
 Decided 2026-12-12: fix 1 first, because it is the smallest change and removes the most bytes on the most routes. Built in PR 1: `useLake(start = true)` in `views/lake.tsx` starts the read only for a page that shows the lake; the shell's status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing (`idle` is true until then). The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one. Fixes 2 to 5 stay open.
 
 Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
+
+Fix 4 (2026-12-12): built in PR 5, see "Follow-up 2026-12-12: one shared read for gateway info (PR 5)". Gateway info, services and health are one shared read each, and the status poll reads only health.
+
+Parse once (2026-12-12): built in PR 7, see "Follow-up 2026-12-12: parse the JSON once (PR 7)". ListAuthors is read from the JSON as sent, with no schema copy.
+
+Heap over round trips (2026-12-12): measured in PR 6, see "Follow-up 2026-12-12: heap over 20 round trips (PR 6)". Not a leak; `kept` in `source.ts`, the one store with no cap, now holds at most 1000 answers (issue 1584).
 
 ## Follow-up 2026-12-12: lake read on demand
 
@@ -285,3 +291,95 @@ Five round trips Home, Functions, Home (heap in MB after a garbage collection at
 Total React commits after five round trips: main 877 and 878, branch 799 and 787, so about 9 to 10 percent fewer. The heap grows by about 0.1 MB per round trip on main and on the branch alike, and had not levelled off after five. This change neither adds to that growth nor fixes it. Five round trips on a 3-repository lake cannot prove memory stays bounded; a longer run, and a heap snapshot comparison to find what is kept, are open.
 
 Not measured: the public demo, a real phone, a large lake (where more answers arrive per frame and the gain should be larger).
+
+## Follow-up 2026-12-12: one shared read for gateway info (PR 5)
+
+Fix 4. Before this change, every caller of `getInfo`, `getServices` and `getHealth` made its own request, and the status poll asked for all three every 10 seconds. Now each of the three is one shared read in `api.ts`: callers that ask while a read is in flight get that read, and a settled answer is reused for a while (health 5 s, so every 10 s poll still reaches the network; info 10 min, since it is fixed for the life of the gateway process; services 5 min). A failed read is never kept. When health fails, the gateway may be restarting, so the kept info and services are forgotten and the next poll reads all three again; sign-in and sign-out forget them too (`forgetGateway`). The two caches that did the same job, `cached` in `api.ts` and `sharedRead` in `source.ts`, are now one function: `cached` is `sharedRead` with a 60 s time to live and 120 entries.
+
+Result, stated plainly: every route makes 20 fewer API requests on load (Home 75 to 55, the tree 36 to 16) and moves about 90 KB less (Home 260 to 170 KB, the tree 103 to 13 KB). An idle Home tab makes 16.5 API requests a minute instead of 33.0; the info and services reads (6 a minute each) are gone, and health stays at 6 a minute. FCP, LCP, JS and render commits do not change.
+
+What got worse: TBT is higher on every route, by 2 to 40 ms (Home 68 to 89, Functions 71 to 101, Docs API 96 to 136), and the longest task rises by the same amounts. Nothing in this change runs more script on load, and fewer answers are parsed, so this is most likely run-to-run noise on a 4x throttled CPU with 3 runs; it is not proven either way. Heap is 0.05 to 0.07 MB higher on most routes (the kept answers), which is within noise.
+
+Method: the built app served as static files in front of a capped local gateway with a tiny lake (never the public demo); 390x844, 4x CPU throttle, Fast 3G; median of 3 runs per route; heap after a forced GC. The idle rate counts API requests over 120 s on Home after load. Columns are main / PR 5.
+
+| Route | FCP | LCP | TBT ms | Long-task ms | API KB | API req | JS KB | Heap MB | Commits |
+|---|---|---|---|---|---|---|---|---|---|
+| home | 1396 / 1384 | 4364 / 4388 | 68 / 89 | 118 / 141 | 260 / 170 | 75 / 55 | 338 / 338 | 7.29 / 7.36 | 101 / 101 |
+| lake | 1396 / 1388 | 4312 / 4304 | 62 / 69 | 112 / 119 | 107 / 17 | 37 / 17 | 276 / 276 | 5.27 / 5.34 | 23 / 23 |
+| tree | 1400 / 1384 | 4652 / 4608 | 63 / 65 | 113 / 115 | 103 / 13 | 36 / 16 | 276 / 276 | 4.95 / 4.95 | 17 / 16 |
+| blob | 1392 / 1384 | 4668 / 4624 | 74 / 80 | 174 / 180 | 103 / 13 | 36 / 16 | 276 / 276 | 4.93 / 4.93 | 17 / 16 |
+| functions | 1400 / 1392 | 4436 / 4452 | 71 / 101 | 121 / 201 | 179 / 88 | 72 / 52 | 312 / 312 | 5.66 / 5.72 | 78 / 77 |
+| history | 1392 / 1396 | 4656 / 4644 | 65 / 86 | 115 / 136 | 103 / 13 | 36 / 16 | 276 / 276 | 4.81 / 4.88 | 16 / 16 |
+| docs | 1392 / 1384 | 4052 / 4060 | 61 / 74 | 111 / 124 | 765 / 674 | 37 / 17 | 547 / 547 | 7.89 / 7.96 | 23 / 23 |
+| docsapi | 1464 / 1464 | 1464 / 1464 | 96 / 136 | 196 / 236 | 765 / 674 | 37 / 17 | 445 / 444 | 8.12 / 8.18 | 22 / 22 |
+| settings | 1396 / 1388 | 4428 / 4436 | 75 / 79 | 125 / 129 | 167 / 77 | 37 / 17 | 400 / 400 | 6.39 / 6.44 | 20 / 20 |
+| debugger | 1392 / 1396 | 4328 / 4352 | 69 / 84 | 119 / 134 | 107 / 17 | 55 / 34 | 420 / 420 | 6.28 / 6.35 | 41 / 41 |
+
+Not measured: the public demo, a real phone, a gateway that restarts while a tab is open (covered by `test/gateway-read.test.ts` and `test/outage.test.ts`, not by a run).
+
+## Follow-up 2026-12-12: heap over 20 round trips (PR 6)
+
+Question (issue 1584): the heap after a forced GC grows about 0.1 MB per Home, Functions, Home round trip (PR 4 and PR 5 follow-ups). A leak, or caches filling to their caps?
+
+Method: the built app on main (b41f0426), 390x844, 4x CPU, a visible tab, a capped local gateway with a tiny lake (never the public demo). Each trip is Home, Functions, Home; the heap is read after a forced GC. Three series of 20 trips, a heap snapshot after trips 2 and 20 in the third. Note: `requestAnimationFrame` is paused in hidden tabs, so lake notifications wait until the tab is visible again; the series was taken in a visible tab.
+
+Heap in MB after trip N (series 1, 2, 3):
+
+| Trip | 1 | 2 | 3 |
+|---|---|---|---|
+| 0 | 6.45 | 6.63 | 6.47 |
+| 1 | 7.26 | 7.29 | 7.28 |
+| 2 | 7.46 | 7.48 | 7.47 |
+| 5 | 7.67 | 7.69 | 7.68 |
+| 10 | 7.95 | 7.87 | 7.85 |
+| 15 | 8.04 | 7.96 | 8.01 |
+| 20 | 8.10 | 8.02 | 8.03 |
+
+Growth per trip, MB (mean over the span; series 1, 2, 3): trips 1 to 5: 0.103, 0.100, 0.101; trips 5 to 10: 0.055, 0.037, 0.034; trips 10 to 20: 0.015, 0.015, 0.018. The "0.1 MB per trip" was the first five trips only. Two WatchSnapshots streams stay open on every trip (as designed), so no stream piles up.
+
+Snapshot diff, trip 2 to trip 20 (heap 14.29 to 15.18 MB self; retained of GC roots +864 KB), top 10 by retained growth, constructor, count, retained KB:
+
+| # | Constructor | Count | Retained KB | Delta KB |
+|---|---|---|---|---|
+| 1 | (GC roots) | 1 to 1 | 13956 to 14820 | +864 |
+| 2 | system / Code | 1158 to 1429 | 2140 to 2624 | +484 |
+| 3 | system / InstructionStream | 1158 to 1429 | 1540 to 1889 | +349 |
+| 4 | blink::NetworkResourcesData | 2 to 2 | 50 to 279 | +229 |
+| 5 | blink::InspectorNetworkAgent | 2 to 2 | 52 to 281 | +229 |
+| 6 | blink HashTable backing (strings) | 7 to 7 | 60 to 287 | +227 |
+| 7 | blink::NetworkResourcesData::ResourceData | 146 to 854 | 42 to 247 | +205 |
+| 8 | module Context (the bundle's top scope) | 1 to 1 | 362 to 497 | +135 |
+| 9 | system / ProtectedFixedArray | 173 to 315 | 120 to 234 | +114 |
+| 10 | Object (page data) | 16066 to 16181 | 1882 to 1906 | +25 |
+
+Retainers: the growth is V8's compiled code (Code and InstructionStream, held by the closures of the bundle's top scope: the engine tiers up functions that ran more often), and the DevTools protocol's own network buffer (`NetworkResourcesData`, which the measuring client causes; a page without DevTools open does not have it). Page data is flat: `Object` grows by 115 objects and 25 KB over 18 trips, and no component, promise or array class is among the growers.
+
+Decision: not a leak. The heap levels off (0.015 MB per trip from trip 10), and what grows is compiled code and the measuring tool's buffer, not retained page data. The caches: `lakeCache` is one slot; `cached` and the gateway reads are capped (`max` 120, 60 s TTL; 3 keys); `refs` holds one entry per repository and ref. Only `kept` in `source.ts` (immutable answers and file texts by address) had no cap, so a long session kept everything it opened. It now holds at most 1000 (`KEPT_MAX`, the oldest makes room; an evicted answer is read again). The round trip reads the same addresses each time, so this does not change the numbers above. `test/source.test.ts` covers the cap.
+
+Not proven: a session that opens thousands of different files (the cap is proven by a unit test, not by a long run); the public demo; a real phone.
+
+## Follow-up 2026-12-12: parse the JSON once (PR 7)
+
+The "Parse the protobuf JSON once" row. `listAuthors` answers were parsed twice: `JSON.parse`, then `parse` with the schema, which walks the whole answer again and makes a message per author, and only then turned into the page's own rows (`peopleFrom`). Now `listAuthors` keeps the answer as the gateway sent it (`plain` in `source.ts`), and `peopleFrom` reads the protobuf JSON directly: int64 as a string, timestamps as RFC 3339 (`jsonTimestampMs` in `api.ts`, which gives the same milliseconds the message's `timestampMs` gave), and an unset field absent. Every other answer is still read with `parse`. `test/authors-plain.test.ts` checks that the new reading gives the same people as the schema copy on a tricky answer (int64, a timestamp with a fraction and one with an offset, an unset field, and a field this UI does not know).
+
+Result, stated plainly: on the tiny lake, Home and Functions do not change (their author lists are a few rows; every column is within run-to-run noise). The gain shows on large answers.
+
+Micro-benchmark (node, the parse path alone, median of 5; old is JSON.parse, the schema copy and the people rows; new is JSON.parse and the people rows; both give identical people):
+
+| Authors | Answer | Old ms | New ms | Old alloc MB | New alloc MB |
+|---|---|---|---|---|---|
+| 1,000 | 0.2 MB | 1.95 | 1.06 | 3.92 | 2.11 |
+| 10,000 | 2.1 MB | 20.23 | 9.78 | 38.92 | 21.11 |
+| 100,000 | 21.8 MB | 227.79 | 128.01 | 387.05 | 209.72 |
+
+In the browser (the built app, 390x844, 4x CPU, Fast 3G, median of 5 runs, a capped local gateway; never the public demo). `overview10k` is a repository overview whose three authors reads are answered with 10,000 synthetic authors (6.3 MB of API answers), to stand in for a large repository on a lake of small ones:
+
+| Route | TBT ms | Longest task ms | Script ms | Load alloc MB | Heap after GC MB |
+|---|---|---|---|---|---|
+| home | 106 / 109 | 151 / 148 | 687 / 694 | 4.58 / 4.55 | 7.28 / 7.27 |
+| functions | 95 / 89 | 141 / 137 | 305 / 305 | 3.60 / 3.60 | 5.67 / 5.69 |
+| overview10k | 408 / 240 | 171 / 147 | 536 / 561 | 18.61 / 14.82 | 21.06 / 17.13 |
+
+Columns are main / PR 7. Script ms is CDP `Performance.getMetrics` ScriptDuration over the load; load alloc is what the sampling heap profiler (2 KB interval, started before navigation) still holds at the end of the load, so it counts memory the load allocated and kept, not every short-lived allocation; heap after GC is `Runtime.getHeapUsage` after `HeapProfiler.collectGarbage`. On `overview10k`, TBT falls by 168 ms and the heap after load by 3.9 MB. Script time does not fall (536 to 561 ms, within the spread of 453 to 637 across runs): the parse is a small part of that page's script, and its saving shows as shorter tasks rather than less total script.
+
+Not measured: a real large repository (the 10,000 authors are synthetic), the public demo, a real phone.

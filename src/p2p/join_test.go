@@ -649,6 +649,11 @@ func TestPairingSoak(t *testing.T) {
 		attempt(100 + i)
 	}
 	testwait.Eventually(t, "pairing connections close", func() bool { return r.admin.pair.conns.Load() == 0 })
+	// A refused stranger's QUIC handshake can still be waiting for the client certificate on the
+	// listening side (a conn run loop, its send queue, the handshake and its accept goroutine, four
+	// goroutines each). libp2p ends it by its handshake idle timeout, so the goroutines come back to
+	// the baseline within that bound, not at once. The wait is bounded (testwait.Eventually, 10s).
+	testwait.Eventually(t, "goroutines back to baseline", func() bool { return settledGoroutines() <= g0+5 })
 	g1, h1 := settle()
 	t.Logf("goroutines %d -> %d, heap %d KiB -> %d KiB after %d attempts", g0, g1, h0>>10, h1>>10, n)
 	if g1 > g0+5 {

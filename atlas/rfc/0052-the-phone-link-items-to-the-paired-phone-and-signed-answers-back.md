@@ -66,7 +66,7 @@ The phone reaches the Mac through the network's own relay when the phone is on m
     app's switch for it defaults off, and step 7 measures the hook first.
 12. An allow is offered on the phone only when the screen shows the whole tool input, unmasked
     and untruncated (security read 2026-12-12, finding 1); otherwise the prompt shows `deny` and
-    `open_on_mac` only. Accept that a long or secret-bearing command cannot be allowed from the
+    `focus` only (the app's code for "open it on the Mac"). Accept that a long or secret-bearing command cannot be allowed from the
     phone? Recommendation: yes; the signed text is what the person read.
 13. May a second paired phone revoke the first (a signed `revoke_device`, lowering trust only), so
     a lost phone can be cut off when the owner is away from the Mac? Recommendation: yes, later
@@ -165,9 +165,10 @@ Two hops, one vocabulary. Both hops carry the same message types (`PhoneItem`, `
 The item list is the terminal app's `items` list (one `PhoneItem` per row, a row never carries
 content: kind, names, counts, times, one masked line of at most 160 characters). The detail of an
 item is fetched when the person opens it (`PhoneDetail`: `hash`, `canonical` bytes the hash
-covers, sections of masked text up to 64 KiB, `answers`, `expires_at`). Kinds (the app owns the
-list; ahto carries them as opaque strings and never interprets one): `handoff`, `held_call`,
-`workflow_ask`, `model_request`, `notice` and `permission_prompt`. For a permission prompt the item
+covers, up to 64 KiB, and `expires_at`; no sections and no answers: a row's answers are on its
+`PhoneItem`). Kinds (the app owns the list and may add to it; ahto carries them as opaque
+strings and never reads one; the app's kinds today include `handoff`, `held_call`,
+`workflow_ask`, `held_model_request`, `notice` and `permission_prompt`, among others). For a permission prompt the item
 id is new for each prompt, the detail names the tool and the masked input, and `hash` covers the
 tool name and the input exactly as the agent's hook received them. Its answers are `allow_once`
 and `deny` only, and ahto never produces an allow itself: an allow exists only as a person's
@@ -193,7 +194,7 @@ chip.
 | `hash` | SHA-256 (hex) of the detail's `canonical` bytes, which the phone recomputes from what it shows | the exact content: a changed command or document is a different hash |
 | `request_hash` | permission prompts: SHA-256 of tool name and input as the hook got them | the answer cannot be used for another call |
 | `code` | the answer code (`allow_once`, `deny`, `approve`, ...) | what was decided |
-| `edit_sha256` | for `edit_approve`, the SHA-256 of the edited text | the edit is covered; its text travels in the detail path, at most 64 KiB |
+| `edit_sha256` | for `edit_approve`, the SHA-256 of the edited text | the edit is covered; its text travels in `PhoneAnswer.edit` beside the signed message, at most 64 KiB |
 | `signed_at`, `expires_at` | Unix milliseconds | expiry (below) |
 | `nonce` | 16 random bytes, base64url | single use |
 | `op` | the operation id: hash of the other fields in RFC 0049's way | a signer recomputes it and never signs an id it was handed |
@@ -203,18 +204,17 @@ signature over the `signed` bytes as received and only then parses them. It neve
 and compares. The parser refuses: a key not in byte order, any space or newline outside strings,
 a duplicate or an unknown key, a number that is not a plain base-10 integer (no sign, fraction,
 exponent or leading zero; times are Unix milliseconds below 2^53), a string with a control
-character, an unpaired surrogate or an escape other than `\"`, `\\` and `\uXXXX` for controls
-(text is NFC, identifiers are ASCII), and a `v` it does not know. `item`, `hash`, `net`, `node`,
-`aud` and `code` are ASCII only. Test vectors with the bad cases go in step 3 and in the app.
+character or a backslash (no escape is read: every string in the message is an ASCII identifier, hash
+or base64url value, none carries text, so none needs one), a byte outside ASCII, and a `v` it does
+not know. `item`, `hash`, `net`, `node`, `aud`, `code` and the rest are ASCII only. Test vectors with the bad cases go in step 3 and in the app.
 `op` is SHA-256 (hex) of the canonical message with `op` removed (RFC 0049's way: the id is a
 content hash), so no field can change without changing `op`; the app recomputes it from the
 fields and refuses a mismatch.
 
 **What the person read is what is hashed.** `hash` is SHA-256 of `canonical`, and `canonical` is
 the exact rendering the phone draws (the masked, truncated text with control and bidirectional
-characters shown escaped): the phone renders from `canonical` and from nothing else, and
-recomputes the hash itself. `sections` is not a second text: it is derived from `canonical` on the
-phone, or dropped. The terminal app builds `canonical` and its hash, so a gateway that shows the
+characters removed by the app before it hashes): the phone renders from `canonical` and from nothing else, and
+recomputes the hash itself. There is no `sections`: the detail has `canonical` and nothing else to draw from. The terminal app builds `canonical` and its hash, so a gateway that shows the
 phone other text breaks the hash at the app. For a permission prompt `request_hash` is the hash of
 the real tool name and input; the phone cannot recompute it (it shows a rendering), so it only
 copies it, and it binds the answer to one call, not to the display. Therefore an allow is offered
@@ -364,18 +364,18 @@ terminal app is always the client):
 
 | Kind | Name | Request fields | Response fields |
 | --- | --- | --- | --- |
-| rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string), `paired_peers` (repeated peer id: the only phones served) | `accepted_seq`, `phones_reached` (uint32) |
-| rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `DISCONNECTED` / `REVOKED`, `relayed`) |
+| rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string), `paired_peers` (repeated peer id: the only phones served) | `accepted_seq`, `phones_reached` (uint32), `refused` (repeated `RefusedItem`: `id`, `reason`; a row over 1 KiB is refused alone, the rest of the update is applied) |
+| rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool, `answer_id`), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `PHONE_STATE_DISCONNECTED` / `PHONE_STATE_REVOKED`, `relayed`) |
 | rpc | `PublishDetail(PublishDetailRequest) returns (PublishDetailResponse)` | `request_id`, `item_id`, `detail` (`PhoneDetail`) or `refused` (reason) | empty |
-| rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_ACCEPTED` / `PHONE_ANSWER_REFUSED`, `reason` (snake case: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `busy`, `off`, ...) | empty |
+| rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_STATUS_ACCEPTED` / `PHONE_ANSWER_STATUS_REFUSED`, `reason` (any snake case word, or empty; the set is open; in use: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `busy`, `off`, `bad_frame`, `wrong_audience`, `wrong_network`, `wrong_node`, `request_mismatch`, `unknown_item`, `malformed`) | empty |
 | rpc | `ListPhones(ListPhonesRequest) returns (ListPhonesResponse)`, no side effects | `network` | repeated `PhonePeer`: `peer_id`, `name`, `device_kind`, `connected`, `relayed`, `rtt`, `last_seen` |
 
 | Message | Fields |
 | --- | --- |
-| `PhoneItem` | `id`, `kind`, `level` (`now`, `look`), `project`, `tab`, `title`, `line`, `since`, `count`, `deadline`, `deadline_action` (`deny`, `ask_on_mac`, none), `answers` (repeated `PhoneAnswerOption`: `code`, `label`), `has_detail`, `machine`, `agent` |
-| `PhoneDetail` | `item_id`, `hash`, `canonical` (bytes the hash covers), `expires_at` |
-| `PhoneAnswer` | `item_id`, `answer_id` (the `op`), `signed` (the JSON message above, bytes), `signature` (64 bytes), `signer` enum (`SIGNER_P256_RAW` now, `SIGNER_WEBAUTHN` later), `edit` (bytes, at most 64 KiB) |
-| `PhoneFrame` (the phone stream) | `oneof`: `hello` (`PhoneHello`: `version`, `install_id`, `network`, `node_peer_id`, `node_time`, `resume_seq`), `items` (the same payload as `PublishItemsRequest`, as `ItemsUpdate`), `detail_get` (`request_id`, `item_id`), `detail` (`PhoneDetail` with `request_id`), `answer` (`PhoneAnswer`), `result` (`PhoneAnswerResult`: `answer_id`, `status`, `reason`), `ping` |
+| `PhoneItem` | `id`, `kind`, `level` (`now`, `look`), `project`, `tab`, `title`, `line`, `since` (Timestamp), `count`, `deadline` (Timestamp), `deadline_action` (`deny`, `ask_on_mac`, none), `answers` (repeated `PhoneAnswerOption`: `code`, `label`), `has_detail` (a `detail_get` for an item without it is refused at the gateway), `machine`, `agent` |
+| `PhoneDetail` | `item_id`, `hash`, `canonical` (bytes the hash covers), `expires_at` (Unix milliseconds, int64) |
+| `PhoneAnswer` | `item_id`, `answer_id` (the `op`), `signed` (the JSON message above, bytes), `signature` (64 bytes), `signer` enum (`PHONE_SIGNER_P256_RAW` now, `PHONE_SIGNER_WEBAUTHN` later), `edit` (bytes, at most 64 KiB) |
+| `PhoneFrame` (the phone stream) | `oneof`: `hello` (`PhoneHello`: `version`, `install_id`, `network`, `node_peer_id`, `node_time`, `resume_seq`, `epoch`: the table epoch, random per hub; a `resume_seq` counts only under the same epoch), `items` (the same payload as `PublishItemsRequest`, as `ItemsUpdate`), `detail_get` (`request_id`, `item_id`), `detail` (`PhoneDetail` with `request_id`), `answer` (`PhoneAnswer`), `result` (`PhoneAnswerResult`: `answer_id`, `status`, `reason`), `ping` |
 
 **Join, pairing and admit** (the names of RFC 0051 section 7, extended, no new method):
 
@@ -650,3 +650,40 @@ Pending the owner's answers at the top. Nothing is built.
   stream (the same policy and under 1 s; 8 allocations and about 800 ns a frame before, 0 after); the
   per-stream limiter is a one-slot `cellLimit`. Tests added for the open race on both caps, a peer
   that never reads, a relayed stream and the gateway id. No TLA+ spec models the phone stream.
+
+## Term review, 2026-12-12
+
+The terminal app checked its verifier of `PhoneAnswer` against this RFC, `phonelink.proto` and
+`src/p2p/phonelink.go` and found eleven places where they disagreed. Each is settled below; the
+three now agree. Nothing here renumbers a field or reuses a number, and a phone build that
+already parses the proto (TestFlight 1.0.8) still does: the only wire addition is `refused`
+(field 3) on `PublishItemsResponse`, which is the app's hop, not the phone's, and a reader
+that does not know a field skips it.
+
+| # | Item | Decision (what was right) |
+| --- | --- | --- |
+| 1 | The RFC said a detail carries sections and answers | The proto and the code were right: `PhoneDetail` is `item_id`, `hash`, `canonical`, `expires_at`. The RFC text is changed; a row's answers stay on `PhoneItem`. |
+| 2 | `model_request` against the app's `held_model_request` and five more kinds | The kind is opaque: the app owns the list and may add kinds; ahto never reads one. The RFC and the proto comment now say so and name the app's current kinds only as examples. |
+| 3 | `open_on_mac` against the app's `focus` | `focus`. The code is an app-owned string the gateway carries unread; the RFC follows the app. |
+| 4 | Edit text "in the detail path" against `PhoneAnswer.edit` | The proto and the code were right (`PhoneAnswer.edit`, at most 64 KiB, covered by `edit_sha256`). The RFC is changed. |
+| 5 | Enum names and reasons | The proto names are right (`PHONE_ANSWER_STATUS_ACCEPTED`, `PHONE_SIGNER_P256_RAW`, `PHONE_STATE_*`); the RFC is changed. A reason is any snake case word (lower case letters, digits, underscore, at most 64 bytes) or empty; the lists are examples and now include `wrong_audience`, `wrong_network`, `wrong_node`, `request_mismatch`, `unknown_item`, `malformed`, `bad_frame`. The gateway checks the form in `ResolveAnswer` and `PublishDetail` (`refused`). |
+| 6 | Control characters "shown escaped"; JSON escapes | The app removes control and bidirectional characters before it hashes `canonical`; the hash covers what is drawn, so either way is sound and the RFC follows the app. The signed message carries only ASCII identifiers, hashes and base64url values, so the parser reads no escape at all and refuses a backslash; this is stricter than the old text and no phone signs an escape. |
+| 7 | Units | `PhoneItem.since` and `deadline` are Timestamps; every other time (`expires_at`, `signed_at`) is Unix milliseconds. Stated in the RFC and the proto. |
+| 8 | One row over 1 KiB refused the whole publish | Only that row is refused: the rest is applied, `PublishItemsResponse.refused` names it (reason `too_large`), and an older row with the same id is removed so a stale prompt cannot stay on the phone. The table, id and frame bounds still refuse the whole call. |
+| 9 | `has_detail` required for `detail_get` | Kept, and written down: a `detail_get` for an item without it is refused at the gateway and never reaches the app. |
+| 10 | `PhoneHello.epoch` missing from the names table | Added to the table. |
+| 11 | Pin the app's fixed answer vector | `TestPhoneAnswerTermVector` in `src/p2p/phonelink_test.go` checks `VerifyPhoneAnswer` and `DomainDigest` against it. No per-item hash on `PhoneItem` is added. |
+
+## Term gaps, 2026-12-12 (issue #1579)
+
+The terminal app built its phone link transport against the gateway and found four gaps (numbered here as in its request list; its item 2, a grant for the admin calls, is a separate change). All four
+are additive: no field is renumbered or reused, and a phone build that parses the proto
+(TestFlight 1.0.8) still does. The one new field, `AnswerReceived.answer_id` (field 5), is on the
+app's hop, not the phone's; a reader that does not know a field skips it. Study 0083.
+
+| # | Gap | Decision |
+| --- | --- | --- |
+| 1 | `WatchLinkRequest.install_id` was dropped and the phone hello had none, so a phone could not learn `aud` | The hub keeps the install id of the app's last `WatchLink` (`PhoneHub.WatchAs`; an empty one keeps the last) and puts it in `PhoneHello.install_id` (field 2, already in the proto) of each hello it sends. `aud` is the app's install id (see the answer table above); the gateway never checks it: the app compares `aud` with its own install id and refuses `wrong_audience`, so the check and the hello agree by construction. `VerifyPhoneAnswer` checks the signature only. A phone already connected when the watch starts keeps the hello it got and learns the id when it next dials; a second hello mid-stream was not added, because a phone may not expect one. |
+| 3 | A gateway with the phone link off answered `not_found` with no reason, like a network the node is not in | The gateway serves `PhoneLinkService` with the link off too (`p2p.OffPhoneLink`): every method answers `not_found` with an `ErrorInfo` of reason `phone_link_disabled` (`protocol.ReasonPhoneLinkDisabled`, built with `protocol.ReasonStatus` like the other reasons). A network the node is not in stays a plain `not_found`. The service is served this way only when `p2p.enabled` is on and the link is off; with p2p off it is not served at all (as `P2PService` has no networks to speak of), so the default gateway's catalog and counts do not change. Its methods are still admin-only. |
+| 4 | `AnswerReceived` did not carry the answer id | `answer_id` (field 5) is the id the hub already scanned from the frame, so an app that cannot decode the frame can still call `ResolveAnswer`. It reuses the string the hub already built for its map key: no new allocation. |
+| 5 | When a watch ended the item table stayed and phones kept items nobody could answer | When the app's watch ends (not when another app takes over) the hub clears the table, bumps `seq` and hands every phone an empty snapshot (`ItemsUpdate{snapshot: true}` with no upserts). Smallest choice: the phone already handles a snapshot, so no new frame or field exists. It costs a flicker if the app restarts; the next app publishes its table again. No frame is sent when the table was already empty. |

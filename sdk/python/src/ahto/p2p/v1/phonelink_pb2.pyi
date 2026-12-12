@@ -59,12 +59,22 @@ class PublishItemsRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., paired_peers: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PublishItemsResponse(_message.Message):
-    __slots__ = ("accepted_seq", "phones_reached")
+    __slots__ = ("accepted_seq", "phones_reached", "refused")
     ACCEPTED_SEQ_FIELD_NUMBER: _ClassVar[int]
     PHONES_REACHED_FIELD_NUMBER: _ClassVar[int]
+    REFUSED_FIELD_NUMBER: _ClassVar[int]
     accepted_seq: int
     phones_reached: int
-    def __init__(self, accepted_seq: _Optional[int] = ..., phones_reached: _Optional[int] = ...) -> None: ...
+    refused: _containers.RepeatedCompositeFieldContainer[RefusedItem]
+    def __init__(self, accepted_seq: _Optional[int] = ..., phones_reached: _Optional[int] = ..., refused: _Optional[_Iterable[_Union[RefusedItem, _Mapping]]] = ...) -> None: ...
+
+class RefusedItem(_message.Message):
+    __slots__ = ("id", "reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    reason: str
+    def __init__(self, id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class WatchLinkRequest(_message.Message):
     __slots__ = ("network", "install_id", "version")
@@ -109,16 +119,18 @@ class DetailRequested(_message.Message):
     def __init__(self, request_id: _Optional[str] = ..., item_id: _Optional[str] = ..., from_peer: _Optional[str] = ...) -> None: ...
 
 class AnswerReceived(_message.Message):
-    __slots__ = ("from_peer", "answer_frame", "received", "relayed")
+    __slots__ = ("from_peer", "answer_frame", "received", "relayed", "answer_id")
     FROM_PEER_FIELD_NUMBER: _ClassVar[int]
     ANSWER_FRAME_FIELD_NUMBER: _ClassVar[int]
     RECEIVED_FIELD_NUMBER: _ClassVar[int]
     RELAYED_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_ID_FIELD_NUMBER: _ClassVar[int]
     from_peer: str
     answer_frame: bytes
     received: _timestamp_pb2.Timestamp
     relayed: bool
-    def __init__(self, from_peer: _Optional[str] = ..., answer_frame: _Optional[bytes] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., relayed: _Optional[bool] = ...) -> None: ...
+    answer_id: str
+    def __init__(self, from_peer: _Optional[str] = ..., answer_frame: _Optional[bytes] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., relayed: _Optional[bool] = ..., answer_id: _Optional[str] = ...) -> None: ...
 
 class PhonePeerChanged(_message.Message):
     __slots__ = ("peer_id", "name", "state", "relayed")
