@@ -45,3 +45,5 @@ The phone app itself, push notifications, and cross-organization links (RFC 0008
 ## Status log
 
 - 2026-12-12: draft, with RFC 0051. No code.
+- 2026-12-12: RFC 0051 section 7 designs pairing a phone (join requests, no restart, a six digit
+  compare code); the phone becomes a member through the same `AdmitMember`, never without an admin.

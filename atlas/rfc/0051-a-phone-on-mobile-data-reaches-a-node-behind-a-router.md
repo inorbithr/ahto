@@ -38,6 +38,13 @@ proposed; no code until the owner approves.
    described there.
 8. Turn the relay client on by default later, for server-mode nodes behind NAT? Recommendation:
    not in this RFC; ask after step 3 has run for a month on the demo.
+9. Pairing (section 7): may the gater let a non-member in for the `join` protocol while a live
+   invite exists? Recommendation: yes, with the limits of section 7.
+10. Reload in the running gateway or start in the call? Recommendation: Reload.
+11. Default invite ttl 10 minutes for a network with a psk too? Recommendation: yes.
+12. Does the invite name the CA-holding admin as the first bootstrap? Recommendation: yes.
+13. Does `LeaveNetwork` delete key and log? Recommendation: yes, with `confirm_peer_id`.
+14. Six digits or eight for the compare code? Recommendation: six.
 
 ## Asked (owner, 2026-12-12)
 
@@ -308,6 +315,261 @@ Each has tests, a security read in the PR text, and ships with the new setting o
 What stays off by default everywhere: `relay_service`, `relay_client`, `p2p_port`, any
 mobile setting.
 
+### 7. Pairing a phone: join requests, no restart, a compare code
+
+Added 2026-12-12 (owner brief). The relay (sections 1 to 6) lets a member phone reach a node;
+this section is how a phone becomes a member without the owner typing a peer id into a
+terminal. Nothing here is built. The terminal app builds against the names below.
+
+#### What exists (read 2026-12-12 on origin/main, head deb08d27)
+
+- Invite, join, admit, publish and finish-join are `P2PService` methods already
+  (`proto/ahto/p2p/v1/p2p.proto:32,45,62,77,89,102`), backed by `Ops` closures the CLI owns
+  (`src/p2p/service.go:41-48`, `cli/p2p_invite.go:595-`). Admission is `AdmitMember`
+  (`p2p.proto:77`), which takes `invite_id` and spends it in the log (`members.go:456-458`,
+  `ErrInviteSpent`). It stays the only way in.
+- An invite is a stateless CA-signed token: id, network, genesis, bootstrap, expiry, signature
+  (`cli/p2p_invite.go:49-62`, built at `:176-191`). The gateway stores and logs none
+  (`p2p.proto:42`). So the admin cannot list its open invites, and cannot revoke one: there is
+  no revoke-invite call. The v2 log has `KindRevokeInvite` (`logv2.go:58`, applied at
+  `snapshot.go:933`) but nothing issues it and v1, the format in use, has no such entry.
+- The default ttl is 24 hours, 1 hour with a pre-shared key (`cli/p2p_invite.go:43,145-148`,
+  `p2p.proto:352-353`).
+- A node never learns of a join until it is admitted: a stranger is stopped in the connection
+  gater at `InterceptSecured` (`gater.go:170-176`, `Policy.Allowed` `:109-128`), so a joiner
+  cannot even open a stream to the admin. Only the log file reaches the running node, and only
+  by SIGHUP or by AdmitMember's own `ReloadLog` (`service.go:142-145`, `node.go:490-505`).
+- No restart today: `CreateNetwork`, `JoinNetwork` and `FinishJoin` save the settings and say
+  the network starts "at the next restart" with `restart_required` always true
+  (`p2p.proto:28-29,56,99,399-405,409-422,512-519`; `cli/p2p_invite.go:623`). SIGHUP
+  (`cli/p2p.go:76-129`, `reloadPeers`) only gives each already running node its new peer list
+  and log; the `nodes` slice is fixed at startup (`cli/p2p.go:60-72`). `ListNetworks` lists
+  only running networks (`service.go:222-244`), so a saved network that has not started is
+  invisible.
+- Typed errors: gRPC code plus an `ErrorInfo` reason in snake_case with metadata, as in
+  `agent.proto:270-276`, `src/agent/detached.go:13-26`. `p2p` uses codes and message text only
+  (`service.go:64-73`, `opError`).
+- Leaving: no `LeaveNetwork` or network-remove exists in `P2PService`, the CLI or
+  `docs/p2p.md` (searched 2026-12-12). `ahto p2p revoke` signs a peer out of the log
+  (`cli/p2p_members.go:438-449`); that is the admin removing a member, not a node leaving.
+- Duplicates found: (a) the requested "typed restart_needed" already exists as
+  `restart_required` on three responses; this design reuses that name and adds it to
+  `Network`, no second field. (b) the invite ttl default lives twice, in the CLI constant
+  (`cli/p2p_invite.go:43`) and in the proto comment and `docs/p2p.md:95`; one constant
+  feeds both. (c) `reloadPeers` and the startup loop (`cli/p2p.go:40-72`) both build and set
+  up a network's node; the reload below folds them into one function.
+
+#### Design
+
+**(1) Join requests.** A new libp2p stream protocol `Proto(network, "join")`
+(`sync.go:21`, so `/ahto/<id>/join/1.0.0`), served only by a node that holds the CA key.
+
+- The joiner has run `JoinNetwork`; its node dials the invite's bootstrap addresses and opens
+  the stream. The first message carries the whole invite (the bytes the joiner already has, no
+  re-encoding), a chosen name (at most 64 bytes, printable, shown as untrusted text), a device
+  kind and a commit (below). The admin checks the signature against its CA, the expiry and a
+  revoked-invite set, with no stored list of invites (the signature is the proof of a live
+  invite). The peer id is the authenticated libp2p id of the secured connection, not a field.
+- The gater change this needs, and the largest cost of the section: today a stranger never
+  gets past `InterceptSecured`. The change: while at least one live invite exists on a node
+  (a count kept by CreateInvite and cleared at expiry or revoke, in memory), the gater lets a
+  non-member secured connection through into a "pairing" state in which the only protocol the
+  host serves it is `join`; every other handler resets the stream for a peer that is not
+  `Allowed`, and the resource manager gives pairing connections a small scope. The connection
+  closes after the exchange, or after 30 seconds. With no live invite the gater is unchanged
+  (a node with no invite open behaves exactly as before, as PRD 0013 line 4 asks). This is
+  open question 9.
+- A request admits nothing. The admin sees it, and `AdmitMember` (`p2p.proto:77`) with the
+  request's `peer_id` and `invite_id` stays the only way into the log. `AdmitMember` changes
+  in one way: it clears that request.
+- `P2PService.ListJoinRequests(network)` and `WatchJoinRequests(network)` (server stream,
+  `long_lived`, REST SSE at `.../join-requests/watch`, the same shape as `ListPeers` and
+  `WatchPeers`, `p2p.proto:130-145`). `NEED_ADMIN`, and with identity off loopback only, as
+  every writing method (`p2p.proto:10-12`). `WatchJoinRequests` sends the whole list first,
+  then a message per change (an announce, an admit, an expiry), each a full list as
+  `WatchPeers` does, so a client replaces what it has.
+- The list is in memory, never written to disk and never to the log; a restart empties it
+  (the joiner announces again). It is capped at 16 per network, oldest evicted when a request
+  from a new invite arrives and refused with RESOURCE_EXHAUSTED otherwise. Each entry expires
+  with its invite, and no later than 10 minutes after it arrived, and goes when the invite is
+  revoked or the peer is admitted or revoked.
+
+**(2) No restart.** One function, `Reload`, replaces the fixed startup loop and the SIGHUP
+body: it reads the settings, diffs them against the running nodes, starts the nodes that are
+new (the code `cli/p2p.go:40-72` runs at startup), restarts the node of a network whose key
+file changed (`FinishJoin`), gives the others their peer list and log (what `reloadPeers` does
+now), and swaps the server's node list in one step. SIGHUP calls it. `CreateNetwork`,
+`JoinNetwork` and `FinishJoin` call it after they save, and answer `restart_required=false`.
+Chosen over starting in the call because there is then one place that starts a network, a
+SIGHUP gives an operator the same result, and the response of each call is the result of the
+real start, not a second copy of it. The cost: the server's node list becomes an
+`atomic.Pointer` to an immutable slice (a copy-on-write on a join, which is rare), so every
+read path pays one atomic load and no lock (`service.go:222-244` and every `s.node(...)`).
+A Reload that fails leaves the old nodes running and answers FAILED_PRECONDITION
+`reload_failed`; the settings stay saved and `restart_required` is true, so the old behaviour
+is the fallback.
+
+Until `Reload` is built (a first PR, with no pairing): `restart_required` stays as it is on
+the three responses (reused, not a new field), and `Network` and `ListNetworks` get the same
+field. `ListNetworks` also lists a saved network that is not running, with `restart_required`
+true, its peer id read from the key file, and counts of 0, so a client sees a network the
+settings hold and the node does not run.
+
+**(3) The compare code.** The libp2p handshakes (Noise, TLS, QUIC) expose no handshake hash
+to the application, so the transcript is the application's own, on the `join` stream:
+
+1. joiner to admin: `commit = SHA-256("ahto/p2p-pair/v1/commit\n" || Nj)`, with `Nj` 32 random
+   bytes, together with the invite, name and device kind;
+2. admin to joiner: `Na`, 32 random bytes (the admin has checked the invite first);
+3. joiner to admin: `Nj`; the admin checks it against the commit.
+
+Both sides then compute, with SHA-256 (already in the binary and the log's hash, `logv2.go:11,515`,
+so no new dependency), over length-prefixed (a 4-byte big-endian length each) fields:
+
+`T = SHA-256("ahto/p2p-pair/v1\n" || network || invite_id || joiner_peer_id || admin_peer_id || Nj || Na)`
+
+(peer ids as their binary form from the authenticated connection, so a field cannot be spoofed
+in text). Six digits without bias: read `x` as the first four bytes of `T`, big endian; if `x`
+is at or above 4 294 000 000 (the largest multiple of 1 000 000 under 2^32) take the next four
+bytes, up to the eighth; if all eight are rejected (probability under 10^-28) hash `T || counter`
+and continue. The code is `x mod 1 000 000`, left padded with zeros. A transcript hash over the
+whole stream is also the digest the "transcript hash" asks for: the `T` above covers every value
+both sides contributed.
+
+The admin returns the code with each request (`JoinRequest.compare_code`); the joiner's
+`JoinNetwork` and `AnnounceJoin` responses carry the same code (`compare_code`), which the
+joiner's screen shows. The human compares the two.
+
+What the code defends, and what it does not. libp2p already authenticates each end's peer id,
+and the phone dials the admin by the id in the invite, so a relay or a network attacker cannot
+sit between them without being seen as a different peer id. The code defends the step the
+transport cannot: that the peer id the admin is about to admit is the device in the owner's
+hand. The attacks it stops: (a) a leaked or photographed invite used by someone else (the
+admin sees two requests with two codes and only one matches the phone); (b) an invite whose
+bootstrap was swapped, so the phone announces to the wrong node (that node's id is in the
+code, and the real admin never shows a matching request); (c) a relay that forwards an
+announce under its own identity. The commit step stops a joiner-side attacker from choosing
+`Nj` after seeing `Na` to grind a chosen code. Guessing: an attacker who must match a code he
+cannot see succeeds with probability 10^-6 per request; with the limits below (one request per
+peer per 10 seconds, at most 3 peers per invite, 16 requests listed) an invite that lives for
+10 minutes gives an attacker under 3 attempts, about 3 in a million, and each attempt is a
+visible extra request. The code is not a secret and not an authenticator: it is shown on both
+screens, and an admin who admits without comparing gains nothing from it. It does not defend
+a compromised phone or admin node.
+
+**(4) Revoke, leave, ttl, typed errors.**
+
+- `RevokeInvite(network, invite_id)`: new, because no call exists. It adds the id to a set the
+  admin node keeps in memory and in a small file beside the log (ids only, dropped at their
+  expiry, so the file cannot grow past the live invites), refuses an announce under it,
+  drops its pending requests and, for a v2 log, may also append `KindRevokeInvite`
+  (`logv2.go:58`). `NEED_ADMIN`; NOT_FOUND `invite_unknown` for an id the node cannot place
+  (an id of an expired invite revokes nothing and answers OK).
+- `LeaveNetwork(network)`: new, because none exists; `ahto p2p revoke` is the admin side.
+  It stops the network's node through `Reload`, removes the network from the saved settings
+  and deletes its key, log file and psk file. It asks for `confirm_peer_id` in the request so
+  a mistyped call cannot delete another network. `NEED_ADMIN`. It does not tell the admin: the
+  admin revokes the member as today. A node that is the only holder of the CA key is refused
+  with FAILED_PRECONDITION `last_ca_holder` unless `force` is set.
+- Default ttl: `CreateInvite` with `ttl_seconds` 0 becomes 10 minutes (1 hour with a psk is
+  dropped; a psk network gives 10 minutes too, as a psk join needs one more round trip, see
+  open question 11). The maximum stays 168 hours. The constant `inviteTTL`
+  (`cli/p2p_invite.go:43`) is the one source for the CLI flag default, the RPC default, the
+  proto comment and `docs/p2p.md:95`, a change of default that is a behaviour change and goes
+  in the release notes.
+- Typed errors: each new refusal is a gRPC code and an `ErrorInfo` with domain `ahto.p2p.v1`
+  and a snake_case reason, with metadata, as `agent.proto:270-276`. Existing calls keep their
+  codes; they get reasons where a client needs to branch.
+
+#### The names, for the terminal app
+
+| What | Name | Fields (field numbers follow on the existing ones; none reused) |
+|---|---|---|
+| rpc | `ListJoinRequests(ListJoinRequestsRequest) returns (ListJoinRequestsResponse)` | request `network`; response `repeated JoinRequest requests` |
+| rpc, server stream | `WatchJoinRequests(WatchJoinRequestsRequest) returns (stream WatchJoinRequestsResponse)` | request `network`; response `repeated JoinRequest requests`, whole list each time |
+| message | `JoinRequest` | `peer_id`, `name`, `device_kind` (enum `DeviceKind`: `DEVICE_KIND_UNSPECIFIED`, `PHONE`, `TABLET`, `LAPTOP`, `SERVER`), `invite_id`, `compare_code` (six digits), `received` and `expires` (Timestamp) |
+| rpc | `AnnounceJoin(AnnounceJoinRequest) returns (AnnounceJoinResponse)` on the joiner | request `network`; response `announced`, `compare_code`, `admin_peer_id`; the retry for an admin that was offline |
+| field | `JoinNetworkRequest.name`, `.device_kind` | what the joiner announces; empty name takes the host name |
+| field | `JoinNetworkResponse.announced`, `.compare_code` | the announce result, as `AnnounceJoinResponse` |
+| rpc | `RevokeInvite(RevokeInviteRequest) returns (RevokeInviteResponse)` | request `network`, `invite_id`; response `pending_dropped` (uint32) |
+| rpc | `LeaveNetwork(LeaveNetworkRequest) returns (LeaveNetworkResponse)` | request `network`, `confirm_peer_id`, `force`; response `restart_required` |
+| field | `restart_required` (existing, reused) | on `CreateNetworkResponse`, `JoinNetworkResponse`, `FinishJoinResponse`; new on `Network` |
+| change | `ListNetworks` | also lists saved networks that are not running, with `restart_required` true |
+| reasons | `invite_expired`, `invite_revoked`, `invite_unknown`, `invite_spent`, `join_requests_full`, `join_rate_limited`, `pairing_closed`, `commit_mismatch`, `reload_failed`, `last_ca_holder`, `confirm_mismatch` | `ErrorInfo.reason`, domain `ahto.p2p.v1`; codes: FAILED_PRECONDITION for expired, revoked, spent and pairing_closed; RESOURCE_EXHAUSTED for full and rate limited; NOT_FOUND for unknown; INVALID_ARGUMENT for commit and confirm mismatch |
+
+REST: `GET /v1/p2p/networks/{network}/join-requests`, `GET .../join-requests/watch`,
+`POST /v1/p2p/networks/{network}/invites/{invite_id}:revoke`, `POST /v1/p2p/networks/{network}:leave`,
+`POST /v1/p2p/networks/{network}:announce`. MCP tools follow the names as `AdmitMember` does
+(`p2p_admit_member`, `docs/p2p.md:98`).
+
+#### Abuse limits, and what a request reveals
+
+- Who may announce: only a holder of a live, unexpired, unrevoked invite signed by this
+  network's CA, shown in the first message; the gater lets a stranger in only while a live
+  invite exists on the node, for the `join` protocol only, for 30 seconds, with 8 pairing
+  connections at once and 64 KiB per message. Anyone else is closed at the first message.
+- Rate: one announce per peer id per 10 seconds; at most 3 distinct peer ids per invite (an
+  invite admits one node, `members.go:456-458`, so a third and later request under it is
+  almost certainly an attack; the oldest is kept and the rest answer `join_rate_limited`); at
+  most 16 listed per network; at most 5 invite checks per second per node. A failed signature
+  costs one Ed25519 verify, before any allocation of an entry.
+- What a request reveals, and to whom: the peer id, the name the joiner chose, a device kind,
+  the invite id and the code, to the admin over `NEED_ADMIN` and loopback, never to other
+  members, never in the log, never gossiped. The invite itself is not stored or listed
+  (`p2p.proto:42`) and not echoed; the joiner's IP address is not in the request (the admin sees
+  it in `ListPeers` while the connection is open). The joiner learns the admin's peer id and
+  the code, nothing about the network's members.
+
+#### Performance
+
+Hot path: none of the existing hot paths changes (`Policy.Allowed` on dial and `peerconn`
+reads keeps its cost; the pairing state is one extra branch behind the gater's existing
+refusal, so a refused stranger pays nothing more when no invite is live). The new path is
+cold: a person pairs once. What is measured: the latency of `WatchJoinRequests` from announce
+to the admin's screen. It is event driven, not polled: the stream handler hands the request to
+a channel the watchers read, so the latency is the announce's network time plus one Ed25519
+verify and the push; there is no one second compare loop as `WatchPeers` has
+(`service.go:317-344`). Measured as `BenchmarkJoinAnnounce` (in-process admin and joiner, from
+`Write` of the first message to `Send` on a watcher, reporting ns/op, B/op, allocs/op; target
+under 1 ms and under 20 allocs on loopback) in `src/p2p`, with the real round trips added on a
+device in step 6 (target: under 2 round trips plus 50 ms from the dial to the code on both
+screens). Copies on the path: the invite bytes are verified in place from the message buffer and
+the entry keeps the parsed fields, not the invite; the peer id is the one the connection holds;
+the list sent to a watcher is built once per change and shared by every watcher (a `proto`
+message sent to each stream, not rebuilt per watcher). `Reload` starts a node once per join and
+swaps a pointer; it adds one atomic load to each read path and no lock.
+
+#### Steps for this section, one PR each
+
+A. `Reload` and the response fields (`restart_required` on `Network`, saved networks in
+`ListNetworks`): no pairing, no gater change; proof is a test that a `JoinNetwork` makes a
+running network with no restart and the benches of section 6 unchanged. B. `RevokeInvite`,
+`LeaveNetwork`, the 10 minute default, typed reasons. C. The `join` protocol, the gater's
+pairing state, `ListJoinRequests`, `WatchJoinRequests`, the compare code, `AnnounceJoin`;
+security review before merge, the benches above attached.
+
+#### New open questions (numbered on in the list at the top)
+
+9. May the gater admit a non-member secured connection for the `join` protocol while a live
+   invite exists? Recommendation: yes, with the limits above; it is the only way a phone can
+   announce, and the alternative (the admin dials the joiner) fails for a phone behind
+   carrier NAT.
+10. Reload in the running gateway (one function) or start in the call? Recommendation: Reload;
+    one place starts a network, SIGHUP gets it too.
+11. Is a 10 minute default ttl right for a network with a pre-shared key, whose join needs the
+    grant round trip (`p2p.proto:96-101`)? Recommendation: yes, the grant has its own ttl
+    (24 hours), the invite only has to reach the announce.
+12. Does the invite name the admin as the first bootstrap address so the announce reaches the
+    node with the CA key? Recommendation: yes; `CreateInvite` defaults `bootstrap` to this
+    node's own dialable address (relay address when it is behind a router) when the network
+    has no other, and refuses an invite whose bootstrap names no CA holder.
+13. Does `LeaveNetwork` delete the node's key and log, or keep them for a re-join?
+    Recommendation: delete, with `confirm_peer_id`; a re-join is a new invite and a new peer
+    id, which is what an admin who revoked the old one expects.
+14. Is the six digit code enough, or eight? Recommendation: six; it defends a human-visible
+    mismatch among at most 3 requests, not a guess in private, and six is what a person
+    compares at a glance.
+
 ## Performance and how we measure it
 
 No number below is a result. Each is a cost named from the source (go-libp2p v0.52.0, read
@@ -378,3 +640,5 @@ Pending the owner's answers at the top. Nothing is built.
 
 - 2026-12-12: proposed. Facts checked against origin/main and go-libp2p v0.52.0 (tag of
   2026-11-14) on 2026-12-12.
+- 2026-12-12: section 7 added, pairing a phone: join requests, Reload without restart, the compare
+  code, RevokeInvite, LeaveNetwork. Facts read on origin/main head deb08d27.
