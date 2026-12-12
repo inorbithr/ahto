@@ -5,7 +5,7 @@ title: WebSocket upgrades with a session cookie need the gateway's own origin
 status: built
 date: 2026-12-12
 public: true
-summary: "The origin rule for session-cookie writes (study 84) now also holds for WebSocket upgrades with allow_remote on or off, one predicate serves both, default ports and IPv6 hosts compare as one origin, and a test walks every GET binding to prove it is a read; one declared exception is listed."
+summary: "The origin rule for session-cookie writes (study 84) now also holds for WebSocket upgrades with allow_remote on or off, one predicate serves both, default ports and IPv6 hosts compare as one origin, and a test walks every GET binding, and a GET to an rpc declared a write is held to the rule."
 ---
 
 # What was asked
@@ -28,9 +28,8 @@ and confirm that every GET binding is a read.
   path needs `allow_remote` with a trusted proxy.
 - GET bindings: every rpc with a GET route was walked. One declares itself a write:
   `PhoneLinkService.WatchLink` (`read_only: false`, need `network.admin`: it takes the link from the
-  running app). A cookie-authenticated GET is exempt from the origin rule, so it is listed in the test
-  as a known exception; changing its binding is its own change. Others that need `runs.dispatch` or
-  `network.admin` are reads of their own data and carry read hints.
+  running app). A cookie-authenticated GET was exempt from the origin rule, so it was not covered.
+  Others that need `runs.dispatch` or `network.admin` are reads of their own data and carry read hints.
 
 # What was decided
 
@@ -38,7 +37,7 @@ and confirm that every GET binding is a read.
   switch, and the guard calls it for a WebSocket upgrade. Both `/ws` and `/mqtt` pass through the guard.
 - `OwnOrigin` treats the scheme's default port as implied and compares host names case-insensitively;
   another port or host stays foreign.
-- `TestGetBindingsAreReads` fails for a new GET write and for a listed exception that is fixed.
+- The REST router holds a route that is not read-only (`ReadOnly`: its proto says read_only false, or its first binding is not a GET) to the same predicate, whatever verb was sent, so the rule follows the rpc's own metadata and no second table exists. `TestGetBindingsAreReads` fails for an rpc with a write need that passes as read-only; `TestSessionGetToDeclaredWrite` proves a cookie GET from another origin is refused, the gateway's own origin and a header session pass.
 
 # What was built
 

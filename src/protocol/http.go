@@ -128,8 +128,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			caller.Loopback = false
 		}
 		if sessionWriteRefused(r, caller) || (strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && cookieOriginRefused(r, caller)) {
-			writeProblem(w, FromError(ReasonStatus(codes.PermissionDenied, ReasonForeignOrigin,
-				"a request that carries the session cookie must come from the gateway's own origin", nil)))
+			writeProblem(w, errForeignOrigin())
 			return
 		}
 		ctx := WithCaller(withVisit(r.Context(), v), caller)
@@ -152,6 +151,12 @@ func sessionWriteRefused(r *http.Request, c *Caller) bool {
 		return false
 	}
 	return cookieOriginRefused(r, c)
+}
+
+// errForeignOrigin is the refusal of the origin rule.
+func errForeignOrigin() Problem {
+	return FromError(ReasonStatus(codes.PermissionDenied, ReasonForeignOrigin,
+		"a request that carries the session cookie must come from the gateway's own origin", nil))
 }
 
 // cookieOriginRefused is the origin rule alone, with no method: r is authenticated by the session
@@ -297,6 +302,12 @@ func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 				best, bestB, bestVars, bestLit = rpc, b, vars, b.Template.Literals()
 			}
 		}
+	}
+	// A read-only route is exempt from the origin rule. A route its proto declares a write (read_only
+	// false, or a POST first binding) is held to it whatever the verb it was sent with.
+	if best != nil && !ReadOnly(best) && cookieOriginRefused(r, CallerOf(r.Context())) {
+		writeProblem(w, errForeignOrigin())
+		return
 	}
 	if best != nil {
 		g.serve(w, r, best, bestB, bestVars)

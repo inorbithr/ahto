@@ -2,6 +2,12 @@ package protocol
 
 import (
 	"context"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"google.golang.org/genproto/googleapis/api/annotations"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -169,19 +175,13 @@ func TestOwnOriginSpellings(t *testing.T) {
 	}
 }
 
-// knownGetWrites are rpcs with a GET binding that their own proto declares a write (a stream that takes
-// something over); a cookie-authenticated GET is exempt from the origin rule, so each is listed here
-// with its follow-up and the test fails when one is added, or when one is fixed and still listed.
-var knownGetWrites = map[protoreflect.FullName]string{
-	"ahto.p2p.v1.PhoneLinkService.WatchLink": "declares read_only: false (it takes the link from the running app); a proto change is its own PR",
-}
-
 // Every rpc with a GET binding, on any of its routes, is a read: a cookie-authenticated GET is exempt
-// from the origin rule, so none may change state. Its declared need is not tasks.write or source.write
-// (runs.dispatch and network.admin also cover reads, so they say nothing), its tool hint does not say it
-// writes, and it is read-only by keyrule. The services are the ones every backend registers.
+// from the origin rule unless its rpc is declared a write, where the gateway holds the GET to the rule
+// too (rest). So an rpc with a write need (tasks.write, source.write; runs.dispatch and network.admin
+// also cover reads, so they say nothing) must not pass as read-only, or the rule would skip it. The
+// services are the ones every backend registers.
 func TestGetBindingsAreReads(t *testing.T) {
-	seen, listed := 0, map[protoreflect.FullName]bool{}
+	seen := 0
 	protoregistry.GlobalFiles.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
 		if !strings.HasPrefix(string(fd.Package()), "ahto.") {
 			return true
@@ -203,31 +203,64 @@ func TestGetBindingsAreReads(t *testing.T) {
 				}
 				seen++
 				name := rpc.Method.FullName()
-				var bad []string
-				if n := Needs(rpc); n == optionsv1.Need_NEED_TASKS_WRITE || n == optionsv1.Need_NEED_SOURCE_WRITE {
-					bad = append(bad, "needs "+NeedName(n))
-				}
-				if h := keyrule.Hints(rpc); h != nil && h.ReadOnly != nil && !h.GetReadOnly() {
-					bad = append(bad, "its tool hint says it is not read-only")
-				}
-				if !keyrule.ReadOnly(rpc) {
-					bad = append(bad, "it is not read-only")
-				}
-				if _, known := knownGetWrites[name]; known {
-					listed[name] = true
-				} else if len(bad) > 0 {
-					t.Errorf("%s has a GET binding but %s", name, strings.Join(bad, ", "))
+				if n := Needs(rpc); (n == optionsv1.Need_NEED_TASKS_WRITE || n == optionsv1.Need_NEED_SOURCE_WRITE) && keyrule.ReadOnly(rpc) {
+					t.Errorf("%s has a GET binding, needs %s and passes as read-only, so the origin rule would skip it", name, NeedName(n))
 				}
 			}
 		}
 		return true
 	})
-	for name := range knownGetWrites {
-		if !listed[name] {
-			t.Errorf("%s is listed as a GET write but no longer has a GET binding; drop it from knownGetWrites", name)
-		}
-	}
 	if seen < 20 {
 		t.Fatalf("walked %d GET rpcs; the registry is not loaded", seen)
+	}
+}
+
+// getWriteBackend is a service with one GET route its proto declares a write (read_only false), like
+// the phone link's WatchLink.
+func getWriteBackend(t *testing.T) Local {
+	t.Helper()
+	opts := &descriptorpb.MethodOptions{}
+	proto.SetExtension(opts, annotations.E_Http, &annotations.HttpRule{Pattern: &annotations.HttpRule_Get{Get: "/v1/getwrite/take"}})
+	proto.SetExtension(opts, basev1.E_Tool, &basev1.ToolHints{ReadOnly: proto.Bool(false)})
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name: proto.String("test/getwrite/v1/gw.proto"), Package: proto.String("test.getwrite.v1"), Syntax: proto.String("proto3"),
+		Dependency:  []string{"google/api/annotations.proto", "ahto/base/v1/base.proto"},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("TakeRequest")}, {Name: proto.String("TakeResponse")}},
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("TakeService"), Method: []*descriptorpb.MethodDescriptorProto{{
+			Name: proto.String("Take"), InputType: proto.String(".test.getwrite.v1.TakeRequest"), OutputType: proto.String(".test.getwrite.v1.TakeResponse"), Options: opts,
+		}}}},
+	}, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := new(protoregistry.Files)
+	if err := files.RegisterFile(file); err != nil {
+		t.Fatal(err)
+	}
+	out := file.Messages().ByName("TakeResponse")
+	return Local{Name: "getwrite", Files: files, Impl: struct{}{}, Desc: &grpc.ServiceDesc{
+		ServiceName: "test.getwrite.v1.TakeService", HandlerType: (*any)(nil), Metadata: "test/getwrite/v1/gw.proto",
+		Methods: []grpc.MethodDesc{{MethodName: "Take", Handler: func(_ any, _ context.Context, _ func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+			return dynamicpb.NewMessage(out), nil
+		}}},
+	}}
+}
+
+// A GET to an rpc declared a write is held to the origin rule like a write: the cookie from a foreign
+// origin is refused, the gateway's own origin and a session in the header pass. A read stays exempt.
+func TestSessionGetToDeclaredWrite(t *testing.T) {
+	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Local: []Local{getWriteBackend(t)}, Authorize: allowAll})
+	secret := strings.Repeat("ab", 32)
+	cookie := []string{"Cookie", SessionCookie + "=" + secret, "Ahto-Write", "t"}
+	with := func(h ...string) []string { return append(append([]string{}, cookie...), h...) }
+	const path = "/v1/getwrite/take"
+	if code, out := do(t, "GET", url+path, "", with("Origin", "https://example.com")...); code != 403 || !strings.Contains(out, ReasonForeignOrigin) {
+		t.Errorf("cookie, foreign origin: %d %s; want 403 %s", code, out, ReasonForeignOrigin)
+	}
+	if code, out := do(t, "GET", url+path, "", with("Origin", url)...); code != 200 {
+		t.Errorf("cookie, own origin: %d %s; want 200", code, out)
+	}
+	if code, out := do(t, "GET", url+path, "", SessionHeader, secret, "Ahto-Write", "t", "Origin", "https://example.com"); code != 200 {
+		t.Errorf("header session, foreign origin: %d %s; want 200", code, out)
 	}
 }
