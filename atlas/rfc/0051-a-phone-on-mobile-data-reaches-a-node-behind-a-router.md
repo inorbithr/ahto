@@ -617,6 +617,14 @@ setting off.
    relay, a member, a stranger with no log entry): the stranger gets no reservation and no
    circuit; a `client` gets no reservation; the 33rd member is refused. Security read: what the
    relay logs, that no address is logged. Off: `relay_service`.
+   Built 2026-12-12: most of this was already on main from step 1 (`relayACL`, `Policy.roles` over both
+   logs, `allowReserve`, `allowCircuit`, `relays`, the stranger and `client` tests). Step 3 adds the cap
+   alert line (`relayStats.ReservationRequestHandled`: a warning with the reservation count, no peer, no
+   address, on the library's `RESERVATION_REFUSED`) and the tests that a member past the cap is refused
+   (cap set to 2 so the run is fast; the 32 default is asserted) and that the line holds no address.
+   The ACL path is unchanged and allocates nothing. Review follow-up 2026-12-12: the cap line is
+   written at most once per minute (one atomic last-write time, compare-and-swap, no allocation,
+   nothing on the granted path), so a member past the cap that retries cannot fill the log.
 4. **Keyed networks and phones** (gap 4): the validation that refuses `relay_client` or
    `mobile` on a network with a key and says why (the default for a phone is a network without a
    key, option A); a connection-rate limit in the gater path; the security read of option A with

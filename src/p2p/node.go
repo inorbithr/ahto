@@ -231,7 +231,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		opts = append(opts, libp2p.EnableHolePunching())
 	}
 	opts = append(opts, s.NAT.Reachability.option()...)
-	rstats := &relayStats{}
+	rstats := &relayStats{lg: log.Logger}
 	acl := &relayACL{g: g, lg: log.Logger}
 	ropts := relayOptions(s.NAT.RelayLimits, acl, rstats)
 	if s.NAT.RelayService == RelayOn {
