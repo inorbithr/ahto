@@ -396,3 +396,47 @@ func TestLeaveNetworkEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+// A restarted node whose listen address is still held for a moment starts once it is free,
+// and one whose address stays held fails with an error that is its own.
+func TestNewWithRetryWaitsForAddress(t *testing.T) {
+	p2pEnv(t)
+	f := false
+	dir := t.TempDir()
+	if _, _, err := p2p.LoadKey(filepath.Join(dir, "acme.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Close() }()
+	s := p2p.Settings{Enabled: true, Mode: p2p.ModeServer, Dir: dir, NAT: p2p.NAT{PortMap: &f, AutoNAT: &f, HolePunching: &f}}
+	n := p2p.Network{ID: "acme", KeyFile: "acme.key", Listen: []string{"/ip4/127.0.0.1/tcp/" + fmt.Sprint(hold.Addr().(*net.TCPAddr).Port)}}
+	s.Networks = []p2p.Network{n}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(150*time.Millisecond, func() { _ = hold.Close() })
+	nd, err := newWithRetry(s, s.Networks[0])
+	if err != nil {
+		t.Fatalf("the node did not start after the address was freed: %v", err)
+	}
+	_ = nd.Close()
+	// Held for good: the retries end and the error comes back.
+	hold2, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold2.Close() }()
+	s.Networks[0].Listen = []string{"/ip4/127.0.0.1/tcp/" + fmt.Sprint(hold2.Addr().(*net.TCPAddr).Port)}
+	start := time.Now()
+	if nd, err := newWithRetry(s, s.Networks[0]); err == nil {
+		_ = nd.Close()
+		t.Fatal("a node started on a held address")
+	}
+	if d := time.Since(start); d < 600*time.Millisecond {
+		t.Errorf("gave up after %v, want the three waits (700ms)", d)
+	}
+}

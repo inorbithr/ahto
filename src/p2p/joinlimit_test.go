@@ -22,7 +22,7 @@ import (
 )
 
 func TestCellLimit(t *testing.T) {
-	c := newCellLimit(time.Second, 2) // two at once, then one a second
+	c := newCellLimit(time.Second, 2*time.Second, 1024) // two at once, then one a second
 	var tat = c.str("k")
 	now := int64(0)
 	for range 2 {
@@ -155,7 +155,7 @@ func TestJoinFailedBuckets(t *testing.T) {
 // that IP is rate limited without being opened.
 func TestJoinFailedCheckClosesIP(t *testing.T) {
 	r := newPairRig(t)
-	r.admin.pair.lim.perIP = newCellLimit(time.Hour, 1)
+	r.admin.pair.lim.perIP = newCellLimit(time.Hour, time.Hour, joinSlots)
 	a, b := iid(1), iid(2)
 	ta, tb := r.live(t, a, time.Minute), r.live(t, b, time.Minute)
 	if _, err := r.announce(t, ta, a); err != nil {
@@ -173,14 +173,15 @@ func TestJoinFailedCheckClosesIP(t *testing.T) {
 
 func TestIPKey(t *testing.T) {
 	m := func(s string) ma.Multiaddr { return ma.StringCast(s) }
-	if k := ipKey(m("/ip4/10.0.0.1/tcp/1")); len(k) != 4 {
+	if k := ipKey(m("/ip4/10.0.0.1/tcp/1"), new([16]byte)); len(k) != 4 {
 		t.Errorf("ip4 key %v", k)
 	}
-	a, b := ipKey(m("/ip6/2001:db8::1/tcp/1")), ipKey(m("/ip6/2001:db8::2/tcp/1"))
+	var ba, bb [16]byte
+	a, b := ipKey(m("/ip6/2001:db8::1/tcp/1"), &ba), ipKey(m("/ip6/2001:db8::2/tcp/1"), &bb)
 	if len(a) != 8 || string(a) != string(b) {
 		t.Errorf("ip6 keys %v %v: the /64 is one budget", a, b)
 	}
-	if ipKey(m("/dns4/x.example/tcp/1")) != nil || ipKey(nil) != nil {
+	if ipKey(m("/dns4/x.example/tcp/1"), new([16]byte)) != nil || ipKey(nil, new([16]byte)) != nil {
 		t.Error("a non-IP address has a key")
 	}
 }
@@ -406,9 +407,10 @@ func BenchmarkJoinLimits(b *testing.B) {
 	})
 	rm := ma.StringCast("/ip4/10.0.0.1/tcp/4001")
 	b.Run("ipKey", func(b *testing.B) {
+		var buf [16]byte
 		b.ReportAllocs()
 		for b.Loop() {
-			ipKey(rm)
+			ipKey(rm, &buf)
 		}
 	})
 }

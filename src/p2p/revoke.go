@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
@@ -168,7 +170,7 @@ func (r *Revoked) Add(network, id string, exp, now time.Time) (time.Time, error)
 }
 
 // readRevoked reads a file of "<id> <expiry unix seconds>" lines; a missing file is empty and
-// a line that does not read is skipped.
+// a line that does not read is skipped and counted in one warning, so a damaged file shows.
 func readRevoked(path string) (map[string]int64, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -178,12 +180,21 @@ func readRevoked(path string) (map[string]int64, error) {
 		return nil, err
 	}
 	ids := map[string]int64{}
+	skipped := 0
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
+		if strings.TrimSpace(sc.Text()) == "" {
+			continue
+		}
 		id, e, ok := strings.Cut(sc.Text(), " ")
 		if n, err := strconv.ParseInt(e, 10, 64); ok && err == nil && ValidInviteID(id) {
 			ids[id] = n
+		} else {
+			skipped++
 		}
+	}
+	if skipped > 0 {
+		log.Warn().Str("path", path).Int("skipped", skipped).Msg("p2p: the revoked file has lines that do not read; those invite ids are not revoked")
 	}
 	return ids, nil
 }

@@ -109,7 +109,8 @@ func (nd *Node) handleJoin(st network.Stream) {
 	defer nd.pair.finish(pc)
 	_ = st.SetReadDeadline(time.Now().Add(PairingFirstMessage))
 	lr := io.LimitReader(st, JoinReadLimit)
-	err := nd.joinExchange(st, lr, from, ipKey(pc.conn.RemoteMultiaddr()))
+	var ipb [16]byte
+	err := nd.joinExchange(st, lr, from, ipKey(pc.conn.RemoteMultiaddr(), &ipb))
 	var ref joinRefusal
 	if errors.As(err, &ref) {
 		_ = writeStatus(st, 1, []byte(ref))

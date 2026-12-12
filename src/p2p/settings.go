@@ -199,6 +199,11 @@ type Limits struct {
 	MaxPeers int `yaml:"max_peers"`
 	// MaxConnsPerIP is the most connections from one IP address. Default 8.
 	MaxConnsPerIP int `yaml:"max_conns_per_ip"`
+	// MaxConnRate is the most new connections per second from one IP address, with a burst
+	// of twice that. The gater counts them before the security handshake (TCP). IPv6 is
+	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
+	// no limit. A positive value turns the limiter on.
+	MaxConnRate int `yaml:"max_conn_rate"`
 }
 
 // Network is one closed network the node is in.
@@ -416,6 +421,30 @@ func (s Settings) file(f string) string {
 	return filepath.Join(s.Dir, f)
 }
 
+// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked) and its
+// cleaned absolute path.
+type NetworkFile struct{ Kind, Path string }
+
+// Files is the files network n keeps, by the names the settings give: the key, the log, the
+// pre-shared key (when it has one), the CA key and the revoked invite ids. Two networks must
+// not share one (Validate), and leaving a network deletes only these (LeaveNetwork).
+func (s Settings) Files(n Network) []NetworkFile {
+	var out []NetworkFile
+	for _, f := range []NetworkFile{
+		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
+		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
+	} {
+		if f.Path == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(f.Path); err == nil {
+			f.Path = abs
+		}
+		out = append(out, NetworkFile{f.Kind, filepath.Clean(f.Path)})
+	}
+	return out
+}
+
 // Network is the network named id, or the only one when id is empty.
 func (s Settings) Network(id string) (Network, error) {
 	if id == "" && len(s.Networks) == 1 {
@@ -483,6 +512,9 @@ func (s Settings) Validate() error {
 	if s.Limits.MaxPeers < 1 || s.Limits.MaxConnsPerIP < 1 {
 		bad("limits", "max_peers and max_conns_per_ip must be at least 1")
 	}
+	if s.Limits.MaxConnRate < 0 {
+		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
+	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")
 	}
@@ -492,6 +524,7 @@ func (s Settings) Validate() error {
 	seen := map[string]bool{}
 	addrs := map[string]string{}
 	members := 0
+	owners := map[string]int{} // cleaned file path -> index of the network that keeps it
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
 		nquic := quic
@@ -544,6 +577,19 @@ func (s Settings) Validate() error {
 			bad(f+".id", "%q is listed twice", n.ID)
 		}
 		seen[n.ID] = true
+		// No file is two networks': a shared key_file or psk_file, or a key_file named like
+		// another network's log, would let leaving one destroy the other's identity or psk.
+		for _, kp := range s.Files(n) {
+			if o, ok := owners[kp.Path]; ok && o != i {
+				field := f + ".key_file"
+				if kp.Kind == "psk" {
+					field = f + ".psk_file"
+				}
+				bad(field, "%s is also the %s file of networks[%d]; each network keeps its own files", kp.Path, kp.Kind, o)
+			} else {
+				owners[kp.Path] = i
+			}
+		}
 		switch n.Admit() {
 		case AdmitList:
 		case AdmitMembers:
@@ -566,6 +612,9 @@ func (s Settings) Validate() error {
 			if err := check(b); err != nil {
 				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", err)
 			}
+		}
+		if n.PSKFile != "" && s.NAT.RelayClient {
+			bad("nat.relay_client", "network %s has a psk_file: a keyed network is TCP only and meant for sites, not phones; drop the psk_file (the log decides who is a member) or turn relay_client off", n.ID)
 		}
 		if n.PSKFile != "" && nquic {
 			bad(f+".psk_file", "a psk works over TCP only; remove the quic listen addresses")

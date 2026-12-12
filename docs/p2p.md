@@ -38,6 +38,8 @@ p2p:
       listen: ["/ip4/0.0.0.0/udp/4200/quic-v1", "/ip4/0.0.0.0/tcp/4200"]
 ```
 
+A program that embeds the node can hand it the key from memory with `p2p.NewWithKey` instead of the key file (Ed25519 only; the file is not read, made or written). The phone uses it to keep the key wrapped by the secure hardware.
+
 A network that sets no `listen` or `announce` uses the global ones, so a config with one
 network works as before. An address may not appear in two networks; port 0 may, since each
 listener picks its own port. At most one network may set `authority.member`. One SIGHUP
@@ -100,6 +102,8 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `POST /v1/p2p/networks:finish-join` | `FinishJoin`: body `{grant}`. Opens the grant with this node's grant key and writes the psk file; returns `network` and `psk_file`. The MCP tool is `p2p_finish_join` |
 | `POST /v1/p2p/networks/{network}/invites/{invite_id}:revoke` | `RevokeInvite` (admin): body `{expires}` optional. `AdmitMember` on this node then refuses an admit under that invite id (FAILED_PRECONDITION `invite_revoked`). The id is kept in `<id>.revoked` beside the log until `expires` or 168 hours; at most 4096 (RESOURCE_EXHAUSTED `revoked_invites_full`); a malformed id is INVALID_ARGUMENT `invite_unknown`. A delegated admin node does not see it |
 | `POST /v1/p2p/networks/{network}:leave` | `LeaveNetwork` (admin, destructive): body `{confirm_peer_id, force, confirm_ca_fingerprint}`. Saves the settings without the network, stops its node, then deletes its key, log, psk and revoked files (regular files under `p2p.dir` only; a link or a path outside is refused with `path_refused`). `confirm_peer_id` must be this node's peer id; a node that holds the CA key (`<id>.ca.key`) is refused (`last_ca_holder`) unless `force` and the network's fingerprint are given. The MCP tools are `p2p_revoke_invite` and `p2p_leave_network` |
+
+`confirm_peer_id` and the CA fingerprint are public values (the peer id is in `GetSelf`, the fingerprint in `ahto p2p status`): they stop a mistyped call from deleting the wrong network, they are not a secret and not an authenticator. What keeps a caller out of `RevokeInvite` and `LeaveNetwork` is the admin need (NEED_ADMIN) that every call to them passes. No leave deletes a file another network keeps: a `key_file` or `psk_file` two networks share is a settings error, and a file that is another network's key, psk, log, CA key or revoked file is refused with `path_refused`.
 
 The invite and the grant key are secrets. The gateway's call log keeps neither the arguments nor the answer of `p2p_create_invite`, `p2p_join_network`, `p2p_admit_member` and `p2p_finish_join`, and the UI's Networks page (`#/networks`, `#/networks/<id>`) shows them once, with a copy button, and keeps them nowhere.
 

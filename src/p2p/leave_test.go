@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -252,5 +254,99 @@ func TestLeaveNetworkKeepsFilesOfARunningNode(t *testing.T) {
 	_, err := e.leave(e.pid, false, "")
 	if protocol.Reason(err) != ReasonReloadFailed || !e.exists(e.s.KeyPath(e.n)) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// addBeta adds network "beta" with its own key and files to the settings, then lets mutate
+// make it share a file with acme.
+func (e *leaveEnv) addBeta(mutate func(b *Network)) {
+	e.t.Helper()
+	b := Network{ID: "beta", PSKFile: "beta.psk"}
+	if _, _, err := LoadKey(e.s.KeyPath(b), true); err != nil {
+		e.t.Fatal(err)
+	}
+	mutate(&b)
+	e.s.Networks = append(e.s.Networks, b)
+}
+
+// No leave deletes a file another network keeps: a key_file or psk_file two networks share,
+// a key_file that names another network's log, and a default-named leftover key another
+// network points at are all refused, and nothing is changed or deleted.
+func TestLeaveNetworkRefusesFilesAnotherNetworkKeeps(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		setup  func(e *leaveEnv)
+		shared func(e *leaveEnv) string // the file the other network keeps
+	}{
+		{"shared key_file", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.KeyFile = "acme.key" }) }, func(e *leaveEnv) string { return e.s.KeyPath(e.n) }},
+		{"shared psk_file", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.PSKFile = "acme.psk" }) }, func(e *leaveEnv) string { return e.s.PSKPath(e.n) }},
+		{"key_file names another network's log", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.KeyFile = "acme.members" }) }, func(e *leaveEnv) string { return e.s.LogPath(e.n) }},
+		{"leftover default-named key another network points at", func(e *leaveEnv) {
+			e.addBeta(func(b *Network) { b.KeyFile = "acme.key" })
+			e.s.Networks = slices.DeleteFunc(e.s.Networks, func(n Network) bool { return n.ID == "acme" }) // acme is a leftover
+		}, func(e *leaveEnv) string { return e.s.KeyPath(e.n) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newLeaveEnv(t)
+			tc.setup(e)
+			_, err := e.leave(e.pid, false, "")
+			if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonPathRefused || len(e.events) != 0 {
+				t.Fatalf("got %v (%s), events %v", err, protocol.Reason(err), e.events)
+			}
+			for _, f := range []string{tc.shared(e), e.s.KeyPath(e.n), e.s.LogPath(e.n), e.s.PSKPath(e.n), e.s.RevokedPath(e.n)} {
+				if !e.exists(f) {
+					t.Errorf("%s was deleted by a refused call", filepath.Base(f))
+				}
+			}
+		})
+	}
+}
+
+// Settings that make two networks keep one file are a Validate error, named by field.
+func TestValidateRefusesSharedNetworkFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		b          Network
+	}{
+		{"key_file", "networks[1].key_file", Network{ID: "beta", KeyFile: "acme.key"}},
+		{"psk_file", "networks[1].psk_file", Network{ID: "beta", PSKFile: "acme.psk"}},
+		{"key_file is another's log", "networks[1].key_file", Network{ID: "beta", KeyFile: "acme.members"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testSettings(t, ModeServer)
+			a := Network{ID: "acme", PSKFile: "acme.psk", Listen: []string{"/ip4/127.0.0.1/tcp/0"}}
+			tc.b.Listen = []string{"/ip4/127.0.0.1/tcp/0"}
+			s.Networks = []Network{a, tc.b}
+			err := s.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate = %v, want it to name %s", err, tc.want)
+			}
+			s.Networks[1] = Network{ID: "beta", Listen: tc.b.Listen}
+			if err := s.Validate(); err != nil {
+				t.Fatalf("separate files: %v", err)
+			}
+		})
+	}
+}
+
+// A revoke waits for a leave (or any reload) in progress: it cannot write the revoked file
+// again after the leave deleted it.
+func TestRevokeInviteWaitsForTheReloadMutex(t *testing.T) {
+	dir := t.TempDir()
+	srv := NewServer([]*Node{{n: Network{ID: "acme"}, pair: newPairing("acme")}}, nil).WithOps(Ops{RevokedPath: func(id string) string { return filepath.Join(dir, id+".revoked") }})
+	srv.rl.mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := srv.RevokeInvite(t.Context(), &p2pv1.RevokeInviteRequest{Network: "acme", InviteId: NewInviteID()})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("RevokeInvite ran under a held reload mutex: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	srv.rl.mu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

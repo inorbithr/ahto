@@ -198,6 +198,8 @@ type gater struct {
 	// pair is the node's pairing state: while a live invite exists, a stranger's inbound
 	// connection is let in as a pairing connection (RFC 0051 section 7). Nil in a bare gater.
 	pair *pairing
+	// rate, when set, caps new inbound connections per source IP (see newConnRate).
+	rate *cellLimit
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -212,7 +214,12 @@ func (g *gater) InterceptAddrDial(id peer.ID, a ma.Multiaddr) bool {
 	}
 	return true
 }
-func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool { return true }
+
+// InterceptAccept runs before the security handshake on TCP, so a stranger who opens
+// connections faster than the rate pays nothing but the accept. It cannot see a peer ID.
+func (g *gater) InterceptAccept(c network.ConnMultiaddrs) bool {
+	return g.rate == nil || g.rate.allowAddr(c.RemoteMultiaddr())
+}
 func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
 	ok := g.allowed(id) || (dir == network.DirInbound && g.pair != nil && g.pair.open())
 	if ok && g.secured != nil {

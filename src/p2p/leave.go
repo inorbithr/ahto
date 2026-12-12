@@ -85,15 +85,15 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 		return &p2pv1.LeaveNetworkResponse{Network: id, RestartRequired: true}, protocol.ReasonStatus(codes.FailedPrecondition, ReasonReloadFailed,
 			"p2p: the network's node is still running; no file was deleted", map[string]string{"restart_required": "true"})
 	}
+	if s.revoked != nil { // before the deletes: a failed delete must not leave the ids in memory
+		s.revoked.Forget(id)
+	}
 	removed := 0
 	for _, f := range plan.files {
 		if err := plan.root.Remove(f.rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, status.Errorf(codes.Internal, "the network is left; a file could not be deleted (call again): %v", err)
 		}
 		removed++
-	}
-	if s.revoked != nil {
-		s.revoked.Forget(id)
 	}
 	return &p2pv1.LeaveNetworkResponse{Network: id, FilesRemoved: uint32(removed)}, nil //nolint:gosec // a handful of files
 }
@@ -137,23 +137,27 @@ func planLeave(s Settings, n Network) (*leavePlan, error) {
 		return nil, status.Errorf(codes.Internal, "the data directory does not open: %v", err)
 	}
 	p.root = root
-	named := []struct{ kind, path string }{
-		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
-		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
-	}
-	for _, f := range named {
-		if f.path == "" {
+	// A file another network keeps is not this network's to delete, whatever its name here.
+	others := map[string]string{} // cleaned path -> "<kind> file of network <id>"
+	for _, o := range s.Networks {
+		if o.ID == n.ID {
 			continue
 		}
-		abs, err := filepath.Abs(f.path)
-		if err != nil {
+		for _, f := range s.Files(o) {
+			others[f.Path] = f.Kind + " file of network " + o.ID
+		}
+	}
+	named := s.Files(n)
+	for _, f := range named {
+		abs := f.Path // cleaned and absolute (Files)
+		if who, ok := others[abs]; ok {
 			p.close()
-			return nil, pathRefused(f.kind, "does not resolve")
+			return nil, pathRefused(f.Kind, "is also the "+who)
 		}
 		rel, err := filepath.Rel(dir, abs)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			p.close()
-			return nil, pathRefused(f.kind, "is outside the data directory")
+			return nil, pathRefused(f.Kind, "is outside the data directory")
 		}
 		fi, err := root.Lstat(rel)
 		switch {
@@ -161,16 +165,16 @@ func planLeave(s Settings, n Network) (*leavePlan, error) {
 			continue
 		case err != nil: // a link on the way that leaves the directory
 			p.close()
-			return nil, pathRefused(f.kind, "cannot be checked inside the data directory")
+			return nil, pathRefused(f.Kind, "cannot be checked inside the data directory")
 		case !fi.Mode().IsRegular():
 			p.close()
-			return nil, pathRefused(f.kind, "is not a regular file (a link or a directory)")
+			return nil, pathRefused(f.Kind, "is not a regular file (a link or a directory)")
 		}
 		if slices.ContainsFunc(p.files, func(x leaveFile) bool { return x.rel == rel }) {
 			continue
 		}
-		p.files = append(p.files, leaveFile{kind: f.kind, rel: rel})
-		p.has[f.kind] = rel
+		p.files = append(p.files, leaveFile{kind: f.Kind, rel: rel})
+		p.has[f.Kind] = rel
 	}
 	return p, nil
 }
