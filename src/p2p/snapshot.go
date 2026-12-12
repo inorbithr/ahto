@@ -1162,7 +1162,7 @@ func (l *LogV2) unsigned(signer []byte, d Draft) ([]byte, error) {
 	if len(signer) == 0 {
 		return nil, errors.New("p2p: no signer")
 	}
-	d.Time = max(uint64(time.Now().Unix()), l.st.time)
+	d.Time = l.stamp()
 	return l.dom.body(signer, uint64(l.ents.len()), l.head, d)
 }
 
@@ -1197,6 +1197,16 @@ func (l *LogV2) CheckpointAge() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return uint64(l.ents.len()) - l.lastCP
+}
+
+// LastTime is the time of the newest entry the log took, the log's time; zero for none.
+func (l *LogV2) LastTime() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.st.time == 0 {
+		return time.Time{}
+	}
+	return time.Unix(int64(l.st.time), 0) //nolint:gosec // apply refuses a time past MaxInt64
 }
 
 // Started is how many entries the last Restore took from a state checkpoint and did not
@@ -1328,6 +1338,9 @@ func (l *LogV2) Since(n uint64) [][]byte {
 	return raws
 }
 
+// errTimeAhead is an entry stamped past the reader's clock plus WallSkew (reader 8).
+var errTimeAhead = errors.New("time is past this node's clock and the allowed skew")
+
 // Append adds raw when it is the next entry and checks, with the contract of Log.Append:
 // false and no error for one already held, ErrFork for a different signed one at a held
 // index, ErrGap past the next index, ErrBadEntry for one that fails a check. The log keeps
@@ -1335,10 +1348,22 @@ func (l *LogV2) Since(n uint64) [][]byte {
 func (l *LogV2) Append(raw []byte) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.append(raw)
+	return l.append(raw, true)
 }
 
-func (l *LogV2) append(raw []byte) (bool, error) {
+// AppendCommitted is Append for an entry a consensus group committed: the group's proposer
+// bounded its time (Group.commit, TimeAhead) when it admitted it, and every voter must take
+// what the group committed, now and on replay, so it reads no wall clock. Append's checks
+// are otherwise the same.
+func (l *LogV2) AppendCommitted(raw []byte) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.append(raw, false)
+}
+
+// append is Append's work; live says the entry is new to this node and its time is bounded
+// by the node's clock. The caller holds the lock.
+func (l *LogV2) append(raw []byte, live bool) (bool, error) {
 	e, err := ParseV2(raw)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadEntry, err)
@@ -1376,6 +1401,12 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	}
 	if err := l.dom.verify(e); err != nil {
 		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
+	}
+	// Admission only: take, which load, Restore and startSigned use, reads no wall clock.
+	if live && l.timeAhead(e.Time) {
+		slog.Warn("p2p: refusing an entry stamped ahead of this node's clock; it is retried by the next sync, and a node whose clock is slow should fix it",
+			"network", l.network, "index", e.Index, "time", e.Time, "skew", WallSkew)
+		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, errTimeAhead)
 	}
 	var signed *Checkpoint
 	if l.onSigned != nil && e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.st.ca) {
@@ -1452,7 +1483,7 @@ func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = l.append(raw)
+	_, err = l.append(raw, true)
 	return bytes.Clone(raw), err
 }
 
@@ -1464,11 +1495,40 @@ func (l *LogV2) Seal(key crypto.Signer, d Draft) ([]byte, error) {
 	return l.seal(key, d)
 }
 
+// stamp is the time of an entry a node writes: now, or the last entry's when that is later.
+// The caller holds the lock.
+func (l *LogV2) stamp() uint64 {
+	return max(uint64(clock().Unix()), l.st.time)
+}
+
+// timeAhead says whether t is past this node's clock plus WallSkew, which the log refuses
+// from reader 8 (timeReader): in append for every entry that comes in, and in seal for a
+// draft's own time. The caller holds the lock. The older logs take any time.
+func (l *LogV2) timeAhead(t uint64) bool {
+	return l.st.minReader >= timeReader && TimeAhead(t)
+}
+
+// TimeAhead says whether t, a unix second, is past this node's clock plus WallSkew. It is the
+// one clock bound: the log applies it from reader 8 (timeReader), and the authority group's
+// proposer applies it to every entry it commits, at any reader.
+func TimeAhead(t uint64) bool {
+	return t > uint64(max(clock().Add(WallSkew).Unix(), 0))
+}
+
 // seal is Add's signing; a zero time is now, or the last entry's when that is later. The
 // caller holds the lock.
 func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
+	if d.Kind == KindMinReader && d.Arg >= timeReader && l.st.minReader < timeReader && TimeAhead(l.st.time) {
+		// Before reader 8 any time was taken: a fence over such an entry would refuse every
+		// entry this node writes until its clock passed it.
+		return nil, fmt.Errorf("%w: the log's last entry is %d s past this node's clock and %v; reader %d waits until the clock passes it",
+			ErrBadEntry, l.st.time-uint64(clock().Unix()), WallSkew, timeReader)
+	}
 	if d.Time == 0 {
-		d.Time = max(uint64(time.Now().Unix()), l.st.time)
+		d.Time = l.stamp()
+	}
+	if l.timeAhead(d.Time) {
+		return nil, fmt.Errorf("%w: time %d is past this node's clock and %v (the log's last entry is %d)", ErrBadEntry, d.Time, WallSkew, l.st.time)
 	}
 	return l.dom.seal(key, uint64(l.ents.len()), l.head, d)
 }

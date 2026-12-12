@@ -86,7 +86,7 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = expiryReader
+const ReaderVersion = timeReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
@@ -97,15 +97,17 @@ const VerifyVersion = 5
 const mldsaReader = 3
 
 // rekeyReader is the reader version that knows the CA rekey kinds; apply refuses them
-// before the log's KindMinReader is this high. maxReader is the newest version the code
-// names: a KindMinReader above it is refused, so a leaked CA cannot fence every node.
-// RekeyReader is rekeyReader, for the service that writes the entry which requires it.
+// before the log's KindMinReader is this high. maxReader is the newest version a node takes
+// in a KindMinReader entry: one above it is refused, so a leaked CA cannot fence every node.
+// It stays at expiryReader, the newest a service writes, until the service that writes
+// timeReader exists; ReaderVersion is what the code reads. A test sets it to timeReader
+// (allowTimeReader): the one switch. RekeyReader is rekeyReader, for the service that writes
+// the entry which requires it.
 const RekeyReader = rekeyReader
 
-const (
-	rekeyReader = 4
-	maxReader   = ReaderVersion
-)
+const rekeyReader = 4
+
+var maxReader uint64 = expiryReader
 
 // admitReader is the reader version from which apply refuses an admit with no person for a
 // peer that is live already (#571). Logs written before it hold such admits, so the rule
@@ -135,6 +137,22 @@ const (
 const (
 	expiryReader = 7
 	ExpiryReader = expiryReader
+)
+
+// timeReader is the reader version from which the log bounds an entry's time (atlas/rfc/0050,
+// Phase 2 step 1): LogV2.append refuses an entry stamped past the reader's clock plus
+// WallSkew (it is retried by the next sync, never stored), and a writer never stamps past its
+// own clock plus WallSkew. Nothing reads the wall clock on load, Restore or SnapshotAt, and
+// apply has no lower bound, so a saved log replays alike on any node at any time. Before it
+// the log takes any time not below the last entry's, as it always did, so an older log
+// replays as it did. A node that does not know the rule is fenced by the KindMinReader entry
+// and authorizes nothing, never more. TimeReader is it, for the service that writes it: no
+// service writes it yet, so a node refuses a KindMinReader above 7 (maxReader) until one does.
+// That service must check the log's last time first (see seal): a fence over an entry stamped
+// past now plus WallSkew would lock every writer out until the clock caught up.
+const (
+	timeReader = 8
+	TimeReader = timeReader
 )
 
 const (

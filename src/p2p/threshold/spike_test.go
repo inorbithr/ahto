@@ -749,11 +749,10 @@ func TestDKGSharesUnderKyber(t *testing.T) {
 	}
 }
 
-// Time comes from the log head, not from the entry: a forward-dated finish cannot cut the
-// justify window short (one entry moves the clock at most maxSkew). A backdated entry cannot
-// be made at all with the real log, whose Add and Append refuse an entry older than the one
-// before it; the ledger ignores the entry's own time besides, so it would not help.
-func TestHeadTimeNotEntryTime(t *testing.T) {
+// A finish before the last deadline is refused. A forward-dated finish is not the ledger's
+// to judge: from reader 8 the real log refuses an entry stamped past the readers' clocks plus
+// WallSkew (p2p.TestEntryTimeUpperBound), and log time is the ledger's only clock.
+func TestFinishBeforeLastDeadlineRefused(t *testing.T) {
 	h := newNet(t, 5)
 	idx := []int{0, 1, 2, 3, 4}
 	sp := h.spec(false, 1, 3, idx)
@@ -765,11 +764,10 @@ func TestHeadTimeNotEntryTime(t *testing.T) {
 		d, _, _ := h.nodes[i].DealDraft(c, 0)
 		h.add(i, d, h.now+int64(k)+2)
 	}
-	// Forward-dated finish while the head is far from the last deadline.
 	fin, _ := FinishDraft(c.ID, &Result{Epoch: 1, T: 3}, 0)
-	h.add(0, fin, sp.JustifyBy+1)
+	h.add(0, fin, h.now+1)
 	if !refusedWith(h.ledger(), "last deadline") || h.ledger().Epoch() != nil {
-		t.Fatalf("a forward-dated finish was accepted: %v", h.ledger().Refused)
+		t.Fatalf("a finish before the last deadline was accepted: %v", h.ledger().Refused)
 	}
 	h.agree()
 }
@@ -857,58 +855,32 @@ func (h *net) junk(n int) {
 	h.sync()
 }
 
-// Many cheap entries, of other kinds and of the spike's own, do not move the ledger's clock: not
-// past a deal window, not to the finish gate, not to an approval's expiry.
-func TestCheapEntriesDoNotMoveClock(t *testing.T) {
-	h := newNet(t, 5)
+// The ledger's clock is log time: an entry of any kind moves it, because the real log refuses
+// one stamped past a reader's clock plus WallSkew (reader 8), so there is no clock rule of the
+// ledger's own. A request is open, other entries carry log time past its expiry, and the next
+// partial is refused as expired.
+func TestLogTimeIsTheLedgerClock(t *testing.T) {
 	idx := []int{0, 1, 2, 3, 4}
-	sp := h.spec(false, 1, 3, idx)
-	sp.DealBy, sp.RespondBy, sp.JustifyBy = h.now+400000, h.now+500000, h.now+600000
-	dr, _ := OpenDraft(sp, nil, 0)
-	h.addCA(dr, h.now+1)
-	clock := h.ledger().now
-	h.junk(50) // 100 entries over 100 hours; each, if it counted, would add an hour
-	if got := h.ledger().now; got != clock {
-		t.Fatalf("100 cheap entries moved the clock by %d s", got-clock)
-	}
-	c := h.ledger().Ceremony()
-	for k, i := range idx {
-		d, _, _ := h.nodes[i].DealDraft(c, 0)
-		h.add(i, d, h.now+int64(k)+1)
-	}
-	if h.ledger().Ceremony().Deals[4] == nil {
-		t.Fatalf("a deal inside its window was refused: %v", h.ledger().Refused[len(h.ledger().Refused)-1])
-	}
-	if got := h.ledger().now; got > clock+int64(len(idx))*maxSkew {
-		t.Fatalf("the clock ran to %d s past its start", got-clock)
-	}
-	fin, _ := FinishDraft(c.ID, &Result{Epoch: 1, T: 3}, 0)
-	h.add(0, fin, sp.JustifyBy+1)
-	if !refusedWith(h.ledger(), "last deadline") || h.ledger().Epoch() != nil {
-		t.Fatalf("the finish gate was reached: %v", h.ledger().Refused)
-	}
-
-	// An approval is not expired by cheap entries either.
 	g := newNet(t, 5)
 	g.dkg(3, idx)
 	g.derive(idx)
 	id := g.request(0, Action{Method: "m", Expiry: g.now + 3600}, g.now+1)
-	g.junk(30)
-	g.partial(1, id, g.now+1)
-	if refusedWith(g.ledger(), "expired") {
-		t.Fatal("cheap entries expired the approval")
+	before := g.ledger().now
+	g.junk(1) // two entries of other kinds, an hour apart each
+	if got := g.ledger().now; got != before+7200 {
+		t.Fatalf("log time moved by %d s, want 7200", got-before)
 	}
-	if len(g.ledger().Counted(id)) != 1 {
-		t.Fatal("cheap entries expired the approval")
+	g.partial(1, id, g.now+1)
+	if !refusedWith(g.ledger(), "expired") || len(g.ledger().Counted(id)) != 0 {
+		t.Fatalf("a partial after the approval's expiry was counted: %v", g.ledger().Refused)
 	}
 	g.agree()
 }
 
-// DOCUMENTED LIMIT, not a wanted behaviour (RFC 0050, Phase 1 results, "Stalled clock"): the
-// clock moves only on accepted holder-signed records, so once the last partial is in, a
-// used-approval entry stamped ten days later is judged at most an hour after that partial and
-// an approval that should long have expired is accepted. Phase 2 must fix this with a
-// log-enforced, monotone, bounded time; when it does, this test must flip to expect a refusal.
+// A used-approval entry stamped ten days after an approval that expires in two hours is
+// refused: log time is the time of the newest entry of any kind, and the real log bounds every
+// entry's time against the readers' clocks (reader 8), so the ledger has no clock of its own
+// to stall (RFC 0050, Phase 2 step 1). This test passed the known-unsafe way before.
 func TestStalledClockDoesNotExpireApproval(t *testing.T) {
 	h := newNet(t, 5)
 	idx := []int{0, 1, 2, 3, 4}
@@ -923,7 +895,7 @@ func TestStalledClockDoesNotExpireApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.add(4, dr, h.now+10*24*3600) // ten days after an approval that expires in two hours
-	if !h.ledger().Used(id) {
-		t.Fatalf("the known-unsafe outcome changed (good news, update the RFC): %v", h.ledger().Refused)
+	if h.ledger().Used(id) || !refusedWith(h.ledger(), "expired") {
+		t.Fatalf("an approval that expired ten days before was used: %v", h.ledger().Refused)
 	}
 }
