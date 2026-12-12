@@ -6,6 +6,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"math"
@@ -477,7 +479,6 @@ func TestPhoneHubTableBounds(t *testing.T) {
 		"a 257th item":     {Upserts: []*p2pv1.PhoneItem{item("extra")}},
 		"a 257 item batch": {Snapshot: true, Upserts: many(PhoneMaxItems + 1)},
 		"257 distinct":     {Snapshot: true, Upserts: append(many(PhoneMaxItems), item("extra"))},
-		"a long row":       {Upserts: []*p2pv1.PhoneItem{{Id: "i1", Line: strings.Repeat("x", PhoneMaxRow)}}},
 		"a long id":        {Upserts: []*p2pv1.PhoneItem{{Id: strings.Repeat("x", phoneMaxID+1)}}},
 		"no id":            {Upserts: []*p2pv1.PhoneItem{{}}},
 		"a long peer id":   {PairedPeers: []string{strings.Repeat("x", phoneMaxID+1)}},
@@ -1042,4 +1043,78 @@ func TestPhoneHubRepeatAnswerAcrossRedial(t *testing.T) {
 		t.Fatalf("the new stream got %v", r)
 	}
 	noFrame(t, c1)
+}
+
+// One row over 1 KiB is refused alone (RFC 0052, Term review): the others are applied, the
+// answer names the row, and an older row with its id goes, so no stale prompt stays.
+func TestPhoneHubRefusesOnlyTheLongRow(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a"), item("b")}})
+	long := &p2pv1.PhoneItem{Id: "a", Line: strings.Repeat("x", PhoneMaxRow)}
+	res := publish(t, h, &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("c"), long, item("d")}})
+	if len(res.Refused) != 1 || res.Refused[0].Id != "a" || res.Refused[0].Reason != "too_large" {
+		t.Fatalf("refused = %v", res.Refused)
+	}
+	if h.Items() != 3 { // b, c, d; the old a is gone
+		t.Fatalf("items = %d", h.Items())
+	}
+	res = publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{long, item("e")}})
+	if len(res.Refused) != 1 || h.Items() != 1 {
+		t.Fatalf("snapshot: refused %v, items %d", res.Refused, h.Items())
+	}
+	if res = publish(t, h, &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("f")}}); len(res.Refused) != 0 {
+		t.Fatalf("refused = %v", res.Refused)
+	}
+}
+
+// A reason is any snake case word, or empty; anything else is refused (RFC 0052, Term review).
+func TestPhoneSnakeCase(t *testing.T) {
+	for s, want := range map[string]bool{"": true, "wrong_audience": true, "unknown_item": true, "a1_b2": true,
+		"Wrong": false, "a-b": false, "a b": false, "é": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false} {
+		if phoneSnakeCase(s) != want {
+			t.Errorf("phoneSnakeCase(%q) != %v", s, want)
+		}
+	}
+}
+
+// The terminal app's fixed answer vector (2026-12-12, an invented key: the private scalar is 32
+// bytes of 0x11, never a real key): the frame as the gateway forwards it, the digest the app
+// computed and the signature it made. VerifyPhoneAnswer and DomainDigest must agree with the
+// app's own verifier on it, so the two sides cannot drift.
+func TestPhoneAnswerTermVector(t *testing.T) {
+	const (
+		frameB64  = "CiRpdG1fOWYyYzRlN2ExYjNkNWY2MDcxODI5M2E0YjVjNmQ3ZTgSQDQ5OGQxYTAwZTY1Njk1MzM5ZDFkYjU4MjcxZGE4NDU3MDNiMWM4MjZlZDYyOGRkZjdjNmUxNzk0MTVkODIzMjAavgN7ImF1ZCI6Imluc3RfdGVzdF9tYWMiLCJjb2RlIjoiZGVueSIsImV4cGlyZXNfYXQiOjE3OTcwNDAwNjAwMDAsImhhc2giOiJlMzI1NTk5NjI2ZWI2ZDhjZWZkNzA3MjQ4NWViZjYwMWU4ZjJmMzBkNWVkMTY1ZDYyMzA1YmU0ODk1MDc3M2ViIiwiaXRlbSI6Iml0bV85ZjJjNGU3YTFiM2Q1ZjYwNzE4MjkzYTRiNWM2ZDdlOCIsIm5ldCI6Im5ldF90ZXN0Iiwibm9kZSI6IjEyRDNLb29XVGVzdE5vZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjQ5OGQxYTAwZTY1Njk1MzM5ZDFkYjU4MjcxZGE4NDU3MDNiMWM4MjZlZDYyOGRkZjdjNmUxNzk0MTVkODIzMjAiLCJyZXF1ZXN0X2hhc2giOiI0MzRkNDNmNTZjNmRiODgzMTA4MTQ1MjkxMmY1YWFiOTM0ZTEzNGFkNTUxY2Y4MTI5MWRjODNjYjY1MjdjZDc2Iiwic2lnbmVkX2F0IjoxNzk3MDQwMDAwMDAwLCJ2IjoxfSJA5WjgbsbzoPwQll0waJQreRGUjb88X5MKtv2HTzd9g2cCj2bh8ZEjgo7vAadLdutj6GuSPe1tPGjNBELI+wGZuigB"
+		keyHex    = "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794"
+		digestHex = "1af2c533fd076baefab6b328057000c2076aeb31d382e476826740be372c6c65"
+		sigHex    = "e568e06ec6f3a0fc10965d3068942b7911948dbf3c5f930ab6fd874f377d8367028f66e1f19123828eef01a74b76eb63e86b923ded6d3c68cd0442c8fb0199ba"
+	)
+	raw, err := base64.StdEncoding.DecodeString(frameB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a p2pv1.PhoneAnswer
+	if err := proto.Unmarshal(raw, &a); err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := hex.DecodeString(keyHex)
+	key := append([]byte{KeyP256}, pub...)
+	sig, _ := hex.DecodeString(sigHex)
+	if !bytes.Equal(a.GetSignature(), sig) {
+		t.Fatal("the frame carries another signature than the vector")
+	}
+	d := DomainDigest(PhoneAnswerDomain, a.GetSigned())
+	if hex.EncodeToString(d[:]) != digestHex {
+		t.Fatalf("digest = %x", d)
+	}
+	if !VerifyPhoneAnswer(key, a.GetSigned(), a.GetSignature()) {
+		t.Fatal("the vector does not verify")
+	}
+	bad := append([]byte(nil), a.GetSigned()...)
+	bad[len(bad)-3] ^= 1
+	if VerifyPhoneAnswer(key, bad, a.GetSignature()) {
+		t.Fatal("a changed message verifies")
+	}
+	if a.GetItemId() == "" || a.GetAnswerId() == "" || a.GetSigner() != p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW {
+		t.Fatalf("envelope = %v", &a)
+	}
 }

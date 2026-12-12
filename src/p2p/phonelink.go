@@ -278,9 +278,31 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		if it.GetId() == "" || len(it.GetId()) > phoneMaxID {
 			return nil, status.Errorf(codes.InvalidArgument, "an item id is 1 to %d bytes", phoneMaxID)
 		}
-		if proto.Size(it) > PhoneMaxRow {
-			return nil, status.Errorf(codes.ResourceExhausted, "item %q is over %d bytes", it.GetId(), PhoneMaxRow)
+	}
+	var refused []*p2pv1.RefusedItem
+	var kept []*p2pv1.PhoneItem // built only when a row is refused: the common update allocates nothing here
+	for i, it := range req.GetUpserts() {
+		if proto.Size(it) <= PhoneMaxRow {
+			if refused != nil {
+				kept = append(kept, it)
+			}
+			continue
 		}
+		if refused == nil {
+			kept = append(make([]*p2pv1.PhoneItem, 0, len(req.GetUpserts())-1), req.GetUpserts()[:i]...)
+		}
+		refused = append(refused, &p2pv1.RefusedItem{Id: it.GetId(), Reason: phoneReasonTooLarge})
+	}
+	if refused != nil { // an over-long row is refused alone; its siblings still go
+		resolved := req.GetResolvedIds()
+		if !req.GetSnapshot() { // the row it was to replace is stale now: remove it, so no old prompt stays on the phone
+			resolved = slices.Clone(resolved)
+			for _, r := range refused {
+				resolved = append(resolved, r.GetId())
+			}
+		}
+		req = &p2pv1.PublishItemsRequest{Network: req.GetNetwork(), Seq: req.GetSeq(), Snapshot: req.GetSnapshot(),
+			Upserts: kept, ResolvedIds: resolved, PairedPeers: req.GetPairedPeers()}
 	}
 	for i, p := range req.GetPairedPeers() {
 		if p == "" || len(p) > phoneMaxID {
@@ -340,7 +362,7 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			}
 		}
 	}
-	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached}, nil
+	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached, Refused: refused}, nil
 }
 
 // fits refuses an update whose delta frame, or whose whole table after it, would not fit one
@@ -689,6 +711,20 @@ func (h *PhoneHub) detailGet(c *PhoneConn, b []byte, now time.Time) {
 	h.details[rid] = pendingDetail{conn: c, phoneID: req.RequestId, at: now}
 }
 
+// phoneSnakeCase reports whether a reason is empty or lower case letters, digits and
+// underscores, at most 64 bytes: the reason lists in the RFC are examples, any such word passes.
+func phoneSnakeCase(s string) bool {
+	if len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c != '_' && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 // PublishDetail sends the app's detail, or its refusal, to the phone that asked.
 func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	d := req.GetDetail()
@@ -697,6 +733,9 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 	}
 	if len(d.GetCanonical()) > PhoneMaxDetail {
 		return status.Errorf(codes.ResourceExhausted, "a detail is at most %d bytes", PhoneMaxDetail)
+	}
+	if !phoneSnakeCase(req.GetRefused()) {
+		return status.Error(codes.InvalidArgument, "refused is snake case, at most 64 bytes")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -715,6 +754,9 @@ func (h *PhoneHub) PublishDetail(req *p2pv1.PublishDetailRequest) error {
 func (h *PhoneHub) Resolve(req *p2pv1.ResolveAnswerRequest) error {
 	if req.GetStatus() == p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_UNSPECIFIED {
 		return status.Error(codes.InvalidArgument, "status is required")
+	}
+	if !phoneSnakeCase(req.GetReason()) {
+		return status.Error(codes.InvalidArgument, "reason is snake case, at most 64 bytes")
 	}
 	now := h.now()
 	key := answerKey{req.GetFromPeer(), req.GetAnswerId()}
