@@ -2,12 +2,14 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
 
 	"github.com/inorbithr/ahto/src/protocol"
@@ -15,8 +17,9 @@ import (
 
 // The ErrorInfo reasons of a reload (RFC 0051 section 7), domain protocol.ErrorDomain.
 const (
-	// ReasonReloadFailed: the settings are saved, the running nodes are unchanged and
-	// restart_required is true.
+	// ReasonReloadFailed: the settings are saved and restart_required is true. A reload
+	// that fails before it swaps leaves the running nodes unchanged; one whose restarted
+	// node did not start names that network, which is down until the next reload.
 	ReasonReloadFailed = "reload_failed"
 	// ReasonNodeRestarted ends a WatchPeers stream whose network's node was replaced or
 	// removed (UNAVAILABLE); the client watches again.
@@ -113,7 +116,7 @@ func (s *Server) reloadLocked(ctx context.Context) error {
 // Reload, all under the one mutex, so two calls cannot overwrite each other's settings and
 // a reload never reads a half-written file. running is whether that network runs after
 // the reload; false means restart_required. A failed Reload leaves the settings saved and
-// answers reload_failed.
+// answers *savedNotReloaded (see reconfigured).
 func (s *Server) Reconfigure(ctx context.Context, change func() (id string, err error)) (running bool, err error) {
 	s.rl.mu.Lock()
 	defer s.rl.mu.Unlock()
@@ -122,9 +125,33 @@ func (s *Server) Reconfigure(ctx context.Context, change func() (id string, err 
 		return false, err
 	}
 	if err := s.reloadLocked(ctx); err != nil {
-		return false, err
+		return false, &savedNotReloaded{err}
 	}
 	return s.rl.fn != nil && s.running(id), nil
+}
+
+// savedNotReloaded is the error of a Reconfigure whose change was saved and whose Reload
+// failed: the saved result is still the caller's to return.
+type savedNotReloaded struct{ err error }
+
+func (e *savedNotReloaded) Error() string { return e.err.Error() }
+func (e *savedNotReloaded) Unwrap() error { return e.err }
+
+// reconfigured turns the result of Reconfigure into the answer of a call that saved a
+// network. A change that was saved but not reloaded is not an error: the caller still
+// holds the result (a join's grant key, peer ID and invite ID are not made again, and a
+// retry would answer AlreadyExists), so it answers with restart_required and the reload
+// error goes to the log.
+func reconfigured(op string, running bool, err error) (restartRequired bool, outErr error) {
+	var sn *savedNotReloaded
+	if errors.As(err, &sn) {
+		log.Error().Err(sn.err).Str("op", op).Msg("p2p: the settings were saved but the reload failed; restart_required")
+		return true, nil
+	}
+	if err != nil {
+		return false, opError(err)
+	}
+	return !running, nil
 }
 
 // watching registers a stream on nd. ok is false when nd is no longer a running node

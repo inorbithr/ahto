@@ -1,6 +1,9 @@
 package p2p
 
 import (
+	"context"
+	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -184,10 +187,15 @@ func TestNodeHeldNeverRetired(t *testing.T) {
 				default:
 				}
 				if nd, err := srv.node("beta"); err == nil {
+					runtime.Gosched() // the call is in flight while Drain and the "close" run
+					time.Sleep(20 * time.Microsecond)
 					if closed.Load() {
 						t.Error("a call holds a closed node")
+						return
 					}
 					nd.leave()
+				} else {
+					runtime.Gosched() // not found while swapped out: let the loop below run
 				}
 			}
 		}()
@@ -202,4 +210,46 @@ func TestNodeHeldNeverRetired(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// Settings saved and Reload failed: Create, Join and FinishJoin still return what they
+// made, with restart_required, so the client keeps the grant key, peer ID and invite ID it
+// needs (a retry would answer AlreadyExists). The reload error is logged, not returned.
+func TestSavedButReloadFailedKeepsResult(t *testing.T) {
+	failing := func(context.Context) error {
+		return protocol.ReasonStatus(codes.FailedPrecondition, ReasonReloadFailed, "p2p: reload: the node did not start", nil)
+	}
+	srv := NewServer(nil, nil).WithReload(failing).WithOps(Ops{
+		Create: func(context.Context, *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
+			return &p2pv1.CreateNetworkResponse{Network: "acme"}, nil
+		},
+		Join: func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
+			return &p2pv1.JoinNetworkResponse{Network: "acme", PeerId: "peer-1", InviteId: "inv-1"}, nil
+		},
+		Finish: func(context.Context, *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error) {
+			return &p2pv1.FinishJoinResponse{Network: "acme"}, nil
+		},
+	})
+	ctx := t.Context()
+	c, err := srv.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: "acme"})
+	if err != nil || !c.GetRestartRequired() || c.GetNetwork() != "acme" {
+		t.Errorf("CreateNetwork = %v, %v", c, err)
+	}
+	j, err := srv.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: "i", Fingerprint: "f"})
+	if err != nil || !j.GetRestartRequired() || j.GetPeerId() != "peer-1" || j.GetInviteId() != "inv-1" {
+		t.Errorf("JoinNetwork = %v, %v", j, err)
+	}
+	f, err := srv.FinishJoin(ctx, &p2pv1.FinishJoinRequest{Grant: "g"})
+	if err != nil || !f.GetRestartRequired() {
+		t.Errorf("FinishJoin = %v, %v", f, err)
+	}
+	// A change that is not saved still fails as itself.
+	bad := NewServer(nil, nil).WithReload(failing).WithOps(Ops{
+		Create: func(context.Context, *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
+			return nil, Coded(codes.AlreadyExists, errors.New("exists"))
+		},
+	})
+	if _, err := bad.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: "acme"}); status.Code(err) != codes.AlreadyExists {
+		t.Errorf("an unsaved change = %v, want AlreadyExists", err)
+	}
 }
