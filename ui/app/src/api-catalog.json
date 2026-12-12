@@ -720,7 +720,7 @@
     "name": "WatchLink",
     "method": "GET",
     "path": "/v1/phone/networks/{network}/link/watch",
-    "description": "Streams what the app must act on: first a hello, then each detail a phone asks for and\neach signed answer a phone sends, as received. One app watches at a time: a second\ncall takes over and ends the first with ABORTED. It never ends by itself. Over REST it\nis a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run.",
+    "description": "Streams what the app must act on: first a hello, then each detail a phone asks for and\neach signed answer a phone sends, as received. One app watches at a time: a second\ncall takes over and ends the first with ABORTED. It never ends by itself. Over REST it\nis a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run. It is a write for the gateway's rules (it takes\nthe link from the real app and hands the caller the phones' answers), so with sign-in\noff it needs the write token.",
     "stream": true
   },
   {

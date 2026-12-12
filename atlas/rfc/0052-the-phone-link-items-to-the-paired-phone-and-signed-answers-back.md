@@ -590,3 +590,14 @@ Pending the owner's answers at the top. Nothing is built.
   answer path is 2 allocations (213 ns/op measured); (f) answer verification is
   `VerifyPhoneAnswer` (low `s` plus `VerifyDomain`), called by the app and the tests, never by the
   hub. Per-peer rate limits, 2 streams per peer and `resume_seq` belong to the stream handler (step 3).
+- 2026-12-12: step 2 hardened after a second security read of PR 1560 (code read at head cf798f7d):
+  (1) the answer scan reads the whole answer and refuses a repeated item or answer id as
+  `bad_frame` (protobuf keeps the last value, the scan kept the first); (2) `WatchLink` is marked
+  `read_only: false`, so with sign-in off it is a write and needs the write token (it takes the link
+  from the real app and hands the caller the phones' answers); (3) when the watcher ends or is taken
+  over, every answer and detail request still in flight is refused to its phone at once (nothing is
+  stored, a retry reaches the next app); lows: the result ring is a fixed circle (no copy) that never
+  evicts a newer result of the same key, the echoed answer id is capped, a snapshot never lowers the
+  hub's seq and a seq over 2^62 is refused. Unchanged and stated: items have no TTL (item text lives
+  in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
+  phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.

@@ -65,7 +65,9 @@ class PhoneLinkServiceServicer:
         each signed answer a phone sends, as received. One app watches at a time: a second
         call takes over and ends the first with ABORTED. It never ends by itself. Over REST it
         is a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
-        for a network this node does not run.
+        for a network this node does not run. It is a write for the gateway's rules (it takes
+        the link from the real app and hands the caller the phones' answers), so with sign-in
+        off it needs the write token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

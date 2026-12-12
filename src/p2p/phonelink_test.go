@@ -8,24 +8,29 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // fakeApp is the terminal app: it watches the link and collects what the hub hands it.
@@ -599,7 +604,9 @@ func TestPhoneLinkIdentityRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = io.Copy(io.Discard, res.Body)
+		if !strings.HasSuffix(url, "/watch") { // a stream that never ends is not read
+			_, _ = io.Copy(io.Discard, res.Body)
+		}
 		_ = res.Body.Close()
 		return res.StatusCode
 	}
@@ -612,6 +619,14 @@ func TestPhoneLinkIdentityRules(t *testing.T) {
 	}
 	if got := call(nil, "GET", "/v1/phone/networks/acme/phones", "", ""); got != http.StatusOK {
 		t.Errorf("a read: %d", got)
+	}
+	// WatchLink takes the link from the real app and hands the caller the phones' answers:
+	// with identity off it is a write, so a local process without the token is refused.
+	if got := call(nil, "GET", "/v1/phone/networks/acme/link/watch", "", ""); got != http.StatusForbidden && got != http.StatusUnauthorized {
+		t.Errorf("a takeover without the write token: %d", got)
+	}
+	if got := call(nil, "GET", "/v1/phone/networks/acme/link/watch", "", "s3cret-write-token"); got != http.StatusOK {
+		t.Errorf("a takeover with the write token: %d", got)
 	}
 	if got := call([]string{PhoneLinkName + ".*"}, "GET", "/v1/phone/networks/acme/phones", "", ""); got == http.StatusOK {
 		t.Errorf("a denied read: %d", got)
@@ -714,5 +729,199 @@ func TestPhoneHubSoak(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.conns) != 0 || len(h.pending) > phoneMaxPending || len(h.results) > PhoneMaxResults || len(h.details) > phoneMaxDetails || len(h.items) > PhoneMaxItems {
 		t.Errorf("conns %d pending %d results %d details %d items %d", len(h.conns), len(h.pending), len(h.results), len(h.details), len(h.items))
+	}
+}
+
+// A phone that names the item or the answer id twice is refused whole: protobuf reads the
+// last value, so the first one must not be the one the hub pends.
+func TestPhoneHubRepeatedAnswerFieldsRefused(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Upserts: []*p2pv1.PhoneItem{item("a")}})
+	app := watchApp(t, h)
+	c := mustAttach(t, h, "p1")
+	phoneFrameOf(t, c)
+	phoneFrameOf(t, c)
+	app.next(t) // peer_changed
+	field := func(num protowire.Number, v string) []byte {
+		return protowire.AppendString(protowire.AppendTag(nil, num, protowire.BytesType), v)
+	}
+	for name, ans := range map[string][]byte{
+		"two ids":   append(append(field(1, "a"), field(2, "X")...), field(2, "Y")...),
+		"two items": append(append(field(1, "a"), field(1, "b")...), field(2, "X")...),
+	} {
+		h.HandleFrame(c, protowire.AppendBytes(protowire.AppendTag(nil, 5, protowire.BytesType), ans))
+		f := phoneFrameOf(t, c)
+		if r := f.GetResult(); r.GetStatus() != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED || r.GetReason() != phoneReasonBadFrame {
+			t.Errorf("%s: %v", name, f)
+		}
+	}
+	if n := len(h.pending); n != 0 {
+		t.Errorf("%d answers pending", n)
+	}
+	select {
+	case ev := <-app.events:
+		t.Errorf("the app was told: %v", ev)
+	case <-time.After(20 * time.Millisecond):
+	}
+	// An id longer than the cap is refused with the echo cut to the cap.
+	long := strings.Repeat("z", phoneMaxID*4)
+	h.HandleFrame(c, protowire.AppendBytes(protowire.AppendTag(nil, 5, protowire.BytesType), append(field(1, "a"), field(2, long)...)))
+	if id := phoneFrameOf(t, c).GetResult().GetAnswerId(); len(id) != phoneMaxID {
+		t.Errorf("the echoed id is %d bytes", len(id))
+	}
+}
+
+// When the app that was to settle an answer or a detail goes (it ends, or another takes
+// over), each phone is told REFUSED at once, not left to wait out the result's life, and a
+// retry reaches the next app.
+func TestPhoneHubAppGoneRefusesInFlight(t *testing.T) {
+	for _, how := range []string{"ends", "taken over"} {
+		t.Run(how, func(t *testing.T) {
+			h := NewPhoneHub("acme", "gw")
+			publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Upserts: []*p2pv1.PhoneItem{item("a")}})
+			app := watchApp(t, h)
+			c := mustAttach(t, h, "p1")
+			phoneFrameOf(t, c)
+			phoneFrameOf(t, c)
+			_, frame := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "x1", Signed: []byte("s")})
+			h.HandleFrame(c, frame)
+			app.next(t)
+			det, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: "r1", ItemId: "a"}}})
+			h.HandleFrame(c, det)
+			app.next(t)
+			var next *fakeApp
+			if how == "ends" {
+				app.cancel()
+				<-app.done
+			} else {
+				next = watchApp(t, h)
+				if err := <-app.done; status.Code(err) != codes.Aborted {
+					t.Fatalf("ended with %v", err)
+				}
+			}
+			var gotAnswer, gotDetail bool
+			for i := 0; i < 2; i++ {
+				f := phoneFrameOf(t, c)
+				switch {
+				case f.GetResult() != nil:
+					gotAnswer = f.GetResult().GetAnswerId() == "x1" && f.GetResult().GetStatus() == p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED
+				case f.GetDetail() != nil:
+					gotDetail = f.GetDetail().GetRequestId() == "r1" && f.GetDetail().GetRefused() != ""
+				}
+			}
+			if !gotAnswer || !gotDetail {
+				t.Fatalf("answer refused %v, detail refused %v", gotAnswer, gotDetail)
+			}
+			if len(h.pending) != 0 || len(h.details) != 0 || len(h.perItem) != 0 {
+				t.Errorf("left: %d pending, %d details", len(h.pending), len(h.details))
+			}
+			if next != nil { // the retry is not stuck "in flight": the new app hears it
+				h.HandleFrame(c, frame)
+				if ev := next.next(t); ev.GetAnswerReceived() == nil {
+					t.Errorf("the retry: %v", ev)
+				}
+			}
+		})
+	}
+}
+
+// A result stored again under the same key (after its life ended) is not evicted by the
+// slot of the older one, and the ring never grows past its bound.
+func TestPhoneHubResultRingKeepsNewer(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	now := time.Unix(1000, 0)
+	h.now = func() time.Time { return now }
+	k := answerKey{"p1", "same"}
+	h.storeResult(k, phoneResult{frame: []byte("old"), at: now})
+	now = now.Add(time.Hour)
+	h.storeResult(k, phoneResult{frame: []byte("new"), at: now})
+	for i := 0; i < PhoneMaxResults-2; i++ { // the next store evicts the older slot of k
+		now = now.Add(time.Second)
+		h.storeResult(answerKey{"p1", strconv.Itoa(i)}, phoneResult{at: now})
+	}
+	now = now.Add(time.Second)
+	h.storeResult(answerKey{"p1", "last"}, phoneResult{at: now})
+	if r, ok := h.results[k]; !ok || string(r.frame) != "new" {
+		t.Fatalf("the newer result was evicted: %v %v", ok, r)
+	}
+	if len(h.ring) != PhoneMaxResults || len(h.results) > PhoneMaxResults {
+		t.Errorf("ring %d, results %d", len(h.ring), len(h.results))
+	}
+}
+
+// The hub's seq only moves forward, and a seq near the end of uint64 is refused.
+func TestPhoneHubSeqMovesForward(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	if r := publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Seq: 10}); r.AcceptedSeq != 10 {
+		t.Fatal(r.AcceptedSeq)
+	}
+	if r := publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Seq: 3}); r.AcceptedSeq != 11 {
+		t.Errorf("a lower snapshot seq gave %d", r.AcceptedSeq)
+	}
+	if r := publish(t, h, &p2pv1.PublishItemsRequest{}); r.AcceptedSeq != 12 {
+		t.Errorf("seq 0 gave %d", r.AcceptedSeq)
+	}
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Seq: math.MaxUint64 - 1}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("a seq near the end: %v", err)
+	}
+}
+
+// The setting is off by default: no phone link on the server, and the setting needs p2p.
+func TestPhoneLinkOffByDefault(t *testing.T) {
+	if NewServer(nil, nil).Phone() != nil {
+		t.Error("a server has a phone link without the setting")
+	}
+	s := Settings{Phone: Phone{Enabled: true}}
+	s.SetDefaults()
+	if err := s.Validate(); err == nil {
+		t.Error("phone.enabled without p2p.enabled validates")
+	}
+}
+
+// With sign-in on, a caller who is not an admin reaches no method: the gateway asks the
+// Authorize hook with each rpc, and every phone link rpc is NEED_ADMIN.
+func TestPhoneLinkNonAdminRefused(t *testing.T) {
+	hub := NewPhoneHub("acme", "gw")
+	local, err := newPhoneLink(hub).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	auth := func(_ *protocol.Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+		asked.Add(1)
+		if protocol.Needs(rpc) == optionsv1.Need_NEED_ADMIN {
+			return "", status.Error(codes.PermissionDenied, "not an admin")
+		}
+		return "member", nil
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{AllowRemote: true, Listen: "127.0.0.1:8080"},
+		protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}, Authorize: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = protocol.ServeListener(t.Context(), g, lis) }()
+	for _, c := range []struct{ method, url, body string }{
+		{"POST", "/v1/phone/networks/acme/items", `{"snapshot":true,"upserts":[{"id":"a"}]}`},
+		{"GET", "/v1/phone/networks/acme/link/watch", ""},
+		{"GET", "/v1/phone/networks/acme/phones", ""},
+	} {
+		req, _ := http.NewRequestWithContext(t.Context(), c.method, "http://"+lis.Addr().String()+c.url, strings.NewReader(c.body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s %s: %d", c.method, c.url, res.StatusCode)
+		}
+	}
+	if hub.Items() != 0 || asked.Load() == 0 {
+		t.Errorf("items %d, asked %d", hub.Items(), asked.Load())
 	}
 }

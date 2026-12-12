@@ -104,7 +104,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.PhoneLinkService.PublishDetail` | network.admin | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishItems` | network.admin | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | network.admin | write |
-| `ahto.p2p.v1.PhoneLinkService.WatchLink` | network.admin | read, stream |
+| `ahto.p2p.v1.PhoneLinkService.WatchLink` | network.admin | write, stream |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
 | `ahto.security.v1.SecurityService.GetSources` | read | read |
