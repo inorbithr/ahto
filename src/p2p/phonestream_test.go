@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -570,4 +571,91 @@ func TestPhoneStreamOverCircuit(t *testing.T) {
 	if got := r.app.next(t).GetAnswerReceived(); !got.GetRelayed() {
 		t.Fatalf("answer over a circuit is not marked relayed: %v", got)
 	}
+}
+
+// Server.Close swaps in an empty list and Swap hands it to the phone link: the link keeps no
+// hub, Follow with nil or an empty list is harmless however often it runs, a Reload after Close
+// still says reload_failed, and nothing is left running. A watcher open at Close is not ended by
+// it (the app's stream lives as long as its context, which the gateway's stop cancels); it ends
+// at once when that context is cancelled.
+func TestServerCloseFollowsPhoneLink(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	base := settledGoroutines()
+	link := NewPhoneLink(nil)
+	srv := NewServer(nil, NewShares(nil)).WithPhone(link)
+	srv.Swap([]*Node{m.relay})
+	hub := link.Hub("acme")
+	if hub == nil {
+		t.Fatal("no hub for the running network")
+	}
+	ctx, cancel := ctxTimeout(t, 10*time.Second)
+	defer cancel()
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	watchDone := make(chan error, 1)
+	hello := make(chan struct{}, 1)
+	go func() {
+		watchDone <- hub.Watch(wctx, func(*p2pv1.WatchLinkResponse) error {
+			select {
+			case hello <- struct{}{}:
+			default:
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-hello:
+	case <-ctx.Done():
+		t.Fatal("no hello on the watcher")
+	}
+
+	nodes := srv.Close(2 * time.Second)
+	if len(nodes) != 1 || nodes[0] != m.relay {
+		t.Fatalf("Close returned %d nodes", len(nodes))
+	}
+	if link.Hub("acme") != nil || len(*link.hubs.Load()) != 0 {
+		t.Fatal("the link kept a hub after Close")
+	}
+	if len(srv.Nodes()) != 0 {
+		t.Fatal("Close left nodes running")
+	}
+	if srv.Close(time.Second) != nil {
+		t.Fatal("a second Close returned nodes")
+	}
+	for range 2 {
+		link.Follow(nil)
+		link.Follow([]*Node{})
+		srv.Swap(nil)
+	}
+	if len(*link.hubs.Load()) != 0 {
+		t.Fatal("Follow with an empty list left a hub")
+	}
+	if err := srv.Reload(ctx); protocol.Reason(err) != ReasonReloadFailed {
+		t.Fatalf("Reload after Close = %v, want reload_failed", err)
+	}
+	if len(srv.Nodes()) != 0 || len(*link.hubs.Load()) != 0 {
+		t.Fatal("a Reload after Close started something")
+	}
+	if _, err := link.hub("acme"); err == nil {
+		t.Fatal("the link still serves the closed network")
+	}
+
+	select {
+	case err := <-watchDone:
+		t.Fatalf("the watcher ended at Close on its own: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	wcancel() // the gateway's stop cancels the stream contexts
+	select {
+	case err := <-watchDone:
+		if err != nil {
+			t.Fatalf("the watcher ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher hung after its context ended")
+	}
+	for _, nd := range nodes {
+		_ = nd.Close()
+	}
+	testwait.Eventually(t, "goroutines back to baseline", func() bool { return settledGoroutines() <= base+2 })
 }

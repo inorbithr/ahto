@@ -29,6 +29,12 @@ import (
 // `ahto serve` does, and stops it after.
 func serveWith(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p2p.Server)) {
 	t.Helper()
+	serveWithStop(t, cfgPath, func(ctx context.Context, svc *p2p.Server, _ func()) { fn(ctx, svc) })
+}
+
+// serveWithStop is serveWith that also hands fn the stop func (safe to call twice).
+func serveWithStop(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p2p.Server, stop func())) {
+	t.Helper()
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
@@ -39,7 +45,7 @@ func serveWith(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p
 				return err
 			}
 			defer stop()
-			fn(ctx, svc.WithOps(p2pOps(ctx)))
+			fn(ctx, svc.WithOps(p2pOps(ctx)), stop)
 			return nil
 		},
 	}
@@ -439,4 +445,87 @@ func TestNewWithRetryWaitsForAddress(t *testing.T) {
 	if d := time.Since(start); d < 600*time.Millisecond {
 		t.Errorf("gave up after %v, want the three waits (700ms)", d)
 	}
+}
+
+// A Reload that races stop() either runs before it (and stop closes what it started) or
+// fails after it: no node is left running, and a Reload after stop starts nothing.
+func TestReloadRacingStopLeavesNoNode(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	ids := []string{"acme", "beta", "gamma"}
+	for _, id := range ids {
+		if _, _, err := p2p.LoadKey(filepath.Join(keys, id+".key"), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, all := reloadConfig(t, keys, "acme"), reloadConfig(t, keys, ids...)
+	writeConfig(t, cfgPath, one)
+	serveWithStop(t, cfgPath, func(ctx context.Context, svc *p2p.Server, stop func()) {
+		base := runtime.NumGoroutine()
+		writeConfig(t, cfgPath, all)
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = svc.Reload(ctx) // the SIGHUP body; an error after stop is the point
+			}()
+		}
+		stop()
+		wg.Wait()
+		if n := svc.Nodes(); len(n) != 0 {
+			t.Fatalf("%d nodes left running after stop", len(n))
+		}
+		if err := svc.Reload(ctx); err == nil {
+			t.Error("Reload after stop succeeded")
+		}
+		if n := svc.Nodes(); len(n) != 0 {
+			t.Fatalf("a Reload after stop started %d nodes", len(n))
+		}
+		testwait.Eventually(t, "goroutines did not return to the baseline after stop", func() bool { return runtime.NumGoroutine() <= base+2 })
+	})
+}
+
+// Restarting a psk network through Reload leaves no goroutine behind: Node.Close ends the
+// node's Start goroutine, so the count after a short settle is the count before.
+func TestReloadRestartGoroutines(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	if _, _, err := p2p.LoadKey(filepath.Join(keys, "delta.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	psk := filepath.Join(keys, "delta.psk")
+	writePSK := func(b byte) {
+		if err := os.Remove(psk); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := writePSKFile(psk, bytes.Repeat([]byte{b}, 32)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePSK(1)
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+keys+"\n  nat: {port_map: false, autonat: false, hole_punching: false}\n  networks:\n    - {id: delta, psk_file: delta.psk, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		restart := func(b byte) {
+			writePSK(b)
+			if err := svc.Reload(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		restart(2) // warm up
+		time.Sleep(200 * time.Millisecond)
+		before := runtime.NumGoroutine()
+		for i := range 10 {
+			restart(byte(3 + i))
+		}
+		right := runtime.NumGoroutine()
+		time.Sleep(500 * time.Millisecond)
+		settled := runtime.NumGoroutine()
+		t.Logf("goroutines: before %d, right after 10 restarts %d, after settle %d", before, right, settled)
+		testwait.Eventually(t, "goroutines did not return to the baseline after restarts", func() bool { return runtime.NumGoroutine() <= before+1 })
+	})
 }

@@ -253,3 +253,26 @@ func TestSavedButReloadFailedKeepsResult(t *testing.T) {
 		t.Errorf("an unsaved change = %v, want AlreadyExists", err)
 	}
 }
+
+// Close sets the closed flag, empties the list and returns the nodes; a Reload or
+// Reconfigure after it fails before it runs anything.
+func TestServerCloseBlocksLaterReload(t *testing.T) {
+	var ran int
+	s := NewServer(nil, NewShares(nil)).WithReload(func(context.Context) error { ran++; return nil })
+	if err := s.Reload(t.Context()); err != nil || ran != 1 {
+		t.Fatalf("Reload before Close: %v, ran %d", err, ran)
+	}
+	if got := s.Close(time.Second); len(got) != 0 {
+		t.Fatalf("Close returned %d nodes from an empty server", len(got))
+	}
+	if err := s.Reload(t.Context()); err == nil || ran != 1 {
+		t.Fatalf("Reload after Close: %v, ran %d", err, ran)
+	}
+	changed := false
+	if _, err := s.Reconfigure(t.Context(), func() (string, error) { changed = true; return "x", nil }); err == nil || changed {
+		t.Fatalf("Reconfigure after Close: %v, changed %v", err, changed)
+	}
+	if s.Close(time.Second) != nil {
+		t.Fatal("a second Close returned nodes")
+	}
+}
