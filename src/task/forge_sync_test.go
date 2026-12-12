@@ -509,3 +509,29 @@ func TestAddTaskFilesOnlyWhenAsked(t *testing.T) {
 		t.Error("a server with no sync filed an issue")
 	}
 }
+
+// TestSyncNeverTouchesAnIssueOfAnotherRepository: a task of one repository linked to an issue
+// of another is skipped before any request, so the node's credentials never read, comment on
+// or close that issue; the same task linked inside its repository syncs.
+func TestSyncNeverTouchesAnIssueOfAnotherRepository(t *testing.T) {
+	st := openStore(t)
+	k := add(t, st, "", "ship it", func(r *taskv1.AddTaskRequest) {
+		r.RepositoryId = "github.com/acme/api" // the issue is in github.com/acme/app
+		r.Issue = &taskv1.IssueRef{Kind: "github_issue", Repo: testRepo, Number: 7}
+	})
+	if _, err := setState(st, t.Context(), k.GetId(), taskv1.State_STATE_DONE, func(r *taskv1.SetStateRequest) { r.Pr = "https://github.com/acme/api/pull/1" }); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeForge{issue: forge.Issue{State: "open"}}
+	res, err := syncer(st, f).Pass(t.Context(), "")
+	if err != nil || res.GetSkipped() != 1 || f.requests != 0 || f.closed != 0 || len(f.comments) != 0 {
+		t.Fatalf("res %v err %v requests %d closed %d comments %v: want skipped, no request", res, err, f.requests, f.closed, f.comments)
+	}
+	ok := add(t, st, "", "same repo", func(r *taskv1.AddTaskRequest) {
+		r.RepositoryId = testRepo
+		r.Issue = &taskv1.IssueRef{Kind: "github_issue", Repo: testRepo, Number: 8}
+	})
+	if res, err := syncer(st, f).Pass(t.Context(), ok.GetId()); err != nil || res.GetSkipped() != 0 || f.requests == 0 {
+		t.Errorf("an issue in the task's own repository: res %v err %v requests %d", res, err, f.requests)
+	}
+}

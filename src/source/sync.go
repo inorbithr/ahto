@@ -203,9 +203,13 @@ func (s *Server) repository(ctx context.Context, st *state, row lake.RepositoryR
 	if st != nil {
 		if r, ok := st.repos[row.RepoID]; ok {
 			repo.LastSnapshot = r.Snapshot
-			var err error
-			if repo.DefaultBranch, err = r.DefaultBranch(ctx); err != nil {
-				return nil, err
+			// A head still loading after a start is not read here: the board lists it
+			// without its default branch until it is in.
+			if st.warmOf(row.RepoID, "") == nil {
+				var err error
+				if repo.DefaultBranch, err = r.DefaultBranch(ctx); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if run, ok := st.last[row.RepoID]; ok {

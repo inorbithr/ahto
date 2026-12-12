@@ -30,6 +30,7 @@ func slowServer(t *testing.T, limit time.Duration) (*Server, *testwait.Buffer) {
 		t.Fatal(err)
 	}
 	srv.Start()
+	<-srv.Warmed() // Start gates a cold repository (#1422); the fixture reads the lake
 	t.Cleanup(func() { _ = srv.Close() })
 	return srv, buf
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/restartlog"
 )
 
@@ -49,7 +50,7 @@ func beginRestarts(ctx context.Context, cfg Settings, listen string) (context.Co
 	case rep.Loop:
 		log.Error().Int("restarts_recent", rep.Recent).Str("last_unclean_stop", rep.LastUncleanText()).Msg(rep.Message())
 	case rep.Unclean():
-		log.Warn().Int("restarts_recent", rep.Recent).Str("last_unclean_stop", rep.LastUncleanText()).Msg("startup: the last run ended with no clean stop")
+		log.Warn().Int("restarts_recent", rep.Recent).Str("last_unclean_stop", rep.LastUncleanText()).Str("cause", rep.Cause()).Msg("startup: the last run ended with no clean stop")
 	}
 	run.Beat()
 	return context.WithValue(ctx, restartsKey{}, rep), run
@@ -72,5 +73,8 @@ func recordedListen(cfg Settings) string {
 // dialFailed is the one line for a gateway that did not answer: where it was dialed and how
 // to name another address.
 func dialFailed(addr string, err error) error {
+	if _, ok := clientidem.OutcomeKey(err); ok {
+		return plain(err) // the gateway answered some time ago and the write is unknown: plain adds the hint
+	}
 	return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`, or if it was started on another address name it with --listen <host:port> or AHTO_PROTOCOL_LISTEN: %w", addr, plain(err))
 }

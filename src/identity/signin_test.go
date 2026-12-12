@@ -211,7 +211,7 @@ func TestSignInNotServed(t *testing.T) {
 // A member whose network has no genesis is not identity off: it answers a readable error
 // that names `ahto p2p ca init`, and not FAILED_PRECONDITION, which callers read as off.
 func TestSignInNoGenesis(t *testing.T) {
-	svc, err := New(t.TempDir(), p2p.NewLogV2("acme", nil, nil), &testLease{serving: true})
+	svc, err := New(t.TempDir(), p2p.NewLogV2("acme", nil), &testLease{serving: true})
 	if err != nil {
 		t.Fatal(err)
 	}

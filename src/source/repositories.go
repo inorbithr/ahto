@@ -127,10 +127,15 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	if req.GetTotals() {
 		statsOf(everyRow(len(rows)))
 		got := make([]*repoStats, len(rows))
+		cold := false
 		for i := range rows {
 			got[i] = rows[i].stats
+			_, snap := st.repos[rows[i].RepoID]
+			cold = cold || (snap && rows[i].stats == nil && st.warmOf(rows[i].RepoID, "") != nil)
 		}
-		out.Totals = totals(got)
+		if !cold { // totals of some repositories would look like the lake's
+			out.Totals = totals(got)
+		}
 	}
 	hide := s.public.Load()
 	for _, i := range page {
@@ -225,8 +230,8 @@ func (*statsEntry) cacheSize() int64 { return 2048 }
 // tries again.
 func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoStats {
 	r, ok := st.repos[repo]
-	if !ok {
-		return nil
+	if !ok || st.warmOf(repo, "") != nil {
+		return nil // no snapshot, or its head is still loading after a start: not read cold
 	}
 	now := time.Now().UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -236,7 +241,7 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 		start := time.Now()
 		var err error
 		// The stats outlive this call: a cancelled caller must not keep a half read.
-		if e.stats, err = readStats(context.WithoutCancel(ctx), r, month); err != nil {
+		if e.stats, err = s.readStats(context.WithoutCancel(ctx), st, r, month); err != nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Msg("source: repository stats")
 			s.kept.del(key)
 			return
@@ -246,8 +251,10 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 	return e.stats
 }
 
-// readStats reads the stats of r at its head, with monthly commits up to month.
-func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats, error) {
+// readStats reads the stats of r at its head, with monthly commits up to month. Its authors,
+// file summary and last change are the kept answers of ListAuthors, GetFileSummary and
+// ListHistory (keptRead), raw as main read them, so one read of a snapshot serves these calls and the stats (#1368).
+func (s *Server) readStats(ctx context.Context, st *state, r *query.Repo, month time.Time) (*repoStats, error) {
 	o, err := r.Resolve(ctx, "HEAD", "")
 	if err != nil {
 		return nil, err
@@ -265,9 +272,23 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 			out.monthly[i] += b.Commits
 		}
 	}
-	authors, err := r.AuthorsIn(ctx, head, "", query.Range{})
+	id := r.Row.RepoID
+	ar, err := s.authors(ctx, st, r, &sourcev1.ListAuthorsRequest{Repo: id}, false)
 	if err != nil {
 		return nil, err
+	}
+	authors := make([]query.Owner, 0, len(ar.GetAuthors()))
+	for _, a := range ar.GetAuthors() {
+		o := query.Owner{Name: &a.Name, Commits: a.GetCommits()}
+		if a.GetFirstTime() != nil {
+			first := a.GetFirstTime().AsTime().Unix()
+			o.First = &first
+		}
+		if a.GetLastTime() != nil {
+			last := a.GetLastTime().AsTime().Unix()
+			o.Last = &last
+		}
+		authors = append(authors, o)
 	}
 	for _, a := range authors {
 		out.changes += a.Commits
@@ -292,21 +313,21 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 			newest = max(newest, *p.Last) // owners sets Last only from plausible times
 		}
 	}
-	fs, err := r.FileSummary(ctx, head, "", 0)
+	fs, err := s.fileSummary(ctx, st, r, &sourcev1.GetFileSummaryRequest{Repo: id}, defaultTop)
 	if err != nil {
 		return nil, err
 	}
-	out.files, out.bytes = fs.Files, fs.Bytes
-	last, _, err := r.History(ctx, head, "", "", 1, query.Range{}, false)
+	out.files, out.bytes = fs.GetFiles(), fs.GetBytes()
+	hist, err := s.history(ctx, st, r, &sourcev1.ListHistoryRequest{Repo: id}, "", defaultLimit, false)
 	if err != nil {
 		return nil, err
 	}
-	if len(last) > 0 {
-		if last[0].AuthorTS != nil && query.Plausible(*last[0].AuthorTS) {
-			out.lastTS = *last[0].AuthorTS
+	if last := hist.GetCommits(); len(last) > 0 {
+		if t := last[0].GetAuthorTime(); t != nil && query.Plausible(t.AsTime().Unix()) {
+			out.lastTS = t.AsTime().Unix()
 		}
-		out.lastAuthor = deref(last[0].Author)
-		out.lastSubject = deref(last[0].Subject)
+		out.lastAuthor = last[0].GetAuthor()
+		out.lastSubject = last[0].GetSubject()
 	}
 	if out.lastTS == 0 {
 		out.lastTS = newest
@@ -401,6 +422,9 @@ var repoSummarySchema = arrow.NewSchema([]arrow.Field{
 	{Name: "last_subject", Type: arrow.BinaryTypes.String, Nullable: true},
 }, nil)
 
+// loadingNote is the last_subject of a repo_summary row whose repository is still loading.
+const loadingNote = "loading: ahto is still reading this repository's head; ask again in a minute"
+
 // repoSummary is the repo_summary built-in: one row per repository ListRepositories
 // lists, from the stats it reads (repoStats), so it sees exactly what the listing sees.
 // A call that names a repository answers that one only, and is refused as the other
@@ -409,7 +433,7 @@ func (s *Server) repoSummary() function.Builtin {
 	return function.Builtin{
 		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, OptionalRepository: true,
 		Description: "One row per repository the gateway lists, or the one named: commits and authors along the head's first-parent history, " +
-			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts.",
+			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts; one whose head is still loading after a start has empty counts and \"loading: ...\" as its subject.",
 		Tags:   []string{"repositories", "commits", "authors", "overview"},
 		Params: []function.Param{limitParam(100)},
 		Columns: []function.Col{{Name: "repo", Type: function.Text, Description: "the repository's name"}, {Name: "commits", Type: function.Int, Description: "commits along the head's first-parent history"}, {Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
@@ -439,8 +463,15 @@ func (s *Server) repoSummary() function.Builtin {
 				b.Field(0).(*array.StringBuilder).Append(row.DisplayName)
 				x := stats[i]
 				if x == nil {
-					for f := 1; f < len(repoSummarySchema.Fields()); f++ {
+					for f := 1; f < len(repoSummarySchema.Fields())-1; f++ {
 						b.Field(f).AppendNull()
+					}
+					// Empty counts mean "no snapshot" for the others: a repository whose head is
+					// still loading (#1422) says so in the one text column left.
+					if _, snap := st.repos[row.RepoID]; snap && st.warmOf(row.RepoID, "") != nil {
+						b.Field(6).(*array.StringBuilder).Append(loadingNote)
+					} else {
+						b.Field(6).AppendNull()
 					}
 					continue
 				}

@@ -13,6 +13,8 @@
 // The SVG takes every colour from the app's theme tokens (`var(--foreground)` and the like) so one drawing reads
 // in light and dark. Its text is real text, its `<title>` and `<desc>` are the text alternative.
 
+import { esc } from "./html-escape.ts";
+
 export class DiagramError extends Error {}
 
 type Dash = boolean;
@@ -84,7 +86,6 @@ export function parseSequence(src: string): Sequence {
   return { names, items, numbered };
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 // Layout, in SVG user units (one per CSS pixel at the natural size). The font is the page's own sans at 13 px; the
 // width of a character is estimated, so each text gets some room to spare.

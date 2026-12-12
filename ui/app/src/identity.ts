@@ -222,7 +222,18 @@ export async function joinWithInvite(token: string, label: string): Promise<Sess
   return answer;
 }
 
-const rpOf = (ch: Challenge) => ch.rp_id || location.hostname;
+/** The gateway takes a passkey only from its own origin (src/protocol/principal.go, OwnOrigin; study 0084) and
+ *  answers an empty `rp_id` anywhere else: a page on another port, or behind a proxy that changes the host. Then no
+ *  ceremony is run, and the person is told where to open the link. */
+export class ForeignOriginError extends Error {
+  constructor() {
+    super("This page is not on the gateway's own address, so a passkey cannot be made here. Open the link at the address the gateway itself serves, not through another site or port.");
+  }
+}
+const rpOf = (ch: Challenge) => {
+  if (!ch.rp_id) throw new ForeignOriginError();
+  return ch.rp_id;
+};
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
 
@@ -330,6 +341,7 @@ export function clientText(ua: string): string {
 
 /** A sign-in failure as a person reads it: the gateway's own line, with the WebAuthn errors browsers throw. */
 export function signInError(e: unknown): string {
+  if (e instanceof ForeignOriginError) return e.message;
   if (e instanceof DOMException) {
     if (e.name === "NotAllowedError") return "The passkey request was cancelled or timed out.";
     if (e.name === "InvalidStateError") return "This device already holds a passkey for you here.";

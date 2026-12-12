@@ -124,3 +124,17 @@ flowchart LR
 - Built: regenerated `sdk/python`, `sdk/rust` and `sdk/ts` from main with `mise run proto:sdk`, no
   hand edits. The API catalog did not change.
 - Not rerun: cargo check, Python imports and tsc on the new output.
+
+## Drift check covers the UI types (2026-12-09, issue #1354)
+
+- Asked: on main, `mise run ui:proto` changed `identity_pb.ts` and `debug_pb.ts`. The UI types were last
+  regenerated in #1247; identity changes in #1246 and #1249 and the agent-log fields of #1240 (`person`
+  and `grant` on `AgentCall`, a `debug.proto` field, not only the identity import) landed without it.
+  Nothing checked `ui/app/src/gen`, so every UI branch that regenerated picked up unrelated changes.
+- Decided: `proto:check` also generates the UI types (`buf generate --output <temp dir>` with the local
+  protobuf-es plugin, so no network) and fails when they differ from `ui/app/src/gen`. It extends the existing
+  task rather than adding one, runs after `ui:setup`, and writes to a temp dir so it never rewrites the folder
+  `ui:ci` builds from while both run in `check`. `ci/checks.json` now lists the UI generator inputs in the
+  `proto` group so a stored verdict is not reused after they change.
+- Built: one `chore(ui): regenerate the proto types` commit. Proved by reverting `identity_pb.ts` (check
+  fails, exit 1) and restoring it (passes).

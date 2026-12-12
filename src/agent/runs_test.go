@@ -30,7 +30,17 @@ func openRuns(t *testing.T) *runs.Store {
 // eventKinds is the run's log as kind or kind:to for a state change.
 func eventKinds(t *testing.T, c agentv1.AgentServiceClient, id string) (string, []*agentv1.RunEvent) {
 	t.Helper()
-	resp, err := c.ListRunEvents(context.Background(), &agentv1.ListRunEventsRequest{Id: id})
+	return eventKindsAs(t, c, "", id)
+}
+
+// eventKindsAs is eventKinds for a call made as person ("" sends none).
+func eventKindsAs(t *testing.T, c agentv1.AgentServiceClient, person, id string) (string, []*agentv1.RunEvent) {
+	t.Helper()
+	ctx := context.Background()
+	if person != "" {
+		ctx = asPerson(ctx, person)
+	}
+	resp, err := c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +112,7 @@ func TestRunsAreRecorded(t *testing.T) {
 		t.Errorf("tool calls on the row: %d, failed %d", r.GetToolCalls(), r.GetFailedToolCalls())
 	}
 	kinds, evs := eventKinds(t, c, id)
-	want := "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,answer,state:finished"
+	want := "state:queued,state:assigned,state:running,prompt,usage,tool_call,tool_result,usage,text,answer,state:finished"
 	if kinds != want {
 		t.Fatalf("events %s\nwant   %s", kinds, want)
 	}
@@ -328,7 +338,7 @@ func TestRunsReaderLeaves(t *testing.T) {
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "p"})
 	ctx, cancel := context.WithCancel(context.Background())
-	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk)
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +390,7 @@ func TestRunsLateFinish(t *testing.T) {
 	var logged []error
 	srv.SetRuns(Runs{Store: st, Peer: "p", Log: func(_ string, err error) { logged = append(logged, err) }})
 	ctx := context.Background()
-	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk)
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

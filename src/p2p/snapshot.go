@@ -28,7 +28,8 @@ import (
 )
 
 // RoleSet is a set of application roles, one bit each. What a bit means is the network's
-// method table (the methods NewLogV2 takes), not this code, except RoleAdmin.
+// method table (the gateway reads the (ahto.options.v1.needs) of each rpc, src/internal/grants), not
+// this code, except RoleAdmin.
 type RoleSet uint32
 
 // RoleAdmin is the one bit the log itself guards: no entry takes it, by an ungrant or a
@@ -66,7 +67,6 @@ type Snapshot struct {
 	creds     layered[string, binding]
 	idle      map[string]uint64
 	profile   string // the session profile the last policy entry names
-	need      map[string]RoleSet
 	cert      Cert
 	guards    []byte // the guardian keys in force, 32 bytes each
 	k         int    // how many guardians sign a certificate
@@ -235,6 +235,10 @@ func (s *Snapshot) grant(b binding, ok bool) Grant {
 	if p.scoped != nil {
 		g.Scoped = *p.scoped
 	}
+	if p.timed {
+		// A grant with an expiry holds until its time: read now, so a call after it gets less.
+		g.Roles, g.Scoped = p.rolesAt(clock().Unix())
+	}
 	return g
 }
 
@@ -316,43 +320,30 @@ func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
 	return s.live(s.grant(b, ok), ok), ok
 }
 
-// allows is the one rule: a live, unexpired grant holding every role the method needs. A
-// method the table does not name needs nothing and is denied. It is live and grant read
-// straight off b and its principal, the cheap checks first, without building the Grant:
-// it is the hot path of every call.
-func (s *Snapshot) allows(b binding, ok bool, method string) bool {
-	if !ok || s.blocked {
-		return false
-	}
-	need := s.need[method]
-	if need == 0 {
-		return false
-	}
-	var tmp principal
-	p := s.peek(b.gen, &tmp)
-	if p.roles&need != need || !b.usable(p.live, s.auth) {
-		return false
-	}
-	exp := earliest(b.exp, p.exp)
-	return exp == 0 || time.Now().Unix() < exp
-}
-
-// Authorize reports whether peer may call method. It takes no lock and allocates nothing.
-func (s *Snapshot) Authorize(id peer.ID, method string) bool {
-	if s == nil {
-		return false
+// transportRoles is Admits with the node's transport roles, as bits of Roles. It takes no
+// lock and allocates nothing.
+func (s *Snapshot) transportRoles(id peer.ID) (roles uint8, live, named bool) {
+	if s == nil || s.blocked {
+		return 0, false, false
 	}
 	b, ok := s.peers.get(id)
-	return s.allows(b, ok, method)
+	if !ok {
+		return 0, false, false
+	}
+	return b.transport, s.live(s.grant(b, ok), ok), true
 }
 
-// AuthorizeCredential is Authorize for a credential key (type tag, then key).
-func (s *Snapshot) AuthorizeCredential(key []byte, method string) bool {
-	if s == nil {
-		return false
+// relays are the live nodes that hold the relay role.
+func (s *Snapshot) relays() (out []peer.ID) {
+	if s == nil || s.blocked {
+		return nil
 	}
-	b, ok := getString(s.creds, key)
-	return s.allows(b, ok, method)
+	for id, b := range s.peers.all() {
+		if b.transport&roleBit(RoleRelay) != 0 && s.live(s.grant(b, true), true) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // Credential is the grant of a credential key (type tag, then key) while it counts: live,
@@ -434,6 +425,7 @@ type principal struct {
 	roles  RoleSet // the union of its network-wide grants
 	gen    uint32  // which principal this is: a new one under the same key has another
 	live   bool
+	timed  bool // some grant has an expiry, so what it holds is read at the time of the call
 }
 
 // roleGrant is what one entry granted, by the entry's hash: a grant, or the join's invite.
@@ -441,6 +433,41 @@ type roleGrant struct {
 	h     [32]byte
 	glob  string // "" is network-wide
 	roles RoleSet
+	exp   uint64 // unix seconds from which the grant gives nothing, 0 never (expiryReader)
+}
+
+// clock is the time a grant's expiry is read against; a test moves it.
+var clock = time.Now
+
+// rolesAt is the roles p's grants give at unix time now, network-wide and by glob: those
+// whose expiry has not come. Only a principal with a timed grant needs it; it allocates the
+// scopes it returns.
+func (p *principal) rolesAt(now int64) (roles RoleSet, scoped []Scope) {
+	q := principal{}
+	for _, g := range p.grants {
+		if g.exp != 0 && now >= int64(g.exp) { //nolint:gosec // unix seconds below 2^63, checked at apply
+			continue
+		}
+		q.set(g.glob, q.rolesOn(g.glob)|g.roles)
+	}
+	if q.scoped != nil {
+		scoped = *q.scoped
+	}
+	return q.roles, scoped
+}
+
+// rolesOn is the roles p holds on glob now.
+func (p *principal) rolesOn(glob string) RoleSet {
+	if glob == "" {
+		return p.roles
+	}
+	if p.scoped == nil {
+		return 0
+	}
+	if i, ok := slices.BinarySearchFunc(*p.scoped, glob, func(s Scope, g string) int { return strings.Compare(s.Glob, g) }); ok {
+		return (*p.scoped)[i].Roles
+	}
+	return 0
 }
 
 // union is the roles p's grants other than skip give on glob.
@@ -634,9 +661,9 @@ func earliest(a, b uint64) int64 {
 // snapshot is the state as an immutable Snapshot. Its maps are the state's, shared: the
 // state copies a map's small top layer before it next writes it, so an entry costs O(√n),
 // not O(n), and the bindings read their principal when asked, not when copied.
-func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
+func (s *state) snapshot() *Snapshot {
 	n := &Snapshot{rot: Rotation{CA: s.ca, At: s.rekeyAt, Time: s.rekeyTime, MinReader: s.minReader, Fenced: s.fenced},
-		blocked: s.minReader > s.readerV(), need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
+		blocked: s.minReader > s.readerV(), cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: s.nInv, auth: s.auth, roots: s.roots,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums), Rekey: s.rekey}}
 	if n.idle == nil {
@@ -790,8 +817,21 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if err := repoglob.Syntax(glob); err != nil {
 			return fmt.Errorf("resource glob: %w", err)
 		}
+		var exp uint64
+		if e.Expires != 0 && s.minReader >= expiryReader {
+			// From reader 7 the entry's expires field is the grant's end (before it the field was
+			// ignored on a grant, and a log of those entries replays as it did).
+			switch {
+			case e.Expires <= e.Time:
+				return errors.New("a grant expires after it starts")
+			case RoleSet(e.Arg)&RoleAdmin != 0:
+				return errors.New("network.admin does not expire: the log keeps one live admin")
+			}
+			exp = e.Expires
+		}
 		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))
-		p.grants = append(slices.Clip(p.grants), roleGrant{h: h, glob: glob, roles: RoleSet(e.Arg)})
+		p.grants = append(slices.Clip(p.grants), roleGrant{h: h, glob: glob, roles: RoleSet(e.Arg), exp: exp})
+		p.timed = p.timed || exp != 0
 		s.put(p)
 	case KindUngrant:
 		// An ungrant names one grant by its hash and takes back that grant only: the glob
@@ -814,6 +854,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return ErrLastAdmin
 		}
 		p.grants = slices.Delete(slices.Clone(p.grants), i, i+1)
+		p.timed = slices.ContainsFunc(p.grants, func(g roleGrant) bool { return g.exp != 0 })
 		p.set(g.glob, r)
 		s.put(p)
 	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
@@ -1021,7 +1062,6 @@ func (s *state) invite(h []byte) (int, bool) {
 // snapshot is not. Entries are kept as the bytes they arrived in.
 type LogV2 struct {
 	mu      sync.Mutex
-	methods map[string]RoleSet // the roles each method needs; a method it does not name is denied
 	network string
 	ca      []byte // the CA key the log was opened with, nil to take the genesis's
 	dom     *domainV2
@@ -1122,7 +1162,7 @@ func (l *LogV2) unsigned(signer []byte, d Draft) ([]byte, error) {
 	if len(signer) == 0 {
 		return nil, errors.New("p2p: no signer")
 	}
-	d.Time = max(uint64(time.Now().Unix()), l.st.time)
+	d.Time = l.stamp()
 	return l.dom.body(signer, uint64(l.ents.len()), l.head, d)
 }
 
@@ -1159,6 +1199,16 @@ func (l *LogV2) CheckpointAge() uint64 {
 	return uint64(l.ents.len()) - l.lastCP
 }
 
+// LastTime is the time of the newest entry the log took, the log's time; zero for none.
+func (l *LogV2) LastTime() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.st.time == 0 {
+		return time.Time{}
+	}
+	return time.Unix(int64(l.st.time), 0) //nolint:gosec // apply refuses a time past MaxInt64
+}
+
 // Started is how many entries the last Restore took from a state checkpoint and did not
 // apply; 0 when it applied every entry.
 func (l *LogV2) Started() int {
@@ -1168,12 +1218,11 @@ func (l *LogV2) Started() int {
 }
 
 // NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
-// nil to take the first genesis's; methods names the roles each method needs and is never
-// changed after.
-func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
+// nil to take the first genesis's.
+func NewLogV2(network string, ca []byte) *LogV2 {
 	st := newState()
 	st.network, st.ca = network, ca
-	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: st}
+	return &LogV2{network: network, ca: ca, dom: newDomainV2(network), st: st}
 }
 
 // pretend makes the log read as an older node: reader is the version it claims and maxKind
@@ -1204,9 +1253,6 @@ func (l *LogV2) publish(s *Snapshot) {
 		(*f)()
 	}
 }
-
-// Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
-func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
 
 // Spill moves the log's raw entries into a file at path, so the heap keeps only where each
 // entry starts, and every entry from then on is written there too (RFC 0014, "Raw entries
@@ -1292,6 +1338,9 @@ func (l *LogV2) Since(n uint64) [][]byte {
 	return raws
 }
 
+// errTimeAhead is an entry stamped past the reader's clock plus WallSkew (reader 8).
+var errTimeAhead = errors.New("time is past this node's clock and the allowed skew")
+
 // Append adds raw when it is the next entry and checks, with the contract of Log.Append:
 // false and no error for one already held, ErrFork for a different signed one at a held
 // index, ErrGap past the next index, ErrBadEntry for one that fails a check. The log keeps
@@ -1299,10 +1348,22 @@ func (l *LogV2) Since(n uint64) [][]byte {
 func (l *LogV2) Append(raw []byte) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.append(raw)
+	return l.append(raw, true)
 }
 
-func (l *LogV2) append(raw []byte) (bool, error) {
+// AppendCommitted is Append for an entry a consensus group committed: the group's proposer
+// bounded its time (Group.commit, TimeAhead) when it admitted it, and every voter must take
+// what the group committed, now and on replay, so it reads no wall clock. Append's checks
+// are otherwise the same.
+func (l *LogV2) AppendCommitted(raw []byte) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.append(raw, false)
+}
+
+// append is Append's work; live says the entry is new to this node and its time is bounded
+// by the node's clock. The caller holds the lock.
+func (l *LogV2) append(raw []byte, live bool) (bool, error) {
 	e, err := ParseV2(raw)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadEntry, err)
@@ -1341,6 +1402,12 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.dom.verify(e); err != nil {
 		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
+	// Admission only: take, which load, Restore and startSigned use, reads no wall clock.
+	if live && l.timeAhead(e.Time) {
+		slog.Warn("p2p: refusing an entry stamped ahead of this node's clock; it is retried by the next sync, and a node whose clock is slow should fix it",
+			"network", l.network, "index", e.Index, "time", e.Time, "skew", WallSkew)
+		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, errTimeAhead)
+	}
 	var signed *Checkpoint
 	if l.onSigned != nil && e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.st.ca) {
 		// The state before this entry is what its F0 commits to.
@@ -1351,7 +1418,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.take(e, sha256.Sum256(raw)); err != nil {
 		return false, err
 	}
-	l.publish(l.st.snapshot(l.methods))
+	l.publish(l.st.snapshot())
 	if signed != nil {
 		l.onSigned(*signed)
 	}
@@ -1389,7 +1456,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 	if err != nil {
 		return nil
 	}
-	past := NewLogV2(l.network, l.ca, l.methods)
+	past := NewLogV2(l.network, l.ca)
 	past.pretend(l.reader, l.maxKind)
 	for _, raw := range raws {
 		e, err := ParseV2(raw)
@@ -1403,7 +1470,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 	if past.ents.len() == 0 {
 		return nil
 	}
-	return past.st.snapshot(past.methods)
+	return past.st.snapshot()
 }
 
 // Add signs d as the next entry with key and appends it, filling index, prev, signer and,
@@ -1416,7 +1483,7 @@ func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = l.append(raw)
+	_, err = l.append(raw, true)
 	return bytes.Clone(raw), err
 }
 
@@ -1428,11 +1495,40 @@ func (l *LogV2) Seal(key crypto.Signer, d Draft) ([]byte, error) {
 	return l.seal(key, d)
 }
 
+// stamp is the time of an entry a node writes: now, or the last entry's when that is later.
+// The caller holds the lock.
+func (l *LogV2) stamp() uint64 {
+	return max(uint64(clock().Unix()), l.st.time)
+}
+
+// timeAhead says whether t is past this node's clock plus WallSkew, which the log refuses
+// from reader 8 (timeReader): in append for every entry that comes in, and in seal for a
+// draft's own time. The caller holds the lock. The older logs take any time.
+func (l *LogV2) timeAhead(t uint64) bool {
+	return l.st.minReader >= timeReader && TimeAhead(t)
+}
+
+// TimeAhead says whether t, a unix second, is past this node's clock plus WallSkew. It is the
+// one clock bound: the log applies it from reader 8 (timeReader), and the authority group's
+// proposer applies it to every entry it commits, at any reader.
+func TimeAhead(t uint64) bool {
+	return t > uint64(max(clock().Add(WallSkew).Unix(), 0))
+}
+
 // seal is Add's signing; a zero time is now, or the last entry's when that is later. The
 // caller holds the lock.
 func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
+	if d.Kind == KindMinReader && d.Arg >= timeReader && l.st.minReader < timeReader && TimeAhead(l.st.time) {
+		// Before reader 8 any time was taken: a fence over such an entry would refuse every
+		// entry this node writes until its clock passed it.
+		return nil, fmt.Errorf("%w: the log's last entry is %d s past this node's clock and %v; reader %d waits until the clock passes it",
+			ErrBadEntry, l.st.time-uint64(clock().Unix()), WallSkew, timeReader)
+	}
 	if d.Time == 0 {
-		d.Time = max(uint64(time.Now().Unix()), l.st.time)
+		d.Time = l.stamp()
+	}
+	if l.timeAhead(d.Time) {
+		return nil, fmt.Errorf("%w: time %d is past this node's clock and %v (the log's last entry is %d)", ErrBadEntry, d.Time, WallSkew, l.st.time)
 	}
 	return l.dom.seal(key, uint64(l.ents.len()), l.head, d)
 }
@@ -1440,8 +1536,8 @@ func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
 // signatures, the slow part, are verified on every core; applying stays in order. A
 // missing file is an empty log.
-func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*LogV2, error) {
-	l := NewLogV2(network, ca, methods)
+func LoadLogV2(path, network string, ca []byte) (*LogV2, error) {
+	l := NewLogV2(network, ca)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return l, nil
@@ -1580,7 +1676,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 		free <- c
 	}
 	if len(raws) > 0 {
-		l.publish(l.st.snapshot(l.methods))
+		l.publish(l.st.snapshot())
 	}
 	return nil
 }
@@ -1664,12 +1760,12 @@ func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint, error) {
 // Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
-	n := NewLogV2(l.network, l.ca, l.methods)
+	n := NewLogV2(l.network, l.ca)
 	n.pretend(l.reader, l.maxKind)
 	n.signed.Store(l.signed.Swap(nil))
 	err := n.load(b, l.trust.Swap(nil), l.cp.Swap(nil))
 	if err != nil && (n.skipped > 0 || n.started > 0) {
-		n = NewLogV2(l.network, l.ca, l.methods)
+		n = NewLogV2(l.network, l.ca)
 		n.pretend(l.reader, l.maxKind)
 		err = n.load(b, nil, nil)
 	}

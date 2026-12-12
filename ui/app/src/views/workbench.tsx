@@ -48,7 +48,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { readsSettled, useLoad } from "../api.ts";
+import { readsSettled, useLoad, readError } from "../api.ts";
 import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
 import { AhtoMark, HomeLink } from "../brand.tsx";
 import {
@@ -68,9 +68,11 @@ import {
 } from "../code-route.ts";
 import { bytesText, dayText, plural } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
-import { ShellEnd, useNow } from "../pages.tsx";
+import { ShellEnd, ShellNav, useNow } from "../pages.tsx";
+import { menuDestinations } from "../shell-nav.ts";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { timeButtonName, timeNote, timeTitle } from "../time-fold.ts";
+import { CommitDotRow, Dot, EYEBROW, HOVER_PANEL, IdText, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -131,12 +133,13 @@ import {
   type UpkeepState,
 } from "../workbench-data.ts";
 import { CodePage, linesText, useRepos, useSourceLoad } from "./code.tsx";
-import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
 import { debugOff, listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
 import { useNotifications } from "../notifications.tsx";
 import { LineBlame } from "./selection-bar.tsx";
 
+// The ⌘K search loads when first opened: it pulls the agent picker and the security reads into the shell otherwise.
+export const SearchDialog = lazy(() => import("./search.tsx").then((m) => ({ default: m.SearchDialog })));
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
 const LakeRepos = lazy(() => import("./lake.tsx").then((m) => ({ default: m.LakeRepos })));
@@ -329,6 +332,14 @@ function Workbench({
   );
   const [inspector, toggleInspector] = usePanelOpen(INSPECTOR_KEY);
   const [explorer, toggleExplorer] = usePanelOpen(EXPLORER_KEY);
+  const [timeScale, setTimeScale] = useState<Scale>("month");
+  // On a phone the time panel is folded to a bar; the button that opens it and the one that closes it are
+  // different elements (the bar, then the panel's title row), so focus is put back on whichever is there.
+  const [timeOpen, flipTime] = usePanelOpen(TIME_KEY, false);
+  const toggleTime = useCallback(() => {
+    flipTime();
+    setTimeout(() => document.querySelector<HTMLElement>("[data-time-fold]")?.focus(), 60);
+  }, [flipTime]);
   // The frame the time bar's Play shows (chunk 40): the views under it draw that bucket's files in place, the
   // address and `here` stay where they were.
   const [play, setPlay] = useState<Playing | null>(null);
@@ -399,6 +410,7 @@ function Workbench({
         toggle: toggleInspector,
         content: commit ? <Inspector here={here} route={route} /> : null,
       }}
+      timeFold={{ title: timeTitle(lens, !!blob, timeScale), note: timeNote(monthOf(location.hash)), open: timeOpen, toggle: toggleTime }}
       time={
         commit || timeRepo.current === repo ? (
           <TimeBar
@@ -412,13 +424,19 @@ function Workbench({
             travel={travel}
             play={play}
             onFrame={setPlay}
+            onScale={setTimeScale}
+            fold={{ open: timeOpen, toggle: toggleTime, name: timeButtonName(timeOpen, timeTitle(lens, !!blob, timeScale), timeNote(monthOf(location.hash))) }}
           />
         ) : (
           <span />
         )
       }
       status={<StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />}
-      overlay={keys.finding && commit ? <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} /> : null}
+      overlay={keys.finding && commit ? (
+          <Suspense fallback={null}>
+            <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} />
+          </Suspense>
+        ) : null}
       mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
     >
       {blob ? (
@@ -568,6 +586,7 @@ export function Shell({
   explorer,
   inspector,
   time,
+  timeFold,
   status,
   overlay,
   mainClass = "overflow-auto",
@@ -587,6 +606,9 @@ export function Shell({
   /** The inspector, opened and closed by the person (⌘J). None: it shows only when a page claims it. */
   inspector?: { open: boolean; toggle: () => void; content: ReactNode };
   time?: ReactNode;
+  /** Below sm the time panel is a slim bar (its title, and what it is filtered to) over the panel, which one
+   *  tap opens and closes; kept per viewer in this browser, closed until chosen. From sm up it is always open. */
+  timeFold?: { title: string; note: string; open: boolean; toggle: () => void };
   status: ReactNode;
   overlay?: ReactNode;
   mainClass?: string;
@@ -605,6 +627,8 @@ export function Shell({
   const showLeft = (explorer?.open ?? true) && hasLeft;
   const showRight = claims.opened > 0 || (inspector ? inspector.open : claims.right > 0);
   const tip = useRailTip();
+  const folded = !!time && !!timeFold && !timeFold.open;
+  const nav = useMemo(() => ({ label: railLabel, items: menuDestinations(rail, foot) }), [rail, foot, railLabel]);
   // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
   const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
   const explorerOpen = explorer?.open;
@@ -620,16 +644,23 @@ export function Shell({
   );
   return (
     <Slots.Provider value={slots}>
+      <ShellNav.Provider value={nav}>
       <div
         className={cn(
-          "grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)]",
-          time ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
+          "grid h-full min-h-0 grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)]",
+          !time
+            ? "grid-rows-[46px_minmax(0,1fr)_28px]"
+            : !timeFold
+              ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]"
+              : folded
+                ? "grid-rows-[46px_minmax(0,1fr)_36px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]"
+                : "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]",
         )}
       >
         {top}
         <nav
           aria-label={railLabel}
-          className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none]", !!time && "row-span-2")}
+          className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none] max-sm:hidden", !!time && "row-span-2")}
         >
           {explorer && hasLeft ? (
             // Where the panel can show (lg and up), as the panel toggle sits in Xcode's and VS Code's sidebar edge.
@@ -692,10 +723,33 @@ export function Shell({
             <div ref={setRight} className={claims.right ? "min-h-0 flex-1 overflow-auto" : "hidden"} />
           </aside>
         </div>
-        {time ? <div className="bg-card min-w-0 border-t">{time}</div> : null}
+        {time ? (
+          <div className="bg-card flex min-h-0 min-w-0 flex-col border-t">
+            {folded && timeFold ? (
+              <button
+                type="button"
+                onClick={timeFold.toggle}
+                aria-expanded={false}
+                aria-controls="time-panel"
+                aria-label={timeButtonName(false, timeFold.title, timeFold.note)}
+                data-time-fold
+                className="hover:bg-muted flex h-9 w-full shrink-0 items-center gap-2 px-3 text-left sm:hidden"
+              >
+                <span className="min-w-0 truncate text-[12.5px] font-semibold">{timeFold.title}</span>
+                {timeFold.note ? <span className="text-muted-foreground min-w-0 truncate font-mono text-[11px]">{timeFold.note}</span> : null}
+                <ChevronDown className="text-muted-foreground ml-auto size-4 shrink-0" aria-hidden />
+              </button>
+            ) : null}
+            {/* Folded, the panel stays mounted (Play and the bars keep their place) but is out of layout, focus and the accessibility tree. */}
+            <div id="time-panel" className={cn("min-h-0 min-w-0 flex-1", folded && "max-sm:hidden")}>
+              {time}
+            </div>
+          </div>
+        ) : null}
         {status}
         {overlay}
       </div>
+      </ShellNav.Provider>
     </Slots.Provider>
   );
 }
@@ -724,7 +778,7 @@ export function TopBar({
 }) {
   const end = useContext(ShellEnd);
   return (
-    <header className="bg-card col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
+    <header className="bg-card sm:col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
       <HomeLink className="flex shrink-0 items-center gap-3 self-stretch">
         <span className="flex w-14 items-center justify-center self-stretch border-r">
           <AhtoMark className="size-[22px]" />
@@ -1019,9 +1073,7 @@ function FolderNode(props: {
   const play = usePlay();
   const entries = play ? (entriesAt(play.files, dir) ?? []) : t.data?.entries;
   if (!entries)
-    return t.error ? (
-      <div className="text-destructive px-3 py-1 text-[12px]">{t.error}</div>
-    ) : null;
+    return t.error ? <ReadFailed title="Could not read this folder" error={t.error} retry={t.reload} className="m-2 p-3" /> : null;
   const pad = { paddingLeft: 8 + depth * 12 };
   return (
     <ul
@@ -1250,24 +1302,19 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
         {commits.length ? (
           <ol className="flex flex-col gap-3">
             {commits.map((c, i) => (
-              <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
-                <span
-                  className="mt-[5px] size-2 rounded-full"
-                  style={{ background: i ? "var(--muted-foreground)" : "var(--tone-teal)" }}
-                />
-                <a
-                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
-                  className="min-w-0 hover:underline"
-                  title={c.subject}
-                >
-                  <span className="block truncate text-[13px] font-medium">{c.subject}</span>
-                  <span className="text-muted-foreground block truncate text-[11.5px]">
+              <CommitDotRow
+                key={c.commit}
+                href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                title={c.subject}
+                dot={i ? "var(--muted-foreground)" : "var(--tone-teal)"}
+                subject={c.subject}
+                meta={
+                  <>
                     {c.author}
-                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} ·{" "}
-                    <span className="font-mono">{c.commit.slice(0, 7)}</span>
-                  </span>
-                </a>
-              </li>
+                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} · <span className="font-mono">{c.commit.slice(0, 7)}</span>
+                  </>
+                }
+              />
             ))}
           </ol>
         ) : life.data || life.error ? (
@@ -1825,6 +1872,8 @@ function TimeBar({
   travel,
   play: shown,
   onFrame,
+  onScale,
+  fold,
 }: {
   here: At;
   lens: LensId;
@@ -1835,6 +1884,10 @@ function TimeBar({
   /** The frame Play shows in place (null: the views show `here`). */
   play: Playing | null;
   onFrame: (p: Playing | null) => void;
+  /** Told the scale the bars are at, so the page's folded bar names them. */
+  onScale?: (s: Scale) => void;
+  /** Below sm the panel can be folded away: its title row carries the button that closes it. */
+  fold?: { open: boolean; toggle: () => void; name: string };
 }) {
   const away = isCommitId(here.ref);
   // Where Play started from, to come back to and to read the bars and stops at; arriving at a commit by its
@@ -1847,6 +1900,7 @@ function TimeBar({
   // Off a commit, the tip is this ref once it has resolved (the bar stays mounted while it does).
   const tip = !away ? (here.commit ? { ref: here.ref, commit: here.commit } : null) : (home ?? (head.data ? { ref: "", commit: head.data } : null));
   const [scale, setScale] = useState<Scale>("month");
+  useEffect(() => onScale?.(scale), [onScale, scale]);
   const { buckets, error } = useActivity({ ...here, commit: tip?.commit ?? here.commit }, here.path, scale);
   const now = useNow();
   // When the commit you are at was made, to mark its bucket.
@@ -2166,7 +2220,7 @@ function TimeBar({
         );
       } catch (e) {
         if (!gone) {
-          setFailed(e instanceof Error ? e.message : String(e));
+          setFailed(readError(e));
           setPlaying(false);
         }
       }
@@ -2224,7 +2278,7 @@ function TimeBar({
         if (!away && tip) setHome(tip);
         land(s.commit, file ? baseFor(prev, s) : undefined);
       },
-      (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => setFailed(readError(e)),
     );
   };
   const clearRange = () => {
@@ -2310,8 +2364,22 @@ function TimeBar({
     // On a phone the bars take a line of their own under the controls, so they keep the full width.
     <div className="flex h-full flex-wrap content-center items-stretch gap-x-2.5 gap-y-2 px-3 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-4" aria-label="Time bar">
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 sm:w-[150px] sm:flex-none sm:shrink-0">
-        <span className="truncate text-[12.5px] font-semibold">
-          {lens === "city" ? "Rebuild the city at" : file ? "This file in time" : `Commits per ${scale}`}
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate text-[12.5px] font-semibold">{timeTitle(lens, file, scale)}</span>
+          {fold ? (
+            <button
+              type="button"
+              onClick={fold.toggle}
+              aria-expanded={fold.open}
+              aria-controls="time-panel"
+              aria-label={fold.name}
+              title="Hide the panel"
+              data-time-fold
+              className="text-muted-foreground hover:bg-muted ml-auto flex size-6 shrink-0 items-center justify-center rounded-md sm:hidden"
+            >
+              <ChevronDown className="size-4" aria-hidden />
+            </button>
+          ) : null}
         </span>
         <span
           className={cn("truncate font-mono text-[10.5px]", failed ? "text-destructive" : "text-muted-foreground")}
@@ -2423,8 +2491,8 @@ function TimeBar({
               ) : null}
             </>
           ) : (
-            <p className="text-muted-foreground self-start pb-2 text-[12px]">
-              {error ?? (buckets ? "No commits for this path in the lake." : "")}
+            <p className="text-muted-foreground min-w-0 self-start pb-2 text-[12px] [overflow-wrap:anywhere]">
+              <IdText text={error ?? (buckets ? "No commits for this path in the lake." : "")} />
             </p>
           )}
         </div>
@@ -2508,10 +2576,13 @@ function StatusBar({
   return (
     <StatusFooter>
       <LakeDot error={repos.error} ok={!!r} title={r?.lastSnapshot ? `Snapshot ${r.lastSnapshot}` : undefined}>
-        lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+        <span className="sm:hidden">lake</span>
+        <span className="hidden sm:inline">
+          lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+        </span>
       </LakeDot>
-      <span>{here.repo}</span>
-      <span>{shortRef(here.ref || branch || "HEAD")}</span>
+      <span className="hidden sm:inline">{here.repo}</span>
+      <span className="hidden sm:inline">{shortRef(here.ref || branch || "HEAD")}</span>
       {here.commit ? (
         <a
           href={formatCode({
@@ -2519,7 +2590,7 @@ function StatusBar({
             repo: here.repo,
             id: here.commit,
           })}
-          className="hover:text-foreground flex items-center gap-1"
+          className="hit hover:text-foreground flex items-center gap-1"
           title={here.commit}
         >
           <GitCommitHorizontal className="size-3" />
@@ -2536,7 +2607,7 @@ function StatusBar({
           {blob.lines.to > blob.lines.from ? `–${blob.lines.to}` : ""}
         </span>
       ) : null}
-      <span className="ml-auto">⌘K go to file · ⌥1–7 lenses</span>
+      <span className="ml-auto hidden sm:inline">⌘K go to file · ⌥1–7 lenses</span>
       {blob ? <span>{languageOf(blob.path)}</span> : null}
       <span>{RAIL.find((l) => l.id === lens)?.label}</span>
     </StatusFooter>
@@ -2546,7 +2617,7 @@ function StatusBar({
 /** The status bar's frame: one mono line under the whole window. */
 export function StatusFooter({ children }: { children: ReactNode }) {
   return (
-    <footer className="bg-card text-muted-foreground col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
+    <footer className="bg-card text-muted-foreground sm:col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
       {children}
     </footer>
   );
@@ -2755,15 +2826,17 @@ export function Finder({
 
 const INSPECTOR_KEY = "ahto.workbench.inspector";
 const EXPLORER_KEY = "ahto.workbench.explorer";
+const TIME_KEY = "ahto.workbench.time";
 
 /** Whether a side panel is open: the inspector (⌘J or its X) or the explorer (⌘B or its own button). Kept
- *  per viewer in this browser under `key`; open by default. */
-export function usePanelOpen(key: string) {
+ *  per viewer in this browser under `key`; open by default, or as `open0` says until the person has chosen. */
+export function usePanelOpen(key: string, open0 = true) {
   const [open, setOpen] = useState(() => {
     try {
-      return localStore()?.getItem(key) !== "0";
+      const v = localStore()?.getItem(key);
+      return v == null ? open0 : v !== "0";
     } catch {
-      return true;
+      return open0;
     }
   });
   const toggle = useCallback(

@@ -7,6 +7,7 @@ import {
   agentsOf,
   headerLines,
   keyEnv,
+  mcpTestLine,
   nameProblem,
   newAgent,
   newServer,
@@ -14,6 +15,7 @@ import {
   protocolOf,
   readOnlyReason,
   serversOf,
+  showsMcpTest,
   unquote,
   valueOf,
 } from "../src/agents-settings.ts";
@@ -135,4 +137,28 @@ test("readOnlyReason: public, remote, then the server's reason", () => {
   assert.match(readOnlyReason(list, { ...base, public: true } as Info), /public/);
   assert.match(readOnlyReason(list, { ...base, allow_remote: true }), /Other machines/);
   assert.equal(readOnlyReason({ ...list, writable: false, read_only_reason: "no config file" }, base), "Read only: no config file.");
+});
+
+// The MCP server card's Test (issue 1329): when it shows, and the line under it.
+test("Test shows on a server only when the gateway takes it, is not public, and the row is not locked", () => {
+  const on = row("agents.mcp.servers.docs.enabled", "true");
+  const g = { why: "", list: { writable: true, read_only_reason: "" } };
+  const open = { denied: false, isPublic: false };
+  assert.equal(showsMcpTest(on, g, open), true);
+  assert.equal(showsMcpTest(on, g, { ...open, denied: true }), false, "TestMCPServer is in denied_rpcs");
+  assert.equal(showsMcpTest(on, g, { ...open, isPublic: true }), false, "a public gateway");
+  assert.equal(showsMcpTest(on, g, { ...open, isPublic: null }), false, "GetInfo has not answered");
+  assert.equal(showsMcpTest(row(on.key, "true", { editable: false, locked_reason: "set in a config file: edit it there" }), g, open), false, "the row is locked");
+  assert.equal(showsMcpTest(on, { ...g, why: "Other machines can call this gateway" }, open), false, "the page is locked");
+  assert.equal(showsMcpTest(on, { ...g, list: { writable: false, read_only_reason: "no saved file" } }, open), false, "settings are read only");
+  assert.equal(showsMcpTest(undefined, g, open), false, "no row for the server");
+});
+
+test("the Test line says the tools, or the error", () => {
+  assert.equal(mcpTestLine({ ok: true, tool_count: 3, tools: ["a", "b", "c"] }), "3 tools: a, b, c");
+  assert.equal(mcpTestLine({ ok: true, tool_count: 1, tools: ["ping"] }), "1 tool: ping");
+  assert.equal(mcpTestLine({ ok: true, tool_count: 12, tools: ["a", "b", "c", "d", "e", "f", "g", "h"] }), "12 tools: a, b, c, d, e, f, g, h, …");
+  assert.equal(mcpTestLine({ ok: true }), "0 tools");
+  assert.equal(mcpTestLine({ ok: false, error: "agent: mcp server docs: Unauthorized" }), "Failed: agent: mcp server docs: Unauthorized");
+  assert.equal(mcpTestLine({ ok: false }), "Failed: the server did not answer");
 });

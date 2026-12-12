@@ -333,7 +333,7 @@ func TestDispatchShareGate(t *testing.T) {
 	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
 		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
 		net := p2p.NewServer(nil, shares)
-		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net)
+		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net, nil)
 		if o.Network != "acme" || o.Shares != shares {
 			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
 		}
@@ -343,7 +343,7 @@ func TestDispatchShareGate(t *testing.T) {
 		if o.SignIn == nil || o.Recheck == nil {
 			t.Error("the member's sign-in and recheck are not set")
 		}
-		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net); o.Network != "" || o.Shares != nil {
+		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net, nil); o.Network != "" || o.Shares != nil {
 			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
 		}
 		if o := memberDispatch(m, nil); o.Network != "" || o.Shares != nil {

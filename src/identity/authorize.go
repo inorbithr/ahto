@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 // service is IdentityService's full name, as a method's parent names it.
@@ -76,7 +78,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if journal {
 		c.Note("", "")
 	}
-	if (c == nil || !c.Loopback) && (s.lease == nil || !s.lease.Serving()) {
+	// A caller on this machine's socket (Caller.LocalSocket, no forwarding header, not a
+	// listed proxy) is answered without the lease, as before allow_remote asked for the write
+	// token as proof of locality: the lease keeps a remote caller's view of the group current,
+	// and the session is still checked below (atlas/adr/0071).
+	if !c.LocalSocket() && (s.lease == nil || !s.lease.Serving()) {
 		if s.lease != nil && !s.lease.Voter() {
 			return "", errNotVoter
 		}
@@ -88,7 +94,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	// that declares none, or whose option cannot be read, is decided as admin only.
 	need := protocol.NeedFor(rpc, req, s.Builtin)
 	if own && need == optionsv1.Need_NEED_PUBLIC {
-		if (c == nil || !c.Loopback) && local(m.Name(), req) {
+		if !c.LocalSocket() && local(m.Name(), req) {
 			return "", deny(m, "", nil, errLocal)
 		}
 		return allow("", protocol.NeedName(need))
@@ -147,6 +153,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 			}
 		}
 	}
+	if len(g.Scoped) > 0 && need == optionsv1.Need_NEED_TASKS_WRITE {
+		roles |= s.scopedForTask(g.Scoped, req)
+	}
 	// One rule for every rpc: admin may call everything; a write grant is met by its bit and
 	// an allowed call of one is journaled, so the journal says who moved a task (D7); a read
 	// by read; a session need by any grant, for the caller's own person; the rest, and an rpc
@@ -169,6 +178,8 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, relied(roles, need))
 	case roles&RoleAdmin != 0:
 		return allow(g.Person, "network.admin")
+	case need == optionsv1.Need_NEED_NETWORK_READ && roles&RoleNetworkRead != 0:
+		return allow(g.Person, protocol.NeedName(need))
 	case need == optionsv1.Need_NEED_READ && roles&RoleMember != 0, need == optionsv1.Need_NEED_SESSION && roles != 0:
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
@@ -185,6 +196,74 @@ func relied(roles p2p.RoleSet, need optionsv1.Need) string {
 		return "network.admin"
 	}
 	return protocol.NeedName(need)
+}
+
+// scopedForTask is the roles a scoped grant gives a task write: the roles of the grants whose
+// glob matches the identity key of every repository the write touches, so a grant on a
+// repository holds for that repository's tasks and no other's (atlas/rfc/0047, D3). The
+// repositories are those of the tasks the request names (id, task_id, from_id, to_id,
+// parent_id), read from the task itself and not from what the caller says, and the
+// repository_id and the issue's repo the request sets (AddTask, UpdateTask's task). A task with no repository, an
+// unknown task, a repository that does not resolve and a write that names none give nothing:
+// only a network-wide grant covers them.
+func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleSet {
+	if s.TaskRepo == nil || s.Resolve == nil || req == nil {
+		return 0
+	}
+	// A scoped caller may not clear a task's repository: UpdateTask naming repository_id in
+	// its mask with an empty one would move the task out of every scope. PermissionDenied
+	// (the caller lacks the right for this write), so only a network-wide writer may.
+	if maskNames(req, "repository_id") && field(req, "task", "repository_id") == "" {
+		return 0
+	}
+	var repos []string
+	for _, name := range []protoreflect.Name{"id", "task_id", "from_id", "to_id", "parent_id"} {
+		if v := field(req, name); v != "" {
+			r, ok := s.TaskRepo(v)
+			if !ok || r == "" {
+				return 0
+			}
+			repos = append(repos, r)
+		}
+	}
+	for _, v := range []string{field(req, "repository_id"), field(req, "task", "repository_id")} {
+		if v != "" {
+			repos = append(repos, v)
+		}
+	}
+	// The issue a task is linked to is acted on with the node's credentials (the issue sync
+	// comments on it and closes it), so its repository must be in scope too. One that does not
+	// resolve fails closed in the loop below.
+	for _, r := range []string{field(req, "issue", "repo"), field(req, "task", "issue", "repo")} {
+		if r != "" {
+			repos = append(repos, r)
+		}
+	}
+	if len(repos) == 0 {
+		return 0
+	}
+	common := ^p2p.RoleSet(0)
+	for _, r := range repos {
+		_, key, ok := s.Resolve(r)
+		if !ok {
+			return 0
+		}
+		var held p2p.RoleSet
+		for _, sc := range scoped {
+			if repoglob.Match(sc.Glob, key) {
+				held |= sc.Roles
+			}
+		}
+		common &= held
+	}
+	// The write is then served for the repository that was checked: the repository_id of
+	// AddTask or of UpdateTask's task becomes its id, as a repo field does, so a later alias
+	// change cannot move the task's scope.
+	if common != 0 {
+		s.pinRepository(req, "repository_id")
+		s.pinRepository(nestedMsg(req, "task"), "repository_id")
+	}
+	return common
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
@@ -205,6 +284,9 @@ func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
 	}
 	need := protocol.Needs(rpc)
 	bit, write := needBit(need)
+	if rb, ok := readBit(need); ok {
+		bit, write = rb, true
+	}
 	if !write && !adminNeed(need) {
 		return false
 	}
@@ -271,6 +353,24 @@ func (s *Service) Grants(ctx context.Context) []string {
 		held = ^p2p.RoleSet(0)
 	}
 	return grantNames(held)
+}
+
+// MayListRepositories says whether the caller of ctx may list repositories, as Authorize
+// decides ListRepositories (a read with no repository named): identity off, a public
+// gateway, or a live fresh session whose credential holds admin or member network-wide (a
+// scoped role alone does not, as no repository is named). It reads the log and journals
+// nothing: protocol.Options.NamesVisible uses it to leave repository names out of the build
+// record for an anonymous caller.
+func (s *Service) MayListRepositories(ctx context.Context) bool {
+	if !s.on() || s.Public {
+		return true
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil || stale {
+		return false
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	return ok && g.Roles&(RoleAdmin|RoleMember) != 0
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the
@@ -359,17 +459,38 @@ func (s *Service) yours(person string, name protoreflect.Name, req proto.Message
 	return n == nil || n.person == person
 }
 
-// field is a string field of req by name, "" when it has none.
-func field(req proto.Message, name protoreflect.Name) string {
-	if req == nil {
-		return ""
+// fieldAt is the value and descriptor of the field at path in req: every name but the last is
+// a singular message field that is set, the last is any singular field. It fails closed, a nil
+// descriptor, for a nil req, an empty path, a missing field, a list, a map, a message that is
+// not set and a step through a field that is not a message.
+func fieldAt(req proto.Message, path ...protoreflect.Name) (protoreflect.Value, protoreflect.FieldDescriptor) {
+	if req == nil || len(path) == 0 {
+		return protoreflect.Value{}, nil
 	}
 	m := req.ProtoReflect()
-	fd := m.Descriptor().Fields().ByName(name)
-	if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {
-		return ""
+	for i, name := range path {
+		fd := m.Descriptor().Fields().ByName(name)
+		if fd == nil || fd.IsList() || fd.IsMap() {
+			return protoreflect.Value{}, nil
+		}
+		if i == len(path)-1 {
+			return m.Get(fd), fd
+		}
+		if fd.Kind() != protoreflect.MessageKind || !m.Has(fd) {
+			return protoreflect.Value{}, nil
+		}
+		m = m.Get(fd).Message()
 	}
-	return m.Get(fd).String()
+	return protoreflect.Value{}, nil
+}
+
+// field is the string field at path in req (one name, or message fields leading to it), ""
+// when there is none.
+func field(req proto.Message, path ...protoreflect.Name) string {
+	if v, fd := fieldAt(req, path...); fd != nil && fd.Kind() == protoreflect.StringKind {
+		return v.String()
+	}
+	return ""
 }
 
 // flag is a bool field of req by name, false when it has none.
@@ -380,6 +501,48 @@ func flag(req proto.Message, name protoreflect.Name) bool {
 	m := req.ProtoReflect()
 	fd := m.Descriptor().Fields().ByName(name)
 	return fd != nil && fd.Kind() == protoreflect.BoolKind && !fd.IsList() && m.Get(fd).Bool()
+}
+
+// maskNames says whether the update_mask of req names path.
+func maskNames(req proto.Message, path string) bool {
+	mm := nestedMsg(req, "update_mask")
+	if mm == nil {
+		return false
+	}
+	mask, ok := mm.(*fieldmaskpb.FieldMask)
+	if !ok {
+		b, err := proto.Marshal(mm)
+		if err != nil {
+			return false
+		}
+		mask = &fieldmaskpb.FieldMask{}
+		if proto.Unmarshal(b, mask) != nil {
+			return false
+		}
+	}
+	return slices.Contains(mask.GetPaths(), path)
+}
+
+// nestedMsg is the message field name of req, nil when there is none.
+func nestedMsg(req proto.Message, name protoreflect.Name) proto.Message {
+	v, fd := fieldAt(req, name)
+	if fd == nil || fd.Kind() != protoreflect.MessageKind || !req.ProtoReflect().Has(fd) {
+		return nil
+	}
+	return v.Message().Interface()
+}
+
+// pinRepository sets the repository field name of req, when it names one that resolves, to
+// its id: the one place a scoped write's repository is pinned.
+func (s *Service) pinRepository(req proto.Message, name protoreflect.Name) {
+	if req == nil {
+		return
+	}
+	if v := field(req, name); v != "" {
+		if id, _, ok := s.Resolve(v); ok {
+			pin(req, name, id)
+		}
+	}
 }
 
 // pin sets the string field name of req to v.

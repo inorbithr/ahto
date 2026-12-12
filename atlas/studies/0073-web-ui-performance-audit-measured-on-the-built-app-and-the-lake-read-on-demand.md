@@ -1,0 +1,357 @@
+---
+kind: study
+number: 73
+title: Web UI performance audit, bundle, routes, memory and hot paths measured on the built app, and the lake read on demand
+status: built
+date: 2026-12-12
+public: true
+summary: "ui/app on origin/main: one 1.54 MB entry chunk (374 KB brotli) holds every page, so a phone on Fast 3G paints nothing for 4.1 s, and every non-code page starts a lake-wide fan-out of 45 to 80 API requests whose author lists are 1.6 MB of the 1.7 MB it pulls. Fixes ranked: lake read on demand (built, PR 1), lazy routes and first paint, batched LakeLoad, shared in-flight gateway reads, then an authors count (a gateway change, queued separately)."
+---
+
+Links: owner rule 2026-12-12 (low latency, high throughput, near zero copy, numbers in every change); RFC 0025 (page heads), PRD 0003 (docs), study 0027 (large file windows).
+
+## Method
+
+- Build: fresh clone of origin/main, `pnpm install --frozen-lockfile`, `pnpm build` in `ui/app` (vite 8.4, rolldown). Served the built `dist` with a small static server (a small Node script, not in the repository, brotli level 5 for text, `immutable` cache headers on `/assets`) and `/api` forwarded to `https://demo.ahto.dev/api` with the prefix stripped, as `vite.config.ts` does for dev. `vite preview` did not apply the proxy here, hence the own server.
+- Browser: Playwright 1.66 driving Chrome for Testing (chromium-1255), a new context per run, HTTP cache disabled, two runs per route and width, median reported. Mobile: 390x844, DPR 2, CPU 4x (`Emulation.setCPUThrottlingRate`), network latency 562.5 ms, 1.6 Mbit/s down, 750 kbit/s up (`Network.emulateNetworkConditions`, the DevTools "Fast 3G" numbers). Desktop: 1440x900, no throttling. Routes one at a time, never in parallel.
+- Bytes: sum of `encodedDataLength` from CDP `Network.loadingFinished` (wire bytes, after compression), split into app (`/assets`, html) and `/api`. Window: load event, network idle, plus 1.5 s.
+- FCP, LCP: `PerformanceObserver` (paint, largest-contentful-paint). TBT: sum of (long task duration minus 50 ms) for long tasks starting after FCP. "Content visible": the first moment `document.body.textContent` reaches 90% of its final length (MutationObserver sampled per animation frame, final length taken at the end of the window). It is a proxy, and on pages that poll it can include late fill-in.
+- Duplicates: the same method and URL requested more than once inside the window (about 6 to 25 s, so a 10 s poll can add repeats; load-time repeats are called out separately).
+- Bundle composition: second build with `--sourcemap` (output outside the clone) and `source-map-explorer --no-border-checks`.
+- Memory (mobile profile, two runs): `HeapProfiler.collectGarbage` twice, then `Performance.getMetrics` (JSHeapUsedSize, Nodes, JSEventListeners) after each stage; one document, hash navigation between stages (no reload). Long tasks from the `longtask` observer. React commits counted with a stub `__REACT_DEVTOOLS_GLOBAL_HOOK__.onCommitFiberRoot` (counts commits, no render times in a production build). Allocation: `HeapProfiler.startSampling` (2 KiB interval, including objects freed by minor and major GC), summed `selfSize` over the profile, so a sampled estimate of bytes allocated during the interaction.
+- Demo load: the server logged 2,911 `/api` requests to the demo during the whole audit (probe, an identity-encoding first pass that was discarded, the 48 reported runs, the memory runs), plus about 50 more from probes before the log was kept and 8 direct curls. Total about 2,970. The 48 reported runs are 24 mobile and 24 desktop loads.
+- Caveats: demo is behind Cloudflare, so latency to it is real but on top of the emulated 562 ms; brotli q5 is a little larger than the edge's. A first pass ran by mistake with `accept-encoding: identity` upstream (11.6 MB on Home); it was dropped and everything below is gzip as served.
+
+## 1. Bundle
+
+`dist/assets`: 119 JS files and one CSS file per chunk set.
+
+| Asset | Raw | gzip -6 | brotli -11 |
+|---|---|---|---|
+| All JS (119 files) | 3,594,831 | 1,188,089 | n/a |
+| All CSS | 158,004 | 26,276 | n/a |
+| `index-*.js` (entry, loaded on every route) | 1,543,821 | 465,111 | 373,732 |
+| `_virtual_ahto-docs` (every docs page as one JSON string) | 430,408 | 149,382 | 123,798 |
+| `canvas` (xyflow, dagre, d3) | 376,389 | 124,216 | 103,995 |
+| `code-highlight-parse` (CodeMirror view, state, language) | 307,323 | 98,439 | 85,241 |
+| lezer grammars chunk (javascript 78 KB, markdown 36 KB, css 17 KB) | 183,872 | 69,889 | 59,260 |
+| `query` (lang-sql, commands) | 95,149 | 32,866 | 29,580 |
+| `security` | 62,162 | 16,394 | 14,612 |
+
+Inside the entry (source-map-explorer, minified bytes): app source 1,093 KB, react-dom 207 KB, `@bufbuild/protobuf` 100 KB (descriptor_pb alone 25 KB), lucide-react 40 KB. Largest app files in it: `views/debugger.tsx` 144 KB, `workbench.tsx` 55, `functions.tsx` 48, `lake.tsx` 42, `debug.ts` 34, `code-file.tsx` 34, `lenses.tsx` 32, `city.tsx` 31, `docs-api.tsx` 29, `agent-tap.tsx` 29, `tasks.tsx` 27, `home-panels.tsx` 26, generated `source_pb.ts` 26. `api-catalog.json` (78 KB) is imported by `debug.ts:9` into the entry as well as by `seo.ts`.
+
+Code splitting: only the docs (`main.tsx:16`), the lenses and `LakeRepos` (`workbench.tsx:142-144`), canvas, query, security, the highlighter and the CodeMirror languages are lazy. Every other page is a static import at `app.tsx:19-27` (debugger, functions, networks, home, settings, tasks, lake, code, workbench). The build itself warns `INEFFECTIVE_DYNAMIC_IMPORT` for `lake.tsx` and `lenses.tsx` (also imported statically, so `workbench.tsx:142-144` splits nothing for them). Libraries on routes that do not use them: the debugger, functions, tasks and networks code (about 300 KB minified) ride on the Home load; the docs page pulls the CodeMirror highlighter (95 KB brotli) and the whole docs corpus (140 KB brotli, `_virtual_ahto-docs`) although the same pages exist as static `dist/docs/*.md` and `*.html`; settings and the debugger pull the highlighter too (505 KB JS vs 411 KB). `index.html` is an empty `<div id="root">` with no preload hints, so nothing paints before the entry has been downloaded and run.
+
+## 2. Routes
+
+JS is brotli as served. API KB is wire bytes (gzip). Mobile = 390 px, 4x CPU, Fast 3G; medians of two runs. Times in ms.
+
+### Mobile
+
+| Route | Total KB | JS KB | API KB | API req | Repeated URLs | FCP | LCP | TBT | Content visible |
+|---|---|---|---|---|---|---|---|---|---|
+| Home `#/home` | 2161 | 411 | 1729 | 56 | 6 | 4156 | 4156 | 1190 | 23272 |
+| Lake `#/code` | 2149 | 411 | 1717 | 45 | 3 | 4156 | 4428 | 325 | 5029 |
+| Repo tree | 461 | 411 | 28 | 13 | 1 | 4194 | 4194 | 0 | 6005 |
+| Blob (README.md) | 733 | 515 | 197 | 23 | 2 | 4158 | 8576 | 0 | 6057 |
+| Security overview | 583 | 427 | 134 | 23 | 1 | 4134 | 6162 | 0 | 6806 |
+| Functions | 2184 | 411 | 1752 | 80 | 3 | 4150 | 4150 | 330 | 4835 |
+| Commits (HEAD) | 467 | 419 | 26 | 13 | 1 | 4174 | 6032 | 0 | 5992 |
+| History `#/history` | 2146 | 411 | 1714 | 44 | 3 | 4158 | 4766 | 366 | 15903 |
+| Docs `/docs` | 2482 | 659 | 1802 | 45 | 3 | 4172 | 4172 | 350 | 5530 |
+| Docs API `/docs/api` | 2401 | 556 | 1801 | 45 | 3 | 1462 | 1462 | 508 | 7683 |
+| Settings | 2249 | 505 | 1722 | 46 | 6 | 4232 | 4232 | 332 | 4200 |
+| Debugger landing | 2243 | 505 | 1716 | 46 | 6 | 4156 | 4156 | 357 | 4729 |
+
+### Desktop (1440, unthrottled)
+
+| Route | Total KB | API req | FCP | LCP | TBT | Content visible |
+|---|---|---|---|---|---|---|
+| Home | 2186 | 60 | 338 | 338 | 300 | 3329 |
+| Lake | 2154 | 48 | 232 | 342 | 0 | 541 |
+| Repo tree | 461 | 13 | 234 | 1574 | 0 | 1867 |
+| Blob | 733 | 22 | 230 | 4132 | 0 | 2199 |
+| Security overview | 583 | 23 | 250 | 1090 | 0 | 1393 |
+| Functions | 2184 | 80 | 250 | 250 | 4 | 413 |
+| Commits | 467 | 13 | 236 | 902 | 0 | 884 |
+| History | 2142 | 41 | 240 | 356 | 6 | 2087 |
+| Docs | 2477 | 42 | 248 | 464 | 4 | 783 |
+| Docs API | 2396 | 42 | 70 | 662 | 12 | 644 |
+| Settings | 2242 | 42 | 232 | 232 | 0 | 214 |
+| Debugger | 2235 | 41 | 218 | 330 | 0 | 315 |
+
+Reading the tables:
+
+- Every mobile route except Docs API has FCP 4.13 to 4.23 s: the page is blank until the 411 KB entry is downloaded (about 2 s of bandwidth at 1.6 Mbit/s plus three round trips of 562 ms) and run under 4x CPU. Docs API paints at 1.46 s because its HTML is pre-rendered by `seo.ts`.
+- Home, Lake, Functions, History, Docs, Docs API, Settings and Debugger all pull 1.7 MB of API data: the lake-wide fan-out (below). Repo tree, blob, security and commits do not (13 to 23 requests, 26 to 197 KB).
+- Largest API payloads on Home: `source/authors` for torvalds/linux 1,069,753 bytes gzip (7.09 MB raw), rust-lang/rust 248,745 (1.6 MB raw), nodejs/node 121,685, golang/go 79,200, php-src 49,692. These five are 1.57 MB of the 1.73 MB.
+- Blob LCP 8.6 s mobile is the README's `light-linux-city.webp` (162 KB through `/api/raw`) and the highlighter chunk. Security overview fetches `/api/arrow/.../stats` (98 KB gzip, 327 KB raw).
+- No `Cache-Control` or ETag was seen on the `/api` answers (`cf-cache-status: DYNAMIC`), although the reads are addressed by commit id and cannot change. HTTP cache was disabled in all runs, so repeat-visit cost was not measured; the in-app `once` cache (`source.ts:144`) only lives for the tab.
+
+## 3. Memory, long tasks and renders (mobile profile)
+
+| Stage (one tab, hash navigation) | JS heap MB (run 1 / 2) | DOM nodes | Listeners | Commits in stage | Long tasks (>50 ms) | Longest ms |
+|---|---|---|---|---|---|---|
+| Load Home | 24.2 / 24.2 | 1242 | 218 | 122 | 6 | 1370 / 1303 |
+| Go to tree | 25.2 / 25.2 | 2338 | 340 | 16 / 17 | 0 | 0 |
+| Go to blob | 25.8 / 25.8 | 2350 | 353 | 10 | 1 | 56 / 52 |
+| Go to Security overview | 26.8 / 26.7 | 1640 | 362 | 10 / 9 | 0 | 0 |
+| Back to Home | 27.2 / 27.3 | 1598 / 1680 | 219 / 216 | 13 / 7 | 1 / 2 | n/a |
+
+The heap grows 3.0 to 3.1 MB (+12.6%) over the round trip, a step of about 1 MB per page, while DOM nodes and listeners return to the first Home values (listeners 216 to 219 against 218), so no listener or detached-DOM leak shows; the growth is the kept caches (`kept` in `source.ts`, `lakeCache` in `views/lake.tsx:196`, the home tasks cache) and has no ceiling by design (a second round trip was not taken, to keep demo load low). Long tasks: Home load has 6 and sums to 1.9 to 2.0 s of blocking (longest 1.3 to 1.4 s, the entry's parse and first render plus the fan-out result commits); the other routes are quiet.
+
+| Interaction (repo tree of `src`, mobile) | React commits | Allocated (sampled) | Long tasks | Wall ms |
+|---|---|---|---|---|
+| Scroll the tree list, 10 wheel steps of 300 px (list scrollHeight 4082 px) | 0 / 0 | 12 / 23 KB | 0 | 1.85 s (incl. 100 ms waits) |
+| Open a blob from the tree (click, then network idle) | 11 / 11 | 3.55 / 3.59 MB | 0 | 2.4 s |
+
+Scrolling is free (no React work). Opening a blob allocates 3.5 MB, which is the highlighter parse and the file text; it takes 11 commits, which is fine.
+
+## 4. Findings with file:line
+
+1. Lake fan-out on pages that do not show the lake. `views/lake.tsx:196-213` (`readLake`) lists every repository and, per repository, `loadRepoLake` (`lake-data.ts:124-150`) calls resolve, then activity, authors, files summary and history: 5 requests times 14 demo repositories, plus the repository list, on Home, Lake, Functions, History, Docs, Docs API, Settings and the Debugger (45 to 80 requests, 1.7 MB, 2.2 MB page weight). Measured: 56 requests and 1.73 MB of API on mobile Home.
+2. Full author lists to count two numbers. `lake-data.ts:139-143` reads `listAuthors` for each repository and `peopleFrom` (`lake-data.ts:113`) builds a `Person[]`; `views/home-panels.tsx:221-227` uses it only for "active in 90 days" and "N in all". Measured 1.57 MB gzip of the 1.73 MB, and 7.09 MB of JSON parsed in the page for Linux alone (a 4x CPU phone spends most of Home's 1.2 s TBT here, estimated).
+3. Duplicate gateway reads. `api.ts:313-316` `getGateway` (healthz, base/info, base/services) is polled every 10 s by `notifications.tsx:68` for the whole session, and `getInfo` is read again by `views/signin.tsx:343`, `views/canvas.tsx:408` and `views/query.tsx:1229` with `useLoad` (`api.ts:364`), which has no cache or in-flight sharing. Measured: base/info x3 even on the repo tree load, x5 and healthz and services x3 on Home within 25 s; steady state 18 requests a minute per open tab. There are also two read-sharing helpers already: `cached` (`views/security-advisories.tsx:57`, 60 s) and `sharedRead`/`once` (`source.ts:144`), so a third would be a duplicate; fold them.
+4. One entry for all pages. `app.tsx:19-27` static imports; `debug.ts:9` imports `api-catalog.json` (78 KB). 1.54 MB raw, 374 to 411 KB on the wire for every first paint.
+5. Blank first paint. `index.html` has `<div id="root">` and no shell or `modulepreload`; FCP equals entry download plus run: 4.1 s on mobile 3G against 1.46 s for pre-rendered `/docs/api`.
+6. Docs ship as one JS string. `vite.config.ts:76-79` returns `export const pages = JSON.stringify(...)` (430 KB raw, 140 KB brotli) although every page is also emitted as `dist/docs/<slug>.md`; `views/docs.tsx:50` imports it, and `views/search.tsx:173` too.
+7. Home commits. 122 React commits in the first load (measured) against 7 to 17 for the other pages: each of the 14x5 lake steps notifies `LakeLoad.subscribe` (`lake-data.ts:233-250`, read by `useLakeLoad`, `views/lake.tsx:232`). Batch notifications to one per animation frame.
+8. City view per-frame work. `views/city.tsx:425` copies and sorts all buildings (up to 1200, `city.tsx:52`) on every render, and `city.tsx:449` and `:458` call `setView` on every pointer move and wheel, re-rendering `order.map` (`city.tsx:929`, three polygons per building) unmemoized. Estimated 1200 x 4 SVG nodes per drag frame; not measured (needs a repository run on the city lens, kept out to spare the demo).
+9. Quadratic append. `views/debugger.tsx:3149` `all = [...all, ...page.map(...)]` per page of run events; cost grows with pages squared (RUN_EVENTS_MAX per page), small today, estimated under 1 ms for a few thousand events.
+10. No API caching headers for commit-addressed reads (section 2), so a second visit repeats up to 1.7 MB.
+11. Lists: the commit, finding, run and probe lists are paged (50 per page, `debugger.tsx:167`, `security-findings.tsx:57`) with a "more" footer that appends, so the DOM grows with use; nothing over about 500 rows renders by default, except the probe and hit lists asking `page_size: 500` (`debugger.tsx:1512`, `1552`, `1688`) which draw up to 500 rows unwindowed. The file page is windowed (`file-windows.ts`) and its scroll costs 12 to 23 KB, so it is fine.
+12. JSON parsed twice. Protobuf-JSON answers go `call<JsonValue>` and then `parse(schema, json)` (`source.ts:147`, `:169`), a tree walk that copies every message; for the 7 MB authors list this is the largest copy on Home. Not measured on its own.
+13. `INEFFECTIVE_DYNAMIC_IMPORT` for `lake.tsx` and `lenses.tsx` (the lazy imports at `workbench.tsx:142-144` split nothing).
+
+## 5. Ranked fixes and expected gain
+
+In the order they are taken. Each is its own PR with a before and after of the tables in section 2.
+
+| # | Fix | Expected gain (from the numbers above) |
+|---|---|---|
+| 1 | Lake read on demand: start the lake fan-out only where the lake is shown (Home, the lake's own pages, Settings' lake pane, Search), not on Functions, History, Docs, Docs API, Debugger or the shell's status bar | -45 to 80 requests and -1.7 MB on those routes (pages become 460 to 750 KB, like the tree). Built, PR 1 |
+| 2 | Lazy routes and first paint: split the entry by page (debugger, functions, tasks, networks, settings, city, docs-api lazy); pre-render an app shell (header, rail skeleton) in `index.html` and add `modulepreload` | FCP 4.1 s to about 1.5 s on mobile 3G (matches pre-rendered docs); entry about 411 KB to about 280 KB brotli, another -0.6 s |
+| 3 | Batch `LakeLoad` notifications per animation frame | Home commits 122 to about 20; part of the 1.3 s long task |
+| 4 | One shared in-flight/TTL read for `getInfo`, `getServices`, `getHealth` (fold `cached` and `sharedRead`/`once` into it); poll only healthz at 10 s or use the `/ws` | -2 to 4 requests on every load; steady state 18 to 6 requests a minute per tab |
+| 5 | Authors count: replace per-repository `listAuthors` on the lake with a count (total people, active in 90 days) from the gateway, or cap the list; keep the full list on the people view only. A gateway change, queued separately | -1.5 MB (91%) of API bytes on the routes that still read the lake; removes parsing 7 MB JSON for Linux; most of Home TBT |
+
+Later, not ordered:
+
+| Fix | Expected gain |
+|---|---|
+| Commit-addressed reads (`authors`, `activity`, `files/summary`, `history`, `tree`, `arrow/stats`, `raw/blob`) answer `Cache-Control: public, max-age=31536000, immutable` | Repeat visit and reload: 0 bytes instead of up to 1.7 MB; fixes the duplicate raw fetch of one image (logo.svg x2) |
+| Serve docs from the emitted `.md`/`.html` per page instead of the 430 KB corpus; do not load the highlighter on `/docs` until a code block shows | -140 KB brotli on `/docs` and `/docs/api`, 659 KB to about 400 KB JS |
+| Parse the protobuf JSON once, or ask for binary on large lists, instead of `JsonValue` then schema copy (`source.ts:147`, `:169`) | Removes the largest copy on Home (the 7 MB authors list) |
+| Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings (to be measured) |
+| Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth |
+| Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions. Measured in PR 6: no leak; the heap levels off. Built: `kept` in `source.ts` gets a cap (1000); `lakeCache` is one slot, the other caches were capped already |
+
+## Decided and built
+
+The audit itself changed no code. Next step for the owner: take the fixes in the order of section 5, as separate PRs each with a before and after of the tables in section 2; re-run the measurements the same way (the scripts are not committed; the method above reproduces them).
+
+Decided 2026-12-12: fix 1 first, because it is the smallest change and removes the most bytes on the most routes. Built in PR 1: `useLake(start = true)` in `views/lake.tsx` starts the read only for a page that shows the lake; the shell's status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing (`idle` is true until then). The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one. Fixes 2 to 5 stay open.
+
+Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
+
+Fix 4 (2026-12-12): built in PR 5, see "Follow-up 2026-12-12: one shared read for gateway info (PR 5)". Gateway info, services and health are one shared read each, and the status poll reads only health.
+
+Heap over round trips (2026-12-12): measured in PR 6, see "Follow-up 2026-12-12: heap over 20 round trips (PR 6)". Not a leak; `kept` in `source.ts`, the one store with no cap, now holds at most 1000 answers (issue 1584).
+
+## Follow-up 2026-12-12: lake read on demand
+
+Same method as section 2 (mobile profile, medians of runs), served from the built `dist` of origin/main (before) and of the PR 1 branch (after), against the same gateway and repositories.
+
+| Route | Requests before | Requests after | KB before | KB after | FCP before | FCP after | TBT before | TBT after | Heap after GC before | Heap after GC after | Commits before | Commits after |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Home | 64 | 64 | 209 | 209 | 4748 | 4776 | 0 | 0 | 6.79 | 6.85 | 75 | 72 |
+| Lake | 52 | 37 | 113 | 96 | 4760 | 4740 | 0 | 0 | 5.51 | 5.41 | 23 | 23 |
+| Repo tree | 36 | 36 | 93 | 93 | 4756 | 4776 | 0 | 0 | 5.06 | 5.06 | 17 | 17 |
+| Blob | 36 | 36 | 93 | 93 | 4812 | 4776 | 0 | 0 | 5.04 | 5.04 | 17 | 17 |
+| Functions | 87 | 72 | 185 | 169 | 4768 | 4776 | 0 | 0 | 5.74 | 5.63 | 78 | 89 |
+| History | 51 | 36 | 110 | 93 | 4768 | 4732 | 0 | 0 | 5.42 | 4.95 | 52 | 16 |
+| Docs | 52 | 37 | 760 | 743 | 4788 | 4740 | 0 | 0 | 7.96 | 7.84 | 24 | 23 |
+| Docs API | 52 | 37 | 760 | 743 | 1460 | 1480 | 140 | 179 | 8.19 | 8.08 | 23 | 22 |
+| Settings | 52 | 37 | 171 | 154 | 4816 | 4816 | 0 | 0 | 6.41 | 6.30 | 19 | 18 |
+| Debugger | 70 | 55 | 114 | 97 | 4748 | 4732 | 0 | 0 | 6.16 | 6.05 | 40 | 40 |
+
+Method: the built app, 390x844, 4x CPU slowdown, Fast-3G-like network, median of 3 runs, a local capped gateway with a tiny lake of 3 small repositories, no public demo traffic. Units: requests and KB are API calls to the gateway, FCP and TBT in ms, heap in MB after GC. Home → Functions → Home still showed the lake (3 repositories, "lake in sync") before and after.
+
+Reading it. Every route except Home, Repo tree and Blob sent 15 fewer requests and 17 to 18 KB less (Docs 760 to 743 KB). Home is unchanged because it shows the lake; Repo tree and Blob never started the read. Lake here is the `/code` picker, which lists repositories and does not need the lake numbers, so it no longer reads them. Settings dropped too because its landing pane does not mount the lake pane; opening that pane reads the lake on purpose (`settings.tsx:500`). First contentful paint (about 4.7 s on every route but Docs API) did not move beyond run noise of 50 ms, so this change saves requests and bytes, not first paint; that is the lazy routes follow-up. Slower or higher, stated plainly: Docs API TBT rose from 140 to 179 ms (3 runs, about 40 ms spread, no code path of this change runs there), and Functions React commits rose from 78 to 89. History commits fell from 52 to 16. With a lake of 3 small repositories the saving is 15 requests per route; the audit's 41 to 80 requests and about 2.2 MB came from a larger lake, where the saving is larger.
+
+## Follow-up 2026-12-12: lazy routes and first paint
+
+Finding 4 and 5 of this study (one entry for every page; a blank first paint). Built on the PR 1 branch. `app.tsx` loads Home, Functions, Debugger, Tasks, Networks and Settings with `lazy()` (the same `lazy` the lenses and the docs use) inside a `Suspense` whose fallback is an empty page-colored block; the ⌘K search dialog is lazy in both shells (`views/lake.tsx`, `views/workbench.tsx`), because it pulled the agent picker, the security reads, the lenses and the City view into the entry; `index.html` carries the top bar's wordmark inside `#root`, so the first paint is the frame, and `seo.ts` `withBody` now replaces that shell with a docs page's body. `modulepreload` was not added: the entry is a `<script type="module">` in the head, which the browser already fetches at once, and the only other chunks are loaded by the page that needs them. The workbench and the lake shell stay in the entry: the shell draws with them (`lake.tsx` imports `workbench.tsx`).
+
+Entry chunk (`index-*.js`): raw 1,544,036 to 940,903 bytes, gzip -9 463,520 to 302,088, brotli 373,828 to 251,955.
+
+Same method as the follow-up above (built app, 390x844, 4x CPU, Fast-3G-like network, median of 3, local capped gateway, 3 small repositories). Requests and KB are all requests (app and API), JS KB is the JS wire bytes, times in ms, heap MB after GC.
+
+| Route | Req before | after | KB before | after | JS KB before | after | FCP before | after | LCP before | after | TBT before | after | Heap MB before | after | Commits before | after |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| home | 68 | 80 | 641 | 564 | 411 | 333 | 4776 | 1388 | 4776 | 5352 | 0 | 55 | 6.81 | 6.70 | 73 | 77 |
+| lake | 41 | 41 | 529 | 392 | 411 | 275 | 4728 | 1388 | 5004 | 4296 | 0 | 62 | 5.36 | 5.02 | 22 | 23 |
+| tree | 40 | 40 | 526 | 390 | 411 | 275 | 4744 | 1384 | 5336 | 4616 | 0 | 56 | 5.06 | 4.70 | 17 | 17 |
+| blob | 40 | 40 | 526 | 390 | 411 | 275 | 4752 | 1392 | 5368 | 4648 | 0 | 66 | 5.04 | 4.67 | 17 | 17 |
+| functions | 76 | 81 | 601 | 501 | 411 | 311 | 4732 | 1388 | 4732 | 4772 | 0 | 60 | 5.59 | 5.41 | 77 | 80 |
+| history | 40 | 40 | 526 | 389 | 411 | 275 | 4732 | 1392 | 5340 | 4628 | 0 | 54 | 4.91 | 4.58 | 16 | 16 |
+| docs | 47 | 52 | 1425 | 1309 | 660 | 544 | 4740 | 1396 | 4752 | 4036 | 0 | 59 | 7.79 | 7.51 | 23 | 23 |
+| docsapi | 44 | 49 | 1343 | 1228 | 557 | 442 | 1444 | 1456 | 1444 | 1456 | 123 | 96 | 8.04 | 7.76 | 22 | 22 |
+| settings | 43 | 48 | 681 | 575 | 505 | 398 | 4772 | 1388 | 4772 | 4780 | 0 | 59 | 6.26 | 6.09 | 18 | 22 |
+| debugger | 62 | 63 | 625 | 537 | 506 | 418 | 4728 | 1396 | 4728 | 4904 | 0 | 56 | 6.01 | 5.98 | 40 | 44 |
+
+Reading it. FCP falls from about 4.75 s to 1.39 s on every app route; Docs API was already pre-rendered (1.44 s) and stays. JS on the wire falls 78 to 136 KB per route. Not better: LCP on Home (4776 to 5352) and Functions, Settings and Debugger (flat to +170) because the page's own code now loads after the shell paints, one round trip later; requests rise by 5 on Home and Docs (the page chunks). TBT reads 55 to 66 where it was 0: FCP now comes before the long tasks, and TBT counts only tasks after FCP, so it is the same work counted from an earlier point, not new work. Heap and commits are flat within noise (Settings and Debugger +4 commits for the Suspense step).
+
+Second pass (commit "start the current page's code with the entry"): `app.tsx` keeps each page's `import()` in one table (`LOAD`), `lazy()` reuses it, and the current route's import starts at module evaluation, so the page's chunk downloads while the entry runs and React renders. Final numbers, a fresh run of both builds on all ten routes (median of 3, same method; main is the PR 1 base; entry chunk of the branch: raw 941,201, gzip 302,190, brotli 251,998). Long tasks are counted over the whole load from navigation start (`PerformanceObserver`, `longtask`, `buffered: true`); TBT counts only those after FCP.
+
+| Route | FCP main | branch | LCP main | branch | TBT main | branch | Long-task ms main | branch | Long tasks main | branch |
+|---|---|---|---|---|---|---|---|---|---|---|
+| home | 4752 | 1396 | 4752 | 5448 | 0 | 72 | 128 | 122 | 1 | 1 |
+| lake | 4724 | 1392 | 5000 | 4296 | 0 | 65 | 143 | 115 | 1 | 1 |
+| tree | 4756 | 1392 | 5344 | 4640 | 0 | 64 | 128 | 114 | 1 | 1 |
+| blob | 4748 | 1396 | 5368 | 4660 | 0 | 74 | 205 | 174 | 2 | 2 |
+| functions | 4760 | 1392 | 4760 | 4412 | 0 | 73 | 141 | 123 | 1 | 1 |
+| history | 4736 | 1396 | 5332 | 4644 | 0 | 66 | 134 | 116 | 1 | 1 |
+| docs | 4740 | 1392 | 4736 | 4020 | 0 | 62 | 143 | 112 | 1 | 1 |
+| docsapi | 1464 | 1448 | 1464 | 1448 | 133 | 98 | 233 | 198 | 2 | 2 |
+| settings | 4804 | 1388 | 4804 | 4404 | 0 | 66 | 228 | 116 | 2 | 1 |
+| debugger | 4736 | 1388 | 4736 | 4324 | 0 | 62 | 136 | 112 | 1 | 1 |
+
+Docs LCP is the median of runs under 10 s: a late LCP candidate (32 to 88 s) appeared in 3 of 6 runs on main and 1 of 3 on the branch.
+
+Reading it. FCP falls from about 4.75 s to about 1.39 s on every app route. Every route but Home has an LCP equal to or 340 to 700 ms better than main. Home regresses: 4752 to 5448 ms (+696). TBT reads 62 to 74 where it was 0 only because FCP now comes before the long tasks; the whole-load long-task time is the same or lower (for example Home 128 to 122 ms in 1 task, Settings 228 to 116 ms), so no work was added.
+
+Home's chunk statically pulls seven more chunks (search, agents, tasks, security advisories, home layout and two icon chunks) and on this 200 KB/s link their bytes and request count set the time. Tried and not kept: (a) a `modulepreload` of Home's chunk and its imports took Home LCP to about 5.0 s but FCP from 1.38 to 2.03 s, because the preloads share the link with the entry; (b) grouping those chunks into one with the build's chunk groups (`rolldownOptions.output.advancedChunks`) made the entry import a 750 KB chunk, since shared dependencies were pulled in, and was reverted unmeasured. None of the seven chunks is Home-only (agents, home layout, search, tasks and the security advisories are also used by Settings, Tasks, Security and the search dialog), so a config-only grouping cannot help. Open: Home's first screen needs fewer chunks, together with the authors count; target Home LCP at or below main's on the same setup.
+
+## Follow-up 2026-12-12: a lighter Home (PR 3)
+
+Also in PR 3: a page whose chunk failed to load (offline, or stale file names after a deploy) could not be retried, because `started` and React.lazy both kept the rejected promise. `ui/app/src/lazy-page.ts` drops the entry and swaps in a fresh lazy on rejection, so the error boundary's Try again imports the chunk again (test in `lazy-routes.test.ts`).
+
+PR 2 fixed first paint everywhere but left Home's LCP behind main's. This follow-up makes Home ask for less and load its lower boxes after the first screen, and measures all three builds side by side.
+
+Result, stated plainly: Home LCP is 4752 ms on main, about 5450 ms on PR 2 and 4364 ms with PR 3. The regression is fixed, and Home is now 388 ms faster than main. Home's FCP stays at 1384 ms (main 4752).
+
+What changed on Home: the lake read asks for one page of authors and the totals instead of every author (commit "ask for a page of authors and the totals"); the boxes below the first screen (`home-panels-more.tsx`) and the width menu load when needed, so Home's chunk no longer pulls search, agents, tasks and the advisories code before first paint (its static imports are now the grip, the home layout and the security charts). The shared helpers `cached` and `abortable` moved to `api.ts`, `ms` to `source.ts` and `lakeContext` to `lake-data.ts`, so no page imports another page for them.
+
+What got worse, against main: Home API 209 to 261 KB and 64 to 75 API requests (all requests 68 to 95). Against PR 2: render commits 88 to 102. These are the lower boxes loading their own reads after the first screen instead of never being part of the first load. Home API is still below PR 2 (322 KB). The authors count still comes from reading authors; a gateway-side count is a follow-up.
+
+Method: the built app (`pnpm build`, served as static files in front of the gateway), viewport 390x844, 4x CPU throttle, Fast 3G (about 200 KB/s), median of 3 runs, a capped local gateway with 3 to 4 small repositories; never the public demo. Columns are main / PR 2 / PR 3 unless a column says PR 2 / PR 3.
+
+| Route | FCP ms | LCP ms | TBT ms | Long-task ms | API KB | API requests | All requests | JS KB | Heap MB (PR 2 / PR 3) | Commits (PR 2 / PR 3) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| home | 4752 / 1404 / 1384 | 4752 / 5492 / 4364 | 0 / 126 / 85 | 128 / 326 / 135 | 209 / 322 / 261 | 64 / 68 / 75 | 68 / 84 / 95 | 411 / 333 / 337 | 7.36 / 7.36 | 88 / 102 |
+| lake | 4724 / 1384 / 1384 | 5000 / 4296 / 4292 | 0 / 67 / 66 | 143 / 117 / 116 | 96 / 108 / 108 | 37 / 37 / 37 | 41 / 41 / 41 | 411 / 275 / 275 | 5.26 / 5.33 | 23 / 23 |
+| tree | 4756 / 1396 / 1376 | 5344 / 4652 / 4604 | 0 / 73 / 61 | 128 / 123 / 111 | 93 / 104 / 104 | 36 / 36 / 36 | 40 / 40 / 40 | 411 / 275 / 275 | 4.95 / 4.95 | 17 / 17 |
+| blob | 4748 / 1400 / 1388 | 5368 / 4668 / 4652 | 0 / 77 / 90 | 205 / 177 / 190 | 93 / 104 / 104 | 36 / 36 / 36 | 40 / 40 / 40 | 411 / 275 / 275 | 4.92 / 4.92 | 17 / 17 |
+| functions | 4760 / 1396 / 1384 | 4760 / 4408 / 4420 | 0 / 73 / 79 | 141 / 123 / 129 | 169 / 179 / 179 | 72 / 72 / 72 | 76 / 81 / 81 | 411 / 311 / 311 | 5.66 / 5.71 | 78 / 78 |
+| history | 4736 / 1392 / 1384 | 5332 / 4656 / 4608 | 0 / 68 / 61 | 134 / 118 / 111 | 93 / 104 / 104 | 36 / 36 / 36 | 40 / 40 / 40 | 411 / 275 / 275 | 4.80 / 4.87 | 16 / 16 |
+| docs | 4740 / 1400 / 1388 | 32056 / 4044 / 4020 | 0 / 70 / 70 | 143 / 120 / 120 | 743 / 754 / 754 | 37 / 37 / 37 | 47 / 52 / 52 | 660 / 545 / 545 | 7.86 / 7.92 | 23 / 23 |
+| docsapi | 1464 / 1456 / 1468 | 1464 / 1456 / 1468 | 133 / 96 / 133 | 233 / 196 / 233 | 743 / 754 / 754 | 37 / 37 / 37 | 44 / 49 / 49 | 557 / 442 / 443 | 8.12 / 8.19 | 22 / 22 |
+| settings | 4804 / 1396 / 1388 | 4804 / 4420 / 4416 | 0 / 78 / 73 | 228 / 128 / 123 | 154 / 165 / 165 | 37 / 37 / 37 | 43 / 48 / 48 | 505 / 398 / 399 | 6.37 / 6.42 | 20 / 20 |
+| debugger | 4736 / 1396 / 1388 | 4736 / 4320 / 4332 | 0 / 73 / 82 | 136 / 123 / 132 | 97 / 108 / 108 | 55 / 55 / 55 | 62 / 64 / 64 | 506 / 418 / 419 | 6.28 / 6.33 | 40 / 41 |
+
+Other routes are unchanged within noise (PR 2 and PR 3 differ by under 50 ms of LCP). Docs LCP on main (32056) is a late LCP candidate seen on main and not on the branches.
+
+Not measured: the public demo, a real phone, a larger lake. The numbers are for a lake of 3 to 4 small repositories, so Home's author and total reads are cheaper here than on a large lake.
+
+## Follow-up 2026-12-12: batched lake notifications (PR 4)
+
+Fix 3 of section 5. `LakeLoad` (`lake-data.ts`) told every subscriber after every change, so each repository answer (started, ended, failed, finished) redrew Home and the lake views. It now changes its snapshot at once and tells subscribers once per animation frame (`requestAnimationFrame`, or a 16 ms timer where there is none, as in node tests). Many answers in one frame are one render; the last change is always the one delivered, so the final "done" state is not lost. `test/lake-load.test.ts` has a test that fails on the old code (20 reads inside one frame give 0 calls, then exactly 1 with the last snapshot) and passes on the new.
+
+Same method as section 2: built app as static files, `/api` proxied to a local gateway (GOMEMLIMIT 2 GiB) with a lake of 3 to 4 small repositories, 390x844, 4x CPU, Fast 3G, cache off, median of 3 runs, heap after `HeapProfiler.collectGarbage`, React commits counted through the devtools hook. Each cell is main / this branch.
+
+| Route | FCP | LCP | TBT ms | Long-task ms | API KB | API req | JS KB | Heap MB | Commits |
+|---|---|---|---|---|---|---|---|---|---|
+| home | 1384 / 1380 | 4376 / 4352 | 79 / 68 | 178 / 118 | 261 / 261 | 75 / 75 | 337 / 337 | 7.29 / 7.33 | 101 / 92 |
+| lake | 1384 / 1392 | 4308 / 4300 | 73 / 66 | 123 / 116 | 108 / 108 | 37 / 37 | 275 / 275 | 5.26 / 5.33 | 23 / 23 |
+| tree | 1388 / 1392 | 4644 / 4628 | 79 / 57 | 129 / 107 | 104 / 104 | 36 / 36 | 275 / 275 | 4.95 / 4.95 | 17 / 17 |
+| blob | 1384 / 1392 | 4640 / 4660 | 84 / 75 | 184 / 175 | 104 / 104 | 36 / 36 | 275 / 275 | 4.93 / 4.92 | 17 / 17 |
+| functions | 1392 / 1388 | 4404 / 4400 | 74 / 65 | 124 / 115 | 179 / 179 | 72 / 72 | 311 / 311 | 5.66 / 5.71 | 78 / 78 |
+| history | 1388 / 1396 | 4624 / 4636 | 63 / 52 | 113 / 102 | 104 / 104 | 36 / 36 | 275 / 275 | 4.81 / 4.87 | 16 / 16 |
+| docs | 1384 / 1384 | 4024 / 4024 | 73 / 57 | 123 / 107 | 754 / 754 | 37 / 37 | 546 / 546 | 7.87 / 7.92 | 23 / 23 |
+| docsapi | 1468 / 1440 | 1468 / 1440 | 110 / 91 | 210 / 191 | 754 / 754 | 37 / 37 | 443 / 443 | 8.13 / 8.19 | 22 / 22 |
+| settings | 1384 / 1388 | 4424 / 4400 | 80 / 63 | 130 / 113 | 168 / 168 | 37 / 37 | 399 / 399 | 6.38 / 6.43 | 20 / 20 |
+| debugger | 1384 / 1388 | 4320 / 4324 | 76 / 65 | 126 / 115 | 108 / 108 | 55 / 55 | 419 / 419 | 6.28 / 6.34 | 40 / 41 |
+
+What got better: Home commits 101 to 92, Home TBT 79 to 68 ms and its long tasks 178 to 118 ms. Most other routes lose 7 to 20 ms of TBT and 7 to 20 ms of long tasks; that is the shared lake read ending in fewer redraws, and part of it is run-to-run noise (3 runs). FCP, LCP, API requests, API KB and JS KB are the same within noise: this change moves no bytes.
+
+What got worse or did not move: the lake reaches the screen up to one frame (16 ms) later than before, by design. Home commits fell by only 9 of 101, not by the dozens the audit hoped for: most of Home's redraws do not come from the lake notifications (its own queries and panels redraw too), so this fix is smaller than its size in section 5 suggested. Heap is 0.04 to 0.07 MB higher on most routes (noise level; it is one heap sample per run). Debugger commits went 40 to 41.
+
+Five round trips Home, Functions, Home (heap in MB after a garbage collection at Home; two series each, listed as home at start, then after each return):
+
+| Build | Series | start | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|---|
+| main | 1 | 7.34 | 7.74 | 7.85 | 7.96 | 8.09 | 8.20 |
+| main | 2 | 7.35 | 7.76 | 7.86 | 8.17 | 8.13 | 8.28 |
+| branch | 1 | 7.34 | 7.85 | 7.93 | 8.06 | 8.14 | 8.23 |
+| branch | 2 | 7.36 | 7.86 | 7.95 | 8.10 | 8.14 | 8.20 |
+
+Total React commits after five round trips: main 877 and 878, branch 799 and 787, so about 9 to 10 percent fewer. The heap grows by about 0.1 MB per round trip on main and on the branch alike, and had not levelled off after five. This change neither adds to that growth nor fixes it. Five round trips on a 3-repository lake cannot prove memory stays bounded; a longer run, and a heap snapshot comparison to find what is kept, are open.
+
+Not measured: the public demo, a real phone, a large lake (where more answers arrive per frame and the gain should be larger).
+
+## Follow-up 2026-12-12: one shared read for gateway info (PR 5)
+
+Fix 4. Before this change, every caller of `getInfo`, `getServices` and `getHealth` made its own request, and the status poll asked for all three every 10 seconds. Now each of the three is one shared read in `api.ts`: callers that ask while a read is in flight get that read, and a settled answer is reused for a while (health 5 s, so every 10 s poll still reaches the network; info 10 min, since it is fixed for the life of the gateway process; services 5 min). A failed read is never kept. When health fails, the gateway may be restarting, so the kept info and services are forgotten and the next poll reads all three again; sign-in and sign-out forget them too (`forgetGateway`). The two caches that did the same job, `cached` in `api.ts` and `sharedRead` in `source.ts`, are now one function: `cached` is `sharedRead` with a 60 s time to live and 120 entries.
+
+Result, stated plainly: every route makes 20 fewer API requests on load (Home 75 to 55, the tree 36 to 16) and moves about 90 KB less (Home 260 to 170 KB, the tree 103 to 13 KB). An idle Home tab makes 16.5 API requests a minute instead of 33.0; the info and services reads (6 a minute each) are gone, and health stays at 6 a minute. FCP, LCP, JS and render commits do not change.
+
+What got worse: TBT is higher on every route, by 2 to 40 ms (Home 68 to 89, Functions 71 to 101, Docs API 96 to 136), and the longest task rises by the same amounts. Nothing in this change runs more script on load, and fewer answers are parsed, so this is most likely run-to-run noise on a 4x throttled CPU with 3 runs; it is not proven either way. Heap is 0.05 to 0.07 MB higher on most routes (the kept answers), which is within noise.
+
+Method: the built app served as static files in front of a capped local gateway with a tiny lake (never the public demo); 390x844, 4x CPU throttle, Fast 3G; median of 3 runs per route; heap after a forced GC. The idle rate counts API requests over 120 s on Home after load. Columns are main / PR 5.
+
+| Route | FCP | LCP | TBT ms | Long-task ms | API KB | API req | JS KB | Heap MB | Commits |
+|---|---|---|---|---|---|---|---|---|---|
+| home | 1396 / 1384 | 4364 / 4388 | 68 / 89 | 118 / 141 | 260 / 170 | 75 / 55 | 338 / 338 | 7.29 / 7.36 | 101 / 101 |
+| lake | 1396 / 1388 | 4312 / 4304 | 62 / 69 | 112 / 119 | 107 / 17 | 37 / 17 | 276 / 276 | 5.27 / 5.34 | 23 / 23 |
+| tree | 1400 / 1384 | 4652 / 4608 | 63 / 65 | 113 / 115 | 103 / 13 | 36 / 16 | 276 / 276 | 4.95 / 4.95 | 17 / 16 |
+| blob | 1392 / 1384 | 4668 / 4624 | 74 / 80 | 174 / 180 | 103 / 13 | 36 / 16 | 276 / 276 | 4.93 / 4.93 | 17 / 16 |
+| functions | 1400 / 1392 | 4436 / 4452 | 71 / 101 | 121 / 201 | 179 / 88 | 72 / 52 | 312 / 312 | 5.66 / 5.72 | 78 / 77 |
+| history | 1392 / 1396 | 4656 / 4644 | 65 / 86 | 115 / 136 | 103 / 13 | 36 / 16 | 276 / 276 | 4.81 / 4.88 | 16 / 16 |
+| docs | 1392 / 1384 | 4052 / 4060 | 61 / 74 | 111 / 124 | 765 / 674 | 37 / 17 | 547 / 547 | 7.89 / 7.96 | 23 / 23 |
+| docsapi | 1464 / 1464 | 1464 / 1464 | 96 / 136 | 196 / 236 | 765 / 674 | 37 / 17 | 445 / 444 | 8.12 / 8.18 | 22 / 22 |
+| settings | 1396 / 1388 | 4428 / 4436 | 75 / 79 | 125 / 129 | 167 / 77 | 37 / 17 | 400 / 400 | 6.39 / 6.44 | 20 / 20 |
+| debugger | 1392 / 1396 | 4328 / 4352 | 69 / 84 | 119 / 134 | 107 / 17 | 55 / 34 | 420 / 420 | 6.28 / 6.35 | 41 / 41 |
+
+Not measured: the public demo, a real phone, a gateway that restarts while a tab is open (covered by `test/gateway-read.test.ts` and `test/outage.test.ts`, not by a run).
+
+## Follow-up 2026-12-12: heap over 20 round trips (PR 6)
+
+Question (issue 1584): the heap after a forced GC grows about 0.1 MB per Home, Functions, Home round trip (PR 4 and PR 5 follow-ups). A leak, or caches filling to their caps?
+
+Method: the built app on main (b41f0426), 390x844, 4x CPU, a visible tab, a capped local gateway with a tiny lake (never the public demo). Each trip is Home, Functions, Home; the heap is read after a forced GC. Three series of 20 trips, a heap snapshot after trips 2 and 20 in the third. Note: `requestAnimationFrame` is paused in hidden tabs, so lake notifications wait until the tab is visible again; the series was taken in a visible tab.
+
+Heap in MB after trip N (series 1, 2, 3):
+
+| Trip | 1 | 2 | 3 |
+|---|---|---|---|
+| 0 | 6.45 | 6.63 | 6.47 |
+| 1 | 7.26 | 7.29 | 7.28 |
+| 2 | 7.46 | 7.48 | 7.47 |
+| 5 | 7.67 | 7.69 | 7.68 |
+| 10 | 7.95 | 7.87 | 7.85 |
+| 15 | 8.04 | 7.96 | 8.01 |
+| 20 | 8.10 | 8.02 | 8.03 |
+
+Growth per trip, MB (mean over the span; series 1, 2, 3): trips 1 to 5: 0.103, 0.100, 0.101; trips 5 to 10: 0.055, 0.037, 0.034; trips 10 to 20: 0.015, 0.015, 0.018. The "0.1 MB per trip" was the first five trips only. Two WatchSnapshots streams stay open on every trip (as designed), so no stream piles up.
+
+Snapshot diff, trip 2 to trip 20 (heap 14.29 to 15.18 MB self; retained of GC roots +864 KB), top 10 by retained growth, constructor, count, retained KB:
+
+| # | Constructor | Count | Retained KB | Delta KB |
+|---|---|---|---|---|
+| 1 | (GC roots) | 1 to 1 | 13956 to 14820 | +864 |
+| 2 | system / Code | 1158 to 1429 | 2140 to 2624 | +484 |
+| 3 | system / InstructionStream | 1158 to 1429 | 1540 to 1889 | +349 |
+| 4 | blink::NetworkResourcesData | 2 to 2 | 50 to 279 | +229 |
+| 5 | blink::InspectorNetworkAgent | 2 to 2 | 52 to 281 | +229 |
+| 6 | blink HashTable backing (strings) | 7 to 7 | 60 to 287 | +227 |
+| 7 | blink::NetworkResourcesData::ResourceData | 146 to 854 | 42 to 247 | +205 |
+| 8 | module Context (the bundle's top scope) | 1 to 1 | 362 to 497 | +135 |
+| 9 | system / ProtectedFixedArray | 173 to 315 | 120 to 234 | +114 |
+| 10 | Object (page data) | 16066 to 16181 | 1882 to 1906 | +25 |
+
+Retainers: the growth is V8's compiled code (Code and InstructionStream, held by the closures of the bundle's top scope: the engine tiers up functions that ran more often), and the DevTools protocol's own network buffer (`NetworkResourcesData`, which the measuring client causes; a page without DevTools open does not have it). Page data is flat: `Object` grows by 115 objects and 25 KB over 18 trips, and no component, promise or array class is among the growers.
+
+Decision: not a leak. The heap levels off (0.015 MB per trip from trip 10), and what grows is compiled code and the measuring tool's buffer, not retained page data. The caches: `lakeCache` is one slot; `cached` and the gateway reads are capped (`max` 120, 60 s TTL; 3 keys); `refs` holds one entry per repository and ref. Only `kept` in `source.ts` (immutable answers and file texts by address) had no cap, so a long session kept everything it opened. It now holds at most 1000 (`KEPT_MAX`, the oldest makes room; an evicted answer is read again). The round trip reads the same addresses each time, so this does not change the numbers above. `test/source.test.ts` covers the cap.
+
+Not proven: a session that opens thousands of different files (the cap is proven by a unit test, not by a long run); the public demo; a real phone.

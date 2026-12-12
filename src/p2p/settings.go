@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
@@ -56,6 +58,8 @@ type Settings struct {
 	Announce []string `yaml:"announce"`
 	// NAT says how the node gets through NAT.
 	NAT NAT `yaml:"nat"`
+	// Phone is the phone link (RFC 0052).
+	Phone Phone `yaml:"phone"`
 	// DHT runs the network's private Kademlia DHT, so members find each other's addresses
 	// from the bootstrap peers alone. Default on.
 	DHT *bool `yaml:"dht"`
@@ -66,6 +70,13 @@ type Settings struct {
 	Networks []Network `yaml:"networks"`
 }
 
+// Phone is the phone link: items to the paired phone and its signed answers back (RFC 0052).
+type Phone struct {
+	// Enabled serves PhoneLinkService on the gateway, for the terminal app on this machine.
+	// Default off.
+	Enabled bool `yaml:"enabled"`
+}
+
 // NAT says how a node gets through NAT.
 type NAT struct {
 	// PortMap asks the router for a port with UPnP or NAT-PMP. Default on.
@@ -74,8 +85,121 @@ type NAT struct {
 	AutoNAT *bool `yaml:"autonat"`
 	// HolePunching connects two nodes behind NAT directly. Default on.
 	HolePunching *bool `yaml:"hole_punching"`
-	// RelayService relays for other members. Set it on bootstrap nodes. Default off.
-	RelayService bool `yaml:"relay_service"`
+	// RelayService relays for other members. true starts the hop once AutoNAT says the node
+	// is public; always starts it at once (a firewalled VM AutoNAT cannot confirm). Set it
+	// on bootstrap nodes. Default off.
+	RelayService RelayService `yaml:"relay_service"`
+	// RelayClient uses the network's own relays (live members with the relay role). A server
+	// that is not publicly reachable keeps a reservation on them, so members can dial it
+	// through a circuit; a client (a phone) holds none but may dial through one. Both may
+	// carry the membership sync over a relayed connection. Needs autonat. Default off.
+	RelayClient bool `yaml:"relay_client"`
+	// RelayLimits sizes the hop for member sessions. Default off.
+	RelayLimits RelayLimits `yaml:"relay_limits"`
+	// Reachability decides whether the node waits for AutoNAT to say if it is public:
+	// auto (default) does; private says it is behind NAT at once, so a relay client reserves
+	// on a relay without waiting for AutoNAT; public says it is reachable, so no reservation.
+	Reachability Reachability `yaml:"reachability"`
+}
+
+// Reachability is what a node assumes about being dialed from outside.
+type Reachability uint8
+
+// The reachability modes.
+const (
+	ReachAuto    Reachability = iota // AutoNAT decides (go-libp2p's default)
+	ReachPrivate                     // behind NAT, whatever AutoNAT says
+	ReachPublic                      // dialable, whatever AutoNAT says
+)
+
+var reachNames = [...]string{"auto", "private", "public"}
+
+// UnmarshalYAML reads auto, private or public.
+func (r *Reachability) UnmarshalYAML(n *yaml.Node) error {
+	var v string
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	if v == "" {
+		v = "auto"
+	}
+	i := slices.Index(reachNames[:], v)
+	if i < 0 {
+		return fmt.Errorf("p2p.nat.reachability: %q is not auto, private or public", v)
+	}
+	*r = Reachability(i)
+	return nil
+}
+
+// MarshalYAML writes what UnmarshalYAML reads.
+func (r Reachability) MarshalYAML() (any, error) {
+	return reachNames[min(r, ReachPublic)], nil
+}
+
+// option is the libp2p option for the mode; auto adds none.
+func (r Reachability) option() []libp2p.Option {
+	switch r {
+	case ReachPrivate:
+		return []libp2p.Option{libp2p.ForceReachabilityPrivate()}
+	case ReachPublic:
+		return []libp2p.Option{libp2p.ForceReachabilityPublic()}
+	}
+	return nil
+}
+
+// RelayService says when a node starts the circuit v2 relay hop.
+type RelayService uint8
+
+// The relay hop modes.
+const (
+	RelayOff    RelayService = iota // never
+	RelayOn                         // when AutoNAT reports the node public (go-libp2p's rule)
+	RelayAlways                     // at start, whatever AutoNAT says
+)
+
+// UnmarshalYAML reads false, true or always.
+func (r *RelayService) UnmarshalYAML(n *yaml.Node) error {
+	var v string
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	switch v {
+	case "false", "":
+		*r = RelayOff
+	case "true":
+		*r = RelayOn
+	case "always":
+		*r = RelayAlways
+	default:
+		return fmt.Errorf("p2p.nat.relay_service: %q is not false, true or always", v)
+	}
+	return nil
+}
+
+// MarshalYAML writes what UnmarshalYAML reads.
+func (r RelayService) MarshalYAML() (any, error) {
+	return [...]string{"false", "true", "always"}[min(r, RelayAlways)], nil
+}
+
+// RelayLimits sizes a relay for member sessions (RFC 0051 section 3). With member_session
+// off nothing here applies: the hop keeps go-libp2p's defaults and lets any connected
+// member reserve and connect. With it on, only live members may reserve (and not a client)
+// or open a circuit, the zero fields below take the member-session values, and a relayed
+// connection may carry the membership sync (network.WithAllowLimitedConn).
+type RelayLimits struct {
+	MemberSession bool `yaml:"member_session"`
+	// Reservations is the most reservations held at once. Default 32.
+	Reservations int `yaml:"reservations"`
+	// ReservationTTL is how long a reservation lasts before it is renewed. Default 1h.
+	ReservationTTL time.Duration `yaml:"reservation_ttl"`
+	// CircuitsPerPeer is the most circuits a peer holds, as source or destination. Default 4.
+	CircuitsPerPeer int `yaml:"circuits_per_peer"`
+	// Duration is how long a circuit lives. Default 10m.
+	Duration time.Duration `yaml:"duration"`
+	// Bytes is how much one circuit carries each way. Default 64 MiB.
+	Bytes int64 `yaml:"bytes"`
+	// BufferSize is the copy buffer of each circuit direction. Default 2048.
+	BufferSize int `yaml:"buffer_size"`
 }
 
 // Limits bound the connections a node keeps.
@@ -84,6 +208,11 @@ type Limits struct {
 	MaxPeers int `yaml:"max_peers"`
 	// MaxConnsPerIP is the most connections from one IP address. Default 8.
 	MaxConnsPerIP int `yaml:"max_conns_per_ip"`
+	// MaxConnRate is the most new connections per second from one IP address, with a burst
+	// of twice that. The gater counts them before the security handshake (TCP). IPv6 is
+	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
+	// no limit. A positive value turns the limiter on.
+	MaxConnRate int `yaml:"max_conn_rate"`
 }
 
 // Network is one closed network the node is in.
@@ -301,6 +430,53 @@ func (s Settings) file(f string) string {
 	return filepath.Join(s.Dir, f)
 }
 
+// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked) and its
+// cleaned absolute path.
+type NetworkFile struct{ Kind, Path string }
+
+// Files is the files network n keeps, by the names the settings give: the key, the log, the
+// pre-shared key (when it has one), the CA key and the revoked invite ids. Leaving a network
+// deletes only these, and keeps one another network names too (LeaveNetwork, SharedFiles).
+func (s Settings) Files(n Network) []NetworkFile {
+	var out []NetworkFile
+	for _, f := range []NetworkFile{
+		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
+		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
+	} {
+		if f.Path == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(f.Path); err == nil {
+			f.Path = abs
+		}
+		out = append(out, NetworkFile{f.Kind, filepath.Clean(f.Path)})
+	}
+	return out
+}
+
+// SharedFiles lists the files that two networks name, one text each ("networks[1].psk_file:
+// <path> is also the psk file of networks[0]"). It is a warning, not a Validate error: a
+// gateway that shared a psk_file or key_file before must keep starting. Leaving one of the
+// networks keeps the shared file.
+func (s Settings) SharedFiles() []string {
+	var out []string
+	owners := map[string]int{}
+	for i, n := range s.Networks {
+		for _, kp := range s.Files(n) {
+			if o, ok := owners[kp.Path]; !ok {
+				owners[kp.Path] = i
+			} else if o != i {
+				field := "key_file"
+				if kp.Kind == "psk" {
+					field = "psk_file"
+				}
+				out = append(out, fmt.Sprintf("networks[%d].%s: %s is also the %s file of networks[%d]", i, field, kp.Path, kp.Kind, o))
+			}
+		}
+	}
+	return out
+}
+
 // Network is the network named id, or the only one when id is empty.
 func (s Settings) Network(id string) (Network, error) {
 	if id == "" && len(s.Networks) == 1 {
@@ -327,8 +503,29 @@ func (s Settings) Validate() error {
 	if s.Mode != ModeServer && s.Mode != ModeClient {
 		bad("mode", "%q is not server or client", s.Mode)
 	}
-	if s.Mode == ModeClient && s.NAT.RelayService {
+	if s.Mode == ModeClient && s.NAT.RelayService != RelayOff {
 		bad("nat.relay_service", "a client does not relay; set mode: server")
+	}
+	if s.NAT.RelayService == RelayAlways && !s.NAT.RelayLimits.MemberSession {
+		bad("nat.relay_service", "always needs nat.relay_limits.member_session: true; without it any pinned peer may reserve")
+	}
+	if s.NAT.RelayService == RelayOn && s.NAT.Reachability == ReachPublic && !s.NAT.RelayLimits.MemberSession {
+		bad("nat.reachability", "public with relay_service: true starts the hop at once and needs nat.relay_limits.member_session: true; without it any pinned peer may reserve")
+	}
+	if s.NAT.RelayClient && s.NAT.AutoNAT != nil && !*s.NAT.AutoNAT {
+		bad("nat.relay_client", "needs nat.autonat: true")
+	}
+	if l := s.NAT.RelayLimits; !l.MemberSession {
+		if l != (RelayLimits{}) {
+			bad("nat.relay_limits", "set only with member_session: true")
+		}
+	} else if min(l.Reservations, l.CircuitsPerPeer, l.BufferSize) < 0 || min(l.ReservationTTL, l.Duration) < 0 || l.Bytes < 0 {
+		bad("nat.relay_limits", "no value is negative")
+	} else if s.NAT.RelayService == RelayOff {
+		bad("nat.relay_limits", "member_session sizes the relay hop; set nat.relay_service")
+	}
+	if s.Phone.Enabled && !s.Enabled {
+		bad("phone.enabled", "needs p2p.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")
@@ -349,6 +546,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.MaxPeers < 1 || s.Limits.MaxConnsPerIP < 1 {
 		bad("limits", "max_peers and max_conns_per_ip must be at least 1")
+	}
+	if s.Limits.MaxConnRate < 0 {
+		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
 	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")
@@ -433,6 +633,9 @@ func (s Settings) Validate() error {
 			if err := check(b); err != nil {
 				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", err)
 			}
+		}
+		if n.PSKFile != "" && s.NAT.RelayClient {
+			bad("nat.relay_client", "network %s has a psk_file: a keyed network is TCP only and meant for sites, not phones; drop the psk_file (the log decides who is a member) or turn relay_client off", n.ID)
 		}
 		if n.PSKFile != "" && nquic {
 			bad(f+".psk_file", "a psk works over TCP only; remove the quic listen addresses")

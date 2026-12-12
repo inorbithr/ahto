@@ -37,7 +37,7 @@ service AgentService {
   // results, usage, and one done event at the end (after an error event when it failed).
   // Pass name and prompt; dir, model, system and max_turns are optional. The agent may
   // change files in dir, as its sandbox allows. Server stream: the first message may
-  // take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+  // take a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an
   // empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
   // unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
   // PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
@@ -45,7 +45,13 @@ service AgentService {
   // instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
   // here follows it, and ends lost when the peer stops answering. The peer's refusals
   // come back with their status.
+  // The first message is a state event with the run's id. A local run sends it once the
+  // agent has started, so a refused local run keeps its error status. A run on a peer
+  // sends it before the peer is dialled, so after the first state event, failures (no
+  // route, a failed sign-in, a peer that declines) arrive as an error event: read the
+  // stream, not the status.
   rpc Run(RunRequest) returns (stream RunResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
       post: "/v1/agents/{name}/runs"
@@ -78,6 +84,26 @@ service AgentService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}"};
   }
+  // Streams the events of one run from the run table, in seq order: every event after
+  // after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+  // once the run is in a final state and its last event, the state event to it, is sent.
+  // Use it to look at a run again after the call that started it ended (see keep_running
+  // on RunRequest) and to continue where you left off: pass the seq of the last message
+  // you have, or on REST send Last-Event-ID, which every message sets. The messages are
+  // the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+  // full_bytes on the event set when a row was cut: a reattach may see cut text where the
+  // first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+  // that has ended replays and ends; after_seq at or past the last event gives an empty
+  // stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+  // for an unknown run, one another person started (unless you are an admin) or one pruned;
+  // INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+  // table; otherwise the errors of ListRuns.
+  rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse) {
+    option (ahto.options.v1.long_lived) = true;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/agents/runs/{id}/watch"};
+  }
   // Lists the events of one run in order: its state changes, its tool calls and their
   // results, its usage and its end. Pass after_seq to read on from the last event you
   // have; limit defaults to 100, at most 1000. The errors of GetRun.
@@ -85,6 +111,39 @@ service AgentService {
     option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}/events"};
+  }
+  // Stops a run and ends it cancelled, keeping what it did: the answer so far and, for a run
+  // on a peer, the partial patch (the diff of what the agent had written, marked partial).
+  // It answers at once with the run as it is and stopping, true while the stop is under way
+  // (the run is still running); watch the run (WatchRun, or the stream of Run) for the
+  // cancelled state, which is the last event. A run that is already final (cancelled,
+  // finished, failed or lost) comes back unchanged with stopping false, and a second request
+  // while the stop is under way answers stopping true and stops nothing twice. A run on a
+  // peer is stopped through the peer; if the peer does not answer within 15 seconds the call
+  // to it is closed, which stops the run there, and the run ends cancelled with no patch and
+  // an event that says so. Needs the rights of GetRun: an admin, or the person who started
+  // the run; another person's run is NOT_FOUND (run_not_found), and so is one this gateway
+  // no longer runs and that is not final. UNAVAILABLE (no_run_table) when the server keeps
+  // no run table. A write: send an Idempotency-Key to repeat it safely.
+  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse) {
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
+    option (google.api.http) = {
+      post: "/v1/agents/runs/{id}/cancel"
+      body: "*"
+    };
+  }
+  // The peer's side of CancelRun, called by the gateway that dispatched the run: stops the
+  // run this peer holds for that caller (found by the caller's person and caller_run_id),
+  // which then sends its partial patch, a cancelled event and done on its Dispatch stream.
+  // Answers once the stop is asked for, not when it is done. NOT_FOUND (dispatch_not_found)
+  // when this peer holds no live run for that person and id: it ended already, or another
+  // person dispatched it. Needs a signed-in admin of the network.
+  rpc CancelDispatch(CancelDispatchRequest) returns (CancelDispatchResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/agents/dispatch/{run_id}/cancel"
+      body: "*"
+    };
   }
   // Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
   // at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
@@ -98,9 +157,23 @@ service AgentService {
   // that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
   // egress host.
   rpc Dispatch(DispatchRequest) returns (stream DispatchResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/agents/dispatch"
+      body: "*"
+    };
+  }
+  // Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+  // and headers, runs initialize and tools/list, and answers with the tool count. A server
+  // that does not answer is not an error of the call: ok is false and error says what the
+  // server or the transport gave, with every header and env value masked. Bounded to 10
+  // seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+  // agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+  rpc TestMCPServer(TestMCPServerRequest) returns (TestMCPServerResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/agents/mcp-servers/{name}/test"
       body: "*"
     };
   }
@@ -126,6 +199,24 @@ message Agent {
   string reason = 8;
   // The CLI's version, or the API's address for a chat agent.
   string version = 9;
+}
+
+// TestMCPServerRequest is the input of TestMCPServer.
+message TestMCPServerRequest {
+  // The server's name under agents.mcp.servers.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// TestMCPServerResponse is the output of TestMCPServer.
+message TestMCPServerResponse {
+  // True when the server answered initialize and tools/list.
+  bool ok = 1;
+  // How many tools the server lists; 0 when ok is false.
+  int32 tool_count = 2;
+  // What the server or the transport gave when ok is false, headers and env values masked.
+  string error = 3;
+  // The names of the first tools the server lists, at most 8, as the server names them.
+  repeated string tools = 4;
 }
 
 // ListAgentsRequest is the input of ListAgents. It takes no fields.
@@ -170,6 +261,20 @@ message RunRequest {
   // is refused when it is applied and listed in the run's refused_paths event. Empty
   // declares nothing and holds the run to nothing.
   repeated string edit_paths = 12;
+  // With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+  // (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+  // peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+  // refused with FAILED_PRECONDITION naming the peer setting.
+  bool mcp = 13;
+  // Keep the run going when this call ends (RFC 0030): the run is no longer bound to the
+  // call. Its row, text, usage, patch and answer are kept in the run table for as long
+  // as runs.keep, so a client reads them with GetRun and ListRunEvents. The agent's
+  // timeout still bounds it. Needs a run table (FAILED_PRECONDITION, reason
+  // keep_running_needs_run_table). At most agents.max_detached_per_person runs per person
+  // and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
+  // too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
+  // Off, ending the call stops the run.
+  bool keep_running = 14;
 }
 
 // RunResponse is one message of the Run stream.
@@ -178,6 +283,31 @@ message RunResponse {
   Event event = 1;
   // The run's id in the run table, on every message; GetRun and ListRunEvents take it.
   string run_id = 2;
+  // The run table position of the event, when the table keeps it (a delta, and the state
+  // event that opens a run, are not kept: 0). Pass the last one to WatchRun as after_seq
+  // to read on from there; on REST it is the id: of the server-sent event.
+  int64 seq = 3;
+}
+
+// WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+// gives one of a live run.
+message WatchRunResponse {
+  // The event, as the table kept it.
+  Event event = 1;
+  // The run's id.
+  string run_id = 2;
+  // The event's position in the run table; pass the last one as after_seq to read on, or on
+  // REST it is the id: of the server-sent event.
+  int64 seq = 3;
+}
+
+// WatchRunRequest is the input of WatchRun.
+message WatchRunRequest {
+  // The run's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // Only the events with a seq above this one; 0 reads from the first. On REST the
+  // Last-Event-ID header gives it when the query has none.
+  int64 after_seq = 2;
 }
 
 // AskRequest is the input of Ask, the same as RunRequest.
@@ -208,6 +338,8 @@ message AskRequest {
   repeated string egress_hosts = 11;
   // With on set: the paths the run says it will change; see RunRequest.edit_paths.
   repeated string edit_paths = 12;
+  // With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
+  bool mcp = 13;
 }
 
 // AskResponse is the output of Ask.
@@ -224,7 +356,9 @@ message AskResponse {
 
 // Event is one thing an agent did.
 message Event {
-  // text, delta, tool_call, tool_result, usage, error or done.
+  // state, text, delta, tool_call, tool_result, usage, patch, error, cancelled or done. A
+  // cancelled event (text: why) says the run was stopped by CancelRun; it follows the patch
+  // event and comes before done. A state event comes first on Run, before the agent has said anything; Ask leaves it out.
   string kind = 1;
   // The text of a text, delta, error or done event.
   string text = 2;
@@ -239,6 +373,29 @@ message Event {
   optional int32 exit_code = 6;
   // What a dispatched run changed, on its patch event.
   Patch patch = 7;
+  // Where the run is, on a state event.
+  State state = 8;
+  // On an event WatchRun read from the run table: whether text was cut at 8 KiB, and
+  // then its length in bytes before the cut. Unset on a live event.
+  bool truncated = 9;
+  int64 full_bytes = 10;
+}
+
+// State is what a state event says: where the run is before the agent has said anything.
+// Run sends one as its first message, with the run's id, and a run on a peer sends a
+// second when the peer takes it.
+message State {
+  // The run's state: queued, assigned, running. Empty when the server keeps no run table.
+  string state = 1;
+  // Where in its start the run is: starting, then accepted once the peer took a run on
+  // another peer. Free text for a client to show; do not branch on anything else.
+  string phase = 2;
+  // The peer the run goes to; empty for a run on this machine.
+  string peer = 3;
+  // The model, when known.
+  string model = 4;
+  // The run's id in the peer's own run table, once the peer took it.
+  string peer_run_id = 5;
 }
 
 // Patch is what a run in a sandbox changed: the summary its patch event carries.
@@ -262,7 +419,37 @@ message Patch {
   // Whether files, hosts or refused_hosts was cut at 1000 entries, or commands at 200;
   // the diff still holds every change.
   bool lists_cut = 9;
+  // Whether the run was stopped by CancelRun: the diff is what the agent had written when
+  // it was stopped, and may hold a half-written file.
+  bool partial = 10;
 }
+
+// CancelRunRequest is the input of CancelRun.
+message CancelRunRequest {
+  // The run's id.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CancelRunResponse is the output of CancelRun.
+message CancelRunResponse {
+  // The run as it is after the call: its state, running while the stop is under way.
+  Run run = 1;
+  // Whether the stop is under way: the run is still running and the partial collect has not
+  // ended. running with stopping true means wait; cancelled with stopping false means done.
+  // A run that was already final comes back unchanged with stopping false.
+  bool stopping = 2;
+}
+
+// CancelDispatchRequest is the input of CancelDispatch.
+message CancelDispatchRequest {
+  // The run's id in this peer's own run table, from the first message of Dispatch.
+  string run_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The run's id in the caller's run table (DispatchRequest.caller_run_id).
+  string caller_run_id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CancelDispatchResponse is the output of CancelDispatch.
+message CancelDispatchResponse {}
 
 // DispatchRequest is the input of Dispatch.
 message DispatchRequest {
@@ -319,6 +506,13 @@ message Usage {
   double cost_usd = 4;
   // How many rounds the agent took.
   int32 turns = 5;
+  // True on the end-of-run total, false on a running total sent while the run goes. A
+  // later usage event replaces an earlier one; a client does not add them up. A run that
+  // is cancelled or lost has none with final set: its last running total is what it had.
+  bool final = 6;
+  // Whether cost_usd is a price: false when the CLI gave none or the tokens were not
+  // Anthropic's, so 0 with cost_known false is "unknown", not "free". ahto holds no price table.
+  bool cost_known = 7;
 }
 
 // Run is one row of the run table: one agent run, from queued to its end.
@@ -330,8 +524,9 @@ message Run {
   // The peer that holds or held it: this server's peer id, or the name of the peer a
   // dispatched run went to.
   string peer = 3;
-  // queued, assigned, running, finished, failed or lost. Lost means the server stopped
-  // or restarted while it ran, or its lease ran out.
+  // queued, assigned, running, finished, failed, lost or cancelled. Lost means the server
+  // stopped or restarted while it ran, or its lease ran out; cancelled means CancelRun
+  // stopped it, and it keeps what it had (the answer so far, the partial patch).
   string state = 4;
   // When it was made.
   google.protobuf.Timestamp created_at = 5;
@@ -372,6 +567,27 @@ message Run {
   // run's tool_call and tool_result events; set when the run ends.
   int32 tool_calls = 22;
   int32 failed_tool_calls = 23;
+  // Until when the server keeps the run, its events, answer and patch: its end (or, while
+  // it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
+  // up to an hour.
+  google.protobuf.Timestamp kept_until = 24;
+  // GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
+  // of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
+  // runs.max_answer_kib is 0.
+  string answer = 25;
+  // Whether answer was cut at runs.max_answer_kib; answer_bytes is its length before.
+  bool answer_truncated = 26;
+  int64 answer_bytes = 27;
+  // GetRun only: the run's patch diff against its base commit, as git diff --binary
+  // writes it, when the server kept it (runs.max_diff_mib, runs.diff_budget_mib).
+  bytes patch_diff = 28;
+  // Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
+  // the run's patch event still names it by its hash.
+  bool patch_diff_dropped = 29;
+  // Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
+  // is "unknown", not "free". Set from the run's final usage; a run stored before this
+  // field reads true when its cost_usd is above 0 and false otherwise.
+  bool cost_known = 30;
 }
 
 // RunEvent is one entry of a run's log.
@@ -382,8 +598,9 @@ message RunEvent {
   int64 seq = 2;
   // When it happened, on the server.
   google.protobuf.Timestamp time = 3;
-  // state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
-  // what the agent did; late_finish for how a run ended after it was marked lost.
+  // state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
+  // what the agent did; cancel for a CancelRun request; late_finish for how a run ended after it
+  // was marked lost or cancelled.
   string kind = 4;
   // The states of a state event: from is empty for the first.
   string from = 5;
@@ -393,13 +610,17 @@ message RunEvent {
   string peer = 7;
   // What happened, cut to 8 KiB.
   string text = 8;
+  // Whether text was cut: then full_bytes is its length in bytes before the cut. A row
+  // that was not cut has neither.
+  bool truncated = 9;
+  int64 full_bytes = 10;
 }
 
 // ListRunsRequest is the input of ListRuns.
 message ListRunsRequest {
   // Only the runs of this agent; empty for all.
   string agent = 1;
-  // Only the runs in these states; empty for all.
+  // Only the runs in these states, or live for every state that is not final; empty for all.
   repeated string states = 2;
   // At most this many runs; 0 means 50, and more than 200 means 200.
   int32 page_size = 3;
@@ -417,6 +638,20 @@ message ListRunsResponse {
   repeated Run runs = 1;
   // Pass it as page_token for the next page; empty on the last.
   string next_page_token = 2;
+  // The runs that were started with keep_running and still live, and the caps on them.
+  Detached detached = 3;
+}
+
+// Detached is how many runs live on after their call ended, and how many may.
+message Detached {
+  // The caller's own detached runs that still live.
+  int32 mine = 1;
+  // agents.max_detached_per_person; 0 means detaching is off.
+  int32 per_person_limit = 2;
+  // The gateway's detached runs, of everyone, as a bare number.
+  int32 gateway = 3;
+  // agents.max_detached; 0 means detaching is off.
+  int32 gateway_limit = 4;
 }
 
 // GetRunRequest is the input of GetRun.

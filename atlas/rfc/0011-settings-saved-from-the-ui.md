@@ -122,7 +122,7 @@ and its help text is too long. "Used by", "As the running gateway reports it" an
 ## Not built yet
 
 - More live keys, for example sync schedules and MCP tool titles.
-- Restarting the gateway from the UI.
+- Restarting the gateway from the UI: the call is built (2026-12-09 note below); the button is the UI session's.
 - Watching the files for changes.
 - Setting a list through a variable.
 - Editing maps from the UI, other than the two below.
@@ -146,7 +146,182 @@ RFC 0016's connections amendment needs two maps and their secrets saved from the
 - Nothing else changed: one bad value still saves nothing, and a public gateway refuses
   every save. ADR 0022 records why headers are secrets.
 
+## Note: restarting the gateway from the UI (2026-12-09, issue #1318)
+
+Asked (#1318, after #1308): an admin-only call that restarts the gateway, so the restart
+banner can offer a button. It must work under the supervisors the gateway runs with, or say
+it cannot, and it is refused on a public gateway.
+
+Found (code and deploy files read 2026-12-09):
+
+- Supervisors that exist in the repository: systemd (`deploy/ansible/roles/ahto/templates/ahto.service.j2`,
+  `Restart=always`, `RestartSec=2`), Docker (`deploy/docker/compose.yaml`, `restart:
+  unless-stopped`), Kubernetes (the Helm deployment), `ahto serve --background`
+  (`cli/serve_background.go`, a pid file naming the child) and a plain foreground process.
+  No launchd plist is shipped; a user may write one with `KeepAlive`.
+- Only `Restart=always` and `unless-stopped` restart after a clean exit 0. `Restart=on-failure`,
+  launchd `KeepAlive` with `SuccessfulExit=false`, a background child and a foreground process
+  would stay down. So "exit and let the supervisor restart it" works under some units and
+  fails under others, and a restart that depends on the unit file cannot be promised.
+- `ahto serve` already stops cleanly on SIGTERM or SIGINT: `protocol.ServeListener` drains
+  the calls in flight (`Server.Shutdown`, then `Close` after `shutdownTimeout`), the deferred
+  closes shut the lake, the stores and the peer node, and the restart record is stopped clean
+  (`cli/settings.go`, `src/protocol/server.go`).
+- `UpdateSettings` writes the saved file atomically before it answers, so a restart after
+  a save loses nothing.
+
+Decided:
+
+1. **One mechanism for every supervisor: stop cleanly, then start the same program again in
+   the same process (`exec`).** The process id does not change, so systemd (Type=simple),
+   Docker (the program may be PID 1), Kubernetes, launchd and the pid file of `serve
+   --background` all keep tracking one live process and need no policy of their own. The
+   restart starts the program file at its path, so an upgraded binary is picked up. The
+   alternative, exit and rely on the supervisor, is rejected for the reason above.
+2. **The supervisor is detected, and only named.** From facts the process has: `INVOCATION_ID`
+   (systemd), `KUBERNETES_SERVICE_HOST`, `/.dockerenv` or `container` (Docker, Podman),
+   `XPC_SERVICE_NAME` other than `0` on macOS (launchd), a pid file of `serve --background`
+   naming this process, else foreground. It is in the answer and the log; it does not change
+   what happens.
+
+   Over MCP, an admin connection on a default or `tools=all` view can call
+   `settings_restart_gateway`. It is not in the core tool set and is refused on a pinned
+   (`?pin=1`) view, so a sandboxed run cannot call it. The restart re-execs the binary at the
+   same path, so an upgraded binary is picked up; it is not a sandbox.
+3. **When it cannot restart, it says so.** Refused with FAILED_PRECONDITION and a reason:
+   Windows (no `exec`; restart the service by hand), the program file is gone, a server that
+   is not `ahto serve` (bench, `--stdio`), and a public gateway. `ListSettings` carries
+   `can_restart` and `restart_blocked_reason` (a non-admin gets "only an admin restarts the
+   gateway"), so the button is shown only when it would work.
+4. **A new rpc, `SettingsService.RestartGateway`** (`POST /v1/settings/restart`, MCP tool
+   `settings_restart_gateway`), `NEED_ADMIN` as `UpdateSettings` (RFC 0047, which decided
+   settings stay admin). No change to `authorize.go`: the rpc declares its need in the proto
+   and the grants table (`docs/grants.md`) was regenerated.
+5. **The answer goes first.** The call replies `{restarting, supervisor}`, and 200 ms later
+   asks serve to stop; the HTTP server's graceful shutdown then waits for the reply and every
+   other call in flight. The exec happens after serve returned, so after the lake and stores
+   closed. If the exec fails the process exits with the error and the supervisor, if any,
+   takes over.
+6. **Repeated clicks do not loop.** The first call arms the restart; calls while it restarts
+   answer the same and restart once. A gateway within 5 seconds of its start answers
+   RESOURCE_EXHAUSTED, so a script cannot make a restart loop (each exec resets the clock).
+7. **Network restart is in scope.** The issue asks for it by name and an admin can already
+   change every setting, so no owner decision was needed. With sign-in off, the gateway
+   serves loopback callers only and the call needs the write token like any write.
+
+Built: `proto/ahto/settings/v1/settings.proto` (rpc, `can_restart`, `restart_blocked_reason`),
+`src/settings` (`RestartGateway`, `Options.Restart`, `Options.RestartBlocked`), `cli/serve_restart.go`
+with unix and windows `execSelf`, the `restartable` wrapper of `ahto serve`, and the
+regenerated `sdk/go`, `docs/grants.md` and `ui/app/src/api-catalog.json` (154 methods; the count in
+`ui/app/test/seo.test.ts` follows).
+
+Proof: `cli/serve_restart_test.go` (supervisor detection; blocked reasons; through the router:
+not run by serve, blocked platform, public gateway and a gateway that just started are
+refused, an allowed call answers before serve is asked to stop and a second call restarts
+once); `src/identity/restart_test.go` (member and tasks writer 403, no session 401, admin
+allowed); `TestEveryRpcAuthorize` and the grants doc test cover the new rpc. A real scratch
+gateway on loopback answered a restart with 200, kept its PID, logged one listening line
+again and answered `/healthz`.
+
+Not proven live: systemd, Docker, launchd and Windows. The UI button is the UI session's.
+
+## Note: custom agent and MCP flow proven end to end (2026-12-09, issue #1311, server half)
+
+Asked: prove add, remove, restart, secrets and Test of a custom agent and an MCP server
+through the API the Settings page uses, not only the pieces.
+
+Found: `cli/settings_test.go` covered one save and one restart of an entry. Nothing
+removed an entry, asked a saved agent, or checked logs and errors for secrets.
+`RestartGateway` (#1319) was not on main, so each restart is a new gateway on the same
+saved file, as the existing serve tests do. A new entry's rows are not listed until the
+restart (pending entry), so the fingerprint is read after it.
+
+Decided: one test, `TestSettingsCustomAgentAndMCPEndToEnd` in
+`cli/settings_agents_e2e_test.go`, about 1 s, in the normal suite. A fake OpenAI-style
+chat endpoint stands in for a provider. Test on the page is `POST /v1/agents/<name>/ask`.
+
+Proved:
+
+- A custom agent saved as `agents.custom.acme.*` is listed `custom`, enabled and ready
+  after the restart, and not before it was added.
+- An ask reaches the endpoint with the saved key and returns its answer.
+- An MCP server with `headers.Authorization` shows only `sha256:` in ListSettings, in
+  the save answer, in the ask error and in the logs; the saved file keeps the value (0600).
+- Unsetting both entries removes them (and the secrets) from the saved file; after a
+  restart the agent and every row of both entries are gone.
+
+Finding for later: a provider that echoes the key in its own error body is relayed in an
+ask error; ahto does not redact provider text.
+
+## Note: the MCP Test answers at its bound, not 5 s later (2026-12-09, issue #1363)
+
+Asked: `TestTestMCPServerTimesOut` failed under `-race` at 5.3 s (run 48277568685), and the
+Settings Test button promises an answer within `mcpTestTimeout` (10 s).
+
+Found, proven by a timed run against a server that never answers (bound 300 ms, MCP Go SDK
+v1.9.0): `openTools` returned after 5.30 s under `-race` (5 of 5 runs; a goroutine dump at
+2 s sat in `mcp/transport.go:335-338`, the `notifications/cancelled` send bounded by
+`notifyCancellationTimeout`, 5 s). Without `-race` it often returned at 0.30 s, so the hold
+depends on timing. `closeDeleteTimeout` (the DELETE on close, 5 s) is the same kind of wait
+and is bounded the same way. The chat run path (`chatAgent.loop`) calls the same `openTools`,
+so a cancelled run could be held 5 s too.
+
+Decided: bound it once, in `openTools` (src/agent/mcp.go): the connect runs on a goroutine
+(`safego.Go`) and `openTools` answers on `ctx.Done()`; the goroutine closes the toolbox when
+the SDK lets it go, so it ends at the SDK's own 5 s bound and nothing leaks. Built: that, and
+the test now asserts 2 s (passes `-race -count=20`). Other MCP connects (src/bench/history
+`serveTools`, `claudecode.go`) are bench code against ahto's own gateway and are left alone.
+
+### Follow-up: the same bound for the bench's `mcpCall` (2026-12-09, issue #1376)
+
+Asked: `TestProbeTimesOut` (src/bench/history/probe_test.go) took about 5.2 s on the Mac.
+Found: `mcpCall` (src/bench/history/claudecode.go) had the same cause as #1363: its 200 ms
+context ended, but the SDK's 5 s cancel and close waits held the return. The earlier note left
+bench code alone; the test shows it is not free to.
+Decided: one helper, `safego.Bounded` (src/safego), runs a call on a goroutine and answers at
+`ctx.Done()`, handing a late success to a release func. `openTools` and `mcpCall` both use it
+(src/safego is a leaf package, so the bench may import it; src/agent keeps no private copy).
+Built: that, a unit test for it, and the probe test now asserts 2 s. `-race -count=20` on
+`TestProbe` runs in 6.5 s in total on the Mac.
+
 ## Status log
 
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
 - 2026-12-01: map entries and write-only secrets for the agents (note above, RFC 0016).
+- 2026-12-09: RestartGateway built (note above, issue #1318).
+- 2026-12-09: custom agent and MCP flow proven end to end (note above, #1311).
+- 2026-12-09: Test on the MCP server card (#1329): `AgentService.TestMCPServer`, an admin call
+  next to the settings calls (RFC 0016), tests a server as saved, before a restart. It takes the
+  name only, never an address, and answers no header value. No change to `SettingsService`.
+- 2026-12-09: the MCP Test and the agent run answer at the context bound; the SDK's 5 s cancel wait runs detached (note above, #1363).
+- 2026-12-09: `mcpCall` answers at its bound too; `openTools` and `mcpCall` share `safego.Bounded` (#1376).
+- 2026-12-12: `.env.example` rewritten and tested (docs/env-example).
+
+## Update 2026-12-09: UpdateSettings needs a known caller (#1372)
+
+With sign-in off, `protocol.allow_remote` on and no write token, the write gate is off, so UpdateSettings let an anonymous remote caller save settings. It now calls the same caller check as RestartGateway (`writeCaller`, `Options.Caller`): an admin with sign-in on; with sign-in off the gateway's loopback metadata or the write token. Forged `ahto-loopback`, `ahto-person` and `ahto-surface` from a remote caller do not pass. Details and proof: ADR 0069.
+
+## Update 2026-12-12: .env.example is every variable ahto reads, and a test keeps it so
+
+Asked: the root `.env.example` named only the compose passwords and ports (last touched 2026-11-23),
+while ahto reads far more.
+
+Found (read from `cli/envexample_test.go`'s scan and `config.Fields[Settings]`, 2026-12-12):
+every setting of `Settings` is also a variable (`src/config/source.go` `Env`: `AHTO_` plus the
+key, "." and "-" as "_"), which is 237 names in the gateway, lake, p2p, agent, decide, task, debug,
+run and self-review sections; Go code reads 20 more through literals and `EnvPrefix + "NAME"`
+(`cli/bundle.go`, `cli/queryservice.go`, `cli/cas.go`, `cli/cli.go`, `src/light/cli.go`); scripts,
+compose, the Helm chart, workflows, mise and `ui/app/vite.config.ts` read about 50 more.
+One thing has two names: the write token is `protocol.write_token` (`AHTO_PROTOCOL_WRITE_TOKEN`) and
+`AHTO_WRITE_TOKEN` (`cli/settings.go` `resolveWriteTokenKept`, `src/bench/history/run.go`, the dev
+scripts and vite). Other pairs that name one thing twice are listed in the pull request.
+
+Decided: one file, grouped, every variable commented out with its default except the five compose
+lines (`scripts/compose-env.sh` copies the file and fills the `*_PASSWORD=` lines); a credential
+has an empty value and sits in one group. The five other built-in agents list no lines of their own:
+they have the same keys as the Claude block. No code was renamed.
+
+Built: `.env.example`, and `TestEnvExampleMatchesCode` in `cli/envexample_test.go`: a name Go code
+holds (a setting, a literal, or a prefix plus a literal) that the file lacks fails, and so does a
+name in the file that no Go code, script, chart, workflow, mise task or the UI build reads. Names ahto sets
+itself are listed with the reason in `envExampleInternal`.

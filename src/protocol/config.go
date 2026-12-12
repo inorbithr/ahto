@@ -17,13 +17,17 @@
 package protocol
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
@@ -55,7 +59,9 @@ type Settings struct {
 	Listen string `yaml:"listen"`
 	// AllowRemote lets Listen be a non-loopback address and turns off the Host and
 	// Origin checks. Without Options.Authorize (identity off) the gateway has no
-	// authentication: anyone who can reach it can call every backend.
+	// authentication: anyone who can reach it can call every read. Every write then needs
+	// WriteToken, whatever Listen is (allowWrite), and New refuses to start such a gateway
+	// with no WriteToken while a write rpc is listed (atlas/adr/0071).
 	AllowRemote bool `yaml:"allow_remote"`
 	// AdminListen is a loopback host:port where `ahto serve` runs the admin gateway
 	// (NewAdmin) when AllowRemote is set and sign-in is off: it serves P2PService only, so
@@ -65,10 +71,22 @@ type Settings struct {
 	// WriteToken, when set, is required in the Ahto-Write header on every write (a
 	// non-read-only rpc) while identity is off, so a loopback gateway without sign-in is
 	// not open to any local process or cross-site page that can reach its port. The CLI
-	// mints one for a loopback gateway without identity; set it here to pin a known value.
-	// With Options.Authorize set (identity on) or AllowRemote set, the write gate is off:
-	// identity authorizes each call, and a remote gateway requires it.
+	// mints one for a gateway without identity, and for any gateway with AllowRemote, and
+	// keeps it under the data dir; set it here to pin a known value. With Options.Authorize
+	// set (identity on) the write gate is off: identity authorizes each call. With AllowRemote
+	// a write without sign-in passes only with it, a loopback caller counts as on this machine
+	// only with it, and the web app is not handed it. New refuses to start a gateway with
+	// AllowRemote, identity off and no token while it lists a write rpc (atlas/adr/0071).
 	WriteToken string `yaml:"write_token"`
+	// TrustedProxies names the socket peers that are proxies in front of the gateway: IP
+	// addresses or CIDR ranges, off by default (empty). With AllowRemote a request whose
+	// socket peer lies in the list is never a caller on this machine (Caller.Loopback),
+	// even from a loopback address with a loopback Host. Listing 127.0.0.1 takes locality
+	// from every program on this machine too, the `ahto` command included (an agent run on
+	// this machine is then refused); a proxy that sends a forwarding header needs no entry.
+	// It opens nothing: a write still needs sign-in or WriteToken, because the gateway
+	// cannot see whether the proxy authenticated its callers (atlas/adr/0071).
+	TrustedProxies AddressList `yaml:"trusted_proxies"`
 	// LocalRoots bounds which folders on this machine a local-folder write may reach:
 	// source_add_repository, function_add and the folder picker (source_list_folders).
 	// A folder must lie within one of these roots, resolving symlinks so a link cannot
@@ -288,6 +306,9 @@ func (s Settings) Validate() error {
 			errs = append(errs, fmt.Errorf("protocol.admin_listen %q is the same as protocol.listen", a))
 		}
 	}
+	if _, err := ParseTrustedProxies(s.TrustedProxies); err != nil {
+		errs = append(errs, err)
+	}
 	for _, o := range s.Origins {
 		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Hostname() == "" || u.String() != u.Scheme+"://"+u.Host {
 			errs = append(errs, fmt.Errorf("protocol.origins: %q is not an origin, scheme://host[:port]", o))
@@ -339,6 +360,46 @@ func (s Settings) Validate() error {
 	return errors.Join(errs...)
 }
 
+// AddressList is a list of addresses that reads from a YAML list or from one text of
+// comma- or space-separated entries, so an environment variable can set it:
+// AHTO_PROTOCOL_TRUSTED_PROXIES="172.17.0.1,10.0.0.0/8".
+type AddressList []string
+
+// UnmarshalYAML reads the list or the text.
+func (l *AddressList) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*l = strings.FieldsFunc(node.Value, func(r rune) bool { return r == ',' || r == ' ' })
+		return nil
+	}
+	var out []string
+	if err := node.Decode(&out); err != nil {
+		return err
+	}
+	*l = out
+	return nil
+}
+
+// ParseTrustedProxies reads protocol.trusted_proxies: each entry an IP address or a CIDR range.
+func ParseTrustedProxies(list AddressList) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, e := range list {
+		e = strings.TrimSpace(e)
+		p, err := netip.ParsePrefix(e)
+		if err != nil {
+			a, aerr := netip.ParseAddr(e)
+			if aerr != nil {
+				return nil, fmt.Errorf("protocol.trusted_proxies: %q is not an IP address or a CIDR range", e)
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("protocol.trusted_proxies: %q matches every address; list the address the proxy connects from instead", e)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
 // LoopbackAddr reports whether a host:port names this machine: for code outside src that
 // cannot import the loopback check itself.
 func LoopbackAddr(addr string) bool { return loopback.Addr(addr) }
@@ -351,8 +412,27 @@ func LoopbackOrigin(origin string) bool {
 
 // OwnOrigin reports whether an Origin names the host and port the request was sent to. A WebSocket
 // upgrade is not bound by CORS: the browser lets a page on any loopback port open one and read it, so
-// the guard asks for the page to come from the gateway itself.
+// the guard asks for the page to come from the gateway itself. A write that carries the session cookie
+// asks the same (sessionWriteRefused); the scheme is not compared, as a proxy may end TLS. A port the
+// scheme implies (80 for http, 443 for https) is the same with or without it, so an Origin without a
+// port matches a Host with the default port and the other way round; the host name is compared in
+// lower case and an IPv6 host in brackets is one host.
 func OwnOrigin(origin, host string) bool {
 	u, err := url.Parse(origin)
-	return err == nil && LoopbackOrigin(origin) && u.Host == host
+	if err != nil || u.Host == "" || host == "" {
+		return false
+	}
+	if u.Host == host {
+		return true
+	}
+	def := "80"
+	if u.Scheme == "https" {
+		def = "443"
+	}
+	op := cmp.Or(u.Port(), def)
+	h, hp, err := net.SplitHostPort(host)
+	if err != nil { // no port: the default of the Origin's scheme
+		h, hp = strings.Trim(host, "[]"), def
+	}
+	return strings.EqualFold(u.Hostname(), h) && op == hp
 }

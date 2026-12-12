@@ -2,14 +2,17 @@
 # A record keeps its finding out of the security grade; the finding stays listed with
 # this evidence. See docs/security.md.
 records:
-  - advisory: GHSA-mqr9-hjr8-2m9w # go-libp2p-kad-dht, CVE-2023-26248: content censorship through provider records
+  - advisory: GHSA-mqr9-hjr8-2m9w # go-libp2p-kad-dht, CVE-2023-26248 (alias GO-2024-3218): content censorship through provider records
     package: github.com/libp2p/go-libp2p-kad-dht
     status: not_affected
     justification: vulnerable_code_not_in_execute_path
     evidence: >-
-      The advisory abuses provider records. src/p2p/dht.go lines 40-45 build the DHT with
-      dht.DisableProviders() and dht.DisableValues(), so the provider and value paths are
-      off. Lines 68-75 show the only lookup ahto makes is FindPeer (peer routing); the rest
+      The flaw is CVE-2023-26248, in two records: GHSA-mqr9-hjr8-2m9w (introduced 0,
+      last_affected 0.20.0) and its alias GO-2024-3218 (introduced 0, no end). v0.43.1 matches
+      through GO-2024-3218, and this record covers both ids. The advisory abuses provider
+      records. src/p2p/dht.go lines 40-48 build the DHT with dht.DisableProviders() and
+      dht.DisableValues(), so the provider and value paths are off; TestDHTKeepsNoProviderOrValueRecords
+      in src/p2p/dht_test.go fails if either option is removed. Lines 66-75 show the only lookup ahto makes is FindPeer (peer routing); the rest
       of its use is the routing table and Close. Nothing calls Provide, FindProviders,
       PutValue or GetValue.
     author: ahto maintainers

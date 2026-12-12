@@ -5,3 +5,10 @@ text at the top of that release's notes, above the generated list of pull reques
 release tag needs one: the release's first job fails without it. See
 [Release highlights](../development.md#release-highlights) for how to write one and
 [Releases](../development.md#releases) for the rehearsal that comes before the tag.
+
+## Known changes for the next release
+
+Add a line here when a change alters what an operator sees; write it into `<tag>.md` when the
+release is cut, then empty this list.
+
+None yet.

@@ -1,20 +1,29 @@
 package protocol
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/sdk/go/client"
+	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -25,12 +34,13 @@ const MaxBodyBytes = inproc.DefaultMaxRecv
 // MaxLocalMsgBytes is the largest request a local service takes in-process. The built-in
 // surfaces stop at MaxBodyBytes; a program's own surface may send more, up to this (the
 // function service's upload surface takes a module of up to 64 MiB).
-const MaxLocalMsgBytes = 80 << 20
+const MaxLocalMsgBytes = client.MaxAnswerBytes
 
 // Router returns the HTTP handler of the gateway:
 //
 //	GET /healthz   the process is up; ?verbose adds the start time and the restart record
-//	GET /readyz    200 when every backend is ready, else 503; the body lists them
+//	GET /readyz    200 when every backend is ready, else 503; the body lists them, with the
+//	               reason in the error of one that is connected but still loading
 //
 // and every surface that is on, at its path (see Surfaces). By default:
 //
@@ -80,38 +90,143 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if local && origin != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !OwnOrigin(origin, r.Host) {
 			local = false
 		}
+		// A proxy on this machine forwards every caller from a loopback socket, and it may set
+		// Host to the loopback address. So a request a proxy marks as forwarded (any forwarding
+		// header), or with allow_remote one whose socket peer is in protocol.trusted_proxies,
+		// is not local. A header can take locality away here, never give it: the socket peer
+		// must be loopback. Without allow_remote such a request is refused: a gateway behind a
+		// proxy sets allow_remote.
+		proxied := forwarded(r)
+		if local && (proxied || (g.settings.AllowRemote && g.trustedPeer(r.RemoteAddr))) {
+			local = false
+		}
 		if !g.settings.AllowRemote && !local {
-			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
+			msg := "the request did not come from this machine; set protocol.allow_remote to accept it"
+			if proxied {
+				msg = "the request came through a proxy (it carries a forwarding header); a gateway behind a proxy needs protocol.allow_remote"
+			}
+			writeProblem(w, FromError(status.Error(codes.PermissionDenied, msg)))
 			return
 		}
 		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
 		if !g.admitRequest(w, v) {
 			return
 		}
-		if _, set := r.Header[HeaderIdempotencyKey]; set && !validKey(v.key) {
+		if _, set := r.Header[HeaderIdempotencyKey]; set && !keyrule.ValidKey(v.key) {
 			writeProblem(w, FromError(errBadKey(HeaderIdempotencyKey)))
 			return
 		}
 		g.refreshSoon()
-		ctx := WithCaller(withVisit(r.Context(), v), callerOf(w, r, local))
+		caller := callerOf(w, r, local)
+		caller.SocketLocal = local
+		// With allow_remote a proxy on this machine that adds no forwarding header and is not
+		// in trusted_proxies still connects from loopback. So a caller counts as on this
+		// machine (Caller.Loopback, the ahto-loopback metadata) only when it also sends the
+		// gateway's write token, which the CLI on this machine reads from the data dir. The
+		// Origin kept for passkeys still follows the socket (callerOf).
+		if caller.Loopback && g.settings.AllowRemote && (g.writeToken == "" || !g.writeTokenOK(caller.WriteToken)) {
+			caller.Loopback = false
+		}
+		if sessionWriteRefused(r, caller) || (strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && cookieOriginRefused(r, caller)) {
+			writeProblem(w, errForeignOrigin())
+			return
+		}
+		ctx := WithCaller(withVisit(r.Context(), v), caller)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-// healthz answers {"status":"ok"}; with ?verbose it adds the start time and the restart
-// record, so a restart loop shows in a plain curl.
+// sessionWriteRefused reports whether r is a write the browser attached the session cookie to from a
+// page that is not the gateway's own. A cookie rides along on a request from any page on the same site,
+// and a port is not part of a site, so a state-changing request (any method but GET, HEAD and OPTIONS,
+// the JSON-RPC and MCP posts included) that is authenticated by the cookie alone names its own origin:
+// Origin equals the Host it was sent to (or X-Forwarded-Host behind a proxy, which a page cannot set
+// without a preflight), or, with no Origin, Sec-Fetch-Site is same-origin or none. A request with
+// neither header is a program with a cookie jar. A session in the header (it wins over a cookie sent with it) and a write
+// token are not attached by a browser, so they pass. A WebSocket upgrade is a GET that holds the same
+// open connection for writes, so the guard asks the same of one (cookieOriginRefused).
+func sessionWriteRefused(r *http.Request, c *Caller) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return cookieOriginRefused(r, c)
+}
+
+// errForeignOrigin is the refusal of the origin rule.
+func errForeignOrigin() Problem {
+	return FromError(ReasonStatus(codes.PermissionDenied, ReasonForeignOrigin,
+		"a request that carries the session cookie must come from the gateway's own origin", nil))
+}
+
+// cookieOriginRefused is the origin rule alone, with no method: r is authenticated by the session
+// cookie (no session header, which wins over the cookie and is not attached by a browser) and names
+// an origin that is neither its Host nor its X-Forwarded-Host.
+func cookieOriginRefused(r *http.Request, c *Caller) bool {
+	if !c.HasSession || r.Header.Get(SessionHeader) != "" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		return !OwnOrigin(origin, r.Host) && !OwnOrigin(origin, r.Header.Get("X-Forwarded-Host"))
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+		return false
+	}
+	return true
+}
+
+// forwarded reports whether r carries a header a proxy adds for what it forwards:
+// Forwarded, any X-Forwarded-*, X-Real-IP or CF-Connecting-IP (clientOf reads some of them).
+func forwarded(r *http.Request) bool {
+	for k := range r.Header {
+		switch k = http.CanonicalHeaderKey(k); {
+		case k == "Forwarded", k == "X-Real-Ip", k == "Cf-Connecting-Ip", strings.HasPrefix(k, "X-Forwarded-"):
+			return true
+		}
+	}
+	return false
+}
+
+// healthz answers {"status":"ok"}; with ?verbose it adds the start time, the restart
+// record and the build record (index builds, warm-ups, spill cap hits), so a restart loop shows in a plain curl.
 func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 	if !r.URL.Query().Has("verbose") {
 		WriteJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
 		return
 	}
+	// The build record is public-safe by construction (buildhealth): kinds, display names,
+	// counts, times and an outcome, never an error text. The names go only to a caller who may
+	// list repositories (namesVisible); a public gateway lists them to everyone, so it shows them.
+	type build struct {
+		Kind                string `json:"kind"`
+		Name                string `json:"name,omitempty"`
+		FailuresSinceStart  int32  `json:"failures_since_start"`
+		ConsecutiveFailures int32  `json:"consecutive_failures"`
+		LastOK              string `json:"last_ok"`
+		LastFailure         string `json:"last_failure"`
+		LastOutcome         string `json:"last_outcome"`
+	}
+	builds := []build{}
+	if g.opts.Builds != nil {
+		for _, b := range base.WithoutNames(g.opts.Builds(), g.namesVisible(r)) {
+			builds = append(builds, build{b.GetKind(), b.GetName(), b.GetFailuresSinceStart(), b.GetConsecutiveFailures(), b.GetLastOk(), b.GetLastFailure(), b.GetLastOutcome()})
+		}
+	}
+	var spill, spillHour int
+	if g.opts.SpillHits != nil {
+		spill, spillHour = g.opts.SpillHits()
+	}
 	body, err := json.Marshal(struct {
-		Status          string `json:"status"`
-		Version         string `json:"version"`
-		StartedAt       string `json:"started_at"`
-		RestartsRecent  int    `json:"restarts_recent"`
-		LastUncleanStop string `json:"last_unclean_stop"`
-	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop})
+		Status                 string  `json:"status"`
+		Version                string  `json:"version"`
+		StartedAt              string  `json:"started_at"`
+		RestartsRecent         int     `json:"restarts_recent"`
+		LastUncleanStop        string  `json:"last_unclean_stop"`
+		IndexBuilds            []build `json:"index_builds"`
+		SpillCapHitsSinceStart int     `json:"spill_cap_hits_since_start"`
+		SpillCapHitsLastHour   int     `json:"spill_cap_hits_last_hour"`
+	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop, builds, spill, spillHour})
 	if err != nil {
 		writeProblem(w, FromError(err))
 		return
@@ -119,10 +234,30 @@ func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, body)
 }
 
+// namesVisible says whether the caller of r may see repository names: as ListRepositories
+// decides it (Options.NamesVisible), so an anonymous caller of a sign-in gateway gets none.
+func (g *Gateway) namesVisible(r *http.Request) bool {
+	if g.opts.NamesVisible == nil {
+		return true
+	}
+	ctx := r.Context()
+	if c := CallerOf(ctx); c != nil && c.HasSession {
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(MDSession, hex.EncodeToString(c.Session[:])))
+	}
+	return g.opts.NamesVisible(ctx)
+}
+
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
 	backends := g.Backends()
 	code := http.StatusOK
+	var name, reason string
+	if g.opts.NotReady != nil {
+		name, reason = g.opts.NotReady()
+	}
 	for _, b := range backends {
+		if reason != "" && b.GetName() == name {
+			b.Ready, b.Error = false, reason
+		}
 		if !b.GetReady() {
 			code = http.StatusServiceUnavailable
 		}
@@ -168,6 +303,12 @@ func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A read-only route is exempt from the origin rule. A route its proto declares a write (read_only
+	// false, or a POST first binding) is held to it whatever the verb it was sent with.
+	if best != nil && !ReadOnly(best) && cookieOriginRefused(r, CallerOf(r.Context())) {
+		writeProblem(w, errForeignOrigin())
+		return
+	}
 	if best != nil {
 		g.serve(w, r, best, bestB, bestVars)
 		return
@@ -194,7 +335,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 			return
 		}
 	}
-	req, err := transcode.Bind(rpc.Method.Input(), b, vars, r.URL.Query(), body)
+	query := r.URL.Query()
+	if last := r.Header.Get("Last-Event-ID"); last != "" && rpc.Streaming() && query.Get("after_seq") == "" &&
+		rpc.Method.Input().Fields().ByName("after_seq") != nil {
+		// A server-sent events client that reconnects says where it was (RFC 0030).
+		query.Set("after_seq", last)
+	}
+	req, err := transcode.Bind(rpc.Method.Input(), b, vars, query, body)
 	if err != nil {
 		writeProblem(w, FromError(invalid(err)))
 		return
@@ -209,23 +356,24 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		return
 	}
 
-	// A stream goes out as server-sent events. The first answer is read before any
-	// header, so a call that fails at once gets a plain error response.
+	// A stream goes out as server-sent events.
 	call, err := g.Invoke(r.Context(), SurfaceREST, rpc, req)
 	if err != nil {
 		writeProblem(w, FromError(err))
 		return
 	}
 	defer call.Close()
-	first, err := call.Recv()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeProblem(w, FromError(err))
-		return
-	}
+	writeEvents(w, call)
+}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+// writeEvents is the one writer of server-sent events. The first answer is waited for
+// up to openAfter before any header, so a call that fails at once gets a plain error
+// response; a call that is quiet that long gets its headers and a ": open" comment, so
+// a proxy with a header timeout does not cut a reattach to a quiet stream. After that
+// a quiet stream writes a comment line every heartbeatEvery, so a proxy does not close
+// an idle call and a client sees the connection live. The goroutine that reads the
+// call ends with the call (done) or the stream.
+func writeEvents(w http.ResponseWriter, call *Stream) {
 	flush := http.NewResponseController(w)
 	send := func(event string, data []byte) bool {
 		//nolint:gosec // G705: an event stream of protojson, not HTML
@@ -234,21 +382,116 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		}
 		return flush.Flush() == nil
 	}
-	for msg := first; err == nil; msg, err = call.Recv() {
-		out, jerr := transcode.ToJSON(msg)
-		if jerr != nil {
-			err = jerr
-			break
+	comment := func(text string) bool {
+		//nolint:gosec // G705: a fixed comment line, not HTML
+		if _, err := fmt.Fprintf(w, ": %s\n\n", text); err != nil {
+			return false
 		}
-		if !send("message", out) {
-			return
+		return flush.Flush() == nil
+	}
+	opened := false
+	open := func() {
+		opened = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+	}
+	type answer struct {
+		msg proto.Message
+		err error
+	}
+	next := make(chan answer)
+	done := make(chan struct{})
+	reader := make(chan struct{})
+	// The reader goroutine must be gone before this returns: the caller's Close reads
+	// the fields Recv writes. Canceling the call unblocks a Recv that waits on the backend.
+	defer func() {
+		close(done)
+		call.cancel()
+		<-reader
+	}()
+	go func() {
+		defer close(reader)
+		for {
+			msg, err := call.Recv()
+			select {
+			case next <- answer{msg, err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	first := time.NewTimer(openAfter)
+	defer first.Stop()
+	beat := time.NewTicker(heartbeatEvery)
+	defer beat.Stop()
+	for {
+		select {
+		case <-first.C:
+			if !opened {
+				open()
+				if !comment("open") {
+					return
+				}
+			}
+		case <-beat.C:
+			if opened && !comment("heartbeat") {
+				return
+			}
+		case a := <-next:
+			if a.err != nil && !opened && !errors.Is(a.err, io.EOF) {
+				writeProblem(w, FromError(a.err))
+				return
+			}
+			if !opened {
+				open()
+			}
+			if a.err != nil {
+				if !errors.Is(a.err, io.EOF) {
+					send("error", FromError(a.err).JSON())
+					return
+				}
+				send("end", []byte("{}"))
+				return
+			}
+			out, jerr := transcode.ToJSON(a.msg)
+			if jerr != nil {
+				send("error", FromError(jerr).JSON())
+				return
+			}
+			if !sendMessage(w, flush, a.msg, out) {
+				return
+			}
 		}
 	}
-	if !errors.Is(err, io.EOF) {
-		send("error", FromError(err).JSON())
-		return
+}
+
+// openAfter is the longest a stream waits for its first answer before it sends headers.
+var openAfter = 2 * time.Second
+
+// heartbeatEvery is how often an event stream with nothing to say writes a comment line.
+var heartbeatEvery = 15 * time.Second
+
+// sendMessage writes one message event. A message with a positive int64 field seq also
+// gets an id: line of it, so a client that reconnects sends Last-Event-ID (RFC 0030).
+func sendMessage(w http.ResponseWriter, flush *http.ResponseController, msg proto.Message, data []byte) bool {
+	m := msg.ProtoReflect()
+	if f := m.Descriptor().Fields().ByName("seq"); f != nil && f.Kind() == protoreflect.Int64Kind {
+		if seq := m.Get(f).Int(); seq > 0 {
+			//nolint:gosec // G705: a number in an event stream, not HTML
+			if _, err := fmt.Fprintf(w, "id: %d\n", seq); err != nil {
+				return false
+			}
+		}
 	}
-	send("end", []byte("{}"))
+	//nolint:gosec // G705: an event stream of protojson, not HTML
+	if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", data); err != nil {
+		return false
+	}
+	return flush.Flush() == nil
 }
 
 // WriteJSON answers body as JSON with code, and nosniff so a browser never reads it as
@@ -261,5 +504,11 @@ func WriteJSON(w http.ResponseWriter, code int, body []byte) {
 }
 
 func writeProblem(w http.ResponseWriter, p Problem) {
+	if p.RetryAfter > 0 {
+		// The backend said the work goes on (a repository still being read): the client asks
+		// again then, and a proxy or an agent knows when. A 503 that says nothing (a refusal
+		// that will not change) carries no Retry-After.
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(p.RetryAfter.Seconds()))))
+	}
 	WriteJSON(w, p.Status, p.JSON())
 }

@@ -133,7 +133,7 @@ func TestService(t *testing.T) {
 			t.Errorf("%s event has no time", m.GetEvent().GetKind())
 		}
 	}
-	if k := strings.Join(got, ","); k != "delta,delta,usage,text,done" || last.GetText() != "Hi there." {
+	if k := strings.Join(got, ","); k != "state,delta,delta,usage,text,done" || last.GetText() != "Hi there." {
 		t.Fatalf("run %s %q", k, last.GetText())
 	}
 

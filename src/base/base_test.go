@@ -1,6 +1,7 @@
 package base
 
 import (
+	"context"
 	"runtime"
 	"testing"
 	"time"
@@ -92,5 +93,71 @@ func TestGetInfoBuildAndRuntime(t *testing.T) {
 	empty, _ := (&Service{}).GetInfo(t.Context(), &basev1.GetInfoRequest{})
 	if empty.GetStartedAt() != "" || len(empty.GetSurfaces()) != 0 {
 		t.Errorf("empty: %v", empty)
+	}
+}
+
+// GetInfo leaves repository names out of the build record for a caller who may not list
+// repositories, and keeps the kind, counts and outcome.
+func TestGetInfoBuildNames(t *testing.T) {
+	builds := func() []*basev1.BuildHealth {
+		return []*basev1.BuildHealth{{Kind: "search_index", Name: "acme/secret", ConsecutiveFailures: 2, LastOutcome: "spill_cap"}}
+	}
+	for _, c := range []struct {
+		visible func(context.Context) bool
+		name    string
+	}{{nil, "acme/secret"}, {func(context.Context) bool { return true }, "acme/secret"}, {func(context.Context) bool { return false }, ""}} {
+		s := &Service{Builds: builds, NamesVisible: c.visible}
+		info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
+		if err != nil || len(info.GetBuilds()) != 1 {
+			t.Fatalf("GetInfo: %v %v", info, err)
+		}
+		if b := info.GetBuilds()[0]; b.GetName() != c.name || b.GetKind() != "search_index" || b.GetConsecutiveFailures() != 2 || b.GetLastOutcome() != "spill_cap" {
+			t.Errorf("build = %v, want name %q", b, c.name)
+		}
+	}
+	if builds()[0].GetName() != "acme/secret" {
+		t.Error("the source record was changed")
+	}
+}
+
+// With names hidden the entries are merged per kind, so the number of entries does not count
+// repositories: counts added, latest times, worst outcome.
+func TestWithoutNamesMergesPerKind(t *testing.T) {
+	in := []*basev1.BuildHealth{
+		{Kind: "search_index", Name: "a", FailuresSinceStart: 2, ConsecutiveFailures: 1, LastOk: "2026-12-10T10:00:00Z", LastFailure: "2026-12-10T11:00:00Z", LastOutcome: "other"},
+		{Kind: "warm_chain", Name: "a", LastOutcome: "ok"},
+		{Kind: "search_index", Name: "b", FailuresSinceStart: 3, ConsecutiveFailures: 3, LastOk: "2026-12-10T09:00:00Z", LastFailure: "2026-12-10T12:00:00Z", LastOutcome: "spill_cap"},
+		{Kind: "search_index", Name: "c", LastOk: "2026-12-10T10:30:00Z", LastOutcome: "ok"},
+	}
+	got := WithoutNames(in, false)
+	if len(got) != 2 || got[0].GetKind() != "search_index" || got[1].GetKind() != "warm_chain" {
+		t.Fatalf("entries = %v, want one per kind", got)
+	}
+	m := got[0]
+	if m.GetName() != "" || m.GetFailuresSinceStart() != 5 || m.GetConsecutiveFailures() != 3 || m.GetLastOk() != "2026-12-10T10:30:00Z" ||
+		m.GetLastFailure() != "2026-12-10T12:00:00Z" || m.GetLastOutcome() != "spill_cap" {
+		t.Errorf("merged = %v", m)
+	}
+	if len(in) != 4 || in[0].GetName() != "a" || in[0].GetFailuresSinceStart() != 2 {
+		t.Error("the source record was changed")
+	}
+}
+
+// A streak is per repository: two repositories failing once each merge to a streak of 1, so
+// the probe's 2-in-a-row rule does not fire; one repository with 2 merges to 2.
+func TestWithoutNamesStreakIsTheMaximum(t *testing.T) {
+	one := WithoutNames([]*basev1.BuildHealth{
+		{Kind: "search_index", Name: "a", FailuresSinceStart: 1, ConsecutiveFailures: 1},
+		{Kind: "search_index", Name: "b", FailuresSinceStart: 1, ConsecutiveFailures: 1},
+	}, false)
+	if len(one) != 1 || one[0].GetConsecutiveFailures() != 1 || one[0].GetFailuresSinceStart() != 2 {
+		t.Errorf("two repositories failing once: %v, want streak 1 and 2 failures", one)
+	}
+	two := WithoutNames([]*basev1.BuildHealth{
+		{Kind: "search_index", Name: "a", FailuresSinceStart: 2, ConsecutiveFailures: 2},
+		{Kind: "search_index", Name: "b", ConsecutiveFailures: 0},
+	}, false)
+	if len(two) != 1 || two[0].GetConsecutiveFailures() != 2 {
+		t.Errorf("one repository failing twice: %v, want streak 2", two)
 	}
 }

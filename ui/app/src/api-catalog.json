@@ -8,6 +8,20 @@
   },
   {
     "tag": "agent",
+    "name": "CancelDispatch",
+    "method": "POST",
+    "path": "/v1/agents/dispatch/{run_id}/cancel",
+    "description": "The peer's side of CancelRun, called by the gateway that dispatched the run: stops the\nrun this peer holds for that caller (found by the caller's person and caller_run_id),\nwhich then sends its partial patch, a cancelled event and done on its Dispatch stream.\nAnswers once the stop is asked for, not when it is done. NOT_FOUND (dispatch_not_found)\nwhen this peer holds no live run for that person and id: it ended already, or another\nperson dispatched it. Needs a signed-in admin of the network."
+  },
+  {
+    "tag": "agent",
+    "name": "CancelRun",
+    "method": "POST",
+    "path": "/v1/agents/runs/{id}/cancel",
+    "description": "Stops a run and ends it cancelled, keeping what it did: the answer so far and, for a run\non a peer, the partial patch (the diff of what the agent had written, marked partial).\nIt answers at once with the run as it is and stopping, true while the stop is under way\n(the run is still running); watch the run (WatchRun, or the stream of Run) for the\ncancelled state, which is the last event. A run that is already final (cancelled,\nfinished, failed or lost) comes back unchanged with stopping false, and a second request\nwhile the stop is under way answers stopping true and stops nothing twice. A run on a\npeer is stopped through the peer; if the peer does not answer within 15 seconds the call\nto it is closed, which stops the run there, and the run ends cancelled with no patch and\nan event that says so. Needs the rights of GetRun: an admin, or the person who started\nthe run; another person's run is NOT_FOUND (run_not_found), and so is one this gateway\nno longer runs and that is not final. UNAVAILABLE (no_run_table) when the server keeps\nno run table. A write: send an Idempotency-Key to repeat it safely."
+  },
+  {
+    "tag": "agent",
     "name": "Dispatch",
     "method": "POST",
     "path": "/v1/agents/dispatch",
@@ -47,7 +61,22 @@
     "name": "Run",
     "method": "POST",
     "path": "/v1/agents/{name}/runs",
-    "description": "Runs an agent and streams what it does: text as it comes, tool calls and their\nresults, usage, and one done event at the end (after an error event when it failed).\nPass name and prompt; dir, model, system and max_turns are optional. The agent may\nchange files in dir, as its sandbox allows. Server stream: the first message may\ntake a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an\nempty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an\nunknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;\nPERMISSION_DENIED on a public gateway or one that accepts remote clients and has no\nsigned-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit\ninstead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row\nhere follows it, and ends lost when the peer stops answering. The peer's refusals\ncome back with their status.",
+    "description": "Runs an agent and streams what it does: text as it comes, tool calls and their\nresults, usage, and one done event at the end (after an error event when it failed).\nPass name and prompt; dir, model, system and max_turns are optional. The agent may\nchange files in dir, as its sandbox allows. Server stream: the first message may\ntake a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an\nempty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an\nunknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;\nPERMISSION_DENIED on a public gateway or one that accepts remote clients and has no\nsigned-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit\ninstead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row\nhere follows it, and ends lost when the peer stops answering. The peer's refusals\ncome back with their status.\nThe first message is a state event with the run's id. A local run sends it once the\nagent has started, so a refused local run keeps its error status. A run on a peer\nsends it before the peer is dialled, so after the first state event, failures (no\nroute, a failed sign-in, a peer that declines) arrive as an error event: read the\nstream, not the status.",
+    "stream": true
+  },
+  {
+    "tag": "agent",
+    "name": "TestMCPServer",
+    "method": "POST",
+    "path": "/v1/agents/mcp-servers/{name}/test",
+    "description": "Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)\nand headers, runs initialize and tools/list, and answers with the tool count. A server\nthat does not answer is not an error of the call: ok is false and error says what the\nserver or the transport gave, with every header and env value masked. Bounded to 10\nseconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in\nagents.mcp.servers; PERMISSION_DENIED on a public gateway."
+  },
+  {
+    "tag": "agent",
+    "name": "WatchRun",
+    "method": "GET",
+    "path": "/v1/agents/runs/{id}/watch",
+    "description": "Streams the events of one run from the run table, in seq order: every event after\nafter_seq (0 for all), then each new one as it is recorded, then the end of the stream\nonce the run is in a final state and its last event, the state event to it, is sent.\nUse it to look at a run again after the call that started it ended (see keep_running\non RunRequest) and to continue where you left off: pass the seq of the last message\nyou have, or on REST send Last-Event-ID, which every message sets. The messages are\nthe table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and\nfull_bytes on the event set when a row was cut: a reattach may see cut text where the\nfirst connection saw the whole, and GetRun gives the whole answer and the diff. A run\nthat has ended replays and ends; after_seq at or past the last event gives an empty\nstream. On REST a comment line (\": heartbeat\") goes out every 15 seconds. NOT_FOUND\nfor an unknown run, one another person started (unless you are an admin) or one pruned;\nINVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run\ntable; otherwise the errors of ListRuns.",
     "stream": true
   },
   {
@@ -624,6 +653,20 @@
   },
   {
     "tag": "p2p",
+    "name": "LeaveNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}:leave",
+    "description": "Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves\nthe settings without the network, stops the network's node through the reload, then\ndeletes the key, log and psk files named by the saved settings (never by the request),\neach only when it is a regular file, not a link, under the node's data directory. A\nrepeat call after a crash removes what is left. It does not tell the admin: the admin\nrevokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the\nnetwork. A node that holds the network's CA key is refused unless `force` is set and\n`confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made\nagain. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong\nconfirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,\nreason path_refused, for a file that is a link, a directory or outside the data\ndirectory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node\ncould not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a\nnetwork the settings and the data directory do not hold."
+  },
+  {
+    "tag": "p2p",
+    "name": "ListJoinRequests",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/join-requests",
+    "description": "Lists the join requests waiting on this node (RFC 0051 section 7): a device that holds a\nlive invite and announced itself over the join protocol, with its peer ID, the name it\nchose (untrusted text), its device kind, the invite id and the six-digit compare code the\nadmin checks against the device's own screen. A request admits nothing: AdmitMember does,\nand clears the request. The list is in memory only (a restart empties it), at most 16 per\nnetwork, and an entry goes with its invite, 10 minutes after it arrived at the latest, or\nwhen the invite is revoked or the peer is admitted or revoked. Only a node that holds the\nnetwork's CA key serves the join protocol; on another node the list is empty. Errors:\nINVALID_ARGUMENT for an empty network; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "ListMembers",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/members",
@@ -652,10 +695,61 @@
   },
   {
     "tag": "p2p",
+    "name": "RevokeInvite",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/invites/{invite_id}:revoke",
+    "description": "Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses\nan admit under that id. The id goes into a set kept in memory and in a small file of ids\nbeside the log, written before the call answers; it is dropped at the invite's expiry\n(`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite\nlives). An id that is well formed and unknown is recorded and answers OK: the node stores\nno invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite\nentry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a\nwell-formed invite id; NOT_FOUND for a network this node does not run;\nRESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file\ncannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchJoinRequests",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/join-requests/watch",
+    "description": "Streams the join requests of one network: first the list ListJoinRequests gives, then the\nwhole list again each time a request arrives, is admitted, revoked or expires. It is\nevent driven, not polled. It never ends by itself; it ends when the caller goes away, or\nwith UNAVAILABLE, reason node_restarted, when the network's node is replaced. Over REST\nit is a server-sent event stream. Errors: as ListJoinRequests.",
+    "stream": true
+  },
+  {
+    "tag": "p2p",
     "name": "WatchPeers",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/peers/watch",
     "description": "Streams the peers connected in one network: first the list ListPeers gives, then the\nwhole list again each time a peer joins or leaves or one changes its name, addresses\nor direction. Latency alone does not send a message. The node compares once a second.\nIt never ends by itself; it ends when the caller goes away. Over REST it is a\nserver-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run.",
+    "stream": true
+  },
+  {
+    "tag": "p2p",
+    "name": "ListPhones",
+    "method": "GET",
+    "path": "/v1/phone/networks/{network}/phones",
+    "description": "Lists the phones connected to the phone link now. No side effects."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishDetail",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/details",
+    "description": "Answers a detail request: sends the detail (at most 64 KiB) to the phone that asked, or\ntells it the item cannot be shown. Errors: INVALID_ARGUMENT for an unknown request id or\nneither detail nor refused; RESOURCE_EXHAUSTED for a detail over 64 KiB."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishItems",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/items",
+    "description": "Replaces or updates the item table and tells every connected paired phone. With\nsnapshot set the table becomes exactly upserts; otherwise upserts are added or replaced\nand resolved_ids are removed. paired_peers is the whole list of phones the app has\npinned (peer ids only): a phone that is not on it is served nothing, an empty list\nserves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB\nis refused alone: the rest of the update is applied, the row is named in refused (reason\ntoo_large) and an older row with its id is removed. Errors:\nINVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;\nRESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a\nnetwork this node does not run; FAILED_PRECONDITION for a seq that is not newer."
+  },
+  {
+    "tag": "p2p",
+    "name": "ResolveAnswer",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/answers:resolve",
+    "description": "Tells the phone what the app did with an answer it verified, and keeps the result so a\nphone that sends the same answer again gets it without the app hearing of it twice. The\nresult is information for the phone only: the app's own state is the truth. Errors:\nINVALID_ARGUMENT for an unknown answer or a status that is not set."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchLink",
+    "method": "GET",
+    "path": "/v1/phone/networks/{network}/link/watch",
+    "description": "Streams what the app must act on: first a hello, then each detail a phone asks for and\neach signed answer a phone sends, as received. One app watches at a time: a second\ncall takes over and ends the first with ABORTED. It never ends by itself. Over REST it\nis a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run. It is a write for the gateway's rules (it takes\nthe link from the real app and hands the caller the phones' answers), so with sign-in\noff it needs the write token.",
     "stream": true
   },
   {
@@ -722,6 +816,13 @@
     "method": "GET",
     "path": "/v1/settings",
     "description": "Lists every setting of the gateway: the value in effect, the value the files give\nnow, its default, where it came from, and whether a change applies at once or after a\nrestart. Takes no input. Also says whether settings can be saved here (writable) and\nwhy not. A setting that holds a secret is shown as a fingerprint, never its value."
+  },
+  {
+    "tag": "settings",
+    "name": "RestartGateway",
+    "method": "POST",
+    "path": "/v1/settings/restart",
+    "description": "Restarts the gateway process so saved settings that wait for a restart take effect\n(atlas/rfc/0011). The answer is sent first. Then the gateway stops taking calls, lets\nthe calls in flight finish, closes the lake and the stores, and starts the same\nprogram again in the same process, so systemd, Docker, launchd and a background\n`ahto serve` keep tracking it. A second call while it restarts answers the same and\nrestarts once. Errors: FAILED_PRECONDITION on a public gateway, or where a restart\ncannot be done (the message says why); RESOURCE_EXHAUSTED within seconds of the start."
   },
   {
     "tag": "settings",

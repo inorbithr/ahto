@@ -14,21 +14,27 @@ import { ReadOnly, useAllowed } from "../notifications.tsx";
 import { kindOf } from "../sync.ts";
 import { HomeBoard } from "./home-board.tsx";
 import { DocsCallout } from "./home-panels.tsx";
-import { BTN_PRI, CARD, CHIP, LakeLoading, openAdd, useLake } from "./lake.tsx";
+import { homeGate, listedLake } from "../lake-data.ts";
+import { BTN_PRI, CARD, CHIP, LakeLoading, openAdd, useLake, useLakeLoad } from "./lake.tsx";
 
 /** A small public repository to try ahto on. */
 const EXAMPLE = "https://github.com/golang/example.git";
 
 export function HomePage() {
   const lake = useLake();
-  if (lake.error)
+  const load = useLakeLoad();
+  // The search card needs only the list of repositories, so it shows as soon as ListRepositories answers, while
+  // the per-repository reads (files, history, authors) still run; the numbers fill in when they are done (#1260).
+  const gate = homeGate({ failed: !!lake.error, listed: load?.listed !== undefined ? load.repos.length : null, read: lake.data ? lake.data.length : null });
+  if (gate === "failed")
     return (
       <div className="mx-auto w-full max-w-3xl px-6 py-10 max-sm:px-4">
-        <ReadFailed title="Could not read the lake" error={lake.error} retry={lake.reload} />
+        <ReadFailed title="Could not read the lake" error={lake.error ?? ""} retry={lake.reload} />
       </div>
     );
-  if (!lake.data) return <LakeLoading />;
-  return lake.data.length ? <HomeBoard repos={lake.data} /> : <Welcome />;
+  if (gate === "loading" || !load) return <LakeLoading />;
+  if (gate === "welcome") return <Welcome />;
+  return lake.data ? <HomeBoard repos={lake.data} /> : <HomeBoard repos={listedLake(load.repos)} early />;
 }
 
 // ── Welcome: the empty lake ─────────────────────────────────────────────────

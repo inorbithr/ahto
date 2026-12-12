@@ -73,6 +73,9 @@ type settingsList struct {
 	Writable       bool         `json:"writable"`
 	ReadOnlyReason string       `json:"read_only_reason"`
 	RestartNeeded  bool         `json:"restart_needed"`
+
+	CanRestart           bool   `json:"can_restart"`
+	RestartBlockedReason string `json:"restart_blocked_reason"`
 }
 
 func (l settingsList) get(key string) settingRow {
@@ -88,12 +91,19 @@ func (l settingsList) get(key string) settingRow {
 // and hands its router to check.
 func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 	t.Helper()
+	serveSettingsWith(t, nil, args, check)
+}
+
+// serveSettingsWith is serveSettings with the p2p server the gateway serves beside its own
+// services (nil: none), as `ahto serve` passes it.
+func serveSettingsWith(t *testing.T, net *p2p.Server, args []string, check func(h http.Handler)) {
+	t.Helper()
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
+			g, _, closeAll, err := gateway(ctx, cmd, nil, net)
 			if err != nil {
 				return err
 			}
@@ -109,7 +119,12 @@ func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 
 func call(t *testing.T, h http.Handler, method, body string, out any) int {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1/v1/settings", strings.NewReader(body))
+	return callPath(t, h, method, "/v1/settings", body, out)
+}
+
+func callPath(t *testing.T, h http.Handler, method, path, body string, out any) int {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1"+path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234" // httptest's default 192.0.2.1 is not loopback
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Ahto-Write", testWriteToken) // a write needs the token; harmless on reads
@@ -357,6 +372,10 @@ func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(EnvPrefix+"PUBLIC", tc.public)
 			t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", tc.remote)
+			if tc.remote != "" {
+				// allow_remote with sign-in off starts only with a write token (atlas/adr/0071).
+				t.Setenv(EnvPrefix+"PROTOCOL_WRITE_TOKEN", testWriteToken)
+			}
 			serveSettings(t, nil, func(h http.Handler) {
 				code, body := stats(h, "127.0.0.1:1234", path)
 				// This node has no p2p network, so a call that reaches the handler is
@@ -370,6 +389,49 @@ func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
 				_, info := stats(h, "127.0.0.1:1234", "/v1/base/info")
 				if got := strings.Contains(info, "GetNodeStats"); got != tc.denied {
 					t.Errorf("denied_rpcs names GetNodeStats = %v, want %v: %s", got, tc.denied, info)
+				}
+			})
+		})
+	}
+}
+
+// The phone link follows the p2p service's rule: with p2p.phone.enabled, no sign-in and a
+// public or remote-open gateway it is not served (denied_rpcs names it); a loopback-only
+// gateway serves it. The MCP tools come from the same protocol.rpcs policy (issue #1574).
+func TestPhoneLinkAccessWithoutSignIn(t *testing.T) {
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+	t.Setenv(EnvPrefix+"ENV", "development")
+	for _, tc := range []struct {
+		name, public, remote string
+		denied               bool
+	}{
+		{name: "loopback"},
+		{name: "public", public: "true", denied: true},
+		{name: "remote", remote: "true", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EnvPrefix+"PUBLIC", tc.public)
+			t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", tc.remote)
+			if tc.remote != "" {
+				t.Setenv(EnvPrefix+"PROTOCOL_WRITE_TOKEN", testWriteToken)
+			}
+			serveSettingsWith(t, p2p.NewServer(nil, nil).WithPhone(p2p.NewPhoneLink(nil)), nil, func(h http.Handler) {
+				var info map[string]any
+				if code := callPath(t, h, http.MethodGet, "/v1/base/info", "", &info); code != http.StatusOK {
+					t.Fatalf("info: %d", code)
+				}
+				raw, _ := json.Marshal(info["denied_rpcs"])
+				if got := strings.Contains(string(raw), "PhoneLinkService.ListPhones"); got != tc.denied {
+					t.Errorf("denied_rpcs names ListPhones = %v, want %v: %s", got, tc.denied, raw)
+				}
+				// A loopback caller reaches the rpc when it is served (the service answers that the
+				// network has no hub) and not when it is denied (no such route).
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/v1/phone/networks/acme/phones", nil)
+				req.RemoteAddr = "127.0.0.1:1234"
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if got := strings.Contains(rec.Body.String(), "hub") || strings.Contains(rec.Body.String(), "network"); got == tc.denied {
+					t.Errorf("ListPhones from loopback: %d %s, denied want %v", rec.Code, rec.Body.String(), tc.denied)
 				}
 			})
 		})
@@ -435,6 +497,28 @@ func TestAwaitWarm(t *testing.T) {
 	cancel()
 	if awaitWarm(stopped, open, time.Minute) {
 		t.Fatal("stopped while waiting: should not listen")
+	}
+}
+
+// TestAwaitWarmWaitsForWarmed: with a bound, awaitWarm holds until Warmed closes and then
+// listens, well before the bound.
+func TestAwaitWarmWaitsForWarmed(t *testing.T) {
+	warmed := make(chan struct{})
+	got := make(chan bool, 1)
+	go func() { got <- awaitWarm(t.Context(), warmed, time.Minute) }()
+	select {
+	case <-got:
+		t.Fatal("returned before the heads were loaded")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(warmed)
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("warmed: should listen")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not return after Warmed closed")
 	}
 }
 
@@ -578,5 +662,33 @@ func TestSetGoMemoryLimit(t *testing.T) {
 	setGoMemoryLimit(l, 10*gib, false, set)
 	if want := l.GoMemoryLimit(10 * gib); got != want || got <= 0 || got >= 10*gib {
 		t.Fatalf("limit = %d, want %d under the host's 10 GiB", got, want)
+	}
+}
+
+// The settings admin check counts a signed-in person who is admin network-wide, and nobody
+// else: not a repository-scoped admin (Standing says admin=false for it), not a caller
+// with no session, and not identity off, where Standing says no person and admin (#1294).
+func TestSettingsAdminIsNetworkWideOnly(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		person string
+		admin  bool
+		err    error
+		want   bool
+	}{
+		{"network admin", "ana", true, nil, true},
+		{"repository-scoped admin", "bo", false, nil, false},
+		{"identity off", "", true, nil, false},
+		{"no session", "", false, errors.New("no session"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := adminFrom(func(context.Context) (string, bool, error) { return c.person, c.admin, c.err })(t.Context())
+			if got != c.want {
+				t.Errorf("admin = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if adminOf(nil) != nil {
+		t.Error("without sign-in the check must be nil")
 	}
 }

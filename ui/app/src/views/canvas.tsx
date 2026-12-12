@@ -137,7 +137,7 @@ import {
   type Sym,
   type View,
 } from "../code-graph.ts";
-import { getInfo, useLoad } from "../api.ts";
+import { getInfo, useLoad, readError } from "../api.ts";
 import { boardKeys, oneLine } from "../format.ts";
 import { fileLang } from "../code-highlight.ts";
 import { formatCode } from "../code-route.ts";
@@ -464,7 +464,7 @@ function CodeBoard({ here }: { here: At }) {
       if (r.truncated && limit >= ROWS) setCut(true);
       return r.rows;
     } catch (e) {
-      setFault(e instanceof Error ? e.message : String(e));
+      setFault(readError(e));
       return null;
     } finally {
       setBusy((n) => n - 1);
@@ -738,7 +738,7 @@ function CodeBoard({ here }: { here: At }) {
           const dirs = t.entries.filter((e) => e.kind === "tree").map((e) => e.path);
           items = items.concat(folderItems(files, dirs, DIG_FILES));
         } catch (e) {
-          setFault(e instanceof Error ? e.message : String(e));
+          setFault(readError(e));
         } finally {
           setBusy((n) => n - 1);
         }
@@ -1157,6 +1157,7 @@ function CodeBoard({ here }: { here: At }) {
           keys={() => setKeysOpen((o) => !o)}
           full={full}
           toggleFull={toggleFull}
+          busy={busy > 0}
         />
 
         {helperOn && selItem ? (
@@ -1220,11 +1221,7 @@ function CodeBoard({ here }: { here: At }) {
             {noParseText(none, cache.current.langs, true)}
           </div>
         ) : null}
-        {busy > 0 ? (
-          <div className={cn(GLASS, "text-muted-foreground pointer-events-none absolute top-3 right-3 flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px]")}>
-            <LoaderCircle className="size-3.5 animate-spin" /> Reading the lake
-          </div>
-        ) : null}
+        {busy > 0 ? <ReadingPill className="absolute top-3 right-3 max-md:hidden" /> : null}
 
         {!board.items.length ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
@@ -1507,6 +1504,7 @@ function Toolbar({
   keys,
   full,
   toggleFull,
+  busy,
 }: {
   here: At;
   onAdd: (items: BoardItem[]) => void;
@@ -1527,6 +1525,8 @@ function Toolbar({
   keys: () => void;
   full: boolean;
   toggleFull: () => void;
+  /** Reading the lake: at a phone's width the status is a line of the toolbar, not a corner over the search box. */
+  busy: boolean;
 }) {
   const next = labels.get(pos.cur + 1);
   const [sure, setSure] = useState(false);
@@ -1626,6 +1626,16 @@ function Toolbar({
           </button>
         ) : null}
       </div>
+      {busy ? <ReadingPill className="md:hidden" /> : null}
+    </div>
+  );
+}
+
+/** The "Reading the lake" status: a corner of the board from md up, a line of the toolbar below it. */
+function ReadingPill({ className }: { className: string }) {
+  return (
+    <div className={cn(GLASS, "text-muted-foreground pointer-events-none flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px]", className)}>
+      <LoaderCircle className="size-3.5 animate-spin" /> Reading the lake
     </div>
   );
 }
@@ -1696,7 +1706,7 @@ function AddBox({ here, onAdd, onBoard }: { here: At; onAdd: (items: BoardItem[]
           }}
           placeholder="Add a file or folder…"
           aria-label="Add a file or folder"
-          className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[12.5px] outline-none"
+          className="placeholder:text-muted-foreground min-w-0 flex-1 self-stretch bg-transparent text-[12.5px] outline-none"
         />
       </label>
       {open && hits ? (

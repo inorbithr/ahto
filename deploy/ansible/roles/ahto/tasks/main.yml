@@ -21,7 +21,7 @@
     update_cache: true
   when: ahto_caddy_repo_result is changed  # noqa: no-handler
 
-- name: Install packages (apt-get install caddy ufw git time python3 jq)
+- name: Install packages (apt-get install caddy ufw git time python3 jq curl)
   ansible.builtin.apt:
     name: "{{ ahto_packages }}"
     state: present

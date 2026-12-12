@@ -20,6 +20,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // Group is a running authority group whose FSM is a membership log.
@@ -32,6 +33,7 @@ type Group struct {
 	closed         sync.Once
 	renewing       atomic.Pointer[renewer]
 	checkpointing  atomic.Pointer[checkpointer]
+	openRequests   atomic.Pointer[func() bool] // true while a request waits for log time; see Tick
 	founding       atomic.Pointer[p2p.LogV2]
 }
 
@@ -66,7 +68,7 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 		return nil, errors.Join(err, g.Close())
 	}
 	g.stop, g.done = make(chan struct{}), make(chan struct{})
-	go g.run(conf.HeartbeatTimeout)
+	safego.Go("p2p group", func() { g.run(conf.HeartbeatTimeout) })
 	return g, nil
 }
 
@@ -98,6 +100,30 @@ func (g *Group) Checkpoints(key crypto.Signer, every uint64) {
 		return
 	}
 	g.checkpointing.Store(&checkpointer{key: key, every: every})
+}
+
+// TickEvery is how long the log may go with no entry while a request is open before the leader
+// that holds the CA key appends a checkpoint, so log time keeps moving and an open request
+// expires (RFC 0050, Phase 2 step 1). It is the existing checkpoint cadence with one more
+// reason to run, not a second ticker.
+const TickEvery = 15 * time.Minute
+
+// OpenRequests sets open, which says whether a request is open: while it is, run appends a
+// checkpoint when the newest entry is TickEvery old, whatever Checkpoints' count says. It
+// does nothing on a node with no checkpointer. No request kind exists in the log yet, so
+// nothing sets it.
+func (g *Group) OpenRequests(open func() bool) {
+	if open == nil {
+		g.openRequests.Store(nil)
+		return
+	}
+	g.openRequests.Store(&open)
+}
+
+// tickDue says whether the log has been quiet for TickEvery while a request is open.
+func (g *Group) tickDue(now time.Time) bool {
+	open := g.openRequests.Load()
+	return open != nil && (*open)() && now.Sub(g.log.LastTime()) >= TickEvery
 }
 
 // Checkpoint appends one CA-signed checkpoint entry, signed with key, to the group's log, on
@@ -166,7 +192,7 @@ func (g *Group) run(every time.Duration) {
 			if r := g.renewing.Load(); r != nil {
 				_ = g.renew(r, c, snap.CertStale())
 			}
-			if cp := g.checkpointing.Load(); cp != nil && g.log.CheckpointAge() >= cp.every {
+			if cp := g.checkpointing.Load(); cp != nil && (g.log.CheckpointAge() >= cp.every || g.tickDue(time.Now())) {
 				_ = g.Checkpoint(cp.key, cosignWait)
 			}
 		}
@@ -316,7 +342,7 @@ func (g *Group) commit(raw []byte, timeout time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", p2p.ErrBadEntry, err)
 	}
-	if e.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {
+	if p2p.TimeAhead(e.Time) {
 		return fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, e.Time, p2p.WallSkew)
 	}
 	f := g.Apply(raw, timeout)

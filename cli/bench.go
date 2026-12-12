@@ -332,17 +332,12 @@ func benchSync(ctx context.Context, cmd *ucli.Command, cfg Settings, raw string)
 	view := newCrawlView(cmd.Root().ErrWriter)
 	defer view.close()
 	o.Progress = view.report
-	res, err := syncer.Run(ctx, l, in, o, syncer.RefreshOptions{Progress: view.report}, log.Logger)
+	_, row, err := syncer.RunRow(ctx, l, in, o, syncer.RefreshOptions{Progress: view.report}, log.Logger)
 	if err != nil {
 		return cfg, lake.RepositoryRow{}, fmt.Errorf("syncing %s: %w", raw, err)
 	}
 	view.close()
-	c, err := crawl.LoadCatalog(l)
-	if err != nil {
-		return cfg, lake.RepositoryRow{}, err
-	}
-	row, err := c.Find(res.RepoID)
-	return cfg, row, err
+	return cfg, row, nil
 }
 
 // benchHead is the commit at the head of row's default branch, as the query engine reads
@@ -381,7 +376,10 @@ func serveLocal(ctx context.Context, cmd *ucli.Command) (url, token string, stop
 		closeAll()
 		return "", "", nil, err
 	}
-	start()
+	if !awaitWarm(ctx, start(), stdioWarmWait) { // the bench calls at once: wait for the heads
+		closeAll()
+		return "", "", nil, ctx.Err()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- protocol.ServeListener(ctx, g, lis) }()

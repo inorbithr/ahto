@@ -163,9 +163,12 @@ logs read the same and `admin` and `member` keep their meaning:
 |---|---|
 | `network.admin` | everything; the role `admin` |
 | `read` | every read, and its own sessions and credentials; the role `member` |
+| `network.read` | the four P2P listing calls: `ListNetworks`, `GetSelf`, `ListPeers`, `ListMembers` (see below) |
 | `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
 | `source.write` | adding and syncing repositories, sync schedules, adding a function, the advisory and version syncs (see below) |
 | `runs.dispatch` | starting agent runs and calling a wasm function; reading the runs it started (see below) |
+
+`network.read` is a read grant of its own, not part of `read`: `GetSelf` and `ListPeers` show peer and listen addresses, which say where a node is. It meets only those four calls (or `network.admin`); every P2P call that changes anything, `WatchPeers`, and `GetMemberAt` stay admin only. `--agent-role network` gives `read` and `network.read`. A node older than this one reads the bit as no grant and not admin, so the credential holds only `read` there.
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
@@ -185,6 +188,17 @@ that. Two guards stay in force under the grant: a folder on the server is refuse
 accepts remote clients (`protocol.allow_remote`), and a function's fetch follows no redirect to
 another host. A grant on a repository glob holds for the calls that name a repository (sync, schedule),
 not for adding one.
+
+`tasks.write` can be given on a repository: with `resource` set to a glob of repository
+identity keys, it covers the tasks of the matching repositories only. A write counts when every
+task it touches (the task named, the one it moves to, its parent, the repository it sets) belongs
+to a repository the glob matches; the task's repository is read from the task, not from the
+request. A task with no repository, or one that is unknown, needs the network-wide grant.
+
+A grant can end: `ttl` on `/roles/grant` (up to 365 days, never for `network.admin`) gives it an
+`expires_at`, and the grant stops counting then, on every node, with no revoke. The first such
+grant writes `KindMinReader 7` to the log, so a node older than that authorizes nothing until it
+is upgraded (never more than the grant gave).
 
 Give an agent's person task writes with `POST /v1/identity/roles/grant` and
 `{"principal_id": "...", "grants": ["read", "tasks.write"]}`, or invite it with the same

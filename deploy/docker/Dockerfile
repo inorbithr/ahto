@@ -2,7 +2,7 @@
 #
 #   docker buildx build -f deploy/docker/Dockerfile --build-arg AHTO_VERSION=v0.1.8 -t ahto .
 #   mise run docker:build            # the same, for this machine's architecture
-#   docker run --rm -p 127.0.0.1:8080:8080 -v ahto-data:/data ahto
+#   docker run --rm -p 127.0.0.1:8080:8080 -v ahto-data:/data ahto   # tini is PID 1, no --init needed
 #
 # Not ci/Dockerfile: that one is the CI job's tool image. The context is the repository root
 # (deploy/docker/Dockerfile.dockerignore keeps .git, packages and build output out of it).
@@ -27,10 +27,10 @@ COPY docs /src/docs
 RUN pnpm build && test -f dist/index.html
 
 # The binary: the same Go image, packages and build script as the Linux release.
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
-# mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh
-# fails when it is not linked. git is for scripts/version.sh, which AHTO_VERSION replaces.
-RUN apk add --no-cache build-base git mimalloc-dev
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
+# mimalloc2-dev is pinned by name and version: plain mimalloc-dev follows the Alpine release and
+# became mimalloc v3 in Alpine 3.25 (see scripts/build-linux.sh). build.sh fails when it is not linked. git is for scripts/version.sh, which AHTO_VERSION replaces.
+RUN apk add --no-cache build-base git mimalloc2-dev=2.5.2-r0
 ARG AHTO_VERSION=dev
 ENV AHTO_VERSION=${AHTO_VERSION} AHTO_STATIC=1 AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a
 WORKDIR /src
@@ -53,7 +53,10 @@ LABEL org.opencontainers.image.title="ahto" \
 	org.opencontainers.image.documentation="https://github.com/inorbithr/ahto/blob/main/docs/getting-started.md" \
 	org.opencontainers.image.licenses="Apache-2.0" \
 	org.opencontainers.image.version="${AHTO_VERSION}"
-RUN apk add --no-cache git ca-certificates \
+# tini is PID 1 (see ENTRYPOINT): it reaps zombies (the git processes a crawl starts and an
+# orphan leaves) and forwards SIGTERM and SIGINT to ahto. Pinned to the version Alpine 3.22
+# ships; apk checks the package signature and checksum. It is /sbin/tini.
+RUN apk add --no-cache git ca-certificates tini=0.19.0-r3 \
 	&& addgroup -S -g 10001 ahto \
 	&& adduser -S -u 10001 -G ahto -h /data -s /sbin/nologin ahto \
 	&& install -d -o ahto -g ahto /data
@@ -78,10 +81,11 @@ USER ahto
 WORKDIR /data
 VOLUME /data
 EXPOSE 8080
-# /healthz answers when the process is up (src/protocol/http.go); busybox wget is in Alpine.
+# /healthz answers when the process is up (src/protocol/http.go), at once after a start: the port opens
+# before the heads are loaded and /readyz says 503 until they are. busybox wget is in Alpine.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=150s --retries=3 \
 	CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
-ENTRYPOINT ["ahto"]
+ENTRYPOINT ["/sbin/tini", "--", "ahto"]
 CMD ["serve", "--listen", "0.0.0.0:8080"]
 
 # Target release (no compiler, no emulation, a minute): the Linux archive a release already

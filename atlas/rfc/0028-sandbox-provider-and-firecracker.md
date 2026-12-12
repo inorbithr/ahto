@@ -730,3 +730,97 @@ On macOS (no KVM): the unit tests for each check, built on files the test makes,
 `TestDoctor` pass; `Preflight` reports "not available on darwin" and no problem.
 `GOOS=linux go vet` of the package and its tests is clean. Not proven live: a run on a Linux
 host with and without KVM (the live Firecracker tests need one).
+
+## TestLiveHost flake: show the host's log (2026-12-09, issue 1310)
+
+Asked: find why "firecracker root tests" sometimes fails in TestLiveHost / TestLiveHostGateway
+with "the sandbox host could not create the sandbox (error TPAAUSTB in its log)".
+
+Found: run 48183678080 (PR 1307, head 20c142c2, 2026-12-08). The gateway's first Create failed
+1.48s into the gateway run; the same check passed on the next head and on two other PRs, and
+PR 1307 did not touch the sandbox host. The error text is by design: `Host.shown` keeps the
+backend's error (paths, jailer and Firecracker output) in the host's log and gives the gateway
+only an id. The test collects that log in `syncBuf` but printed it only when it asserted on it
+after a successful run, so on this failure the CI log has the id and nothing to look it up in.
+The cause cannot be found from the CI log. Not ruled out: a leftover socket, tap or cgroup from
+the test before it, jailer readiness timing, runner limits.
+
+Decided: no retry, skip or longer timeout. When TestLiveHost fails for any reason, it now prints
+the host's log (after the host has stopped), so the next failure names its cause.
+
+Built: a cleanup in `live_host_linux_test.go`. Not proven live (needs a KVM host and the flake).
+
+## Update 2026-12-10: a cap on all guests together (issue #1465)
+
+Asked: the host capped each guest (memory.max = guest RAM + 128 MiB, cpu.max, pids.max 64) but
+set no limit on the parent group, so up to 64 guests of 512 MiB (32 GiB and overhead) could run
+with no total cap.
+
+Found: `claim` in provider_linux.go made the parent group and wrote nothing to it; the host
+takes its configuration from `ahto sandbox host` flags, not from the gateway's settings. Two
+places computed a guest's memory.max (the jailer command and, now, the admission check); both
+use `guestLimitMiB`.
+
+Decided: two flags of the host, `--parent-memory-mib` (default 2048) and `--parent-pids`
+(default 256), and no gateway setting. The security read (2026-12-10) found the first draft's
+setting never reached a host started by hand with sudo (the gateway only connects to its
+socket, `NewRemote`); two sources would disagree, so the flags are the one source. The host
+writes them to the parent's memory.max and pids.max at start. `reserve` refuses a sandbox whose
+memory.max would take the sum of the running guests' over the memory cap, or whose pids.max (64
+each) would take the sum over the pids cap, with the reason `sandbox_host_full` carried over the
+host socket (`hostReply.Reason`) and returned by the agent as ResourceExhausted with an
+ErrorInfo. A refusal beats an out-of-memory kill. The host refuses to start when a cap is under
+one default guest (640 MiB; 64 pids) and refuses an existing `--parent-cgroup` that holds
+processes or a group below it with no jail of the same name under the host's jails folder
+(cgroupfs holds no marker file; the jail is ahto's own proof that it made the group). Decided
+2026-12-10 after the security delta check: a foreign group whose children merely have sandbox-id
+shaped names (`burstable`, `besteffort`) was accepted, and Sweep killed and removed each child.
+The check now runs after the cgroup lock is taken, so the group cannot change before the limits
+are written. An existing group with no group below it is accepted (nothing for Sweep to kill;
+what a host that died after its sandboxes ended leaves); Close removes it when empty. Sweep
+killing by name alone predates this change; it now reaches only groups ahto can prove it made.
+On real cgroupfs `tidy` removes no limit file and resets no limit: the group's rmdir succeeds
+only when it has no process and no child. The byte math is int64. The default allows three default guests where 64 were allowed
+before; the largest guest never fits by default (docs/agents.md, docs/releases/README.md). No
+reload: the host reads its flags once.
+RFC 0030's run-lifecycle design (PR #1464) owns the wider lifecycle and is not edited here.
+
+Built: parentcap.go (`guestLimitMiB`, `checkParentCaps`, `admit`, `checkParentGroup`, `writeParentLimits`), the Config fields and
+validation, the flags, the reason mapping in src/agent/sandboxed.go, docs/agents.md. Tests run on
+the Mac against a fake cgroup directory; not proven on a live host.
+
+## Update 2026-12-11: the jail check waits for the VMM to exec (study 0070)
+
+With `--new-pid-ns` the jailer's parent exits while its child may not yet have chrooted, dropped its ids and exec'd, so the check in `boot` once saw the jailer, root, and refused (run 48717213476). `jailPID` now waits (5 ms steps, bounded by the boot context and 2 s) until the cgroup's one process runs the jail's Firecracker file, then requires all four uids and gids to be the jail's id and the supplementary groups empty or only that id; a mismatch of the running VMM refuses at once and the jail is destroyed; two processes are refused; the deadline error names the exe last seen. TestLive repeats create and destroy 20 times. Built: jail_linux.go (`jailPID`, `jailLook`, `procExe`, `procStatus`, `procRoot`). Not proven live. The decision is ADR 0077.
+
+## Update 2026-12-11: follow-ups to #1475 (sandbox exec)
+
+Asked: four loose ends after #1475. Found and decided, each with its test:
+
+- The live host tests could skip unseen. `sandbox.yml` checked only TestLive and TestLiveHost.
+  It now runs `scripts/sandbox-live-check.sh` on the root run's log: TestLive, TestLiveHost,
+  TestLiveHostParentCap and TestLiveHostKilledSweep must print a top-level PASS, and a SKIP or a
+  missing line fails the job. TestLiveHostCapGateway is the child TestLiveHostParentCap starts as
+  the user, so run alone it skips by design; its PASS is the one the parent echoes into the log
+  (an indented line), and only that one is required. Proved by `sandbox-live-check-test.sh`
+  (task `sandbox:live-check:test`, in ci/checks.json) on fixture logs. Not proven: a run on the
+  Linux runner (the firecracker root tests of this PR's checks are the first).
+- `killAll` ignored a failed cgroup.kill write. It now returns that error, then waits at most
+  `killWait` for the parent group to empty (`cgroup2.WaitEmpty`, the helper Kill uses) and returns
+  an error when a process is left. `shutdownWithin` logs it and its returned error says the kill
+  failed instead of "killed". A group that is gone is a clean stop. Tests:
+  `TestKillAllReportsWhatFailed` (plain files for cgroupfs, no root) and the stop test
+  `TestHostStopGivesUpAtTheBound` with a failing backend kill.
+- The disk bound was checked in `create`, before `reserve` took its lock, so two creates could
+  both pass. The check is now `host.admitDiskLocked`, called by `reserve` under `h.mu`, and
+  counts each live guest's whole work disk (its `workMiB`, not the blocks written so far; a guest
+  still booting has written none). `admitDisk` is gone (one implementation). Tests:
+  `TestReserveDiskBoundHoldsUnderConcurrency` (two concurrent reserves, small bound: one
+  admitted) and `TestReserveAdmitsDisk`.
+- `$/.github/workflows/windows.yml` in `release.yml` was NOT changed: ADR 0008 (Note 2026-12-03)
+  records it as the deliberate self-repository form GitHub added on 2026-07-30, chosen because
+  zizmor flags the `./` form; it is not a typo, and releases using it passed on 2026-12-11. The
+  stale `go get go@1.27.4` line of atlas/roles/go-engineer.md now reads 1.27.5, the pin in
+  mise.toml (go.mod says `go 1.27`).
+
+The root-cause study is atlas/studies/0068.

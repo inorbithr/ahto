@@ -180,7 +180,7 @@ func (a *Analysis) Grade() (grade, reason string) {
 		switch {
 		case f.Aside != "":
 			// set aside: listed on request, not counted
-		case f.Kind == KindDangerous:
+		case !IsGradedKind(f.Kind):
 			dangerous++
 		case f.Graded():
 			graded = append(graded, f)
@@ -290,11 +290,24 @@ type FindingFilter struct {
 	Query                            string   // words, all of which are in the package, ids or summary
 	Kinds                            []string // these kinds of finding only; empty for all
 	Aside                            bool     // the findings set aside (in tests, examples) instead of the product's
+	AsideReason                      string   // with Aside: only the findings set aside for this reason (Finding.Aside); empty for all
 }
 
 // KeepKind says whether f is of a kind ff asks for.
 func (ff FindingFilter) KeepKind(f *Finding) bool {
 	return len(ff.Kinds) == 0 || slices.Contains(ff.Kinds, f.Kind)
+}
+
+// AsideByReason counts the findings set aside, by Finding.aside: the one rule the gateway's
+// posture and `ahto security posture` share, so their split cannot differ (#1425).
+func AsideByReason(fs []Finding) map[string]int {
+	by := map[string]int{}
+	for i := range fs {
+		if r := fs[i].Aside; r != "" {
+			by[r]++
+		}
+	}
+	return by
 }
 
 // Fixable says whether a fix is known: a fixed version, or a fixed commit.
@@ -316,9 +329,23 @@ func (f *Finding) Key() string {
 	return f.Kind + ":" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version
 }
 
+// ShownAside says whether a finding set aside is listed in the default list too: a
+// dangerous call its author suppressed with a comment or marked reviewed, of severity high
+// or critical (ADR 0072). An author can lower their own count with comments, so such a call
+// shows with its aside kind and reason; it stays out of the counts and the grade (Graded).
+// Only a kind that is not graded can be shown: a graded finding set aside is never in the
+// default list, which is what keeps ListFindings' graded view equal to GetPosture's counts.
+func (f *Finding) ShownAside() bool {
+	return !IsGradedKind(f.Kind) && (f.Aside == AsideSuppressedInCode || f.Aside == AsideReviewed) &&
+		advisory.SeverityRank(f.Severity) >= advisory.SeverityRank("high")
+}
+
 // Keep says whether f passes.
 func (ff FindingFilter) Keep(f *Finding) bool {
-	if (f.Aside != "") != ff.Aside {
+	if (f.Aside != "") != ff.Aside && (ff.Aside || !f.ShownAside()) {
+		return false
+	}
+	if ff.Aside && ff.AsideReason != "" && f.Aside != ff.AsideReason {
 		return false
 	}
 	if ff.SeverityMin != "" && advisory.SeverityRank(f.Severity) < advisory.SeverityRank(ff.SeverityMin) {

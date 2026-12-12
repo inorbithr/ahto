@@ -22,6 +22,7 @@ on:
       - "src/internal/words/**"
       - "entrypoint/guest/**"
       - "scripts/sandbox-image.sh"
+      - "scripts/sandbox-live-check.sh"
       - "scripts/sandbox-npm/**"
       - "go.mod"
       - "go.sum"
@@ -40,6 +41,7 @@ on:
       - "src/internal/words/**"
       - "entrypoint/guest/**"
       - "scripts/sandbox-image.sh"
+      - "scripts/sandbox-live-check.sh"
       - "scripts/sandbox-npm/**"
       - "go.mod"
       - "go.sum"
@@ -120,15 +122,9 @@ jobs:
           set -o pipefail
           sudo env AHTO_FIRECRACKER_LIVE=1 "AHTO_FIRECRACKER_IMAGE=$IMAGE_DIR" "$TEST_BIN" -test.v -test.count=1 -test.timeout=20m |
             tee "$RUNNER_TEMP/root.log"
-          # A root test that skipped proved nothing. TestLiveHostGateway is the child that
-          # TestLiveHost starts; run alone it skips by design.
-          for t in TestLive TestLiveHost; do
-            grep -q -- "^--- PASS: $t " "$RUNNER_TEMP/root.log" || { echo "::error::$t did not pass"; exit 1; }
-          done
-          if grep -E -- '^\s*--- SKIP: (TestLive|TestLiveHost) ' "$RUNNER_TEMP/root.log"; then
-            echo "::error::a root test skipped"
-            exit 1
-          fi
+          # A root test that skipped or is missing proved nothing: the five live tests must each
+          # pass (scripts/sandbox-live-check.sh, proved by its -test.sh).
+          "$GITHUB_WORKSPACE/scripts/sandbox-live-check.sh" "$RUNNER_TEMP/root.log"
       # As the runner user, with no live env: the tests that skip as root (the squatter
       # must not be root) run here.
       - name: non-root tests

@@ -19,6 +19,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // Job states.
@@ -227,7 +228,7 @@ func (y *Syncer) LocalRoots() []string {
 // Start runs the jobs and the schedule until Close.
 func (y *Syncer) Start() {
 	y.wg.Add(2)
-	go func() {
+	safego.Go("syncer jobs", func() {
 		defer y.wg.Done()
 		for {
 			select {
@@ -237,18 +238,18 @@ func (y *Syncer) Start() {
 				y.run(id)
 			}
 		}
-	}()
-	go func() {
+	})
+	safego.Go("syncer schedule", func() {
 		defer y.wg.Done()
 		y.tick(time.Now())
 		tick.Every(y.ctx, y.opt.Tick, func(context.Context) { y.tick(time.Now()) })
-	}()
+	})
 	if y.opt.Watch > 0 {
 		y.wg.Add(1)
-		go func() {
+		safego.Go("syncer folder watch", func() {
 			defer y.wg.Done()
 			y.watchFolders()
-		}()
+		})
 	}
 }
 

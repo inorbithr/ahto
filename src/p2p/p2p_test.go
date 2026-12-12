@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ func off() *bool { f := false; return &f }
 
 // testSettings is a node in its own directory that listens on loopback only, with NAT
 // help off so nothing leaves the machine.
-func testSettings(t *testing.T, mode string) Settings {
+func testSettings(t testing.TB, mode string) Settings {
 	t.Helper()
 	s := Settings{Enabled: true, Mode: mode, Dir: t.TempDir(), NAT: NAT{PortMap: off(), AutoNAT: off(), HolePunching: off()}}
 	if mode == ModeServer {
@@ -33,7 +34,7 @@ func testSettings(t *testing.T, mode string) Settings {
 	return s
 }
 
-func keyFor(t *testing.T, s Settings) peer.ID {
+func keyFor(t testing.TB, s Settings) peer.ID {
 	t.Helper()
 	_, id, err := LoadKey(s.KeyPath(Network{ID: "acme", KeyFile: "acme.key"}), true)
 	if err != nil {
@@ -42,7 +43,7 @@ func keyFor(t *testing.T, s Settings) peer.ID {
 	return id
 }
 
-func start(t *testing.T, s Settings, n Network) *Node {
+func start(t testing.TB, s Settings, n Network) *Node {
 	t.Helper()
 	s.Networks = []Network{n}
 	s.SetDefaults()
@@ -192,7 +193,7 @@ func TestSettings(t *testing.T) {
 	var s Settings
 	s.Networks = []Network{{ID: "acme"}}
 	s.SetDefaults()
-	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService ||
+	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService != RelayOff ||
 		s.Limits.MaxPeers != 200 || s.Limits.MaxConnsPerIP != 8 || s.Networks[0].Admission != AdmitList ||
 		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" || s.AuthorityDir(s.Networks[0]) != "/data/ahto/p2p/acme.authority" {
 		t.Errorf("defaults %+v", s)
@@ -213,7 +214,7 @@ func TestSettings(t *testing.T) {
 		field  string
 	}{
 		{func(s *Settings) { s.Mode = "peer" }, "p2p.mode"},
-		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = true }, "p2p.nat.relay_service"},
+		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = RelayOn }, "p2p.nat.relay_service"},
 		{func(s *Settings) { s.Listen = []string{"0.0.0.0:4100"} }, "p2p.listen[0]"},
 		{func(s *Settings) { s.Networks[0].ID = "Acme Corp" }, "p2p.networks[0].id"},
 		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks[1].id"},
@@ -457,5 +458,48 @@ func TestLoadKeyCreatesOwnerOnly(t *testing.T) {
 	}
 	if _, _, err := LoadKey(path, false); err == nil {
 		t.Fatal("a key file others can read was loaded")
+	}
+}
+
+// A node made from an in-memory key has that key's peer id and never touches the key path:
+// the directory is missing, so a read or a write would fail or show.
+func TestNewWithKeyInMemory(t *testing.T) {
+	k, _, err := crypto.GenerateEd25519Key(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := peer.IDFromPrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := testSettings(t, ModeClient)
+	s.Dir = filepath.Join(t.TempDir(), "missing", "never-made")
+	n := Network{ID: "acme"}
+	s.Networks = []Network{n}
+	s.SetDefaults()
+	nd, err := NewWithKey(s, s.Networks[0], k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nd.Close() })
+	if nd.ID() != want {
+		t.Fatalf("id %s, want %s", nd.ID(), want)
+	}
+	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
+		t.Fatalf("the node dir was touched: %v", err)
+	}
+}
+
+func TestNewWithKeyRefusesOtherTypes(t *testing.T) {
+	s := testSettings(t, ModeClient)
+	n := Network{ID: "acme"}
+	k, _, err := crypto.GenerateECDSAKeyPair(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]crypto.PrivKey{"ecdsa": k, "nil": nil} {
+		if _, err := NewWithKey(s, n, key); err == nil || !strings.Contains(err.Error(), "not ed25519") {
+			t.Errorf("%s: err = %v, want not ed25519", name, err)
+		}
 	}
 }

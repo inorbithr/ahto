@@ -39,7 +39,7 @@ test("one `* ` paragraph is a list in the body, not a squash", () => {
 });
 
 test("pull request links only for GitHub repositories", () => {
-  assert.equal(pullRequestUrl("github.com/peerdns/peerd", 39), "https://github.com/peerdns/peerd/pull/39");
+  assert.equal(pullRequestUrl("github.com/examplecorp/ledgerd", 39), "https://github.com/examplecorp/ledgerd/pull/39");
   assert.equal(pullRequestUrl("gitlab.com/a/b", 1), null);
 });
 

@@ -124,6 +124,74 @@ export const unserved = (e: unknown) => /no route matches|no rpc has the name|ha
 export const serverText = (e: unknown) =>
   (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "").replace(/^invalid: /, "");
 
+/** The `ErrorInfo` of a refused write (google.rpc.ErrorInfo, domain "ahto", src/protocol/reason.go): its `reason`, or "" when
+ *  the failure has none (an older gateway, another domain, any other refusal). The page keys on this, never on the message. */
+export function errorReason(e: unknown): string {
+  if (!(e instanceof ApiError)) return "";
+  for (const d of e.details as Record<string, unknown>[]) {
+    if (d && typeof d === "object" && typeof d["@type"] === "string" && d["@type"].endsWith("google.rpc.ErrorInfo") && d.domain === "ahto" && typeof d.reason === "string") return d.reason;
+  }
+  return "";
+}
+
+/** The one mapping from a refusal's reason to words (docs/gateway.md, "A refused write"): the cause and the next step. */
+const REFUSALS: ReadonlyMap<string, string> = new Map(Object.entries({
+  folder_on_remote:
+    "A folder can be added only on the machine the gateway runs on, and only while it does not accept remote clients (protocol.allow_remote): it would be read on the server's disk. Add a Git URL instead.",
+  remote_write:
+    "This gateway is open to the network and sign-in is off, so it refuses writes from other machines. Turn sign-in on, set protocol.write_token, or make the change from the machine that runs the gateway.",
+  write_token_required:
+    "This write needs the gateway's write token, and none was sent. Run `ahto write-token` on the machine that runs the gateway and send it in the Ahto-Write header.",
+}));
+
+/** What a refused write says in words of the page's own, from its reason; "" for no reason or one this page does not know,
+ *  so the caller keeps its wording from before. */
+export const refusalReason = (e: unknown): string => REFUSALS.get(errorReason(e)) ?? "";
+
+/** The codes (and, with none, the statuses) of a failure a person can act on: the server's own line says what
+ *  to change, as a write's refusal does (#1384). Every other failure of a read is the gateway's own trouble. */
+const ACTIONABLE = new Set(["permission_denied", "unauthenticated", "invalid_argument", "failed_precondition", "not_found", "already_exists"]);
+const ACTIONABLE_STATUS = new Set([400, 401, 403, 404, 409, 410, 412, 422]);
+
+/** What the page says of a failed read, and whether it is worth trying again. An error a person can act on keeps
+ *  the server's line; internal, unknown, unavailable, resource_exhausted, deadline_exceeded, any 5xx and a network
+ *  error say one short line (a DuckDB out-of-memory paragraph is not for a visitor). `detail` is the server's
+ *  text for a developer, "" when `text` already is it. A string is a failure already put into words (a hook's
+ *  `error`), so it passes through. */
+export function userError(e: unknown): { text: string; retry: boolean; detail: string } {
+  if (typeof e === "string") return { text: serverText(e), retry: false, detail: "" };
+  const raw = serverText(e);
+  if (e instanceof ApiError && (e.code ? ACTIONABLE.has(e.code) : ACTIONABLE_STATUS.has(e.status))) return { text: raw, retry: false, detail: "" };
+  return { text: READ_FAILED, retry: true, detail: raw };
+}
+
+/** The one short line of a read the gateway failed on (see `userError`). */
+export const READ_FAILED = "ahto could not read this right now.";
+
+/** One sentence for a failed read inside a sentence of the page's own: "ahto could not <what>: <the server's line>."
+ *  or, for the short internal line, "ahto could not <what> right now." The error's own "ahto could not" is not
+ *  repeated and the sentence ends in exactly one full stop, whether or not the error's text ended in one. */
+export function couldNot(what: string, error: string): string {
+  if (error === READ_FAILED) return `ahto could not ${what} right now.`;
+  return `ahto could not ${what}: ${error.replace(/[.\s]+$/, "")}.`;
+}
+
+/** What a down gateway means for the person, in two sentences: why the read failed, and that it is tried again. */
+export const gatewayDownImpact = (error: string) => `${couldNot("reach the gateway", error)} It is tried again by itself; if it stays down, check that ahto is running.`;
+
+/** `userError(e).text` for a read's `error` string; the server's text of a failure it hides goes to console.debug. */
+export function readError(e: unknown): string {
+  return readFault(e).error;
+}
+
+/** `readError` with the server's text kept for the code that picks a title from it (the Debugger's readFailure,
+ *  runFailure, agentFailure), never for the page: `detail` is "" when `error` already is the server's line. */
+export function readFault(e: unknown): { error: string; detail: string } {
+  const u = userError(e);
+  if (u.detail) console.debug("[ahto] read failed:", u.detail);
+  return { error: u.text, detail: u.detail };
+}
+
 /** Fired on window when a call answers 401 outside the identity routes. */
 export const SIGNIN_EVENT = "ahto:signin";
 
@@ -189,9 +257,51 @@ async function failOn(path: string, res: Response): Promise<Response> {
   return res;
 }
 
-export const getHealth = (signal?: AbortSignal) => call<Health>("/healthz", { signal });
-export const getInfo = (signal?: AbortSignal) => call<Info>("/v1/base/info", { signal });
-export const getServices = (signal?: AbortSignal) => call<Services>("/v1/base/services", { signal });
+/** When a kept answer stops being reused (`sharedRead` with `ttl`); an answer still in flight has none. */
+const expires = new WeakMap<Promise<unknown>, number>();
+
+/** One read per key in `cache`, shared by every caller. A read that fails, or whose answer `keep` refuses (one
+ *  that failed in part), is dropped once it settles so the next caller reads again; it drops only its own entry,
+ *  never a newer one made after the cache was cleared. With `max`, the oldest entry makes room for a new one.
+ *  With `ttl` (ms), a settled answer is reused that long and then read again; with none it is kept until the
+ *  cache is cleared. */
+export function sharedRead<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+  { keep, max, ttl }: { keep?: (v: T) => boolean; max?: number; ttl?: number } = {},
+): Promise<T> {
+  const had = cache.get(key);
+  if (had && !((expires.get(had) ?? Infinity) <= Date.now())) return had;
+  if (had) cache.delete(key);
+  if (max && cache.size >= max) cache.delete(cache.keys().next().value as string);
+  const p = load();
+  const drop = () => {
+    if (cache.get(key) === p) cache.delete(key);
+  };
+  p.then((v) => (keep && !keep(v) ? drop() : ttl ? expires.set(p, Date.now() + ttl) : undefined), drop);
+  cache.set(key, p);
+  return p;
+}
+
+// The three gateway facts are one shared read each (study 0073, fix 4): callers that ask while a read is in
+// flight get that read, and an answer is reused for a short time. A read that fails is not kept. The loaders
+// get no caller's signal, since one caller leaving must not cancel the read for the others; a caller's own
+// signal only stops its wait (abortable).
+//   health   5 s: under the 10 s poll, so every poll reads the network; only callers at the same moment share.
+//   info     10 min: fixed for the life of the process (version, start, denied rpcs); a restart shows as a
+//            health failure, which forgets it (getGateway).
+//   services 5 min: backend readiness moves slowly; a health failure forgets it as well.
+const GATEWAY = new Map<string, Promise<unknown>>();
+const gatewayRead = <T,>(path: string, ttl: number, signal?: AbortSignal): Promise<T> => {
+  const p = sharedRead(GATEWAY as Map<string, Promise<T>>, path, () => call<T>(path), { ttl });
+  return signal ? abortable(p, signal) : p;
+};
+/** Forget the kept gateway answers, so the next read asks the gateway (after sign-in or sign-out, or an outage). */
+export const forgetGateway = () => GATEWAY.clear();
+export const getHealth = (signal?: AbortSignal) => gatewayRead<Health>("/healthz", 5_000, signal);
+export const getInfo = (signal?: AbortSignal) => gatewayRead<Info>("/v1/base/info", 600_000, signal);
+export const getServices = (signal?: AbortSignal) => gatewayRead<Services>("/v1/base/services", 300_000, signal);
 
 /** GET /v1/base/update (proto ahto.base.v1.CheckUpdateResponse): the default branch's latest commit on GitHub
  *  against the running build. The gateway keeps the answer for an hour; `refresh` asks GitHub now. */
@@ -205,6 +315,13 @@ export type Update = {
   checked_time: string;
   error: string;
 };
+/** The update check's failure in one sentence, or null when it has none: "ahto could not compare versions: <why>."
+ *  (the gateway's own line, or that this is a development build or the commit is not known). */
+export function compareNote(u: Update): string | null {
+  if (u.known || u.update_available) return null;
+  if (u.error) return `${couldNot("compare versions", u.error)} Press Check for updates to try again.`;
+  return couldNot("compare versions", u.current === "dev" ? "this is a development build with no commit stamped in" : "the running commit is not known");
+}
 export const getUpdate = (refresh = false, signal?: AbortSignal) => call<Update>(`/v1/base/update${refresh ? "?refresh=true" : ""}`, { signal });
 
 // ── What this gateway takes ─────────────────────────────────────────────────
@@ -223,6 +340,8 @@ export const RPC = {
   getBlame: "ahto.source.v1.SourceService.GetBlame",
   runQuery: "ahto.source.v1.SourceService.RunQuery",
   askAgent: "ahto.agent.v1.AgentService.Ask",
+  updateSettings: "ahto.settings.v1.SettingsService.UpdateSettings",
+  testMcpServer: "ahto.agent.v1.AgentService.TestMCPServer",
 } as const;
 
 /** The line a turned-off write shows on hover. */
@@ -234,7 +353,13 @@ export const allowedBy = (info: Info | null | undefined, rpc: string) => !info?.
 /** Everything Home shows, in one go. */
 export type Gateway = { health: Health; info: Info; services: Services; at: number };
 export async function getGateway(signal?: AbortSignal): Promise<Gateway> {
-  const [health, info, services] = await Promise.all([getHealth(signal), getInfo(signal), getServices(signal)]);
+  // Health is the only read made on every poll; info and services come from their kept answers. When health
+  // fails the gateway may be restarting, so what was kept is forgotten and the next poll reads it all again.
+  const health = await getHealth(signal).catch((e: unknown) => {
+    forgetGateway();
+    throw e;
+  });
+  const [info, services] = await Promise.all([getInfo(signal), getServices(signal)]);
   return { health, info, services, at: Date.now() };
 }
 
@@ -287,6 +412,7 @@ export function readsSettled(quietMs = 80, capMs = 10_000, signal?: AbortSignal)
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string, everyMs?: number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState("");
   const [loading, setLoading] = useState(true);
   const [nudge, setNudge] = useState(0);
   const loader = useRef(load);
@@ -306,9 +432,13 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
         .then((d) => {
           setData(d);
           setError(null);
+          setDetail("");
         })
         .catch((e: unknown) => {
-          if (!c.signal.aborted) setError(e instanceof Error ? e.message : "failed");
+          if (c.signal.aborted) return;
+          const f = readFault(e);
+          setError(f.error);
+          setDetail(f.detail);
         })
         .finally(() => {
           if (!c.signal.aborted) setLoading(false);
@@ -328,7 +458,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
       ctl.abort();
     };
   }, [key, everyMs, nudge]);
-  return { data, error, loading, reload: () => setNudge((n) => n + 1) };
+  return { data, error, detail, loading, reload: () => setNudge((n) => n + 1) };
 }
 
 // ── Streams ──────────────────────────────────────────────────────────────────
@@ -730,7 +860,7 @@ export function useStream<S>(
         },
         (e: unknown) => {
           if (frame) cancelAnimationFrame(frame);
-          if (!ctl.signal.aborted) setState({ key, data, done: true, error: serverText(e) });
+          if (!ctl.signal.aborted) setState({ key, data, done: true, error: readError(e) });
         },
       );
     return () => {
@@ -740,4 +870,20 @@ export function useStream<S>(
   }, [key, nudge]);
   const fresh = state.key === key;
   return { data: fresh ? state.data : null, done: fresh && state.done, error: fresh ? state.error : null, reload: () => setNudge((n) => n + 1) };
+}
+
+/** One read shared by every part of the page that asks the same thing within a minute (the Overview asks
+ *  for the same searches as its tiles); a failed read is forgotten so the next ask tries again. */
+const CACHE = new Map<string, Promise<unknown>>();
+export const cached = <T,>(key: string, load: () => Promise<T>, ttl = 60_000): Promise<T> =>
+  sharedRead(CACHE as Map<string, Promise<T>>, key, load, { ttl, max: 120 });
+
+/** `p`, but rejected with an AbortError as soon as `signal` stops (the shared read goes on for the others). */
+export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  return new Promise<T>((ok, fail) => {
+    const stop = () => fail(new DOMException("The operation was aborted.", "AbortError"));
+    signal.addEventListener("abort", stop, { once: true });
+    p.then(ok, fail).finally(() => signal.removeEventListener("abort", stop));
+  });
 }

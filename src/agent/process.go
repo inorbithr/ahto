@@ -43,8 +43,9 @@ type proc struct {
 	dir     string // empty: a new empty folder, removed after the run
 	stdin   string
 	timeout time.Duration
-	setting string // the agent's settings key, named when the timeout ends the run
-	done    func() // when not nil, called once when the run ends or fails to start
+	setting string   // the agent's settings key, named when the timeout ends the run
+	secrets []string // masked in every event and error (redact.Values)
+	done    func()   // when not nil, called once when the run ends or fails to start
 }
 
 // timeoutError is the error of a run the agent's timeout ended. It names the setting, so a
@@ -95,7 +96,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		cleanup()
 		return nil, fmt.Errorf("agent: starting %s: %w", p.path, err)
 	}
-	em := newEmitter(ctx)
+	em := newEmitter(ctx, p.secrets...)
 	go func() {
 		defer cleanup()
 		defer cancel()
@@ -161,6 +162,7 @@ func childEnv(keep []string, set map[string]string) []string {
 func version(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	// ahto-scan: reviewed path is exec.LookPath of the agents.<name>.binary setting, the one argument is the constant --version (study 0063)
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = childEnv(nil, nil)
 	cmd.WaitDelay = time.Second

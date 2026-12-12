@@ -198,6 +198,10 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 	if snap == "" {
 		return nil, notFound("%s has no snapshot yet; crawl it first", row.DisplayName)
 	}
+	// A call that only has the id (revOids passes it as the name) must not replace a real name.
+	if row.DisplayName != row.RepoID {
+		e.names.Store(row.RepoID, row.DisplayName)
+	}
 	return &Repo{e: e, Row: row, Snapshot: snap,
 		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
 }

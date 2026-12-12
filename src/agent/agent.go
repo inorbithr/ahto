@@ -9,7 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"time"
+	"unicode/utf8"
 
 	"github.com/inorbithr/ahto/src/runs"
 )
@@ -62,6 +64,8 @@ type Info struct {
 	// models the agent may use; empty allows Model alone.
 	AskModel string
 	Models   []string
+	// Timeout bounds one run of the agent (0 is DefaultTimeout).
+	Timeout time.Duration
 }
 
 // allowed are the models the agent may use.
@@ -127,9 +131,18 @@ const (
 	EventUsage      = "usage"       // tokens and cost so far
 	EventError      = "error"       // the run failed
 	EventDone       = "done"        // the run ended; Text holds the final answer
+	// EventCancelled says the run was stopped on request (CancelRun); Text is why. It comes
+	// after the patch event, if any, and before EventDone.
+	EventCancelled = "cancelled"
 	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
 	// EventDone, by a run dispatched to a peer (RFC 0030).
 	EventPatch = runs.KindPatch
+	// EventState says where the run is before the agent has said anything (State). Run
+	// sends it first, with the run's id; it is not an event of the run table, and Ask
+	// leaves it out. It shares its name with runs.KindState, the kind of the run table's
+	// event for a state transition; the two are different things (a stream message here, a
+	// stored row there) that happen to read "state".
+	EventState = runs.KindState
 )
 
 // Event is one thing that happened in a run.
@@ -144,6 +157,20 @@ type Event struct {
 	ExitCode *int
 	// Patch is set on an EventPatch.
 	Patch *Patch
+	// State is set on an EventState.
+	State *State
+	// Seq is the event's position in the run table, set on the events the table keeps.
+	Seq int64
+}
+
+// State is what an EventState says (RFC 0030): the run's state and how far its start has
+// got. The state is empty when the server keeps no run table.
+type State struct {
+	State     string
+	Phase     string // starting, then accepted once a peer took the run
+	Peer      string // the peer the run goes to; "" for a run here
+	Model     string
+	PeerRunID string // the run's id in the peer's own table, once it took the run
 }
 
 // Patch is what a run in a sandbox changed: the summary the run table keeps
@@ -153,6 +180,9 @@ type Patch struct {
 	runs.Patch
 	// Diff is the diff as git diff --binary writes it; nil when Truncated.
 	Diff []byte
+	// Partial is set when the run was stopped by CancelRun: the diff is what the agent had
+	// written then, and may hold a half-written file.
+	Partial bool
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.
@@ -171,6 +201,12 @@ type Usage struct {
 	CachedTokens int64
 	CostUSD      float64
 	Turns        int
+	// Final is true on the end-of-run total and false on a running total: a later usage
+	// event replaces an earlier one.
+	Final bool
+	// CostKnown is false when CostUSD is 0 because the CLI gave no price or the tokens were
+	// not Anthropic's.
+	CostKnown bool
 }
 
 // Errors of the package.
@@ -218,14 +254,98 @@ func Collect(ctx context.Context, ch <-chan Event) (Result, error) {
 type emitter struct {
 	ctx context.Context
 	ch  chan Event
+	// secrets are the agent's configured values; none reaches an event (redact.Values).
+	secrets []string
+	// held is the end of the answer streamed so far, kept back until the next delta
+	// shows it is not the start of a secret split across two deltas.
+	held string
+	// reach is the longest text Values masks (redact.Reach): a delta is held back by one less.
+	reach int
 }
 
-func newEmitter(ctx context.Context) *emitter {
-	return &emitter{ctx: ctx, ch: make(chan Event, 64)}
+func newEmitter(ctx context.Context, secrets ...string) *emitter {
+	return &emitter{ctx: ctx, ch: make(chan Event, 64), secrets: redact.Longest(secrets), reach: redact.Reach(secrets)}
+}
+
+// agentSecrets are the values an agent holds that no text it returns may carry: its key,
+// the MCP servers' header and env values, and extra (a run's proxy token).
+func agentSecrets(cfg Config, mcp map[string]MCPServer, extra ...string) []string {
+	out := append([]string{cfg.APIKey}, extra...)
+	for _, s := range mcp {
+		for _, v := range s.Headers {
+			out = append(out, v)
+		}
+		for _, v := range s.Env {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// clean masks the secrets in the text of ev, and in its tool's input and output. The
+// tool is copied: the caller keeps the original.
+func (e *emitter) clean(ev Event) Event {
+	ev.Text = redact.Values(ev.Text, e.secrets)
+	if t := ev.Tool; t != nil {
+		c := *t
+		c.Output = redact.Values(c.Output, e.secrets)
+		if len(c.Input) > 0 {
+			if in := redact.Values(string(c.Input), e.secrets); in != string(c.Input) {
+				c.Input = scrubbedJSON(in)
+			}
+		}
+		ev.Tool = &c
+	}
+	return ev
+}
+
+// flush sends the held end of the answer as a delta.
+func (e *emitter) flush() bool {
+	if e.held == "" {
+		return true
+	}
+	h := e.held
+	e.held = ""
+	return e.put(Event{Kind: EventDelta, Text: h})
+}
+
+// keep is the part of a delta text to send now: all but the last bytes that could begin
+// a secret, held until the next delta. It cuts on a character boundary.
+func (e *emitter) keep(text string) (send string) {
+	hold := e.reach - 1
+	if len(e.secrets) == 0 || hold < 1 {
+		return text
+	}
+	cut := len(text) - hold
+	if cut <= 0 {
+		e.held = text
+		return ""
+	}
+	for cut > 0 && !utf8.RuneStart(text[cut]) { // cut < len(text): hold >= 1
+		cut--
+	}
+	e.held = text[cut:]
+	return text[:cut]
 }
 
 // send delivers one event; false once nobody listens any more.
 func (e *emitter) send(ev Event) bool {
+	if ev.Kind == EventDelta {
+		ev.Text = redact.Values(e.held+ev.Text, e.secrets)
+		e.held = ""
+		if ev.Text = e.keep(ev.Text); ev.Text == "" {
+			return true
+		}
+		return e.put(ev)
+	}
+	if !e.flush() {
+		return false
+	}
+	return e.put(e.clean(ev))
+}
+
+// put delivers one event as it is.
+func (e *emitter) put(ev Event) bool {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
@@ -242,9 +362,10 @@ func (e *emitter) send(ev Event) bool {
 // code is the program's exit status, or nil.
 func (e *emitter) finish(text string, err error, code *int) {
 	defer close(e.ch)
+	e.flush()
 	now := time.Now()
 	if err != nil {
-		ev := Event{Kind: EventError, Text: err.Error(), Time: now}
+		ev := Event{Kind: EventError, Text: redact.Values(err.Error(), e.secrets), Time: now}
 		select {
 		case e.ch <- ev:
 		default:
@@ -253,7 +374,7 @@ func (e *emitter) finish(text string, err error, code *int) {
 			}
 		}
 	}
-	done := Event{Kind: EventDone, Text: text, Time: now, ExitCode: code}
+	done := Event{Kind: EventDone, Text: redact.Values(text, e.secrets), Time: now, ExitCode: code}
 	select {
 	case e.ch <- done:
 	default:

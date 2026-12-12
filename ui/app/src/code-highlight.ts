@@ -33,21 +33,23 @@ export const LANGS = [
 export type Lang = (typeof LANGS)[number];
 
 /** The syntax tags, each from an SDK frame token; property and operator are blended so they read apart. */
+// Each is var(--code-<tag>, the ahto colour): a code theme (code-prefs.ts, Settings › Appearance) sets the --code-* variables.
 const tone = (t: string) => `var(--${t})`;
 const blend = (t: string, other: string, share: number) => `color-mix(in oklch, var(--${t}) ${100 - share * 100}%, var(--${other}))`;
+const code = (tag: string, own: string) => `var(--code-${tag}, ${own})`;
 export const TAG_COLORS = {
-  keyword: tone("tone-violet"),
-  string: tone("tone-green"),
-  comment: tone("muted-foreground"),
-  number: tone("tone-violet"),
-  constant: tone("tone-violet"),
-  function: tone("tone-blue"),
-  type: tone("tone-teal"),
-  property: blend("tone-blue", "foreground", 0.4),
-  meta: tone("tone-teal"),
-  operator: blend("foreground", "muted-foreground", 0.45),
-  variable: tone("foreground"),
-  removed: tone("tone-red"),
+  keyword: code("keyword", tone("tone-violet")),
+  string: code("string", tone("tone-green")),
+  comment: code("comment", tone("muted-foreground")),
+  number: code("number", tone("tone-violet")),
+  constant: code("constant", tone("tone-violet")),
+  function: code("function", tone("tone-blue")),
+  type: code("type", tone("tone-teal")),
+  property: code("property", blend("tone-blue", "foreground", 0.4)),
+  meta: code("meta", tone("tone-teal")),
+  operator: code("operator", blend("foreground", "muted-foreground", 0.45)),
+  variable: code("variable", tone("foreground")),
+  removed: code("removed", tone("tone-red")),
 } as const;
 export type SyntaxTag = keyof typeof TAG_COLORS;
 

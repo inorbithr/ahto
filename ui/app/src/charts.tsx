@@ -9,7 +9,7 @@ import { useEffect, useId, useState, type PointerEvent as RPointerEvent, type Re
 import { createPortal } from "react-dom";
 import { useSize } from "./parts.tsx";
 import { LEVEL_TEXT, type Level } from "./security-data.ts";
-import { num } from "./format.ts";
+import { fractionText, num } from "./format.ts";
 
 // ── Status ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -129,7 +129,7 @@ export function HBars({ rows, max, format = num, className }: { rows: readonly H
   const tip = useTip();
   const top = max ?? Math.max(1, ...rows.map((r) => r.value));
   return (
-    <ul className={cn("flex flex-col gap-1.5", className)}>
+    <ul className={cn("flex flex-col gap-2", className)}>
       {rows.map((r) => {
         const inner = (
           <>
@@ -150,7 +150,7 @@ export function HBars({ rows, max, format = num, className }: { rows: readonly H
         return (
           <li key={r.key} {...tip.on(r.tip ?? <TipRow label={r.label} value={format(r.value)} />)}>
             {r.onPick ? (
-              <button type="button" onClick={r.onPick} className={cn(cls, "hover:bg-muted/50 -mx-1 rounded px-1")}>
+              <button type="button" onClick={r.onPick} className={cn(cls, "hit hover:bg-muted/50 -mx-1 rounded px-1")}>
                 {inner}
               </button>
             ) : (
@@ -436,8 +436,12 @@ export function ShareRow({ label, n, of, color, icon }: { label: string; n: numb
           <span className="truncate">{label}</span>
         </span>
         <span className="font-mono text-[12.5px] font-semibold tabular-nums">
-          {num(n)}
-          <span className="text-muted-foreground font-normal"> / {num(of)}</span>
+          {fractionText(n, of) === "–" ? <span className="text-muted-foreground font-normal">–</span> : (
+            <>
+              {num(n)}
+              <span className="text-muted-foreground font-normal"> / {num(of)}</span>
+            </>
+          )}
         </span>
       </span>
       <ShareBar n={n} of={of} color={color} label={label} />
@@ -469,8 +473,8 @@ export function Kpi({
   const Icon = level ? LEVEL_ICON[level] : null;
   const body = (
     <>
-      <span className="text-muted-foreground flex items-center justify-between gap-2 text-[11.5px] font-medium">
-        <span className="truncate">{label}</span>
+      <span className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-[11.5px] font-medium">
+        <span className="min-w-0 truncate" title={label}>{label}</span>
         {Icon && level ? (
           <span className={cn("flex shrink-0 items-center gap-1 text-[11px]", LEVEL_TEXT_CLASS[level])}>
             <Icon className="size-3.5" />
@@ -483,7 +487,7 @@ export function Kpi({
       {chart ? <span className="mt-auto block pt-1.5">{chart}</span> : null}
     </>
   );
-  const cls = cn("bg-card flex min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left", className);
+  const cls = cn("bg-card flex w-full min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left", className);
   return onOpen ? (
     <button type="button" onClick={onOpen} className={cn(cls, "hover:border-foreground/30 transition-colors")}>
       {body}

@@ -11,7 +11,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, KeyRound, LogOut, Plus, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { getInfo, SIGNIN_EVENT, useLoad } from "../api.ts";
+import { forgetGateway, getInfo, SIGNIN_EVENT, useLoad } from "../api.ts";
 import { AhtoMark } from "../brand.tsx";
 import { docUrl } from "../docs-data.ts";
 import { agoText } from "../format.ts";
@@ -167,6 +167,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   const signedIn = useCallback((a: SessionAnswer, how?: "code" | "passkey") => {
     setFailed("");
     setInvite(null);
+    forgetGateway(); // what the gateway told before this sign-in may differ from what it tells this person
     setOffer(how === "code" && shouldOfferPasskey(location));
     setState(identityState(a, null));
   }, []);
@@ -174,6 +175,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     try {
       await signOut();
     } finally {
+      forgetGateway();
       setState({ kind: "signin", why: "" });
     }
   }, []);

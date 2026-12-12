@@ -9860,7 +9860,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x12SEARCH_KIND_SYMBOL\x10\x02\x12\x16\n" +
 	"\x12SEARCH_KIND_COMMIT\x10\x03\x12\x16\n" +
 	"\x12SEARCH_KIND_PERSON\x10\x04\x12\x14\n" +
-	"\x10SEARCH_KIND_CODE\x10\x052\xb9!\n" +
+	"\x10SEARCH_KIND_CODE\x10\x052\xc1!\n" +
 	"\rSourceService\x12\x8a\x01\n" +
 	"\x10ListRepositories\x12'.ahto.source.v1.ListRepositoriesRequest\x1a(.ahto.source.v1.ListRepositoriesResponse\"#\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/source/repositories\x12j\n" +
 	"\bListRefs\x12\x1f.ahto.source.v1.ListRefsRequest\x1a .ahto.source.v1.ListRefsResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/refs\x12j\n" +
@@ -9880,8 +9880,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x06Search\x12\x1d.ahto.source.v1.SearchRequest\x1a\x1e.ahto.source.v1.SearchResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/search\x12q\n" +
 	"\bRunQuery\x12\x1f.ahto.source.v1.RunQueryRequest\x1a .ahto.source.v1.RunQueryResponse\"\"\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/source/query\x90\x02\x01\x12o\n" +
 	"\tGetSchema\x12 .ahto.source.v1.GetSchemaRequest\x1a!.ahto.source.v1.GetSchemaResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/schema\x12k\n" +
-	"\bGetBlame\x12\x1f.ahto.source.v1.GetBlameRequest\x1a .ahto.source.v1.GetBlameResponse\"\x1c\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/source/blame\x12\x89\x01\n" +
-	"\x0eWatchSnapshots\x12%.ahto.source.v1.WatchSnapshotsRequest\x1a&.ahto.source.v1.WatchSnapshotsResponse\"&\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/snapshots/watch0\x01\x12\x8f\x01\n" +
+	"\bGetBlame\x12\x1f.ahto.source.v1.GetBlameRequest\x1a .ahto.source.v1.GetBlameResponse\"\x1c\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/source/blame\x12\x8d\x01\n" +
+	"\x0eWatchSnapshots\x12%.ahto.source.v1.WatchSnapshotsRequest\x1a&.ahto.source.v1.WatchSnapshotsResponse\"*\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/snapshots/watch0\x01\x12\x8f\x01\n" +
 	"\x0fStreamFileStats\x12&.ahto.source.v1.StreamFileStatsRequest\x1a'.ahto.source.v1.StreamFileStatsResponse\")\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/source/files/stats/stream0\x01\x12\x85\x01\n" +
 	"\rStreamHistory\x12$.ahto.source.v1.StreamHistoryRequest\x1a%.ahto.source.v1.StreamHistoryResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/source/history/stream0\x01\x12\x8d\x01\n" +
 	"\x0fStreamTimeLapse\x12&.ahto.source.v1.StreamTimeLapseRequest\x1a'.ahto.source.v1.StreamTimeLapseResponse\"'\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/source/timelapse/stream0\x01\x12\x89\x01\n" +
@@ -9892,8 +9892,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\vListFolders\x12\".ahto.source.v1.ListFoldersRequest\x1a#.ahto.source.v1.ListFoldersResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/folders\x12\x93\x01\n" +
 	"\x0eSyncRepository\x12%.ahto.source.v1.SyncRepositoryRequest\x1a&.ahto.source.v1.SyncRepositoryResponse\"2\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/source/repositories/{repo}/sync\x12\x91\x01\n" +
 	"\x10RemoveRepository\x12'.ahto.source.v1.RemoveRepositoryRequest\x1a(.ahto.source.v1.RemoveRepositoryResponse\"*\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02 *\x1e/v1/source/repositories/{repo}\x12\x9a\x01\n" +
-	"\x0fSetSyncSchedule\x12&.ahto.source.v1.SetSyncScheduleRequest\x1a'.ahto.source.v1.SetSyncScheduleResponse\"6\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02,:\x01*\x1a'/v1/source/repositories/{repo}/schedule\x12\x86\x01\n" +
-	"\rWatchSyncJobs\x12$.ahto.source.v1.WatchSyncJobsRequest\x1a%.ahto.source.v1.WatchSyncJobsResponse\"&\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/sync-jobs/watch0\x01\x12z\n" +
+	"\x0fSetSyncSchedule\x12&.ahto.source.v1.SetSyncScheduleRequest\x1a'.ahto.source.v1.SetSyncScheduleResponse\"6\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02,:\x01*\x1a'/v1/source/repositories/{repo}/schedule\x12\x8a\x01\n" +
+	"\rWatchSyncJobs\x12$.ahto.source.v1.WatchSyncJobsRequest\x1a%.ahto.source.v1.WatchSyncJobsResponse\"*\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/sync-jobs/watch0\x01\x12z\n" +
 	"\n" +
 	"GetSyncJob\x12!.ahto.source.v1.GetSyncJobRequest\x1a\".ahto.source.v1.GetSyncJobResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/source/sync-jobs/{id}\x12{\n" +
 	"\fListSyncJobs\x12#.ahto.source.v1.ListSyncJobsRequest\x1a$.ahto.source.v1.ListSyncJobsResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/source/sync-jobsB:Z8github.com/inorbithr/ahto/sdk/go/ahto/source/v1;sourcev1b\x06proto3"

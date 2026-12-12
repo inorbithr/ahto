@@ -47,6 +47,16 @@ type Hit struct {
 	// Documented says the code's safety is written down (a SAFETY comment on the line, above
 	// it, or on its unsafe block or function). Rust audit hits only.
 	Documented bool
+	// Suppressed says the line carries a reasoned linter comment, "//nolint:gosec // why" for
+	// a Go rule: the author's claim, which the caller sets aside (listed on request, not
+	// counted) and does not hide. Reason is the comment's text.
+	Suppressed bool
+	// Reviewed says the line, or the comment line above it, carries "ahto-scan: reviewed
+	// <reason>", in any language: a note added after a per-call triage. Set aside the same
+	// way; Reason is the note's text. Reviewed wins when both marks are on a line.
+	Reviewed bool
+	// Reason is the text after the mark of a Suppressed or Reviewed hit; empty otherwise.
+	Reason string
 	// InTest says the line is test code by the language's own marks (Rust's #[cfg(test)]
 	// and #[test]); a file that is a test by its path is the caller's to judge.
 	InTest bool
@@ -281,6 +291,86 @@ var (
 	jsExt     = filerole.JSExts
 )
 
+// importSpec matches the import of path on a line of its own, bare, aliased or after
+// "import": group 1 is the quoted path. A string of that text anywhere else (a rule table,
+// a message) is not an import.
+func importSpec(path string) *regexp.Regexp {
+	return regexp.MustCompile(`^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?("` + regexp.QuoteMeta(path) + `")[ \t]*(?://[^\n]*)?\s*$`)
+}
+
+// mathRandSecret is a call of a package called rand with a secret-like name on the same
+// line, before it (token := rand.Int()) or after it (rand.Read(sessionID)).
+var mathRandSecret = func() *regexp.Regexp {
+	const word = `\w*(?:token|secret|password|passwd|nonce|salt|session|apikey|api_key)\w*`
+	const call = `\brand\.[A-Za-z]\w*\(`
+	return regexp.MustCompile(`(?i)\b` + word + `\b[^\n]*` + call + `|` + call + `[^\n]*\b` + word + `\b`)
+}()
+
+// reasonedNolint is a golangci-lint directive that names gosec and says why after it:
+// "//nolint:gosec // a seeded pick, not a secret". A bare "//nolint:gosec" gives no reason
+// and does not count. The comment is the repository author's claim, so a hit it covers is
+// set aside, still listed, with the line to read.
+var reasonedNolint = regexp.MustCompile(`//[ \t]*nolint:[\w,-]*\bgosec\b[\w,-]*[ \t]*(?://|--)[ \t]*(\S.*)`)
+
+// reviewedNote is ahto's own mark for a finding a person read and judged, in any language:
+// "ahto-scan: reviewed <reason>", where the reason names the evidence, such as
+// "ahto-scan: reviewed own renderer, allowlists (atlas/studies/0062-...)". Without a reason
+// it does not count.
+var reviewedNote = regexp.MustCompile(`ahto-scan:[ \t]*reviewed[ \t]+(\S.*)`)
+
+// reviewed gives the reason of the reviewedNote line k (0-based) carries in a comment, or
+// the line above carries as a comment of its own; ok is false when neither does. Only comment text counts: the same words in a
+// string do not. code is data with its comments blanked (mask), so a comment is where the
+// two differ (from the first changed byte of the line to the last).
+func reviewed(data, code []byte, starts []int, k int) (reason string, ok bool) {
+	comment := func(k int) (text []byte, only bool) {
+		from, to := starts[k], len(data)
+		if k+1 < len(starts) {
+			to = starts[k+1]
+		}
+		first, last := -1, -1 // the comment's span: the bytes mask changed, and the spaces between
+		for i := from; i < to; i++ {
+			if data[i] != code[i] {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+		if first >= 0 {
+			text = data[first : last+1]
+		}
+		return text, len(bytes.Trim(code[from:to], "{} \t\r\n")) == 0 && // {/* */} is a JSX comment
+			len(bytes.TrimSpace(text)) > 0
+	}
+	if text, _ := comment(k); reviewedNote.Match(text) {
+		return noteReason(reviewedNote, text), true
+	}
+	if k == 0 {
+		return "", false
+	}
+	text, only := comment(k - 1)
+	if only && reviewedNote.Match(text) {
+		return noteReason(reviewedNote, text), true
+	}
+	return "", false
+}
+
+// noteReason is the first group of re in text, without the closing of a block comment.
+func noteReason(re *regexp.Regexp, text []byte) string {
+	m := re.FindSubmatch(text)
+	r := strings.TrimSpace(string(m[1]))
+	r = strings.TrimSpace(strings.TrimSuffix(r, "*/"))
+	r = strings.TrimSpace(strings.TrimSuffix(r, "-->"))
+	if rs := []rune(r); len(rs) > maxReasonRunes {
+		r = strings.TrimSpace(string(rs[:maxReasonRunes])) + "…"
+	}
+	return r
+}
+
+// maxReasonRunes caps a set-aside reason, which feeds Finding.aside_reason: a comment can be long.
+const maxReasonRunes = 200
+
 var callRules = []callRule{
 	// Go, after gosec.
 	{id: "go-unsafe", title: "unsafe package: memory safety is off (gosec G103)", cwe: "CWE-242", severity: "low", exts: goExt, audit: true,
@@ -288,16 +378,17 @@ var callRules = []callRule{
 	{id: "go-exec-variable", title: "exec.Command with a non-constant argument: command injection (gosec G204)", cwe: "CWE-78", severity: "medium",
 		exts: goExt, keyword: "exec.Command", re: regexp.MustCompile(`\bexec\.Command(Context)?\(`), check: anyVariable},
 	{id: "go-weak-hash-md5", title: "crypto/md5 is a broken hash (gosec G401, G501)", cwe: "CWE-328", severity: "low", exts: goExt, raw: true,
-		keyword: "crypto/md5", re: regexp.MustCompile(`"crypto/md5"`)},
+		keyword: "crypto/md5", re: importSpec("crypto/md5")},
 	{id: "go-weak-hash-sha1", title: "crypto/sha1 is a broken hash (gosec G401, G505)", cwe: "CWE-328", severity: "low", exts: goExt, raw: true,
-		keyword: "crypto/sha1", re: regexp.MustCompile(`"crypto/sha1"`)},
+		keyword: "crypto/sha1", re: importSpec("crypto/sha1")},
 	// Only a tls.Config, as gosec: other types have a field of the same name for another
 	// check (websocket.AcceptOptions' turns off its Origin check, not TLS).
 	{id: "go-tls-insecure-skip-verify", title: "TLS certificate checks turned off (gosec G402)", cwe: "CWE-295", severity: "high", exts: goExt,
 		keyword: "InsecureSkipVerify", re: regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`), literal: true, check: tlsConfig},
-	{id: "go-math-rand-secret", title: "math/rand in code that makes tokens or secrets: predictable (gosec G404)", cwe: "CWE-338", severity: "medium",
-		exts: goExt, raw: true, keyword: "math/rand", re: regexp.MustCompile(`"math/rand(?:/v2)?"`),
-		file: regexp.MustCompile(`(?i)\b\w*(?:token|secret|password|passwd|nonce|salt|session|apikey|api_key)\w*\b`)},
+	// A call of math/rand whose line names a token, secret, password, nonce, salt or session:
+	// the import alone makes nothing (a jitter, a shuffle or a seeded pick is not a secret).
+	{id: "go-math-rand-secret", title: "math/rand call that makes a token or secret: predictable (gosec G404)", cwe: "CWE-338", severity: "medium",
+		exts: goExt, keyword: "rand.", re: mathRandSecret, file: regexp.MustCompile(`"math/rand(?:/v2)?"`)},
 	// C and C++, after flawfinder, which also rates a constant argument lower: a constant
 	// source of strcpy has a known length, a constant format of sprintf with no %s a known
 	// longest output, a constant command of system no injection.
@@ -442,7 +533,11 @@ func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found
 			if r.byName && len(m) >= 6 && m[4] >= 0 {
 				hit.name, hit.value = string(data[hit.value[0]:hit.value[1]]), [2]int{m[4], m[5]}
 			}
-			if why := dismissal(r, string(data[hit.value[0]:hit.value[1]]), hit.name); why != "" {
+			var quote byte // what stands before the value: the quote the rule matched
+			if hit.value[0] > 0 {
+				quote = data[hit.value[0]-1]
+			}
+			if why := dismissal(r, p, string(data[hit.value[0]:hit.value[1]]), hit.name, quote); why != "" {
 				if skip != nil {
 					skip(hit, why)
 				}
@@ -485,10 +580,24 @@ func (f found) fingerprint(p string, data []byte) string {
 	return fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]))
 }
 
-// dismissal says why the value v a rule r matched (assigned to name, for the generic rule)
-// is not a secret, or "" when it is one.
-func dismissal(r *secretRule, v, name string) string {
+// codeIdentifier is a dotted code name such as protocol.Settings.WriteToken.
+var codeIdentifier = regexp.MustCompile(`^[A-Za-z_]+(?:\.[A-Za-z_]+)+$`)
+
+// markdown says whether p is a Markdown file, where prose names code in backticks.
+func markdown(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".md", ".mdx", ".markdown":
+		return true
+	}
+	return false
+}
+
+// dismissal says why the value v a rule r matched in the file at p (assigned to name, for
+// the generic rule, after the quote character quote) is not a secret, or "" when it is one.
+func dismissal(r *secretRule, p, v, name string, quote byte) string {
 	switch {
+	case r.byName && quote == '`' && markdown(p) && codeIdentifier.MatchString(v):
+		return "a code identifier in backticks in prose" // as in a sentence about a setting
 	case placeholderMark(v) != "":
 		return fmt.Sprintf("placeholder %q", placeholderMark(v))
 	case r.entropy > 0 && repeated(v):
@@ -634,9 +743,17 @@ func Scan(p string, data []byte) []Hit {
 			if !bytes.Contains(src, []byte(r.keyword)) {
 				continue
 			}
-			loc := r.re.FindIndex(src)
-			if loc == nil || (r.raw && masked[from+loc[0]] != '"') {
-				continue // a raw match must start a string, not sit in a comment or another string
+			loc := r.re.FindSubmatchIndex(src)
+			if loc == nil {
+				continue
+			}
+			if r.raw {
+				if len(loc) >= 4 && loc[2] >= 0 {
+					loc[0] = loc[2] // the quoted path, not the indentation before it
+				}
+				if masked[from+loc[0]] != '"' {
+					continue // a raw match must start a string, not sit in a comment or another string
+				}
 			}
 			if r.check != nil {
 				var c call
@@ -657,6 +774,11 @@ func Scan(p string, data []byte) []Hit {
 				}
 			}
 			h := Hit{Kind: KindDangerous, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity, Line: k + 1, Audit: r.audit, InTest: goTest}
+			if reason, ok := reviewed(data, code, lines.starts, k); ok {
+				h.Reviewed, h.Reason = true, reason
+			} else if l == langGo && reasonedNolint.Match(data[from:to]) {
+				h.Suppressed, h.Reason = true, noteReason(reasonedNolint, data[from:to])
+			}
 			if l == langRust {
 				if rust == nil {
 					rust = newRustLines(data, code)

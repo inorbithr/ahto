@@ -7,7 +7,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	ucli "github.com/urfave/cli/v3"
@@ -28,12 +27,11 @@ func adminAddr(cfg Settings, identity bool) string {
 	return a
 }
 
-// adminWriteToken is the optional write token of the admin gateway (#937): the one
-// resolveWriteToken gives, which with allow_remote is only an explicit protocol.write_token
-// (nothing is minted for a remote gateway), so it is off unless the operator sets it.
+// adminWriteToken is the optional write token of the admin gateway (#937): only an
+// explicit protocol.write_token, never the one minted for the main port, so it is off
+// unless the operator sets it and a sidecar in the pod keeps working as before.
 func adminWriteToken(cfg Settings) string {
-	t, _ := resolveWriteToken(cfg, false)
-	return t
+	return cfg.Protocol.WriteToken
 }
 
 // serveAdmin runs the admin gateway beside the main one: loopback only, P2PService only.
@@ -75,11 +73,7 @@ func withP2PGateway[C any](ctx context.Context, cmd *ucli.Command, newClient fun
 	cfg, _ := config.FromContext[Settings](ctx)
 	if addr := adminAddr(cfg, false); addr != "" && !gatewayDialed(cmd) {
 		if h, p, err := net.SplitHostPort(addr); err == nil {
-			actx := ctx
-			if t := adminWriteToken(cfg); t != "" {
-				actx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
-			}
-			err = callGateway(actx, cfg, net.JoinHostPort(h, p), false, newClient, fn)
+			err = callGateway(ctx, cfg, net.JoinHostPort(h, p), false, adminWriteToken(cfg), newClient, fn)
 			if status.Code(err) != codes.Unavailable {
 				return plain(err)
 			}

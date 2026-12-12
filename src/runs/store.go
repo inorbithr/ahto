@@ -37,17 +37,29 @@ type Settings struct {
 	// ExpireEvery is how often the node marks lost the runs whose lease ran out.
 	// Default DefaultExpireEvery.
 	ExpireEvery time.Duration `yaml:"expire_every"`
-	// Keep is how long a finished, failed or lost run and its events stay in the table
+	// Keep is how long a finished, failed, lost or cancelled run and its events stay in the table
 	// after it ended. The node prunes older ones at start and every hour. Default
 	// DefaultKeep; at least an hour.
 	Keep time.Duration `yaml:"keep"`
+	// MaxDiffMiB is the largest diff of one run the table keeps, in MiB; a larger one is
+	// named by its hash and size only. 0 keeps no diff. Default DefaultMaxDiffMiB.
+	MaxDiffMiB int `yaml:"max_diff_mib"`
+	// DiffBudgetMiB is the most all kept diffs hold together, in MiB: past it the oldest
+	// diffs are dropped, their rows stay. 0 keeps no diff. Default DefaultDiffBudgetMiB.
+	DiffBudgetMiB int `yaml:"diff_budget_mib"`
+	// MaxAnswerKiB is the most of a run's final answer its row keeps, in KiB; a longer one
+	// is cut and marked. 0 keeps no answer in the row. Default DefaultMaxAnswerKiB.
+	MaxAnswerKiB int `yaml:"max_answer_kib"`
 }
 
 // The defaults of Settings.
 const (
-	DefaultLease       = 2 * time.Minute
-	DefaultExpireEvery = 30 * time.Second
-	DefaultKeep        = 30 * 24 * time.Hour
+	DefaultLease         = 2 * time.Minute
+	DefaultExpireEvery   = 30 * time.Second
+	DefaultKeep          = 30 * 24 * time.Hour
+	DefaultMaxDiffMiB    = 16
+	DefaultDiffBudgetMiB = 512
+	DefaultMaxAnswerKiB  = 256
 	// PruneEvery is how often the node prunes runs older than Keep.
 	PruneEvery = time.Hour
 )
@@ -56,6 +68,7 @@ const (
 func (s *Settings) SetDefaults() {
 	s.Path = datadir.Join("runs", "runs.duckdb")
 	s.Lease, s.ExpireEvery, s.Keep = DefaultLease, DefaultExpireEvery, DefaultKeep
+	s.MaxDiffMiB, s.DiffBudgetMiB, s.MaxAnswerKiB = DefaultMaxDiffMiB, DefaultDiffBudgetMiB, DefaultMaxAnswerKiB
 }
 
 // Validate reports every problem of the settings.
@@ -72,6 +85,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Keep < time.Hour {
 		errs = append(errs, fmt.Errorf("runs.keep %s is under 1h", s.Keep))
+	}
+	if s.MaxDiffMiB < 0 || s.DiffBudgetMiB < 0 || s.MaxAnswerKiB < 0 {
+		errs = append(errs, errors.New("runs.max_diff_mib, runs.diff_budget_mib and runs.max_answer_kib are 0 or more"))
 	}
 	return errors.Join(errs...)
 }
@@ -163,10 +179,24 @@ type Run struct {
 	Usage      Usage     // what it used, set when it ends
 }
 
+// KeptUntil is when a table that keeps runs for keep drops r: its end, or its start
+// while it lives, plus keep. Pruning runs every PruneEvery, so the row may outlive it.
+func (r Run) KeptUntil(keep time.Duration) time.Time {
+	at := r.EndedAt
+	if at.IsZero() {
+		at = r.StartedAt
+	}
+	if at.IsZero() {
+		at = r.CreatedAt
+	}
+	return at.Add(keep)
+}
+
 // Usage is what a run used, kept on its row.
 type Usage struct {
 	InputTokens, OutputTokens, CachedTokens int64
 	CostUSD                                 float64
+	CostKnown                               bool // CostUSD is a price; false is "unknown", not "free"
 	Turns                                   int
 	ToolCalls, FailedToolCalls              int
 }
@@ -181,9 +211,15 @@ type Event struct {
 	To    State
 	Peer  string
 	Text  string
+	// Truncated is set when Text was cut at MaxText; FullBytes is then its length in
+	// bytes before the cut. A row that was not cut has neither.
+	Truncated bool
+	FullBytes int64
 }
 
-// KindState is the kind of the event a transition adds.
+// KindState is the kind of the event a transition adds to the run table. The stream
+// event kind "state" of the agent service (agent.EventState) is another thing: a message
+// with the run's id, never stored as a row.
 const KindState = "state"
 
 // New is what a new run is made from.
@@ -211,11 +247,11 @@ type Change struct {
 	// Lease is the lease from now when To is Assigned (required) or Running (optional:
 	// zero keeps the lease the run has).
 	Lease time.Duration
-	// ExitCode is kept when To is Finished or Failed.
+	// ExitCode is kept when To is Finished, Failed or Cancelled.
 	ExitCode int
 	// Error is why the run failed or was lost, kept on the row.
 	Error string
-	// Usage, when set, is kept when To is Finished or Failed.
+	// Usage, when set, is kept when To is Finished, Failed or Cancelled.
 	Usage *Usage
 	// Model, when set, replaces the model the row records: a run sent to another peer
 	// learns the model that peer resolved.
@@ -226,7 +262,7 @@ type Change struct {
 
 const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, provider, repo, peer, state, created_at, queued_at,
 	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq, model, input_tokens, output_tokens,
-	cached_tokens, cost_usd, turns, tool_calls, failed_tool_calls, COALESCE(started_by, '')`
+	cached_tokens, cost_usd, COALESCE(cost_known, false), turns, tool_calls, failed_tool_calls, COALESCE(started_by, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -237,7 +273,7 @@ func scanRun(sc scanner) (Run, error) {
 	var state string
 	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Provider, &r.Repo, &r.Peer, &state, &r.CreatedAt,
 		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq, &r.Model, &r.Usage.InputTokens,
-		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.Turns,
+		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.CostKnown, &r.Usage.Turns,
 		&r.Usage.ToolCalls, &r.Usage.FailedToolCalls, &r.StartedBy); err != nil {
 		return Run{}, err
 	}
@@ -469,11 +505,11 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 		if c.Lease > 0 {
 			set, args = set+`, lease_until = ?`, append(args, at.Add(c.Lease))
 		}
-	case Finished, Failed:
+	case Finished, Failed, Cancelled:
 		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, clean(c.Error))
 		if u := c.Usage; u != nil {
-			set += `, input_tokens = ?, output_tokens = ?, cached_tokens = ?, cost_usd = ?, turns = ?, tool_calls = ?, failed_tool_calls = ?`
-			args = append(args, u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns, u.ToolCalls, u.FailedToolCalls)
+			set += `, input_tokens = ?, output_tokens = ?, cached_tokens = ?, cost_usd = ?, cost_known = ?, turns = ?, tool_calls = ?, failed_tool_calls = ?`
+			args = append(args, u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.CostKnown, u.Turns, u.ToolCalls, u.FailedToolCalls)
 		}
 	case Lost:
 		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, clean(c.Error))
@@ -512,11 +548,19 @@ const MaxText = 8 << 10
 // agent read, keys and tokens too.
 func clean(text string) string { return redact.Text(text, MaxText) }
 
-// insertEvent adds e with its text cleaned, which it writes back into e.
+// insertEvent adds e with its text cleaned, which it writes back into e with whether
+// the text was cut and how long it was.
 func insertEvent(ctx context.Context, tx *sql.Tx, e *Event) error {
-	e.Text = clean(e.Text)
-	_, err := tx.ExecContext(ctx, `INSERT INTO run_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.RunID, e.Seq, e.At, e.Kind, string(e.From), string(e.To), e.Peer, e.Text)
+	full := len(e.Text)
+	var cut bool
+	e.Text, cut = redact.TextCut(e.Text, MaxText)
+	e.Truncated, e.FullBytes = cut, 0
+	if cut {
+		e.FullBytes = int64(full)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO run_events (run_id, seq, happened_at, kind, from_state, to_state, peer, text, truncated, full_bytes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.RunID, e.Seq, e.At, e.Kind, string(e.From), string(e.To), e.Peer, e.Text, e.Truncated, e.FullBytes)
 	return err
 }
 
@@ -643,7 +687,7 @@ func (st *Store) Events(ctx context.Context, id string, after int64, limit int) 
 		limit = DefaultEvents
 	}
 	limit = min(limit, MaxEvents)
-	rows, err := st.db.QueryContext(ctx, `SELECT run_id, seq, happened_at, kind, from_state, to_state, peer, text
+	rows, err := st.db.QueryContext(ctx, `SELECT run_id, seq, happened_at, kind, from_state, to_state, peer, text, COALESCE(truncated, false), COALESCE(full_bytes, 0)
 		FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?`, id, after, limit)
 	if err != nil {
 		return nil, err
@@ -652,7 +696,7 @@ func (st *Store) Events(ctx context.Context, id string, after int64, limit int) 
 	for rows.Next() {
 		var e Event
 		var from, to string
-		if err := rows.Scan(&e.RunID, &e.Seq, &e.At, &e.Kind, &from, &to, &e.Peer, &e.Text); err != nil {
+		if err := rows.Scan(&e.RunID, &e.Seq, &e.At, &e.Kind, &from, &to, &e.Peer, &e.Text, &e.Truncated, &e.FullBytes); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
 		e.At, e.From, e.To = e.At.UTC(), State(from), State(to)

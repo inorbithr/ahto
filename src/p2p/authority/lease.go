@@ -17,6 +17,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/safego"
 )
 
 // The lease protocol, one round per stream, each message one p2p frame, big-endian:
@@ -84,7 +85,7 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 	le := &Lease{g: g, ly: ly, key: ly.h.Peerstore().PrivKey(ly.h.ID()), l: l, clock: clock, self: ly.h.ID(),
 		stop: make(chan struct{}), done: make(chan struct{})}
 	ly.h.SetStreamHandler(p2p.Proto(ly.network, "lease"), le.handle)
-	go le.run()
+	safego.Go("p2p lease", le.run)
 	return le
 }
 

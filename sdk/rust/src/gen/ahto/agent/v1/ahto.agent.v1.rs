@@ -31,6 +31,29 @@ pub struct Agent {
     #[prost(string, tag="9")]
     pub version: ::prost::alloc::string::String,
 }
+/// TestMCPServerRequest is the input of TestMCPServer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMcpServerRequest {
+    /// The server's name under agents.mcp.servers.
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+}
+/// TestMCPServerResponse is the output of TestMCPServer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestMcpServerResponse {
+    /// True when the server answered initialize and tools/list.
+    #[prost(bool, tag="1")]
+    pub ok: bool,
+    /// How many tools the server lists; 0 when ok is false.
+    #[prost(int32, tag="2")]
+    pub tool_count: i32,
+    /// What the server or the transport gave when ok is false, headers and env values masked.
+    #[prost(string, tag="3")]
+    pub error: ::prost::alloc::string::String,
+    /// The names of the first tools the server lists, at most 8, as the server names them.
+    #[prost(string, repeated, tag="4")]
+    pub tools: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
 /// ListAgentsRequest is the input of ListAgents. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListAgentsRequest {
@@ -89,6 +112,22 @@ pub struct RunRequest {
     /// declares nothing and holds the run to nothing.
     #[prost(string, repeated, tag="12")]
     pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// With on set: ask for ahto's MCP at the peer, read-only on the run's one repository
+    /// (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
+    /// peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
+    /// refused with FAILED_PRECONDITION naming the peer setting.
+    #[prost(bool, tag="13")]
+    pub mcp: bool,
+    /// Keep the run going when this call ends (RFC 0030): the run is no longer bound to the
+    /// call. Its row, text, usage, patch and answer are kept in the run table for as long
+    /// as runs.keep, so a client reads them with GetRun and ListRunEvents. The agent's
+    /// timeout still bounds it. Needs a run table (FAILED_PRECONDITION, reason
+    /// keep_running_needs_run_table). At most agents.max_detached_per_person runs per person
+    /// and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
+    /// too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
+    /// Off, ending the call stops the run.
+    #[prost(bool, tag="14")]
+    pub keep_running: bool,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -99,6 +138,37 @@ pub struct RunResponse {
     /// The run's id in the run table, on every message; GetRun and ListRunEvents take it.
     #[prost(string, tag="2")]
     pub run_id: ::prost::alloc::string::String,
+    /// The run table position of the event, when the table keeps it (a delta, and the state
+    /// event that opens a run, are not kept: 0). Pass the last one to WatchRun as after_seq
+    /// to read on from there; on REST it is the id: of the server-sent event.
+    #[prost(int64, tag="3")]
+    pub seq: i64,
+}
+/// WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+/// gives one of a live run.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WatchRunResponse {
+    /// The event, as the table kept it.
+    #[prost(message, optional, tag="1")]
+    pub event: ::core::option::Option<Event>,
+    /// The run's id.
+    #[prost(string, tag="2")]
+    pub run_id: ::prost::alloc::string::String,
+    /// The event's position in the run table; pass the last one as after_seq to read on, or on
+    /// REST it is the id: of the server-sent event.
+    #[prost(int64, tag="3")]
+    pub seq: i64,
+}
+/// WatchRunRequest is the input of WatchRun.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchRunRequest {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// Only the events with a seq above this one; 0 reads from the first. On REST the
+    /// Last-Event-ID header gives it when the query has none.
+    #[prost(int64, tag="2")]
+    pub after_seq: i64,
 }
 /// AskRequest is the input of Ask, the same as RunRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -141,6 +211,9 @@ pub struct AskRequest {
     /// With on set: the paths the run says it will change; see RunRequest.edit_paths.
     #[prost(string, repeated, tag="12")]
     pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
+    #[prost(bool, tag="13")]
+    pub mcp: bool,
 }
 /// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -161,7 +234,9 @@ pub struct AskResponse {
 /// Event is one thing an agent did.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
-    /// text, delta, tool_call, tool_result, usage, error or done.
+    /// state, text, delta, tool_call, tool_result, usage, patch, error, cancelled or done. A
+    /// cancelled event (text: why) says the run was stopped by CancelRun; it follows the patch
+    /// event and comes before done. A state event comes first on Run, before the agent has said anything; Ask leaves it out.
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
     /// The text of a text, delta, error or done event.
@@ -183,6 +258,37 @@ pub struct Event {
     /// What a dispatched run changed, on its patch event.
     #[prost(message, optional, tag="7")]
     pub patch: ::core::option::Option<Patch>,
+    /// Where the run is, on a state event.
+    #[prost(message, optional, tag="8")]
+    pub state: ::core::option::Option<State>,
+    /// On an event WatchRun read from the run table: whether text was cut at 8 KiB, and
+    /// then its length in bytes before the cut. Unset on a live event.
+    #[prost(bool, tag="9")]
+    pub truncated: bool,
+    #[prost(int64, tag="10")]
+    pub full_bytes: i64,
+}
+/// State is what a state event says: where the run is before the agent has said anything.
+/// Run sends one as its first message, with the run's id, and a run on a peer sends a
+/// second when the peer takes it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct State {
+    /// The run's state: queued, assigned, running. Empty when the server keeps no run table.
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// Where in its start the run is: starting, then accepted once the peer took a run on
+    /// another peer. Free text for a client to show; do not branch on anything else.
+    #[prost(string, tag="2")]
+    pub phase: ::prost::alloc::string::String,
+    /// The peer the run goes to; empty for a run on this machine.
+    #[prost(string, tag="3")]
+    pub peer: ::prost::alloc::string::String,
+    /// The model, when known.
+    #[prost(string, tag="4")]
+    pub model: ::prost::alloc::string::String,
+    /// The run's id in the peer's own run table, once the peer took it.
+    #[prost(string, tag="5")]
+    pub peer_run_id: ::prost::alloc::string::String,
 }
 /// Patch is what a run in a sandbox changed: the summary its patch event carries.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -215,6 +321,43 @@ pub struct Patch {
     /// the diff still holds every change.
     #[prost(bool, tag="9")]
     pub lists_cut: bool,
+    /// Whether the run was stopped by CancelRun: the diff is what the agent had written when
+    /// it was stopped, and may hold a half-written file.
+    #[prost(bool, tag="10")]
+    pub partial: bool,
+}
+/// CancelRunRequest is the input of CancelRun.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelRunRequest {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// CancelRunResponse is the output of CancelRun.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CancelRunResponse {
+    /// The run as it is after the call: its state, running while the stop is under way.
+    #[prost(message, optional, tag="1")]
+    pub run: ::core::option::Option<Run>,
+    /// Whether the stop is under way: the run is still running and the partial collect has not
+    /// ended. running with stopping true means wait; cancelled with stopping false means done.
+    /// A run that was already final comes back unchanged with stopping false.
+    #[prost(bool, tag="2")]
+    pub stopping: bool,
+}
+/// CancelDispatchRequest is the input of CancelDispatch.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelDispatchRequest {
+    /// The run's id in this peer's own run table, from the first message of Dispatch.
+    #[prost(string, tag="1")]
+    pub run_id: ::prost::alloc::string::String,
+    /// The run's id in the caller's run table (DispatchRequest.caller_run_id).
+    #[prost(string, tag="2")]
+    pub caller_run_id: ::prost::alloc::string::String,
+}
+/// CancelDispatchResponse is the output of CancelDispatch.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelDispatchResponse {
 }
 /// DispatchRequest is the input of Dispatch.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -291,6 +434,15 @@ pub struct Usage {
     /// How many rounds the agent took.
     #[prost(int32, tag="5")]
     pub turns: i32,
+    /// True on the end-of-run total, false on a running total sent while the run goes. A
+    /// later usage event replaces an earlier one; a client does not add them up. A run that
+    /// is cancelled or lost has none with final set: its last running total is what it had.
+    #[prost(bool, tag="6")]
+    pub r#final: bool,
+    /// Whether cost_usd is a price: false when the CLI gave none or the tokens were not
+    /// Anthropic's, so 0 with cost_known false is "unknown", not "free". ahto holds no price table.
+    #[prost(bool, tag="7")]
+    pub cost_known: bool,
 }
 /// Run is one row of the run table: one agent run, from queued to its end.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -305,8 +457,9 @@ pub struct Run {
     /// dispatched run went to.
     #[prost(string, tag="3")]
     pub peer: ::prost::alloc::string::String,
-    /// queued, assigned, running, finished, failed or lost. Lost means the server stopped
-    /// or restarted while it ran, or its lease ran out.
+    /// queued, assigned, running, finished, failed, lost or cancelled. Lost means the server
+    /// stopped or restarted while it ran, or its lease ran out; cancelled means CancelRun
+    /// stopped it, and it keeps what it had (the answer so far, the partial patch).
     #[prost(string, tag="4")]
     pub state: ::prost::alloc::string::String,
     /// When it was made.
@@ -367,6 +520,34 @@ pub struct Run {
     pub tool_calls: i32,
     #[prost(int32, tag="23")]
     pub failed_tool_calls: i32,
+    /// Until when the server keeps the run, its events, answer and patch: its end (or, while
+    /// it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
+    /// up to an hour.
+    #[prost(message, optional, tag="24")]
+    pub kept_until: ::core::option::Option<::prost_types::Timestamp>,
+    /// GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
+    /// of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
+    /// runs.max_answer_kib is 0.
+    #[prost(string, tag="25")]
+    pub answer: ::prost::alloc::string::String,
+    /// Whether answer was cut at runs.max_answer_kib; answer_bytes is its length before.
+    #[prost(bool, tag="26")]
+    pub answer_truncated: bool,
+    #[prost(int64, tag="27")]
+    pub answer_bytes: i64,
+    /// GetRun only: the run's patch diff against its base commit, as git diff --binary
+    /// writes it, when the server kept it (runs.max_diff_mib, runs.diff_budget_mib).
+    #[prost(bytes="vec", tag="28")]
+    pub patch_diff: ::prost::alloc::vec::Vec<u8>,
+    /// Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
+    /// the run's patch event still names it by its hash.
+    #[prost(bool, tag="29")]
+    pub patch_diff_dropped: bool,
+    /// Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
+    /// is "unknown", not "free". Set from the run's final usage; a run stored before this
+    /// field reads true when its cost_usd is above 0 and false otherwise.
+    #[prost(bool, tag="30")]
+    pub cost_known: bool,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -380,8 +561,9 @@ pub struct RunEvent {
     /// When it happened, on the server.
     #[prost(message, optional, tag="3")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
-    /// state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
-    /// what the agent did; late_finish for how a run ended after it was marked lost.
+    /// state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
+    /// what the agent did; cancel for a CancelRun request; late_finish for how a run ended after it
+    /// was marked lost or cancelled.
     #[prost(string, tag="4")]
     pub kind: ::prost::alloc::string::String,
     /// The states of a state event: from is empty for the first.
@@ -396,6 +578,12 @@ pub struct RunEvent {
     /// What happened, cut to 8 KiB.
     #[prost(string, tag="8")]
     pub text: ::prost::alloc::string::String,
+    /// Whether text was cut: then full_bytes is its length in bytes before the cut. A row
+    /// that was not cut has neither.
+    #[prost(bool, tag="9")]
+    pub truncated: bool,
+    #[prost(int64, tag="10")]
+    pub full_bytes: i64,
 }
 /// ListRunsRequest is the input of ListRuns.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -403,7 +591,7 @@ pub struct ListRunsRequest {
     /// Only the runs of this agent; empty for all.
     #[prost(string, tag="1")]
     pub agent: ::prost::alloc::string::String,
-    /// Only the runs in these states; empty for all.
+    /// Only the runs in these states, or live for every state that is not final; empty for all.
     #[prost(string, repeated, tag="2")]
     pub states: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// At most this many runs; 0 means 50, and more than 200 means 200.
@@ -427,6 +615,25 @@ pub struct ListRunsResponse {
     /// Pass it as page_token for the next page; empty on the last.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// The runs that were started with keep_running and still live, and the caps on them.
+    #[prost(message, optional, tag="3")]
+    pub detached: ::core::option::Option<Detached>,
+}
+/// Detached is how many runs live on after their call ended, and how many may.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Detached {
+    /// The caller's own detached runs that still live.
+    #[prost(int32, tag="1")]
+    pub mine: i32,
+    /// agents.max_detached_per_person; 0 means detaching is off.
+    #[prost(int32, tag="2")]
+    pub per_person_limit: i32,
+    /// The gateway's detached runs, of everyone, as a bare number.
+    #[prost(int32, tag="3")]
+    pub gateway: i32,
+    /// agents.max_detached; 0 means detaching is off.
+    #[prost(int32, tag="4")]
+    pub gateway_limit: i32,
 }
 /// GetRunRequest is the input of GetRun.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

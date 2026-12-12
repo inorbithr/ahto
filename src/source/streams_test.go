@@ -35,6 +35,9 @@ func sse(t *testing.T, body []byte, next func([]byte)) string {
 	t.Helper()
 	last := ""
 	for ev := range bytes.SplitSeq(bytes.TrimSpace(body), []byte("\n\n")) {
+		if bytes.HasPrefix(ev, []byte(":")) { // a comment frame (": open", ": heartbeat"), not an event
+			continue
+		}
 		name, data, ok := bytes.Cut(ev, []byte("\ndata: "))
 		if !ok {
 			t.Fatalf("not an event: %q", ev)

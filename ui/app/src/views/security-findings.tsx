@@ -2,10 +2,10 @@
 // version this commit's manifests pin) and the dependencies, both read by ahto through SecurityService at one
 // commit. Filters live in the address with their own names (f… for findings, d… for dependencies), so a link
 // opens the same view; the charts are over what ahto answered, and every number is ahto's.
+import { Fragment } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
-import { withQuery } from "../code-route.ts";
-import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
+import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import {
   CODE_KINDS,
   FINDING_KINDS,
@@ -14,6 +14,19 @@ import {
   folderCounts,
   int,
   kindCounts,
+  asideLabel,
+  asideNote,
+  asideFilterApplied,
+  asideReasonWords,
+  asideHref,
+  dependenciesHref,
+  DEP_KEYS,
+  FINDING_KEYS,
+  findingsHref,
+  none,
+  codeFindingAction,
+  asideReasonText,
+  recordsNote,
   severityCounts,
   severityKey,
   valueCounts,
@@ -32,9 +45,10 @@ import {
   type FindingQuery,
   type GetPostureResponse,
   type RepoAt,
+  ms,
 } from "../source.ts";
 import { blobHref, num } from "./lenses.tsx";
-import { Ids, KevMark, SEV_OPTIONS, advisoryHref, ms, useRead, useSearchText } from "./security-advisories.tsx";
+import { Ids, KevMark, SEV_OPTIONS, advisoryHref, useRead, useSearchText } from "./security-advisories.tsx";
 import { useMore } from "../paging.ts";
 import { HBars, LEVEL_COLOR, ShareRow, TipRow, type HBar } from "../charts.tsx";
 import { Epss, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
@@ -74,14 +88,7 @@ export const kindsFrom = (fkind: string | null): readonly string[] | undefined =
 /** Whether the kinds include a dependency finding, the only kind that is direct or transitive. */
 export const hasDependencies = (kinds: readonly string[] | undefined) => !kinds || kinds.includes("vulnerable_dependency");
 
-const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder", "fkind", "faside"] as const;
-const DEP_KEYS = ["dq", "deco", "ddirect", "dvuln"] as const;
-const none = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, null])) as Record<string, null>;
-
-/** The Findings tab with only `patch`'s filters (the other findings filters cleared, no advisory open). */
-export const findingsHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "findings", id: null, ...none(FINDING_KEYS), ...patch });
-/** The Dependencies tab with only `patch`'s filters. */
-export const dependenciesHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "dependencies", id: null, ...none(DEP_KEYS), ...patch });
+export { asideHref, dependenciesHref, findingsHref } from "../security-data.ts";
 
 // ── Findings ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -106,6 +113,7 @@ export function findingQueryFrom(here: At, p: URLSearchParams): FindingQuery {
     fixableOnly: p.get("ffix") === "1",
     directOnly,
     aside: p.get("faside") === "1",
+    asideReason: p.get("faside") === "1" ? (p.get("fasider") ?? undefined) : undefined,
     ecosystem: p.get("feco") ?? undefined,
     order: p.get("forder") || "epss",
     pageSize: PAGE,
@@ -171,7 +179,13 @@ export function FindingsTab({ here }: { here: At }) {
   const byKind = kindCounts(shown?.kinds ?? []);
   const sum = (keys: readonly string[]) => keys.reduce((n, k) => n + (byKind[k] ?? 0), 0);
   // Findings in tests, examples and generator folders are not counted as issues; the server says how many it set aside.
-  const aside = int(shown?.aside);
+  // The default view's own count covers the kinds it shows; the posture's total and its split by reason cover every kind.
+  const posture = usePosture(here).data;
+  const note = posture ? asideNote(int(posture.aside), posture.asideByReason) : null;
+  const aside = note ? int(posture?.aside) : int(shown?.aside);
+  // A reason in the address names the list only when the gateway applied it (an older one ignores aside_reason).
+  const reasonWords = asideReasonWords(q.asideReason ?? "", posture?.asideByReason);
+  const reasonApplied = !!q.asideReason && !!shown && asideFilterApplied(q.asideReason, rows, total, posture?.asideByReason);
   const counted = (n: number) => (shown ? ` (${num(n)})` : "");
   // Exploited, fixed and direct are facts about a dependency's advisory, so they are shares of the dependency
   // findings (the kinds facet keeps the other filters); a secret, a risky call or a sensitive file has none of
@@ -223,8 +237,8 @@ export function FindingsTab({ here }: { here: At }) {
         {aside || q.aside ? (
           <SwitchField
             on={!!q.aside}
-            label={`In tests and examples${counted(aside)}`}
-            onChange={(v) => set({ faside: v ? "1" : null })}
+            label={`Set aside${counted(aside)}`}
+            onChange={(v) => set({ faside: v ? "1" : null, fasider: null })}
           />
         ) : null}
         {deps ? <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ fdirect: v ? "1" : null })} /> : null}
@@ -235,7 +249,7 @@ export function FindingsTab({ here }: { here: At }) {
               setText("");
               set({ ...none(FINDING_KEYS), forder: params.get("forder") });
             }}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+            className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
           >
             <X className="size-3.5" /> Clear filters
           </button>
@@ -244,9 +258,31 @@ export function FindingsTab({ here }: { here: At }) {
 
       {aside > 0 ? (
         <p className="text-muted-foreground text-[12.5px]">
-          {q.aside
-            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted.`
-            : `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`}
+          {q.aside ? (
+            q.asideReason && reasonApplied ? (
+              `These ${num(total)} findings are set aside (${reasonWords}): not counted as issues of what the project ships.`
+            ) : q.asideReason ? (
+              `These ${num(total)} findings are set aside, not counted as issues of what the project ships. This server cannot list one reason yet; showing every set-aside finding. Update the gateway to filter by reason.`
+            ) : (
+              `These ${num(total)} findings are in tests, examples or generator folders, or are calls the code sets aside or marks reviewed: real in the file, not issues of what the project ships, so they are not counted.`
+            )
+          ) : note ? (
+            <>
+              {note.lead}{" "}
+              {note.parts.map((p, i) => (
+                <Fragment key={p.reason}>
+                  {i ? ", " : null}
+                  <a href={asideHref(hash, p.reason)} className="text-foreground underline underline-offset-2">
+                    {num(p.count)}
+                  </a>{" "}
+                  {p.words}
+                </Fragment>
+              ))}
+              .
+            </>
+          ) : (
+            `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`
+          )}
         </p>
       ) : null}
 
@@ -307,7 +343,7 @@ export function FindingsTab({ here }: { here: At }) {
         {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
         {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "ahto found no flaw that counts at this commit."}</Note> : null}
         {rows.length ? (
-          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+          <ScrollStrip className={cn(!res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -327,9 +363,9 @@ export function FindingsTab({ here }: { here: At }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : null}
-        <MoreFooter m={m} size={PAGE} />
+        <MoreFooter m={m} shown={rows.length} total={total} size={PAGE} unit="findings" />
       </Panel>
     </div>
   );
@@ -339,6 +375,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   if (CODE_KINDS.includes(f.kind)) return <CodeFindingRow f={f} here={here} />;
   const a = f.advisory;
   const published = ms(a?.published);
+  const note = recordsNote(f.records);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} /> : <SevBadge sev="unknown" />}</td>
@@ -347,12 +384,13 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
       </td>
       <td className={cn(GRID.td, "max-w-0 min-w-[11rem]")}>
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 font-mono text-[12px] whitespace-normal">
-          <a href={dependenciesHref(hash, { dq: f.package })} className="font-medium [overflow-wrap:anywhere] hover:underline" title={`${f.package} in Dependencies`}>
+          <a href={dependenciesHref(hash, { dq: f.package })} className="hit font-medium [overflow-wrap:anywhere] hover:underline" title={`${f.package} in Dependencies`}>
             {f.package}
           </a>
           <span className="text-muted-foreground shrink-0">@{f.version}</span>
         </span>
         <span className="text-muted-foreground mt-1 line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
+        {note ? <span className="text-muted-foreground mt-0.5 block text-[11.5px] whitespace-normal">{note}</span> : null}
       </td>
       <td className={GRID.td}>
         {f.fixedVersion || f.fixedCommit ? (
@@ -390,10 +428,12 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
 function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
   const kind = FINDING_KINDS.find((k) => k.key === f.kind);
   const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
+  const tag = asideLabel(f.aside);
+  const why = asideReasonText(f.aside, f.asideReason);
   return (
     <tr className={GRID.row2}>
       <td className={GRID.td}>
-        <SevBadge sev={severityKey(f.severity)} />
+        <SevBadge sev={severityKey(f.severity)} notCounted={!!f.aside} />
       </td>
       <td className={cn(GRID.td, "max-w-[13rem]")}>
         <span className="flex flex-col gap-0.5 whitespace-normal">
@@ -405,12 +445,22 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
         <a href={blobHref(here, f.path, f.line)} className="font-mono text-[12px] [overflow-wrap:anywhere] whitespace-normal hover:underline" title={`Open ${where}`}>
           {where}
         </a>
-        <span className="text-muted-foreground mt-1 block text-[11.5px]">
+        <span className="text-muted-foreground mt-1 block text-[11.5px] whitespace-normal">
           {kind ? `A ${kind.one}` : f.kind}
           {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
+        {tag ? (
+          <span className="mt-1 block text-[11.5px] whitespace-normal [overflow-wrap:anywhere]">
+            <span className="text-muted-foreground border-border inline-block rounded border px-1 text-[10.5px]" title={tag.hint}>
+              {tag.label}
+            </span>
+            {why ? <span className="text-muted-foreground ml-1.5">{why}</span> : null}
+          </span>
+        ) : null}
       </td>
-      <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{f.kind === "dangerous_call" ? "Review it" : f.kind === "secret" ? "Rotate, then remove" : "Remove it"}</td>
+      <td className={cn(GRID.td, "text-muted-foreground min-w-[7.5rem] text-[11.5px]")}>
+        <span className="block whitespace-normal">{codeFindingAction(f.kind, f.aside)}</span>
+      </td>
       <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden text-right @2xl:table-cell")}>—</td>
       <td className={cn(GRID.td, "text-muted-foreground hidden @4xl:table-cell")}>—</td>
@@ -523,7 +573,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
               setText("");
               set(none(DEP_KEYS));
             }}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+            className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
           >
             <X className="size-3.5" /> Clear filters
           </button>
@@ -559,7 +609,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
         {!shown && !res.error ? <Note>Reading the manifests at this commit…</Note> : null}
         {shown && !rows.length ? <Note>{filtered ? "No dependency matches these filters." : "No dependency in this commit's manifests."}</Note> : null}
         {rows.length ? (
-          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+          <ScrollStrip className={cn(!res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -615,14 +665,14 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : null}
-        <MoreFooter m={m} size={PAGE} />
+        <MoreFooter m={m} shown={rows.length} total={shown ? int(shown.total) : undefined} size={PAGE} unit="dependencies" />
       </Panel>
 
       <Panel title="Manifests" description={posture ? `${num(manifests.length)} read at this commit${posture.manifestsTruncated ? " (more not read)" : ""}` : "Reading…"}>
         {manifests.length ? (
-          <div className="overflow-x-auto">
+          <ScrollStrip>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -636,7 +686,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                 {manifests.map((mf) => (
                   <tr key={mf.path} className="hover:bg-muted/30">
                     <td className={cn(GRID.td, "max-w-0 truncate font-mono text-[12px]")}>
-                      <a href={blobHref(here, mf.path)} className="hover:underline">
+                      <a href={blobHref(here, mf.path)} className="hit-lg hover:underline">
                         {mf.path}
                       </a>
                     </td>
@@ -649,7 +699,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : (
           <Note>{posture ? "ahto found no manifest it reads at this commit (go.mod, package-lock.json, Cargo.lock and the like)." : "Reading…"}</Note>
         )}

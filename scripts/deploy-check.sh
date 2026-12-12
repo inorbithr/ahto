@@ -109,6 +109,12 @@ helm_check() {
 # over the linux archive of a published release (AHTO_RELEASE, default the latest), checked
 # against that release's SHA256SUMS, so no registry is needed. Everything it makes (the cluster,
 # the image, the download) is removed at the end.
+# The latest release tag from the redirect of the release page, not the REST API: the API is
+# rate limited per runner IP when unauthenticated (403, #1353); the redirect is not.
+latest_tag() {
+  curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/inorbithr/ahto/releases/latest | sed -n 's#.*/releases/tag/##p'
+}
+
 helm_kind() {
   local t
   for t in docker kind kubectl helm curl; do
@@ -125,7 +131,7 @@ helm_kind() {
   trap "[ -z \"\${pf:-}\" ] || { kill \$pf; wait \$pf; } 2>/dev/null; kind delete cluster --name $cluster >/dev/null 2>&1 || true; [ -n '$own_img' ] || docker rmi -f $img >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
   case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no release archive for $(uname -m)" >&2; exit 1 ;; esac
   if [ -z "$own_img" ]; then
-    tag=${AHTO_RELEASE:-$(curl -fsSL https://api.github.com/repos/inorbithr/ahto/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)}
+    tag=${AHTO_RELEASE:-$(latest_tag)}
     [ -n "$tag" ] || { echo "no release tag" >&2; exit 1; }
     echo "== image from release $tag ($arch)"
     mkdir -p "$tmp/ctx/dist"

@@ -34,9 +34,11 @@ func (g *Gateway) withUI(mux *http.ServeMux, next http.Handler) http.Handler {
 	// gateway with identity off (atlas/studies/0036, ADR 0027). The app the gateway serves
 	// itself is same-origin and goes through no proxy, so the gateway hands its own page the
 	// token to echo back; the browser's same-origin policy keeps a cross-site attacker from
-	// reading it. The token is injected only when the gate is live (identity off, token set).
+	// reading it. The token is injected only when the gate is live (identity off, token set)
+	// and the gateway takes no remote callers: with allow_remote the page goes to anyone who
+	// reaches the port or a proxy in front of it, and the token would open every write to them.
 	var token string
-	if g.opts.Authorize == nil {
+	if g.opts.Authorize == nil && !g.settings.AllowRemote {
 		token = g.writeToken
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

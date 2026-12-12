@@ -11,7 +11,7 @@
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { create, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callBytes, callText, parse, streamBytes, streamOf, unserved } from "./api.ts";
+import { API, call, callBytes, callText, parse, sharedRead, streamBytes, streamOf, unserved } from "./api.ts";
 import { ArrowStreamReader, type ArrowBatch } from "./arrow-ipc.ts";
 import { ArrowLapse, type LapseBuffer } from "./playback.ts";
 import {
@@ -120,28 +120,13 @@ const refs = new Map<string, Promise<ResolveResponse>>();
 /** The repositories, shared by the sidebar, Home and the code pages; see `forgetRefs`. */
 let repositories: Promise<Repository[]> | null = null;
 
-/** One read per key in `cache`, shared by every caller. A read that fails, or whose answer `keep` refuses (one
- *  that failed in part), is dropped once it settles so the next caller reads again; it drops only its own entry,
- *  never a newer one made after the cache was cleared. With `max`, the oldest entry makes room for a new one. */
-export function sharedRead<T>(
-  cache: Map<string, Promise<T>>,
-  key: string,
-  load: () => Promise<T>,
-  { keep, max }: { keep?: (v: T) => boolean; max?: number } = {},
-): Promise<T> {
-  const had = cache.get(key);
-  if (had) return had;
-  if (max && cache.size >= max) cache.delete(cache.keys().next().value as string);
-  const p = load();
-  const drop = () => {
-    if (cache.get(key) === p) cache.delete(key);
-  };
-  p.then((v) => (keep && !keep(v) ? drop() : undefined), drop);
-  cache.set(key, p);
-  return p;
-}
+export { sharedRead };
 
-const once = <T,>(key: string, load: () => Promise<T>): Promise<T> => sharedRead(kept as Map<string, Promise<T>>, key, load);
+/** The most answers `kept` holds (study 0073, PR 6): past it the oldest makes room, and a page that asks for an
+ *  evicted answer reads it again. A long session otherwise keeps every file text and tree it ever opened. */
+export const KEPT_MAX = 1000;
+const once = <T,>(key: string, load: () => Promise<T>): Promise<T> =>
+  sharedRead(kept as Map<string, Promise<T>>, key, load, { max: KEPT_MAX });
 
 const immutable = <D extends DescMessage>(schema: D, path: string): Promise<MessageShape<D>> =>
   once(path, async () => parse(schema, await call<JsonValue>(path)));
@@ -431,8 +416,9 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
 }
 
 /** Everyone whose commits change `path` along the history of `commit`, the most commits first; with `since`
- *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out. */
-export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number): Promise<ListAuthorsResponse> =>
+ *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out.
+ *  With `limit` only that many come back, and `total` still counts them all (0 or none: every author). */
+export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number, limit?: number): Promise<ListAuthorsResponse> =>
   immutable(
     ListAuthorsResponseSchema,
     address("authors", {
@@ -441,6 +427,7 @@ export const listAuthors = (repo: string, commit: string, path = "", since?: num
       path,
       since: since === undefined ? undefined : new Date(since).toISOString(),
       until: until === undefined ? undefined : new Date(until).toISOString(),
+      limit: limit || undefined,
     }),
   );
 
@@ -602,6 +589,9 @@ async function historyStream(
   if (got) onRead?.(got.commits.length);
   return got;
 }
+
+/** A protobuf timestamp in epoch ms, undefined when unset. */
+export const ms = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : undefined);
 
 /** When a history row landed on the line the history follows (its commit time), in ms: a history is in this order,
  *  newest first, while the author time can be months older (a reviewed change that waited). The author time on a
@@ -976,6 +966,8 @@ export type FindingQuery = RepoAt & {
   directOnly?: boolean;
   /** List the findings the server set aside (in tests, examples, generator folders) instead of the product's. */
   aside?: boolean;
+  /** With aside: only the findings set aside for this reason (Finding.aside); none is every reason. */
+  asideReason?: string;
   ecosystem?: string;
   query?: string;
   /** Finding kinds to keep (vulnerable_dependency, secret, …); none keeps every kind. */
@@ -996,6 +988,7 @@ export const findingsAddress = (q: FindingQuery) =>
       fixable_only: q.fixableOnly ? "true" : undefined,
       direct_only: q.directOnly ? "true" : undefined,
       aside: q.aside ? "true" : undefined,
+      aside_reason: q.aside && q.asideReason ? q.asideReason : undefined,
       ecosystem: q.ecosystem,
       query: q.query?.trim(),
       kinds: q.kinds?.length ? [...q.kinds] : undefined,

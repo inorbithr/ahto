@@ -735,7 +735,7 @@ stderr appended to `serve-<port>.log` in the state folder (`lakedir.State`, over
 `datadir.State`: `$XDG_STATE_HOME/ahto`, else `~/.local/state/ahto`), with `serve-<port>.pid`
 beside it (PID, listen address, lake folder). One pair per port so two servers on different
 ports and lakes may run. The parent polls `/healthz` for `--warm-wait` plus 30s (the port is
-closed while the heads load), and on an early exit or timeout prints the end of the log and
+closed that long while the heads load; since #1422 `--warm-wait` is 0 and the port is open at once), and on an early exit or timeout prints the end of the log and
 fails. A start is refused when a live pid file has the same port or the same lake folder,
 naming its PID; a stale pid file is removed. `serve --stop` signals the PID (SIGTERM; a kill on
 Windows) and waits up to 30s. A port of 0 is refused, since the parent could not say where the

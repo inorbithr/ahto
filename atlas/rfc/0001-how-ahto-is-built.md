@@ -371,3 +371,22 @@ Proof:
 
 Not changed: `ahto check --help` is the standalone checker's own text (RFC 0015). It
 already fits, but in development it prints the config debug line before the help.
+
+## build:race:test builds into its own directory (#1378, 2026-12-09)
+
+Asked: `build:race:test` failed in check-full on #1371 with "temporary file left in dist/",
+though the PR did not touch the build.
+
+Found: `scripts/build-race-test.sh` ended with `ls dist/*.tmp.*`. In one `ahto check` run,
+`build`, `ingest-gate:probe` and `write-gate:probe` also run `scripts/build.sh` into `dist/`
+at the same time. Each build writes `dist/ahto.tmp.<pid>` before the rename, so the check saw
+another task's in-flight file. Source: the check-full log of #1371 and the script.
+
+Decided: the test owns its output. Prefer this to ordering the task graph, which would slow CI.
+
+Built: `scripts/build.sh` takes `AHTO_DIST=<dir>` (default `dist`, so nothing else changes).
+The race test sets it to a directory inside its own scratch dir, runs its exec loops against
+the binary there, and checks only that directory for `*.tmp.*`. The check is a function that
+the script first proves on a scratch dir: silent when empty, firing on a planted `.tmp.` file.
+The ETXTBSY exec loop is unchanged. No change to mise.toml or ci/checks.json.
+`bash scripts/build-race-test.sh 3` passes on the Mac, 2026-12-09.

@@ -22,7 +22,7 @@ lockfile = true
 postinstall = "[ -n \"${CI:-}\" ] || scripts/install.sh"
 
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2.15.0"
 gitleaks = "8.30.1"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
@@ -162,13 +162,13 @@ run = "scripts/grammars.sh"
 # ---- protos ----
 
 [tasks.proto]
-description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc)"
+description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc) and sdk/ts/client/keyed.gen.ts (the writes that take an idempotency key)"
 dir = "proto"
 run = [
   "buf generate",
   "buf build --path ahto -o ../sdk/go/descriptor.binpb",
   # The API explorer's page for crawlers lists every method (atlas/rfc/0026); its file is rewritten from the new descriptors.
-  "cd .. && go test ./src/protocol -run 'TestAPICatalog|TestGrantsDoc' -update -count=1",
+  "cd .. && go test ./src/protocol -run 'TestAPICatalog|TestGrantsDoc|TestKeyedTable' -update -count=1",
 ]
 
 [tasks."proto:sdk"]
@@ -176,13 +176,19 @@ description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the B
 dir = "proto"
 run = "buf generate --template buf.gen.sdk.yaml"
 
+[tasks."sdk:ts:test"]
+description = "Type-check sdk/ts and run the TypeScript client's idempotency tests (retry, key, keeps_request_record, RetryInfo) against an in-memory gateway stub"
+dir = "sdk/ts"
+run = "pnpm install --frozen-lockfile && pnpm typecheck && pnpm test"
+
 [tasks."proto:lint"]
 description = "buf lint on proto/"
 dir = "proto"
 run = "buf lint"
 
 [tasks."proto:check"]
-description = "Fail if sdk/go, sdk/python, sdk/rust or sdk/ts is not what proto/ generates"
+description = "Fail if sdk/go, sdk/python, sdk/rust, sdk/ts or ui/app/src/gen is not what proto/ generates"
+depends = ["ui:setup"]
 run = '''
 sum() { find sdk -type f -not -path '*/node_modules/*' -not -path '*/target/*' | sort | xargs shasum -a 256; }
 before="$(sum)"
@@ -191,13 +197,18 @@ mise run proto
 # (ADR 0020); when it answers, any change is drift and fails.
 if ! mise run proto:sdk; then echo "WARNING: proto:sdk could not run (buf.build unreachable?); sdk/python, sdk/rust and sdk/ts were not checked"; fi
 if [ "$before" != "$(sum)" ]; then echo "sdk/ was stale; it is regenerated now, commit it"; exit 1; fi
+# The UI types come from a local plugin (no network). They are generated into a temp dir and compared, so
+# the check never rewrites ui/app/src/gen while ui:ci builds from it (#1354).
+out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
+(cd ui/app && buf generate --output "$out")
+if ! diff -r ui/app/src/gen "$out/src/gen"; then echo "ui/app/src/gen is stale; run mise run ui:proto and commit it"; exit 1; fi
 '''
 
 # ---- tests ----
 
 [tasks.test]
 description = "All tests with the race detector. Results are cached by Go, so a package whose code and test files did not change is not run again (`ahto check mtime` keeps that true on a fresh clone). One test: mise run test -- -run TestName"
-run = "go test -race ./..."
+run = "go test -race -timeout 20m ./..."
 
 [tasks."test:slowest"]
 description = "The slowest tests of one package, top-level and subtests ranked by Elapsed from `go test -json`, with the package wall time and the load average. mise run test:slowest -- ./src/source (N=10 for the top 10, OUT=file keeps the JSON, RANK_ONLY=file ranks a saved run)"
@@ -205,7 +216,7 @@ run = "scripts/test-slowest.sh"
 
 [tasks."test:fresh"]
 description = "All tests, race detector, random order, nothing taken from the test cache"
-run = "go test -race -count=1 -shuffle=on ./..."
+run = "go test -race -timeout 20m -count=1 -shuffle=on ./..."
 
 [tasks."test:plain"]
 description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
@@ -213,25 +224,36 @@ description = "The tests whose answers depend on the duckdb_arrow tag, without i
 # checkArrowEncodings; the rest of it gives the same answer with or without the tag and
 # already runs under `test`. A new src/source test that depends on the tag goes in this list.
 run = [
-  "go test -race -tags= ./src/adapters/...",
-  "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
+  "go test -race -timeout 20m -tags= ./src/adapters/...",
+  "go test -race -timeout 20m -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
 
 [tasks."test:caps"]
 description = "The worker caps without the race detector (its runtime reserves the address space the memory cap limits); on Linux the memory-cap test must pass, not skip"
 run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemoryCap)$' ./src/source/) || { echo \"$out\"; exit 1; }; echo \"$out\"; [ \"$(uname)\" != Linux ] || echo \"$out\" | grep -q -- '--- PASS: TestQueryWorkerMemoryCap'"
 
+[tasks."test:lease"]
+description = "TestLeaseFailoverDefaults once, with every skip of its runs printed with the measured gap; fails when more than one run skips (scripts/lease-skips.sh, ADR 0070)"
+run = "scripts/lease-skips.sh"
+
+[tasks."test:threshold"]
+description = "The RFC 0050 phase 1 spike, src/p2p/threshold, behind the build tag threshold_spike (off in every other build): vet, then the tests with the race detector. About 6 minutes in CI"
+run = [
+  "go vet -tags=threshold_spike ./src/p2p/threshold/...",
+  "go test -race -timeout 20m -tags=threshold_spike ./src/p2p/threshold/...",
+]
+
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
   "go vet -tags=duckdb_arrow,noir ./src/parse/...",
-  "go test -race -tags=duckdb_arrow,noir ./src/parse/...",
+  "go test -race -timeout 20m -tags=duckdb_arrow,noir ./src/parse/...",
 ]
 
 [tasks."test:cover"]
 description = "All tests with coverage; writes coverage.out and prints the total"
 run = [
-  "go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
+  "go test -race -timeout 20m -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
   "go tool cover -func=coverage.out | tail -n 1",
 ]
 
@@ -356,11 +378,25 @@ run = "scripts/build-race-test.sh"
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves scripts/health-probe.sh (#1418), the alert rules over /healthz?verbose, against a fake
+# gateway on loopback (python3, curl, jq). Run by the health:probe:test entry of ci/checks.json.
+[tasks."health:probe:test"]
+description = "Prove the health probe: each alert rule of #1418 against a fake gateway"
+run = "scripts/health-probe-test.sh"
+
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
 [tasks."dev:limits:test"]
 description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
 run = "scripts/dev-limits-test.sh"
+
+[tasks."scratch:run:test"]
+description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"
+run = "scripts/scratch-run-test.sh"
+
+[tasks."sandbox:live-check:test"]
+description = "Prove the sandbox workflow's live-test check: each live host test must pass, a skipped or missing one fails"
+run = "scripts/sandbox-live-check-test.sh"
 
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
@@ -471,7 +507,7 @@ run = 'if [ -n "${CI:-}" ] || [ -n "${MISE_JOBS:-}" ]; then exec mise run check:
 
 [tasks."check:all"]
 description = "The tasks of `check`, started at once with mise's jobs setting (use `check`, which caps the jobs off CI)"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "test:threshold", "vuln", "docs:public", "merge-markers", "ui:ci", "sdk:ts:test", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, the light build guard, then the build"

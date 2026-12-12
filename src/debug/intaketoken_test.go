@@ -44,7 +44,7 @@ func workload(t *testing.T) (ed25519.PrivateKey, peer.ID) {
 func TestSenderToken(t *testing.T) {
 	_, ca, _ := ed25519.GenerateKey(rand.Reader)
 	_, adminKey, _ := ed25519.GenerateKey(rand.Reader)
-	log := p2p.NewLogV2("acme", nil, map[string]p2p.RoleSet{"read": 2})
+	log := p2p.NewLogV2("acme", nil)
 	_, gpub := p2ptest.Guardians(4)
 	caKey, _ := p2p.KeyV2(ca)
 	adminPub, _ := p2p.KeyV2(adminKey)

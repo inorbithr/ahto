@@ -105,3 +105,30 @@ func TestSpillSurvivesWriteOpen(t *testing.T) {
 		t.Fatalf("a query that spills failed after a write open: %v", err)
 	}
 }
+
+// A statement whose spill passes the cap fails cleanly with Out of Memory naming
+// max_temp_directory_size (nothing hangs, nothing fills the disk), and the same statement
+// fits under the default cap, which since #1410 is far above 4GB on a roomy disk. The cap is
+// one budget for the engine: a second statement after a failed one runs.
+func TestSpillPastCapFailsCleanly(t *testing.T) {
+	l := laketest.ReopenRead(t, laketest.TempLake(t))
+	e, err := open(t.Context(), l, false, "", "64MB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	const sortQ = `SELECT count(*) FROM (SELECT i, md5(i::VARCHAR) AS h FROM range(3000000) t(i) ORDER BY h)`
+	if _, err := e.db.ExecContext(t.Context(), `SET max_temp_directory_size='20MB'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.db.ExecContext(t.Context(), sortQ)
+	if err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
+		t.Fatalf("a spill past the cap: err = %v, want an error naming max_temp_directory_size", err)
+	}
+	if _, err := e.db.ExecContext(t.Context(), `SET max_temp_directory_size='2GB'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.ExecContext(t.Context(), sortQ); err != nil {
+		t.Fatalf("the same statement under a roomy cap: %v", err)
+	}
+}

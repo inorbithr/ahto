@@ -9,6 +9,7 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,9 +38,19 @@ type Route struct {
 	Header string
 	// Value is the credential. It is never logged.
 	Value string
+	// NoCredential, instead of Value, sends the request on with no credential of the
+	// route's: only the guest's own auth headers are dropped. Only for an http upstream
+	// on a loopback host, which already decides what a loopback caller may do.
+	NoCredential bool
 	// Prefix, when set, is the only request path the route forwards ("/v1/"). Any
 	// other path is refused with 403.
 	Prefix string
+	// Path, when set, is the only request path the route forwards, exactly: "/mcp" does not
+	// pass "/mcpx" or "/mcp/". Prefix and Path may both be set.
+	Path string
+	// Send, when set, is the header the upstream gets the credential in, where Header is the
+	// header the client sends its token in. The client's own Send header is always dropped.
+	Send string
 	// Transport sends the requests upstream. Nil means a transport of the route's own,
 	// like http.DefaultTransport.
 	Transport http.RoundTripper
@@ -77,6 +88,7 @@ type Handler struct {
 	want   string // the token as the client sends it
 	token  string // never logged
 	prefix string
+	path   string
 	proxy  *httputil.ReverseProxy
 	log    zerolog.Logger
 	stop   func()
@@ -90,11 +102,14 @@ func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 	if err != nil || !loopback.HTTPSOrLocal(up) {
 		return nil, fmt.Errorf("egress: upstream %q is not an https URL (http only to a loopback host)", r.Upstream)
 	}
-	if http.CanonicalHeaderKey(r.Header) == "" || r.Value == "" {
-		return nil, errors.New("egress: a route needs a header and a value")
+	if http.CanonicalHeaderKey(r.Header) == "" || (r.Value == "") == !r.NoCredential {
+		return nil, errors.New("egress: a route needs a header and a value (or NoCredential, with no value)")
+	}
+	if r.NoCredential && up.Scheme != "http" {
+		return nil, errors.New("egress: NoCredential is only for an http upstream on a loopback host")
 	}
 	rt, stop := transport(r.Transport)
-	h := &Handler{header: r.Header, token: newToken(), prefix: r.Prefix, stop: stop,
+	h := &Handler{header: r.Header, token: newToken(), prefix: r.Prefix, path: r.Path, stop: stop,
 		log: zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()}
 	h.want = h.token
 	if http.CanonicalHeaderKey(r.Header) == "Authorization" {
@@ -105,7 +120,11 @@ func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 			out.Del(k)
 		}
 		out.Del(r.Header)
-		out.Set(r.Header, r.Value)
+		send := cmp.Or(r.Send, r.Header)
+		out.Del(send) // the client's own copy of the header the credential goes in
+		if !r.NoCredential {
+			out.Set(send, r.Value)
+		}
 	})
 	return h, nil
 }
@@ -163,13 +182,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "egress: missing or wrong client token", http.StatusUnauthorized)
 		return
 	}
-	if !allowed(req.URL.Path, h.prefix) {
+	if !allowed(req.URL.Path, h.prefix) || (h.path != "" && req.URL.Path != h.path) {
 		h.log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: path refused")
 		http.Error(w, "egress: path not allowed", http.StatusForbidden)
 		return
 	}
 	h.sent.Add(1)
 	h.proxy.ServeHTTP(w, req)
+}
+
+// Mux serves a request whose path starts with prefix ("/ahto/") with h, and any other
+// with def. h sees the path without the prefix and without the client's query, so a
+// client cannot add to the query its route's upstream fixes. A gate's Route is one
+// handler; Mux is how it serves a second route beside the model's. The path is matched
+// as it is sent, with no cleaning or redirect, so def sees what it saw before.
+func Mux(def http.Handler, prefix string, h http.Handler) http.Handler {
+	trim := strings.TrimSuffix(prefix, "/")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, prefix) {
+			def.ServeHTTP(w, r)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path, r2.URL.RawPath, r2.URL.RawQuery = strings.TrimPrefix(r.URL.Path, trim), "", ""
+		h.ServeHTTP(w, r2)
+	})
 }
 
 // Token is the secret a client must send in the route's header: a fresh random value

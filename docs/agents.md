@@ -32,7 +32,7 @@ others are off until you set them.
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
-`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset).
+`api_key`, `protocol`, `sandbox`, `timeout` (10 minutes when unset) and `sandbox_mcp` (`claude` only, see below).
 
 **Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
 the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
@@ -44,7 +44,7 @@ program always gets `--model`; a claude with no model is an error. `codex` is pi
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
-(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. A
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. `TestMCPServer` (admin only, refused on a public gateway) connects to one server as the settings give it now, a change saved and waiting for a restart included (Settings has a Test button on each MCP server card), runs `initialize` and `tools/list`, and answers the tool count, the first eight tool names or the error, within 10 seconds, with every header and env value masked; a redirect to another host is refused. A
 `command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
@@ -52,6 +52,19 @@ host. The key still never enters the program: ahto's key proxy sets it on the wa
 is https, or plain http to a loopback address (a model on the same machine, such as Ollama).
 For a model that does not bill like Claude, the run's cost stays empty: the CLI's own price
 assumes Claude tokens, so ahto drops it unless the base URL is the Anthropic API.
+
+A `usage` event says what the run used so far. `final` is true on the end-of-run total and false on a
+running total, so a client keeps the latest and never adds them up. A `claude` run sends a running total
+per assistant message (the CLI's per-message usage, each message counted once; its output tokens are a
+lower bound until the end) and the final one when the CLI's result line arrives; a cancelled or lost run has
+only running totals, and its row keeps the last. `cost_known` is false when `cost_usd` is 0 because the
+CLI gave no price or the route is not Anthropic's: 0 with `cost_known` false is unknown, not free. ahto has
+no price table. A run on a peer carries the peer's usage events unchanged.
+
+The stored run keeps the same flag: `Run.cost_known` (and the `cost_known` column of the `runs`,
+`run_changes` and `run_summary` tables) is set from the final usage, so a list or a run row tells a price
+of $0 from an unknown one. A run stored before the flag existed reads known when its `cost_usd` is above 0
+and unknown otherwise.
 
 `protocol` says how an API agent is spoken to: `anthropic` (it runs through the `claude`
 program, with its tools) or `openai` (an OpenAI-style chat endpoint, with ahto's tool loop).
@@ -106,23 +119,34 @@ with identity on. A coding agent's MCP connection signs in through `ahto mcp-hea
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
 | `POST /v1/agents/{name}/ask` | one question, one answer |
 | `POST /v1/agents/{name}/runs` | a run that streams its steps as they happen |
-| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
+| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` (a state name, or `live` for every state that is not final) and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
+| `GET /v1/agents/runs/{id}/watch` | a run's events as a stream, from `after_seq` (or the `Last-Event-ID` header) to the run's end; see [Watching a run](#watching-a-run) |
+| `POST /v1/agents/runs/{id}/cancel` | stop a run and keep what it had; see [Cancelling a run](#cancelling-a-run) |
+
+The stream of `POST /v1/agents/{name}/runs` is server-sent events, one `event: message` per step with the message as JSON. Its first message is a `state` event, sent as soon as the run has an id and before the agent (or the peer) has done anything, so a client has the run id at once:
+
+```
+event: message
+data: {"event":{"kind":"state","time":"...","state":{"state":"running","phase":"starting","model":"m1"}},"run_id":"01JD..."}
+```
+
+`state.state` is the run's state (`running` here, `assigned` for a run on a peer; empty when the server keeps no run table, with an empty `run_id`). `phase` is `starting`, then `accepted` on a run on a peer: its second `state` event comes when the peer takes the run, with `peer`, the `model` the peer resolved and `peer_run_id`, the run's id in the peer's own table. Branch on `kind`, not on `phase`, which is for showing. A local run sends its first `state` event once the agent has started, so a local run that is refused (agent off, not ready, bad model) keeps its plain HTTP error status and shows no `running` line. A run on a peer sends it before the peer is dialled, so a failed dial, a failed sign-in at the peer or a peer that declines answer `200`, the `state` line, then `event: error`: after the first `state` event, read the stream, not the status. `agent_ask` and `POST /v1/agents/{name}/ask` leave state events out of `events`. The MCP tool `agent_run` is not a stream: it returns the collected messages, so its first item is the `state` event.
 
 `ready` means the agent can run now: its program is installed and signed in, or its API answers.
 An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP servers named under
 `agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
+`agent_get_run`, `agent_list_run_events`, `agent_watch_run` (the stream, collected into one answer like every stream on MCP), `agent_cancel_run`, `agent_test_mcp_server` (admin) and `agent_dispatch` (the call one peer makes on another,
 below).
 
 ## Runs
 
 `ahto serve` records every run and ask in its run table ([configuration](configuration.md#runs)); a network admin reads it with SQL ([querying](querying.md#agent-runs)).
 Each reply carries the run's `run_id`. A run moves `queued`, `assigned` (to this node),
-`running`, then `finished` or `failed` with the exit code of a CLI agent and the error. Its
+`running`, then `finished`, `failed` or `cancelled` with the exit code of a CLI agent and the error. Its
 events are the state changes, the prompt, each tool call and tool result the agent reports,
 the tokens it used, and the answer.
 
@@ -134,6 +158,145 @@ only process that writes the table, so a restart or a crash ended them. A run th
 not assign ends `failed`. When the table cannot open (another process holds the file),
 runs and asks answer `UNAVAILABLE` with the reason. Other commands that build the gateway keep
 no run table: their runs are not recorded, and the three run calls answer `UNAVAILABLE`.
+
+### A run that outlives its call
+
+Ending a `Run` call stops the run. Set `keep_running` on the request and the run goes on
+without the call: the table keeps its events, its answer and its diff, and the caller reads
+them with `GetRun` and `ListRunEvents`. The agent's `timeout` (10 minutes by default) still
+bounds the run. `keep_running` needs the run table (`FAILED_PRECONDITION`, reason
+`keep_running_needs_run_table`).
+
+A person may have `agents.max_detached_per_person` kept runs live (default 2) and the
+gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused with
+`RESOURCE_EXHAUSTED` and the reason `too_many_detached_runs`. The `ErrorInfo` metadata has
+`cap` (`person` or `gateway`), `limit` and `count`, and for the gateway cap also
+`person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
+gateway's count and both limits. A run without `keep_running` is not counted.
+
+### Watching a run
+
+`WatchRun` (`GET /v1/agents/runs/{id}/watch?after_seq=N`, gRPC `WatchRun`) streams a run from the
+run table: every event after `after_seq` (0 reads from the first), then each new one as it is
+recorded, and the stream ends clean once the run is final and its last event, the `state` event
+to `finished`, `failed` or `lost`, is sent. Use it to look at a run again after the call that
+started it left, or to watch a run that another call started. It needs the same rights as
+`GetRun`: you read the runs you started, an admin (or a gateway with identity off) reads all, and
+an unknown run, another person's run and a pruned run all answer `NOT_FOUND` with the reason
+`run_not_found`. A negative `after_seq` is `INVALID_ARGUMENT` (`after_seq_negative`); a server
+with no run table answers `UNAVAILABLE` (`no_run_table`). A run that has ended replays its rows
+and ends; an `after_seq` at or past the last row gives an empty stream, not an error.
+
+Each message is a `WatchRunResponse` (`event`, `run_id`, `seq`), the event's position in the table. Over REST each
+server-sent event has an `id:` line with it, so a client that reconnects sends `Last-Event-ID`
+and a standard event-stream client resumes by itself; `after_seq` in the query wins when both
+are given. `Run` sets `seq` on the events the table keeps (a `delta`, and the first `state`
+event, are not kept: `seq` is 0), so a client that was reading `Run` can resume with the last
+`seq` it saw. A client that passes the last `seq` it processed gets every later row with no gap
+and no repeat; one that passes an older `seq` gets repeats and drops them by `seq`.
+
+What a watcher sees are the table's rows, not the first connection's live events. Rows are cut
+to 8 KiB: a reattach may see cut text where the first connection saw the whole. A cut row has
+`truncated` and `full_bytes` on its event, the length before the cut. `GetRun` returns the whole
+final answer and the diff. A tool call row carries the text the table kept (name and input),
+not the structured `tool` field, and a `patch` row its summary; the diff is in `GetRun`.
+
+A stream that has no first row within 2 seconds gets its headers and an `: open` comment line then, so
+a proxy with a header timeout does not cut a reattach to a quiet run; a call that fails sooner (an unknown run)
+still gets a plain error status. One person holds at most `protocol.limits.streams` (default 8) open
+long-lived streams at once; the next is refused with `RESOURCE_EXHAUSTED` (HTTP 429) and the reason
+`too_many_streams`, because each watch reads the run table every second. Only streams that stay open count
+(see Rate limits in docs/gateway.md); a stream that ends by itself does not.
+
+Known limit: a row that the table failed to write (the write errors and is only logged) is lost to every
+watcher. Its seq is never taken, so the stream shows no jump and no gap event; the later rows follow with the
+next seq. `GetRun` still has the final answer and the diff.
+
+While the run lives, a REST stream with nothing to say writes a comment line `: heartbeat`
+every 15 seconds, so a proxy does not close it (every server stream does this). The server
+reads the caller's rights again every 15 seconds: a person whose standing was taken back stops
+receiving rows. The stream is plain HTTP/1.1 server-sent events, chunked and flushed per event,
+and it is never compressed, whatever `Accept-Encoding` says; a test pins this.
+
+Plainly, so nobody is surprised:
+
+- The cap is shared. Four people at the default of 2 per person fill the gateway cap of 8,
+  and the fifth is refused with `cap: gateway`, by design.
+- With identity off there is no person, so everyone shares one per-person bucket: the first
+  two kept runs of anyone fill it.
+- Closing the gateway stops every kept run. Its agent process or sandbox is cancelled, the
+  run's row is written final (`failed`), and the gateway waits up to 30 seconds for that
+  before it closes the run table. A run still going after that is marked `lost` when its lease
+  runs out. A kept run asked for while the gateway closes is refused (`UNAVAILABLE`, reason
+  `shutting_down`).
+- A kept run ends at its own time limit, the agent's `timeout` plus the steps around the run
+  (unpacking the tree and collecting the diff, as the run credential's lifetime counts them),
+  even if its backend never closes its channel: the row ends `failed`, the backend is
+  cancelled and the place is given back.
+
+What the table keeps, per run, for `runs.keep` (`kept_until` on every run says until when):
+
+- The final answer is stored for every run, kept or not (up to 256 KiB), and the diff of a
+  run on a peer is stored in the caller's table whether or not `keep_running` is set. Both
+  stay until `runs.keep` prunes the run.
+- Event rows are cut at 8 KiB. A cut row has `truncated` and `full_bytes`, its length before
+  the cut. The table also keeps the agent's `text`, `usage` and `error` events.
+- `GetRun` returns the whole final answer (`answer`), up to `runs.max_answer_kib` (default
+  256). A longer one is cut (on a character boundary) and has `answer_truncated` and `answer_bytes`.
+  `answer_bytes` and an event's `full_bytes` are the size before redaction. 0 keeps none.
+- `GetRun` returns the patch diff (`patch_diff`), kept in the caller's table, for a run on a
+  peer. A diff over `runs.max_diff_mib` (default 16) is not kept; its hash and size are in the
+  patch event. When all kept diffs pass `runs.diff_budget_mib` (default 512), the oldest
+  are dropped first and `patch_diff_dropped` is set; their rows stay. 0 for either keeps no
+  diff. The peer's own table keeps no diff.
+- The stored diff is the repository's own content, as the run changed it. Before it is kept
+  the run's own tokens (the model key, the gateway route token and the session) are masked
+  in it; it is not scanned for other secrets, so a secret that is in the repository, or that
+  the agent wrote into a file, stays in it. Keep the table's access as tight as the repository's.
+
+### Cancelling a run
+
+`CancelRun` (`POST /v1/agents/runs/{id}/cancel`, gRPC `CancelRun`, MCP tool `agent_cancel_run`) stops a run
+and ends it `cancelled`, a final state that keeps what the run had: its events, its usage and the answer so
+far, and for a run on a peer the patch of what the agent had written. It answers at once with the run and
+`stopping`: `running` with `stopping: true` means the stop is under way, `cancelled` with `stopping: false`
+means done. Watch the run (`WatchRun`, or the stream of `Run`) for the end: the last row is the `state` row to
+`cancelled`, and the `Run` stream has a `cancelled` event before `done`. The call needs the rights of `GetRun`: you
+cancel the runs you started, an admin (or a gateway with identity off) any run, and another person's run, an
+unknown run and a run this gateway does not run and that is not final answer `NOT_FOUND` (`run_not_found`).
+It is a write, so it takes an `Idempotency-Key`. It is not a stream and has no long-lived option.
+
+- A run here (`dir`, or `keep_running`) is stopped by ending its context: the agent stops, the row ends
+  `cancelled`. A run in its own folder has no patch.
+- A run on a peer is stopped through the peer. The caller's gateway calls `CancelDispatch` there, as the same
+  person; the peer kills the agent's command in the sandbox (not the run), collects what it had written exactly
+  as for a finished run (`git add -A`, the diff against the base, the file list), sends it as a `patch` event
+  with `partial: true` (a file may be half written), then `cancelled` and `done`, and destroys the sandbox after
+  the copy-out. The caller keeps the patch and its diff on the row (`GetRun`), like any run's. If the collect
+  fails, the run still ends `cancelled`, with no patch, and the `cancelled` event says why.
+- A stop that arrives before the agent started (while the tree is made, the sandbox boots or the files are
+  copied in) ends the setup at once: the run ends `cancelled` with no patch, as there is nothing to collect.
+- The collect after a stop has its own bound of 30 seconds for the whole step (the diff, the file list and the
+  copies out), not the 5 minutes of a finished run: a guest that stalls it cannot hold the run in `running`.
+  Past the bound the run ends `cancelled` with no patch, and the `cancelled` event says the patch was not kept.
+- A peer that does not answer `CancelDispatch` within 15 seconds is cut off: the call to it is closed, which stops
+  the run there and destroys the sandbox as when a caller leaves, and the row ends `cancelled` with an event
+  "the partial patch was not kept: the peer did not answer".
+- Asking again is safe. A run already `cancelled`, `finished`, `failed` or `lost` comes back unchanged with
+  `stopping: false`; a second request while the stop is under way answers `stopping: true` and asks the peer
+  nothing twice. If the run ends by itself first (the peer answers `dispatch_not_found`), the cancel is taken
+  back and the run keeps its own end, unless the caller's gateway had already recorded the run as cancelled; a
+  cancel that arrives after the run's end was recorded as not cancelled changes nothing. A `cancel` row in the run's events records who asked.
+- A caller that ends its `Run` call without `CancelRun` and without `keep_running` still stops the run, and it
+  ends `failed`, as before.
+
+The `cancelled` state needs the run table's migration `run_cancelled`, which rebuilds the table without its
+state CHECK; every row and column is kept. Rolling it back (Down) turns every `cancelled` run into `failed`
+and puts the CHECK back; nothing else in a row changes.
+
+`CancelDispatch` (`POST /v1/agents/dispatch/{run_id}/cancel`) is the peer's side, for a signed-in admin of the
+network. It finds the run by the caller's person and run id, so another person's run is `NOT_FOUND`
+(`dispatch_not_found`).
 
 ## Run on another peer
 
@@ -170,6 +333,19 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
   the laptop stops renewing the lease and the run ends `lost`.
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
+
+**ahto's MCP in the sandbox (off by default).** A dispatched run has no ahto tools unless it
+asks and the peer allows. Both are needed: the run asks with `ahto agent run --on <peer> --mcp ...`
+and the peer allows with `agents.claude.sandbox_mcp: true`. A run that asks of a peer with the
+setting off is refused with `FAILED_PRECONDITION` naming `agents.claude.sandbox_mcp`; a peer that
+allows gives MCP only to runs that ask. The run then gets one more
+route at the gate, `/ahto/mcp`, with its own per-run token; the guest's `claude` has one MCP
+server, `ahto`, at that route (`--strict-mcp-config`), read-only on the run's one repository
+(`?pin=1`, see [mcp.md](mcp.md)). With sign-in on, the peer makes a credential for the run that
+reads only that repository and revokes it when the run ends; the guest never sees it. With
+sign-in off the pin is the only protection. The peer needs its gateway on a plain http loopback
+address; otherwise a run that asks is refused with `FAILED_PRECONDITION`. Without both the flag and
+the setting nothing changes: no route, no credential, no MCP config in the guest.
 
 To serve dispatched runs from a model on the peer itself, point `claude` at it. Ollama speaks
 the Anthropic Messages API at `/v1/messages`:
@@ -264,6 +440,56 @@ sudo install -m 0755 -o root -g root "$(command -v ahto)" /usr/local/bin/ahto
 sudo install -m 0755 -o root -g root dist/sandbox/{firecracker,jailer} /usr/local/bin/
 sudo install -D -m 0644 -o root -g root dist/sandbox/{vmlinux,rootfs.ext4} -t /var/lib/ahto/
 ```
+
+### Cap all guests together
+
+The host caps each guest (memory.max is its RAM plus 128 MiB, a cpu.max and pids.max 64) and
+the whole group. The host is started by hand and reads flags, not the gateway's settings, so
+two flags of `ahto sandbox host` set memory.max and pids.max of the parent cgroup when it
+starts. There is no gateway setting for them:
+
+| Flag | Default | What it caps |
+| --- | --- | --- |
+| `--parent-memory-mib` | 2048 | memory of all guests together |
+| `--parent-pids` | 256 | processes of all guests together |
+
+Before it makes a sandbox, the host adds the new guest's memory.max to those of the running
+guests and refuses the sandbox when the sum passes `--parent-memory-mib`. It does the same
+with pids: each guest counts its pids.max of 64 (Firecracker's own threads), so the default
+256 admits four guests, and the memory cap, not the pids cap, binds first at the default. The
+caller gets a refusal (ResourceExhausted, ErrorInfo reason `sandbox_host_full`) that names the
+flag, not an out-of-memory kill.
+
+The default of 2048 MiB admits three default guests (512 MiB of memory plus 128 MiB, 640 MiB
+each), where up to 64 were allowed before the cap. The largest guest (8192 MiB) never fits by
+default: raise `--parent-memory-mib` to run one. The host refuses to start when the cap is
+under one default guest (640 MiB) or `--parent-pids` is under 64, with a message naming the
+flag. It also refuses a `--parent-cgroup` that already exists with processes of its own, or
+with a folder below it that has no jail of this host under the same name, so a typo cannot
+cap, sweep or remove another runtime's group. An existing group with no group below it is
+accepted.
+
+A third flag bounds the host's own folder: `--max-disk-mib` (default 8192, at least 1024) is
+the most the base folder may hold, the staged kernel and image and every guest's work disk.
+Before it makes a sandbox it measures the blocks the folder holds (each hard-linked file once,
+a sparse disk as written) and refuses the sandbox, with the reason `sandbox_disk_full`, when
+that plus the new sandbox's whole work disk passes the flag. The refusal is a ResourceExhausted
+like `sandbox_host_full` and a caller that tests `errors.Is(err, sandbox.ErrHostFull)` sees both.
+
+The host stops within 30 seconds of SIGTERM, SIGINT, `ahto sandbox stop` or its idle timeout:
+it destroys every guest in parallel and removes its folders. If that is not done in time it kills
+every process of the parent cgroup, logs the error and exits non-zero. A host that was killed
+with SIGKILL leaves jails, guest cgroups (with groups below them), vsock sockets, the staged
+copies and its socket; the next `ahto sandbox host` start removes them (it kills what is left in
+each guest cgroup, then removes the cgroup tree and the jail), and replaces a stale socket.
+
+`ahto sandbox exec --mem-mib N -- COMMAND` is a client of the host's socket for one guest: it
+creates it, runs the command, prints its stdout and stderr, destroys the guest and exits with
+the command's code. It is in the full build only: the light build (`ahto_light`) is a client of
+`ahto query-service` and carries no sandbox command.
+
+The controllers must be enabled in the parent's parent (the host reports a clear error if
+memory.max cannot be written). A change takes effect at the host's next start.
 
 ### Start the host
 

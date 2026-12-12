@@ -1,6 +1,7 @@
 package restartlog
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/sysmem"
+	"github.com/inorbithr/ahto/src/safego"
+	"github.com/rs/zerolog"
 )
 
 // clock is a settable clock.
@@ -163,5 +166,30 @@ func TestRecordedListen(t *testing.T) {
 	}
 	if got := RecordedListen(path, c.t.Add(time.Second), func(int) bool { return false }); got != "" {
 		t.Errorf("record of a process that is gone: %q", got)
+	}
+}
+
+// An unclean end with no OOM and no memory pressure still gets a cause line that says the
+// cgroup did not do it (issue 1334), instead of an empty one.
+func TestCauseWithoutOOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	c := &clock{time.Date(2026, 12, 9, 1, 35, 0, 0, time.UTC)}
+	cg := sysmem.Cgroup{Limit: 4000 << 20, Current: 1000 << 20}
+	r, _ := start(t, path, c, cg)
+	r.Abandon()
+	_, rep := start(t, path, c, cg)
+	if !rep.Unclean() || !strings.Contains(rep.Cause(), "the cgroup did not kill it") {
+		t.Errorf("cause = %q", rep.Cause())
+	}
+}
+
+// Importing restartlog installs PanicText as safego's redactor: the panic line is built
+// with its URL password masked.
+func TestSafegoUsesPanicText(t *testing.T) {
+	var buf bytes.Buffer
+	safego.LogPanic(zerolog.New(&buf), "t", "dial https://user:hunter2secret@example.com/x failed", nil)
+	out := buf.String()
+	if strings.Contains(out, "hunter2secret") || !strings.Contains(out, "example.com") {
+		t.Errorf("panic text not redacted through PanicText: %s", out)
 	}
 }

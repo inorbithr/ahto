@@ -2,21 +2,21 @@
 // EPSS) searched through SecurityService, with filters in the address, charts over what the search found, the
 // table, and one advisory in a drawer (its CVSS vector in words, the KEV entry, the affected ranges, references
 // and the commits of it that are in the lake). Every number is ahto's; the page only lays it out.
-import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ExternalLink, Search, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useLoad } from "../api.ts";
+import { abortable, cached, useLoad, readError } from "../api.ts";
 import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
-import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
+import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import { useMore } from "../paging.ts";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
 import {
   advisoriesAddress,
   getAdvisory,
   getSources,
+  ms,
   searchAdvisories,
   type Advisory,
   type AdvisoryQuery,
@@ -51,31 +51,6 @@ export const advisoryHref = (hash: string, id: string) => withQuery(hash, { id }
 
 // ── Reads ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** One read shared by every part of the page that asks the same thing within a minute (the Overview asks
- *  for the same searches as its tiles); a failed read is forgotten so the next ask tries again. */
-const CACHE = new Map<string, { at: number; p: Promise<unknown> }>();
-export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const hit = CACHE.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.p as Promise<T>;
-  const p = load();
-  CACHE.set(key, { at: Date.now(), p });
-  p.catch(() => {
-    if (CACHE.get(key)?.p === p) CACHE.delete(key);
-  });
-  while (CACHE.size > 120) CACHE.delete(CACHE.keys().next().value as string);
-  return p;
-}
-
-/** `p`, but rejected with an AbortError as soon as `signal` stops (the shared read goes on for the others). */
-export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
-  return new Promise<T>((ok, fail) => {
-    const stop = () => fail(new DOMException("The operation was aborted.", "AbortError"));
-    signal.addEventListener("abort", stop, { once: true });
-    p.then(ok, fail).finally(() => signal.removeEventListener("abort", stop));
-  });
-}
-
 /** One SecurityService read named by its address `key` (null `load` asks nothing), shared through `cached`.
  *  `data` is the answer to this very key or null while it loads; `last` keeps the previous answer meanwhile,
  *  so a table can stay in place, dimmed. `error` is this key's own failure (never the previous key's), so a
@@ -89,7 +64,7 @@ export function useRead<T>(key: string, load: (() => Promise<T>) | null) {
             (d): Got => ({ key, d }),
             (e: unknown): Got => {
               if (s.aborted) throw e;
-              return { key, e: e instanceof Error ? e.message : "failed" };
+              return { key, e: readError(e) };
             },
           )
         : Promise.resolve(null),
@@ -123,8 +98,6 @@ function useAdvisory(id: string) {
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────────────────
 
-export const ms = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : undefined);
-
 /** The KEV mark: an icon and the words, never colour alone. */
 export function KevMark({ short }: { short?: boolean }) {
   return (
@@ -142,7 +115,7 @@ export function KevMark({ short }: { short?: boolean }) {
 export function Ids({ a, href }: { a: Advisory; href: string }) {
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <a href={href} className="truncate font-mono text-[12px] font-medium hover:underline">
+      <a href={href} className="hit truncate font-mono text-[12px] font-medium hover:underline">
         {a.id}
       </a>
       {a.cve && a.cve !== a.id ? <span className="text-muted-foreground truncate font-mono text-[11px]">{a.cve}</span> : null}
@@ -161,14 +134,18 @@ export function AdvisoryRows({ rows, hash, empty }: { rows: readonly Advisory[];
         const sev = severityKey(a.severity);
         return (
           <li key={a.id}>
-            <a href={advisoryHref(hash, a.id)} className="hover:bg-muted/40 flex items-center gap-3 px-3.5 py-2 transition-colors">
-              <SevBadge sev={sev} score={a.score} />
+            <a href={advisoryHref(hash, a.id)} className="hover:bg-muted/40 flex items-center gap-2 px-3.5 py-2 transition-colors sm:gap-3">
+              {/* one width for the severity (wide enough for "Not rated" beside no score), so the id starts at the same x on every row */}
+              <span className="flex w-[4.5rem] shrink-0 sm:w-[5.5rem]">
+                <SevBadge sev={sev} score={a.score} short />
+              </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-mono text-[12px] font-medium">{a.id}</span>
+                {/* an id is never cut: it keeps its width, and the KEV mark drops under it when the two do not fit */}
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-mono text-[12px] font-medium whitespace-nowrap">{a.id}</span>
                   {a.kev ? <KevMark short /> : null}
                 </span>
-                <span className="text-muted-foreground truncate text-[11.5px]">{a.summary || what(a) || "No summary"}</span>
+                <span className="text-muted-foreground line-clamp-2 text-[11.5px]">{a.summary || what(a) || "No summary"}</span>
               </span>
               <span className="flex w-16 shrink-0 justify-end">
                 <Epss epss={a.epss} percentile={a.epssPercentile} />
@@ -322,7 +299,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
               setText("");
               set({ q: null, eco: null, sev: null, kev: null, epss: null });
             }}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+            className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
           >
             <X className="size-3.5" /> Clear filters
           </button>
@@ -382,7 +359,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
         {!shown && !res.error ? <Note>Searching the feeds…</Note> : null}
         {shown && !rows.length ? <Note>No advisory matches these filters.</Note> : null}
         {rows.length ? (
-          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+          <ScrollStrip className={cn(!res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
@@ -420,7 +397,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollStrip>
         ) : null}
         <MoreFooter m={m} size={PAGE} />
       </Panel>

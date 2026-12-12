@@ -140,6 +140,9 @@ type armStats struct {
 func newStats() *armStats { return &armStats{tasks: map[string][]bool{}} }
 
 func (s *armStats) add(rec Record) {
+	if rec.Outcome == OutcomeRefused {
+		return // never started: neither a pass nor a fail
+	}
 	s.tasks[rec.Task] = append(s.tasks[rec.Task], rec.Pass)
 	s.runs++
 	if rec.Error != "" {

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -22,6 +23,7 @@ const (
 	MDPerson     = "ahto-person"      // the person the gateway authorized, empty for none
 	MDClient     = "ahto-client"      // the caller's User-Agent
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
+	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
 
@@ -35,9 +37,9 @@ const (
 	// never forwards it to a backend. A page from another origin, or a DNS-rebinding
 	// attacker, can reach the loopback port but cannot set this custom header or read the
 	// token cross-origin, so it cannot forge a write.
-	WriteHeader = "ahto-write"
+	WriteHeader = keyrule.WriteHeader
 	// sessionService is the one service whose answers may set a caller's session.
-	sessionService = "ahto.identity.v1.IdentityService"
+	sessionService = keyrule.SessionService
 	// cookieAge is the cookie's own limit; the node ends an idle session itself.
 	cookieAge = 400 * 24 * 60 * 60
 )
@@ -51,11 +53,23 @@ type Caller struct {
 	Origin     string // the Origin header, empty for clients that are not browsers
 	Client     string // the User-Agent
 	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
-	Loopback   bool   // the socket, the Host and any Origin are this machine
-	TLS        bool
-	grpc       bool
-	w          http.ResponseWriter
+	// Loopback: the socket peer, the Host and any Origin are this machine, and no proxy
+	// marked the request (a forwarding header, or with allow_remote a peer in
+	// protocol.trusted_proxies); with allow_remote the gateway's write token is sent too
+	// (guard). It never opens a write on a gateway with allow_remote (allowWrite).
+	Loopback bool
+	// SocketLocal is Loopback without the write token: the socket, Host and Origin are this
+	// machine and no proxy marked the request. Only identity reads it (LocalSocket), for
+	// the lease check and the one-time code of `ahto ui`; it never opens a write.
+	SocketLocal bool
+	TLS         bool
+	grpc        bool
+	w           http.ResponseWriter
 }
+
+// LocalSocket reports whether c came from this machine's socket with no proxy marking it
+// (SocketLocal), or is Loopback. False for nil.
+func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.SocketLocal) }
 
 // Authorize decides one call before it reaches its backend: the person it runs as ("" for
 // none), or the status that refuses it. c is nil for a call with no Caller. It runs on
@@ -109,8 +123,10 @@ func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
 		Origin: r.Header.Get("Origin"), Client: r.UserAgent(), WriteToken: r.Header.Get(WriteHeader),
 		Loopback: loopback, TLS: r.TLS != nil, grpc: isGRPC(r), w: w,
 	}
-	if !loopback && LoopbackOrigin(c.Origin) {
-		c.Origin = "" // a remote caller does not speak for this machine's pages, or their passkeys
+	if LoopbackOrigin(c.Origin) && (!loopback || !OwnOrigin(c.Origin, r.Host)) {
+		// A remote caller does not speak for this machine's pages, or their passkeys; nor does a page on
+		// another port of this machine: a passkey is bound to the gateway's own origin.
+		c.Origin = ""
 	}
 	secret := r.Header.Get(SessionHeader)
 	if ck, err := r.Cookie(SessionCookie); secret == "" && err == nil {
@@ -131,9 +147,9 @@ func FromGateway(ctx context.Context, key string) string {
 	return ""
 }
 
-// outgoing is ctx with the metadata a backend reads about c and the person.
-func (c *Caller) outgoing(ctx context.Context, person string) context.Context {
-	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person}
+// outgoing is ctx with the metadata a backend reads about c, the person and the surface.
+func (c *Caller) outgoing(ctx context.Context, person, surface string) context.Context {
+	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person, MDSurface, surface}
 	if c.HasSession {
 		kv = append(kv, MDSession, hex.EncodeToString(c.Session[:]))
 	}

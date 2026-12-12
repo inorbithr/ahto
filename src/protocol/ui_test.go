@@ -91,7 +91,10 @@ func TestWebApp(t *testing.T) {
 	if txt := get(t, url+"/api/llms.txt").body; !strings.Contains(txt, "- [openapi](/api/openapi.json)") {
 		t.Errorf("/api/llms.txt has no /api paths:\n%.600s", txt)
 	}
-	if txt := get(t, url+"/api/llms.txt", "X-Forwarded-Prefix", "/ahto").body; !strings.Contains(txt, "(/ahto/api/openapi.json)") {
+	// Behind a proxy's own prefix the gateway sets allow_remote (a forwarding header is
+	// refused without it, atlas/adr/0071).
+	_, proxied := serveWith(t, Settings{AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{UI: app})
+	if txt := get(t, proxied+"/api/llms.txt", "X-Forwarded-Prefix", "/ahto").body; !strings.Contains(txt, "(/ahto/api/openapi.json)") {
 		t.Errorf("/api/llms.txt behind /ahto:\n%.600s", txt)
 	}
 	// At the root the gateway's own page wins over the app's file of the same name.
@@ -139,6 +142,13 @@ func TestWebAppWriteToken(t *testing.T) {
 	_, plain := serveWith(t, Settings{}, Options{UI: app})
 	if b := get(t, plain+"/").body; strings.Contains(b, "Ahto-Write") {
 		t.Errorf("index.html carries a token with none set:\n%.200s", b)
+	}
+
+	// allow_remote: the page goes to anyone who reaches the port or a proxy in front of it,
+	// so it never carries the token, whatever the listen address (atlas/adr/0071).
+	_, remote := serveWith(t, Settings{WriteToken: token, AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{UI: app})
+	if b := get(t, remote+"/").body; strings.Contains(b, "Ahto-Write") || strings.Contains(b, "ahtoWriteToken") {
+		t.Errorf("index.html carries the token on a gateway with allow_remote:\n%.200s", b)
 	}
 
 	// Identity on (Authorize set): identity decides every call, so no token is injected.

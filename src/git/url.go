@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Normalized is a remote URL as ahto stores and fetches it.
@@ -104,6 +105,12 @@ func normalizeLocal(p string) (Normalized, error) {
 	return Normalized{FetchURL: abs, IdentityKey: "file:" + filepath.ToSlash(abs), Scheme: "file", Path: abs}, nil
 }
 
+// hasControl says whether s holds a control character: a newline in a value written to a
+// line-based protocol (git credential) adds a line of the writer's choosing.
+func hasControl(s string) bool {
+	return strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+
 func normalizeURL(s string) (Normalized, error) {
 	u, err := url.Parse(s)
 	if err != nil {
@@ -126,6 +133,15 @@ func normalizeURL(s string) (Normalized, error) {
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
 		return Normalized{}, fmt.Errorf("git: %q has no host", Redact(s))
+	}
+	if strings.HasPrefix(host, "-") {
+		return Normalized{}, fmt.Errorf("git: host %q starts with a dash", host) // ssh would read it as an option
+	}
+	if u.User != nil {
+		pw, _ := u.User.Password()
+		if hasControl(u.User.Username()) || hasControl(pw) {
+			return Normalized{}, errors.New("git: the URL's user name or password holds a control character")
+		}
 	}
 	hostport := host
 	if strings.Contains(host, ":") {

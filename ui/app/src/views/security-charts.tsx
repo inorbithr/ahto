@@ -9,7 +9,7 @@ import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
 import type { ReactNode } from "react";
 import type { FeedState } from "../gen/ahto/security/v1/security_pb.ts";
 import { useSize } from "../parts.tsx";
-import { feedNotice, heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, type Check, type Level, type SeverityKey } from "../security-data.ts";
+import { feedNotice, heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, sevLabel, type Check, type Level, type SeverityKey } from "../security-data.ts";
 import { num } from "../format.ts";
 import { LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, pct, pctText, TipRow, useTip } from "../charts.tsx";
 
@@ -26,11 +26,14 @@ export const SEV_COLOR: Record<SeverityKey, string> = {
 // ── Severity ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A severity's badge: its swatch and its name. */
-export function SevBadge({ sev, score }: { sev: SeverityKey; score?: number }) {
+export function SevBadge({ sev, score, notCounted, short }: { sev: SeverityKey; score?: number; notCounted?: boolean; short?: boolean }) {
+  const word = sevLabel(sev, score, short);
   return (
-    <span className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap">
-      <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: SEV_COLOR[sev] }} />
-      <span className={cn(sev === "unknown" || sev === "none" ? "text-muted-foreground" : "text-foreground")}>{SEVERITY_TEXT[sev]}</span>
+    <span className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap" title={notCounted ? "Set aside: not counted" : undefined}>
+      {/* a set-aside finding has a hollow swatch: the severity is real, the finding is not counted */}
+      <span className="size-2.5 shrink-0 rounded-[3px]" style={notCounted ? { border: `1.5px solid ${SEV_COLOR[sev]}` } : { background: SEV_COLOR[sev] }} />
+      {/* `short`: at phone width the word gives way to the swatch and the score (the word stays for a screen reader); with no score it stays */}
+      <span className={cn(sev === "unknown" || sev === "none" || notCounted ? "text-muted-foreground" : "text-foreground", word.phoneHidden && "max-sm:sr-only")}>{word.text}</span>
       {score !== undefined ? <span className="text-muted-foreground font-mono tabular-nums">{score.toFixed(1)}</span> : null}
     </span>
   );
@@ -69,7 +72,7 @@ export function SeverityBar({ counts, height = 10, className, what = "advisories
 export function SeverityLegend({ counts, className, onPick }: { counts: Record<SeverityKey, number>; className?: string; onPick?: (k: SeverityKey) => void }) {
   const total = SEVERITIES.reduce((n, k) => n + counts[k], 0);
   return (
-    <ul className={cn("flex flex-wrap gap-x-4 gap-y-1 text-[12px]", className)}>
+    <ul className={cn("flex flex-wrap gap-x-4 gap-y-2 text-[12px]", className)}>
       {SEVERITIES.filter((k) => counts[k] > 0).map((k) => {
         const body = (
           <>
@@ -82,7 +85,7 @@ export function SeverityLegend({ counts, className, onPick }: { counts: Record<S
         return (
           <li key={k}>
             {onPick && k !== "unknown" && k !== "none" ? (
-              <button type="button" onClick={() => onPick(k)} className="hover:bg-muted -mx-1 flex items-center gap-1.5 rounded px-1">
+              <button type="button" onClick={() => onPick(k)} className="hit hover:bg-muted -mx-1 flex items-center gap-1.5 rounded px-1">
                 {body}
               </button>
             ) : (
@@ -314,7 +317,7 @@ export function Scatter({ dots, onPick, height = 240 }: { dots: readonly Dot[]; 
 
 /** The safety status in a tile of its level's colour: the level's icon and, under it, its words. No letter grade is
  *  shown anywhere in the UI (owner, 2026-12-07); the API keeps its grade field. */
-export function StatusMark({ level, size = 76, caption = true }: { level: Level; size?: number; caption?: boolean }) {
+export function StatusMark({ level, size = 76, caption = true, label }: { level: Level; size?: number; caption?: boolean; label?: string }) {
   const Icon = LEVEL_ICON[level];
   return (
     <span className="flex shrink-0 flex-col items-center gap-1.5">
@@ -328,14 +331,14 @@ export function StatusMark({ level, size = 76, caption = true }: { level: Level;
           boxShadow: `inset 0 0 0 1.5px color-mix(in oklab, ${LEVEL_COLOR[level]} 45%, transparent)`,
         }}
         role="img"
-        aria-label={LEVEL_TEXT[level]}
+        aria-label={label ?? LEVEL_TEXT[level]}
       >
         <Icon style={{ width: size * 0.5, height: size * 0.5 }} />
       </span>
       {caption ? (
         <span className={cn("flex items-center gap-1 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>
           <Icon className="size-3.5" />
-          {LEVEL_TEXT[level]}
+          {label ?? LEVEL_TEXT[level]}
         </span>
       ) : null}
     </span>

@@ -5,7 +5,7 @@
 // two files; a folder on this Mac is offered only when the server serves this machine alone.
 // Written for ahto on 2026-11-24. Every number comes from the server (functions.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, Play, Plus, Replace, SquareFunction, Trash2, Upload, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, Play, Plus, Replace, SquareFunction, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, READ_ONLY, RPC, useLoad } from "../api.ts";
@@ -45,7 +45,7 @@ import {
   type Param as FnParam,
 } from "../functions.ts";
 import { useNow } from "../pages.tsx";
-import { CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
+import { Back, CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, ScrollStrip, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -175,7 +175,7 @@ function FunctionList() {
       ) : !list.length ? (
         <EmptyFunctions />
       ) : (
-        <div className={cn(CARD, "overflow-x-auto")}>
+        <ScrollStrip className={CARD}>
           <table className="w-full min-w-[820px] text-left text-[13px]">
             <thead className="text-muted-foreground border-b text-[11.5px]">
               <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium">
@@ -205,7 +205,7 @@ function FunctionList() {
               </tr> : null}
             </tbody>
           </table>
-        </div>
+        </ScrollStrip>
       )}
       {list.length ? (
         <p className="text-muted-foreground text-[12px]">
@@ -244,6 +244,16 @@ const ADDED = "\u0000added";
 const catOf = (f: FunctionInfo) => (isBuiltin(f) ? f.category || "other" : ADDED);
 const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 
+/** A function's trigger: its words over its identifier. */
+function TriggerCell({ trigger }: { trigger: FunctionInfo["trigger"] }) {
+  return (
+    <td className="whitespace-nowrap">
+      <div>{triggerText(trigger)}</div>
+      <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(trigger)}</div>
+    </td>
+  );
+}
+
 function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boolean; onPick: () => void }) {
   const added = addedMs(f);
   const row = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-3 [&>td]:align-top";
@@ -252,17 +262,14 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
       <tr onClick={onPick} aria-selected={selected} className={row}>
         <td className="pl-4!">
           <span className="flex flex-wrap items-center gap-1.5">
-            <a href={functionAt(f.name)} onClick={(e) => e.stopPropagation()} className="font-mono text-[12.5px] font-semibold hover:underline">
+            <a href={functionAt(f.name)} onClick={(e) => e.stopPropagation()} className="hit font-mono text-[12.5px] font-semibold hover:underline">
               {f.name}
             </a>
             <Pill>Built in</Pill>
           </span>
           {f.title ? <div className="text-muted-foreground mt-0.5 max-w-[34ch] text-[12px]">{f.title}</div> : null}
         </td>
-        <td>
-          <div>{triggerText(f.trigger)}</div>
-          <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
-        </td>
+        <TriggerCell trigger={f.trigger} />
         <td>
           <div className="line-clamp-2 max-w-[38ch] font-mono text-[12px]">
             {f.params.length ? f.params.map((p) => p.name).join(", ") : <span className="text-muted-foreground">no args</span>}
@@ -289,10 +296,7 @@ function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boole
           {shortVersion(f.version)}
         </div>
       </td>
-      <td>
-        <div>{triggerText(f.trigger)}</div>
-        <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
-      </td>
+      <TriggerCell trigger={f.trigger} />
       <td>
         <div className="font-mono text-[12px]">
           {f.inputColumns.length ? f.inputColumns.join(", ") : <span className="text-muted-foreground">no columns</span>}
@@ -547,11 +551,7 @@ function FunctionDetail({ name }: { name: string }) {
   const runs = useWatch(() => connectRuns(name), foldRuns, (s) => listRuns(name, s), `runs\u0000${name}`, 5000);
   const [open, setOpen] = useState<string | null>(null);
   const f = fn.data?.f;
-  const back = (
-    <a href={functionAt()} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
-      <ArrowLeft className="size-3.5" /> Functions
-    </a>
-  );
+  const back = <Back href={functionAt()} text="Functions" />;
   if (!f)
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-7 max-sm:px-4">
@@ -1001,7 +1001,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
             </p>
           ) : null}
           {cols.length ? (
-            <div className="overflow-x-auto rounded-lg border">
+            <ScrollStrip className="rounded-lg border">
               <table className="w-full min-w-[420px] text-left text-[12.5px]">
                 <thead className="text-muted-foreground bg-muted/40 border-b text-[11.5px]">
                   <tr className="[&>th]:px-2.5 [&>th]:py-1.5 [&>th]:font-medium">
@@ -1056,7 +1056,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
               >
                 <Plus className="size-3.5" /> Add a row
               </button>
-            </div>
+            </ScrollStrip>
           ) : null}
         </div>
 
@@ -1177,7 +1177,7 @@ function CallResult({ res, paths, sent }: { res: CallResponse; paths: Map<string
         </div>
       ) : null}
       {t.columns.length ? (
-        <div className="overflow-x-auto rounded-lg border">
+        <ScrollStrip className="rounded-lg border">
           <table className="w-full text-left text-[12.5px]">
             <thead className="text-muted-foreground bg-muted/40 border-b text-[11.5px]">
               <tr className="[&>th]:px-2.5 [&>th]:py-1.5 [&>th]:font-medium [&>th]:whitespace-nowrap">
@@ -1216,7 +1216,7 @@ function CallResult({ res, paths, sent }: { res: CallResponse; paths: Map<string
           {t.rows.length > SHOW_ROWS ? (
             <div className="text-muted-foreground border-t px-3 py-1.5 text-[12px]">and {plural(t.rows.length - SHOW_ROWS, "more row")}</div>
           ) : null}
-        </div>
+        </ScrollStrip>
       ) : ok ? (
         <p className="text-muted-foreground text-[12.5px]">No rows came back.</p>
       ) : null}
@@ -1269,7 +1269,7 @@ function Runs({
       ) : !list.length ? (
         <Note>No runs yet. Run it from Try it above.</Note>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollStrip>
           <table className="w-full min-w-[640px] text-left text-[12.5px]">
             <thead className="text-muted-foreground border-b text-[11.5px]">
               <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
@@ -1288,7 +1288,7 @@ function Runs({
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollStrip>
       )}
     </section>
   );

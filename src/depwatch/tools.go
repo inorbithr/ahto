@@ -10,11 +10,17 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
+
+// NoRedirect is the git setting every depwatch fetch carries: git follows no redirect
+// itself, git.SameHostURL asked first and allowed the same-host ones.
+const NoRedirect = "http.followRedirects=false"
 
 // Run runs a command and returns its standard output; a test replaces it.
 type Run func(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
@@ -65,7 +71,7 @@ func (a *Actions) Source() string { return "git ls-remote" }
 // Releases lists the version tags (v4, v4.2.1) of the repository owner/repo.
 func (a *Actions) Releases(ctx context.Context, q Query) ([]Release, error) {
 	parts := strings.Split(q.Name, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.HasPrefix(q.Name, "-") {
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || optionLike(q.Name) {
 		return nil, fmt.Errorf("%q is not owner/repo", q.Name)
 	}
 	base := strings.TrimSuffix(a.Base, "/")
@@ -76,7 +82,11 @@ func (a *Actions) Releases(ctx context.Context, q Query) ([]Release, error) {
 	if r == nil {
 		r = run
 	}
-	out, err := r(ctx, []string{"GIT_TERMINAL_PROMPT=0"}, "git", "ls-remote", "--tags", "--refs", base+"/"+q.Name)
+	url, err := git.SameHostURL(ctx, base+"/"+q.Name)
+	if err != nil {
+		return nil, err
+	}
+	out, err := r(ctx, []string{"GIT_TERMINAL_PROMPT=0"}, "git", "-c", NoRedirect, "ls-remote", "--tags", "--refs", url)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +134,7 @@ func (m *Mise) bin() (string, error) {
 // Releases lists a tool's versions with the dates mise gives (not every backend does).
 // mise runs apart from any project or user config, so no mise.toml is read or trusted.
 func (m *Mise) Releases(ctx context.Context, q Query) ([]Release, error) {
-	if strings.HasPrefix(q.Name, "-") {
+	if optionLike(q.Name) {
 		return nil, fmt.Errorf("%q is not a tool", q.Name)
 	}
 	bin, err := m.bin()
@@ -164,4 +174,10 @@ func (m *Mise) Releases(ctx context.Context, q Query) ([]Release, error) {
 		rels = append(rels, rel)
 	}
 	return rels, nil
+}
+
+// optionLike reports a name or version a tool could read as an option, or that carries
+// a space or a control character: it is not passed on a command line.
+func optionLike(s string) bool {
+	return strings.HasPrefix(s, "-") || strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0
 }

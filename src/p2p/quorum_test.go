@@ -313,7 +313,7 @@ func TestWeakGuardianSetWarns(t *testing.T) {
 	weak := func(n, k int) string {
 		_, ca, _ := ed25519.GenerateKey(rand.Reader)
 		_, keys := p2ptest.Guardians(n)
-		l := NewLogV2("acme", nil, testMethods)
+		l := NewLogV2("acme", nil)
 		caKey, _ := KeyV2(ca)
 		if _, err := l.Add(ca, Draft{Kind: KindGenesis, Arg: uint64(k), F: [][]byte{caKey, keys}}); err != nil {
 			t.Fatalf("%d of %d: the log refused a set CheckGuardians takes: %v", k, n, err)
@@ -323,7 +323,7 @@ func TestWeakGuardianSetWarns(t *testing.T) {
 			t.Fatal(err)
 		}
 		out.Reset()
-		if _, err := LoadLogV2(path, "acme", nil, testMethods); err != nil {
+		if _, err := LoadLogV2(path, "acme", nil); err != nil {
 			t.Fatalf("%d of %d: a weak set stopped the log loading: %v", k, n, err)
 		}
 		return out.String()
@@ -495,7 +495,7 @@ func TestWeakKeysRefused(t *testing.T) {
 	two := append(slices.Clone(w["identity"]), w["identity, non-canonical"]...)
 	_, err := f.open(KindGuardians, two, "", 2, f.t0, day)
 	refused(t, "both encodings of the identity", err)
-	g := NewLogV2("acme", nil, testMethods)
+	g := NewLogV2("acme", nil)
 	_, ca, _ := ed25519.GenerateKey(rand.Reader)
 	caKey, _ := KeyV2(ca)
 	if _, err := g.Add(ca, Draft{Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, two}}); err == nil {

@@ -26,7 +26,7 @@ from ahto.options.v1 import options_pb2 as ahto_dot_options_dot_v1_dot_options__
 from google.api import annotations_pb2 as google_dot_api_dot_annotations__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1f\x61hto/settings/v1/settings.proto\x12\x10\x61hto.settings.v1\x1a\x1d\x61hto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x15\n\x13ListSettingsRequest\"\xd9\x01\n\x14ListSettingsResponse\x12\x35\n\x08settings\x18\x01 \x03(\x0b\x32\x19.ahto.settings.v1.SettingR\x08settings\x12\x1a\n\x08writable\x18\x02 \x01(\x08R\x08writable\x12(\n\x10read_only_reason\x18\x03 \x01(\tR\x0ereadOnlyReason\x12\x1d\n\nsaved_file\x18\x04 \x01(\tR\tsavedFile\x12%\n\x0erestart_needed\x18\x05 \x01(\x08R\rrestartNeeded\"\xdd\x02\n\x07Setting\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value\x12\x1d\n\nnext_value\x18\x03 \x01(\tR\tnextValue\x12#\n\rdefault_value\x18\x04 \x01(\tR\x0c\x64\x65\x66\x61ultValue\x12\x16\n\x06source\x18\x05 \x01(\tR\x06source\x12\x1f\n\x0bsource_file\x18\x06 \x01(\tR\nsourceFile\x12\x10\n\x03\x65nv\x18\x07 \x01(\tR\x03\x65nv\x12\x14\n\x05\x61pply\x18\x08 \x01(\tR\x05\x61pply\x12\x1a\n\x08\x65\x64itable\x18\t \x01(\x08R\x08\x65\x64itable\x12#\n\rlocked_reason\x18\n \x01(\tR\x0clockedReason\x12\x16\n\x06secret\x18\x0b \x01(\x08R\x06secret\x12\x18\n\x07pending\x18\x0c \x01(\x08R\x07pending\x12\x12\n\x04kind\x18\r \x01(\tR\x04kind\"\xb5\x01\n\x15UpdateSettingsRequest\x12K\n\x06values\x18\x01 \x03(\x0b\x32\x33.ahto.settings.v1.UpdateSettingsRequest.ValuesEntryR\x06values\x12\x14\n\x05unset\x18\x02 \x03(\tR\x05unset\x1a\x39\n\x0bValuesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"\x90\x01\n\x16UpdateSettingsResponse\x12\x42\n\x08settings\x18\x01 \x01(\x0b\x32&.ahto.settings.v1.ListSettingsResponseR\x08settings\x12\x18\n\x07\x61pplied\x18\x02 \x03(\tR\x07\x61pplied\x12\x18\n\x07restart\x18\x03 \x03(\tR\x07restart2\x90\x02\n\x0fSettingsService\x12z\n\x0cListSettings\x12%.ahto.settings.v1.ListSettingsRequest\x1a&.ahto.settings.v1.ListSettingsResponse\"\x1b\x90\x02\x01\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0e\x12\x0c/v1/settings\x12\x80\x01\n\x0eUpdateSettings\x12\'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x1b\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02\x11\"\x0c/v1/settings:\x01*B>Z<github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1f\x61hto/settings/v1/settings.proto\x12\x10\x61hto.settings.v1\x1a\x1d\x61hto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x15\n\x13ListSettingsRequest\"\xb0\x02\n\x14ListSettingsResponse\x12\x35\n\x08settings\x18\x01 \x03(\x0b\x32\x19.ahto.settings.v1.SettingR\x08settings\x12\x1a\n\x08writable\x18\x02 \x01(\x08R\x08writable\x12(\n\x10read_only_reason\x18\x03 \x01(\tR\x0ereadOnlyReason\x12\x1d\n\nsaved_file\x18\x04 \x01(\tR\tsavedFile\x12%\n\x0erestart_needed\x18\x05 \x01(\x08R\rrestartNeeded\x12\x1f\n\x0b\x63\x61n_restart\x18\x06 \x01(\x08R\ncanRestart\x12\x34\n\x16restart_blocked_reason\x18\x07 \x01(\tR\x14restartBlockedReason\"\xdd\x02\n\x07Setting\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value\x12\x1d\n\nnext_value\x18\x03 \x01(\tR\tnextValue\x12#\n\rdefault_value\x18\x04 \x01(\tR\x0c\x64\x65\x66\x61ultValue\x12\x16\n\x06source\x18\x05 \x01(\tR\x06source\x12\x1f\n\x0bsource_file\x18\x06 \x01(\tR\nsourceFile\x12\x10\n\x03\x65nv\x18\x07 \x01(\tR\x03\x65nv\x12\x14\n\x05\x61pply\x18\x08 \x01(\tR\x05\x61pply\x12\x1a\n\x08\x65\x64itable\x18\t \x01(\x08R\x08\x65\x64itable\x12#\n\rlocked_reason\x18\n \x01(\tR\x0clockedReason\x12\x16\n\x06secret\x18\x0b \x01(\x08R\x06secret\x12\x18\n\x07pending\x18\x0c \x01(\x08R\x07pending\x12\x12\n\x04kind\x18\r \x01(\tR\x04kind\"\xb5\x01\n\x15UpdateSettingsRequest\x12K\n\x06values\x18\x01 \x03(\x0b\x32\x33.ahto.settings.v1.UpdateSettingsRequest.ValuesEntryR\x06values\x12\x14\n\x05unset\x18\x02 \x03(\tR\x05unset\x1a\x39\n\x0bValuesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"\x90\x01\n\x16UpdateSettingsResponse\x12\x42\n\x08settings\x18\x01 \x01(\x0b\x32&.ahto.settings.v1.ListSettingsResponseR\x08settings\x12\x18\n\x07\x61pplied\x18\x02 \x03(\tR\x07\x61pplied\x12\x18\n\x07restart\x18\x03 \x03(\tR\x07restart\"\x17\n\x15RestartGatewayRequest\"X\n\x16RestartGatewayResponse\x12\x1e\n\nrestarting\x18\x01 \x01(\x08R\nrestarting\x12\x1e\n\nsupervisor\x18\x02 \x01(\tR\nsupervisor2\x9b\x03\n\x0fSettingsService\x12z\n\x0cListSettings\x12%.ahto.settings.v1.ListSettingsRequest\x1a&.ahto.settings.v1.ListSettingsResponse\"\x1b\x90\x02\x01\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0e\x12\x0c/v1/settings\x12\x80\x01\n\x0eUpdateSettings\x12\'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x1b\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02\x11\"\x0c/v1/settings:\x01*\x12\x88\x01\n\x0eRestartGateway\x12\'.ahto.settings.v1.RestartGatewayRequest\x1a(.ahto.settings.v1.RestartGatewayResponse\"#\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02\x19\"\x14/v1/settings/restart:\x01*B>Z<github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,18 +40,24 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SETTINGSSERVICE'].methods_by_name['ListSettings']._serialized_options = b'\220\002\001\310\363\030\003\202\323\344\223\002\016\022\014/v1/settings'
   _globals['_SETTINGSSERVICE'].methods_by_name['UpdateSettings']._loaded_options = None
   _globals['_SETTINGSSERVICE'].methods_by_name['UpdateSettings']._serialized_options = b'\310\363\030\007\202\323\344\223\002\021\"\014/v1/settings:\001*'
+  _globals['_SETTINGSSERVICE'].methods_by_name['RestartGateway']._loaded_options = None
+  _globals['_SETTINGSSERVICE'].methods_by_name['RestartGateway']._serialized_options = b'\310\363\030\007\202\323\344\223\002\031\"\024/v1/settings/restart:\001*'
   _globals['_LISTSETTINGSREQUEST']._serialized_start=114
   _globals['_LISTSETTINGSREQUEST']._serialized_end=135
   _globals['_LISTSETTINGSRESPONSE']._serialized_start=138
-  _globals['_LISTSETTINGSRESPONSE']._serialized_end=355
-  _globals['_SETTING']._serialized_start=358
-  _globals['_SETTING']._serialized_end=707
-  _globals['_UPDATESETTINGSREQUEST']._serialized_start=710
-  _globals['_UPDATESETTINGSREQUEST']._serialized_end=891
-  _globals['_UPDATESETTINGSREQUEST_VALUESENTRY']._serialized_start=834
-  _globals['_UPDATESETTINGSREQUEST_VALUESENTRY']._serialized_end=891
-  _globals['_UPDATESETTINGSRESPONSE']._serialized_start=894
-  _globals['_UPDATESETTINGSRESPONSE']._serialized_end=1038
-  _globals['_SETTINGSSERVICE']._serialized_start=1041
-  _globals['_SETTINGSSERVICE']._serialized_end=1313
+  _globals['_LISTSETTINGSRESPONSE']._serialized_end=442
+  _globals['_SETTING']._serialized_start=445
+  _globals['_SETTING']._serialized_end=794
+  _globals['_UPDATESETTINGSREQUEST']._serialized_start=797
+  _globals['_UPDATESETTINGSREQUEST']._serialized_end=978
+  _globals['_UPDATESETTINGSREQUEST_VALUESENTRY']._serialized_start=921
+  _globals['_UPDATESETTINGSREQUEST_VALUESENTRY']._serialized_end=978
+  _globals['_UPDATESETTINGSRESPONSE']._serialized_start=981
+  _globals['_UPDATESETTINGSRESPONSE']._serialized_end=1125
+  _globals['_RESTARTGATEWAYREQUEST']._serialized_start=1127
+  _globals['_RESTARTGATEWAYREQUEST']._serialized_end=1150
+  _globals['_RESTARTGATEWAYRESPONSE']._serialized_start=1152
+  _globals['_RESTARTGATEWAYRESPONSE']._serialized_end=1240
+  _globals['_SETTINGSSERVICE']._serialized_start=1243
+  _globals['_SETTINGSSERVICE']._serialized_end=1654
 # @@protoc_insertion_point(module_scope)

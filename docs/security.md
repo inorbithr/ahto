@@ -51,6 +51,14 @@ ahto security search --ecosystem Go --kev   # search the advisories themselves
 ahto security show CVE-2024-1086            # one advisory, with the lake commits it names
 ```
 
+The status of `posture` is the worst of five checks: findings, risky code, maintenance, ownership and
+advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
+that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
+commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
+`GET /v1/security/posture`); `-o json` prints the same fields.
+
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)
 and `--at` (`HEAD`, a ref, or a commit or tag id). `deps` reads the manifests and lockfiles
 at that commit. `findings` has five kinds, chosen with `--kind`:
@@ -74,8 +82,20 @@ counted and not part of the status; `posture` and the list say how many (`aside`
 (`aside=true` on the API, "In tests and examples" in the web app) lists them. One rule decides:
 `filerole.NonProduct`, and a key or certificate file (`.pem`, `.key`, `.crt`, `.p12`, `id_rsa`) is set aside too when it is under a `testdata/` or `fixtures/` folder or a test file in the same folder names it and no other file in that folder does; a key that shipped code in its folder also names stays counted. Dangerous calls and audit rules in tests are counted, not listed.
 
+A dangerous call its author set aside (`suppressed_in_code`, a reasoned linter comment, or `reviewed`, an `ahto-scan: reviewed` note) is not counted or graded either, and `findings --aside` lists it with its reason (`aside_reason`). One of severity `high` or `critical` is also in the default list, marked with its `aside` kind and `aside_reason`, because an author can lower their own count with comments; a medium or low one is only in the aside list. The posture counts and the grade do not change (ADR 0072, #1405).
+
+`posture` answers the set-aside count once, for every reason: `aside` is the total and `aside_by_reason` (a list of value and count, the values `Finding.aside` has: `tests`, `examples`, `tooling`, `vendored`, `suppressed_in_code`, `reviewed`) splits it. Each count equals what `findings --aside` (`aside=true`) lists with that `aside` value on the same commit (#1425); the CLI's `posture` prints the same split. `aside_reason` (field 14 of the list request) narrows `aside=true` to one of those values: it applies only with `aside`, an unknown value gives an empty list, and a gateway older than it ignores it and lists every set-aside finding.
+
+`findings`, `by_severity` and `fixable` of `posture` count the dangerous calls, which the grade does not. Three additive fields count what the grade counts (#1470): `graded_findings` (field 26), `graded_by_severity` (27, every severity key present, like `by_severity`) and `graded_fixable` (28). They are the `total`, `severities` and `fixable` that `findings` returns over the graded kinds (`vulnerable_dependency`, `vulnerable_commit`, `secret`, `sensitive_file`, that is every kind but `dangerous_call`) on the same commit, the numbers the Security page shows. A repository with no dangerous call has `graded_findings` equal to `findings`. A gateway older than these fields leaves them unset; a client then falls back to `findings` minus the `dangerous_call` entry of `by_kind`.
+
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
+
+A flaw is often in two feeds (a GO- and a GHSA- record of one CVE). The records are folded into
+one finding, and it counts when any record's range holds the pinned version. The finding's
+`records` list every record that names the package with its range and `matched`, so a reader sees
+which record matched and where the ranges disagree (for example `introduced 0, last_affected
+0.20.0` against `introduced 0`).
 
 ## Recording why a finding does not apply
 
@@ -222,6 +242,12 @@ tools, as they are to any build you run.
   well ([configuration](configuration.md#public-mode)). Passkeys then work only from the
   web origins listed in `protocol.origins`, besides loopback ones: a passkey is for the host
   its origin names, and that host is one you choose, never one a request names.
+- With `protocol.allow_remote` on and sign-in off, every write needs `protocol.write_token` in
+  the `Ahto-Write` header, whatever the listen address and wherever the caller is, a proxy on
+  the same machine included. `ahto serve` mints it when none is set, and `ahto write-token`
+  prints it ([gateway](gateway.md#writes-on-a-gateway-open-to-the-network)). A caller counts as
+  on this machine only from a loopback socket that also sends the token; a `Host` or forwarding
+  header can take that away, never give it.
 - The gateway has no authentication unless the node is in its network's authority group
   (`p2p.networks[].authority.member`). Then every call, loopback too, needs a session, a
   remote call also needs the group's lease, and `ahto ui` prints a one-time code, good once

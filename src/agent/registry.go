@@ -15,6 +15,10 @@ type Options struct {
 	HTTP *http.Client
 	// Getenv reads the key of a custom agent (CustomKeyEnv); nil means os.Getenv.
 	Getenv func(string) string
+	// SavedMCP, when set, reads agents.mcp.servers as the settings give it now, a saved
+	// change included, so TestMCPServer tests what a restart will run. Nil, or an error,
+	// leaves the servers of the last Reload.
+	SavedMCP func(ctx context.Context) (map[string]MCPServer, error)
 }
 
 // Registry holds the agents of the current settings. Reload swaps them all at once; a
@@ -27,6 +31,9 @@ type Registry struct {
 	order    []string // Names, then the custom agents by name
 	fallback string
 	dispatch Dispatch
+	// detach are the caps on detached runs (agents.max_detached_per_person, agents.max_detached).
+	detachPerson, detachGateway int
+	mcp                         map[string]MCPServer // every server of agents.mcp.servers, enabled or not
 }
 
 // NewRegistry builds the agents of s.
@@ -68,7 +75,8 @@ func (r *Registry) Reload(s Settings) {
 		order = append(order, n)
 	}
 	r.mu.Lock()
-	r.agents, r.order, r.fallback, r.dispatch = agents, order, s.Default, s.Dispatch
+	r.agents, r.order, r.fallback, r.dispatch, r.mcp = agents, order, s.Default, s.Dispatch, s.MCP.Servers
+	r.detachPerson, r.detachGateway = s.MaxDetachedPerPerson, s.MaxDetached
 	r.mu.Unlock()
 }
 
@@ -90,6 +98,28 @@ func (r *Registry) Dispatch() Dispatch {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.dispatch
+}
+
+// DetachLimits are the caps on detached runs in use: per person and for the gateway.
+func (r *Registry) DetachLimits() (person, gateway int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.detachPerson, r.detachGateway
+}
+
+// MCPServer is the server of that name under agents.mcp.servers, enabled or not: as the
+// settings give it now (Options.SavedMCP), else as the agents run it.
+func (r *Registry) MCPServer(ctx context.Context, name string) (MCPServer, bool) {
+	if r.opts.SavedMCP != nil {
+		if m, err := r.opts.SavedMCP(ctx); err == nil {
+			s, ok := m[name]
+			return s, ok
+		}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	m, ok := r.mcp[name]
+	return m, ok
 }
 
 // Default is the name of the agent "default" means.

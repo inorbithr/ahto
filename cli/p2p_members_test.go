@@ -238,7 +238,7 @@ func TestCAInitFounds(t *testing.T) {
 		t.Errorf("a second ca init changed the founding log: %v", err)
 	}
 
-	l, err := p2p.LoadLogV2(m[1], "acme", nil, nil)
+	l, err := p2p.LoadLogV2(m[1], "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

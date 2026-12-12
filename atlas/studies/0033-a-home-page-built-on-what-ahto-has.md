@@ -167,3 +167,31 @@ could move to api.ts.
 - Screenshots at 1440 and 390 wide, light and dark, of each tab, Organise, the panels list and the picker:
   no page is wider than its screen.
 
+## Follow-up (2026-12-09): Home waited on every repository's reads (#1260, PR #1367)
+
+### What happened
+
+Home showed only the "Reading the lake" card until all 5 reads for every repository were done. On the public demo (7 repositories) the search card appeared after 19.1 s on a cold load and 6 to 7 s on a warm one.
+
+### Why
+
+`HomePage` was gated on `useLake()`, which waited on `readLake`'s `Promise.all` over every repository. About 44 `/api` requests started at once (files summary, history, authors and activity per repository, each near 10 s cold). The search card needs only the repository names from `ListRepositories`, not those reads.
+
+### The fix
+
+- `homeGate` has an `early` state: the list has answered, the reads have not. `HomeBoard` draws the heading, tabs and Ask bar over `listedLake` (names only) and keeps the loading card where the numbers and panels will be.
+- `mapLimit` with `REPOS_AT_ONCE = 3` reads three repositories at a time; peak requests in flight fell from 28 to 12.
+- The search card appeared at about 0.9 s in all three runs (886, 877 and 860 ms).
+- Trade-off: on the cold run the whole board took 22.4 s against 19.1 s on main. That run hit a 10.5 s files summary, so the gateway's cold read dominates. Warm, the whole board was faster: 3.6 s against 6.9 s and 3.4 s against 6.2 s.
+
+### The gateway-side remainder
+
+Cold, `files/summary` takes 10 to 18 s (10.5 s for the Linux kernel, 17.7 s for rust-lang/rust), and `history` and `authors` for the largest repositories 10 to 17.7 s; warm they take 0.3 to 0.9 s. This is not a UI cost and is not fixed here; it was sent to the lead.
+
+### Not proven
+
+A 30 s cold load (the issue's report; the demo showed 19 s at worst), and whether the cap of three helps or hurts a cold load on a slower link.
+
+### Scope of these numbers
+
+These numbers are from the public demo, 7 large repositories. A lake with dozens of repositories was not measured. There, reads that ran side by side now run three at a time (`REPOS_AT_ONCE = 3`), so the time to a full board may grow with the repository count. Measuring that and revisiting the cap is issue #1370.

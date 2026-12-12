@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"net"
 	"testing"
 	"time"
@@ -33,10 +34,14 @@ type fixture struct {
 	svc    *Service
 	client identityv1.IdentityServiceClient
 	clock  time.Time
-	logger zerolog.Logger // the gateway's; the zero value writes nothing
+	logger zerolog.Logger  // the gateway's; the zero value writes nothing
+	builds buildhealth.Log // the build record the gateway answers
 }
 
-func newFixture(t testing.TB) *fixture {
+func newFixture(t testing.TB) *fixture { return newFixtureAt(t, time.Unix(1_800_000_000, 0)) }
+
+// newFixtureAt is newFixture with the network founded, and the service clock set, at clock.
+func newFixtureAt(t testing.TB, clock time.Time) *fixture {
 	t.Helper()
 	_, ca, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -46,7 +51,7 @@ func newFixture(t testing.TB) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{log: p2p.NewLogV2("acme", nil, nil), admin: admin, clock: time.Unix(1_800_000_000, 0)}
+	f := &fixture{log: p2p.NewLogV2("acme", nil), admin: admin, clock: clock}
 	_, gpub := p2ptest.Guardians(4)
 	if err := authority.Found(f.log, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: f.clock}); err != nil {
 		t.Fatal(err)

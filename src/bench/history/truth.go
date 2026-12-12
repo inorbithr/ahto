@@ -93,6 +93,8 @@ func TruthOf(ctx context.Context, lake string, t Task) (Truth, error) {
 		return m.hardTruth(ctx, t)
 	case HeldOut:
 		return m.heldTruth(ctx, t)
+	case Fix:
+		return Truth{}, nil // graded by running the fix commit's tests (fix.go)
 	}
 	return Truth{}, fmt.Errorf("unknown family %q", t.Family)
 }

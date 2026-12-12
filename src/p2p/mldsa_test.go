@@ -62,7 +62,7 @@ func TestV2MLDSA(t *testing.T) {
 	if VerifyKey(key, dom.digest(e.body), e.Sig[:sigLen]) {
 		t.Fatal("a 64-byte signature verifies against an ML-DSA key")
 	}
-	replica := NewLogV2("acme", nil, testMethods)
+	replica := NewLogV2("acme", nil)
 	for i, raw := range f.log.Since(0) {
 		if _, err := replica.Append(raw); err != nil {
 			t.Fatalf("a replica refuses entry %d: %v", i, err)
@@ -76,7 +76,7 @@ func TestV2MLDSAGenesis(t *testing.T) {
 	pq := mldsaKey(t)
 	key, _ := KeyV2(pq)
 	_, gpub := p2ptest.Guardians(4)
-	l := NewLogV2("pq", nil, testMethods)
+	l := NewLogV2("pq", nil)
 	if _, err := l.Add(pq, Draft{Kind: KindGenesis, Arg: 3, F: [][]byte{key, gpub}}); err != nil {
 		t.Fatal(err)
 	}

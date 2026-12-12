@@ -15,11 +15,15 @@ import (
 	"github.com/coder/websocket"
 	"github.com/mochi-mqtt/server/v2/packets"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
 
@@ -64,7 +68,7 @@ func TestLimitSettings(t *testing.T) {
 	l := s.Limits
 	if l.Requests != (Rate{PerSecond: DefaultClientRate, Burst: DefaultClientBurst}) || l.Calls != l.Requests ||
 		l.Global != (Rate{PerSecond: DefaultGlobalRate, Burst: DefaultGlobalBurst}) ||
-		l.Idempotency != (Idempotency{TTL: DefaultIdempotencyTTL, MaxBytes: DefaultIdempotencyMax}) {
+		l.Idempotency != (Idempotency{TTL: Keep(DefaultIdempotencyTTL), KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: DefaultIdempotencyMax, MaxKeys: DefaultIdempotencyKeys, MaxKeysPerCaller: DefaultIdempotencyKeys / 4, SettleWindow: DefaultSettleWindow}) {
 		t.Errorf("defaults = %+v", l)
 	}
 	// A field set is kept; only the zero ones are filled.
@@ -77,13 +81,20 @@ func TestLimitSettings(t *testing.T) {
 		t.Errorf("valid limits: %v", errs)
 	}
 	bad := Limits{Requests: Rate{PerSecond: -1, Burst: 1}, Calls: Rate{PerSecond: 1}, Global: Rate{Off: true, PerSecond: -1},
-		Idempotency: Idempotency{TTL: -time.Second}}
+		Idempotency: Idempotency{TTL: Keep(-time.Second), KeyTTL: Keep(-time.Second)}}
+	var forever Idempotency
+	if err := yaml.Unmarshal([]byte("ttl: forever\nkey_ttl: 36h\nsettle_window: 5s"), &forever); err != nil || forever.TTL != Forever || forever.KeyTTL != Keep(36*time.Hour) || forever.SettleWindow != 5*time.Second {
+		t.Errorf("forever: %+v %v", forever, err)
+	}
+	if err := yaml.Unmarshal([]byte("ttl: soon"), &forever); err == nil {
+		t.Error("ttl: soon was accepted")
+	}
 	var all []string
 	for _, err := range bad.validate() {
 		all = append(all, err.Error())
 	}
 	got := strings.Join(all, "\n")
-	for _, want := range []string{"protocol.limits.requests.per_second", "protocol.limits.calls.burst", "protocol.limits.idempotency.ttl", "protocol.limits.idempotency.max_bytes"} {
+	for _, want := range []string{"protocol.limits.requests.per_second", "protocol.limits.calls.burst", "protocol.limits.idempotency.ttl", "protocol.limits.idempotency.key_ttl", "protocol.limits.idempotency.max_bytes"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("validate lacks %q:\n%s", want, got)
 		}
@@ -164,7 +175,7 @@ func TestLimiter(t *testing.T) {
 // A proxied client over its burst of requests gets 429 with Retry-After; the person at
 // this machine and other clients do not.
 func TestRequestLimit(t *testing.T) {
-	_, url := serveWith(t, Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}, Options{})
+	_, url := serveBehindProxy(t, Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}, Options{})
 	ping := url + "/v1/base/ping?message=hi"
 	for i := range 3 {
 		if code, _, body := send(t, "GET", ping, "", proxied, "203.0.113.7"); code != 200 {
@@ -198,7 +209,7 @@ func TestCallLimit(t *testing.T) {
 	client := []string{proxied, "203.0.113.7"}
 	gateway := func(t *testing.T) string {
 		t.Helper()
-		_, url := serveWith(t, s, Options{Local: []Local{echo(t, "echo")}})
+		_, url := serveBehindProxy(t, s, Options{Local: []Local{echo(t, "echo")}})
 		return url
 	}
 
@@ -297,7 +308,7 @@ func TestCallLimit(t *testing.T) {
 
 	t.Run("global", func(t *testing.T) {
 		s := Settings{Limits: Limits{Global: Rate{PerSecond: 0.001, Burst: 3}}}
-		_, url := serveWith(t, s, Options{Local: []Local{echo(t, "echo")}})
+		_, url := serveBehindProxy(t, s, Options{Local: []Local{echo(t, "echo")}})
 		for i := range 3 {
 			ip := []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"}[i]
 			if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, proxied, ip); code != 200 {
@@ -316,7 +327,7 @@ func TestCallLimit(t *testing.T) {
 // A keyed REST write runs once: a repeat gets the kept answer, another request under the
 // key is refused, a failed call keeps nothing, and a read is not keyed.
 func TestIdempotencyREST(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
 	say := func(key, text, ip string) (int, http.Header, string) {
 		t.Helper()
 		h := []string{HeaderIdempotencyKey, key}
@@ -373,7 +384,7 @@ func TestIdempotencyREST(t *testing.T) {
 
 // A key covers one call; a JSON-RPC batch of two writes under it is refused for the second.
 func TestIdempotencyBatch(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
 	batch := `[{"jsonrpc":"2.0","id":1,"method":"echo.Say","params":{"text":"a"}},{"jsonrpc":"2.0","id":2,"method":"echo.Say","params":{"text":"b"}}]`
 	_, _, body := send(t, "POST", url+"/rpc", batch, HeaderIdempotencyKey, "k")
 	if !strings.Contains(body, "covers one call") || strings.Count(body, "echo: ") != 1 {
@@ -384,7 +395,13 @@ func TestIdempotencyBatch(t *testing.T) {
 // The store: a key whose call still runs is refused with Aborted, a finished one replays,
 // an answer too large or expired is not kept, and forgotten keys do not pile up.
 func TestIdempotencyClaim(t *testing.T) {
-	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	for _, kind := range tables {
+		t.Run(kind, func(t *testing.T) { testIdempotencyClaim(t, kind) })
+	}
+}
+
+func testIdempotencyClaim(t *testing.T, kind string) {
+	g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
 	rpc, ok := g.Lookup("echo.Say")
 	if !ok {
 		t.Fatal("echo.Say not found")
@@ -397,7 +414,7 @@ func TestIdempotencyClaim(t *testing.T) {
 	req := msg(rpc.Method.Input(), "a")
 	claim := func(key string) (*idemClaim, *dynamicpb.Message, error) {
 		t.Helper()
-		c, replay, err := g.claim(&visit{client: "c", key: key}, SurfaceREST, "", rpc, req)
+		c, replay, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, req)
 		out, _ := replay.(*dynamicpb.Message)
 		return c, out, err
 	}
@@ -415,47 +432,52 @@ func TestIdempotencyClaim(t *testing.T) {
 	}
 
 	v := &visit{client: "c", key: "one"}
-	if c, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); c == nil || err != nil {
+	if c, _, err := g.claim(t.Context(), v, SurfaceJSONRPC, "", "", rpc, req); c == nil || err != nil {
 		t.Fatalf("first call of a request: %v", err)
 	}
-	if _, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); status.Code(err) != codes.InvalidArgument {
+	if _, _, err := g.claim(t.Context(), v, SurfaceJSONRPC, "", "", rpc, req); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("second call of a request: %v", err)
 	}
-	if c, _, err := g.claim(&visit{client: "c", key: "ws"}, SurfaceWS, "", rpc, req); c == nil || err != nil {
+	if c, _, err := g.claim(t.Context(), &visit{client: "c", key: "ws"}, SurfaceWS, "", "", rpc, req); c == nil || err != nil {
 		t.Errorf("a key on a WebSocket call: %v %v", c, err)
 	}
 
-	// Too large: an answer over max_bytes/16 is not kept.
-	g.idem.maxBytes = idempotencyAnswerShare
+	// Too large: an answer over max_bytes/16 is not kept, and the key stays used: a repeat
+	// is answer_expired, never a second apply.
+	g.rec.set.MaxBytes = idempotencyAnswerShare
 	c, _, _ = claim("big")
 	c.finish(msg(rpc.Method.Output(), "echo: more than one byte"))
-	if c, _, err := claim("big"); c == nil || err != nil {
+	if c, _, err := claim("big"); c != nil || reasonOf(err) != ReasonAnswerExpired {
 		t.Errorf("the key of an answer too large: %v %v", c, err)
 	}
-	g.idem.maxBytes = DefaultIdempotencyMax
+	g.rec.set.MaxBytes = DefaultIdempotencyMax
 
-	// Expired: the key is free again.
-	g.idem.ttl = int64(time.Millisecond)
+	// Expired: the answer is gone and the key stays used until key_ttl.
+	g.rec.set.TTL = Keep(time.Millisecond)
 	c, _, _ = claim("old")
 	c.finish(msg(rpc.Method.Output(), "echo: a"))
 	time.Sleep(5 * time.Millisecond)
-	if c, _, err := claim("old"); c == nil || err != nil {
-		t.Errorf("an expired key: %v %v", c, err)
+	if c, _, err := claim("old"); c != nil || reasonOf(err) != ReasonAnswerExpired {
+		t.Errorf("an expired answer: %v %v", c, err)
 	}
-	g.idem.ttl = int64(DefaultIdempotencyTTL)
+	g.rec.set.KeyTTL = Keep(time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	if c, _, err := claim("old"); c == nil || err != nil {
+		t.Errorf("a key past key_ttl: %v %v", c, err)
+	}
+	g.rec.set.TTL, g.rec.set.KeyTTL = Keep(DefaultIdempotencyTTL), Keep(DefaultIdempotencyKey)
 
-	// Keys forgotten behind a live one do not pile up in the order.
-	c, _, _ = claim("live")
-	c.finish(msg(rpc.Method.Output(), "echo: a"))
-	for i := range 5000 {
-		c, _, _ := claim("gone" + string(rune('a'+i%26)) + time.Duration(i).String())
+	// Keys of failed calls leave no row behind.
+	before, err := g.RecordStats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		c, _, _ := claim("gone" + time.Duration(i).String())
 		c.drop()
 	}
-	g.idem.mu.Lock()
-	n, live := len(g.idem.order), len(g.idem.entries)
-	g.idem.mu.Unlock()
-	if n > 2*live+1025 {
-		t.Errorf("%d entries in the order for %d live keys", n, live)
+	if after, err := g.RecordStats(t.Context()); err != nil || after.Rows != before.Rows {
+		t.Errorf("rows %d -> %d after dropped keys: %v", before.Rows, after.Rows, err)
 	}
 }
 
@@ -467,7 +489,7 @@ func TestIdempotencyWS(t *testing.T) {
 	var once sync.Once
 	release := func() { once.Do(func() { close(gate) }) }
 	defer release()
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoGated(t, "echo", &runs, gate, ""), echoGated(t, "other", &runs2, nil, "other")}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echoGated(t, "echo", &runs, gate, ""), echoGated(t, "other", &runs2, nil, "other")}})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	callRpc := func(c *websocket.Conn, rpc, id, key, body string) Frame {
@@ -572,7 +594,7 @@ func TestIdempotencyWS(t *testing.T) {
 // The same for MQTT: the key is the Idempotency-Key user property of the request.
 func TestIdempotencyMQTT(t *testing.T) {
 	var runs atomic.Int32
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
+	_, url := serveBehindProxy(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
 	prop := HeaderIdempotencyKey
 	client := func(ip string) func(key, text string) packets.Packet {
 		write, read := mqttClient(t, url, "", proxied, ip)
@@ -629,7 +651,7 @@ func TestKeyedSkipsSecretRPCs(t *testing.T) {
 	want := map[string]bool{"p2p_create_invite": false, "p2p_join_network": false, "p2p_admit_member": false, "p2p_finish_join": false}
 	for _, rpc := range CatalogRpcs() {
 		if Secret(rpc) {
-			if keyed(rpc) {
+			if keyrule.Rpc(rpc) {
 				t.Errorf("%s is keyed: its answer would be kept for a replay", rpc.Method.FullName())
 			}
 			if !keepsNothing(rpc.Tool) {
@@ -643,6 +665,109 @@ func TestKeyedSkipsSecretRPCs(t *testing.T) {
 	for tool, secret := range want {
 		if !secret {
 			t.Errorf("%s is not secret", tool)
+		}
+	}
+}
+
+// serveBehindProxy serves s and o as a gateway behind a proxy on this machine, as these tests send
+// the client's address in a forwarding header: such a gateway sets allow_remote (a request
+// with a forwarding header is refused without it, atlas/adr/0071), and a pass-through
+// Authorize stands in for sign-in so the writes the tests make need no write token.
+func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
+	t.Helper()
+	s.AllowRemote = true
+	o.Authorize = func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+	return serveWith(t, s, o)
+}
+
+// KeyedMethod is the gateway's keyed rule for a gRPC method path: a write is keyed, a read, a
+// sign-in, a stream and an unknown method are not.
+func TestKeyedMethod(t *testing.T) {
+	for method, want := range map[string]bool{
+		"/ahto.task.v1.TaskService/AddTask":            true,
+		"/ahto.task.v1.TaskService/ListTasks":          false,
+		"/ahto.task.v1.TaskService/GetTask":            false,
+		"/ahto.identity.v1.IdentityService/GetSession": false,
+		"/ahto.nothing.v1.Nothing/Do":                  false,
+		"garbage":                                      false,
+	} {
+		if got := KeyedMethod(method); got != want {
+			t.Errorf("KeyedMethod(%q) = %v, want %v", method, got, want)
+		}
+	}
+}
+
+// CancelRun changes a run's state, so it is a keyed write: a retry with the same
+// Idempotency-Key is answered from the record and stops nothing twice. CancelDispatch is
+// the same write between two gateways. The reads of runs are not keyed.
+func TestCancelRunIsKeyed(t *testing.T) {
+	want := map[string]bool{"agent_cancel_run": true, "agent_cancel_dispatch": true, "agent_get_run": false, "agent_watch_run": false}
+	for _, rpc := range CatalogRpcs() {
+		if k, ok := want[rpc.Tool]; ok {
+			if keyrule.Rpc(rpc) != k {
+				t.Errorf("%s: keyed %v, want %v", rpc.Tool, keyrule.Rpc(rpc), k)
+			}
+			delete(want, rpc.Tool)
+		}
+	}
+	for tool := range want {
+		t.Errorf("%s is not in the catalog", tool)
+	}
+}
+
+// key_ttl shorter than ttl would forget a key while its answer is still kept, and the call
+// could run twice; load refuses it.
+func TestIdempotencyKeyTTLAtLeastTTL(t *testing.T) {
+	for name, tc := range map[string]struct {
+		i  Idempotency
+		ok bool
+	}{
+		"key_ttl below ttl":       {Idempotency{TTL: Keep(48 * time.Hour), KeyTTL: Keep(24 * time.Hour), MaxBytes: 1}, false},
+		"ttl forever, key_ttl 7d": {Idempotency{TTL: Forever, KeyTTL: Keep(DefaultIdempotencyKey), MaxBytes: 1}, false},
+		"equal":                   {Idempotency{TTL: Keep(24 * time.Hour), KeyTTL: Keep(24 * time.Hour), MaxBytes: 1}, true},
+		"both forever":            {Idempotency{TTL: Forever, KeyTTL: Forever, MaxBytes: 1}, true},
+		"key_ttl forever":         {Idempotency{TTL: Keep(24 * time.Hour), KeyTTL: Forever, MaxBytes: 1}, true},
+	} {
+		var l Limits
+		l.setDefaults()
+		l.Idempotency = tc.i
+		l.Idempotency.MaxKeys, l.Idempotency.MaxKeysPerCaller = 1, 1
+		errs := l.validate()
+		if (len(errs) == 0) != tc.ok {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	var l Limits
+	l.setDefaults()
+	if errs := l.validate(); len(errs) != 0 {
+		t.Errorf("the defaults: %v", errs)
+	}
+}
+
+func TestIdempotencyMaxKeys(t *testing.T) {
+	var l Limits
+	l.setDefaults()
+	if i := l.Idempotency; i.MaxKeys != DefaultIdempotencyKeys || i.MaxKeysPerCaller != DefaultIdempotencyKeys/4 {
+		t.Errorf("defaults: %d keys, %d a caller", i.MaxKeys, i.MaxKeysPerCaller)
+	}
+	for name, tc := range map[string]struct {
+		keys, caller int64
+		ok           bool
+	}{
+		"share follows a lowered cap": {100, 0, true},
+		"share equal to the cap":      {100, 100, true},
+		"share over the cap":          {100, 101, false},
+		"negative cap":                {-1, 0, false},
+		"negative share":              {100, -1, false},
+	} {
+		var l Limits
+		l.Idempotency.MaxKeys, l.Idempotency.MaxKeysPerCaller = tc.keys, tc.caller
+		l.setDefaults()
+		if errs := l.validate(); (len(errs) == 0) != tc.ok {
+			t.Errorf("%s: %v", name, errs)
+		}
+		if tc.keys == 100 && tc.caller == 0 && l.Idempotency.MaxKeysPerCaller != 25 {
+			t.Errorf("%s: share %d, want 25", name, l.Idempotency.MaxKeysPerCaller)
 		}
 	}
 }

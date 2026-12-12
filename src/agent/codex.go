@@ -37,7 +37,7 @@ func (a *codexAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, a.args(t, proxy.url), a.env(proxy), prompt, &codexParser{}, done)
+	return a.start(ctx, t, a.args(t, proxy.url), a.env(proxy), prompt, &codexParser{}, done, proxy.token)
 }
 
 // mcpHeaderEnv names the environment variable that carries one MCP header to codex:
@@ -218,6 +218,7 @@ func (p *codexParser) line(b []byte) []Event {
 		p.usage.OutputTokens += l.Usage.OutputTokens
 		p.usage.Turns++
 		u := p.usage
+		u.Final = true
 		return []Event{{Kind: EventUsage, Usage: &u}}
 	case "turn.failed":
 		p.ended = true

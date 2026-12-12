@@ -6,7 +6,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Gateway, type Update, getUpdate, serverText } from "../api.ts";
+import { type Gateway, type Update, compareNote, couldNot, getUpdate, readError } from "../api.ts";
 import { agoText } from "../format.ts";
 import { Card, CopyButton, Dot, Facts, GLASS, KeyHint, Note, Pill, outlineButton } from "../parts.tsx";
 import { SURFACES } from "../settings-data.ts";
@@ -49,7 +49,7 @@ function detailsOf(g: Gateway | null): string {
 /** The update check in words: newer, up to date, or why it could not tell; the command to update when one is
  *  newer or it could not tell. Nothing is guessed: a "dev" build has no commit to compare. */
 function UpdateLine({ u, error }: { u: Update | null; error: string | null }) {
-  if (error) return <span className="text-destructive">The gateway could not check: {error}</span>;
+  if (error) return <span className="text-destructive">{couldNot("check for updates", error)}</span>;
   if (!u) return <span className="text-muted-foreground">Checking…</span>;
   const checked = Date.parse(u.checked_time);
   const when = Number.isNaN(checked) ? "" : ` · checked ${agoText(checked)}`;
@@ -66,7 +66,7 @@ function UpdateLine({ u, error }: { u: Update | null; error: string | null }) {
     </span>
   ) : (
     <span>
-      Could not compare versions: {u.error ? `${u.error}. Press Check for updates to try again.` : (u.current === "dev" ? "this is a development build with no commit stamped in." : "the running commit is not known.")}
+      {compareNote(u)}
       {u.latest && !u.error ?<> The latest commit is {mono(u.latest)}.</> : null}
       {when}
     </span>
@@ -98,7 +98,7 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
     setUpdateError(null);
     getUpdate(refresh)
       .then(setUpdate)
-      .catch((e: unknown) => setUpdateError(serverText(e)))
+      .catch((e: unknown) => setUpdateError(readError(e)))
       .finally(() => setChecking(false));
   };
   // A public server refuses the update check (403, no GitHub call), so the page never asks it.

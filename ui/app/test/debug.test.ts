@@ -2,12 +2,14 @@
 // durations as people read them, the trace waterfall (tree order, cycles, a trace with no length), the code
 // browser's address for a span or frame, and log severities. No network. Written for ahto on 2026-11-30
 // (atlas/prd/0005, chunk 1).
+import { ApiError, userError } from "../src/api.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
   agentFailure,
+  costText,
   agentSessionAt,
   answerSummary,
   argsLine,
@@ -65,7 +67,10 @@ import {
   runMs,
   runOpen,
   runStateText,
+  RUN_STATES,
+  RUN_VIEWS,
   runSteps,
+  runCostKnown,
   runUsage,
   runPeers,
   runQuery,
@@ -613,10 +618,23 @@ test("run states read as words with a tone, and an unknown one is kept", () => {
   assert.deepEqual(runStateText("finished"), ["Finished", "info"]);
   assert.deepEqual(runStateText("failed"), ["Failed", "bad"]);
   assert.deepEqual(runStateText("lost"), ["Lost", "warn"]);
+  assert.deepEqual(runStateText("cancelled"), ["Cancelled", "muted"]);
   assert.deepEqual(runStateText("paused"), ["paused", "muted"]);
   assert.deepEqual(runStateText(""), ["unknown", "muted"]);
   assert.equal(runOpen(run("running")), true);
   assert.equal(runOpen(run("finished")), false);
+  assert.equal(runOpen(run("cancelled")), false, "a cancelled run is an end");
+});
+
+test("every run state reads as a word, and the run views list the ends from the one list of states", () => {
+  for (const s of RUN_STATES) assert.notEqual(runStateText(s)[0], s, `${s} has a label`);
+  assert.deepEqual(
+    RUN_VIEWS.map(([v]) => v),
+    ["", "open", "finished", "failed", "lost", "cancelled"],
+  );
+  assert.deepEqual(RUN_VIEWS.at(-1), ["cancelled", "Cancelled"]);
+  assert.equal(exitText(run("cancelled"))[0], "—");
+  assert.match(exitText(run("cancelled"))[1], /cancelled before it ended/);
 });
 
 test("a run's tool calls: counted beside turns, the failed ones named, none when not reported", () => {
@@ -648,7 +666,7 @@ test("an exit as a person reads it: none yet, none at all, good and bad", () => 
 test("a run's usage: int64 counts as strings, none when nothing was reported, cost under a cent kept", () => {
   assert.equal(runUsage(run("finished")), null);
   assert.equal(runUsage(run("finished", { input_tokens: "0", output_tokens: "0", cached_tokens: "0", cost_usd: 0, turns: 0 })), null);
-  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1, tools: 0, failed: 0 });
+  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, costKnown: false, turns: 1, tools: 0, failed: 0 });
   assert.equal(runUsage(run("finished", { cost_usd: 0.0123 }))?.cost, 0.0123);
   assert.equal(usdText(1.5), "$1.50");
   assert.equal(usdText(0.0042), "$0.0042");
@@ -1424,4 +1442,58 @@ test("toolTally counts calls and failures and names the last failure", () => {
 test("keepsNoText follows the proto secret hint, p2p invites and sign-ins included", () => {
   for (const t of ["p2p_create_invite", "p2p_join_network", "identity_create_sign_in_challenge"]) assert.equal(keepsNoText(t), true, t);
   for (const t of ["p2p_list_networks", "source_run_query", ""]) assert.equal(keepsNoText(t), false, t);
+});
+
+test("the Debugger's failure titles read the server's text from the hook's detail, not the short line it shows", () => {
+  const short = "ahto could not read this right now.";
+  // What useLoad holds for an Unavailable or Internal failure: userError's short text, and the raw line as detail.
+  const held = (e: unknown) => {
+    const u = userError(e);
+    return [u.text, u.detail] as const;
+  };
+  const locked = new ApiError(
+    "rpc error: code = Unavailable desc = the debug store is not open, the next call tries again: debug store x.duckdb: IO Error: Conflicting lock is held in /usr/bin/ahto (PID 78280)",
+    503,
+    "unavailable",
+  );
+  const [t, d] = held(locked);
+  assert.equal(t, short);
+  assert.equal(readFailure(t).title, "Could not read from the Debugger", "the short line alone has lost the cause");
+  assert.equal(readFailure(t, d).title, "Another ahto has the Debugger's store open");
+  assert.match(readFailure(t, d).text, /\(process 78280\)/);
+  assert.equal(readFailure(...held(new ApiError("the debug store is not open: only `ahto serve` opens it", 503, "unavailable"))).title, "The Debugger's store is not open");
+  assert.equal(readFailure(...held(new ApiError("the debug store is not open: only `ahto serve` opens it: migrate: disk full", 503, "unavailable"))).title, "The Debugger's store could not open");
+  assert.equal(readFailure(...held(new ApiError("boom", 500, "internal"))).title, "Could not read from the Debugger");
+  assert.equal(readFailure(...held(new ApiError("boom", 500, "internal"))).detail, "", "the held text is never put on the page");
+  assert.ok(!JSON.stringify(readFailure(...held(new ApiError("secret /home/a", 500, "internal")))).includes("secret"));
+
+  const run = (m: string, c = "unavailable") => runFailure(...held(new ApiError(m, 503, c)));
+  assert.equal(run("this server keeps no run table; ahto serve opens it").title, "Runs are kept by ahto serve");
+  assert.equal(run("the run table is not open: disk full").title, "The run table could not open");
+  assert.equal(run("agents are off while the gateway accepts remote clients (protocol.allow_remote)").title, "Agents are off on this gateway");
+  assert.equal(run("boom", "internal").title, "Could not read the runs");
+
+  const agent = (m: string, c = "unavailable") => agentFailure(...held(new ApiError(m, 503, c)));
+  assert.equal(agent("the agent session log is kept on a loopback gateway only; this gateway is public").title, "The agent log is off on a public gateway");
+  assert.equal(agent("the agent session log is off while the gateway accepts remote clients").title, "The agent log is off while remote clients are allowed");
+  assert.equal(agent('agent session "nope" is not in the log: dropped').title, "This session is no longer in the log");
+  assert.equal(agent("boom", "internal").title, "Could not read the agent log");
+
+  // A line a person can act on is held as `error` with no detail: the old one-argument call still reads it.
+  const [e2, d2] = held(new ApiError("no grant of yours allows this call", 403, "permission_denied"));
+  assert.equal(d2, "");
+  assert.equal(runFailure(e2, d2).title, "Runs are for admins");
+});
+
+test("a run's cost reads known only when the gateway says so, or a cost above 0 says so on an older one", () => {
+  const known = runUsage(run("finished", { input_tokens: "10", cost_usd: 0.0123, cost_known: true }))!;
+  assert.equal(known.costKnown, true);
+  assert.deepEqual(costText(known), { text: "$0.01", known: true });
+  const unknown = runUsage(run("finished", { input_tokens: "10", cost_usd: 0, cost_known: false }))!;
+  assert.equal(unknown.costKnown, false);
+  assert.deepEqual(costText(unknown), { text: "cost unknown", known: false });
+  assert.equal(runCostKnown(run("finished", { cost_usd: 0.5 })), true);
+  assert.equal(runCostKnown(run("finished", { cost_usd: 0 })), false);
+  assert.equal(runCostKnown(run("finished")), false);
+  assert.equal(runCostKnown(run("finished", { cost_usd: 0.5, cost_known: false })), false);
 });

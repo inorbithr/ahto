@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -63,6 +64,8 @@ func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 // whether the admission is live at now. Both logs satisfy it.
 type memberView interface {
 	admits(id peer.ID, now time.Time) (name string, live, named bool)
+	// roles is the same answer with the node's roles, as bits of Roles. It allocates nothing.
+	roles(id peer.ID, now time.Time) (roles uint8, live, named bool)
 }
 
 // admits is the v1 log's answer. The name is the log's, live or not.
@@ -77,6 +80,34 @@ func (l *Log) admits(id peer.ID, now time.Time) (string, bool, bool) {
 func (l *LogV2) admits(id peer.ID, _ time.Time) (string, bool, bool) {
 	live, named := l.Snapshot().Admits(id)
 	return "", live, named
+}
+
+// roles is the v1 log's answer; it reads the member in place, with no copy of its roles.
+func (l *Log) roles(id peer.ID, now time.Time) (uint8, bool, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	m, ok := l.members[id]
+	if !ok {
+		return 0, false, false
+	}
+	var bits uint8
+	for _, r := range m.Roles {
+		bits |= roleBit(r)
+	}
+	return bits, m.Live(now), true
+}
+
+// roles is the v2 log's answer: the transport roles of the node's binding.
+func (l *LogV2) roles(id peer.ID, _ time.Time) (uint8, bool, bool) {
+	return l.Snapshot().transportRoles(id)
+}
+
+// roleBit is role as a bit of Roles, the encoding both logs keep a node's roles in.
+func roleBit(role string) uint8 {
+	if i := slices.Index(Roles, role); i >= 0 {
+		return 1 << i
+	}
+	return 0
 }
 
 // views are the membership logs the policy holds, in the order they decide: v2 first,
@@ -127,6 +158,18 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	return p.bootstrap[id]
 }
 
+// decided reports whether a membership log names id, live or revoked: its join request, if
+// any, is settled.
+func (p *Policy) decided(id peer.ID) bool {
+	now := time.Now()
+	for _, v := range p.views() {
+		if _, _, named := v.admits(id, now); named {
+			return true
+		}
+	}
+	return false
+}
+
 // Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {
 	if n, ok := p.enabled[id]; ok {
@@ -152,6 +195,11 @@ type gater struct {
 	secured func(peer.ID)
 	// addrOK, when set, says whether an address may be dialed (see dialableFor).
 	addrOK atomic.Pointer[func(ma.Multiaddr) bool]
+	// pair is the node's pairing state: while a live invite exists, a stranger's inbound
+	// connection is let in as a pairing connection (RFC 0051 section 7). Nil in a bare gater.
+	pair *pairing
+	// rate, when set, caps new inbound connections per source IP (see newConnRate).
+	rate *cellLimit
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -166,12 +214,29 @@ func (g *gater) InterceptAddrDial(id peer.ID, a ma.Multiaddr) bool {
 	}
 	return true
 }
-func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool { return true }
-func (g *gater) InterceptSecured(_ network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
-	ok := g.allowed(id)
+
+// InterceptAccept runs before the security handshake on TCP, so a stranger who opens
+// connections faster than the rate pays nothing but the accept. It cannot see a peer ID.
+func (g *gater) InterceptAccept(c network.ConnMultiaddrs) bool {
+	return g.rate == nil || g.rate.allowAddr(c.RemoteMultiaddr())
+}
+func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
+	ok := g.allowed(id) || (dir == network.DirInbound && g.pair != nil && g.pair.open())
 	if ok && g.secured != nil {
 		g.secured(id)
 	}
 	return ok
 }
-func (g *gater) InterceptUpgraded(network.Conn) (bool, control.DisconnectReason) { return true, 0 }
+
+// InterceptUpgraded is where a stranger let in by InterceptSecured becomes a pairing
+// connection, or is refused when no invite is live any more or MaxPairingConns are held. A
+// peer the log allows costs one atomic load more.
+func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
+	if g.pair == nil || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
+		return true, 0
+	}
+	if !g.pair.open() { // the invite ended between InterceptSecured and here: a stranger has no way in
+		return false, 0
+	}
+	return g.pair.register(c), 0
+}

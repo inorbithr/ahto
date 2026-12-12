@@ -9,12 +9,16 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | Rpc | Needs | Kind |
 |---|---|---|
 | `ahto.agent.v1.AgentService.Ask` | runs.dispatch | write |
+| `ahto.agent.v1.AgentService.CancelDispatch` | network.admin | write |
+| `ahto.agent.v1.AgentService.CancelRun` | runs.dispatch | write |
 | `ahto.agent.v1.AgentService.Dispatch` | network.admin | write, stream |
 | `ahto.agent.v1.AgentService.GetRun` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.ListAgents` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.ListRunEvents` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.ListRuns` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.Run` | runs.dispatch | write, stream |
+| `ahto.agent.v1.AgentService.TestMCPServer` | network.admin | write |
+| `ahto.agent.v1.AgentService.WatchRun` | runs.dispatch | read, stream |
 | `ahto.base.v1.BaseService.CheckUpdate` | read | read |
 | `ahto.base.v1.BaseService.GetInfo` | read | read |
 | `ahto.base.v1.BaseService.ListServices` | read | read |
@@ -89,13 +93,22 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.P2PService.CreateNetwork` | network.admin | write |
 | `ahto.p2p.v1.P2PService.FinishJoin` | network.admin | write |
 | `ahto.p2p.v1.P2PService.GetMemberAt` | network.admin | read |
-| `ahto.p2p.v1.P2PService.GetSelf` | network.admin | read |
+| `ahto.p2p.v1.P2PService.GetSelf` | network.read | read |
 | `ahto.p2p.v1.P2PService.JoinNetwork` | network.admin | write |
-| `ahto.p2p.v1.P2PService.ListMembers` | network.admin | read |
-| `ahto.p2p.v1.P2PService.ListNetworks` | network.admin | read |
-| `ahto.p2p.v1.P2PService.ListPeers` | network.admin | read |
+| `ahto.p2p.v1.P2PService.LeaveNetwork` | network.admin | write |
+| `ahto.p2p.v1.P2PService.ListJoinRequests` | network.admin | read |
+| `ahto.p2p.v1.P2PService.ListMembers` | network.read | read |
+| `ahto.p2p.v1.P2PService.ListNetworks` | network.read | read |
+| `ahto.p2p.v1.P2PService.ListPeers` | network.read | read |
 | `ahto.p2p.v1.P2PService.PublishLog` | network.admin | write |
+| `ahto.p2p.v1.P2PService.RevokeInvite` | network.admin | write |
+| `ahto.p2p.v1.P2PService.WatchJoinRequests` | network.admin | read, stream |
 | `ahto.p2p.v1.P2PService.WatchPeers` | network.admin | read, stream |
+| `ahto.p2p.v1.PhoneLinkService.ListPhones` | network.admin | read |
+| `ahto.p2p.v1.PhoneLinkService.PublishDetail` | network.admin | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishItems` | network.admin | write |
+| `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | network.admin | write |
+| `ahto.p2p.v1.PhoneLinkService.WatchLink` | network.admin | write, stream |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
 | `ahto.security.v1.SecurityService.GetSources` | read | read |
@@ -105,6 +118,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.security.v1.SecurityService.StreamFindings` | read | read, stream |
 | `ahto.security.v1.SecurityService.SyncAdvisories` | source.write | write, stream |
 | `ahto.settings.v1.SettingsService.ListSettings` | read | read |
+| `ahto.settings.v1.SettingsService.RestartGateway` | network.admin | write |
 | `ahto.settings.v1.SettingsService.UpdateSettings` | network.admin | write |
 | `ahto.source.v1.SourceService.AddRepository` | source.write | write |
 | `ahto.source.v1.SourceService.FindFiles` | read | read |

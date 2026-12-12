@@ -36,13 +36,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentService_ListAgents_FullMethodName    = "/ahto.agent.v1.AgentService/ListAgents"
-	AgentService_Run_FullMethodName           = "/ahto.agent.v1.AgentService/Run"
-	AgentService_Ask_FullMethodName           = "/ahto.agent.v1.AgentService/Ask"
-	AgentService_ListRuns_FullMethodName      = "/ahto.agent.v1.AgentService/ListRuns"
-	AgentService_GetRun_FullMethodName        = "/ahto.agent.v1.AgentService/GetRun"
-	AgentService_ListRunEvents_FullMethodName = "/ahto.agent.v1.AgentService/ListRunEvents"
-	AgentService_Dispatch_FullMethodName      = "/ahto.agent.v1.AgentService/Dispatch"
+	AgentService_ListAgents_FullMethodName     = "/ahto.agent.v1.AgentService/ListAgents"
+	AgentService_Run_FullMethodName            = "/ahto.agent.v1.AgentService/Run"
+	AgentService_Ask_FullMethodName            = "/ahto.agent.v1.AgentService/Ask"
+	AgentService_ListRuns_FullMethodName       = "/ahto.agent.v1.AgentService/ListRuns"
+	AgentService_GetRun_FullMethodName         = "/ahto.agent.v1.AgentService/GetRun"
+	AgentService_WatchRun_FullMethodName       = "/ahto.agent.v1.AgentService/WatchRun"
+	AgentService_ListRunEvents_FullMethodName  = "/ahto.agent.v1.AgentService/ListRunEvents"
+	AgentService_CancelRun_FullMethodName      = "/ahto.agent.v1.AgentService/CancelRun"
+	AgentService_CancelDispatch_FullMethodName = "/ahto.agent.v1.AgentService/CancelDispatch"
+	AgentService_Dispatch_FullMethodName       = "/ahto.agent.v1.AgentService/Dispatch"
+	AgentService_TestMCPServer_FullMethodName  = "/ahto.agent.v1.AgentService/TestMCPServer"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -57,7 +61,7 @@ type AgentServiceClient interface {
 	// results, usage, and one done event at the end (after an error event when it failed).
 	// Pass name and prompt; dir, model, system and max_turns are optional. The agent may
 	// change files in dir, as its sandbox allows. Server stream: the first message may
-	// take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+	// take a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an
 	// empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
 	// unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
 	// PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
@@ -65,6 +69,11 @@ type AgentServiceClient interface {
 	// instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
 	// here follows it, and ends lost when the peer stops answering. The peer's refusals
 	// come back with their status.
+	// The first message is a state event with the run's id. A local run sends it once the
+	// agent has started, so a refused local run keeps its error status. A run on a peer
+	// sends it before the peer is dialled, so after the first state event, failures (no
+	// route, a failed sign-in, a peer that declines) arrive as an error event: read the
+	// stream, not the status.
 	Run(ctx context.Context, in *RunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunResponse], error)
 	// Runs an agent to its end and returns its final answer, its usage and every event of
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
@@ -78,10 +87,46 @@ type AgentServiceClient interface {
 	// Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
 	// NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
+	// Streams the events of one run from the run table, in seq order: every event after
+	// after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+	// once the run is in a final state and its last event, the state event to it, is sent.
+	// Use it to look at a run again after the call that started it ended (see keep_running
+	// on RunRequest) and to continue where you left off: pass the seq of the last message
+	// you have, or on REST send Last-Event-ID, which every message sets. The messages are
+	// the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+	// full_bytes on the event set when a row was cut: a reattach may see cut text where the
+	// first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+	// that has ended replays and ends; after_seq at or past the last event gives an empty
+	// stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+	// for an unknown run, one another person started (unless you are an admin) or one pruned;
+	// INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+	// table; otherwise the errors of ListRuns.
+	WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error)
 	// Lists the events of one run in order: its state changes, its tool calls and their
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
 	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
+	// Stops a run and ends it cancelled, keeping what it did: the answer so far and, for a run
+	// on a peer, the partial patch (the diff of what the agent had written, marked partial).
+	// It answers at once with the run as it is and stopping, true while the stop is under way
+	// (the run is still running); watch the run (WatchRun, or the stream of Run) for the
+	// cancelled state, which is the last event. A run that is already final (cancelled,
+	// finished, failed or lost) comes back unchanged with stopping false, and a second request
+	// while the stop is under way answers stopping true and stops nothing twice. A run on a
+	// peer is stopped through the peer; if the peer does not answer within 15 seconds the call
+	// to it is closed, which stops the run there, and the run ends cancelled with no patch and
+	// an event that says so. Needs the rights of GetRun: an admin, or the person who started
+	// the run; another person's run is NOT_FOUND (run_not_found), and so is one this gateway
+	// no longer runs and that is not final. UNAVAILABLE (no_run_table) when the server keeps
+	// no run table. A write: send an Idempotency-Key to repeat it safely.
+	CancelRun(ctx context.Context, in *CancelRunRequest, opts ...grpc.CallOption) (*CancelRunResponse, error)
+	// The peer's side of CancelRun, called by the gateway that dispatched the run: stops the
+	// run this peer holds for that caller (found by the caller's person and caller_run_id),
+	// which then sends its partial patch, a cancelled event and done on its Dispatch stream.
+	// Answers once the stop is asked for, not when it is done. NOT_FOUND (dispatch_not_found)
+	// when this peer holds no live run for that person and id: it ended already, or another
+	// person dispatched it. Needs a signed-in admin of the network.
+	CancelDispatch(ctx context.Context, in *CancelDispatchRequest, opts ...grpc.CallOption) (*CancelDispatchResponse, error)
 	// Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
 	// at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
 	// a new sandbox of the provider with egress to the model API and egress_hosts only,
@@ -94,6 +139,13 @@ type AgentServiceClient interface {
 	// that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
 	// egress host.
 	Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DispatchResponse], error)
+	// Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+	// and headers, runs initialize and tools/list, and answers with the tool count. A server
+	// that does not answer is not an error of the call: ok is false and error says what the
+	// server or the transport gave, with every header and env value masked. Bounded to 10
+	// seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+	// agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+	TestMCPServer(ctx context.Context, in *TestMCPServerRequest, opts ...grpc.CallOption) (*TestMCPServerResponse, error)
 }
 
 type agentServiceClient struct {
@@ -163,6 +215,25 @@ func (c *agentServiceClient) GetRun(ctx context.Context, in *GetRunRequest, opts
 	return out, nil
 }
 
+func (c *agentServiceClient) WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_WatchRun_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchRunRequest, WatchRunResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_WatchRunClient = grpc.ServerStreamingClient[WatchRunResponse]
+
 func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunEventsResponse)
@@ -173,9 +244,29 @@ func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEvent
 	return out, nil
 }
 
+func (c *agentServiceClient) CancelRun(ctx context.Context, in *CancelRunRequest, opts ...grpc.CallOption) (*CancelRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelRunResponse)
+	err := c.cc.Invoke(ctx, AgentService_CancelRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentServiceClient) CancelDispatch(ctx context.Context, in *CancelDispatchRequest, opts ...grpc.CallOption) (*CancelDispatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelDispatchResponse)
+	err := c.cc.Invoke(ctx, AgentService_CancelDispatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentServiceClient) Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DispatchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_Dispatch_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[2], AgentService_Dispatch_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +283,16 @@ func (c *agentServiceClient) Dispatch(ctx context.Context, in *DispatchRequest, 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentService_DispatchClient = grpc.ServerStreamingClient[DispatchResponse]
 
+func (c *agentServiceClient) TestMCPServer(ctx context.Context, in *TestMCPServerRequest, opts ...grpc.CallOption) (*TestMCPServerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TestMCPServerResponse)
+	err := c.cc.Invoke(ctx, AgentService_TestMCPServer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -204,7 +305,7 @@ type AgentServiceServer interface {
 	// results, usage, and one done event at the end (after an error event when it failed).
 	// Pass name and prompt; dir, model, system and max_turns are optional. The agent may
 	// change files in dir, as its sandbox allows. Server stream: the first message may
-	// take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+	// take a while, and ending the call stops the agent, unless keep_running is set. Errors: INVALID_ARGUMENT for an
 	// empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
 	// unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
 	// PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
@@ -212,6 +313,11 @@ type AgentServiceServer interface {
 	// instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
 	// here follows it, and ends lost when the peer stops answering. The peer's refusals
 	// come back with their status.
+	// The first message is a state event with the run's id. A local run sends it once the
+	// agent has started, so a refused local run keeps its error status. A run on a peer
+	// sends it before the peer is dialled, so after the first state event, failures (no
+	// route, a failed sign-in, a peer that declines) arrive as an error event: read the
+	// stream, not the status.
 	Run(*RunRequest, grpc.ServerStreamingServer[RunResponse]) error
 	// Runs an agent to its end and returns its final answer, its usage and every event of
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
@@ -225,10 +331,46 @@ type AgentServiceServer interface {
 	// Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
 	// NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
+	// Streams the events of one run from the run table, in seq order: every event after
+	// after_seq (0 for all), then each new one as it is recorded, then the end of the stream
+	// once the run is in a final state and its last event, the state event to it, is sent.
+	// Use it to look at a run again after the call that started it ended (see keep_running
+	// on RunRequest) and to continue where you left off: pass the seq of the last message
+	// you have, or on REST send Last-Event-ID, which every message sets. The messages are
+	// the table's rows, so text, tool calls and answers are cut to 8 KiB, with truncated and
+	// full_bytes on the event set when a row was cut: a reattach may see cut text where the
+	// first connection saw the whole, and GetRun gives the whole answer and the diff. A run
+	// that has ended replays and ends; after_seq at or past the last event gives an empty
+	// stream. On REST a comment line (": heartbeat") goes out every 15 seconds. NOT_FOUND
+	// for an unknown run, one another person started (unless you are an admin) or one pruned;
+	// INVALID_ARGUMENT for a negative after_seq; UNAVAILABLE when the server keeps no run
+	// table; otherwise the errors of ListRuns.
+	WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error
 	// Lists the events of one run in order: its state changes, its tool calls and their
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
 	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
+	// Stops a run and ends it cancelled, keeping what it did: the answer so far and, for a run
+	// on a peer, the partial patch (the diff of what the agent had written, marked partial).
+	// It answers at once with the run as it is and stopping, true while the stop is under way
+	// (the run is still running); watch the run (WatchRun, or the stream of Run) for the
+	// cancelled state, which is the last event. A run that is already final (cancelled,
+	// finished, failed or lost) comes back unchanged with stopping false, and a second request
+	// while the stop is under way answers stopping true and stops nothing twice. A run on a
+	// peer is stopped through the peer; if the peer does not answer within 15 seconds the call
+	// to it is closed, which stops the run there, and the run ends cancelled with no patch and
+	// an event that says so. Needs the rights of GetRun: an admin, or the person who started
+	// the run; another person's run is NOT_FOUND (run_not_found), and so is one this gateway
+	// no longer runs and that is not final. UNAVAILABLE (no_run_table) when the server keeps
+	// no run table. A write: send an Idempotency-Key to repeat it safely.
+	CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error)
+	// The peer's side of CancelRun, called by the gateway that dispatched the run: stops the
+	// run this peer holds for that caller (found by the caller's person and caller_run_id),
+	// which then sends its partial patch, a cancelled event and done on its Dispatch stream.
+	// Answers once the stop is asked for, not when it is done. NOT_FOUND (dispatch_not_found)
+	// when this peer holds no live run for that person and id: it ended already, or another
+	// person dispatched it. Needs a signed-in admin of the network.
+	CancelDispatch(context.Context, *CancelDispatchRequest) (*CancelDispatchResponse, error)
 	// Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
 	// at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
 	// a new sandbox of the provider with egress to the model API and egress_hosts only,
@@ -241,6 +383,13 @@ type AgentServiceServer interface {
 	// that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
 	// egress host.
 	Dispatch(*DispatchRequest, grpc.ServerStreamingServer[DispatchResponse]) error
+	// Tests one MCP server of agents.mcp.servers: connects with its saved URL (or command)
+	// and headers, runs initialize and tools/list, and answers with the tool count. A server
+	// that does not answer is not an error of the call: ok is false and error says what the
+	// server or the transport gave, with every header and env value masked. Bounded to 10
+	// seconds; a redirect to another host is refused. Errors: NOT_FOUND for a name not in
+	// agents.mcp.servers; PERMISSION_DENIED on a public gateway.
+	TestMCPServer(context.Context, *TestMCPServerRequest) (*TestMCPServerResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -266,11 +415,23 @@ func (UnimplementedAgentServiceServer) ListRuns(context.Context, *ListRunsReques
 func (UnimplementedAgentServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
 }
+func (UnimplementedAgentServiceServer) WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchRun not implemented")
+}
 func (UnimplementedAgentServiceServer) ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRunEvents not implemented")
 }
+func (UnimplementedAgentServiceServer) CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelRun not implemented")
+}
+func (UnimplementedAgentServiceServer) CancelDispatch(context.Context, *CancelDispatchRequest) (*CancelDispatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelDispatch not implemented")
+}
 func (UnimplementedAgentServiceServer) Dispatch(*DispatchRequest, grpc.ServerStreamingServer[DispatchResponse]) error {
 	return status.Error(codes.Unimplemented, "method Dispatch not implemented")
+}
+func (UnimplementedAgentServiceServer) TestMCPServer(context.Context, *TestMCPServerRequest) (*TestMCPServerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TestMCPServer not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -376,6 +537,17 @@ func _AgentService_GetRun_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_WatchRun_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchRunRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServiceServer).WatchRun(m, &grpc.GenericServerStream[WatchRunRequest, WatchRunResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_WatchRunServer = grpc.ServerStreamingServer[WatchRunResponse]
+
 func _AgentService_ListRunEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListRunEventsRequest)
 	if err := dec(in); err != nil {
@@ -394,6 +566,42 @@ func _AgentService_ListRunEvents_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_CancelRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).CancelRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_CancelRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).CancelRun(ctx, req.(*CancelRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentService_CancelDispatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelDispatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).CancelDispatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_CancelDispatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).CancelDispatch(ctx, req.(*CancelDispatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentService_Dispatch_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(DispatchRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -404,6 +612,24 @@ func _AgentService_Dispatch_Handler(srv interface{}, stream grpc.ServerStream) e
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentService_DispatchServer = grpc.ServerStreamingServer[DispatchResponse]
+
+func _AgentService_TestMCPServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TestMCPServerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).TestMCPServer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_TestMCPServer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).TestMCPServer(ctx, req.(*TestMCPServerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
 
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -432,11 +658,28 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ListRunEvents",
 			Handler:    _AgentService_ListRunEvents_Handler,
 		},
+		{
+			MethodName: "CancelRun",
+			Handler:    _AgentService_CancelRun_Handler,
+		},
+		{
+			MethodName: "CancelDispatch",
+			Handler:    _AgentService_CancelDispatch_Handler,
+		},
+		{
+			MethodName: "TestMCPServer",
+			Handler:    _AgentService_TestMCPServer_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Run",
 			Handler:       _AgentService_Run_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchRun",
+			Handler:       _AgentService_WatchRun_Handler,
 			ServerStreams: true,
 		},
 		{

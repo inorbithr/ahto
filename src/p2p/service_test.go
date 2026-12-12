@@ -35,6 +35,63 @@ func TestServerWithoutNetworks(t *testing.T) {
 	}
 }
 
+// A network the saved settings hold and no node runs is listed with restart_required, its
+// peer ID from its key file and counts of 0; a running one is not.
+func TestServerListNetworksStopped(t *testing.T) {
+	s := testSettings(t, ModeServer)
+	keyFor(t, s) // acme.key
+	_, stoppedID, err := LoadKey(s.KeyPath(Network{ID: "beta"}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := start(t, s, Network{ID: "acme"})
+	saved := s
+	saved.Networks = []Network{{ID: "acme"}, {ID: "beta"}}
+	srv := NewServer([]*Node{a}, nil).WithOps(Ops{Saved: func(context.Context) (Settings, error) { return saved, nil }})
+	res, err := srv.ListNetworks(t.Context(), &p2pv1.ListNetworksRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns := res.GetNetworks()
+	if len(ns) != 2 || ns[0].GetId() != "acme" || ns[1].GetId() != "beta" {
+		t.Fatalf("networks: %v", ns)
+	}
+	if ns[0].GetRestartRequired() || ns[0].GetPeerId() != a.Self().ID.String() {
+		t.Errorf("the running network: %v", ns[0])
+	}
+	if b := ns[1]; !b.GetRestartRequired() || b.GetPeerId() != stoppedID.String() || b.GetMembers() != 0 || b.GetConnected() != 0 {
+		t.Errorf("the stopped network: %v", b)
+	}
+}
+
+// BenchmarkServerListNetworks is ListNetworks over one running node, with the saved
+// settings (one more network, not running) and without.
+func BenchmarkServerListNetworks(b *testing.B) {
+	s := testSettings(b, ModeServer)
+	keyFor(b, s)
+	_, _, err := LoadKey(s.KeyPath(Network{ID: "beta"}), true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	a := start(b, s, Network{ID: "acme"})
+	s.Networks = []Network{{ID: "acme"}, {ID: "beta"}}
+	ctx := b.Context()
+	req := &p2pv1.ListNetworksRequest{}
+	for name, srv := range map[string]*Server{
+		"running": NewServer([]*Node{a}, nil),
+		"saved":   NewServer([]*Node{a}, nil).WithOps(Ops{Saved: func(context.Context) (Settings, error) { return s, nil }}),
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := srv.ListNetworks(ctx, req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // watchStream is a server stream that hands each message to a channel.
 type watchStream struct {
 	grpc.ServerStream

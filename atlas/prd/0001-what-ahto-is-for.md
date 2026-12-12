@@ -62,3 +62,23 @@ scripts that are slow on a large repository and give a coding agent nothing to c
   out); it is not a standard sign-in, and the local gateway stays without one.
 - 2026-12-01: joins across repositories in different lakes became a goal; built in RFC 0004,
   "Reading several lakes", with the ownership rule in ADR 0024.
+- 2026-12-09: the Docker image runs ahto under tini (#1338). Found: `ahto serve` was PID 1
+  (`ENTRYPOINT ["ahto"]`), so nothing reaped the git processes a crawl leaves and signals
+  went to a process that had no default handlers as PID 1. Decided: tini from the Alpine 3.22
+  package, pinned `tini=0.19.0-r3` (apk checks signature and checksum), in the image itself as
+  `ENTRYPOINT ["/sbin/tini", "--", "ahto"]` so every way the image runs gets it, not only
+  `docker run --init`; the query-service image does the same. Proved on the Mac with the
+  image's runtime layer: PID 1 is tini, `docker stop` ended ahto in 0.3 s with exit 0 and
+  `serve-starts.json` `clean:true`.
+- 2026-12-09: the docs now say how to upgrade per install method: one "Upgrading" section in
+  `docs/getting-started.md`, linked from `docs/commands.md` (`upgrade`), `docs/development.md`
+  (release highlights end with an `Upgrade:` line that links it) and the v0.2.1 notes. Found
+  (all run 2026-12-09, a throwaway debian container for apt, the released v0.2.0 and v0.2.1
+  images and a copy of the v0.2.0 binary for Docker and `ahto upgrade`): the apt repository
+  lists only 0.2.1 (the 0.2.0 package is gone, so apt cannot go back); the tap carries only the
+  newest `ahto.rb`, no versioned formula; `ahto upgrade` refuses a Homebrew or apt binary and
+  names `brew upgrade ahto` or `sudo apt upgrade ahto`; `ahto upgrade --version v0.2.0`
+  downgrades a one-line install; image tags `:0.2.0` and `:0.2.1` exist, and recreating the
+  container on the same volume kept the lake. `brew upgrade --dry-run` runs Homebrew's
+  auto-update first. Decided: one section, not a new page, with the commands not tried listed in
+  it. Tap PR #57 is a README change only; upgrades through the tap work without it.

@@ -32,6 +32,7 @@ type grantRow struct {
 	h     [32]byte
 	glob  string
 	roles p2p.RoleSet
+	exp   uint64 // unix seconds the grant ends, 0 never; counts from reader 7 only, as in p2p apply
 }
 
 // track folds e, at position seq with hash h, into the persons. It follows p2p's apply for
@@ -58,9 +59,11 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 		p := &personRow{id: string(f1), seq: seq, adm: h, created: int64(e.Time), exp: e.Expires, live: true} //nolint:gosec // as above
 		p.grants = []grantRow{{h: h, roles: x.invites[[32]byte(f0)]}}
 		x.persons[p.id] = p
+	case p2p.KindMinReader:
+		x.reader = max(x.reader, e.Arg)
 	case p2p.KindGrant:
 		if p := x.persons[string(f0)]; p != nil {
-			p.grants = addGrant(p.grants, h, string(f1), e.Arg)
+			p.grants = addGrant(p.grants, h, string(f1), e.Arg, x.grantEnd(e))
 		}
 	case p2p.KindUngrant:
 		if p := x.persons[string(f0)]; p != nil {
@@ -73,9 +76,18 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 	}
 }
 
+// grantEnd is when the grant entry e ends, unix seconds, 0 for never: its expires field once
+// the log's minimum reader is 7, as p2p's apply reads it, and never before.
+func (x *netIndex) grantEnd(e p2p.EntryV2) uint64 {
+	if x.reader >= p2p.ExpiryReader {
+		return e.Expires
+	}
+	return 0
+}
+
 // addGrant is gs with the grant h (a glob, role bits arg) at its end.
-func addGrant(gs []grantRow, h [32]byte, glob string, arg uint64) []grantRow {
-	return append(gs, grantRow{h: h, glob: glob, roles: p2p.RoleSet(arg)})
+func addGrant(gs []grantRow, h [32]byte, glob string, arg, exp uint64) []grantRow {
+	return append(gs, grantRow{h: h, glob: glob, roles: p2p.RoleSet(arg), exp: exp})
 }
 
 // dropGrant is gs without the grant whose entry hash is h.
@@ -100,7 +112,11 @@ func (x *netIndex) sources(log *p2p.LogV2, id string) (rows []grantRow, adm [32]
 // grantsPB is gs as the API's grants of the principal id.
 func grantsPB(gs []grantRow, id string) (out []*identityv1.Grant) {
 	for _, g := range gs {
-		out = append(out, &identityv1.Grant{Id: hex.EncodeToString(g.h[:]), PrincipalId: id, Role: rolePB(g.roles), Resource: g.glob, Grants: grantNames(g.roles)})
+		pb := &identityv1.Grant{Id: hex.EncodeToString(g.h[:]), PrincipalId: id, Role: rolePB(g.roles), Resource: g.glob, Grants: grantNames(g.roles)}
+		if g.exp != 0 {
+			pb.ExpiresAt = stamp(time.Unix(int64(g.exp), 0)) //nolint:gosec // unix seconds, checked at apply
+		}
+		out = append(out, pb)
 	}
 	return out
 }

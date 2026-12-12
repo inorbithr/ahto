@@ -1,0 +1,216 @@
+package p2p
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"google.golang.org/protobuf/proto"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+)
+
+// The phone's side of the phone stream (RFC 0052 step 3). It is plain Go over a libp2p host the
+// phone app already runs with its member key: nothing here holds a key, an item or an answer
+// past the call that carries it, and it uses the hub's own messages and the framing of frame.go.
+// A gomobile wrapper binds PhoneSession's methods; the host is the app's.
+
+var (
+	phoneRedialAfter = 9 * time.Minute // a circuit ends at 10
+	phonePingEvery   = 30 * time.Second
+)
+
+// PhoneSession is one open phone stream to a Mac. Recv is for one goroutine; the senders may
+// be called from others.
+type PhoneSession struct {
+	h       host.Host
+	network string
+	node    peer.AddrInfo
+	install string
+
+	st      network.Stream
+	hello   *p2pv1.PhoneHello // the Mac's
+	relayed bool
+	opened  time.Time
+
+	wmu   sync.Mutex // one writer at a time; buf is its reused frame buffer
+	buf   []byte
+	mu    sync.Mutex
+	seq   uint64 // the last item seq received
+	epoch uint64 // the Mac's table epoch from its hello
+	stop  chan struct{}
+	once  sync.Once
+}
+
+// DialPhone opens the phone stream from h to the Mac node of network and sends the hello.
+// resumeSeq is the last item seq the phone holds (0 on a first connect): when it is the Mac's
+// current one no table is resent. node's addresses may be direct or a relay circuit
+// (<relay>/p2p-circuit/p2p/<mac>): the stream is opened with the limited connection allowance,
+// which a direct connection never consults. The Mac's hello is read before it returns.
+// DialPhone sends no table epoch, so the Mac always sends the table; DialPhoneResume resumes.
+func DialPhone(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq uint64) (*PhoneSession, error) {
+	return DialPhoneResume(ctx, h, network, node, installID, resumeSeq, 0)
+}
+
+// errPhoneDial is what leaves a failed dial: libp2p's own errors can carry the Mac's addresses,
+// and a phone's log or screen is not the place for them.
+var errPhoneDial = errors.New("p2p: the phone stream could not be opened")
+
+func dialErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errPhoneDial, err)
+	}
+	return errPhoneDial
+}
+
+// DialPhoneResume is DialPhone for a phone that also holds the Mac's table epoch (Epoch of the
+// session it had): with the same epoch and the Mac's own seq no table is resent.
+func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq, epoch uint64) (*PhoneSession, error) {
+	if len(node.Addrs) > 0 {
+		if err := h.Connect(ctx, node); err != nil {
+			return nil, dialErr(ctx)
+		}
+	}
+	st, err := h.NewStream(phoneStreamCtx(ctx), node.ID, Proto(network, PhoneProtoName))
+	if err != nil {
+		return nil, dialErr(ctx)
+	}
+	stopReset := context.AfterFunc(ctx, func() { _ = st.Reset() }) // a ctx without a deadline still ends the hello read
+	defer stopReset()
+	s := &PhoneSession{h: h, network: network, node: node, install: installID, st: st, opened: time.Now(), seq: resumeSeq,
+		relayed: st.Conn().Stat().Limited, stop: make(chan struct{})}
+	if err := s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
+		Version: phoneHelloVersion, InstallId: installID, Network: network, ResumeSeq: resumeSeq, Epoch: epoch}}}); err != nil {
+		_ = st.Reset()
+		return nil, err
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = st.SetReadDeadline(dl)
+	}
+	f, err := s.Recv()
+	_ = st.SetReadDeadline(time.Time{})
+	if err != nil || f.GetHello() == nil {
+		_ = st.Reset()
+		if err == nil {
+			err = errors.New("p2p: the phone stream did not start with a hello")
+		}
+		return nil, err
+	}
+	s.hello = f.GetHello()
+	s.epoch = s.hello.GetEpoch()
+	go s.pinger(phonePingEvery)
+	return s, nil
+}
+
+// phoneStreamCtx lets the stream cross a relayed connection (network.ErrLimitedConn otherwise).
+func phoneStreamCtx(ctx context.Context) context.Context {
+	return network.WithAllowLimitedConn(ctx, "ahto phone link")
+}
+
+// Hello is the Mac's hello: its peer id (the phone takes the node from the stream, never from
+// this) and its clock, for the offset the phone applies to the time it signs.
+func (s *PhoneSession) Hello() *p2pv1.PhoneHello { return s.hello }
+
+// Relayed reports whether the stream runs over a relay circuit.
+func (s *PhoneSession) Relayed() bool { return s.relayed }
+
+// Seq is the last item seq received: what to pass as resumeSeq to a redial.
+func (s *PhoneSession) Seq() uint64 { s.mu.Lock(); defer s.mu.Unlock(); return s.seq }
+
+// Recv reads the next frame from the Mac: items, a detail reply or an answer result. A frame
+// over PhoneMaxFrame is an error and the stream is reset.
+func (s *PhoneSession) Recv() (*p2pv1.PhoneFrame, error) {
+	b, err := ReadFrame(s.st, PhoneMaxFrame)
+	if err != nil {
+		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			_ = s.st.Reset()
+		}
+		return nil, err
+	}
+	var f p2pv1.PhoneFrame
+	if err := proto.Unmarshal(b, &f); err != nil {
+		_ = s.st.Reset()
+		return nil, err
+	}
+	if it := f.GetItems(); it != nil {
+		s.mu.Lock()
+		s.seq = max(s.seq, it.GetSeq())
+		s.mu.Unlock()
+	}
+	return &f, nil
+}
+
+// SendAnswer sends one signed answer. A retry after a cut sends the same answer again on the new
+// session: the Mac answers a repeat with the stored result and does not tell the app twice.
+func (s *PhoneSession) SendAnswer(a *p2pv1.PhoneAnswer) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: a}})
+}
+
+// GetDetail asks for the detail of an item; the reply comes from Recv with the same request id.
+func (s *PhoneSession) GetDetail(requestID, itemID string) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: requestID, ItemId: itemID}}})
+}
+
+func (s *PhoneSession) send(f *p2pv1.PhoneFrame) error {
+	b, err := proto.Marshal(f)
+	if err != nil {
+		return err
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if len(b) > PhoneMaxFrame {
+		return fmt.Errorf("p2p: a phone frame of %d bytes is over %d", len(b), PhoneMaxFrame)
+	}
+	s.buf = binary.BigEndian.AppendUint32(s.buf[:0], uint32(len(b)))
+	s.buf = append(s.buf, b...)
+	_ = s.st.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
+	_, err = s.st.Write(s.buf)
+	return err
+}
+
+// pinger keeps the stream awake: the Mac resets one that is silent for the idle timeout.
+func (s *PhoneSession) pinger(every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			if s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Ping{Ping: &p2pv1.PhonePing{}}}) != nil {
+				return
+			}
+		case <-s.stop:
+			return
+		}
+	}
+}
+
+// Epoch is the Mac's table epoch from its hello: what to pass as epoch to a redial with Seq.
+func (s *PhoneSession) Epoch() uint64 { return s.epoch }
+
+// DueIn is how long until the phone redials (0 when it is due): the number Due waits for.
+func (s *PhoneSession) DueIn() time.Duration { return max(0, phoneRedialAfter-time.Since(s.opened)) }
+
+// Due is a timer that fires 9 minutes after the stream opened: a circuit ends at 10, so the
+// phone redials now.
+func (s *PhoneSession) Due() <-chan time.Time {
+	return time.After(s.DueIn())
+}
+
+// Redial opens the next stream to the same Mac with this one's last item seq, before this one
+// is closed: make before break. The caller reads the new session's frames, then Closes this one.
+func (s *PhoneSession) Redial(ctx context.Context) (*PhoneSession, error) {
+	return DialPhoneResume(ctx, s.h, s.network, s.node, s.install, s.Seq(), s.epoch)
+}
+
+// Close ends the stream.
+func (s *PhoneSession) Close() error {
+	s.once.Do(func() { close(s.stop) })
+	return s.st.Close()
+}

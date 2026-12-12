@@ -1,7 +1,13 @@
 package syncer
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -52,5 +58,76 @@ func TestSyncCompactsSmallFiles(t *testing.T) {
 	}
 	if r := last[j.Repo]; r.RunID != j.Result.RunID {
 		t.Errorf("last run %s, want the last sync's %s", r.RunID, j.Result.RunID)
+	}
+}
+
+// A compaction that fails (here: a small file that is not parquet) is logged once, not
+// tried again at the next crawl, never panics out of CompactSmall, and ends nothing: the
+// caller goes on (#1330).
+func TestCompactSmallFailureLogsOnceAndBacksOff(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", "package main\n\nfunc main() {}\n", "first")
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v", j)
+	}
+	old := compactBackoff
+	compactBackoff = 0 // the first syncs must not be held back by the test's own failure
+	t.Cleanup(func() { compactBackoff = old })
+	l, release, err := y.OpenWrite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// More small crawl_runs files than CompactMinFiles, one of them broken. The copies are
+	// added to a run by hand, so no sync compacts them away first.
+	m := l.Current()
+	good := m.Files(lake.TableCrawlRuns)[0]
+	r, err := l.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.Dir(), filepath.FromSlash(r.Dir()))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(l.Dir(), filepath.FromSlash(good)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range query.CompactMinFiles + 2 {
+		name := filepath.ToSlash(filepath.Join(r.Dir(), "copy-"+string(rune('a'+i%26))+string(rune('a'+i/26))+".parquet"))
+		if err := os.WriteFile(filepath.Join(l.Dir(), filepath.FromSlash(name)), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddFile(lake.TableCrawlRuns, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
+		t.Fatal(err)
+	}
+	broken := l.Current().Files(lake.TableCrawlRuns)[3]
+	if err := os.WriteFile(filepath.Join(l.Dir(), filepath.FromSlash(broken)), []byte("not parquet"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	logger := zerolog.New(&buf)
+	compactBackoff = 1 << 40 // the backoff after the failure holds the next tries back
+	t.Cleanup(func() { compactBackoffs = &backoffs{} })
+	for range 5 {
+		CompactSmall(t.Context(), l, logger)
+	}
+	if n := strings.Count(buf.String(), "could not compact the small files"); n != 1 {
+		t.Fatalf("%d failure lines in 5 crawls, want 1:\n%s", n, buf.String())
+	}
+	if !compactBackoffs.ready("other") || compactBackoffs.ready(l.Dir()) {
+		t.Fatal("the failed lake is not held back, or another lake is")
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/procgroup"
+	"github.com/inorbithr/ahto/src/internal/redirect"
+	"github.com/inorbithr/ahto/src/safego"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -50,16 +52,30 @@ func (h headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // openTools connects to every server and lists its tools. A server that cannot be
 // reached fails the run: an agent silently missing its tools would answer worse
-// without saying why.
+// without saying why. It answers when ctx ends: the MCP SDK sends notifications/cancelled
+// (and a DELETE on close) to a server that never answers and waits up to 5 s for each
+// (notifyCancellationTimeout, closeDeleteTimeout), so the connect runs on its own
+// goroutine and is closed there, bounded by the SDK's own wait, once it returns.
 func openTools(ctx context.Context, servers map[string]MCPServer, version string) (*toolbox, error) {
+	tb, err := safego.Bounded(ctx, "agent: open mcp tools", func() (*toolbox, error) {
+		return connectTools(ctx, servers, version)
+	}, func(tb *toolbox) { _ = tb.Close() })
+	if err != nil && ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
+		return nil, fmt.Errorf("agent: mcp servers %s: %w", strings.Join(sortedKeys(servers), ", "), err)
+	}
+	return tb, err
+}
+
+// connectTools is openTools without the bound on the SDK's own cancel and close waits.
+func connectTools(ctx context.Context, servers map[string]MCPServer, version string) (*toolbox, error) {
 	tb := &toolbox{byName: map[string]tool{}}
 	client := mcp.NewClient(&mcp.Implementation{Name: "ahto-agent", Version: version}, nil)
 	for _, n := range sortedKeys(servers) {
 		s := servers[n]
 		var t mcp.Transport
 		if s.URL != "" {
-			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Timeout: 2 * time.Minute,
-				Transport: headerTransport{headers: s.Headers, next: http.DefaultTransport}}}
+			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: redirect.Policy{}.Client(&http.Client{Timeout: 2 * time.Minute,
+				Transport: headerTransport{headers: s.Headers, next: http.DefaultTransport}})}
 		} else {
 			cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...) //nolint:gosec // G204: the operator names the MCP server command in the config
 			cmd.Env = childEnv(nil, s.Env)

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,6 +37,22 @@ type Runs struct {
 	Lease time.Duration
 	// Log hears the table writes that failed while a run went on; nil drops them.
 	Log func(runID string, err error)
+	// Keep is runs.keep, how long a run stays in the table: kept_until reads it. 0 is
+	// runs.DefaultKeep.
+	Keep time.Duration
+	// MaxDiff is the most bytes of one run's diff the table keeps, DiffBudget the most of
+	// all diffs, MaxAnswer the most of a final answer its row keeps (runs.max_diff_mib,
+	// runs.diff_budget_mib, runs.max_answer_kib); 0 keeps none of it.
+	MaxDiff, DiffBudget int64
+	MaxAnswer           int
+}
+
+// RunsFrom is Runs for a table opened with s, the peer id and the log of the node.
+func RunsFrom(st *runs.Store, s runs.Settings, peer string, log func(runID string, err error)) Runs {
+	return Runs{
+		Store: st, Peer: peer, Lease: s.Lease, Log: log, Keep: s.Keep,
+		MaxDiff: int64(s.MaxDiffMiB) << 20, DiffBudget: int64(s.DiffBudgetMiB) << 20, MaxAnswer: s.MaxAnswerKiB << 10,
+	}
 }
 
 // SetRuns records every run in the run table from now on. Call it before serving.
@@ -47,7 +64,7 @@ func (s *Server) SetRuns(r Runs) {
 }
 
 // The kinds of event the service adds to a run's log, beside the state changes and the
-// agent's own EventToolCall, EventToolResult, EventUsage (the last one, at the end) and
+// agent's own EventText, EventToolCall, EventToolResult, EventUsage, EventError and
 // EventPatch (after the answer).
 const (
 	RunEventPrompt = "prompt" // what the agent was asked
@@ -55,9 +72,10 @@ const (
 	// RunEventDispatched names who dispatched a run here (RFC 0030): the caller's person
 	// and the run's id in the caller's run table.
 	RunEventDispatched = "dispatched"
-	// RunEventLateFinish is how a run ended after it was marked lost: its lease ran out
-	// while it still ran (the machine slept, or the clock jumped). Lost is final, so the
-	// row stays lost, and this event keeps the outcome.
+	// RunEventLateFinish is how a run ended after it was marked lost or cancelled: its
+	// lease ran out while it still ran (the machine slept, or the clock jumped), or the stop
+	// was recorded first. Both are final, so the row stays as it is, and this event keeps
+	// the outcome.
 	RunEventLateFinish = "late_finish"
 	// RunEventRefusedPaths lists the paths a run's patch changed outside the edit paths
 	// the run declared (Task.EditPaths); the patch event still carries every file.
@@ -76,9 +94,9 @@ func (s *Server) peer() string {
 func (s *Server) table() (*runs.Store, error) {
 	switch {
 	case s.runs == nil:
-		return nil, status.Error(codes.Unavailable, "this server keeps no run table; ahto serve opens it")
+		return nil, protocol.ReasonStatus(codes.Unavailable, ReasonNoRunTable, "this server keeps no run table; ahto serve opens it", nil)
 	case s.runs.Store == nil:
-		return nil, status.Errorf(codes.Unavailable, "the run table is not open: %v", s.runs.Down)
+		return nil, protocol.ReasonStatus(codes.Unavailable, ReasonNoRunTable, fmt.Sprintf("the run table is not open: %v", s.runs.Down), nil)
 	}
 	return s.runs.Store, nil
 }
@@ -98,6 +116,32 @@ type recorder struct {
 	// model is set when the run's model is learned after begin (a dispatched run); the
 	// move to running records it.
 	model string
+	// reader is the caller's context, which decides whether follow still sends it events;
+	// nil sends to whoever reads. onEnd runs once the row ended, before the channel closes.
+	reader context.Context
+	onEnd  func()
+	// life, when not 0, is how long follow waits for the agent's channel to close.
+	life time.Duration
+	// noDiff keeps the run's diff out of the table: a peer's own row of a dispatched run
+	// holds none, the caller's row does.
+	noDiff bool
+	// live is the run's entry in the registry CancelRun reads (hold); nil for a run no one
+	// can cancel here (a dispatched run's row on its peer).
+	live   *liveRun
+	person string
+	active *activeRuns
+}
+
+// hold ties the recorder to the caller it serves (h from start).
+func (r *recorder) hold(h *hold) {
+	if r != nil && h != nil {
+		r.reader, r.onEnd, r.life = h.reader, h.release, h.life
+		if h.cancel != nil {
+			r.live = &liveRun{id: r.id, person: r.person, cancel: h.cancel}
+			h.live = r.live
+			r.active.add(r.live)
+		}
+	}
 }
 
 // begin makes the run's row and assigns it to peer. With no table it returns nil.
@@ -115,7 +159,7 @@ func (s *Server) begin(ctx context.Context, n runs.New, peer, model string) (*re
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "run table: %v", err)
 	}
-	rec := &recorder{st: st, cfg: s.runs, id: r.ID, peer: peer}
+	rec := &recorder{st: st, cfg: s.runs, id: r.ID, peer: peer, person: n.StartedBy, active: &s.active}
 	if _, err := st.Assign(ctx, r.ID, peer, s.runs.Lease); err != nil {
 		// No peer will take it later: end the row rather than leave it queued for ever.
 		_, ferr := st.Transition(ctx, r.ID, runs.Change{
@@ -146,9 +190,18 @@ func (r *recorder) refused(err error) {
 		return
 	}
 	_, err = r.st.Transition(context.Background(), r.id, runs.Change{
-		From: runs.Assigned, To: runs.Failed, Peer: r.peer, ExitCode: runs.NoExitCode, Error: err.Error(),
+		From: runs.Assigned, To: r.endedBy(), Peer: r.peer, ExitCode: runs.NoExitCode, Error: err.Error(),
 	})
 	r.log(err)
+}
+
+// endedBy is the state a run that never started ends in: cancelled when a cancel was asked
+// for, else failed.
+func (r *recorder) endedBy() runs.State {
+	if r.live.settle() {
+		return runs.Cancelled
+	}
+	return runs.Failed
 }
 
 // declined ends a run the peer it was assigned to refused: the refusal puts it back in
@@ -161,7 +214,7 @@ func (r *recorder) declined(err error) {
 	_, rerr := r.st.Refuse(bg, r.id, r.peer, err.Error())
 	r.log(rerr)
 	_, ferr := r.st.Transition(bg, r.id, runs.Change{
-		From: runs.Queued, To: runs.Failed, ExitCode: runs.NoExitCode, Error: err.Error(),
+		From: runs.Queued, To: r.endedBy(), ExitCode: runs.NoExitCode, Error: err.Error(),
 	})
 	r.log(ferr)
 }
@@ -175,6 +228,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		return ch
 	}
 	bg := context.WithoutCancel(ctx)
+	reader := cmp.Or(r.reader, ctx)
 	peer := r.peer
 	_, err := r.st.Transition(bg, r.id, runs.Change{
 		From: runs.Assigned, To: runs.Running, Peer: peer, Lease: r.cfg.Lease, Model: r.model, Reason: started(agent, t),
@@ -197,6 +251,11 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 	out := make(chan Event, cap(ch))
 	go func() {
 		defer close(out)
+		defer func() {
+			if r.onEnd != nil {
+				r.onEnd()
+			}
+		}()
 		var (
 			usage   *Usage
 			errText string
@@ -204,13 +263,61 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			code    *int
 			patch   *Patch
 			tools   runs.Usage // the tool calls, counted from the events as they pass
+			// cancelText is why the run was stopped, from the cancelled event the peer or
+			// this loop made; cancelSent is whether a client has had that event.
+			cancelText string
+			cancelSeen bool
 		)
-		for e := range ch {
+		// cancelled says whether the run was stopped on request: CancelRun took it, or the
+		// peer ended it with a cancelled event.
+		// settle makes the cancel final, so a stop that hears "ended first" later cannot take it
+		// back after this run recorded it (liveRun.settle).
+		cancelled := func() bool { return r.live.settle() || cancelSeen }
+		// sendCancelled lets the client have the cancelled event once, before done.
+		sendCancelled := func() {
+			if cancelSeen {
+				return
+			}
+			cancelSeen, cancelText = true, cmp.Or(cancelText, "the run was stopped on request")
+			select {
+			case out <- Event{Kind: EventCancelled, Text: cancelText, Time: time.Now()}:
+			case <-reader.Done():
+			}
+		}
+		var expire <-chan time.Time
+		if r.life > 0 {
+			tm := time.NewTimer(r.life)
+			defer tm.Stop()
+			expire = tm.C
+		}
+	events:
+		for {
+			var e Event
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					break events
+				}
+				e = ev
+			case <-expire:
+				// The backend outlived the run's time limit without closing its channel: end
+				// the row, stop the backend (onEnd cancels the run's context) and read what is
+				// left so it is never blocked on us.
+				errText = "the agent did not end within " + r.life.String() + ", the run's time limit; the run was stopped"
+				r.add(bg, EventError, errText)
+				go func() {
+					for range ch {
+					}
+				}()
+				break events
+			}
 			switch e.Kind {
+			case EventText:
+				e.Seq = r.add(bg, EventText, e.Text)
 			case EventToolCall:
 				if e.Tool != nil {
 					tools.ToolCalls++
-					r.add(bg, EventToolCall, strings.TrimSpace(e.Tool.Name+" "+string(e.Tool.Input)))
+					e.Seq = r.add(bg, EventToolCall, strings.TrimSpace(e.Tool.Name+" "+string(e.Tool.Input)))
 				}
 			case EventToolResult:
 				if e.Tool != nil {
@@ -221,39 +328,57 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 					if e.Tool.IsError {
 						text = e.Tool.Name + " failed: " + e.Tool.Output
 					}
-					r.add(bg, EventToolResult, text)
+					e.Seq = r.add(bg, EventToolResult, text)
 				}
 			case EventUsage:
 				usage = e.Usage
+				if u := e.Usage; u != nil {
+					e.Seq = r.add(bg, EventUsage, usageRow(u))
+				}
 			case EventPatch:
 				patch = e.Patch
 			case EventError:
 				errText = e.Text
+				e.Seq = r.add(bg, EventError, e.Text)
+			case EventCancelled:
+				cancelSeen, cancelText = true, e.Text
+				e.Seq = r.add(bg, EventCancelled, e.Text)
 			case EventDone:
 				answer, code = e.Text, e.ExitCode
+				if r.live.settle() {
+					sendCancelled() // the client has the cancel before the end
+				}
 			}
 			select {
 			case out <- e:
-			case <-ctx.Done():
+			case <-reader.Done():
 			}
 		}
 		close(stop)
 		renew.Wait()
+		if r.live.settle() {
+			sendCancelled()
+		}
+		if note := r.live.noteText(); note != "" {
+			r.add(bg, EventCancelled, note)
+		}
 		if answer != "" {
 			r.add(bg, RunEventAnswer, answer)
+			r.log(r.st.SetAnswer(bg, r.id, answer, r.cfg.MaxAnswer))
 		}
 		if patch != nil {
 			// The event and the run_changes row land together (runs.Store.AddPatch).
 			_, err := r.st.AddPatch(bg, r.id, PatchText(patch), patch.Patch)
 			r.log(err)
+			if !r.noDiff && !patch.Truncated {
+				_, err := r.st.KeepDiff(bg, r.id, patch.Diff, r.cfg.MaxDiff, r.cfg.DiffBudget)
+				r.log(err)
+			}
 			r.refusePaths(bg, t, patch)
 		}
 		if r.held != nil && !r.held() {
 			// The peer stopped answering: it may still run the agent, so the run is not
 			// over here. Its lease runs out and the table marks it lost.
-			if errText != "" {
-				r.add(bg, EventError, errText)
-			}
 			return
 		}
 		c := runs.Change{From: runs.Running, To: runs.Finished, Peer: peer}
@@ -261,10 +386,13 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			c.Usage = &tools
 			if usage != nil {
 				c.Usage.InputTokens, c.Usage.OutputTokens, c.Usage.CachedTokens = usage.InputTokens, usage.OutputTokens, usage.CachedTokens
-				c.Usage.CostUSD, c.Usage.Turns = usage.CostUSD, usage.Turns
+				c.Usage.CostUSD, c.Usage.CostKnown, c.Usage.Turns = usage.CostUSD, usage.CostKnown, usage.Turns
 			}
 		}
 		switch {
+		case cancelled():
+			// Stopped on request: the row keeps the usage, the answer and the patch so far.
+			c.To, c.Reason, c.ExitCode = runs.Cancelled, cmp.Or(cancelText, "the run was stopped on request"), runs.NoExitCode
 		case errText != "":
 			c.To, c.Error, c.ExitCode = runs.Failed, errText, runs.NoExitCode
 			if code != nil {
@@ -275,7 +403,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		}
 		_, err := r.st.Transition(bg, r.id, c)
 		var refused *runs.TransitionError
-		if errors.As(err, &refused) && refused.From == runs.Lost {
+		if errors.As(err, &refused) && (refused.From == runs.Lost || refused.From == runs.Cancelled) {
 			r.add(bg, RunEventLateFinish, lateFinish(c))
 			return
 		}
@@ -338,12 +466,17 @@ func PatchText(p *Patch) string {
 	if p.ListsCut {
 		b.WriteString("\nsome lists are cut at their cap")
 	}
+	if p.Partial {
+		b.WriteString("\npartial: the run was stopped, so a file may be half written")
+	}
 	return b.String()
 }
 
-func (r *recorder) add(ctx context.Context, kind, text string) {
-	_, err := r.st.AddEvent(ctx, r.id, kind, text)
+// add writes one event of the run and gives its seq, 0 when the write failed.
+func (r *recorder) add(ctx context.Context, kind, text string) int64 {
+	e, err := r.st.AddEvent(ctx, r.id, kind, text)
 	r.log(err)
+	return e.Seq
 }
 
 // started is the text of the event that marks a run running.
@@ -418,9 +551,19 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	}
 	f := runs.Filter{StartedBy: own, Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: after, Limit: size}
 	for _, v := range req.GetStates() {
+		if v == StateLive {
+			// Every state a run has not left for good, so a client does not list them one
+			// by one and break when a state is added.
+			for _, state := range runs.States {
+				if !state.Final() {
+					f.States = append(f.States, state)
+				}
+			}
+			continue
+		}
 		state := runs.State(v)
 		if !state.Valid() {
-			return nil, status.Errorf(codes.InvalidArgument, "state %q is not one of %v", v, runs.States)
+			return nil, status.Errorf(codes.InvalidArgument, "state %q is not one of %v or %s", v, runs.States, StateLive)
 		}
 		f.States = append(f.States, state)
 	}
@@ -430,13 +573,13 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	resp := &agentv1.ListRunsResponse{}
+	resp := &agentv1.ListRunsResponse{Detached: s.detachedPB(ctx)}
 	if len(list) == f.Limit {
 		list = list[:len(list)-1]
 		resp.NextPageToken = paging.Encode(paging.KindAfter, scope, list[len(list)-1].ID)
 	}
 	for _, r := range list {
-		resp.Runs = append(resp.Runs, runPB(r))
+		resp.Runs = append(resp.Runs, s.runPB(r))
 	}
 	return resp, nil
 }
@@ -460,7 +603,15 @@ func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agent
 	if err := readable(own, req.GetId(), r); err != nil {
 		return nil, err
 	}
-	return &agentv1.GetRunResponse{Run: runPB(r)}, nil
+	out := s.runPB(r)
+	// The whole answer and the diff are read here, not in a list.
+	if out.Answer, out.AnswerTruncated, out.AnswerBytes, err = st.Answer(ctx, r.ID); err != nil {
+		return nil, runErr(r.ID, err)
+	}
+	if out.PatchDiff, out.PatchDiffDropped, err = st.Diff(ctx, r.ID); err != nil {
+		return nil, runErr(r.ID, err)
+	}
+	return &agentv1.GetRunResponse{Run: out}, nil
 }
 
 func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRequest) (*agentv1.ListRunEventsResponse, error) {
@@ -475,8 +626,11 @@ func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRe
 	if err != nil {
 		return nil, err
 	}
-	if req.GetAfterSeq() < 0 || req.GetLimit() < 0 {
-		return nil, status.Error(codes.InvalidArgument, "after_seq and limit are not negative")
+	if req.GetAfterSeq() < 0 {
+		return nil, protocol.ReasonStatus(codes.InvalidArgument, ReasonAfterSeqNegative, "after_seq is not negative", nil)
+	}
+	if req.GetLimit() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "limit is not negative")
 	}
 	if own != "" {
 		r, err := st.Get(ctx, req.GetId())
@@ -495,24 +649,49 @@ func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRe
 	for _, e := range evs {
 		resp.Events = append(resp.Events, &agentv1.RunEvent{
 			RunId: e.RunID, Seq: e.Seq, Time: timestamppb.New(e.At), Kind: e.Kind,
-			From: string(e.From), To: string(e.To), Peer: e.Peer, Text: e.Text,
+			From: string(e.From), To: string(e.To), Peer: e.Peer, Text: e.Text, Truncated: e.Truncated, FullBytes: e.FullBytes,
 		})
 	}
 	return resp, nil
 }
 
+// The ErrorInfo reasons of the run calls, lower snake case (RFC 0030).
+const (
+	ReasonRunNotFound      = "run_not_found"      // unknown, another person's, or pruned: one answer for all three
+	ReasonNoRunTable       = "no_run_table"       // the server keeps no run table, or has not opened it
+	ReasonAfterSeqNegative = "after_seq_negative" // after_seq below 0
+)
+
+// StateLive is the name ListRuns takes for every state that is not final.
+const StateLive = "live"
+
 func runErr(id string, err error) error {
 	if errors.Is(err, runs.ErrNotFound) {
-		return status.Errorf(codes.NotFound, "no run %q", id)
+		return protocol.ReasonStatus(codes.NotFound, ReasonRunNotFound, fmt.Sprintf("no run %q", id), nil)
 	}
 	return status.Error(codes.Internal, err.Error())
+}
+
+// keep is how long the table keeps a run.
+func (s *Server) keep() time.Duration {
+	if s.runs != nil && s.runs.Keep > 0 {
+		return s.runs.Keep
+	}
+	return runs.DefaultKeep
+}
+
+// runPB is r as the API shows it; keep is runs.keep, for kept_until.
+func (s *Server) runPB(r runs.Run) *agentv1.Run {
+	out := runPB(r)
+	out.KeptUntil = protocol.Stamp(r.KeptUntil(s.keep()))
+	return out
 }
 
 func runPB(r runs.Run) *agentv1.Run {
 	out := &agentv1.Run{
 		Id: r.ID, Agent: r.Agent, Peer: r.Peer, State: string(r.State), Error: r.Error, Seq: r.Seq,
 		TaskId: r.TaskID, BaseCommit: r.BaseCommit, Model: r.Model, InputTokens: r.Usage.InputTokens,
-		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, Turns: int32(r.Usage.Turns),
+		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, CostKnown: r.Usage.CostKnown, Turns: int32(r.Usage.Turns),
 		ToolCalls: int32(r.Usage.ToolCalls), FailedToolCalls: int32(r.Usage.FailedToolCalls),
 		CreatedAt: protocol.Stamp(r.CreatedAt), QueuedAt: protocol.Stamp(r.QueuedAt), AssignedAt: protocol.Stamp(r.AssignedAt),
 		StartedAt: protocol.Stamp(r.StartedAt), EndedAt: protocol.Stamp(r.EndedAt), LeaseUntil: protocol.Stamp(r.LeaseUntil),
@@ -522,4 +701,41 @@ func runPB(r runs.Run) *agentv1.Run {
 		out.ExitCode = &c
 	}
 	return out
+}
+
+// The phases of a state event (State.Phase).
+const (
+	PhaseStarting = "starting" // the run's row exists; nothing has run yet
+	PhaseAccepted = "accepted" // the peer took the run
+)
+
+// stateEvent is a state event for rec's run: st with the run's state, which is empty
+// when the server keeps no table (rec is nil).
+func stateEvent(rec *recorder, state runs.State, st *State) Event {
+	if rec != nil {
+		st.State = string(state)
+	}
+	return Event{Kind: EventState, State: st, Time: time.Now()}
+}
+
+// detachedPB is the caps on detached runs and how many are used: the caller's own count and
+// the gateway's as a bare number.
+func (s *Server) detachedPB(ctx context.Context) *agentv1.Detached {
+	person, gateway := s.reg.DetachLimits()
+	mine, all := s.kept.count(protocol.FromGateway(ctx, protocol.MDPerson))
+	return &agentv1.Detached{Mine: int32(mine), PerPersonLimit: int32(person), Gateway: int32(all), GatewayLimit: int32(gateway)} //nolint:gosec // G115: counts
+}
+
+// usageRow is the text of a usage row: a running total says so, and a price that is
+// not known is "unknown", not $0.
+func usageRow(u *Usage) string {
+	cost := "unknown"
+	if u.CostKnown {
+		cost = fmt.Sprintf("$%.4f", u.CostUSD)
+	}
+	state := "running"
+	if u.Final {
+		state = "final"
+	}
+	return fmt.Sprintf("%s: input %d, output %d, cached %d, cost %s, turns %d", state, u.InputTokens, u.OutputTokens, u.CachedTokens, cost, u.Turns)
 }

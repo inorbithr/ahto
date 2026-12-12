@@ -4,22 +4,32 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/buildhealth"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
 
@@ -558,5 +568,223 @@ func TestHealthzVerbose(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("verbose body %s lacks %s", body, want)
 		}
+	}
+}
+
+// TestReadyzReportsLoading: with Options.NotReady a connected backend that is still loading
+// makes /readyz answer 503 with the reason in its error while /healthz stays 200, and 200
+// once the reason is gone (#1422). Every 503 problem carries Retry-After.
+func TestReadyzReportsLoading(t *testing.T) {
+	var reason atomic.Value
+	reason.Store("reading the heads of the repositories (1 of 7)")
+	_, url := serveWith(t, Settings{}, Options{NotReady: func() (string, string) { return "base", reason.Load().(string) }})
+	if code, _ := do(t, "GET", url+"/healthz", ""); code != 200 {
+		t.Errorf("healthz while loading: %d", code)
+	}
+	code, body := do(t, "GET", url+"/readyz", "")
+	if code != 503 || !strings.Contains(body, "reading the heads of the repositories (1 of 7)") {
+		t.Errorf("readyz while loading: %d %s", code, body)
+	}
+	reason.Store("")
+	if code, body := do(t, "GET", url+"/readyz", ""); code != 200 {
+		t.Errorf("readyz once loaded: %d %s", code, body)
+	}
+	rec := httptest.NewRecorder()
+	FromError(status.Error(codes.Unavailable, "ahto is still reading x; ask again in a minute")).Write(rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "" {
+		t.Errorf("a plain unavailable problem: %d, Retry-After %q, want none", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	wait, err := status.New(codes.Unavailable, "still reading x").WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(10 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	FromError(wait.Err()).Write(rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "10" {
+		t.Errorf("a still-reading problem: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+// The build record in /healthz?verbose and GetInfo carries a kind, a display name, counts, times
+// and an outcome, never the error text or a path in it, and it is the same on a public gateway
+// (#1418).
+func TestHealthzVerboseBuildRecord(t *testing.T) {
+	for _, public := range []bool{false, true} {
+		var l buildhealth.Log
+		l.Record("search_index", "demo/repo", errors.New("Out of Memory Error: /srv/lake/secret.duckdb: max_temp_directory_size 1 KiB"))
+		_, url := serveWith(t, Settings{}, Options{Public: public, Builds: l.Builds, SpillHits: l.SpillCapHits})
+		code, body := do(t, "GET", url+"/healthz?verbose", "")
+		if code != 200 {
+			t.Fatalf("public=%v: %d %s", public, code, body)
+		}
+		for _, want := range []string{`"kind":"search_index"`, `"name":"demo/repo"`, `"consecutive_failures":1`, `"last_outcome":"spill_cap"`, `"spill_cap_hits_since_start":1`, `"spill_cap_hits_last_hour":1`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("public=%v: body %s lacks %s", public, body, want)
+			}
+		}
+		for _, leak := range []string{"/srv", "secret", "Out of Memory", "max_temp_directory_size"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("public=%v: body %s leaks %q", public, body, leak)
+			}
+		}
+		_, info := do(t, "GET", url+"/v1/base/info", "")
+		if !strings.Contains(info, "spill_cap") || strings.Contains(info, "secret") {
+			t.Errorf("public=%v: GetInfo %s", public, info)
+		}
+	}
+}
+
+// A quiet event stream writes a comment line now and then, so a proxy does not close it;
+// the line is not an event, and the messages still arrive (RFC 0030).
+func TestStreamHeartbeat(t *testing.T) {
+	old := heartbeatEvery
+	heartbeatEvery = 20 * time.Millisecond
+	t.Cleanup(func() { heartbeatEvery = old })
+	_, url := serve(t, Settings{})
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", url+"/v1/base/watch", strings.NewReader(`{"count":2,"interval_ms":300}`))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var beats, messages int
+	for sc := bufio.NewScanner(res.Body); sc.Scan(); {
+		switch sc.Text() {
+		case ": heartbeat":
+			beats++
+		case "event: message":
+			messages++
+		}
+	}
+	if beats == 0 || messages != 2 {
+		t.Errorf("%d heartbeats, %d messages", beats, messages)
+	}
+}
+
+// quietCall is a call that sends nothing until release closes, then ends.
+type quietCall struct {
+	grpc.ClientStream
+	release chan struct{}
+}
+
+func (q *quietCall) RecvMsg(any) error {
+	<-q.release
+	return io.EOF
+}
+
+func (q *quietCall) Header() (metadata.MD, error) { return nil, nil }
+
+// A stream that is quiet before its first message still gets its headers and an ": open"
+// comment, then heartbeats, so a proxy with a header timeout does not cut a reattach to
+// a quiet run (RFC 0030).
+func TestStreamQuietBeforeFirstMessage(t *testing.T) {
+	oldBeat, oldOpen := heartbeatEvery, openAfter
+	heartbeatEvery, openAfter = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { heartbeatEvery, openAfter = oldBeat, oldOpen })
+	g, _ := serve(t, Settings{})
+	var rpc *transcode.Rpc
+	for _, r := range g.Rpcs() {
+		if r.Streaming() {
+			rpc = r
+			break
+		}
+	}
+	q := &quietCall{release: make(chan struct{})}
+	_, cancel := context.WithCancel(t.Context())
+	call := &Stream{gateway: g, rpc: rpc, call: q, cancel: cancel}
+	rec := httptest.NewRecorder()
+	go func() { time.Sleep(150 * time.Millisecond); close(q.release) }()
+	writeEvents(rec, call)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" {
+		t.Errorf("status %d, type %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if !strings.HasPrefix(body, ": open\n\n") || !strings.Contains(body, ": heartbeat") || !strings.HasSuffix(body, "event: end\ndata: {}\n\n") {
+		t.Errorf("body %q", body)
+	}
+}
+
+// One person holds a few streams at most: the next is refused with a reason, and a
+// closed stream frees its slot.
+func TestStreamsPerPerson(t *testing.T) {
+	_, url := serveWith(t, Settings{Limits: Limits{Streams: 1}}, Options{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+		return "alice", nil
+	}})
+	open := func() (*http.Response, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req, _ := http.NewRequestWithContext(ctx, "POST", url+"/v1/base/watch", strings.NewReader(`{"count":2,"interval_ms":5000}`))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, cancel
+	}
+	first, cancel := open()
+	defer func() { _ = first.Body.Close() }()
+	second, cancel2 := open()
+	body, _ := io.ReadAll(second.Body)
+	_ = second.Body.Close()
+	cancel2()
+	if second.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), ReasonTooManyStreams) {
+		t.Fatalf("second stream: %d %s", second.StatusCode, body)
+	}
+	cancel()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		third, cancel3 := open()
+		ok := third.StatusCode == http.StatusOK
+		_ = third.Body.Close()
+		cancel3()
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slot not freed: %d", third.StatusCode)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// deadWriter is a response writer whose client has gone: every write fails.
+type deadWriter struct{ h http.Header }
+
+func (d *deadWriter) Header() http.Header       { return d.h }
+func (d *deadWriter) WriteHeader(int)           {}
+func (d *deadWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// answerThenWait answers once, then waits for its context, as a watch of a quiet run does.
+type answerThenWait struct {
+	grpc.ClientStream
+	ctx  context.Context
+	sent bool
+}
+
+func (a *answerThenWait) RecvMsg(any) error {
+	if !a.sent {
+		a.sent = true
+		return nil
+	}
+	<-a.ctx.Done()
+	return a.ctx.Err()
+}
+
+func (a *answerThenWait) Header() (metadata.MD, error) { return nil, nil }
+
+// A watch whose client goes away ends writeEvents while its reader goroutine is still in
+// Recv; the Close that follows must not race with that Recv (run with -race).
+func TestStreamCloseAfterClientGone(t *testing.T) {
+	g, _ := serve(t, Settings{})
+	var rpc *transcode.Rpc
+	for _, r := range g.Rpcs() {
+		if r.Streaming() {
+			rpc = r
+			break
+		}
+	}
+	for range 200 {
+		ctx, cancel := context.WithCancel(t.Context())
+		call := &Stream{gateway: g, rpc: rpc, call: &answerThenWait{ctx: ctx}, cancel: cancel}
+		writeEvents(&deadWriter{h: http.Header{}}, call)
+		call.Close()
 	}
 }

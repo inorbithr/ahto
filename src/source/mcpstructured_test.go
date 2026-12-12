@@ -32,6 +32,11 @@ func TestMCPStructuredContent(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
+	// One worker slot gets the whole share of lake.limits.query_memory. The default four
+	// slots cut a worker's memory cap to a fraction of the host's memory, and a worker that
+	// SELECT 1 started from this busy test binary was refused with resource_exhausted (CI run
+	// 48160835455); the lake here is three tiny files.
+	s.Limits.QueryRunning = 1
 	crawlInto(t, s, w, false)
 	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
 		fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: src.FunctionResolve(), Builtins: src.Builtins(), Logger: zerolog.Nop()})

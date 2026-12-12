@@ -56,7 +56,7 @@ test("ids go up from a symbol to its file and its folder", () => {
 });
 
 test("go.mod gives the module path, quoted or not", () => {
-  assert.equal(moduleOf("// x\nmodule github.com/peerdns/peerd\n\ngo 1.23\n"), "github.com/peerdns/peerd");
+  assert.equal(moduleOf("// x\nmodule github.com/examplecorp/ledgerd\n\ngo 1.23\n"), "github.com/examplecorp/ledgerd");
   assert.equal(moduleOf('module "example.com/m"\n'), "example.com/m");
   assert.equal(moduleOf("go 1.23\n"), "");
 });

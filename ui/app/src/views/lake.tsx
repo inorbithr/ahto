@@ -26,6 +26,7 @@ import {
 import { cn } from "@inorbithr/ui/frame/cn";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -34,7 +35,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
+import { RPC, READ_ONLY, serverText, useLoad, readError } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -81,6 +82,10 @@ import {
   hostOf,
   LakeLoad,
   loadRepoLake,
+  mapLimit,
+  peopleText,
+  peopleTotalOf,
+  REPOS_AT_ONCE,
   repoDone,
   STEPS,
   timeLeft,
@@ -127,13 +132,13 @@ import {
   sourceGeneration,
   subscribeSource,
 } from "../source.ts";
-import { SearchDialog } from "./search.tsx";
 import { useRepos, useSourceLoad } from "./code.tsx";
 import {
   Kv,
   LakeDot,
   RepoMenu,
   RightPanel,
+  SearchDialog,
   Sec,
   Shell,
   shortName,
@@ -157,7 +162,7 @@ export const BTN_PRI = primaryButton;
 export const CHIP =
   "bg-muted/40 hover:border-foreground/25 aria-pressed:bg-accent aria-pressed:text-foreground text-muted-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors";
 
-// ── The lake, read once for every page ──────────────────────────────────────
+// ── The lake, read once, where it is shown ──────────────────────────────────────
 
 let lakeCache: { gen: number; p: Promise<RepoLake[]>; load: LakeLoad } | null =
   null;
@@ -188,7 +193,7 @@ function tookWrite(name: string, ms: number) {
   }
 }
 
-/** Every repository read at its default branch, shared by Home, Repositories and the status bar, and read
+/** Every repository read at its default branch, shared by Home and the pages that show it, and read
  *  again when the lake moves (`refreshSource` bumps the generation). A failed read is not kept. `load` follows
  *  it read by read for the preloader. */
 function readLake(gen: number): Promise<RepoLake[]> {
@@ -196,14 +201,12 @@ function readLake(gen: number): Promise<RepoLake[]> {
     const load = new LakeLoad(tookRead());
     const p = listRepositories().then((rs) => {
       load.listed(rs);
-      return Promise.all(
-        rs.map((r) =>
-          loadRepoLake(r, Date.now(), load).then((x) => {
-            const took = load.finish(x);
-            if (!x.error) tookWrite(x.repo, took);
-            return x;
-          }),
-        ),
+      return mapLimit(rs, REPOS_AT_ONCE, (r) =>
+        loadRepoLake(r, Date.now(), load).then((x) => {
+          const took = load.finish(x);
+          if (!x.error) tookWrite(x.repo, took);
+          return x;
+        }),
       );
     });
     p.then(
@@ -212,18 +215,28 @@ function readLake(gen: number): Promise<RepoLake[]> {
         if (rs.length && !rs.some((r) => r.error)) tookWrite("*", took);
       },
       (e: unknown) => {
-        load.end(e instanceof Error ? e.message : String(e));
+        load.end(readError(e));
         if (lakeCache?.p === p) lakeCache = null;
       },
     );
     lakeCache = { gen, p, load };
+    for (const f of lakeStarted) f();
   }
   return lakeCache.p;
 }
 
-export function useLake() {
+const lakeStarted = new Set<() => void>();
+const onLakeStarted = (f: () => void) => (lakeStarted.add(f), () => void lakeStarted.delete(f));
+
+/** The lake's read. `start` says this page shows the lake (Home, the lake's own pages): it starts the read on
+ *  first use. A page that only sits in the shell passes false: it shows what a page that started the read has
+ *  read, and starts nothing; `idle` is true until some page has. The cache stays across pages. */
+export function useLake(start = true) {
   const gen = useSyncExternalStore(subscribeSource, sourceGeneration);
-  return useLoad(() => readLake(gen), `lake\u0000${gen}`);
+  const read = useSyncExternalStore(onLakeStarted, () => lakeCache?.gen === gen);
+  const on = start || read;
+  const r = useLoad(() => (on ? readLake(gen) : new Promise<RepoLake[]>(() => {})), `lake\u0000${gen}\u0000${on}`);
+  return { ...r, idle: !on };
 }
 
 const still = () => () => {};
@@ -742,7 +755,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
         followJob(j);
         setJobId(j.id);
       })
-      .catch((e: unknown) => setError(syncRefusal(e)))
+      .catch((e: unknown) => setError(syncRefusal(e, kind === "folder")))
       .finally(() => setSending(false));
   };
   const again = () => {
@@ -1458,7 +1471,7 @@ function RepoRow({
           <a
             href={overviewOf(r.repo)}
             onClick={(e) => e.stopPropagation()}
-            className="min-w-0 truncate font-semibold hover:underline"
+            className="hit min-w-0 truncate font-semibold hover:underline"
           >
             {shortName(r.repo)}
           </a>
@@ -1553,7 +1566,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
     setSyncError(null);
     syncRepository(id)
       .then(followJob)
-      .catch((e: unknown) => setSyncError(syncRefusal(e)))
+      .catch((e: unknown) => setSyncError(syncRefusal(e, folder)))
       .finally(() => setAsking(false));
   };
 
@@ -1736,7 +1749,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
               ],
               [
                 "Changes",
-                `${commitsIn(r.months).toLocaleString("en")}${r.people ? ` by ${plural(people.length, "person", "people")}` : ""}`,
+                `${commitsIn(r.months).toLocaleString("en")}${r.people ? ` by ${plural(peopleTotalOf(r) ?? 0, "person", "people")}` : ""}`,
               ],
               [
                 "Files",
@@ -1960,7 +1973,7 @@ export function RepoCard({
           {r.people ? (
             <Faces
               names={people.slice(0, 4).map((p) => p.name)}
-              total={people.length}
+              total={peopleTotalOf(r) ?? 0}
             />
           ) : null}
           <span className="shrink-0 whitespace-nowrap">
@@ -2114,7 +2127,7 @@ export function LensAtLake({
 }) {
   const canAdd = useAllowed(RPC.addRepository);
   const repos = useRepos();
-  const lake = useLake();
+  const lake = useLake(false);
   const list = repos.data;
   useEffect(() => {
     if (list?.length === 1) location.replace(lensAt(lens, list[0].name));
@@ -2144,7 +2157,7 @@ export function LensAtLake({
       </header>
       {list.length ? (
         <>
-          {!lake.data && !lake.error ? <LakeReadingLine /> : null}
+          {!lake.data && !lake.error && !lake.idle ? <LakeReadingLine /> : null}
           <ul className="grid gap-3 sm:grid-cols-2">
             {list.map((r) => {
               const read = lake.data?.find((x) => x.repo === r.name);
@@ -2159,7 +2172,7 @@ export function LensAtLake({
                       branch={shortRef(r.defaultBranch)}
                       href={href}
                       action={action}
-                      reading={!lake.data && !lake.error}
+                      reading={!lake.data && !lake.error && !lake.idle}
                     />
                   )}
                 </li>
@@ -2218,7 +2231,7 @@ const LakePicker = () => (
 
 /** The lake's status bar, as the design writes it: its state and totals, and where the gateway listens. */
 function LakeStatus() {
-  const lake = useLake();
+  const lake = useLake(false);
   const info = useNotifications().gateway.data?.info;
   const t = lake.data ? totalsOf(lake.data) : null;
   const bad = lake.data?.filter((r) => r.error).length ?? 0;
@@ -2227,7 +2240,9 @@ function LakeStatus() {
     <StatusFooter>
       <LakeDot error={lake.error} ok={!!lake.data?.length && !bad}>
         {!lake.data
-          ? "reading the lake"
+          ? lake.idle
+            ? "lake"
+            : "reading the lake"
           : !lake.data.length
             ? "lake is empty"
             : bad
@@ -2252,10 +2267,8 @@ function LakeStatus() {
         <>
           <span>{plural(t.repos, "repository", "repositories")}</span>
           <span className="max-md:hidden">{plural(t.changes, "change")}</span>
-          {t.people !== null ? (
-            <span className="max-md:hidden">
-              {plural(t.people, "person", "people")}
-            </span>
+          {t.people ? (
+            <span className="max-md:hidden">{peopleText(t.people)}</span>
           ) : null}
           <span className="max-lg:hidden">{plural(t.files, "file")}</span>
           <span className="max-lg:hidden">{bytesText(t.size)}</span>
@@ -2263,7 +2276,7 @@ function LakeStatus() {
       ) : null}
       <a
         href="#/settings?pane=about"
-        className="hover:text-foreground ml-auto"
+        className="hit hover:text-foreground ml-auto"
         title="Settings › About and system"
       >
         {info?.local
@@ -2313,10 +2326,9 @@ export function LakeShell({
         add ? (
           <AddRepositoryDialog key={add.source} start={add.source} />
         ) : keys.finding ? (
-          <SearchDialog
-            scope={{ pages: [...rail, ...foot] }}
-            onClose={keys.close}
-          />
+          <Suspense fallback={null}>
+            <SearchDialog scope={{ pages: [...rail, ...foot] }} onClose={keys.close} />
+          </Suspense>
         ) : null
       }
       mainClass={mainClass}

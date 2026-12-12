@@ -885,6 +885,12 @@ not read, so generated files are not set aside; `src/deps/deps.go` keeps its own
 skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
 before matching rather than setting their findings aside.
 
+Follow-up, 2026-12-10: `ListFindingsRequest.aside_reason` (field 14). With `aside` set it keeps only the
+findings whose `Finding.aside` equals the value, so each count of `GetPostureResponse.aside_by_reason`
+opens its own list and equals that list's `total` (every kind). It applies only with `aside`; an unknown
+value gives an empty list; a gateway built before it ignores it and lists every set-aside finding, so the
+web app names a reason over the list only when every row and the total agree with the posture's count.
+
 Follow-up, 2026-12-04: key files that only tests read. After the set-aside change golang/go still
 graded E on one critical `secret:private-key:src/crypto/x509/platform_root_key.pem:1`, a fixture
 that `crypto/x509`'s platform test loads from the same folder; no path rule tells it from a real key.

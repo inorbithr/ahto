@@ -16,7 +16,9 @@ import {
 } from "./source.ts";
 import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
+import type { QuestionContext } from "./search.ts";
 import { fillMonths, wholeMonths, type FileStat, type Month } from "./workbench-data.ts";
+import { readError } from "./api.ts";
 
 /** A forge account the engine matched to an author (GitHub or GitLab), when it found one. */
 export type Profile = { forge: string; login: string; url: string; bot?: boolean };
@@ -41,7 +43,9 @@ export type Latest = {
 };
 
 /** One repository of the lake, at its default branch. `error` when it could not be read; `people` is null
- *  while the lake does not serve ListAuthors. */
+ *  while the lake does not serve ListAuthors, else the PEOPLE_SHOWN with the most commits (a page, not all of
+ *  them): `peopleTotal` counts every author entry (one per email) and `peopleActive` those with a commit in
+ *  the last ACTIVE_DAYS, both as the gateway counted them. */
 export type RepoLake = {
   repo: string;
   branch: string;
@@ -49,6 +53,8 @@ export type RepoLake = {
   commit: string;
   months: Month[];
   people: Person[] | null;
+  peopleTotal?: number;
+  peopleActive?: number;
   /** Its files, their bytes and lines, and the folders that hold them, as GetFileSummary added them up. */
   filesTotal: number;
   bytes: number;
@@ -68,6 +74,49 @@ export type RepoLake = {
 const LATEST = 8;
 /** The files changed most kept per repository: Home shows the lake's top five, so ten each is enough. */
 const TOP = 10;
+/** The people read for each repository: the top of the list. The rest are only counted (`peopleTotal`). */
+export const PEOPLE_SHOWN = 8;
+/** "Active" is a commit in this many days. */
+export const ACTIVE_DAYS = 90;
+
+/** How many repositories the lake reads at once. Home starts its reads together; a big lake meant dozens of cold
+ *  reads at the gateway side by side (issue #1260: 44 requests, each about 10 s on a cold server), and the search
+ *  card, which needs none of them, shared the gateway with them. Three at a time keeps the gateway's cold reads
+ *  few and still fills the page as fast as the gateway can read. */
+export const REPOS_AT_ONCE = 3;
+
+/** `f` over `items`, at most `limit` running at once, results in the order of `items`. The one concurrency cap of
+ *  the app (a failure of `f` rejects the whole, as Promise.all does). */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, f: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await f(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
+/** What Home shows: "failed" when the lake could not be listed; "loading" until ListRepositories answers;
+ *  "early" once it has answered with repositories and their reads are still running (the search card, which
+ *  needs only the list, shows now); "board" when every read is done; "welcome" for an empty lake. `listed` is
+ *  the number of repositories ListRepositories gave, null before it answered; `read` is how many the whole
+ *  lake load gave, null while it runs. */
+export type HomeGate = "failed" | "loading" | "early" | "board" | "welcome";
+export function homeGate(s: { failed: boolean; listed: number | null; read: number | null }): HomeGate {
+  if (s.failed) return "failed";
+  if (s.read !== null) return s.read ? "board" : "welcome";
+  return s.listed ? "early" : "loading";
+}
+
+/** The repositories as ListRepositories named them, before any of their reads: what the search card needs
+ *  (the names to point a question at). Every number is empty; `repos` of `homeGate` "early" only. */
+export function listedLake(rs: readonly { repo: string; branch: string }[]): RepoLake[] {
+  return rs.map((r) => ({ repo: r.repo, branch: r.branch, format: "", commit: "", months: [], people: null, filesTotal: 0, bytes: 0, lines: 0, folders: 0, top: [], latest: [] }));
+}
 
 /** ListAuthors' answer as people. */
 export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
@@ -79,6 +128,23 @@ export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
     last: o.lastTime ? plausibleMs(timestampMs(o.lastTime)) : undefined,
     profile: o.profile?.login ? { forge: o.profile.forge, login: o.profile.login, url: o.profile.url, bot: o.profile.bot } : undefined,
   }));
+
+/** A repository's people as two small calls: the top PEOPLE_SHOWN with the total, and the total of those active
+ *  (one author asked for, only `total` read). Null when the lake does not serve ListAuthors. The window starts
+ *  at a day's start so a second visit the same day is the same address, and kept. */
+async function readPeople(repo: string, commit: string, now: number) {
+  const day = 86_400_000;
+  const since = Math.floor((now - ACTIVE_DAYS * day) / day) * day;
+  try {
+    const [page, active] = await Promise.all([
+      listAuthors(repo, commit, "", undefined, undefined, PEOPLE_SHOWN),
+      listAuthors(repo, commit, "", since, undefined, 1),
+    ]);
+    return { page, active };
+  } catch (e) {
+    return unserved(e) ? null : Promise.reject(e);
+  }
+}
 
 /** Reads one repository: HEAD, then its months, people, files summary and latest commits together. `load` follows each read. */
 export async function loadRepoLake(
@@ -98,11 +164,7 @@ export async function loadRepoLake(
     const commit = await step("head", () => commitOf(r.name, "HEAD"));
     const [activity, authors, files, history] = await Promise.all([
       step("months", () => getActivity(r.name, commit, "", "month")),
-      step("people", () =>
-        listAuthors(r.name, commit).catch((e: unknown) =>
-          unserved(e) ? null : Promise.reject(e),
-        ),
-      ),
+      step("people", () => readPeople(r.name, commit, now)),
       step("files", () => getFileSummary(r.name, commit, "", TOP)),
       step("latest", () => listHistory(r.name, commit, "", "", LATEST)),
     ]);
@@ -117,7 +179,8 @@ export async function loadRepoLake(
         })),
         now,
       ),
-      people: authors ? peopleFrom(authors) : null,
+      people: authors ? peopleFrom(authors.page) : null,
+      ...(authors ? { peopleTotal: Number(authors.page.total), peopleActive: Number(authors.active.total) } : {}),
       filesTotal: Number(files.files),
       bytes: Number(files.bytes),
       lines: Number(files.lines),
@@ -152,7 +215,7 @@ export async function loadRepoLake(
       folders: 0,
       top: [],
       latest: [],
-      error: e instanceof Error ? e.message : String(e),
+      error: readError(e),
       ...(unserved(e) ? { outdated: true } : {}),
     };
   }
@@ -211,9 +274,20 @@ export class LakeLoad {
     () => void this.subs.delete(f)
   );
   snapshot = () => this.view;
+  private pending = false;
+  /** The snapshot changes at once; subscribers hear of it at most once per animation frame (a timer where there
+   *  is none), so a burst of reads is one render and the last change is always the one delivered. */
   private set(change: (v: LakeLoadView) => LakeLoadView) {
     this.view = change(this.view);
-    for (const f of this.subs) f();
+    if (this.pending) return;
+    this.pending = true;
+    const flush = () => {
+      this.pending = false;
+      for (const f of this.subs) f();
+    };
+    if (typeof requestAnimationFrame === "function")
+      requestAnimationFrame(flush);
+    else setTimeout(flush, 16);
   }
   private repo(name: string, change: (r: RepoLoad) => RepoLoad) {
     this.set((v) => ({
@@ -267,7 +341,7 @@ export class LakeLoad {
         end,
         done: {
           changes: commitsIn(x.months),
-          people: x.people ? x.people.length : null,
+          people: peopleTotalOf(x),
           files: x.filesTotal,
           error: x.error,
         },
@@ -336,6 +410,38 @@ export function busiest(months: Month[]): Month | undefined {
     undefined,
   );
 }
+
+/** How many author entries a repository has: the gateway's total, else the list it read. Null without people. */
+export const peopleTotalOf = (r: RepoLake): number | null => (r.people ? (r.peopleTotal ?? r.people.length) : null);
+
+/** A count of people over the lake and whether it is exact. Exact when every repository's list is whole (then
+ *  each person is counted once, merged by `peopleOf`) or one repository holds them all. Else it adds the
+ *  repositories' totals, so someone in two repositories is counted in both: say "author entries". */
+export type PeopleCount = { n: number; exact: boolean };
+
+function countPeople(repos: RepoLake[], per: (r: RepoLake) => number, merged: (all: Person[]) => number): PeopleCount | null {
+  const read = repos.filter((r) => r.people);
+  if (!read.length) return null;
+  if (read.every((r) => peopleTotalOf(r) === r.people!.length)) return { n: merged(peopleOf(repos) ?? []), exact: true };
+  return { n: read.reduce((sum, r) => sum + per(r), 0), exact: read.length === 1 };
+}
+
+/** Everyone in the lake: see `PeopleCount`. */
+export const peopleCount = (repos: RepoLake[]): PeopleCount | null =>
+  countPeople(repos, (r) => peopleTotalOf(r) ?? 0, (all) => all.length);
+
+/** Everyone with a commit in the last ACTIVE_DAYS: see `PeopleCount`. */
+export function activeCount(repos: RepoLake[], now = Date.now()): PeopleCount | null {
+  const since = now - ACTIVE_DAYS * 86_400_000;
+  return countPeople(
+    repos,
+    (r) => r.peopleActive ?? (r.people ?? []).filter((p) => (p.last ?? 0) > since).length,
+    (all) => all.filter((p) => (p.last ?? 0) > since).length,
+  );
+}
+
+/** A people count in words: "12 people", or "40 author entries" when it adds repositories up. */
+export const peopleText = (c: PeopleCount): string => (c.exact ? plural(c.n, "person", "people") : plural(c.n, "author entry", "author entries"));
 
 /** Everyone across the repositories, most commits first. Null when no repository has its people. */
 export function peopleOf(repos: RepoLake[]): Person[] | null {
@@ -462,7 +568,7 @@ export function spanOf(repos: RepoLake[]): {
 export type LakeTotals = {
   repos: number;
   changes: number;
-  people: number | null;
+  people: PeopleCount | null;
   files: number;
   size: number;
   first?: number;
@@ -470,12 +576,12 @@ export type LakeTotals = {
   lastBy?: string;
 };
 
-/** The lake's totals. `people` counts each person once across the repositories. */
+/** The lake's totals. `people` counts each person once across the repositories when it can (`PeopleCount`). */
 export function totalsOf(repos: RepoLake[]): LakeTotals {
   return {
     repos: repos.length,
     changes: repos.reduce((n, r) => n + commitsIn(r.months), 0),
-    people: peopleOf(repos)?.length ?? null,
+    people: peopleCount(repos),
     files: repos.reduce((n, r) => n + r.filesTotal, 0),
     size: repos.reduce((n, r) => n + r.bytes, 0),
     ...spanOf(repos),
@@ -487,7 +593,7 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
 export function lakeLine(t: LakeTotals): string {
   return [
     plural(t.repos, "repository", "repositories"),
-    `${plural(t.changes, "change")}${t.people !== null ? ` by ${plural(t.people, "person", "people")}` : ""}${t.first ? ` since ${dayText(t.first)}` : ""}`,
+    `${plural(t.changes, "change")}${t.people ? ` by ${peopleText(t.people)}` : ""}${t.first ? ` since ${dayText(t.first)}` : ""}`,
     t.last ? `last change ${dayText(t.last)}${t.lastBy ? ` by ${t.lastBy}` : ""}` : "",
   ]
     .filter(Boolean)
@@ -609,5 +715,16 @@ export function repoLineOf(r: Repository): RepoLine {
             : "The lake holds no snapshot of it yet: its first sync has not finished.",
           unread: true,
         }),
+  };
+}
+
+/** The questions' context and the repository Query opens at, from the lake: the repository changed last, the
+ *  year of its last change and its busiest file. */
+export function lakeContext(lake: RepoLake[]): { at: string; ctx: QuestionContext } {
+  const last = latestOf(lake, 1)[0];
+  const hot = hotSpotsOf(lake, 1)[0];
+  return {
+    at: last?.repo ?? lake[0]?.repo ?? "",
+    ctx: { year: new Date(last?.time || Date.now()).getUTCFullYear(), hot: hot ? { repo: hot.repo, path: hot.path } : undefined },
   };
 }

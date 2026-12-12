@@ -63,3 +63,24 @@ route, service or screen.
   invite's role, and revoking a role (`ungrant`) only finds grant entries, so that join role
   cannot be revoked. Roles are additive, so a scoped grant cannot narrow a member who joined by
   invite. This already behaved this way before this change; it needs its own design.
+
+## Addendum: a scoped tasks.write caller could clear a task's repository (issue #1326, 2026-12-09)
+
+Found in the confirm review of #1249 (2026-12-09). Source: the review of
+`Authorize` / `scopedForTask` in `src/identity/authorize.go` against UpdateTask.
+
+- A scoped `tasks.write` caller could send UpdateTask with `update_mask` naming `repository_id`
+  and an empty value. The task it names is in scope, so the check passed, and the task then lost
+  its repository, which moves it out of every scope. The nested `task.repository_id` was checked
+  but, unlike AddTask's `repository_id`, not pinned to the resolved id.
+- Decided: for a scoped caller `scopedForTask` gives no scoped role when the mask names
+  `repository_id` with an empty value (PermissionDenied), so only a network-wide writer may
+  clear a repository. A non-empty `task.repository_id` is checked like any named repository and
+  pinned to its resolved id by one helper (`pinRepository`), shared with AddTask.
+- Built: `src/identity/authorize.go` (`maskNames`, `nestedMsg`, `pinRepository`),
+  `TestScopedUpdateTaskRepositoryID`; RFC 0047 and ADR 0066 carry the same note.
+- Proven (2026-12-09, Mac): `Authorize` over all 153 rpcs for six callers (reader, tasks
+  writer, source writer, runs holder, admin, scoped tasks writer) and four request shapes
+  (empty, task id, clear repository, set repository), on main and on this branch: 3672 rows,
+  one differs. UpdateTask for a scoped tasks writer clearing the repository goes allow to deny.
+  Nothing goes from deny to allow. The table is a throwaway run, not committed.

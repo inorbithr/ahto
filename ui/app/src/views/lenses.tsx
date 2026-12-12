@@ -26,6 +26,7 @@ import { formatCode, monthOf, OVERVIEW_TABS, overviewTabAt, overviewTabHref, wit
 import { bytesText, dayText, num, plural } from "../format.ts";
 import {
   Avatar,
+  CommitRow,
   GRID,
   HOVER_PANEL,
   Note,
@@ -186,7 +187,7 @@ export function Frame({
       <div className="bg-background top-0 z-10 shrink-0 sm:sticky">
       <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
         <a
-          className="text-muted-foreground hover:text-foreground"
+          className="hit text-muted-foreground hover:text-foreground"
           data-crumb-root
           title={`The whole of ${here.repo}`}
           href={formatCode({ view: LENS_VIEW[lens] ?? "overview", repo: here.repo, ref: here.ref || "HEAD", path: "" })}
@@ -197,7 +198,7 @@ export function Frame({
           <span key={i} className="text-muted-foreground contents">
             <span>/</span>
             <a
-              className="hover:text-foreground"
+              className="hit hover:text-foreground"
               href={formatCode({
                 view: LENS_VIEW[lens] ?? "overview",
                 repo: here.repo,
@@ -213,7 +214,7 @@ export function Frame({
         <span>{lens}</span>
         {badge}
         {meta ? (
-          <span className="text-muted-foreground ml-auto min-w-0 truncate">
+          <span className="text-muted-foreground min-w-0 truncate max-sm:basis-full max-sm:text-[11.5px] sm:ml-auto">
             {meta}
           </span>
         ) : null}
@@ -870,7 +871,7 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
               return (
                 <tr key={f.path}>
                   <td className={cn(GRID.td, GRID.mono, "truncate")}>
-                    <a href={blobHref(here, f.path)} className="hover:underline" title={f.path}>
+                    <a href={blobHref(here, f.path)} className="hit-lg hover:underline" title={f.path}>
                       <span className="text-muted-foreground">{f.path.slice(0, cutAt)}</span>
                       {f.path.slice(cutAt)}
                     </a>
@@ -937,18 +938,22 @@ function CommitList({
           ) : (
             <ul className="max-h-[520px] overflow-auto">
               {rows.map((c) => (
-                <li key={c.commit} className="flex items-start gap-3 border-t px-3.5 py-2.5">
-                  <Avatar name={c.author} />
-                  <div className="min-w-0 flex-1">
-                    <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
-                      {c.subject}
-                    </a>
-                    <div className="text-muted-foreground flex min-w-0 items-baseline font-mono text-[11.5px] whitespace-pre">
+                <CommitRow
+                  key={c.commit}
+                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                  subject={c.subject}
+                  author={c.author}
+                  title={c.subject}
+                  className="items-start gap-3 border-t px-3.5 py-2.5"
+                  subjectClassName="line-clamp-1 text-[13px] hover:underline"
+                  metaClassName="items-baseline font-mono text-[11.5px] whitespace-pre"
+                  meta={
+                    <>
                       {c.commit.slice(0, 7)} · {dayText(c.time)} · <PersonName name={c.author} at={here.repo} className="min-w-0" />
                       {c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
-                    </div>
-                  </div>
-                </li>
+                    </>
+                  }
+                />
               ))}
             </ul>
           )}
@@ -1089,18 +1094,22 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
         ) : (
           <ul className="space-y-3">
             {mine.slice(0, 5).map((c) => (
-              <li key={c.commit} className="flex items-start gap-2.5">
-                <Avatar name={c.author} size={20} />
-                <div className="min-w-0 flex-1">
-                  <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-2 text-[13px] leading-snug hover:underline">
-                    {c.subject}
-                  </a>
-                  <div className="text-muted-foreground mt-0.5 flex min-w-0 items-baseline text-[11.5px] whitespace-pre">
+              <CommitRow
+                key={c.commit}
+                href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                subject={c.subject}
+                author={c.author}
+                size={20}
+                className="items-start gap-2.5"
+                subjectClassName="line-clamp-2 text-[13px] leading-snug hover:underline"
+                metaClassName="items-baseline text-[11.5px] whitespace-pre"
+                meta={
+                  <>
                     <span className="font-mono">{c.commit.slice(0, 7)}</span> · <PersonName name={c.author} at={here.repo} className="min-w-0" /> · {dayText(c.time)}
                     {c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
-                  </div>
-                </div>
-              </li>
+                  </>
+                }
+              />
             ))}
           </ul>
         )}
@@ -1162,7 +1171,7 @@ export function People({
     );
   const top = authors[0].commits || 1;
   return (
-    <ul className="space-y-1.5 text-[12.5px]">
+    <ul className="space-y-2 text-[12.5px]">
       {authors.slice(0, max).map((o, i) => (
         <li key={`${o.name}\u0000${i}`} className="flex items-center gap-3">
           <PersonName {...o} at={here.repo} className="w-32 shrink-0" />

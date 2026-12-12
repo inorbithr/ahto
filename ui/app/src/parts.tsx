@@ -3,16 +3,17 @@
 // button is a plain one (the sdk's Button is not used here).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
-import { Check, Copy, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, TriangleAlert, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
-import { sqlHref, withQuery } from "./code-route.ts";
+import { splitCommitIds, sqlHref, withQuery } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
-import { serverText, unserved } from "./api.ts";
+import { cueName, cueSides } from "./scroll-cue.ts";
+import { unserved, userError } from "./api.ts";
 import { createPortal } from "react-dom";
-import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ElementType, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
  *  inspector (views/workbench.tsx); a page whose actions live in the inspector shows it inline below that. */
@@ -81,13 +82,71 @@ export function useKeepInView<T extends HTMLElement = HTMLDivElement>(selector: 
     fit();
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     ro?.observe(b);
-    if (ro && b.firstElementChild) ro.observe(b.firstElementChild);
+    // Sideways, the items themselves change width (a count arrives in a tab), and the box does not: watch each.
+    if (ro) for (const c of axis === "x" ? [...b.children].slice(0, 64) : [b.firstElementChild]) c && ro.observe(c);
     return () => {
       ro?.disconnect();
       for (const w of ways) b.removeEventListener(w, hold);
     };
   }, [b, selector, axis, key]);
   return setBox;
+}
+
+/** A row or a table that scrolls sideways, with the one cue that it does (#1478): the edge that has more content past
+ *  it fades out (`.scroll-cue` in styles.css, a mask, so it needs no colour and takes no click or Tab stop), and the
+ *  fade goes when that edge is reached. It follows scrolling, a resize and a change of content. `keep` is a selector for
+ *  the current tab or pane; it is kept in view (`useKeepInView`) on load and when `active` changes, so it is never the
+ *  one that is hidden. Give it the scroller's own classes except the overflow; `as` is the element ("nav", "ul"). */
+export function ScrollStrip<T extends ElementType = "div">({
+  as,
+  keep,
+  active = "",
+  className,
+  children,
+  ...rest
+}: { as?: T; keep?: string; active?: string } & Omit<ComponentProps<T>, "as" | "keep" | "active">) {
+  const Tag: ElementType = as ?? "div";
+  const place = useKeepInView<HTMLElement>(keep ?? ":not(*)", "x", active);
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const ref = useCallback(
+    (e: HTMLElement | null) => {
+      place(e);
+      setEl(e);
+    },
+    [place],
+  );
+  useEffect(() => {
+    if (!el) return;
+    const read = () => {
+      const name = cueName(cueSides(el.scrollLeft, el.scrollWidth, el.clientWidth, getComputedStyle(el).direction === "rtl"));
+      if (name) el.dataset.cue = name;
+      else delete el.dataset.cue;
+    };
+    el.addEventListener("scroll", read, { passive: true });
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    // The row's own size and each child's: a child that is added, removed or resized (a count arriving in a tab) moves
+    // the edge. The effect keys on the element, not on `children` (a new object on every render of the parent, which
+    // would subscribe again each time); a MutationObserver on the child list watches the children instead.
+    const watch = () => {
+      ro?.disconnect();
+      ro?.observe(el);
+      for (const c of el.children) ro?.observe(c);
+      read();
+    };
+    watch();
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(watch);
+    mo?.observe(el, { childList: true });
+    return () => {
+      el.removeEventListener("scroll", read);
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [el]);
+  return (
+    <Tag ref={ref} className={cn("scroll-cue relative overflow-x-auto", className)} {...rest}>
+      {children}
+    </Tag>
+  );
 }
 
 /** A popover's closing: a press outside the returned box, Escape, or moving to another page closes it. */
@@ -323,19 +382,20 @@ export function Switch({
   on: boolean;
   label: string;
   onChange?: (v: boolean) => void;
-  /** The 32 by 18 track of Simple mode's Developer pill. */
+  /** The 36 by 24 track of Simple mode's Developer pill (24 px high: WCAG 2.5.8). */
   small?: boolean;
 }) {
   const knob = (
     <span
       className={cn(
         "bg-background absolute top-0.5 rounded-full shadow transition-all",
-        small ? "size-3.5" : "size-5",
-        on ? (small ? "left-[15px]" : "left-[18px]") : "left-0.5",
+        small ? "size-[18px]" : "size-5",
+        small ? "top-[3px]" : "top-0.5",
+        on ? (small ? "left-[15px]" : "left-[18px]") : small ? "left-[3px]" : "left-0.5",
       )}
     />
   );
-  const cls = cn("relative inline-block shrink-0 rounded-full transition-colors", small ? "h-[18px] w-8" : "h-6 w-10", on ? "bg-foreground" : "bg-muted border");
+  const cls = cn("relative inline-block shrink-0 rounded-full transition-colors", small ? "h-6 w-9" : "h-6 w-10", on ? "bg-foreground" : "bg-muted border");
   // No label: a picture of a switch inside a control that is the switch.
   if (!label)
     return (
@@ -438,6 +498,18 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
   );
 }
 
+/** The muted link with an arrow at the top of a detail page, back to its list ("Functions", "Agent runs"). It has the
+ *  shared `hit` area (24 px to tap): every page puts it at the top of a column with a 12 px or larger gap, so the next
+ *  target is 24 px or more from it. */
+export function Back({ href, text }: { href: string; text: string }) {
+  return (
+    <a href={href} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
+      <ArrowLeft className="size-3.5" />
+      {text}
+    </a>
+  );
+}
+
 /** A page's empty, loading or error line. */
 export const Note = ({ children }: { children: ReactNode }) => <div className="text-muted-foreground px-4 py-10 text-center text-[13px]">{children}</div>;
 
@@ -509,15 +581,12 @@ export function Panel({
   return (
     <section className={cn("bg-card text-card-foreground min-w-0 overflow-hidden rounded-xl border", className)}>
       {title ? (
-        <header className="flex items-baseline justify-between gap-3 px-3.5 pt-3 pb-1.5">
-          <h2 className="shrink-0 text-[13px] font-semibold">{title}</h2>
+        <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3.5 pt-3 pb-1.5">
+          <h2 className="text-[13px] font-semibold">{title}</h2>
           {description || aside ? (
             <div className="text-muted-foreground flex min-w-0 items-baseline gap-2 text-[12px]">
-              {description ? (
-                <span className="truncate" title={typeof description === "string" ? description : undefined}>
-                  {description}
-                </span>
-              ) : null}
+              {/* the title stays whole; when the note does not fit beside it, the note drops under it and wraps */}
+              {description ? <span className="min-w-0">{description}</span> : null}
               {aside}
             </div>
           ) : null}
@@ -586,8 +655,21 @@ export class PageBoundary extends Component<{ children: ReactNode; at?: string }
   }
 }
 
-/** A failure as a card: a title, what to do, the raw text folded under Details with a copy button, and
- *  one action. Pages and reads that fail show this, so every failure in ahto looks the same. */
+/** A line of text in which a full commit id shows as 12 characters (`shortRef`), the whole id in its title. */
+export function IdText({ text }: { text: string }) {
+  return splitCommitIds(text).map((w, i) =>
+    w.id ? (
+      <span key={i} className="font-mono" title={w.id}>
+        {w.text}
+      </span>
+    ) : (
+      w.text
+    ),
+  );
+}
+
+/** A failure as a card: a title, what to do (it wraps, and a full commit id in it shows as 12 characters with the whole id in a
+ *  title), the raw text folded under Details with a copy button, and one action. Pages and reads that fail show this, so every failure in ahto looks the same. */
 export function ErrorCard({
   title,
   text,
@@ -608,7 +690,9 @@ export function ErrorCard({
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-foreground text-[14px] font-medium">{title}</div>
-        <p className="text-muted-foreground mt-1 max-w-[70ch] text-[12.5px] leading-relaxed">{text}</p>
+        <p className="text-muted-foreground mt-1 max-w-[70ch] text-[12.5px] leading-relaxed [overflow-wrap:anywhere]">
+          {typeof text === "string" ? <IdText text={text} /> : text}
+        </p>
         {detail ? (
           <details className="mt-3">
             <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-[12px] select-none">Details</summary>
@@ -630,17 +714,16 @@ export function ErrorCard({
   );
 }
 
-/** A read that failed, the same on every page: what did not answer as the title, what to do, the gateway's
- *  own text under Details, and Try again when the read can be repeated. A route this gateway does not serve
- *  (unserved) has nothing to try again: it needs a newer ahto. */
+/** A read that failed, the same on every page: what did not answer as the title, then one line (userError: the
+ *  gateway's own line when a person can act on it, a short message when it is the gateway's trouble; the raw
+ *  text never shows, it goes to console.debug), and Try again when the read can be repeated. A route this
+ *  gateway does not serve (unserved) has nothing to try again: it needs a newer ahto. */
 export function ReadFailed({ title, error, retry, className }: { title: string; error: unknown; retry?: () => void; className?: string }) {
   const none = unserved(error);
-  const text = none
-    ? "This gateway does not serve it yet. Update ahto, then open the page again."
-    : retry
-      ? "Try again. If it keeps failing, Details has what the gateway said."
-      : "Open the page again. If it keeps failing, Details has what the gateway said.";
-  return <ErrorCard title={title} text={text} detail={serverText(error)} action={retry && !none ? "Try again" : undefined} onAction={retry} className={className} />;
+  const u = userError(error);
+  if (u.detail) console.debug("[ahto] read failed:", u.detail);
+  const text = none ? "This gateway does not serve it yet. Update ahto, then open the page again." : u.text;
+  return <ErrorCard title={title} text={text} action={retry && !none ? "Try again" : undefined} onAction={retry} className={className} />;
 }
 
 /** Avatar tones, picked by name so a person keeps theirs everywhere. */
@@ -657,6 +740,65 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
     >
       {initials(name)}
     </span>
+  );
+}
+
+/**
+ * One commit in a list: the author's avatar, the subject as a link, and a meta line under it (a short id, a
+ * `PersonName`, a date). The caller gives the row's own classes (`className`, `subjectClassName`, `metaClassName`),
+ * since the lists differ in spacing and type size; `after` sits at the row's end (the id chip of the history).
+ */
+export function CommitRow({
+  href,
+  subject,
+  author,
+  size,
+  title,
+  className,
+  subjectClassName,
+  metaClassName,
+  meta,
+  after,
+}: {
+  href: string;
+  subject: ReactNode;
+  author: string;
+  size?: number;
+  title?: string;
+  className: string;
+  subjectClassName: string;
+  metaClassName: string;
+  meta: ReactNode;
+  after?: ReactNode;
+}) {
+  return (
+    <li className={cn("flex", className)}>
+      <Avatar name={author} size={size} />
+      <div className="min-w-0 flex-1">
+        <a href={href} className={subjectClassName} title={title}>
+          {subject}
+        </a>
+        <div className={cn("text-muted-foreground mt-2 flex min-w-0", metaClassName)}>{meta}</div>
+      </div>
+      {after}
+    </li>
+  );
+}
+
+/**
+ * One commit in a narrow panel (the inspector's "Its life", the selection bar's Blame): a coloured dot, the subject
+ * and a meta line, the two lines together one link to the commit. Not a `CommitRow`: no avatar, and the meta is text
+ * inside the link, so a `PersonName` button cannot go in it. `meta` is the caller's text and its short id.
+ */
+export function CommitDotRow({ href, title, dot, subject, meta }: { href: string; title?: string; dot: string; subject: ReactNode; meta: ReactNode }) {
+  return (
+    <li className="grid grid-cols-[14px_1fr] gap-x-1.5">
+      <span className="mt-[5px] size-2 rounded-full" style={{ background: dot }} />
+      <a href={href} className="min-w-0 hover:underline" title={title}>
+        <span className="block truncate text-[13px] font-medium">{subject}</span>
+        <span className="text-muted-foreground block truncate text-[11.5px]">{meta}</span>
+      </a>
+    </li>
   );
 }
 
@@ -704,7 +846,7 @@ export function PersonName({ name, names, profile, className, at, commits, first
           else show("pinned");
         }}
         className={cn(
-          "focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
+          "hit focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
           nameless && !profile && "text-muted-foreground italic",
         )}
       >
@@ -812,7 +954,7 @@ export function TabNav({
   line?: boolean;
 }) {
   return (
-    <nav aria-label={label} className={cn("flex shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]", line && TAB_LINE, className)}>
+    <ScrollStrip as="nav" aria-label={label} keep='[aria-current="page"]' active={current} className={cn("flex shrink-0 items-end gap-1 overflow-y-hidden [scrollbar-width:none]", line && TAB_LINE, className)}>
       {tabs.map((t) => (
         <a key={t.key} href={t.href} aria-current={t.key === current ? "page" : undefined} className={tabClass(t.key === current, true)}>
           {t.icon}
@@ -820,7 +962,7 @@ export function TabNav({
           {t.count !== undefined ? <span className="text-muted-foreground font-mono text-[11.5px] font-normal tabular-nums">{num(t.count)}</span> : null}
         </a>
       ))}
-    </nav>
+    </ScrollStrip>
   );
 }
 
@@ -853,7 +995,7 @@ export function Seg<T extends string>({
           onClick={() => onChange(v)}
           className={cn(
             "whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-            small ? "h-[18px] min-w-[18px] rounded-[5px] px-1 font-mono text-[10.5px] font-medium" : "h-7 rounded-md px-3 text-[12.5px]",
+            small ? "h-6 min-w-6 rounded-[5px] px-1 font-mono text-[10.5px] font-medium" : "h-7 rounded-md px-3 text-[12.5px]",
             value === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground enabled:hover:text-foreground",
           )}
         >

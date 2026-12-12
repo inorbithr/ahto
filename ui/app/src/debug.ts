@@ -974,6 +974,8 @@ export type AgentRun = {
   output_tokens?: string | number;
   cached_tokens?: string | number;
   cost_usd?: number;
+  /** Whether the gateway knows the price (RFC 0030 part D). A gateway before it sends no such field. */
+  cost_known?: boolean;
   turns?: number;
   /** The tool calls the run made and how many failed, set when it ends. An older gateway sends neither, and
    *  0 means none or not reported. */
@@ -984,8 +986,9 @@ export type AgentRun = {
 export type RunEvent = { run_id: string; seq: string; time: string | null; kind: string; from: string; to: string; peer: string; text: string };
 export type RunFilter = { agent?: string; peer?: string; states?: string[]; page_size?: number; page_token?: string };
 
-/** The states in the order a run moves through them; the last three are ends. */
-export const RUN_STATES = ["queued", "assigned", "running", "finished", "failed", "lost"] as const;
+/** The states in the order a run moves through them; the last four are ends. `cancelled` is CancelRun's end
+ *  (src/runs: Cancelled), which keeps what the run had. */
+export const RUN_STATES = ["queued", "assigned", "running", "finished", "failed", "lost", "cancelled"] as const;
 /** The agents a run can name (proto/ahto/agent/v1/agent.proto). */
 export const RUN_AGENTS = ["claude", "codex", "grok", "mistral", "ollama"] as const;
 /** The exit code the gateway writes when a run ended with no exit status (src/runs: NoExitCode). */
@@ -1092,6 +1095,14 @@ export function indentJSON(s: string, cut = false): string {
 /** Whether a run can still change: queued, assigned or running. */
 export const runOpen = (r: Pick<AgentRun, "state">) => r.state === "queued" || r.state === "assigned" || r.state === "running";
 
+/** The run views in the address (`state`): every run, the ones that can still change, or one end. The ends come
+ *  from RUN_STATES and are worded by `runStateText`, so a new end state shows here with no second list. */
+export const RUN_VIEWS: [string, string][] = [
+  ["", "All"],
+  ["open", "Open"],
+  ...RUN_STATES.slice(3).map((s): [string, string] => [s, runStateText(s)[0]]),
+];
+
 /** What a run's state means to a person, as [label, tone]. */
 export function runStateText(state: string): [string, "muted" | "info" | "warn" | "live" | "bad"] {
   switch (state) {
@@ -1107,6 +1118,8 @@ export function runStateText(state: string): [string, "muted" | "info" | "warn" 
       return ["Failed", "bad"];
     case "lost":
       return ["Lost", "warn"];
+    case "cancelled":
+      return ["Cancelled", "muted"];
     default:
       return [state || "unknown", "muted"];
   }
@@ -1118,6 +1131,7 @@ export function exitText(r: Pick<AgentRun, "state" | "exit_code">): [string, str
   const c = r.exit_code;
   if (c === undefined || c === null) {
     if (r.state === "lost") return ["—", "None: the run was lost before it ended."];
+    if (r.state === "cancelled") return ["—", "None: the run was cancelled before it ended."];
     return runOpen(r) ? ["", "Not ended yet."] : ["—", "No exit code was recorded."];
   }
   if (c === NO_EXIT) return ["none", "No exit status: the agent talks HTTP, never started a program, or was stopped first."];
@@ -1273,9 +1287,12 @@ export const int = (s: string | number | null | undefined) => {
 
 /** What a run used, or null when it reported nothing: a run still open, a run made before the gateway kept
  *  usage, or an agent that sends none. */
-export type RunUsage = { input: number; output: number; cached: number; cost: number; turns: number; tools: number; failed: number };
+export type RunUsage = { input: number; output: number; cached: number; cost: number; costKnown: boolean; turns: number; tools: number; failed: number };
+/** The one rule for whether a run's price is known: the gateway says so with cost_known; a gateway or a row
+ *  without the field reads known only when it carries a cost above 0, so a 0 never passes for a price. */
+export const runCostKnown = (r: AgentRun): boolean => (typeof r.cost_known === "boolean" ? r.cost_known : int(r.cost_usd) > 0);
 export const runUsage = (r: AgentRun): RunUsage | null => {
-  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), turns: int(r.turns), tools: int(r.tool_calls), failed: int(r.failed_tool_calls) };
+  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), costKnown: runCostKnown(r), turns: int(r.turns), tools: int(r.tool_calls), failed: int(r.failed_tool_calls) };
   return u.input || u.output || u.cached || u.cost || u.turns || u.tools || u.failed ? u : null;
 };
 
@@ -1285,6 +1302,10 @@ export const toolsText = (u: RunUsage | null): { text: string; failed: string } 
 
 /** A cost in US dollars: cents, or four places under a cent so a cheap run does not read as $0.00. */
 export const usdText = (usd: number) => `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;
+
+/** A run's cost for a cell: the dollars when the price is known, else "cost unknown" (never "$0.00"). */
+export const costText = (u: RunUsage): { text: string; known: boolean } =>
+  u.costKnown ? { text: usdText(u.cost), known: true } : { text: "cost unknown", known: false };
 
 /** An RFC 3339 time in microseconds since the epoch, keeping the fraction Date.parse drops past the
  *  millisecond. NaN when it does not parse. */
@@ -1572,11 +1593,16 @@ export function severityTone(s: string): "muted" | "info" | "warn" | "bad" {
 }
 
 /** A failed read as people read it: a title, what to do, and the gateway's own text kept for Details.
+ *  `shown` is the hook's `error`; `held` is its `detail` (api.ts userError): for an internal or unavailable failure
+ *  `shown` is only a short line, so the patterns below match the server's text in `held` when there is one.
  *  The store cases follow src/debug/service.go, which answers UNAVAILABLE with "the debug store is not open"
  *  and, when opening failed, the reason ("the next call tries again: …"); the gateway opens the store again on
  *  the next call, so Try again is the way back. DuckDB names the process that holds its lock. */
-export function readFailure(error: string): { title: string; text: string; detail: string } {
-  const detail = serverText(error);
+export function readFailure(shown: string, held = ""): { title: string; text: string; detail: string } {
+  const error = held || shown;
+  // `held` is text the page must not show (it goes to the console); only a line the page may already show goes under Details.
+  const detail = held ? "" : serverText(shown);
+  const where = held ? "The console" : "Details";
   if (unserved(error))
     return { title: "This gateway has no Debugger", text: "Start it from a build of ahto that has the Debugger.", detail };
   if (/conflicting lock|another process holds it/i.test(error)) {
@@ -1589,29 +1615,35 @@ export function readFailure(error: string): { title: string; text: string; detai
   }
   if (/debug store is not open/i.test(error))
     return /next call tries again: |opens it: /.test(error)
-      ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then try again.", detail }
+      ? { title: "The Debugger's store could not open", text: `${where} has the reason. Fix it, then try again.`, detail }
       : { title: "The Debugger's store is not open", text: "Only ahto serve opens it. Start this gateway with ahto serve.", detail };
-  return { title: "Could not read from the Debugger", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+  return { title: "Could not read from the Debugger", text: `The gateway answered with an error. Try again. ${where} has its text.`, detail };
 }
 
 /** A failed run read as people read it, in readFailure's shape. The cases follow src/agent (refuse and table)
  *  and src/identity/authorize.go, where the agent service is for admins only. */
-export function runFailure(error: string): { title: string; text: string; detail: string } {
-  const detail = serverText(error);
+export function runFailure(shown: string, held = ""): { title: string; text: string; detail: string } {
+  const error = held || shown;
+  // `held` is text the page must not show (it goes to the console); only a line the page may already show goes under Details.
+  const detail = held ? "" : serverText(shown);
+  const where = held ? "The console" : "Details";
   if (unserved(error)) return { title: "This gateway keeps no agent runs", text: "Start it from a build of ahto that runs agents.", detail };
   if (/keeps no run table/i.test(error))
     return { title: "Runs are kept by ahto serve", text: "This gateway keeps no run table. Start it with ahto serve; runs started after that show here.", detail };
-  if (/run table is not open/i.test(error)) return { title: "The run table could not open", text: "Details has the reason. Fix it, then try again.", detail };
+  if (/run table is not open/i.test(error)) return { title: "The run table could not open", text: `${where} has the reason. Fix it, then try again.`, detail };
   if (/agents run on the owner's machine only|agents are off while/i.test(error))
     return { title: "Agents are off on this gateway", text: "Agents run only on a gateway that is not public and takes no remote clients.", detail };
   if (/no grant of yours allows this call/i.test(error))
     return { title: "Runs are for admins", text: "Only an admin of this gateway can read agent runs. Sign in as one.", detail };
-  return { title: "Could not read the runs", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+  return { title: "Could not read the runs", text: `The gateway answered with an error. Try again. ${where} has its text.`, detail };
 }
 
 /** A failed read of the agent session log, in readFailure's shape. The cases follow src/debug/agent.go. */
-export function agentFailure(error: string): { title: string; text: string; detail: string } {
-  const detail = serverText(error);
+export function agentFailure(shown: string, held = ""): { title: string; text: string; detail: string } {
+  const error = held || shown;
+  // `held` is text the page must not show (it goes to the console); only a line the page may already show goes under Details.
+  const detail = held ? "" : serverText(shown);
+  const where = held ? "The console" : "Details";
   if (unserved(error)) return { title: "This gateway keeps no agent log", text: "Start it from a build of ahto that logs agent calls.", detail };
   if (/this gateway is public/i.test(error))
     return { title: "The agent log is off on a public gateway", text: "It is kept only on a gateway that listens on this machine.", detail };
@@ -1619,7 +1651,7 @@ export function agentFailure(error: string): { title: string; text: string; deta
     return { title: "The agent log is off while remote clients are allowed", text: "Turn off protocol.allow_remote to keep it.", detail };
   if (/is not in the log|keeps no agent sessions/i.test(error))
     return { title: "This session is no longer in the log", text: "The log is kept in memory: a restart, or newer sessions past the limit, drop it.", detail };
-  return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+  return { title: "Could not read the agent log", text: `The gateway answered with an error. Try again. ${where} has its text.`, detail };
 }
 
 /** A Go line without its comments and with its strings and runes emptied, so their braces and names are not read. */

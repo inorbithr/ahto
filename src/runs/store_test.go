@@ -76,6 +76,8 @@ func runIn(t testing.TB, st *Store, s State) Run {
 	}
 	r = ok(st.Start(ctx, r.ID, "p1", time.Minute))
 	switch s {
+	case Cancelled:
+		r = ok(st.Transition(ctx, r.ID, Change{From: Running, To: Cancelled, Peer: "p1", Reason: "asked"}))
 	case Finished:
 		r = ok(st.Finish(ctx, r.ID, "p1", 0))
 	case Failed:
@@ -462,6 +464,55 @@ func TestRunStartedBy(t *testing.T) {
 	for id, want := range map[string]string{by.ID: "p-alice", none.ID: ""} {
 		if r, err := st.Get(t.Context(), id); err != nil || r.StartedBy != want {
 			t.Errorf("run %s started_by %q %v; want %q", id, r.StartedBy, err, want)
+		}
+	}
+}
+
+// Cancelled is final: a queued, assigned or running run moves to it, and nothing leaves it.
+func TestCancelledIsFinal(t *testing.T) {
+	if !Cancelled.Final() || Cancelled.Live() || !Cancelled.Valid() {
+		t.Fatalf("cancelled: final %v live %v valid %v", Cancelled.Final(), Cancelled.Live(), Cancelled.Valid())
+	}
+	for _, from := range []State{Queued, Assigned, Running} {
+		if !Allowed(from, Cancelled) {
+			t.Errorf("%s to cancelled is not allowed", from)
+		}
+	}
+	for _, to := range States {
+		if Allowed(Cancelled, to) {
+			t.Errorf("cancelled to %s is allowed", to)
+		}
+	}
+	st, _ := openStore(t)
+	r := runIn(t, st, Cancelled)
+	if r.State != Cancelled || r.EndedAt.IsZero() || !r.LeaseUntil.IsZero() {
+		t.Fatalf("cancelled run %+v", r)
+	}
+	if _, err := st.Prune(t.Context(), r.EndedAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Get(t.Context(), r.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a cancelled run is pruned like a final one: %v", err)
+	}
+}
+
+// The row keeps whether the cost is a price: 0 with CostKnown false reads back unknown, a
+// price reads back known, on Get and on List.
+func TestUsageCostKnownStored(t *testing.T) {
+	st, _ := openStore(t)
+	ctx, ok := t.Context(), must[Run](t)
+	for name, u := range map[string]Usage{
+		"unknown": {InputTokens: 5, Turns: 1},
+		"known":   {InputTokens: 5, CostUSD: 0.02, CostKnown: true, Turns: 1},
+		"free":    {InputTokens: 5, CostKnown: true}, // a real price of 0 stays known
+	} {
+		r := ok(st.Create(ctx, New{Agent: name, BaseCommit: "abc"}))
+		r = ok(st.Assign(ctx, r.ID, "p1", time.Minute))
+		r = ok(st.Start(ctx, r.ID, "p1", time.Minute))
+		r = ok(st.Transition(ctx, r.ID, Change{From: Running, To: Finished, Peer: "p1", Usage: &u}))
+		got := ok(st.Get(ctx, r.ID))
+		if got.Usage.CostKnown != u.CostKnown || got.Usage.CostUSD != u.CostUSD {
+			t.Errorf("%s: row reads %+v, want %+v", name, got.Usage, u)
 		}
 	}
 }

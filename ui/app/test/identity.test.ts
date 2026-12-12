@@ -312,3 +312,34 @@ test("an expired, used or revoked invite, and a lapsed challenge, each get their
   assert.match(signInError(gw("the challenge has expired")), /took too long/);
   assert.match(signInError(new DOMException("x", "NotAllowedError")), /cancelled or timed out/, "a cancelled Face ID is its own line");
 });
+
+test("an invite opened on a foreign origin runs no ceremony: the gateway answers no rp_id, and the page says where to open the link", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const store = new Map<string, string>();
+  const sent: string[] = [];
+  let created = 0;
+  g.location = { hostname: "localhost" };
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { credentials: { create: async () => void created++ } } });
+  g.fetch = async (url: string) => {
+    sent.push(String(url));
+    return new Response(JSON.stringify({ nonce: b64(new Uint8Array(8)), rp_id: "", attestation_required: false }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    await assert.rejects(joinWithInvite(TOKEN, "Safari on iOS"), (e: unknown) => {
+      assert.match(signInError(e), /not on the gateway's own address.*Open the link at the address the gateway itself serves/);
+      return true;
+    });
+    assert.equal(created, 0, "no passkey is made");
+    assert.deepEqual(sent, ["/api/v1/identity/signin/challenge"], "the invite is never sent");
+    assert.equal(store.get("ahto.passkey"), undefined);
+  } finally {
+    for (const k of ["location", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});

@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"math"
 	"net"
@@ -14,37 +13,41 @@ import (
 	"sync/atomic"
 	"time"
 
+	yaml "go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
-	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/keyrule"
 )
 
 // Headers of idempotent requests (atlas/rfc/0032).
 const (
 	// HeaderIdempotencyKey names one write a client may send again: the gateway runs it
 	// once and answers a repeat with the first answer.
-	HeaderIdempotencyKey = "Idempotency-Key"
+	HeaderIdempotencyKey = keyrule.HeaderIdempotencyKey
 	// HeaderIdempotencyReplayed is "true" on an answer given again for a repeated key.
-	HeaderIdempotencyReplayed = "Idempotency-Replayed"
+	HeaderIdempotencyReplayed = keyrule.HeaderIdempotencyReplayed
 	// MaxIdempotencyKey is the longest key, in bytes.
-	MaxIdempotencyKey = 255
+	MaxIdempotencyKey = keyrule.MaxIdempotencyKey
 )
 
 // Defaults of Limits.
 const (
 	DefaultClientRate      = 20
 	DefaultClientBurst     = 200
+	DefaultWrongTokenRate  = 1.0 / 12
+	DefaultWrongTokenBurst = 5
 	DefaultGlobalRate      = 1000
 	DefaultGlobalBurst     = 2000
+	DefaultPersonStreams   = 8
 	DefaultIdempotencyTTL  = 24 * time.Hour
+	DefaultIdempotencyKey  = 7 * 24 * time.Hour // how long a key is remembered after its answer is gone (atlas/rfc/0049)
 	DefaultIdempotencyMax  = 64 << 20
-	maxBuckets             = 100_000 // per limiter; past it full buckets go, then all
-	maxIdempotencyEntries  = 100_000
-	idempotencyAnswerShare = 16 // one answer takes at most max_bytes / this
+	DefaultSettleWindow    = 30 * time.Second
+	maxBuckets             = 100_000   // per limiter; past it full buckets go, then all
+	DefaultIdempotencyKeys = 1_000_000 // rows of the record; at it a new key is refused (ResourceExhausted), no row is evicted
+	idempotencyAnswerShare = 16        // one answer takes at most max_bytes / this
 )
 
 // Limits bound what clients on the network send (atlas/rfc/0032). A client is the
@@ -59,8 +62,16 @@ type Limits struct {
 	// Global bounds the calls of all limited clients together, so clients that change
 	// their address cannot add up to more.
 	Global Rate `yaml:"global"`
+	// WrongToken bounds the wrong write tokens of one client (an attempt to guess it). Over
+	// the limit a wrong token is refused with when to retry; a correct token is never limited
+	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
+	WrongToken Rate `yaml:"wrong_token"`
 	// Idempotency keeps the answers of writes sent with an Idempotency-Key.
 	Idempotency Idempotency `yaml:"idempotency"`
+	// Streams bounds the long-lived server streams (a watch of a run; the rpcs that set
+	// long_lived) one person, or one client when there is no person, holds open at once. Default 8. A caller on this
+	// machine with identity off is not limited.
+	Streams int `yaml:"streams"`
 }
 
 // Rate is a token bucket: Burst at once, then PerSecond. Off turns it off.
@@ -70,13 +81,73 @@ type Rate struct {
 	Off       bool    `yaml:"off"`
 }
 
-// Idempotency says how long and how much the gateway keeps of keyed answers.
+// Keep is how long the gateway remembers something: a positive duration, or Forever.
+type Keep time.Duration
+
+// Forever is a Keep that never ends. YAML spells it "forever".
+const Forever Keep = -1
+
+// Over reports whether a Keep that began at t has ended by now.
+func (k Keep) Over(t, now time.Time) bool { return k != Forever && now.Sub(t) > time.Duration(k) }
+
+func (k Keep) String() string {
+	if k == Forever {
+		return "forever"
+	}
+	return time.Duration(k).String()
+}
+
+// MarshalYAML writes the duration as text, or the word forever.
+func (k Keep) MarshalYAML() (any, error) { return k.String(), nil }
+
+// UnmarshalYAML reads a duration such as 24h, or the word forever.
+func (k *Keep) UnmarshalYAML(n *yaml.Node) error {
+	var text string
+	if err := n.Decode(&text); err != nil {
+		return err
+	}
+	if text == "forever" {
+		*k = Forever
+		return nil
+	}
+	d, err := time.ParseDuration(text)
+	if err != nil {
+		return fmt.Errorf("%q is not a duration such as 24h or the word forever", text)
+	}
+	*k = Keep(d)
+	return nil
+}
+
+// Idempotency says how long and how much the gateway keeps of keyed answers. The record is
+// a table in a DuckDB file of its own (atlas/rfc/0049), so a restart keeps it.
 type Idempotency struct {
-	// TTL is how long a key is remembered. Default 24 hours.
-	TTL time.Duration `yaml:"ttl"`
-	// MaxBytes is the most answer bytes kept; the oldest keys go first. An answer larger
-	// than a sixteenth of it is not kept: a repeat runs again. Default 64 MiB.
+	// TTL is how long the answer of a keyed write is kept for a repeat. Default 24 hours;
+	// forever keeps it until max_bytes pushes it out.
+	TTL Keep `yaml:"ttl"`
+	// KeyTTL is how long the fact "this key was used" is kept after the answer is gone, so
+	// a late repeat is refused and never applied again. Default 7 days; forever keeps it.
+	KeyTTL Keep `yaml:"key_ttl"`
+	// MaxBytes is the most answer bytes kept; the oldest answers go first, and their keys
+	// stay. An answer larger than a sixteenth of it is not kept. Default 64 MiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+	// MaxKeys is the most rows (keys) the record holds. At it a call with a new key is
+	// refused with ResourceExhausted until keys pass key_ttl; no key is evicted, because a
+	// key is what stops a second apply. Default 1,000,000 (about 340 MB of disk; docs/gateway.md).
+	MaxKeys int64 `yaml:"max_keys"`
+	// MaxKeysPerCaller is the most rows one caller (the signed-in person, else the client
+	// address) may hold, so one caller cannot fill the record: a caller over it is refused
+	// with ResourceExhausted and others are not. Default a quarter of max_keys.
+	MaxKeysPerCaller int64 `yaml:"max_keys_per_caller"`
+	// SettleWindow is how long after a start the gateway answers operation_in_progress to
+	// a repeat that meets a call the last process left running, while it finishes its own
+	// recovery. After it the repeat is answered operation_outcome_unknown unless the
+	// service says what happened (Options.Outcome). Default 30 seconds.
+	SettleWindow time.Duration `yaml:"settle_window"`
+	// Path is the DuckDB file of the record, which `ahto serve` opens (record/duck) and
+	// gives the gateway as Options.Records; it defaults to protocol/requests.duckdb in the
+	// data folder. A gateway given no table (any other command, a test, the light build,
+	// which has no DuckDB) keeps the record in memory and a restart loses it.
+	Path string `yaml:"path"`
 }
 
 func (r *Rate) setDefaults(perSecond float64, burst int) {
@@ -92,17 +163,33 @@ func (l *Limits) setDefaults() {
 	l.Requests.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Calls.setDefaults(DefaultClientRate, DefaultClientBurst)
 	l.Global.setDefaults(DefaultGlobalRate, DefaultGlobalBurst)
+	if l.Streams == 0 {
+		l.Streams = DefaultPersonStreams
+	}
+	l.WrongToken.setDefaults(DefaultWrongTokenRate, DefaultWrongTokenBurst)
 	if l.Idempotency.TTL == 0 {
-		l.Idempotency.TTL = DefaultIdempotencyTTL
+		l.Idempotency.TTL = Keep(DefaultIdempotencyTTL)
+	}
+	if l.Idempotency.KeyTTL == 0 {
+		l.Idempotency.KeyTTL = Keep(DefaultIdempotencyKey)
+	}
+	if l.Idempotency.SettleWindow == 0 {
+		l.Idempotency.SettleWindow = DefaultSettleWindow
 	}
 	if l.Idempotency.MaxBytes == 0 {
 		l.Idempotency.MaxBytes = DefaultIdempotencyMax
+	}
+	if l.Idempotency.MaxKeys == 0 {
+		l.Idempotency.MaxKeys = DefaultIdempotencyKeys
+	}
+	if l.Idempotency.MaxKeysPerCaller == 0 && l.Idempotency.MaxKeys > 0 {
+		l.Idempotency.MaxKeysPerCaller = max(l.Idempotency.MaxKeys/4, 1)
 	}
 }
 
 func (l Limits) validate() []error {
 	var errs []error
-	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global} {
+	for name, r := range map[string]Rate{"requests": l.Requests, "calls": l.Calls, "global": l.Global, "wrong_token": l.WrongToken} {
 		if r.Off {
 			continue
 		}
@@ -113,11 +200,29 @@ func (l Limits) validate() []error {
 			errs = append(errs, fmt.Errorf("protocol.limits.%s.burst must be 1 or more", name))
 		}
 	}
-	if l.Idempotency.TTL <= 0 {
-		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.ttl must be above 0"))
+	if l.Streams < 1 {
+		errs = append(errs, fmt.Errorf("protocol.limits.streams must be 1 or more"))
+	}
+	if l.Idempotency.TTL <= 0 && l.Idempotency.TTL != Forever {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.ttl must be above 0 or forever"))
+	}
+	if l.Idempotency.KeyTTL <= 0 && l.Idempotency.KeyTTL != Forever {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.key_ttl must be above 0 or forever"))
+	}
+	if k, t := l.Idempotency.KeyTTL, l.Idempotency.TTL; k != Forever && k > 0 && (t == Forever || t > k) {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.key_ttl must be at least ttl: a key forgotten while its answer is kept would let the call run twice"))
+	}
+	if l.Idempotency.SettleWindow < 0 {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.settle_window must be 0 or more"))
 	}
 	if l.Idempotency.MaxBytes <= 0 {
 		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_bytes must be above 0"))
+	}
+	if l.Idempotency.MaxKeys <= 0 {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_keys must be above 0"))
+	}
+	if c := l.Idempotency.MaxKeysPerCaller; c <= 0 || c > l.Idempotency.MaxKeys {
+		errs = append(errs, fmt.Errorf("protocol.limits.idempotency.max_keys_per_caller must be above 0 and at most max_keys"))
 	}
 	return errs
 }
@@ -253,6 +358,42 @@ func (l *limiter) prune(now time.Time) {
 	}
 }
 
+// holds counts what a key has open at once: the streams of one person.
+type holds struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+// acquire takes one of max for key; false when key already holds max.
+func (h *holds) acquire(key string, max int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n[key] >= max {
+		return false
+	}
+	if h.n == nil {
+		h.n = map[string]int{}
+	}
+	h.n[key]++
+	return true
+}
+
+func (h *holds) release(key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n[key] <= 1 {
+		delete(h.n, key)
+		return
+	}
+	h.n[key]--
+}
+
+// errTooManyStreams is the refusal of a person who holds the most open streams.
+func errTooManyStreams(max int) error {
+	return ReasonStatus(codes.ResourceExhausted, ReasonTooManyStreams,
+		fmt.Sprintf("you already hold %d open streams, the most one person may; close one (a watch of a run polls the run table every second) and try again", max), nil)
+}
+
 // retryAfter is a wait in whole seconds, at least 1.
 func retryAfter(wait time.Duration) int {
 	return max(1, int(math.Ceil(wait.Seconds())))
@@ -294,21 +435,7 @@ func (g *Gateway) admitCall(v *visit, surface string) error {
 	return tooMany("calls", wait)
 }
 
-// validKey reports whether an Idempotency-Key is one the gateway takes: 1 to 255
-// printable ASCII characters.
-func validKey(k string) bool {
-	if k == "" || len(k) > MaxIdempotencyKey {
-		return false
-	}
-	for i := range len(k) {
-		if k[i] < 0x20 || k[i] > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-// errBadKey is the refusal of a key that validKey does not take.
+// errBadKey is the refusal of a key that keyrule.ValidKey does not take.
 func errBadKey(name string) error {
 	return status.Errorf(codes.InvalidArgument, "%s must be 1 to %d printable ASCII characters", name, MaxIdempotencyKey)
 }
@@ -318,175 +445,14 @@ func errBadKey(name string) error {
 // property. The key of the upgrade request names none. The key is checked here, so a
 // frame, a user property and a header share one rule.
 func callVisit(client, key, name string) (*visit, error) {
-	if key != "" && !validKey(key) {
+	if key != "" && !keyrule.ValidKey(key) {
 		return nil, errBadKey(name)
 	}
 	return &visit{client: client, key: key}, nil
 }
 
-// keyed says whether an Idempotency-Key applies to a call: a unary write that is not a
-// sign-in or sign-out, nor one that carries a secret (Secret). A request over REST,
-// JSON-RPC, GraphQL, gRPC or MCP is one call under its header; a WebSocket or MQTT call
-// has the key of its own frame (callVisit).
-func keyed(rpc *transcode.Rpc) bool {
-	return !rpc.Streaming() && !ReadOnly(rpc) && rpc.Method.Parent().FullName() != sessionService &&
-		!Secret(rpc)
-}
-
-// idempotency keeps the answers of keyed writes, by client, person and key.
-type idempotency struct {
-	ttl, maxBytes int64 // ttl in nanoseconds
-	mu            sync.Mutex
-	entries       map[string]*idemEntry
-	order         []*idemEntry // oldest first; an entry no longer in entries is skipped
-	size          int64
-}
-
-type idemEntry struct {
-	scope   string
-	print   [sha256.Size]byte
-	pending bool
-	answer  []byte
-	expires time.Time
-}
-
-// idemClaim is a keyed call that runs: finish keeps its answer, drop forgets the key.
-type idemClaim struct {
-	store *idempotency
-	entry *idemEntry
-	done  bool
-}
-
-func newIdempotency(s Idempotency) *idempotency {
-	return &idempotency{ttl: int64(s.TTL), maxBytes: s.MaxBytes, entries: map[string]*idemEntry{}}
-}
-
-// claim starts a keyed call. A key seen before with the same request gives its answer to
-// replay, or Aborted while that first call still runs; with another request it is
-// InvalidArgument.
-func (g *Gateway) claim(v *visit, surface, person string, rpc *transcode.Rpc, req proto.Message) (*idemClaim, proto.Message, error) {
-	if v == nil || v.key == "" || !keyed(rpc) {
-		return nil, nil, nil
-	}
-	if !v.keyed.CompareAndSwap(false, true) {
-		return nil, nil, status.Error(codes.InvalidArgument, "an Idempotency-Key covers one call, and this request makes more")
-	}
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
-	if err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
-	}
-	h := sha256.New()
-	h.Write([]byte(rpc.FullMethod()))
-	h.Write([]byte{0})
-	h.Write(body)
-	var print [sha256.Size]byte
-	h.Sum(print[:0])
-	scope := v.client + "\x00" + person + "\x00" + v.key
-
-	s := g.idem
-	now := time.Now()
-	s.mu.Lock()
-	e := s.entries[scope]
-	if e != nil && now.After(e.expires) {
-		s.forget(e)
-		e = nil
-	}
-	switch {
-	case e == nil:
-		e = &idemEntry{scope: scope, print: print, pending: true, expires: now.Add(time.Duration(s.ttl))}
-		s.entries[scope] = e
-		s.order = append(s.order, e)
-		s.evict(now)
-		s.mu.Unlock()
-		return &idemClaim{store: s, entry: e}, nil, nil
-	case e.print != print:
-		s.mu.Unlock()
-		return nil, nil, status.Error(codes.InvalidArgument, "this Idempotency-Key was used for another request")
-	case e.pending:
-		s.mu.Unlock()
-		return nil, nil, status.Error(codes.Aborted, "a request with this Idempotency-Key is still running")
-	}
-	answer := e.answer
-	s.mu.Unlock()
-	out := dynamicpb.NewMessage(rpc.Method.Output())
-	if err := proto.Unmarshal(answer, out); err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "idempotency: %v", err)
-	}
-	v.setHeader(surface, HeaderIdempotencyReplayed, "true")
-	return nil, out, nil
-}
-
-// finish keeps the answer of a call that went well; one too large is not kept.
-func (c *idemClaim) finish(out proto.Message) {
-	if c == nil || c.done {
-		return
-	}
-	c.done = true
-	s := c.store
-	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(out)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[c.entry.scope] != c.entry {
-		return
-	}
-	if err != nil || int64(len(b)) > s.maxBytes/idempotencyAnswerShare {
-		s.forget(c.entry)
-		return
-	}
-	c.entry.pending, c.entry.answer = false, b
-	c.entry.expires = time.Now().Add(time.Duration(s.ttl))
-	s.size += int64(len(b))
-	s.evict(time.Now())
-}
-
-// drop forgets the key of a call that failed or was never read to the end, so it may be
-// sent again.
-func (c *idemClaim) drop() {
-	if c == nil || c.done {
-		return
-	}
-	c.done = true
-	c.store.mu.Lock()
-	if c.store.entries[c.entry.scope] == c.entry {
-		c.store.forget(c.entry)
-	}
-	c.store.mu.Unlock()
-}
-
-// forget removes an entry; its place in order is skipped later. Callers hold mu.
-func (s *idempotency) forget(e *idemEntry) {
-	delete(s.entries, e.scope)
-	s.size -= int64(len(e.answer))
-}
-
-// evict drops entries from the oldest while there are too many or too many bytes, or the
-// oldest has expired. A running call is kept unless the count is over. Callers hold mu.
-func (s *idempotency) evict(now time.Time) {
-	for len(s.order) > 0 {
-		e := s.order[0]
-		live := s.entries[e.scope] == e
-		over := len(s.entries) > maxIdempotencyEntries || (s.size > s.maxBytes && !e.pending)
-		if live && !over && !now.After(e.expires) {
-			break
-		}
-		if live && (over || !e.pending) {
-			s.forget(e)
-		} else if live {
-			break // an expired running call: its claim ends it
-		}
-		s.order[0] = nil
-		s.order = s.order[1:]
-	}
-	// Keys forgotten behind a live entry stay in order until it leaves; calls that keep
-	// failing would grow it for a whole ttl, so it is rebuilt once it is mostly dead.
-	if len(s.order) > 2*len(s.entries)+1024 {
-		live := s.order[:0]
-		for _, e := range s.order {
-			if s.entries[e.scope] == e {
-				live = append(live, e)
-			}
-		}
-		clear(s.order[len(live):])
-		s.order = live
-	}
-}
+// KeyedMethod says whether a call to the gRPC method (the "/package.Service/Method" path)
+// may carry an Idempotency-Key: the gateway's own rule (keyrule.Rpc), applied to the method's
+// descriptor in this binary. A method this binary does not know is not keyed. A client uses
+// it to send a key on a write and none on a read, from the same table the gateway reads.
+func KeyedMethod(fullMethod string) bool { return keyrule.Method(fullMethod) }

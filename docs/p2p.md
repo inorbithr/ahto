@@ -38,6 +38,8 @@ p2p:
       listen: ["/ip4/0.0.0.0/udp/4200/quic-v1", "/ip4/0.0.0.0/tcp/4200"]
 ```
 
+A program that embeds the node can hand it the key from memory with `p2p.NewWithKey` instead of the key file (Ed25519 only; the file is not read, made or written). The phone uses it to keep the key wrapped by the secure hardware.
+
 A network that sets no `listen` or `announce` uses the global ones, so a config with one
 network works as before. An address may not appear in two networks; port 0 may, since each
 listener picks its own port. At most one network may set `authority.member`. One SIGHUP
@@ -98,6 +100,10 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `POST /v1/p2p/networks/{network}/members` | `AdmitMember` (admin): body `{peer_id, name, invite_id, grant_key, grant_ttl_seconds}`. Signs the peer into the log with the CA key on this node, the same as `ahto p2p admit`. With a `grant_key` it also returns `grant`, the psk sealed to that node and bound to the admit entry (`grant_ttl_seconds` 0 takes 24 hours). The MCP tool is `p2p_admit_member` |
 | `POST /v1/p2p/networks/{network}/log:publish` | `PublishLog` (admin): body `{to}`, a list of multiaddresses; empty means the peers this node is connected to now. Returns `targets` (`peer_id`, `ok`, `error`), `log_entries`, `head` and `fingerprint`. The MCP tool is `p2p_publish_log` |
 | `POST /v1/p2p/networks:finish-join` | `FinishJoin`: body `{grant}`. Opens the grant with this node's grant key and writes the psk file; returns `network` and `psk_file`. The MCP tool is `p2p_finish_join` |
+| `POST /v1/p2p/networks/{network}/invites/{invite_id}:revoke` | `RevokeInvite` (admin): body `{expires}` optional. `AdmitMember` on this node then refuses an admit under that invite id (FAILED_PRECONDITION `invite_revoked`). The id is kept in `<id>.revoked` beside the log until `expires` or 168 hours; at most 4096 (RESOURCE_EXHAUSTED `revoked_invites_full`); a malformed id is INVALID_ARGUMENT `invite_unknown`. A delegated admin node does not see it |
+| `POST /v1/p2p/networks/{network}:leave` | `LeaveNetwork` (admin, destructive): body `{confirm_peer_id, force, confirm_ca_fingerprint}`. Saves the settings without the network, stops its node, then deletes its key, log, psk and revoked files (regular files under `p2p.dir` only; a link or a path outside is refused with `path_refused`; a file another network names too is kept). `confirm_peer_id` must be this node's peer id; a node that holds the CA key (`<id>.ca.key`) is refused (`last_ca_holder`) unless `force` and the network's fingerprint are given. The MCP tools are `p2p_revoke_invite` and `p2p_leave_network` |
+
+`confirm_peer_id` and the CA fingerprint are public values (the peer id is in `GetSelf`, the fingerprint in `ahto p2p status`): they stop a mistyped call from deleting the wrong network, they are not a secret and not an authenticator. What keeps a caller out of `RevokeInvite` and `LeaveNetwork` is the admin need (NEED_ADMIN) that every call to them passes. No leave deletes a file another saved network names: a `key_file` or `psk_file` two networks share, or a `key_file` named like another network's log, is kept. The call succeeds, deletes the rest, and the gateway logs one line per kept file (kind, name and the network that names it); the other network keeps starting. A gateway whose networks share a file starts as before and logs one warning at start naming the shared field. Only a file outside `p2p.dir`, a link or a non-regular file is refused with `path_refused`.
 
 The invite and the grant key are secrets. The gateway's call log keeps neither the arguments nor the answer of `p2p_create_invite`, `p2p_join_network`, `p2p_admit_member` and `p2p_finish_join`, and the UI's Networks page (`#/networks`, `#/networks/<id>`) shows them once, with a copy button, and keeps them nowhere.
 
@@ -345,7 +351,8 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
      enabled: true
      mode: server
      nat:
-       relay_service: true
+       relay_service: always
+       relay_limits: {member_session: true}
      networks:
        - id: demo
          ca: ed25519:...
@@ -353,17 +360,59 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
          announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
    ```
 
-   Open UDP and TCP 4100 to it. Keep `public: true` for the site: a public gateway without
+   Open UDP and TCP 4100 to it. Today that is by hand (`ufw allow 4100/tcp` and `ufw allow 4100/udp`,
+   no `limit`): the deploy role opens only SSH, 80 and 443 and has no port variable yet. Keep `public: true` for the site: a public gateway without
    sign-in does not serve P2PService, and the demo node shares nothing.
 4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap
    /ip4/203.0.113.10/udp/4100/quic-v1/p2p/<demo peer id>`. The laptop runs `ahto p2p join`,
    the CA machine admits the peer ID it prints and publishes, and the laptop restarts
    `ahto serve`.
-5. **Behind NAT** the laptop reaches the demo node directly, and the other members through the
-   demo node's relay or a punched hole. `GET /v1/p2p/networks/demo/self` on the laptop shows
-   its reachability and whether the bootstrap peer is connected.
+5. **Behind NAT** the laptop reaches the demo node directly. To reach the other members
+   through the demo node's relay, both sides turn on `nat.relay_client` (the laptop holds a
+   reservation on the demo node, because the log gives the demo node the `relay` role; a member
+   that dials it through a circuit sets the same key). Without that key nobody holds a
+   reservation and a member behind a router is reached only by a punched hole or not at all.
+   `GET /v1/p2p/networks/demo/self` on the laptop shows its reachability and whether the
+   bootstrap peer is connected.
+
+### Relay settings
+
+All off by default; with them off a node behaves exactly as before.
+
+| Key | What it does |
+|---|---|
+| `nat.relay_service` | `true` starts the relay hop once AutoNAT says the node is public (go-libp2p's rule); `always` starts it at once, for a VM with an open firewall that AutoNAT cannot confirm. Bootstrap and relay nodes only. |
+| `nat.relay_client` | a server that is not publicly reachable keeps a reservation on the network's relays (live members with the `relay` role); a client mode node holds none but may dial through a circuit. Needs `nat.autonat`. |
+| `nat.reachability` | `auto` (default) waits for AutoNAT to say whether the node is public, as go-libp2p does; `private` says the node is behind NAT at once, so a `relay_client` reserves on a member relay without waiting (a Mac behind a home router whose only peer is the relay may never leave AutoNAT's unknown state); `public` says it is dialable, so it never reserves. A wrong value costs: `public` behind NAT means no reservation and an unreachable node; `private` on a reachable node means peers are relayed when a direct connection would work, which adds relay load and latency. Does not change `relay_service`, which starts the hop on its own; `public` with `relay_service: true` starts the hop at once, so it needs `relay_limits.member_session: true` (refused otherwise, like `always`). |
+| `phone.enabled` | off. Serves `PhoneLinkService` (`phonelink_*` tools, `/v1/phone/...`) to the terminal app on this machine: it publishes items for the paired phone and reads the phone's signed answers back, all on loopback (RFC 0052). Needs `p2p.enabled`. Every method needs a network admin while sign-in is on and a loopback caller with the write token while it is off; a public or remote-open gateway without sign-in leaves it out. The phone stream (`/ahto/<network-id>/phone/1.0.0`) is served by the same setting: only a live member the app has paired may open it, frames are at most 128 KiB, answers at most 10 per second per stream; a network a hot Reload starts gets it without a restart. |
+| `nat.relay_limits.member_session` | with `relay_service`: only live members of the log may reserve (not a `client`) or open a circuit, and the limits below take member-session values. Needs a members network. |
+| `nat.relay_limits.reservations`, `reservation_ttl`, `circuits_per_peer`, `duration`, `bytes`, `buffer_size` | `32`, `1h`, `4`, `10m`, `64 MiB` each way, `2048`; set only with `member_session`. |
+
+A relayed connection carries the membership sync (the node opens its streams with
+`network.WithAllowLimitedConn`), not bulk transfers. A node reached only through a relay stays
+out of the DHT routing table. Revoking a member, or changing its role to `client`, closes its
+reservation and circuits at the next enforce (a log change runs one at once; a timer runs one otherwise). `relay_service:
+always` is refused without `relay_limits.member_session: true`.
+The relay sees which members talk, when and how many bytes, not the content: the circuit is
+encrypted end to end. Worst case on a relay is reservations times circuits per peer times
+bytes each way; read that before turning `always` on.
 
 The laptop's own repositories stay in Personal: the demo network's entry has no `share`.
+
+#### Operator notes
+
+- **`member_session` is the access check.** With `relay_service: true` and no
+  `relay_limits.member_session`, the hop keeps go-libp2p's defaults and no member check: a
+  peer the gater lets connect (a pinned non-member bootstrap peer, for one) can reserve and
+  open circuits. `always` without `member_session` is refused at settings validation. The demo
+  node must run with `member_session: true`.
+- **Circuits per peer.** go-libp2p caps the circuits a peer may hold at 4 (`circuits_per_peer`),
+  counted for the peer as source and as destination. A live member can open 4 circuits to one
+  victim member and keep them for the circuit duration (10 minutes), so other members cannot
+  reach that victim through this relay meanwhile. It costs the attacker 4 circuits and no
+  more than the byte limit; there is no code to stop it in this step. Mitigations to weigh
+  later: a per-destination cap in the ACL, a shorter duration, or a second relay
+  (a node keeps reservations on 2 relays).
 
 ## Not built yet
 

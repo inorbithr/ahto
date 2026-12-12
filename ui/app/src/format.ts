@@ -12,6 +12,11 @@ export const initials = (name: string) =>
 /** A count with thousands separators: "65,304". */
 export const num = (n: number) => n.toLocaleString("en");
 
+/** "1 / 4" for a count of a total; "–" while the total is not loaded (not a number) or is 0 with a count above 0 (the count
+ *  arrived before its total), so a fraction never reads "1 / 0". 0 of 0 stays "0 / 0". */
+export const fractionText = (n: number, of: number | undefined | null): string =>
+  of === undefined || of === null || Number.isNaN(of) || (of <= 0 && n > 0) ? "–" : `${num(n)} / ${num(of)}`;
+
 /** A count and its noun: "1 change", "2 repositories". */
 export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 

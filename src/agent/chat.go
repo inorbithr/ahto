@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"io"
 	"net/http"
 	"slices"
@@ -53,7 +54,7 @@ func newChat(name string, cfg Config, mcp map[string]MCPServer, on bool, client 
 }
 
 func (a *chatAgent) Info() Info {
-	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on, AskModel: a.cfg.AskModel, Models: a.cfg.Models}
+	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on, AskModel: a.cfg.AskModel, Models: a.cfg.Models, Timeout: a.cfg.Timeout}
 }
 
 func (a *chatAgent) Check(ctx context.Context) Status {
@@ -64,7 +65,7 @@ func (a *chatAgent) Check(ctx context.Context) Status {
 	defer cancel()
 	resp, err := a.do(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
-		return Status{Reason: err.Error()}
+		return Status{Reason: redact.Values(err.Error(), a.secrets())}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var list struct {
@@ -122,6 +123,8 @@ func (a *chatAgent) noTools(ctx context.Context) string {
 	return fmt.Sprintf("model %s has no tool calling (capabilities: %s), so MCP tools would never run; use a model with the tools capability, such as %s",
 		a.cfg.Model, strings.Join(show.Capabilities, ", "), OllamaDefault)
 }
+
+func (a *chatAgent) secrets() []string { return agentSecrets(a.cfg, a.mcp) }
 
 // do sends one request to the API. A status other than 200 is an error with the API's
 // own message; the key never appears in it.
@@ -241,7 +244,7 @@ func (a *chatAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if a.cfg.Auth == AuthAPIKey && a.cfg.APIKey == "" {
 		return nil, fmt.Errorf("%w: agents.%s.api_key is empty", ErrNotReady, settingKey(a.name, a.kind))
 	}
-	em := newEmitter(ctx)
+	em := newEmitter(ctx, a.secrets()...)
 	go func() {
 		timeout := a.cfg.Timeout
 		if timeout <= 0 {
@@ -308,11 +311,13 @@ func (a *chatAgent) loop(ctx context.Context, t Task, em *emitter) (string, erro
 			// A failed turn still reports the tokens it used.
 			if usage != (Usage{Turns: turn}) {
 				u := usage
+				u.Final = true
 				em.send(Event{Kind: EventUsage, Usage: &u})
 			}
 			return "", err
 		}
 		u := usage
+		u.Final = len(msg.ToolCalls) == 0 // the last round's total ends the run; the max-turns error has none
 		if !em.send(Event{Kind: EventUsage, Usage: &u}) {
 			return "", errStopped
 		}

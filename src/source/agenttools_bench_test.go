@@ -154,6 +154,7 @@ func benchServer(b testing.TB, w string, set ...func(*lake.Settings)) (*Server, 
 		b.Fatal(err)
 	}
 	srv.Start()
+	<-srv.Warmed() // Start gates a cold repository (#1422); the fixture reads the lake
 	b.Cleanup(func() { _ = srv.Close() })
 	repos, err := srv.ListRepositories(b.Context(), &sourcev1.ListRepositoriesRequest{})
 	if err != nil || len(repos.GetRepositories()) != 1 {

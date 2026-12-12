@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 122 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 131 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
@@ -38,6 +38,50 @@ Every surface serves the same catalog of rpcs, on the same port.
 | `grpc` | any path | gRPC on the same port (HTTP/2, plaintext or TLS) |
 
 Two more paths: `/healthz` says the process is up, and `/readyz` lists the backends.
+
+`ahto serve` opens its port at once. While the heads of the repositories load after a start
+(the default branch head and its history, a minute or two for a lake with large
+repositories), `/healthz` answers 200, the agent card, OpenAPI, settings and the repositories
+that are loaded answer as usual, `/readyz` answers 503 with the reason in the `source`
+backend's `error` (`loading: reading the heads of the repositories (3 of 7)`), and a call that names a
+repository still loading answers 503 Unavailable with `Retry-After` (gRPC: `Unavailable`,
+"still reading ... ask again in a minute"). `/readyz` answers 200 once every head is in, so a
+proxy, a probe or `scripts/wait-ready.sh` (default wait 300 s) that waits on it never sends a
+first request to a cold repository. A call that reads every repository (a search or a path or symbol
+lookup with no `repo`, `SyncVersions`) answers Unavailable too until all are loaded, and the repository
+board lists a loading repository without stats. `--warm-wait 2m` (`AHTO_WARM_WAIT`) keeps the old behaviour instead: the
+port stays closed up to that long.
+
+### Health and failed builds
+
+`/healthz?verbose` (and `GetInfo`, which `ahto serve --status` and the web app read) adds the
+start time and the restart record, and a record of the background builds since the process
+started, so a failing search index or warm-up is visible without the log:
+
+| Field | Meaning |
+|---|---|
+| `index_builds[]` | one entry per kind of build and, for the search and code indexes, per repository: `kind` (`search_index`, `code_index`, `warm_heads`, `warm_chain`, `warm_head_reach`, `warm_rust`, `warm_head_files`, `warm_head_uses`, `warm_authors`, `warm_search_indexes`), `name` (the repository's display name, empty for a warm-up of all), `failures_since_start`, `consecutive_failures`, `last_ok`, `last_failure` (RFC 3339 UTC, empty when never) and `last_outcome` |
+| `last_outcome` | `ok`, `spill_cap` (the spill cap `lake.limits.spill_max` was hit), `memory` (out of memory) or `other` |
+| `spill_cap_hits_since_start`, `spill_cap_hits_last_hour` | builds that hit the spill cap |
+
+The record holds names, counts, times and the outcome only, never an error text, a path or a
+size; the error stays in the log. The repository `name` goes only to a caller who may list
+repositories, as `ListRepositories` decides it: with sign-in on, an anonymous caller of
+`/healthz?verbose` (and anyone without a network-wide read grant) gets entries with the kind,
+counts, times and outcome and no `name`, and `GetInfo` already needs a session there; with
+sign-in off, and on a public gateway, which lists repositories to everyone, the names show as
+before. It is bounded (512
+entries) and starts empty at every start. `GetInfo` carries the same as `builds`,
+`spill_cap_hits` and `spill_cap_hits_last_hour`. A search that finds no index falls back to
+SQL and still answers, so a failed build shows only here and in the log.
+
+`scripts/health-probe.sh [url]` applies the alert rules to a gateway: `/healthz` or `/readyz`
+not 200 twice a minute apart (a refused or hung connection, or a 503 whose backend error starts with `loading:`, is a gateway still loading its heads: the probe waits for it up to 150 s of wall time, `AHTO_PROBE_STARTUP`, each request limited to `AHTO_PROBE_MAXTIME` seconds, before it fails; any other 503 is never forgiven); a listen address such as `:8080` or `[::]:8080` is probed on loopback, and a unix socket (`unix:/path`, `/path`) with `curl --unix-socket`; a build with 2 or more consecutive failures, or failing with no
+success for 15 minutes; 3 or more spill cap hits in an hour, or 1 with a build failing now; and
+a warning when the start time changes twice in an hour or `restarts_recent` is 3 or more. The
+Ansible role runs it every 5 minutes (`ahto-health-probe.timer`) and `ahto-failed@` alerts on a
+failure (`AHTO_ALERT_WEBHOOK`, `scripts/unit-failed.sh`); an outside monitor can run the same
+script against the public URL.
 
 ### The web app
 
@@ -148,6 +192,7 @@ up to 64 open calls, and a stream is sent in full as it comes.
 On a loopback gateway with sign-in off, a write needs the gateway's write token. A browser cannot set
 the `Ahto-Write` header on a WebSocket upgrade, so send the token as the first frame,
 `{"type":"auth","token":"<token>"}`; a client that can set the header on the upgrade needs no frame. A WebSocket upgrade (`/ws`, `/mqtt`) is taken with no `Origin` (a program) or the gateway's own origin; a page on another port, even on loopback, gets 403, as it cannot read an HTTP answer either.
+A write (any method but `GET`, `HEAD` and `OPTIONS`, the JSON-RPC and MCP posts included) that is authenticated by the session cookie takes the same rule: its `Origin` is the host it was sent to (or `X-Forwarded-Host`), or with no `Origin` its `Sec-Fetch-Site` is `same-origin` or `none`; otherwise 403 with the reason `foreign_origin`. A session in the `ahto-session` header (it wins over a cookie sent with it) and the write token are unaffected. A WebSocket upgrade (`/ws`, `/mqtt`) that carries the session cookie takes the origin rule too, with `allow_remote` on or off, as the connection it opens makes writes. So does a GET to an rpc its proto declares a write (`read_only: false`, such as the phone link's `WatchLink`): the verb does not exempt it. A default port counts as the same with or without it (`Origin` `https://h` and `Host` `h:443`), host names compare in lower case, and an IPv6 host in brackets is one host. A passkey ceremony is taken from the gateway's own loopback origin only.
 Without a valid token a write is refused as over HTTP; reads never need it.
 
 A write may carry `"idempotency_key":"7f6c2e"` in its call frame, so a retry has one effect
@@ -257,6 +302,32 @@ when the path is not in the snapshot and no commit of the repository ever change
 A name that matches more than one repository, or a short commit id that matches more than one
 commit, answers `400` `invalid_argument` with an `ErrorInfo` reason `ambiguous`, not
 `not_found`. `metadata.candidates` lists the ids to choose from (up to two commit ids).
+
+A refused write answers `403` `permission_denied` for four different causes. Each carries an
+`ErrorInfo` (domain `ahto`) in `details[0]` with its own `reason`, on REST, gRPC, Connect and
+in the text of an MCP tool error (the same JSON body). A program tests the reason, never the
+message; a `permission_denied` with no reason, such as a read refused to a member, is none of these.
+
+- `folder_on_remote`: adding a folder (a path on the server's disk), listing folders
+  (`ListFolders`) or adding a function from a folder, while the gateway accepts remote clients
+  (`protocol.allow_remote`). Give a Git URL (or upload or fetch the function).
+- `remote_write`: a write without the gateway's write token on a gateway that accepts remote
+  callers (`protocol.allow_remote`) with sign-in off, whatever its listen address and wherever
+  the caller is (ADR 0071). Turn sign-in on, or set `protocol.write_token` and send it.
+- `write_token_required`: a write without the gateway's write token (`Ahto-Write` header) on a
+  loopback gateway that has one. `ahto write-token` prints it.
+- `write_token_invalid`: a write that sent a write token which is not the gateway's (the
+  `Ahto-Write` header, or the `/ws` auth frame), on a gateway that has one, with or without
+  `protocol.allow_remote`. No token sent keeps `write_token_required` (or `remote_write`). The
+  message never repeats the token that was sent. A client that sends wrong tokens too often is
+  refused with `resource_exhausted` and when to retry (see below); a correct token is never limited.
+
+`GetInfo.keeps_request_record` is true when the gateway keeps its idempotency record on disk (see "Idempotency keys"), so a client may send a keyed write again after a lost connection.
+
+`GetInfo.writes_need_token` is true when every change needs the write token: `protocol.allow_remote`
+is on, sign-in is off and a write token is set. The gateway does not give its web app the token
+there, so a client reads this field to ask the person for it before it offers a change. It is
+the same condition the write check uses (`Gateway.WritesNeedToken`).
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
@@ -478,6 +549,14 @@ protocol:
   allow_remote: false           # true: accept a non-loopback address and remote callers
   admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
                                 # "" or off: none. The container image sets 127.0.0.1:8081
+  write_token: ""               # required in the Ahto-Write header on every write with sign-in off.
+                                # Empty: minted once (256 bits) and kept under the data dir; `ahto write-token`
+                                # prints it. One you set should be 32 characters or more; a
+                                # shorter one is logged as a warning at start, not refused
+  trusted_proxies: ""           # off. Socket addresses (IP or CIDR, comma separated) of a proxy in
+                                # front of the gateway: what arrives from them is never a local
+                                # caller. It opens no write; see "Writes on a gateway open to the
+                                # network". AHTO_PROTOCOL_TRUSTED_PROXIES
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 
@@ -515,10 +594,51 @@ protocol:
     requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
     calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
     global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
-    idempotency: {ttl: 24h, max_bytes: 67108864}
+    streams: 8                                  # open long-lived streams (Watch* and Run, see Rate limits) one person (or one client) holds at once
+    wrong_token: {per_second: 0.083, burst: 5}  # wrong write tokens, per client
+    idempotency: {ttl: 24h, key_ttl: 168h, max_bytes: 67108864, max_keys: 1000000, settle_window: 30s}
 ```
 
 Keep the TLS key outside the repository; the config holds only its path.
+
+### Writes on a gateway open to the network
+
+With `protocol.allow_remote` on and sign-in off, every write (a call that is not read-only) needs
+the gateway's write token, `protocol.write_token`, in the `Ahto-Write` header (on `/ws`, in the
+auth frame). This holds whatever the listen address is and wherever the caller is: a loopback
+listen address behind a proxy on the same machine, a caller on this machine, and a proxy named in
+`protocol.trusted_proxies` all need the token. A loopback socket cannot tell a local program from a
+proxy that forwards every visitor, and the gateway cannot see whether a proxy checked who its
+callers are. A write without the token fails with `PermissionDenied`, reason `remote_write`, and
+says how to fix it: turn sign-in on, or set `protocol.write_token` and send it. It holds on REST,
+gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without `allow_remote` are
+as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
+it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
+container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
+the token and has no field to enter it, so with sign-in off a browser reads only.
+`function.Test` is read-only (it keeps nothing) but runs the module the caller sends, so on
+such a gateway it needs the token too; a public gateway refuses it either way.
+
+A program that builds the gateway without the CLI (`protocol.New`) and gives it no write token
+does not start while it lists a write rpc: the start fails and names the open rpcs and the fixes
+(set `protocol.write_token`, turn sign-in on, or deny every write rpc in `protocol.rpcs.deny`). A
+built-in `function.Call` counts as a read.
+
+Which caller is on this machine (`Caller.Loopback`, which a backend reads as `ahto-loopback`:
+the settings service and a local agent run) comes from the socket. The `Host` and `Origin`
+headers can only take it away, never give it. A request that carries `Forwarded`, any
+`X-Forwarded-*` header, `X-Real-IP` or `CF-Connecting-IP` came through a proxy and is not on this
+machine. A gateway behind any proxy, on this machine or not, must set `protocol.allow_remote`:
+without it such a request is refused. With `allow_remote` a request whose socket address is in
+`protocol.trusted_proxies` is not on this machine either, and a loopback socket counts only when
+the request also carries the write token (the `ahto` command on this machine reads it from the
+data dir and sends it), because a proxy on this host that adds no forwarding header connects
+from loopback too. Listing `127.0.0.1` in `protocol.trusted_proxies` takes locality from every
+program on this machine as well, the `ahto` command included, so an agent run on this machine
+from the command line is then refused; a proxy that adds a forwarding header needs no entry.
+Identity's lease check and the redeeming of an `ahto ui` one-time code look at the socket alone
+(a loopback socket with no forwarding header, not a listed proxy). See
+[ADR 0071](../atlas/adr/0071-a-gateway-open-to-the-network-with-sign-in-off-refuses-writes-from-other-machines.md).
 
 ### Rate limits
 
@@ -529,11 +649,45 @@ gets:
 - 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
 - a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
 
+Wrong write tokens have their own limit (`protocol.limits.wrong_token`, 5 at once, then one
+every 12 seconds, per client). The token is compared first, in constant time: a correct token
+is never limited, takes nothing from this budget and is not delayed, so clients behind one
+address cannot lock each other out, and nobody can lock an operator out on purpose. Only a
+wrong token takes from the budget; when it is empty a wrong token is refused with
+`resource_exhausted`, `too many wrong write tokens` and the seconds to wait (`Retry-After` on
+REST and gRPC). A wrong token is never logged or echoed.
+
+What this limit does and does not do: it slows the noise of wrong tokens and keeps their
+refusals to a trickle in the logs. It does not cap guesses. Every request still gets a right or
+wrong answer (a correct token passes at once), so a client that rotates addresses, or that you
+do not limit, can keep guessing. The protection against guessing is the length of the token and
+the per-request limits. The token `ahto serve` mints is 32 random bytes, 256 bits, written as 64
+hex characters. A token you set yourself (`protocol.write_token` or `AHTO_WRITE_TOKEN`) is only
+as strong as you make it: use 32 characters or more of random text. At start the gateway logs a
+warning when a configured token is shorter than 32 characters. It does not refuse it, so no
+running install breaks; the warning never shows the token.
+
 A client is the address that connects. When that address is loopback, as behind a reverse
 proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-IP` and the
 last `X-Forwarded-For` hop. An IPv6 client is its /64. A call from this machine with none
 of those headers is never limited, so the web app and `ahto` commands on your own machine
 are not slowed.
+
+`streams` counts only long-lived streams: the rpcs that set `(ahto.options.v1.long_lived)` in their
+proto. They are `Run`, `WatchRun` and `Dispatch` (agent), `Watch` and `WatchStatus` (base),
+`WatchSnapshots` and `WatchSyncJobs` (source), `WatchRuns` (function), `WatchPeers` (p2p),
+`WatchTasks` (task) and `WatchAgentTraffic` (debug). A stream that ends by itself, such as
+`StreamQuery`, `StreamHistory` or `StreamFindings`, is not counted: a page opens many of those
+at once, and the call limit bounds them. A test fails when a stream named `Watch*`, `Follow*` or
+`Tail*` does not set the option, so a new long-lived rpc cannot slip past the limit.
+
+Behind a proxy, the proxy must set or overwrite `CF-Connecting-IP`, `X-Real-IP` and
+`X-Forwarded-For` (not pass the visitor's own values through). The gateway reads them only when
+the connecting socket is loopback, whatever `protocol.trusted_proxies` says, and trusts them
+as given. If the proxy leaves a visitor's header in place, that visitor can rotate addresses to
+get a fresh wrong-token budget each time, or name another client's address and spend that
+client's budget. A correct token is never affected by any of this. A proxy on another machine
+is the client: its address is the one the gateway sees, so all its visitors share one budget.
 
 ### Idempotency keys
 
@@ -556,17 +710,33 @@ person with an identical method and body replay the same answer on any surface.
 {"type":"call","id":"1","rpc":"task.AddTask","idempotency_key":"7f6c2e","body":{"title":"Ship it"}}
 ```
 
-- The same key and the same request again within `ttl` return the first answer. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
+- The same key and the same request again within `ttl` return the first answer, also after the gateway restarted. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
 - The same key with another request answers 400.
 - The same key while the first call still runs answers 409 (`aborted`). Retry it later.
-- A call that fails keeps nothing, so a retry runs it again.
-- A key belongs to the client and the signed-in person that sent it, so two clients never share one.
+- A call the service refused before it acted (`invalid_argument`, `not_found`, `permission_denied`, `failed_precondition`, `unauthenticated`, `resource_exhausted`, or any answer with a retry delay) keeps nothing, so a retry runs it again. A call that ended in any other way (a deadline, a caller who left, `unavailable`, `internal`, `unknown`) may have applied its change: its key stays used until `key_ttl`, and a repeat gets `failed_precondition` with reason `operation_outcome_unknown` and is not run again. Read the state; if the change is missing, repeat it with a new key.
+- A key belongs to the client and the signed-in person that sent it, so two clients never share one. With sign-in off the scope also holds a keyed hash of the write token the call sent (`Ahto-Write`), so two callers behind one address with different tokens do not see each other's answers. Callers behind one address with the same token still share keys; turn sign-in on to separate them.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
 - A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.
 - The kept answer is the same body. A WebSocket or MQTT answer has no replay marker.
 
-Reads and streams ignore the key. A read changes nothing. The answers kept use at most `max_bytes`. An
-answer larger than a sixteenth of it is not kept, and the oldest go first.
+#### The CLI sends keys
+
+The `ahto` commands that call a gateway over gRPC send a key on every write (every rpc the gateway does not mark read-only, the same table it uses to decide which calls are keyed) and none on a read. The key is 128 random bits made once per call, never derived from the request. A keyed write is tried up to 3 times in all, about 250 ms then 500 ms apart (each pause is cut by a random share of up to half, so clients that failed together do not come back together), with the same key. The gateway's own "still reading, ask again" answer (`Unavailable` with a retry delay) is always tried again. Any other `Unavailable` (a dropped or reset connection, a proxy's 502, 503 or 504) is tried again only when the gateway says it keeps the request record on disk: `GetInfo.keeps_request_record`, true for `ahto serve`, which the client asks once, at its first keyed write on a connection. Then a repeat of a write the gateway already took gets the first answer (`replayed`), or `operation_outcome_unknown` rather than a second run, also across a restart. Run it again with the same key and the answer is the first one for 24 hours (`ttl`); the key itself is remembered for 7 days (`key_ttl`); both are settable (`protocol.limits.idempotency`, below), and past `ttl` a repeat is `answer_expired`, not a second run. **An older gateway** (from before the stored record), a gateway that keeps the record in memory only (any gateway but `ahto serve`, and `ahto light`), and one that does not answer `GetInfo` do not say it, so the client does not send such a write again: a reset followed by a restart of that gateway would apply it twice. The call ends at once with `Unavailable` and the message `the gateway did not answer; the change may or may not have been applied (Idempotency-Key <key>)`; the `ahto` command adds `To be safe, run it again with --idempotency-key <key> (if the gateway restarted, check the result first)` and exits non-zero, and against such a gateway the same key is answered again only while it has not restarted. The answer to `keeps_request_record` is cached per connection, so a gateway rolled back to an older build, or whose data folder is replaced, behind a live client keeps the wider retry until the client redials. The same words and code (`Unavailable`, also when the three tries run out against a gateway that keeps the record) reach a Go SDK caller; the key is in the error's `ErrorInfo` detail (`clientidem.OutcomeKey`). A refusal (`PermissionDenied`, `InvalidArgument`, `FailedPrecondition`, `AlreadyExists`, `Unauthenticated`, `ResourceExhausted`) and `Aborted` are final. Streams carry no key and are not tried again. `--idempotency-key` or `AHTO_IDEMPOTENCY_KEY` sets the key for a script. A command that makes several keyed writes sends the key you gave on the first and, on the nth (n from 2), the hex SHA-256 of `<key>/<n>`, so no write is refused as a reused key and running the same command again replays every write. The ordinal counts the writes in the order the command makes them. The Go SDK, [`sdk/go/client`](../sdk/go/client), is the same code: it sends the key, retries (3 tries, the same rule) and reads `replayed` the same way, and takes a key of the caller's own (`client.NewCall`). The TypeScript SDK, [`sdk/ts/client`](../sdk/ts/client), follows the same rules over any Connect transport (`idempotent(transport)`, `newCall`), and reads which calls are keyed from a table generated from the gateway's own rule (`sdk/ts/client/keyed.gen.ts`).
+
+When the gateway answers again the CLI prints `already applied; showing the first result` on stderr and adds `"replayed": true` to `-o json` output; a key still running says `the same request is still running; try again shortly`, and a key used for another request says `this key was used for a different request; use a new key`. Neither the key nor the write token is logged or printed, also with `--log-level debug`.
+
+Reads and streams ignore the key, and so do the sign-in service and calls that carry a secret: no row is ever written for them.
+
+#### The record survives a restart
+
+The record is a table in a DuckDB file of its own, `protocol/requests.duckdb` in the data folder (`protocol.limits.idempotency.path` moves it). Only `ahto serve` keeps the file; any other gateway keeps the record in memory, and so does `ahto light`, which has no DuckDB: there a restart loses the record (the same rules run over the in-memory table). A program that embeds the gateway gives it a table with `protocol.Options.Records` (`record.NewMemory` or the stored `record/duck`). The record is local: it is never exported, never sent to a peer and never in a backup. The scope of a key is the client address, the signed-in person (or, with sign-in off, a keyed hash of the write token the call sent) and the key, hashed together. A rotated write token is a new scope: a key sent again with the new token runs as new. Callers that send no token (loopback, sign-in off) share one scope, and callers on loopback with no signed-in person share one caller bucket (`max_keys_per_caller`), because their client address is the same. The scope holds the client address, so a signed-in person who retries from another address has a new scope and the retry runs as new. The key that hashes the token (HMAC) is kept in the same database file as the scope hashes (table `request_meta`), so anyone who can read that file can test a guessed token against the scopes: a configured write token must be long and random (at least 128 bits), never a short word. Keep the data folder private to the gateway's user. A row is written `pending` before the call runs and `done` only after the call succeeded, so a row is `done` only if the change happened.
+
+If the gateway stops after the change and before the row is settled, the next process finds a `pending` row from an older start. A repeat of that key then gets:
+
+- `aborted` (try again shortly) during `settle_window` after the start (30 s);
+- after it, `failed_precondition` with reason `operation_outcome_unknown`: nothing can say whether the change happened. Read the state; if the change is missing, repeat it with a new key. The same key keeps this answer until `key_ttl`, so a blind retry cannot apply twice.
+
+`ttl` (24 h) is how long the first answer is kept; `key_ttl` (7 days) how long the key is remembered after that. After `ttl` a repeat gets `failed_precondition` with reason `answer_expired`: the call was applied, its answer is gone, and it is not run again. Both accept `forever`. `ttl` must not be longer than `key_ttl`: a key forgotten while its answer is kept would let the call run twice, so the gateway refuses to start with such settings. `max_bytes` caps the kept answers, oldest first; their keys stay. An answer larger than a sixteenth of it is not kept (a repeat is `answer_expired`). The record holds at most `max_keys` keys (default 1,000,000). A row costs about 340 bytes on disk (measured 341 at 50,000 rows, 2026-12-11), so a million keys is about 340 MB (`max_keys: 10000000` is about 3.4 GB), plus up to `max_bytes` of answers. No key inside `key_ttl` is ever evicted to make room, because it is what stops a second apply: when the record is full of such keys, a call with a new key is refused with `resource_exhausted` until some age out (rows past `key_ttl` are removed hourly and, at most once a minute, when the record is full). With `key_ttl: forever` no key ever ages out, so once the record holds `max_keys` keys every keyed write with a new key (the CLI sends one on every write) is refused with `resource_exhausted` until you raise `max_keys` in the settings file and restart the gateway, or set `key_ttl` to a duration; the refusal says the record never clears and names `max_keys`, and the gateway logs a warning at start for `key_ttl: forever`. One caller cannot fill the record: each caller (the signed-in person, else the client address) may hold `max_keys_per_caller` keys (default a quarter of `max_keys`); a caller over its share is refused with `resource_exhausted` and other callers are not affected. When the record passes 80 percent of `max_keys` the gateway logs one warning (`request record: over 80 percent of ...max_keys`), and `RecordStats` reports it. A call the gateway lost track of (a deadline, `internal`) keeps its row until `key_ttl` like any other, and after a restart a repeat of it is `operation_outcome_unknown`. Upgrading adds the table to the data folder and starts with an empty record; a downgraded binary ignores it.
 
 ## Extend the gateway from Go
 

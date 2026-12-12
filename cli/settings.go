@@ -19,7 +19,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
@@ -39,7 +42,9 @@ import (
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/record/duck"
 	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/safego"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 	"github.com/inorbithr/ahto/src/selfreview"
@@ -149,6 +154,19 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if cmd.IsSet("stdio") && cmd.Bool("stdio") {
 		cfg.Protocol.Listen, cfg.Protocol.AllowRemote = protocol.DefaultListen, false
 	}
+	// Without identity the gateway has no caller to authorize, so it mints a write token:
+	// every write (a non-read-only rpc, on every surface) must carry it in the Ahto-Write
+	// header (atlas/studies/0036). With allow_remote it is minted too, with identity on as
+	// well: there it is what proves a caller is on this machine (atlas/adr/0071). It is set
+	// before the settings service reads it.
+	if token, minted, notKept := resolveWriteTokenKept(cfg, m != nil); token != "" {
+		cfg.Protocol.WriteToken = token
+		if minted {
+			logWriteTokenMinted(cfg.Protocol.AllowRemote, notKept)
+		} else {
+			warnShortWriteToken(token)
+		}
+	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return nil, nil, nil, err
@@ -163,7 +181,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	fns.SetLocalRoots(cfg.Protocol.LocalRoots)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
-	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version})
+	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version, SavedMCP: savedMCP(ctx)})
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
@@ -174,7 +192,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	dec.SetPublic(cfg.Public)
 	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
 	dec.AllowRemote(cfg.Protocol.AllowRemote)
-	set, err := settingsService(ctx, cmd, cfg, agents)
+	set, err := settingsService(ctx, cmd, cfg, agents, m)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
@@ -184,7 +202,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net, src.ResolveRepo)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
 	if err != nil {
@@ -209,7 +227,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	net.WithOps(p2pOps(ctx))
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*", p2p.PhoneLinkName+".*") // the phone link follows the same rule (RFC 0052, issue #1574)
 	}
 	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), debuggerOnly...)
 	var calls *protocol.CallLog
@@ -237,6 +255,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		local = append(local, one)
 	}
+	if ph := net.Phone(); ph != nil { // p2p.phone.enabled (RFC 0052)
+		one, err := ph.Local()
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		local = append(local, one)
+	}
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
@@ -245,11 +271,15 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Parsed:          parsedLanguages(),
 		RestartsRecent:  restartsFrom(ctx).Recent,
 		LastUncleanStop: restartsFrom(ctx).LastUncleanText(),
+		Builds:          src.BuildLog().Builds,
+		SpillHits:       src.BuildLog().SpillCapHits,
 		Surfaces:        append(src.Surfaces(), fns.Surfaces()...),
 		Binary:          src.Binaries(),
 		UI:              webApp(cmd),
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
+		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
+		NotReady:        func() (string, string) { return source.Name, src.Loading() },
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -257,22 +287,31 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
 		m.svc.Builtin = fns.IsBuiltin
-		m.svc.Resolve = src.ResolveRepo // a scoped role holds for the repository a call resolves to
+		m.svc.Resolve = opts.ResolveRepo // a scoped role holds for the repository a call resolves to
+		m.svc.TaskRepo = ts.RepositoryOf // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
-	}
-	// Without identity a loopback gateway has no caller to authorize, so it mints a write
-	// token: every write (a non-read-only rpc, on every surface) must carry it in the
-	// Ahto-Write header. This closes the loopback write gap (atlas/studies/0036).
-	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
-		cfg.Protocol.WriteToken = token
-		if minted {
-			logWriteTokenMinted()
-		}
+		opts.NamesVisible = m.svc.MayListRepositories
 	}
 	opts.Local = local
+	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for
+	// the task store and the run table); any other gateway keeps it in memory.
+	if cmd.Name == "serve" && cfg.Protocol.Limits.Idempotency.Path == "" {
+		cfg.Protocol.Limits.Idempotency.Path = protocol.RecordPath()
+	}
+	if cmd.Name == "serve" {
+		tbl, err := duck.Open(ctx, cfg.Protocol.Limits.Idempotency.Path, storeLimits(cfg))
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		opts.Records = tbl
+	}
 	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
+		if opts.Records != nil {
+			_ = opts.Records.Close()
+		}
 		closeBack()
 		return nil, nil, nil, err
 	}
@@ -289,49 +328,79 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
-// logWriteTokenMinted says a write token was created and how to read it. The token is a
-// secret that gates writes (ADR 0027), so its value is never logged: anything that
-// captures stderr (a terminal, journald, a log file) would otherwise be able to write.
-func logWriteTokenMinted() {
-	where := "it lasts this run only (no data dir)"
-	if path := lakedir.DefaultWriteToken(); path != "" {
-		where = "kept at " + path
+// logWriteTokenMinted says a write token was created and how to read it, or, when notKept
+// is set, that it lasts this run only and why. The token is a secret that gates writes
+// (ADR 0027), so its value is never logged: anything that captures stderr (a terminal,
+// journald, a log file) would otherwise be able to write.
+func logWriteTokenMinted(remote bool, notKept error) {
+	what := "identity is off: created a write token for this loopback gateway"
+	needs := "A write needs it in the Ahto-Write header"
+	if remote {
+		what = "protocol.allow_remote is on: created a write token for this gateway"
+		needs = "With sign-in off every write needs it in the Ahto-Write header, and a caller counts as on this machine only with it"
 	}
-	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
+	if notKept != nil {
+		log.Warn().Msgf("%s, not kept: %v. It lasts this run only and `ahto write-token` cannot print it; %s. Set protocol.write_token or AHTO_WRITE_TOKEN to give clients a token that lasts", what, notKept, needs)
+		return
+	}
+	log.Info().Msgf("%s, kept at %s. %s; `ahto write-token` prints it", what, lakedir.DefaultWriteToken(), needs)
 }
 
-// resolveWriteToken returns the write token a loopback gateway without identity requires in
-// the Ahto-Write header, and whether this call minted it. It is empty (the gate stays off)
-// when identity is on, when the gateway allows remote callers, or when no data dir is known
-// to persist one. Order: the config's own value, then $AHTO_WRITE_TOKEN, then a token
-// minted once and kept at 0600 under the data dir.
-func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
-	if cfg.Protocol.WriteToken != "" {
-		return cfg.Protocol.WriteToken, false
+// minWriteTokenLen is the length under which a configured write token gets a warning. The
+// minted token is 64 hex characters (256 bits).
+const minWriteTokenLen = 32
+
+// warnShortWriteToken logs a plain warning when a token the person set (protocol.write_token
+// or AHTO_WRITE_TOKEN) is shorter than minWriteTokenLen characters. It never refuses it, so
+// no running install breaks, and never logs the token or its length.
+func warnShortWriteToken(token string) {
+	if len(token) < minWriteTokenLen {
+		log.Warn().Msg("the configured write token is shorter than 32 characters; it may be guessed. Use a longer one, or remove it so the gateway mints a 256-bit token (`ahto write-token` prints it)")
 	}
-	if identity || cfg.Protocol.AllowRemote {
-		return "", false
+}
+
+// resolveWriteToken returns the write token the gateway requires in the Ahto-Write header,
+// and whether this call minted it. It is empty only when identity is on and the gateway
+// takes no remote callers. With protocol.allow_remote it is minted as for a loopback
+// gateway, so an install that opens the gateway is closed for writes from its first start
+// and never refuses to start for want of a token (protocol.New refuses that combination for
+// a gateway built without the CLI): with sign-in off every write needs it, and with sign-in
+// on it is what proves a caller is on this machine (atlas/adr/0071). Order: the config's own
+// value, then $AHTO_WRITE_TOKEN, then a token minted once and kept at 0600 under the data
+// dir (`ahto write-token` prints it).
+func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
+	t, minted, _ := resolveWriteTokenKept(cfg, identity)
+	return t, minted
+}
+
+// resolveWriteTokenKept is resolveWriteToken that also says why a minted token could not be
+// kept under the data dir (nil when it was kept, or did not need to be).
+func resolveWriteTokenKept(cfg Settings, identity bool) (string, bool, error) {
+	if cfg.Protocol.WriteToken != "" {
+		return cfg.Protocol.WriteToken, false, nil
+	}
+	if identity && !cfg.Protocol.AllowRemote {
+		return "", false, nil
 	}
 	if t := strings.TrimSpace(os.Getenv("AHTO_WRITE_TOKEN")); t != "" {
-		return t, false
+		return t, false, nil
 	}
 	return persistedWriteToken()
 }
 
 // persistedWriteToken reads the write token kept beside the lake under the data dir,
-// minting and writing one (0600) the first time. With no data dir it mints an in-memory
-// token that lasts the run.
-func persistedWriteToken() (string, bool) {
+// minting and writing one (0600) the first time. With no data dir, or a data dir it cannot
+// write, it mints an in-memory token that lasts the run and says why it was not kept.
+func persistedWriteToken() (token string, minted bool, notKept error) {
 	path := lakedir.DefaultWriteToken()
 	if path == "" {
-		return mintToken(), true // no data dir: a fresh token each run
+		return mintToken(), true, errors.New("no data dir (set HOME or XDG_DATA_HOME)")
 	}
-	if t, made, err := lakedir.ReadOrMintToken(path, mintToken); err == nil {
-		return t, made
-	} else {
-		log.Warn().Err(err).Msg("could not persist the gateway write token; minting a fresh one each run")
+	t, made, err := lakedir.ReadOrMintToken(path, mintToken)
+	if err == nil {
+		return t, made, nil
 	}
-	return mintToken(), true
+	return mintToken(), true, fmt.Errorf("could not write %s: %w", path, err)
 }
 
 // mintToken is 32 random bytes as hex.
@@ -366,7 +435,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); y.Run(runCtx) }()
+	safego.Go("issue sync", func() { defer close(done); y.Run(runCtx) })
 	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
 }
 
@@ -395,8 +464,12 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	logLost(lost, err)
 	ictx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Go(func() { st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost) })
 	wg.Go(func() {
+		defer safego.Recover("run expire")
+		st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost)
+	})
+	wg.Go(func() {
+		defer safego.Recover("run prune")
 		st.PruneEvery(ictx, runs.PruneEvery, cfg.Runs.Keep, func(n int64, err error) {
 			if err != nil {
 				log.Warn().Err(err).Msg("the run table did not prune its old runs")
@@ -406,12 +479,9 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		})
 	})
 	dec.SetLog(st, func(err error) { log.Warn().Err(err).Msg("the run table missed a decision") })
-	ags.SetRuns(agent.Runs{
-		Store: st, Peer: peer, Lease: cfg.Runs.Lease,
-		Log: func(id string, err error) {
-			log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
-		},
-	})
+	ags.SetRuns(agent.RunsFrom(st, cfg.Runs, peer, func(id string, err error) {
+		log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
+	}))
 	// A network admin reads the table with SQL and the run built-ins (RFC 0033): the
 	// agent service's own check, and with identity on a fresh admin session. A member
 	// reads the runs it started through the two run built-ins only (RFC 0042, G23).
@@ -424,7 +494,17 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		}
 		return "", true, nil
 	})
-	return func() { src.SetRuns(nil, nil); dec.SetLog(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
+	return func() {
+		// The runs that outlived their call stop first, and write their final state while the table is open.
+		if n := ags.StopKept(); n > 0 {
+			log.Warn().Int("runs", n).Dur("waited", agent.KeptStopWait).Msg("kept runs still going at close; their rows are marked lost when their lease runs out")
+		}
+		src.SetRuns(nil, nil)
+		dec.SetLog(nil, nil)
+		cancel()
+		wg.Wait()
+		_ = st.Close()
+	}
 }
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in
@@ -433,17 +513,18 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
-func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
-	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server, resolve func(string) (string, string, bool)) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net, resolve))
 	return func() {}
 }
 
 // dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
-func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server, resolve func(string) (string, string, bool)) agent.DispatchOptions {
 	if cmd.Name != "serve" {
 		return agent.DispatchOptions{}
 	}
 	o := memberDispatch(m, net)
+	o.MCPBase, o.MCPCredential = sandboxMCP(cfg, resolve)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:
@@ -664,7 +745,7 @@ func namedListen(cmd *ucli.Command, f string) bool {
 // startStore runs what an open debug store needs until ctx ends: the hourly prune and,
 // when debug.ingest is on, the token-guarded write-only intake.
 func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string, snap func() *p2p.Snapshot) error {
-	go st.PruneEvery(ctx, time.Hour)
+	safego.Go("debug prune", func() { st.PruneEvery(ctx, time.Hour) })
 	if !in.On() {
 		return nil
 	}
@@ -732,6 +813,34 @@ func taskOptions(cfg Settings) task.Options {
 	return o
 }
 
+// savedMCP reads agents.mcp.servers as the settings give it now, the saved file included,
+// for TestMCPServer: a server added or changed here waits for a restart to run, and the
+// test is of what it will run. Nil without a settings tracer in the context.
+func savedMCP(ctx context.Context) func(context.Context) (map[string]agent.MCPServer, error) {
+	tracer, ok := config.FromContext[Tracer](ctx)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) (map[string]agent.MCPServer, error) {
+		traced, err := tracer.Trace(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range traced {
+			if t.Key() != "agents.mcp.servers" {
+				continue
+			}
+			data, err := yaml.Marshal(t.Value)
+			if err != nil {
+				return nil, err
+			}
+			var servers map[string]agent.MCPServer
+			return servers, yaml.Unmarshal(data, &servers)
+		}
+		return nil, nil
+	}
+}
+
 // liveSettings are the keys a saved change applies to while the gateway runs. Every
 // other key waits for a restart.
 var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys()...)
@@ -741,7 +850,7 @@ var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys().
 // reloads agents. Custom agents and MCP servers are saved one entry at a time, and a
 // secret (a key, an MCP header) may be saved, never read back, while no remote client
 // can reach the gateway.
-func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry) (*settings.Server, error) {
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry, m *member) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
 		return nil, errors.New("cli: no settings tracer in the context")
@@ -758,11 +867,13 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		return nil, err
 	}
 	out := cmd.Root().ErrWriter
+	caller := writeCaller(standingOf(m), cfg.Protocol.WriteToken != "", cfg.Protocol.AllowRemote)
 	return settings.New(settings.Options{
 		Trace:     trace,
 		Running:   running,
 		SavedFile: tracer.SavedFile,
 		Public:    cfg.Public,
+		Admin:     adminOf(m),
 		EnvPrefix: EnvPrefix,
 		Live:      liveSettings,
 		Apply: func(_ context.Context, traced []config.Traced) error {
@@ -784,14 +895,100 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			agents.Reload(ag)
 			return logger.Setup(o)
 		},
-		Entries:      []string{"agents.custom", "agents.mcp.servers"},
-		WriteSecrets: !cfg.Protocol.AllowRemote,
+		Caller:         caller,
+		RestartBlocked: restartBlockedBy(restarterFrom(ctx)),
+		Restart:        restartBy(restarterFrom(ctx), caller),
+		Entries:        []string{"agents.custom", "agents.mcp.servers"},
+		WriteSecrets:   !cfg.Protocol.AllowRemote,
 		Locked: map[string]string{
 			"env":                   "chosen by " + EnvPrefix + "ENV or --env",
 			"public":                "set it in the config file or " + EnvPrefix + "PUBLIC: saving it here would lock these settings",
 			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: it opens the gateway to the network",
 		},
 	})
+}
+
+// restartBlockedBy and restartBy give the settings service the restart of the `ahto serve`
+// that built the gateway; a nil restarter (bench, mcp-tools, stdio) leaves them nil, so
+// the service says it is not run by serve.
+func restartBlockedBy(r *restarter) func() string {
+	if r == nil {
+		return nil
+	}
+	return func() string { return r.blocked }
+}
+
+// restartBy is the restart a caller asks for: allow decides first who may, then the
+// restarter's own floors. The log line names who asked and over which surface.
+func restartBy(r *restarter, allow func(ctx context.Context) (string, error)) func(context.Context) (string, error) {
+	if r == nil {
+		return nil
+	}
+	return func(ctx context.Context) (string, error) {
+		person, err := allow(ctx)
+		if err != nil {
+			return "", err
+		}
+		return r.Request(person, protocol.FromGateway(ctx, protocol.MDSurface))
+	}
+}
+
+// writeCaller decides who may change the gateway through the settings service (UpdateSettings
+// and RestartGateway), on top of what Authorize and the write token gate decided. With
+// sign-in on it is a person who holds admin network-wide (the same Standing check adminOf
+// uses), and it answers the person's id. With sign-in off the call must come from this
+// machine (the gateway's own loopback metadata) or the gateway must hold a write token,
+// which allowWrite has then checked on every surface. With allow_remote (remote) the loopback
+// metadata does not count here: only the token does, which allowWrite asks of every caller,
+// a loopback one included (atlas/adr/0071). Anything else is refused: an anonymous remote
+// caller can neither save settings nor restart the gateway.
+func writeCaller(standing func(context.Context) (string, bool, error), hasToken, remote bool) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if standing != nil {
+			if person, ok := adminStanding(standing)(ctx); ok {
+				return person, nil
+			}
+			return "", status.Error(codes.PermissionDenied, "settings: only an admin changes settings or restarts the gateway")
+		}
+		if hasToken || (!remote && protocol.FromGateway(ctx, protocol.MDLoopback) == "1") {
+			return "", nil
+		}
+		return "", status.Error(codes.PermissionDenied, "settings: sign-in is off, so a change must come from this machine or carry the gateway's write token")
+	}
+}
+
+// standingOf is identity's Standing, nil without sign-in.
+func standingOf(m *member) func(context.Context) (string, bool, error) {
+	if m == nil {
+		return nil
+	}
+	return m.svc.Standing
+}
+
+// adminOf says whether the caller of a context is an admin network-wide, for the settings
+// that hide server paths from anyone else; nil without sign-in.
+func adminOf(m *member) func(context.Context) bool {
+	if m == nil {
+		return nil
+	}
+	return adminFrom(standingOf(m))
+}
+
+// adminFrom builds the settings admin check on identity's Standing: a signed-in person who
+// holds admin network-wide. A grant scoped to one repository does not count, and Standing's
+// answer for identity off (no person, admin) does not either: it would show a public
+// gateway's paths to everyone.
+func adminFrom(standing func(context.Context) (string, bool, error)) func(context.Context) bool {
+	check := adminStanding(standing)
+	return func(ctx context.Context) bool { _, ok := check(ctx); return ok }
+}
+
+// adminStanding is adminFrom with the person's id: ok is true for a signed-in admin.
+func adminStanding(standing func(context.Context) (string, bool, error)) func(context.Context) (string, bool) {
+	return func(ctx context.Context) (string, bool) {
+		person, admin, err := standing(ctx)
+		return person, err == nil && admin && person != ""
+	}
 }
 
 // setGoMemoryLimit sets the Go heap's soft limit (lake.Limits.GoMemoryLimit) from the
@@ -902,9 +1099,16 @@ func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Contex
 	}
 }
 
+// stdioWarmWait is how long `ahto serve --stdio` and the bench's local gateway wait for the
+// heads of every repository before they take calls: no port or probe tells their callers to
+// wait, so they do not answer a cold repository Unavailable (the old --warm-wait default).
+const stdioWarmWait = 2 * time.Minute
+
 // awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
-// closes) or max has passed, so the first calls find every default branch head ready. It answers false when the process is stopped while it
-// waits (a clean stop: the port never opens); max 0 does not wait.
+// closes) or max has passed, so the first calls find every default branch head ready. It
+// answers false when the process is stopped while it waits (a clean stop: the port never
+// opens); max 0, the default since #1422, does not wait: the port opens at once and
+// /readyz and source.Server.Loading say when the heads are in.
 func awaitWarm(ctx context.Context, warmed <-chan struct{}, max time.Duration) bool {
 	if max <= 0 {
 		return true
@@ -944,12 +1148,12 @@ func ServeCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "stop", Usage: "stop the background server on the --listen port (default " + protocol.DefaultListen + ") and wait for it to exit"},
 			&ucli.BoolFlag{Name: "status", Usage: "print the PID, address and uptime of the background server on the --listen port, or say there is none (exit code 1)"},
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
-			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
+			&ucli.DurationFlag{Name: "warm-wait", Value: 0, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach). The default 0 opens the port at once: /healthz answers, /readyz says 503 until the heads are loaded, a call that names a repository still loading answers Unavailable with Retry-After, and the others answer. A duration (2m) keeps the port closed that long, so no call finds a repository cold; the rest of the warm-up runs after the port opens. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
 			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
-		Action: func(ctx context.Context, cmd *ucli.Command) (err error) {
+		Action: restartable(func(ctx context.Context, cmd *ucli.Command) (err error) {
 			if cmd.Bool("stop") {
 				return serveStop(ctx, cmd)
 			}
@@ -968,7 +1172,11 @@ func ServeCommand() *ucli.Command {
 					return err
 				}
 				defer closeAll()
-				start()
+				// A stdio client sends its first call at once and has no readiness probe:
+				// wait for the heads like the port-closed serve did (#1422), then read.
+				if !awaitWarm(ctx, start(), stdioWarmWait) {
+					return nil
+				}
 				in, out := cmd.Root().Reader, cmd.Root().Writer
 				if in == nil {
 					in = os.Stdin
@@ -987,11 +1195,7 @@ func ServeCommand() *ucli.Command {
 			}
 			ctx, run := beginRestarts(ctx, cfg, listen)
 			if run != nil {
-				defer func() {
-					if err == nil {
-						_ = run.Stop()
-					}
-				}()
+				defer func() { finishRun(ctx, run, err, recover()) }()
 			}
 			m, net, stop, err := serveP2P(ctx)
 			if err != nil {
@@ -1010,7 +1214,7 @@ func ServeCommand() *ucli.Command {
 			waitAdmin := serveAdmin(actx, cmd, m, net)
 			defer func() { stopAdmin(); waitAdmin() }()
 			return protocol.Serve(ctx, g)
-		},
+		}),
 	}
 }
 
@@ -1051,7 +1255,10 @@ func WriteTokenCommand() *ucli.Command {
 		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			t, _ := resolveWriteToken(cfg, false)
+			t, _, notKept := resolveWriteTokenKept(cfg, false)
+			if notKept != nil {
+				return fmt.Errorf("write-token: the gateway's token is not kept (%w), so each run makes its own and none can be printed; set protocol.write_token or AHTO_WRITE_TOKEN", notKept)
+			}
 			if t == "" {
 				return nil
 			}

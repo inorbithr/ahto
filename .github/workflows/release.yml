@@ -46,9 +46,9 @@ on:
 permissions: {}
 
 env:
-  # The Linux build image: Go 1.27.4 (the version in mise.toml) on Alpine 3.24.4, the
+  # The Linux build image: Go 1.27.5 (the version in mise.toml) on Alpine 3.25.0, the
   # multi-arch index, so amd64 and arm64 runners both pull their own.
-  BUILD_IMAGE: golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+  BUILD_IMAGE: golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d
   # The clean machines the Linux archive is installed and run in.
   ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
   DEBIAN_IMAGE: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
@@ -162,14 +162,7 @@ jobs:
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_VERSION -e AHTO_BUNDLE_KEY -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
-            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
-              # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
-              apk add --no-cache build-base git mimalloc-dev
-              git config --global --add safe.directory /src
-              scripts/build.sh "$TARGET"
-              chown -R "$HOST_UID:$HOST_GID" dist src/webui/dist'
+        run: scripts/build-linux.sh "$TARGET"
       - env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -686,12 +679,11 @@ jobs:
       - id: gate
         env:
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
           scripts/gate.sh "bundle publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
@@ -714,7 +706,6 @@ jobs:
         timeout-minutes: 5
         env:
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
         run: |
           . scripts/assets.txt
@@ -725,7 +716,6 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
@@ -790,7 +780,7 @@ jobs:
   apt:
     name: apt repository
     needs: publish
-    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    if: github.event_name == 'push' && !contains(github.ref_name, '-') # not in the dry run, and a pre-release never reaches stable (#1438)
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -816,12 +806,11 @@ jobs:
       - id: gate
         env:
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
         run: |
           scripts/gate.sh "apt publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -846,7 +835,6 @@ jobs:
       - if: steps.gate.outputs.run == 'true'
         env:
           AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
-          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
         run: |
           . scripts/assets.txt

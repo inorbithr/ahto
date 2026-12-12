@@ -262,6 +262,7 @@ func BenchmarkGetFileCold(b *testing.B) {
 					b.Fatal(err)
 				}
 				srv.Start()
+				<-srv.Warmed() // Start gates a cold repository (#1422); the bench reads once the heads are in
 				repos, err := srv.ListRepositories(b.Context(), &sourcev1.ListRepositoriesRequest{})
 				if err != nil {
 					b.Fatal(err)
@@ -279,6 +280,7 @@ func BenchmarkGetFileCold(b *testing.B) {
 				// The phases come from a second cold state: Timed on the same repo again would hit the cache.
 				srv2, _ := New(s, "bench", zerolog.Nop())
 				srv2.Start()
+				<-srv2.Warmed() // Start gates a cold repository (#1422); the bench reads once the heads are in
 				req2 := &sourcev1.GetFileRequest{Repo: req.Repo, Path: benchTargetPath}
 				_, _ = srv2.file(b.Context(), req2, tr, nil, false)
 				ft := tr.file
@@ -404,6 +406,7 @@ func BenchmarkGetFileNewManifest(b *testing.B) {
 		b.Fatal(err)
 	}
 	srv.Start()
+	<-srv.Warmed() // Start gates a cold repository (#1422); the bench reads once the heads are in
 	defer func() { _ = srv.Close() }()
 	repos, err := srv.ListRepositories(b.Context(), &sourcev1.ListRepositoriesRequest{})
 	if err != nil {
@@ -460,7 +463,8 @@ func BenchmarkGetFileColdRace(b *testing.B) {
 					}
 					req.Repo = repos.GetRepositories()[0].GetId()
 				}
-				srv.Start() // the warm-up starts now; the read races it
+				srv.Start()
+				<-srv.Warmed() // Start gates a cold repository (#1422): a read no longer races the head load
 				b.StartTimer()
 				t := time.Now()
 				_, err = srv.GetFile(b.Context(), req)

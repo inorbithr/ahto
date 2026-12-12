@@ -5642,49 +5642,459 @@ predated #1255, which gates `useAgents` by `usePublic()`.
 null, ready, denied and public cases), `tsc --noEmit`, `node --test test/*.test.ts` (603 tests, 602 pass, 1 skipped, 0
 fail). Not run live: no gateway was started for this change.
 
-### Chunk 109: join from an invite link with one passkey (2026-12-08, issue 1280)
+### Chunk 109: Settings shows only real keys, and a public server hides its listen address (2026-12-08)
 
-**Asked** (RFC 0014, "simplified sign-in", item 3; issue 1280, the UI half of 1265): the page that reads
-`#invite=<token>`, so a phone that scans the QR `ahto ui --phone` prints joins with a single "Create passkey" (Face ID)
-and is in. Every protection stays: invites sealed and single-use, passkeys bound to the origin, log entries signed.
+**Asked:** two bugs from study 0060: the Config file YAML names keys the gateway does not have (issue #1289), and a
+public server's Settings shows `127.0.0.1:8080` tagged default as its listen address (issue #1290). Not the nine-pane
+restructure: the layout stays.
 
-**Found** (read of `views/signin.tsx`, `identity.ts`, `networks.ts`, 2026-12-08):
-- No invite code existed in the identity UI. `networks.ts` has `createInvite` and `joinNetwork` for p2p network invites
-  (a different service: `/v1/p2p/networks`), not the identity invite; nothing to reuse there, and not a duplicate.
-- The passkey creation lived inside `addPasskey`. Joining needs the same `navigator.credentials.create` call over a
-  different user handle, so it was lifted into one `registerPasskey` that both use (not a second copy).
-- `takeHashCode` stripped only the one-time code. It became `takeHash`, which strips the code or the invite token and
-  returns both, so there is one place the address is cleaned.
-- Backend (src/identity, main `2cbfdcae`): `CreateSignInChallenge` and `AcceptInvite` are open to a caller with no
-  session; the passkey `user.id` is the UTF-8 of `joinID` (the hex of the first 16 bytes of SHA-256 over the prefix
-  `ahto/person/v1\n` and the nonce bytes); the invite answer sets the session. PR 1281 adds the CLI QR only.
+**Found** (study 0060, and a read of the demo's `GET /v1/settings`, 2026-12-08): 41 of the 54 hand-written rows named no
+gateway key (`adapters.<kind>.*`, `protocol.surfaces.<name>.enabled`, `protocol.tls`, the per-backend timeout). The page had
+two models of a setting, its own `SettingRow` (value, default, `live`, `used_by`, `change`) and the API's `Setting`. "Kept
+in" read `adapters.duckdb.path`, but the lake's directory is `lake.dir`. `GetInfo.listen` is empty on a public server
+(ADR 0005) and the page could not tell hidden from default.
 
 **Decided:**
-- The token is read from `#invite=<43 base64url characters>` when the app loads or the hash changes, removed from the
-  address with `history.replaceState` at once, and held in React state only: never in storage, a query or a log.
-- A person who is not signed in and holds an invite gets `InvitePage`: one primary "Create passkey" button, the line
-  "Sign in another way" and nothing else. No name field: `AcceptInvite` does not keep a display name (the log is
-  append-only and a name is personal data), so the page sends none and the person shows by id until a name exists.
-- `joinWithInvite` (identity.ts): challenge, one passkey for relying party = the page's host with user handle =
-  `joinPersonId(nonce)`, then `AcceptInvite` with `{token, nonce, display_name: "", credential: {passkey}}`; it sets
-  `ahto.passkey`, so the next visit leads with the passkey. The passkey offer after a code sign-in is not shown after
-  a join (it passed `how = "passkey"`).
-- A signed-in person who opens an invite link has it dropped. A refused invite says "This invite link has expired or
-  was already used. Ask for a new one."; the used-meanwhile refusal, a lapsed challenge and a cancelled Face ID each
-  have their own line (`signInError`); none mentions the one-time code.
-- A browser or address that cannot make a passkey (no WebAuthn, or an IP host) gets the page with the button off and
-  one line saying why.
+- One model: the API's `Setting`. A `SettingRow` is that row plus the pane, label and help (a `META` table of 14 real
+  keys). Value, default, source, apply, `locked_reason` and the variable come from the API; `used_by`, `change`, `live`,
+  `tags`, `envVar()` and `logDefaults()` are gone.
+- The Config file YAML is built from every row `GET /v1/settings` lists (the keys `ahto config` prints; the gateway has no
+  other endpoint for it), nested, with "# default" where nothing set it. Secrets are left out.
+- The 41 phantom rows are dropped. The live "Surfaces on" row stays for the surfaces; `lake.dir` replaces "Kept in".
+- On a public server (`usePublic()`) the listen address and the lake directory read "hidden on a public server", carry no
+  default, and are left out of the YAML.
+- Follow-up (2026-12-08, issue #1292): the gateway marks every hidden row with value `""` and `locked_reason` "hidden on a
+  public server" (about 20 rows: paths, `*_file` keys, token sources, listens). The page hides on that mark, one constant
+  `HIDDEN`, in `rowsFor` and `yamlOf`. The client list `HIDDEN_ON_PUBLIC` stays only as a fallback for an older gateway.
+  While `usePublic()` is null the listen, dir and path rows show no value and stay out of the YAML.
 
-**Built:** `inviteFromHash`, `joinPersonId`, `joinWithInvite`, `registerPasskey` and new `signInError` lines in
-`identity.ts`; `takeHash`, `InvitePage` and the gate's invite state in `views/signin.tsx`.
+**Built:** `src/settings-data.ts` (model, `rowsFor(list, pub)`, `yamlOf(list, hide)`, `valueText`), `views/settings.tsx`
+(loads `listSettings`, Info panel says source, live or restart, locked reason).
 
-**Proven:** `test/identity.test.ts` (the token reader, the join id against an independent SHA-256 vector, the whole
-join call sequence with the user handle, challenge, relying party and body, the error lines) and `test/outage.test.ts`
-(the gate reads the hash, strips it from the address and shows the invite page; the page is one button and a way out; an
-expired invite shows its own line; a good invite hands the answer to the gate). `tsc --noEmit` is clean. Not run live.
+**Proven:** `test/settings.test.ts` (every row and every YAML key is an API key; a public list shows the hidden address),
+`tsc --noEmit`, `node --test test/*.test.ts` (608 tests, 607 pass, 1 skipped, 0 fail; with the marked-row and public-unknown tests), screenshots of Settings before and
+after against the public demo's API (read only). Not run: a local writable gateway.
 
-**Follow-ups:** the live proof of issue 1280 (a scratch gateway behind https and a phone-width screenshot); a display
-name at join if the log ever keeps one; the returning-user one-primary-action flow (RFC item 4).
+### Chunk 110: Settings starts with Appearance, and the file view reads the reader's code settings (2026-12-08)
+
+**Asked:** the first of three small PRs for the new Settings screen (study 0060, approved mock): the Appearance pane, first
+in the order, with Theme, Syntax highlighting (a code theme with a live preview), Code font size, line height, Wrap long
+lines, Line numbers and Developer mode. Not the other panes, the search or editing (PRs 2 and 3).
+
+**Found:** the pane already existed as "Appearance" (id `interface`) with the theme and Reset, third in the order; Developer
+mode was a pane of its own whose switch is parked on (`SIMPLE_MODE`). Browser preferences are one localStorage key each
+(`ahto.theme` in theme.ts, `ahto.devmode` in devmode.ts), through `local.ts`. The file view had a fixed 13px / 19px
+`<pre>` and a `ROW = 19` constant its spacers depend on; the highlighter (`code-highlight.ts`) draws tokens in fixed tone
+variables, shared by the file view, the diff, the Debugger and the canvas. There was no wrap or line-number setting for
+the file view (only the split diff always wrapped).
+
+**Decided:**
+- Browser-only values stay out of the settings model: one new key, `ahto.code` (JSON: theme, size, leading, wrap,
+  numbers) in `src/code-prefs.ts`, over `local.ts`. Theme and Developer mode keep their own keys and modules; Appearance
+  only shows them. Defaults are never written, so "Changed from default" (gateway rows only) and Reset are unaffected.
+- A code theme is a block of `--code-<tag>` variables on `<html data-code>` (light and dark apart). `TAG_COLORS` became
+  `var(--code-<tag>, <ahto colour>)`, so "ahto" is the old colours, one renderer serves every view, and a page-theme
+  change repaints without a re-render. Themes: ahto, GitHub, Solarized, High contrast (7:1 checked in a test).
+- Row height is `round(size * leading)` (default 13px, 1.5: 20px, was 19px); the file view's spacers use it.
+- Wrap applies to files drawn whole (3,000 lines or fewer; virtual rows need one height) and to the diff. Line numbers off
+  hides the number link, so a line is then picked from the address. The diff keeps its numbers.
+- The "Developer mode" pane is folded into Appearance (the old `pane=mode` link lands there): one switch, not two.
+- The preview uses `codeLines` and `Pieces`, the file view's renderer, with the same size, height, wrap and numbers.
+
+**Built:** `src/code-prefs.ts`, `src/code-highlight.ts` (TAG_COLORS), `src/views/code-file.tsx`, `src/views/settings.tsx`
+(Appearance, `CodePreview`, `Stepper`, `LiveRow stack`), `src/settings-data.ts` (pane order, search words).
+
+**Proven:** `test/code-prefs.test.ts` (7 tests: the store, clamping, defaults not kept, no storage, row height, every theme
+paints every token in both modes, contrast), `test/settings.test.ts` (Appearance first, search words); `tsc --noEmit`;
+`node --test test/*.test.ts` 616 tests, 615 pass, 1 skipped, 0 fail; screenshots of Appearance and a file in light, dark
+and at 390 px, visitor (public demo's API, read only) and admin (a Vite-only GetInfo mock with public false).
+**Not proven:** a live gateway; wrap on a file over 3,000 lines (not offered); the admin view against a real private gateway.
+
+### Chunk 111: Settings has nine panes built from every key, a search and "Changed from default" (2026-12-08)
+
+**Asked:** the second of three small PRs for the new Settings screen (study 0060, approved mock): the pane shell, the search
+and the "Changed from default" filter, read only (editing is PR 3). Based on #1304 (chunk 110); lands after it.
+
+**Found:** the page listed 14 hand-written keys (`META`) of the 205 `GET /v1/settings` lists, in eight panes named for an
+audience; every other key had no row. Two row components did the same job (`LiveRow` for panels, `Row` for settings). The
+amber dot compared the value with the default, not the source.
+
+**Decided (approved defaults, 2026-12-08):**
+- Nine panes in order: Appearance, Lake and repositories, Memory and limits, Agents and MCP, Tasks decisions and runs,
+  Security, Network and sign-in, Server, Config file and About. A key's pane comes from its prefix (`paneOfKey`); what no
+  rule names is the Server's, so no key can be lost. Old `pane=` ids (gateway, backends, general, developer, mode) still land.
+- Security (default 1) holds `lake.security.*` and the access and secret keys: `protocol.write_token`, `origins`,
+  `allow_remote`, `local_roots`, the TLS keys, `lake.git.credentials`, `ssh_command`, `allow_http`, `allow_local`,
+  `local_logins`, `lake.webhook.secret_file` and `tasks.issues.token.*` (17 keys). Memory and limits holds `lake.limits.*`,
+  `lake.parse.workers` and `min_free_bytes`.
+- A row (one component, `Row`, for panels and settings alike): label made from the key (acronyms fixed; the 14 keys #1291
+  left keep their hand-written help), the source (default or where it was set), live or restart from `apply`, a locked mark
+  with `locked_reason`, a secret mark, and the key and variable in Developer mode. A row whose `locked_reason` is the
+  `HIDDEN` constant reads "hidden on a public server" (default 2).
+- Search matches label, key, variable and help across every pane. "Changed from default" (default 4) is
+  `source != default` over gateway rows only, skipping hidden rows; browser preferences are never rows, so never counted.
+- Agents and MCP keeps the existing agents editor (it writes) above the read-only rows of every `agents.*` and
+  `protocol.mcp.*` key; the two overlap for the fields the editor shows until PR 3 folds them.
+- Config file and About: the YAML view from #1291, then About (version, update check refused on a public server, health).
+
+**Built:** `src/settings-data.ts` (panes, `paneOfKey`, `groupOfKey`, `labelOf`, `rowsFor` over all keys, `changed`),
+`src/views/settings.tsx` (shell, search, filter, one `Row`, `SettingLine`), `test/fixtures/settings-keys.json` (the 205 demo keys).
+
+**Proven:** `test/settings.test.ts` (20 tests: every key in exactly one pane, the Security mapping, search, the changed count
+ignores browser preferences, hidden rows, labels); `tsc --noEmit`; `node --test test/*.test.ts` 625 tests, 624 pass, 1 skipped,
+0 fail; screenshots in light, dark and 390 px against the public demo's API (visitor) and a browser-only GetInfo mock with
+public false (admin). **Not proven:** a live private gateway; any edit (PR 3).
+
+### Chunk 112: Settings edits, resets, waits for a restart and has one control set (2026-12-09)
+
+**Asked:** the third and last small PR for the new Settings screen (study 0060, issue 1254): editing for an admin, reset to
+default, live versus restart, and one control set. Based on #1305 (chunk 111); lands after #1304 and #1305.
+
+**Found:** the write exists: `UpdateSettings` (`POST /v1/settings`, `NEED_ADMIN`, RFC 0011), already used by the Agents pane
+(`saveSettings`). It takes `values` (YAML text by key) and `unset`, checks them together, and answers every setting plus the
+keys `applied` and the keys that wait (`restart`). There is no restart RPC in `proto/` (only `restart_required` flags on the
+p2p messages), so the page cannot restart the gateway. The mock's "Restart gateway" button is therefore a sentence. The
+Agents pane's `ChoiceRow`, `TextRow` and `SecretRow` were a second control set for the same rows that the generic rows
+showed again below the cards.
+
+**Decided:**
+- A row has a control only when the visitor may change it: the page's say (`readOnlyReason` empty: not public, not open to
+  remote callers, the gateway is writable, `UpdateSettings` not in `denied_rpcs`) and the row's own say (`editable`, no
+  `locked_reason`, not a map). Anything else shows its value as plain text, a locked row also its reason.
+- The control follows the type: switch (default true or false), choice (`env`, `log.level`, `log.format`, and each agent's
+  sign-in, protocol and sandbox), number, list (comma separated) and text; a secret is write only and shows its fingerprint.
+- Live rows apply at once (`applied`); a restart row is saved, tagged "waits for restart" and counted in one banner that
+  says how to restart. A save's answer replaces the page's copy of the list: no second read.
+- Reset to default: a value in the saved file is taken out (`unset`); one a config file holds is saved as the default;
+  a secret has no reset. Nothing is offered where the row may not change.
+- Agents: the cards use the same `SettingControl`, `Add`, `Remove` and `Test` stay. The generic rows leave out the keys the
+  cards edit while the pane is open (still found by search), so no field shows twice. Hand-written labels for the limit keys.
+
+**Built:** `src/views/setting-controls.tsx` (`SettingControl`, `ResetButton`, `ReadValue`, the edit context), the rules in
+`src/settings-data.ts` (`controlOf`, `optionsOf`, `canEdit`, `writeOf`, `resetOf`, `waiting`, `inCards`), `views/settings.tsx`
+(one save, banner, status line), `views/agents-pane.tsx` (folded), `RPC.updateSettings`.
+
+**Proven:** `test/settings-edit.test.ts` (10 tests) and `tsc --noEmit`; screenshots against the demo's API with browser-only
+overrides for an admin and a stubbed write that echoes back. **Not proven:** a write to a live private gateway.
+
+### Chunk 113: Settings follow-ups: Remove asks and respects locks, the cards and the rows agree on what shows and what is locked (2026-12-09)
+
+**Asked:** three follow-ups found in review of chunk 112 (#1308): the agent card's Remove (#1316, p1), `inCards` hiding keys
+the card does not show (#1315) and `lockOf` reading `editable` only (#1317).
+
+**Found:** Remove unset the agent's whole prefix, the stored key included, behind `window.confirm`, and checked only
+`fields.enabled`. `inCards` was a fixed list of field names (`CARD_FIELDS`), so `protocol` on claude, codex and grok, `api_key`
+under subscription sign-in and `auth` on API agents were hidden from the generic rows and shown by no card. The pane had its own
+`lockOf` (page reason, else `editable`) while the controls used `canEdit` (page `on`, `editable`, `locked_reason`): two locks.
+The lake's Remove already asks in the page (`role="alertdialog"`, "Keep it" / "Remove"); that is the pattern reused.
+
+**Decided:**
+- One lock, `lockOf(row, gate)` in `agents-settings.ts`: the page's reason (public, remote, "asking"), the list's `writable` and
+  `read_only_reason`, `UpdateSettings` in `denied_rpcs` (`RPC.updateSettings`), then the row's `locked_reason` (the gateway's own
+  words), then `editable` ("Set elsewhere"). `canEdit`, `resetOf`, the cards and the generic rows all call it; `Edit` carries the gate.
+- `cardFields(entry)` is the list of fields a card shows and the card renders from it; `inCards(key, entries)` hides a key from the
+  generic rows only if its entry's `cardFields` has it. No card, no hiding. Custom APIs and MCP servers follow the same rule.
+- Remove asks in the page, says "Its stored API key is removed too" (headers and environment values for a server) when one is
+  stored, and is refused as a whole, with each locked field and its reason, when the page or any field of the entry is locked.
+  Chosen over removing only the unlocked fields: Remove unsets one prefix, a part-removed entry (a key left behind an agent with no
+  URL) is harder to read than the lock, and the person can lift the lock and remove it. The MCP server Remove uses the same component.
+
+**Built:** `src/agents-settings.ts` (`Gate`, `pageLock`, `rowLock`, `lockOf`, `cardFields`, `usesKeyOf`, `baseUrlOf`, `inCards`, `removePlan`),
+`settings-data.ts` (`canEdit` and `resetOf` take the gate; `CARD_FIELDS` and the old `inCards` gone), `views/agents-pane.tsx`
+(`RemoveEntry`), `views/setting-controls.tsx`, `views/settings.tsx`.
+
+**Proven:** `test/settings-edit.test.ts` (inCards against `cardFields` for every built-in and auth mode, every lock signal, Remove's ask,
+key note and locked fields), `tsc --noEmit`, screenshots against the demo's API with browser-only overrides. **Not proven:** a Remove
+against a live private gateway.
+
+
+### Chunk 114: the custom agent and MCP server flow of Settings, proven end to end (2026-12-09)
+
+**Asked:** issue #1311: add a custom agent, restart, see it listed and ready, press Test, remove it and see the entry and its key leave the
+saved file; add an MCP server with a header secret, check the gateway connects and the secret never comes back; remove it. Fix what
+breaks and add automated tests (study 0060, RFC 0011, ADR 0005).
+
+**Found:**
+- Every step passes on main at 71e15796 from the Settings screen: headless Chrome against `ahto serve` built from the branch (identity
+  off, the write token forwarded by Vite), an OpenAI-compatible stub for the agent and a streamable-HTTP MCP stub that wants a bearer
+  header. Test is the existing Ask (`POST /v1/agents/{name}/ask`, one turn); the stub saw the saved key as `Authorization: Bearer`.
+  The gateway opens MCP servers only when a chat agent runs (`openTools` in `src/agent/mcp.go`), so the MCP connection is proven by
+  pressing Test on the custom agent: the stub logged `server/discover`, `initialize`, `notifications/initialized` and `tools/list` with
+  the header, and the chat request carried the server's tool. The loopback base URL needs no setting: the openai protocol takes any
+  http(s) URL.
+- Bug: after adding an agent the page said "Saved: 5 waits for a restart" and the banner "12 changes wait for a restart: ... and 9
+  more". `entryList` marked every field of a new entry pending, among them the defaults it gets (`ask_model`, `auth`, `binary`,
+  `models`, `sandbox`, `timeout`). The fix: a field of an entry that has no running value and is not in the saved file is not pending
+  (src/settings/settings.go); the banner now counts the entry's parent row and the five saved fields.
+- Not a bug, worth knowing: a custom agent saved without `enabled: true` is listed "disabled in the settings"; the page's Add sends it.
+  The MCP card says "On" with no connection check; nothing in the API tests a server without running an agent.
+
+**Decided:** fix the pending flag on the server (one place, the UI only counts it); test the flow on the real gateway wiring
+(`cli/settings_agents_e2e_test.go`, reusing `serveSettings`, `loopback` and `decode`) with httptest stubs instead of
+a second settings fixture. Not added: a Test button on MCP servers (follow-up).
+
+**Built:** `TestSettingsCustomAgentAndMCPEndToEnd`, the one test (an earlier round-trip test and a second end-to-end test were folded into it: add, read back masked, only the 5 saved fields wait, not listed before a restart, restart, ready, ask reaches the stubs with the key and
+header, a failing ask is 409, unset, file empty, restart, gone, no secret in an answer, error or log) and an assertion in `TestEntries`. **Proven:** the browser proof screenshots and request shapes
+are in the pull request; `go test ./cli ./src/settings`, `tsc --noEmit` and `node --test` (637 tests, 636 pass, 1 skipped).
+
+### Chunk 116: Home shows its search card when the repository list arrives, not after every repository's reads (#1260, 2026-12-09)
+
+**Asked:** Home took 11 to 30 s on a cold server before the search card showed (issue #1260, measured on the public demo at
+11.2 s with 44 `/api` requests, each repository's files summary, history and authors near 10 s). The search card must not wait on
+reads it does not use; the smallest change.
+
+**Found:** `HomePage` rendered the loading card until `useLake()` had every repository's five reads (`readLake`: head, months,
+people, files, latest, all repositories in `Promise.all`). The search card (`LakeSearch`) uses the repository names only (to point
+a question at one); the numbers, charts and panels need the reads. So the card waited on reads it does not use, and 7 repositories
+started 4 reads each at once (28 in flight; the browser and the gateway share them with the card's own Search call).
+
+**Decided:**
+- One gate, `homeGate` in `lake-data.ts`: `loading` until ListRepositories answers, `early` once it has named repositories and
+  their reads still run, `board` when all are read, `welcome` for an empty lake, `failed` on a list error. In `early`, `HomeBoard`
+  draws its heading, tabs and the Ask bar (the "top" boxes) over the names (`listedLake`), keeps the lake's loading card (which
+  follows each read) in place of the key numbers and panels, and swaps to the whole board when the reads are done. The Ask bar is the
+  same React element in both, so a person who starts typing does not lose the text.
+- The reads stay one load shared by Home, Repositories and the status bar; nothing new fetches. `outage.ts`'s retry and the
+  per-request timeout in `api.ts` are unchanged.
+- The numbers are above the fold, so they are not made lazy; the reads are capped instead: `mapLimit` (`lake-data.ts`, the app had
+  no concurrency helper) reads `REPOS_AT_ONCE = 3` repositories at a time (at most 12 requests) in place of all of them, so a
+  cold gateway is not given dozens of cold reads side by side and Search has room. The finished board did not get slower in the
+  measured runs.
+- Search's "Searching..." no longer waits for the lake's reads when Search is served (it did through `!lake.data`); the old
+  files fallback, for a gateway without Search, still waits for the heads it needs.
+
+**Built:** `homeGate`, `listedLake`, `mapLimit`, `REPOS_AT_ONCE` (lake-data.ts); `HomePage` (home.tsx); `HomeBoard`'s `early`
+(home-board.tsx); `readLake` uses `mapLimit` (lake.tsx); search.tsx's `searching`; test/home-gate.test.ts.
+
+**Measured:** headless Chrome, fresh context per run, Vite on this change and on main, both proxying the public demo.
+
+| Run | Search card interactive, main | on this change | `/api` started before it, main | on this change | Whole board, main | on this change |
+|---|---|---|---|---|---|---|
+| 1 | 19 066 ms | 886 ms | 57 | 24 | 19 073 ms | 22 447 ms |
+| 2 | 6 873 ms | 877 ms | 54 | 24 | 6 879 ms | 3 561 ms |
+| 3 | 6 148 ms | 860 ms | 62 | 24 | 6 153 ms | 3 414 ms |
+
+Main's run 1 was cold (the slowest reads took 17.7 s); this change's run 1 came minutes later and was cold again (a 10.5 s files
+summary), so the whole-board time of that run is the gateway's, not the page's. Peak requests in flight: 28 on main, 12 here.
+
+### Chunk 117: the task board shows there is more, says why a column is empty and remembers its scope (2026-12-09)
+
+**Asked:** issue #1222: the board opened on "Children", which lists the roots, so a tree with one root (22 tasks inside) looked like one
+task and five empty columns. Open on something that shows more, say why a column is empty, remember Children or Whole subtree per browser.
+
+**Found:** the board already had the scope control (`mode`, "Children" and "Whole subtree"), the child count on a card (`roll`, "12/22",
+which drills into the card) and `rollups`; the choice lived in component state only and was not in the address. `useHashQuery` and
+`local.ts` (`localStore`) exist and were reused; no duplicate of either was found.
+
+**Decided:** open on the whole subtree when the level below the scope has at most 3 cards and one of them has tasks inside
+(`defaultScope`). Chosen over a clearer child count on the card because the card count is already there and was not noticed: a
+board that shows the 22 tasks needs no extra click and no new control, and the cards say which parent they sit under. More than 3 cards
+is a board already, so those keep opening on Children. The order is: `?show=children|tree` in the address, then the browser's last choice
+(`ahto.tasks.scope`), then the default. An empty column in Children says "12 done inside <card>" (or "N done below" when they sit in several
+cards) and is a button that opens the whole subtree.
+
+**Built:** `defaultScope`, `emptyText`, `parseScope`, `storedScope` and `rememberScope` in `ui/app/src/tasks.ts`; `Empty` and the choice in
+`ui/app/src/views/tasks.tsx`; three tests in `ui/app/test/tasks.test.ts`. **Proven:** headless Chrome against Vite with a faked task
+tree (one root, 22 children) in light, dark and 390 px; `tsc --noEmit` and `node --test`.
+
+### Chunk 118: a refused repository add or sync names its real cause, not always a folder (#1383, 2026-12-09)
+
+**Asked:** issue #1383: `syncRefusal` showed the folder text for every 403 or `permission_denied`. Since #1382 a Git URL add from another machine, with sign-in off and no write token, is refused the same way, and the UI blamed a folder.
+
+**Found:** `syncRefusal` (`ui/app/src/sync.ts`) keyed the folder text on the status alone; the add form (`lake.tsx`) already knows its input's kind (`kindOf`, `isFolder`) and the repository page already knows whether the source is a folder (`hostOf(r.repo) === "this Mac"`). No second refusal mapper exists; every other write path already shows `serverText`.
+
+**Decided:** `syncRefusal(e, folder)` keeps the folder text only when the input was a folder; every other 403 shows the server's own line, as the 404 and 429 branches append `own`. A sync of a repository whose source is not known to be a folder counts as not a folder. Study 0036.
+
+**Built:** the `folder` argument in `ui/app/src/sync.ts`, both callers in `ui/app/src/views/lake.tsx`, and the cases in `ui/app/test/sync.test.ts` (folder with 403, Git URL with 403 and the gateway's message, 404, 429, 400 and a plain error unchanged). **Proven:** `tsc --noEmit` and `node --test` (646 tests, 645 pass, 1 skipped). Not run against a live gateway.
+
+### Chunk 119: hostile Markdown from a repository cannot run script in the page (issue 1389, 2026-12-09)
+
+**Asked:** issue 1389: the demo crawls untrusted repositories and `markdown.tsx` inserts the rendered HTML with `dangerouslySetInnerHTML`; prove no script runs, fix what gets through.
+
+**Found:** the renderer (`markdown-render.ts`, `diagram.ts`) is itself an allowlist sanitiser and the only HTML sink; there is no Markdown or Mermaid library. Nothing got through. Full path with lines in study 0062.
+
+**Decided:** no source change and no second sanitiser (DOMPurify would duplicate the rule and change the lockfile for no gap). The hostile cases become tests. Study 0062.
+
+**Built:** `ui/app/test/markdown-hostile.test.ts` (82 tests). **Proven:** the tests on main, and headless Chrome on the dev server with the demo's API and a hostile README answered by a route override: no alert, no hook hit, no script element, no handler, no unsafe link; a control showed the hooks fire. Not run against the deployed bundle.
+
+### Chunk 120: one HTML escaper in the UI, not three (issue 1394, 2026-12-09)
+
+**Asked:** issue 1394: `diagram.ts` had its own `esc` that left `'` as it was, next to the one in `markdown-render.ts`.
+
+**Found:** three plain HTML escapers in `ui/app/src`: `markdown-render.ts` (escapes `'`), `diagram.ts` (did not) and `seo.ts` (did not; exported, imported nowhere). `markdown-render.ts` imports `diagram.ts`, so importing from it would be a cycle. The other `esc` names in the tree are keyboard handlers and a SQL LIKE flag, not escapers.
+
+**Decided:** one tiny module, `html-escape.ts`, with the stricter rule; all three use it.
+
+**Built:** `ui/app/src/html-escape.ts`, the three copies deleted, one test in `test/diagram.test.ts` for `'` in a diagram label. **Proven:** type check and the UI tests, including the 82 hostile-input tests. Not run against the live demo.
+
+### Chunk 121: the Security findings table names the advisory record that matched and shows a disagreeing range (issue 1390, 2026-12-09)
+
+**Asked:** issue 1390, UI half (the gateway half is #1395): a finding matched through an alias names the record that matched and, when the records' ranges differ, both ranges, so the reader sees why advisories disagree.
+
+**Found:** `Finding.records` (field 24, `FindingRecord{id, range, matched}`) was already in `ui/app/src/gen` after #1395, so no regeneration. The range arrives as the gateway's text ("introduced 0, last_affected 0.20.0"; parts joined by "; "; explicit versions as "versions a, b"). `rangeSpans` in `security-data.ts` already turns OSV events into spans and is reused; the advisory drawer's `SpanChip` words spans for its own chips and was left as it is (different shape: chips with fixed-in text).
+
+**Decided:** one pure helper pair in `security-data.ts`: `rangeWords` (a range in words: "all versions", "up to 0.20.0", "before 1.2.3") and `recordsNote` (the line shown). One matched record or all ranges agreeing shows only "Matched <id>"; differing ranges show "Matched GO-2024-3218 (all versions). GHSA-mqr9-hjr8-2m9w says up to 0.20.0."; no records or no matched one shows nothing. No second model: the generated `Finding.records` is read directly.
+
+**Built:** `recordsNote` and `rangeWords` in `ui/app/src/security-data.ts`; one muted line under the summary in `FindingRow` (`security-findings.tsx`); 5 tests in `test/security-data.test.ts`. **Proven:** type check and UI tests; headless Chrome on the dev server with the demo's API, the records of the kad-dht example added by a route override (the demo did not serve records yet), in light, dark and 390 px. Not run against a gateway that serves records. Follow-up: set-aside findings (suppressed_in_code vs reviewed, aside_reason) once #1392 and #1401 are on main.
+
+**Extended (2026-12-09, after #1392):** a code finding set aside carries `Finding.aside` = `suppressed_in_code` (a reasoned `nolint:gosec` comment) or `reviewed` (an `ahto-scan: reviewed <reason>` note); both stay listed and neither is graded (ADR 0072). `CodeFindingRow` showed no set-aside mark before, so the kind is added as a small chip in the place the Dependencies table already uses for "set aside": `asideLabel` in `security-data.ts` gives "Set aside in code" and "Reviewed" (any other reason keeps "Set aside · reason", empty gives none), with a hint saying who vouches. The generated types already had `Finding.aside`; `aside_reason` (#1401) came after. The one `dangerouslySetInnerHTML` of `markdown.tsx` carries `{/* ahto-scan: reviewed markdown-render.ts sanitises repository text by allowlist; see study 0062 */}` on the line above, the form `TestReviewedNote` pins. **Proved:** a throwaway Go test scanning the real file gave `js-dangerously-set-inner-html` at line 186 with `Reviewed=true` and the reason text; `asideLabel` has a node test per kind, unknown and empty.
+
+**Extended again (2026-12-09, after #1401):** `Finding.aside_reason` (the reason in a linter comment or an `ahto-scan: reviewed` note) is shown as muted text right after the chip in `CodeFindingRow`, so a set-aside finding reads as a decision with its reason, not as hiding. Chosen over a hover-only hint because a hint is invisible on a phone and to a reader scanning the table; the chip keeps its hint for who vouches. Long reasons wrap (`overflow-wrap:anywhere`) and are never cut; an empty reason adds nothing. Plain React children, no innerHTML. `asideReasonText` in `security-data.ts` collapses whitespace; 1 node test (kind + reason, empty, not set aside, long, markup kept as text). Dependency findings do not carry `aside_reason` (it is empty for them, and their set-aside reason already shows in the Dependencies table chip), so nothing changes there. **Not proven live:** the demo does not serve `aside_reason` until it is deployed with #1401.
+
+**Extended (2026-12-09, header badge and "50 of 55 shown"):** the Security level rule is unchanged (`safety()`, `ownershipCheck`, `LEVEL_TEXT`). The header badge now names its cause in the open: "Needs attention · Ownership" for one check at risk or watch, "Needs attention · 2 checks" for several, the bare word for none; its `title` and `aria-label` list every one as "<name>: <answer>" joined by " · " (pure helper `badgeCause` in `security-data.ts`, one test; the text truncates in a narrow header and the full list stays in the title). **Found:** "50 of 55 shown" on the findings table is paging, not hidden rows: `PAGE = 50` (`security-findings.tsx:47`) is the first page and the "Load more" button of `MoreFooter` (`parts.tsx`, `paging.ts`) fetches the rest; it sat under the table with no count and said "Load 50 more" because the footer was not told the total. **Decided:** keep the pager and pass `shown` and `total` to `MoreFooter`, so the footer reads "Showing 50 of 55 findings" and "Load 5 more" (the Dependencies table had the same footer and gets the same fix). **Proven:** headless Chrome against the demo: the set-aside view with all kinds went from 50 of 59 to 59 of 59 after the button (the demo's count had moved from 55 to 59).
+
+### Chunk 126: the Security badge and Overview read the gateway's status, not their own rule (issue 1419, 2026-12-10)
+
+**Asked:** issue 1419, UI half of #1417 and #1420: `GetPosture` now sends `status`, `status_check` and `checks` (the one rule, `query.PostureOf`, ADR 0073); the page must show them, so the page and `ahto security posture` cannot disagree. Keep #1406's cause beside the badge ("Needs attention · Ownership", title "Ownership: Bus factor 1 of 4"). One-person ownership says "Needs attention" (owner, 2026-12-09).
+
+**Found:** the TypeScript copy of the rule lived in `security-data.ts` (`safety()` worst-of, `findingsCheck`, `codeCheck`, `maintenanceCheck`, `ownershipCheck`, `underFeeds` over the checks) and was fed by three reads (GetPosture, GetUpkeep, GetSources) in `useSafety` and `useChecks`. Home had a second copy (`findingsCheck` per repository). The parity test from #1432 pinned the copy to `testdata/posture-status-cases.json`. The gateway has no per-folder status yet: a folder lens shows the repository's.
+
+**Decided:** one mapper, `postureView(p, error)` in `security-data.ts`, from the gateway's fields to a word, a colour level and a cause. It decides nothing: `LOOKS_SAFE` is "Looks safe", `NEEDS_ATTENTION` is "Needs attention" (coloured by the level of the check `status_check` names) with the cause built from the checks the gateway marks risk or watch (`badgeCause`: the name, or "N checks"), `NOT_CHECKED` is "Not checked yet". A response with no status (a gateway older than the page) is its own state, never recomputed and never "Not checked yet": the badge reads "Status not available · older server" with a dashed border and a title ("This server is older than the page: it does not send the security status. Update the gateway to see it."). The checks list and ring are hidden then. Across repositories (Home) the only thing decided in the UI is the worst of the gateway's statuses.
+
+**Built:** `gatewayChecks`, `postureView`, `badgeText`, `OLDER_SERVER_TEXT` in `security-data.ts`; the header badge (`data-status` says which state), `Verdict`, `OverviewTab`, the code lens's Security summary and Home's Security status tile and per-repository rows read them. Removed: `safety`, `findingsCheck`, `codeCheck`, `maintenanceCheck`, `ownershipCheck`, `pendingCheck`, `levelWord`, `useSafety`, `useChecks`, the parity test. Kept: `feedsCheck` (Home's Advisory feeds tile, from the feed rows), `underFeeds` (the Known exploited tiles), `LEVEL_TEXT`, `Level`, `badgeCause`. `test/posture-status-view.test.ts` maps every status and `status_check` of the shared case table to its word and cause and checks the two "no status" states read differently.
+
+**Proved:** `tsc --noEmit` clean, `node --test test/*.test.ts` 750 of 751 pass (1 skipped as before), `mise run proto:check` passes. Browser run on Vite against the demo with a routed GetPosture response (the demo does not run #1420 yet), light, dark and 390 px: gateway fields give "Needs attention · Ownership"; no fields give "Status not available · older server".
+
+**Follow-up (2026-12-11, one shared hit area, issue 1478 PR 1):** **Asked:** bring the small links and buttons that are not running prose to 24 px (WCAG 2.5.8) on a phone with no visible layout change. **Found:** a measurement of 15 routes at 390 px in light (every visible a, button, input, summary and tabindex element under 24 px, minus links inside running prose and the city's tiles) counted 790 targets on main. These numbers are this PR's own and not comparable with the 889, 704 and about 451 of the issue's plan, which came from an earlier, larger run whose scripts were lost. A second check, the centre-to-centre pitch to the nearest target and whether any two padded boxes intersect, showed that in packed lists a 24 px hit box overlaps its neighbour and steals taps (tree rows: 19 px high on a 21 px pitch, person names over the next row's subject, the two legends, Home's lists). **Decided:** one utility in `styles.css`, `hit` (padding-block 4px with margin-block -4px, from 16 px up) and `hit-lg` (5.5px, 13 px table links): padding grows the box the finger lands in, the negative margin takes the space back, so nothing moves; a `::after` would be clipped by `truncate`. It is used only where the pitch to the next target is 24 px or more and no two boxes intersect; the negative margin replaces any other block margin on the element. **Built:** the class on ids in Advisories and Findings, Functions names, lake repository names and status-bar link, Maintenance folder links, table cell links, Home's More links, the code header's last-commit subject, back links and lens breadcrumbs. **Not built, needs row spacing (a visible change) in PR 2:** the tree rows (name and last-commit links), `PersonName`, the chart and severity legends and Home's lists. Also later: `workbench.tsx` status-bar links (PR 1499 owns the file), the small Segmented and Switch controls, docs chips, the Copy button, inputs and line numbers. **Proved:** at 390 px, 790 small targets on main and 643 on this branch over the same routes; ids, Functions names, folder links, table links, breadcrumbs and lake names go to 0; no hit box intersects another target; no leaf element moved more than 1 px on any of the 15 routes at 390 or 1440 and no scroll width changed (two moves on Home at 390 are animations).
+
+**Follow-up (2026-12-11, row spacing, the small Segmented and Switch at 24 px, issue 1478 PR 2):** **Asked:** bring the tight lists and the two small controls to a 24 px hit box (WCAG 2.5.8) on a phone without two boxes overlapping. **Found:** `hit` (PR 1) pads a link by 4 px each side with a matching negative margin, so two links stay clear only when the text lines are 8 px apart or more; the tree rows (name over last-commit subject, 2 px), the commit lists' person line (2 px under the subject), the chart bar rows and severity legend (4 to 6 px) and Home's Functions list (4 px) were closer. The small `Seg` was 18 by 18 px and the small `Switch` 32 by 18 px. **Decided:** give these lists a real 8 px between the lines (a visible change: tree rows grow by 6 px, commit rows by 6 px) and put `hit` on the links only after that; make the small `Seg` buttons 24 px high with a 24 px minimum width and the small `Switch` track 36 by 24 px with an 18 px knob. `hit` stays the only utility. **Built:** `Seg` and `Switch` in `parts.tsx`; the tree rows in `views/code.tsx` (the subject link sits in a flex wrapper with `mt-2`, because a negative margin on a plain block collapses through its parent); `PersonName` (`hit`) with `mt-2` or wider gaps under it in `views/code-history.tsx` and `views/lenses.tsx`; `HBars` (gap 2, `hit` on the button) in `charts.tsx`; the severity legend in `views/security-charts.tsx`; Home's hot spots, Functions and repository lists in `views/home-panels.tsx`. **Proved:** see the pull request (before and after counts per group and route at 390 and 1440, overlap check). **Left:** file names under 24 px wide stay small by width, and Home's lists, the legends and the Switch are not on the demo's data.
+
+
+**Follow-up (2026-12-11, docs chips, API pills and the code Copy button at 24 px, issue 1478 PR 3):** **Asked:** the last three groups the plan named, each 1 px short of 24 px at 390 px (WCAG 2.5.8). **Found:** the docs chip (`Chips` in `docs.tsx`) was 23.5 px high, the API service pill (`docs-api.tsx`) 22.8 px, the code block's Copy button (`markdown.css`) 23.3 px. A `hit` box would reach 30 px or more and overlap a wrapped chip row (pitch 29 px), so the shared utility does not fit: these have a visible background, and a real size is the honest fix. **Decided:** `min-h-6` on the chip and the pill; `min-height: 24px` on the Copy button, with the code header's vertical padding cut from 0.3rem to 0.28rem so a code block's header stays the same height and nothing below it moves. No new utility. **Left:** the heading anchor `#` (23.4 px) and links in running prose in the docs, and the search and settings inputs inside labels (their label is large, the input is 18.8 to 21.8 px): see the follow-ups of the PR. **Built:** three class or rule changes. **Proved:** on Vite against the demo at 390 and 1440, light: chips, pills and Copy buttons small 0 of 23, 0 of 12, 0 of 41 after (20, 12, 41 before), no overlap, scroll width unchanged; no non-target box moved more than 1 px on code pages; the docs home and the API page move by the chip row (0.5 px) and the pill row (1.2 px).
+
+**Follow-up (2026-12-11, the workbench status-bar link, issue 1478 PR 1b):** **Asked:** give the workbench footer's commit link the shared `hit` area that #1504 gave the lake's status-bar link. **Found:** at 390 px the footer is 28 px high with `overflow-hidden`; the link is 16.5 px high, so `hit` makes its box 24.5 px, inside the footer (2.3 px above and below), and the footer holds no other target. At 1440 px every probe point across the padded box lands on the link. At 390 px on the demo the link sits at x 435, past the 390 px edge, because the footer's text (lake, snapshot, repository, ref) is wider than a phone and the footer clips it sideways; that was so before this change and is not caused by it. **Decided:** the class only, no change to the footer's frame; the sideways clip is left as a follow-up (the footer's left items would have to shrink or wrap on a phone). **Built:** `hit` on the commit link in `StatusBar` (`views/workbench.tsx`). **Proved:** see the pull request.
+
+**Follow-up (2026-12-11, the query label and the Functions Trigger column at 390 px, issue 1478 items 11 and 12):** **Asked:** at 390 px the lens header's right-hand label ("StreamQuery" on the Query lens) wrapped under the breadcrumb and sat right-aligned alone, and the Functions table's Trigger column wrapped "When called" onto three lines in every row. **Found:** `Frame` in `views/lenses.tsx` gives its `meta` span `ml-auto` and `truncate`; once the breadcrumb row wraps, `ml-auto` pushes the label to the right of a line of its own, and the same header serves every lens (Canvas has a longer caption). The Trigger cell is a plain `td` inside a table with a 820 px minimum width, so the browser shrinks it and breaks the words; the table already sits in `ScrollStrip`. **Decided:** the label sits left-aligned on its own line as a small caption below `sm` (it keeps the room of a whole line, so a long caption truncates last instead of squeezing the breadcrumb, and it reads as a note about the page, not as a stray breadcrumb part); from `sm` up it is unchanged. The Trigger cell takes `whitespace-nowrap` (its longest phrase is "Every new file version", one line), and the table keeps scrolling sideways inside `ScrollStrip`. **Built:** one class change in `Frame`, one in each of the two Trigger cells of `FunctionRow`. **Proved:** see the pull request (audit before and after, element checks at 390 light and dark, screenshots at 390 and 1440).
+
+**Follow-up (2026-12-10, feeds tile):** chunk 126 kept `feedsCheck` for Home's Advisory feeds tile and panel. It was the last copy of a rule the gateway now owns (`feedsCheck` in `src/query/posture_status.go`, sent as the `feeds` entry of `GetPosture` `checks`). Home now reads that entry through `feedsTile` in `security-data.ts` (built on `gatewayChecks`): the tile's colour and words are the gateway's level and answer, and `feedsTileText` words the other states. The check is lake-wide (the gateway builds it from the lake's feed table, `feedInfo` in `src/source/posture.go`, not from the repository), so every repository's posture carries the same one and Home uses the first posture that has it. A posture with no `feeds` check (a gateway older than the page) shows "Status not available", the older-server state of `postureView`, never a recomputed level. Removed: `feedsCheck`, `useFeedState`, and its tests. Kept: `underFeeds` (the known-exploited tile cap), `feedsState`, `feedNotice`, `feedFailed`. Added: a node test for a good, a stale, a never-synced and an older-server tile. Proved: `tsc --noEmit` clean, 757 node tests pass (1 skipped); browser run on Vite against the demo with a routed GetPosture response carrying a feeds check: good shows "Feeds fresh" green, stale shows "Stale" amber.
+
+**Follow-up (2026-12-10, a refused write says its real cause, issue 1387):** **Asked:** the UI half of #1387: a folder add refused by the remote-write rule still showed the folder text, because the page could not tell the three `permission_denied` refusals apart. **Found:** PR 1462 gave each a `google.rpc.ErrorInfo` (domain `ahto`, `details[0].reason`: `folder_on_remote`, `remote_write`, `write_token_required`); `failOn` already keeps the body's `details` on `ApiError`. Three places worded a refused write by code or status alone: `syncRefusal` (`sync.ts`, the lake's add and sync), `refusalText` (`functions.ts`, a function's add, remove and call) and the Settings save (`serverText`). **Built:** one mapping in `api.ts`: `errorReason` (the reason of an ErrorInfo of domain `ahto`, "" otherwise) and `refusalReason` (the words of the three reasons, "" for none or an unknown one); the three places call it first and keep their old wording when it says "". The page never reads the message. Not folded: `folders.tsx` hides the folder picker on any 403 (a read, not a write wording), and the Debugger's `debug.ts` matches message text for agent refusals (a different, older rule, left for its own item). **Proved:** `tsc --noEmit` clean; node tests cover each of the three reasons, an unknown reason, no details and another domain; browser run on Vite with the add call routed to answer each reason and then none.
+
+**Follow-up (2026-12-10, wording, after #1443 and issue 1414):** `couldNot(what, error)` and `READ_FAILED` (`api.ts`) gave the Security templates one sentence with one full stop, but four places still wrapped the error in their own words and read oddly on the short internal line ("Agent traffic could not be read: ahto could not read this right now."). They now use `couldNot`: the three Agent tap notes through `tapNote` (`agent-tap.ts`; a permission error keeps its refusal line), the About update check ("ahto could not check for updates", and `compareNote` for "ahto could not compare versions", for the gateway's line, a development build and an unknown commit), the Query page's tables note (`tablesNote`) and the gateway-down impact in notifications (`gatewayDownImpact`). The About check's own error is now `readError(e)`, not `serverText(e)`, so it too shows the short line for an internal failure. No new helper for the sentence: `couldNot` is unchanged. `test/could-not.test.ts` proves each composed string for the internal and the actionable case (no doubled "ahto could not", no ".."). `tsc --noEmit` clean, `node --test` 762 tests, 761 pass, 1 skipped as before.
+
+**Follow-up (2026-12-10, Home's severity card, issue 1470):** on the public demo the card read "237 findings in 7 repositories · 224 fixable" over a bar of 2,530. The headline was `GetPosture.findings` less the `dangerous_call` entry of `by_kind` (the graded findings); the bar was `GetPosture.by_severity`, which also holds the dangerous calls (2,293 of the 2,530, 2,028 of them in one repository). The Security Overview already reads the graded findings from `ListFindings` over `GRADED_KINDS` and uses its `total`, `fixable`, `kev` and `severities`. Home now does the same, one row per repository, through `sumGraded` in `security-data.ts`: headline, fixable and bar are one unit (demo: 237, 224; critical 8, high 85, medium 78, low 13, not rated 53), and the card says in a sentence that dangerous calls are not counted. `GetPosture` has no graded severity facet; that is the gateway's half (named in the issue). Tested: `sumGraded` in `test/security-data.test.ts`. Proved: browser run on Vite against the demo at 1440 and 390 px.
+
+**Follow-up (2026-12-10, set-aside by reason, issue 1425):** the default Findings view said only how many findings of the shown kinds were set aside, and its chip read "In tests and examples" whatever the reason; the 51 calls set aside in code or reviewed were reachable only through "Every kind". The note now reads GetPosture's `aside` and `aside_by_reason` (#1428): "60 findings are set aside, not counted: 46 in code with a reason, 9 in tests, 5 reviewed." Each reason's words are one new field, `words`, of `asideLabel` (`security-data.ts`), built by `asideNote`; plurals follow the `statusPhrases` approach ("1 finding is", "60 findings are"). Each count links through `asideHref` to `fkind=all&faside=1&fasider=<reason>`. ListFindings could not select one reason (only the `aside` flag), so the smallest exact way was one optional request field, `aside_reason` (field 14, ignored without `aside`), kept by `FindingFilter.Keep`; proto, SDKs and `ui/app/src/gen` regenerated, `TestAsideReasonFilter`. The chip is "Set aside (N)", N the posture's total. A gateway that sends no breakdown keeps the old note unchanged (no counting in the browser). `findingsHref`, `dependenciesHref` and the filter keys moved into `security-data.ts` so the link target is node-tested. Proved: `tsc --noEmit` clean, 769 node tests (768 pass, 1 skipped); browser run on Vite against the demo with a routed posture and a routed findings filter, since the demo does not serve the new field or filter yet: the three counts 9, 46 and 5 each open a list of that size, light and dark, 1280 and 390 px. **Review fixes (same day):** a list asked for one reason names it only when `asideFilterApplied` says the gateway filtered (every row's `aside` is that reason and the total equals the posture's count for it); otherwise the neutral set-aside header and a notice that the server cannot list one reason yet show, and a page is never filtered client-side. An unknown `fasider` reads "for a reason this page does not know" (`asideReasonWords`), never the raw value. The Go agreement test now also checks each reason's count against `ListFindings(aside, aside_reason)` through REST; `aside_reason` is documented in RFC 0009 and `docs/security.md`. Proved: go test ./src/source ./src/query, tsc, node tests (771, 770 pass, 1 skipped), browser runs against routed responses for an ignoring gateway, an applying gateway and an unknown value.
+
+**Follow-up (2026-12-10, Home says how many repositories it read, refusal lookup, folders key on the reason; refs #1470, #1387):** **Found:** (1) when one repository's graded `ListFindings` failed, `postureSum` dropped it from the sum with no word, while the status tile already says when reads fail. (2) `REFUSALS[errorReason(e)]` returned an inherited value for a reason such as `constructor`. (3) `folders.tsx` hid the folder picker on any 403, though ListFolders can be refused for other reasons. **Built:** `RepoPosture.gError` keeps each graded read's `readError`; the card's sums cover only the repositories read, and `unreadNote` (`security-data.ts`) says "N of M repositories read" plus `couldNot(...)`, the status tile's own wording (no new builder); if none was read the card says `couldNot("read the findings", ...)` instead of "No repository checked yet". `REFUSALS` is a `Map`. `foldersHidden` (`sync.ts`) hides the picker on a 403 with no reason (today's gateway: `ListFolders` sends none, as does an older one) or `folder_on_remote`; a 403 with another reason shows its own error. **Proved:** `tsc --noEmit` clean, 777 node tests pass, `pnpm build` built; tests for `unreadNote`, `foldersHidden` and the inherited keys; browser run on Vite against the demo with one repository's graded ListFindings routed to fail (see the PR). **Fourth part (a fraction waits for its total):** during a gateway restart the Security page showed "In a direct dependency 1 / 0" because the count arrived before its total. `ShareRow` (`charts.tsx`, shared by the Findings and Overview panels) now shows "–" through `fractionText` (`format.ts`) when the total is not loaded or is 0 with a count above 0; 0 of 0 reads as before; node test in `format.test.ts`. Follow-up: `ListFolders` could send `folder_on_remote` (src/source/folders.go) so the 403 is no longer matched by having no reason.
+
+**Follow-up (2026-12-10, Home tile, issue 1450):** Home's Security status tile counted repositories by the page's colour level, so risk and watch both read "Needs attention" and the line repeated itself ("Needs attention · Needs attention · 2 needs attention …"), with wrong plurals; the Posture by repository rows were orange or red with no visible reason. The tile now counts by the gateway's status through `statusPhrases` in `security-data.ts` ("4 need attention · 3 look safe", "1 needs attention", "1 looks safe", "3 not checked yet"; risk and watch are one status). The first phrase is the tile's headline value and the rest is its sub line, so no word is said twice, and the tile's level chip is gone. Each checked row shows `badgeText` (the badge's own text: "Needs attention · Ownership", "· 2 checks") beside the word, with the full cause as its title; the colour is still the row's level. No second mapping: `badgeCause`, `postureView` and `LEVEL_TEXT` are reused, and Home's private `WORST` list was folded into `LEVELS`. Proved: `tsc --noEmit` clean, 764 of 765 node tests pass (1 skipped), browser run on Vite against the demo, light and dark, desktop and 390 px: tile "4 need attention" / "3 look safe"; rows "Needs attention · Findings", "Needs attention · Ownership", "Needs attention · 2 checks", "Looks safe".
+
+**Follow-up (2026-12-10, Home at 390 px, issue 1452):** at 390 px Home's Security and health cards ran past the screen edge and cut their titles to "F." and "Known ex…". Cause: `Kpi` renders a `<button>` when it opens a page, and a button in a block parent is as wide as its content, not its grid cell, so the right column grew past the edge; the level chip (`shrink-0`) then took the title's room. Fix in `charts.tsx`: the card is `w-full`, and the title row wraps so the chip drops under the title when they do not fit (title kept whole, full text in `title`). In `home-panels.tsx` the posture row's cause wraps to two lines instead of truncating. Proved with a headless-Chrome run on Vite against the demo, light and dark, 390 and 1280: elements past the viewport 6 to 0 at 390, cut titles 4 to 0 (3 to 0 at 1280), sibling overlaps 0. At 1280 the chip now sits under the title in the narrow six-column cards instead of cutting it.
+
+**Follow-up (2026-12-11, the icon rail goes behind the menu on a phone, issue 1478 item A):** a 390 px audit of the live demo (42 routes, light and dark) found the 56 px icon rail on every page, 14% of the width, squeezing the Security tab bar, the Settings pane switcher and the code view's meta strip. Below sm (640 px, the width at which the menu's own panel already turns into a phone sheet) the rail is now not drawn (`max-sm:hidden`, so it is out of layout and out of the accessibility tree) and the grid is one column. The top bar's menu lists the same destinations: `Shell` (views/workbench.tsx) provides `ShellNav` (pages.tsx) built by `menuDestinations(rail, foot)` (shell-nav.ts) from the very lists it draws the rail from, so the lake's pages and a repository's lenses, with Settings, can differ in neither place. The menu keeps its label, its focus move into the panel and Escape back to the button. At sm and up nothing changes (the section is `sm:hidden`; 1440 px audited). Audit before and after (84 views each, Vite proxying the demo; an overlap counts only where both boxes are clipped by their scrollers, are on screen and are the element under the pointer, and not two inline text runs, so content scrolled under the sticky bars is not counted): document-level overflow 0 to 0, element overflow outside scrollers 171 to 165, clipped text 104 to 104, overlaps 27 to 22 (no route worse), targets under 24 px 1014 to 938 (live data moves this between runs; two routes read 5 more). An unfiltered first count had read 311 to 356 overlaps; those were scrolled content passing behind the sticky top bar, the status bar and the pinned time panel. Opening the menu now puts the focus on the first listed page, and the current page carries aria-current. Also measured, light and dark: the open menu at 390 and 1440, the Settings panes interface, tasks, security and network, and `src/config/config.go`'s code view. Tests: `shell-nav.test.ts`.
+**Follow-up (2026-12-11, one scroll cue for sideways strips and tables, issue 1478 items 7, 9 and 2, stacked on the rail change):** at 390 px the Security tab bar showed Overview, Findings and Dependencies and hid Advisories, Maintenance and Sources, the Settings pane switcher hid seven panes, and the Advisories table scrolled sideways, each with no sign that it did. Found: five strips already scrolled with their own copy of `overflow-x-auto` and no cue (`TabNav`, the Settings `<ul>`, Home's layout tabs, Docs API's service chips, and every table card in Security and Functions); `useKeepInView` (parts.tsx) already keeps a current item in a box and was used only by the debugger. Decided: one `ScrollStrip` (parts.tsx) and one pure rule, `cueSides` / `cueName` (scroll-cue.ts). The scroller gets `data-cue` = left, right or both while content hides past that edge, and `.scroll-cue` (styles.css) fades that edge with a CSS mask. A mask rather than a gradient overlay, so it needs no background colour (tab bars sit on the page, the switcher on glass, tables on a card), adds no element, and takes no click or Tab stop; the cue is decorative and cannot be named. It updates on scroll and through a ResizeObserver on the box and each child, and is absent where nothing overflows (1440 px: no `data-cue`, no mask, on all four pages measured). The current tab or pane is kept in view by `useKeepInView` (centred, on load and when it changes, left alone once the person scrolls); its observer now watches every child of a sideways box, because a count arriving in a tab widens the row without resizing the box. Rejected: wrapping the tabs onto two lines (the Security row has six tabs and counts, and the Settings switcher nine panes, so it would cost two to four lines of a 844 px screen on every page of the lens), and chevron buttons (extra Tab stops for something a swipe already does). Scrolling is never animated, so reduced motion needs nothing. Folded in: `TabNav` (every tab bar), the Settings switcher, the Advisories and Findings tables, Home's layout tabs, Docs API's services and Functions' tables. Left for later: the debugger's own tables and timelines, the open-files bar, the city lens bar and the breadcrumb strip. Audit before and after at 390 px (84 views each, same filtered audit as the rail change): document overflow 0 to 0, element overflow outside scrollers 167 to 167, clipped 104 to 104, overlaps 42 to 42, targets under 24 px 1022 to 1021 (no route worse; the strips sit inside their scrollers). Specific check, light and dark: at the start the cue shows on the side with more (a tab bar opened on Advisories shows both, centred), at the end it is gone on that side, the active tab is fully in view, and the Settings switcher with Server active shows it. Tests: `scroll-cue.test.ts`.
+**Follow-up (2026-12-11, the canvas status and the time panel at 390 px, issue 1478 items 4 and 6):** at 390 px the canvas's "Reading the lake" pill sat in the top-right corner over the toolbar (the corner is the search box's row), and every repository lens page spent 138 px (16% of the screen) on the pinned time panel. Found: the pill was one `absolute top-3 right-3` box in `canvas.tsx`; the panel is `TimeBar` (`views/workbench.tsx`) in `Shell`'s `time` row, whose height was fixed at 138 px below sm. Done: `ReadingPill` is one component; from md up it is the corner pill, below md it is a line of the toolbar's own wrapping row, so it can never cover the search box (box x 65-198, pill x 32-164 on the next line; the placeholder "Add a file or folder…" is whole, so no shorter text was needed). `Shell` takes `timeFold` and, below sm (640 px, as the menu's phone sheet and the hidden rail), folds the panel to a 36 px bar: the title (`timeTitle`, the very words the panel shows), the month the page is filtered to (`timeNote`, e.g. "Nov 2026 selected", from `?month=`, so a filter is never hidden), and a chevron. One tap opens it; open, the panel is the same 138 px as before and its own title row carries the button that closes it (so open is no taller than today). The panel stays mounted when folded (Play and the bars keep their place) but is `max-sm:hidden`: not in layout, focus or the accessibility tree. The button has `aria-expanded`, `aria-controls=time-panel` and a name ("Show commits per month", "Hide…", with the selection after a comma); Enter and Space toggle it and focus is put back on the button that is then there. Remembered per device in `localStorage` (`ahto.workbench.time`), as the explorer and inspector already are: `usePanelOpen` gained a default (`open0`), closed until chosen on a phone. From sm up nothing changes. Measured at 390, light and dark: bar 36 px; content on security, tree and commits pages 632 px open (as today) and 734 px folded, 102 px more. The earlier audits' History route (`/history/HEAD`) is not a code address; the audit now also measures `/commits/HEAD`. Tests: `time-fold.test.ts`.
+
+**Follow-up (2026-12-11, advisory ids and card headers at phone width, issue 1478 items 1, 8 and 10, after the scroll cue):** at 390 px Home's "Most likely to be exploited" and "Known exploited, newest" cut every advisory id (`CVE-20…`, `GHS…`: the id column was 35 to 54 px for 101 to 137 px of text) and started it at a different x on each row. Found: both cards, the Advisories pages of Security and Home's tiles already share one row component, `AdvisoryRows` (security-advisories.tsx), so one fix covers both cards; it had `truncate` on the id and let the severity badge, whose width follows its word, take what it liked. Card headers are one component, `Panel` (parts.tsx), whose title was `shrink-0` and whose note was `truncate`, so the note was cut mid-word wherever the title took the room (Findings "Of the 1 in dep…", Home "by …"). Decided: an id is never cut, so it is `whitespace-nowrap` and the rest gives way. The severity sits in one fixed-width cell (so the id starts at the same x on every row) and at phone width shows its swatch and score, the word staying for a screen reader (`SevBadge` `short`); the KEV mark wraps under the id; the summary clamps to two lines. `Panel`'s header now wraps: the title stays whole, and a note that does not fit beside it drops under it and wraps, on every card at once; where it fits it sits beside the title as before. Home's search placeholder is chosen by width (`searchPlaceholder`, search.ts): the full sentence from 640 px, "Search the lake" below, whole rather than cut. Rejected: shrinking the id's font (it would still be cut on a longer id), a second row component for Home, and a container query on `Panel` (the viewport breakpoint is what the audit and a phone vary). Audit before and after at 390 px: see PR for the table. Tests: `search-placeholder.test.ts` and `sevLabel` in `security-data.test.ts`. A row with no CVSS score keeps its severity word on a phone (`sevLabel`; "Not rated" when there is no severity either), because the swatch colour alone is not a sign; on the demo on 2026-12-11 that was 3 of the 6 rows of "Known exploited, newest" (GO-2026-6888, PYSEC-2026-4322, PYSEC-2026-4323), so the severity cell is 4.5 rem wide to hold "Not rated" beside its swatch.
+
+**Follow-up (2026-12-11, the workbench status bar at 390 px, issue 1507, part of 1478):** at 390 px the status bar's footer had a scroll width of 879 px (905 on Security, 899 on Commits) and `overflow-hidden`, so the commit link sat at x 435 with no element under its centre. Below `sm` the bar now shows the lake dot with "lake", the commit link, the file count and the lens name; the snapshot text, the repository, the ref and the keyboard hint (`⌘K go to file · ⌥1–7 lenses`, useless on a phone) show from `sm` up, as `hidden sm:inline` on the existing spans (`StatusBar` in `views/workbench.tsx`). The lake text stays one text node at `sm` and up, so 1440 px is unchanged to the pixel. Measured on the demo's data with Playwright (Chrome): footer scroll width 390 px on the tree, security and commits routes; the commit link at x 74.5, 95.5 x 24.5 px with the shared `hit` class; a hit test at its centre returns the link; at 1440 px the link is at x 435 before and after. No new overlap: the footer's items run left to right without sharing x ranges.
+
+**Follow-up (2026-12-11, one back link, touch-target work under issue 1478):** the muted link with an arrow at the top of a detail page was written three times: `Back` in `views/debugger.tsx` (used by the probe, run, agent session, trace and crash pages and by the Agent tap page in `agent-tap.tsx`), a copy in `views/functions.tsx` (with the shared `hit` class) and a copy in `views/function-designer.tsx`. They are one `Back` in `parts.tsx` now, with an optional `className` that the Functions page uses for `hit`; the other callers keep the class string they had, so no link changed its box. The breadcrumbs stay as they are: `Crumbs` in `views/code.tsx` is a 20 px semibold `nav` with a current-page span, the lens row in `views/lenses.tsx` is a 12.5 px row of `hit` links with a badge and a meta line, and `views/code-file.tsx` lays its path out in a width-aware row, so a shared component would need a prop for each difference. Checked with Playwright (Chrome) on the demo's data: every link and button box (tag, text, x, y, width, height) on `#/functions/<name>` and `#/functions/design-your-own` at 390 and 1440 px, 18 route and width pairs in all, is identical before and after. The debugger pages have no data on the demo, so their link is covered by the unchanged class string and the type check. Not folded, for the owner to decide: `docs.tsx` and `networks.tsx` put an arrow in an `outlineButton` (a button-shaped back link, a different component).
+
+**Follow-up (2026-12-11, the code view's error card and meta strip at 390 px, issue 1478 items 3 and 5):** a 390 px audit of the live demo found that the "Could not read this file" card's text (`path "src/main.go" is not in the tree of <40-character commit id>`) was cut at the edge of its box with no wrap, in the card and again in the time bar under it, and that the file view's meta strip (repository, lines, size, language, people) ran past the screen with no ellipsis. Found: the card is `ErrorCard` (every `ReadFailed` is one), but the time bar's line is its own `<p>` (`workbench.tsx`), not that component. Done: `ErrorCard`'s text wraps anywhere, and a full commit id in it shows as 12 characters (`shortRef`) in monospace with the whole id in a title (`splitCommitIds` in `code-route.ts`, tested; `IdText` in `parts.tsx`); the time bar's line uses `IdText` and wraps too. The meta strip (`Meta`, `code-file.tsx`) is two lines where its pane is narrower than 42rem (a container query, so a squeezed pane at desktop width does the same): the path with its tail ending in an ellipsis and the repository kept whole, then the lines and size kept whole, then the first person only (name cut with an ellipsis, `+N` for the rest); wider, nothing changes. The open-files bar and the controls row (Blame, Heat, History, Source, Download) are `ScrollStrip`s, so they show the cue, and the open file is kept in view. `ScrollStrip`'s effect now depends on its element, not on `children` (a new object on every parent render, which resubscribed its observers each time): a MutationObserver on the child list re-observes the children, and the cue still follows a child that is added, removed or resized. Proved at 390, light and dark, on Vite against the demo: the card's text is not clipped, the strip has nothing past the screen, History ends at x=329 (the strip's own overflow on `src/config/config.go` went from 10 elements to 8; the 8 are the workbench status bar, which hides what does not fit by design); the 84-view audit has no route worse. The audit does not move for the wrap and the ellipsis (it leaves out ellipsis-cut text). Not run against a real deploy.
+
+#### Follow-up 2026-12-11: search and filter fields reach 24 px (issue 1478)
+
+At 390 px a measure of every input, select and textarea on 24 routes found nine fields under 24 px: the lake search (21.8 px, on Home, Lake, Search, Docs and Folders), the Settings search (20.3 px) and the canvas "Add a file or folder" field (18.8 px). Two causes. (1) The input is a text line inside a taller label (48, 44 or 32 px), so the label took the tap but the control itself was the text line; the input now has `self-stretch` and fills its label, with no change to the label's size or the text's place (`search.tsx` lake and SQL fields, `settings.tsx`, `canvas.tsx`, `city.tsx` find field). The shared `hit` utility was not used: it is for links and buttons, and padding on an input would move its text. (2) On a phone the Settings search label sat in a column flex with `flex-1`, so its basis of 0 shrank the `h-11` label to its 22.3 px content; `flex-1` became `sm:flex-1`, so the label is the 44 px it was written as (a real size change, 22 px more height at 390 px; at 640 px and wider nothing changes). Measured on Vite against the demo, before and after: fields under 24 px 9 to 0 at 390 and at 1440 (smallest height 18.8 to 24); small targets over 20 routes 29 to 11 at 390 and 482 to 468 at 1440 (the rest are links and buttons outside this change); overlapping targets 12 to 2 at 390 and 39 to 39 at 1440; page scroll width unchanged on every route. Not proven: the agent picker's text field (`agent-picker.tsx`), which no measured route shows.
+
+#### Follow-up 2026-12-11: one commit row for the history and the overview lists, one trigger cell for the function table
+
+The same row (an avatar, the subject as a link, a meta line with a `PersonName`) was written out in `code-history.tsx` and twice in `lenses.tsx` (`CommitList` and `OverviewSide`'s Lately panel). They are now `CommitRow` in `parts.tsx`, beside `Avatar` and `PersonName`; each list passes its own row, subject and meta classes (spacing and type size differ), so the DOM and the classes are the ones each list had. `FunctionRow` wrote the trigger cell (words over identifier) twice, for built-in and user functions; both are `TriggerCell` in `functions.tsx`. Home's Lately panel (`home-panels.tsx`) was left as it is: its whole row is one link with the author as plain text, because `PersonName` is a button and a button inside a link is invalid, so folding it would change the markup or the behaviour. Proved by comparing every element's tag and box under the app root before and after, at 390 and 1440 px, on Home, the overview lens (with and without a path), the history, the commit list and Functions: 0 differences on 13 of 14 page views; the one difference is the width of a "last run" time label on Functions at 1440 px, which reads the clock and sits in a cell this change does not touch. Page scroll width unchanged on every route.
+
+#### Follow-up 2026-12-12: code line numbers and WCAG 2.5.8 (issue 1478)
+
+**Measured.** On main at 468b2436, on 2026-12-12: 29 routes at 390 and 1440 px, two runs each, keeping only what both runs saw. Before the work started there were 704 non-exempt targets under 24 px at 390. Now there are 17 at 390 and 18 at 1440. All of them are code line numbers (the `<a>` in `views/code-file.tsx` with `onClick=pick(n)`, 55.5 x 20 px, one per code line at a 20 px pitch; 17 on one file's first screen at each width), except one commit sha link at 1440 (69.4 x 23.3 px in `views/code-history.tsx`, a neighbour inside 24 px), which this change fixes with the shared `hit` utility (27.3 px high, nothing moves, scroll width unchanged).
+
+**The choice.** The gutter keeps the 20 px code line height. That is a product decision for dense code: making each line 24 px would make every code view 20% taller.
+
+**Our reading of WCAG 2.5.8** (WCAG 2.2, Understanding document updated 16 November 2026). The Inline exception covers a target "in a sentence or its size is otherwise constrained by the line-height of non-target text". A line number's height is set by the line height of the code beside it, and the Understanding document gives readability-driven line height as the reason for the exception. Its examples are all prose, so this is our reading, not a settled case. We do not claim the Equivalent exception: only the line-number link selects a line (shift-click for a range). The code row has no handler, and editing the URL range is not an equivalent control.
+
+**Options not taken.**
+
+1. A 24 px hit area on a 20 px pitch would overlap the next line's target, so two targets would share pixels.
+2. Making the whole code row select the line on click would give an equivalent control, but it would break text selection in code.
+
+The owner can overrule this reading at the merge ask; the fix is then a 24 px line height in the code view.
+
+
+#### Follow-up 2026-12-11: the Back link has the shared hit area (issue 1478)
+
+Merged change 1515 made one `Back` in `parts.tsx`, but only the Functions page passed it the `hit` utility, so the Debugger detail pages (trace, crash, run, agent session, probe, agent tap) and the function designer kept a 18.8 px high link. `hit` is now inside `Back`, and its `className` prop is gone (no caller needs it): every caller puts `Back` first in a column with a gap of 12 px or more, so the pitch to the next target is 53.9 px or more at 1440 and 62.1 px or more at 390 (71.9 px on the designer), well over the 24 px that `hit` needs. Measured at 390 and 1440 on eight routes: the box goes from 18.8 to 26.8 px high (width unchanged), no box overlaps another, and the page scroll width stays 390 and 1440. The Debugger routes were measured with the gateway info answer patched to "not public" because the public demo shows only the Debugger's landing page; their reads fail, so the failure card is the next target, and pages with data were not measured. The two button-shaped back links (an arrow in an `outlineButton`, in `docs.tsx` "Not found" and `networks.tsx` "All networks") are 32 px high with a border and a 13 px label, so folding them into `Back` would change their boxes; they stay as they are and are a follow-up.
+
+#### Follow-up 2026-12-11: the two dot-and-subject commit rows are one component; the other commit-row-like copies stay
+
+Of the five copies left after `CommitRow` (`parts.tsx`), none can be a `CommitRow` without changing its boxes, so none was folded into it. `CommitRow` is an `li` with an avatar and a subject link, and a meta line under the link that holds a `PersonName` (a button, so it must stay outside the link). The Blame list in `selection-bar.tsx` and the "Its life" list in `views/workbench.tsx` instead have a coloured dot and a link that wraps the subject and the meta text together, with no avatar. They were two copies of the same markup, so they are now one `CommitDotRow` in `parts.tsx` (the dot colour and the meta are the caller's). Measured on a Go file with lines 10 to 20 selected and the Blame and Why panels opened, at 390 and 1440: 0 tag or box differences in 2604 to 4206 elements per page, the same li counts, and the same scroll width. The other three stay: `views/code.tsx` around line 301 is a one-line strip (avatar, `PersonName`, subject link, no meta line; a `CommitRow` adds a line and a `li`); around line 370 it is the second line of a file-list row with no avatar and no author; `views/debugger.tsx` around line 4671 is a short id in monospace beside a truncated subject, with no avatar.
+
+#### Follow-up 2026-12-12: no private repository name in the web UI's examples
+
+A private repository's name stood in the web UI as a worked example: in the comment that says why `commit-message.ts` exists, and in two unit tests (`commit-message.test.ts`, `code-graph.test.ts`). The public repository carries no private names, so the tests now use `examplecorp/ledgerd`, the same example the docs use, and the comment says "a commit in a private repository". A guard in `networks-screens.test.ts` asserted that the public networks page never shows that name; the name is gone from the source, so the guard keeps only its `@` check, which still proves no address is shown.
+
+#### Follow-up 2026-12-12: lake read only where it is shown
+
+Every page used to start the lake-wide read (resolve, activity, authors, files summary and history for each repository) because the shell's status bar and the lens pickers called `useLake()`: 45 to 80 API requests and about 1.7 MB on Functions, History, Docs, Docs API and the Debugger (study 0073). `useLake(start = true)` now starts the read only for a page that shows the lake (Home, Settings' lake pane, Search); the status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing, and the status bar says "lake" until then. The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one; measured on the built app (390x844, 4x CPU, Fast-3G-like, median of 3, 3 small repositories), Functions, History, Docs, Docs API, Settings and Lake went from 51 to 87 requests down to 36 to 72 (15 fewer, 17 to 18 KB less), Home was unchanged at 64, and first paint did not move; the table is in the study's follow-up.
+
+#### Follow-up 2026-12-12: pages load on demand
+
+The entry held every page, so a phone on Fast 3G showed nothing for 4.7 s (study 0073). Home, Functions, Debugger, Tasks, Networks and Settings are now `lazy()` imports behind a `Suspense` (an empty page-colored block as fallback), the ⌘K search dialog loads when first opened, and `index.html` paints the top bar's wordmark before any script. The entry falls from 1.54 MB to 0.94 MB (brotli 374 to 252 KB) and FCP from about 4.75 s to 1.39 s at 390 px, 4x CPU, Fast 3G; Home's LCP rises about 0.6 s because its code loads after the shell. `test/lazy-routes.test.ts` fails on the old sources and passes on the new.
+
+#### Follow-up 2026-12-12: a lighter Home
+
+After pages loaded on demand, Home's LCP was about 5450 ms against main's 4752 (study 0073). Home now asks the gateway for a page of authors and the totals, and its boxes below the first screen (`home-panels-more.tsx`) and the width menu load after the first screen. Home LCP is 4364 ms (main 4752, PR 2 about 5450), so the regression is fixed. Worse: Home API 209 to 261 KB and 64 to 75 API requests against main, and render commits 88 to 102 against PR 2. Measured on the built app at 390x844, 4x CPU, Fast 3G, median of 3, on a capped local gateway; the numbers are in study 0073. Open: an authors count from the gateway and batching the redraws.
+
+#### Follow-up 2026-12-12: lake notifications batched per frame
+
+`LakeLoad` told its subscribers after every repository answer. It now tells them at most once per animation frame (a 16 ms timer where there is no `requestAnimationFrame`), and the last change is always delivered (study 0073, fix 3). Home's React commits fall from 101 to 92 and its total blocking time from 79 to 68 ms at 390 px, 4x CPU, Fast 3G, median of 3, on a small local lake. Worse: the lake shows up to one frame later. Open: Home's remaining redraws do not come from the lake, and heap grows about 0.1 MB per Home, Functions, Home round trip, on main as on this change.
+
+#### Follow-up 2026-12-12: one shared read for gateway info
+
+The web UI reads the gateway's info, services and health through one shared read each (study 0073, fix 4, issue 1569). Callers at the same moment share one request, answers are reused for a short time, a failed read is never kept, and a failed health check forgets the rest. The status poll reads only health. Every route makes 20 fewer API requests on load, and an idle tab makes 16.5 requests a minute instead of 33.
+
+#### Follow-up 2026-12-12: heap over 20 round trips
+
+The web UI's heap after a forced GC over 20 Home, Functions, Home round trips (three series, a visible tab) went from 6.45 to 8.10 MB, 6.63 to 8.02 and 6.47 to 8.03, about 0.1 MB per trip for the first five trips and 0.015 MB from trip 10. A snapshot diff shows compiled code and the measuring tool's buffer growing, not page data: not a leak (study 0073, issue 1584). The source cache `kept` now holds at most 1000 answers.
+
+### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
+
+**Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.
+
+**Found:** two reads hold the error as a string for every panel: `useLoad` (`e.message`) and `useStream` (`serverText`). Many views also catch a read themselves and print `e.message`. The one error card (`ErrorCard`, with `ReadFailed` for reads) already existed, and the explorer's folder row did not use it: it printed the string in a red line with no Try again. `ReadFailed` put the server's text under Details, so the paragraph was in the page there too. The one retry pattern, `outage.ts`, retries only 502, 503 and 504 (a 500 is an answer), so a 500 reached the panel.
+
+**Decided:** one pure helper next to `serverText`, `userError(e)` in `ui/app/src/api.ts`, returns `{ text, retry, detail }`. Failures a person can act on (`permission_denied`, `unauthenticated`, `invalid_argument`, `failed_precondition`, `not_found`, `already_exists`; with no code, 400, 401, 403, 404, 409, 410, 412, 422) keep the server's line, as the writes do (#1384). Everything else (internal, unknown, unavailable, resource_exhausted, deadline_exceeded, any 5xx, a network error) says "ahto could not read this right now." and offers Try again. The raw text goes to `console.debug` only (`readError`); it is not in the page, not even folded under Details, because the issue asks that it never shows. The two hooks and `ReadFailed` use it, so every panel that reads through them is folded at once; the views that caught a read themselves use `readError`. Writes keep showing the server's line.
+
+**Built:** `userError` and `readError` in `api.ts`; `ReadFailed` (no Details now); the explorer's folder row uses `ReadFailed` with Try again; ten files print `readError(e)` for reads. `test/user-error.test.ts` (each code group, a network error, a long DuckDB message, a kept permission_denied line). **Trade-off:** the Debugger's `readFailure` patterns (`conflicting lock`, `store is not open`) read the string a hook holds, so on an internal or unavailable failure they now fall to their generic title; the Debugger runs on a local gateway. **Left:** see the pull request.
+
+**Follow-up (2026-12-10, #1435):** `useWatch` (`src/watch.ts`), the one read path left, stored `serverText(e)` on a poll failure and a stream drop, so a long internal message reached `ReadFailed` (function runs) and the Agent tap note as a string `userError` takes as already in words. Both sites now store `readError(e)`: an error a person can act on keeps the server's line (the tap's refused pattern still matches a permission line), anything else is "ahto could not read this right now." and the raw text goes to `console.debug`. `test/watch-error.test.ts` proves a 500 with a DuckDB-like paragraph shows only the short line and a `permission_denied` line passes through.
+
+### Chunk 123: a set-aside call in the default findings list reads as set aside, not as an ordinary finding (issue 1390, after #1415, 2026-12-09)
+
+**Asked:** after #1415 a high or critical call set aside with a reason (`suppressed_in_code`, `reviewed`) is in the default findings list with `aside` and `aside_reason`. Draw it there with the same chip and reason as in the set-aside view, never as an ordinary finding; fix the `badgeCause` doc comment.
+
+**Found:** the default list and the set-aside view render rows through the one `CodeFindingRow`, and the chip and reason were already drawn whenever `aside` is set, not only under the set-aside filter. So the chip and reason needed no change (proved on the running UI before the change: they show on main). Two things still read as an ordinary finding: a solid red-coloured severity swatch with a foreground-coloured "High", and the action column saying "Review it" (the word for a counted call). The Findings tab count and the grade are the gateway's and already exclude the call. The `badgeCause` comment said the label is " · Name", but the helper returns the bare name or "N checks" and the view adds " · ".
+
+**Decided:** no second chip. Reuse `asideLabel` and `asideReasonText`. A set-aside row gets a hollow severity swatch (outline in the severity colour, muted word, title "Set aside: not counted"; `SevBadge` takes `notCounted`, the one badge) and the pure `codeFindingAction(kind, aside)`, which says "Not counted: check the reason holds" for an author's set-aside call ("Not counted" for another aside), and the old words for a counted one. The severity itself stays visible: an author lowering their own count with comments is why the row is listed.
+
+**Built:** `codeFindingAction` in `ui/app/src/security-data.ts`; `SevBadge` `notCounted` in `security-charts.tsx`; `CodeFindingRow` uses both; `badgeCause` comment corrected; one node test. **Proved:** type check and UI tests; headless Chrome on the dev server with the demo's API and a route override adding one HIGH `suppressed_in_code` call to the default findings response, in light, dark and 390 px, against main. **Not proven live:** the demo did not serve #1415 and ahto's own set-aside calls are medium, so no real row was seen.
+
+### Chunk 124: the Debugger's failure titles read the server's text again, without showing it (follow-up to #1416, issue 1414, 2026-12-10)
+
+**Asked:** chunk 122 left a trade-off: after #1416 the hooks hold only a short line for an internal, unavailable or 5xx failure, so the Debugger's `readFailure`, `runFailure` and `agentFailure` no longer saw "conflicting lock", "store is not open" and the other patterns, and fell to their generic titles. Give them the text again; add no second error mapper.
+
+**Found:** `useLoad` holds `readError(e)`, which is `userError(e).text`; `userError` already returns the server's text as `detail` for exactly the failures it hides, but nothing kept it. `useStream` is not used by the Debugger's three readers. `useRunEvents` (debugger.tsx) holds its own `e.message` and so still matches; it is the one place besides api.ts that turns an error into text for these cards (not changed here).
+
+**Decided:** one place keeps the text: `readFault(e)` in `api.ts` (`readError` is its `.error`), and `useLoad` returns `detail` next to `error`; every other caller is unchanged. The three functions take `(shown, held = "")` and match on `held || shown`, so a one-argument call and an actionable failure (where `error` is already the server's line) read as before. The text in `held` only chooses the title and explanation: the returned `detail` (Details) is "" then, so it is never on the page (it is in `console.debug`), and the wording says "The console has the reason". A line the page may already show still goes under Details.
+
+**Built:** `readFault` and `useLoad`'s `detail` in `ui/app/src/api.ts`; `held` in the three functions in `ui/app/src/debug.ts`; `Failed` and the readFailure call sites in `ui/app/src/views/debugger.tsx` pass `detail`. A test in `test/debug.test.ts` builds each case through `userError` from an `ApiError` (503 unavailable, 500 internal): the lock, store not open and could not open, run table, remote clients, public gateway and missing session cases each give their specific title, a generic fallback, and an actionable line. **Number:** 124 is the highest on main plus one on 2026-12-10; another open pull request may take the same number, and the second to merge renumbers.
+
+### Chunk 125: the Security findings table no longer overlaps its action cell at 390 px (issue 1409, 2026-12-10)
+
+**Asked:** at 390 px a set-aside row's action cell ("Not counted: check the reason holds") overlapped the text beside it. Wrap the cell or stack the cells, with the pattern the app already uses, and add no layout system.
+
+**Found:** the cells inherit `whitespace-nowrap` from `GRID.td`. The Where cell of `CodeFindingRow` wrapped its path and reason spans (`whitespace-normal`), but the line "A dangerous call, to review; not counted" did not, so it ran out of the 11 rem cell into the action cell, and the action text was one unbroken line. `cn` does not merge classes, so `whitespace-normal` on the `td` loses to `whitespace-nowrap`; the fix goes on a span inside, as every other cell here does. The same overlap showed at 1280 px with the file explorer and inspector open (a narrow table panel). The Dependencies table has no overlap at 390 px: its long cells already wrap in a span.
+
+**Decided:** reuse the pattern of the neighbouring spans: `whitespace-normal` on the kind line, and the action text in a `block whitespace-normal` span with a `min-w-[7.5rem]` cell. No stacked card layout: the panel keeps its own sideways scroll (571 px of table in 292 px at 390), which the issue allows, and a row now reads in order when scrolled. Rows with room look as before.
+
+**Built:** two class changes in `ui/app/src/views/security-findings.tsx` (`CodeFindingRow`). **Proved:** headless Chrome on the dev server with the demo's API, Security, Findings, set-aside shown, before on main and after, at 390 and 1280 px in light and dark; a script asserts no cell's box or text range overlaps a neighbour's and no cell's content is wider than the cell (before: fails in every row; after: none of 51 rows at 390 and 1280). Study 0057 (security section) records the cause. **Not proven live:** the demo serves the old bundle until the deploy.
 
 ## Status log
 
@@ -6098,3 +6508,63 @@ name at join if the log ever keeps one; the returning-user one-primary-action fl
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
 - 2026-12-08: chunk 108: Agent first on Home's search card; no tab jump while the agent list loads, the side is in the hash, one agent-availability helper.
 - 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).
+- 2026-12-08: #1202: `docs/images/{light,dark}-go-security.webp` retaken from a build of main (4ffeba84) on golang/go (snapshot eede2098, HEAD 4b65d10, advisory feeds synced the same day): the Security Overview in light and dark, 1600x1000, no letter, "Looks safe on every check that ran". There is no screenshot script: a gateway on a scratch data dir and loopback port (query memory 2GB, search memory 512MiB), headless Chrome driven over CDP with the scheme set by `prefers-color-scheme`, and Chrome's own WebP encoder (quality 82). Replaces the "(to retake)" note above.
+- 2026-12-08: Settings inventory (issue 1254, study 0060): the page's 54 hand-written rows, 41 of which name no real key, against the 205 keys of `GET /v1/settings`; every pane, browser-only preference, public-server difference and wrong label listed, and nine panes proposed for approval. Nothing built; the chunks follow the approval, Appearance first.
+- 2026-12-08: chunk 110: Settings opens on Appearance; code theme, font size, line height, wrap and line numbers are browser preferences the file view uses (see chunk 110, study 0060).
+- 2026-12-08: chunk 111: Settings has nine panes built from every `GET /v1/settings` key by prefix, one row component, a search over label, key, variable and help, and a "Changed from default" filter (see chunk 111, study 0060).
+- 2026-12-09: chunk 112: Settings edits through `UpdateSettings` for an admin, resets to default, lists restart changes in one banner (the gateway has no restart call) and the Agents pane shares the one control set (see chunk 112, study 0060).
+- 2026-12-09: chunk 113: Settings follow-ups #1315, #1316, #1317: Remove asks and refuses on any locked field, the generic rows hide only what a card shows, one `lockOf` reads every signal.
+- 2026-12-09: chunk 114 (#1311): the custom agent and MCP server flow of Settings run end to end against a scratch gateway (add, restart, Test, remove, for both); one bug fixed (a new entry listed its defaults as changes waiting for a restart); a Go round-trip test of the same flow.
+- 2026-12-09: chunk 115 (#1329): the MCP server card on Settings has a Test button (initialize and tools/list through `AgentService.TestMCPServer`, shown as "N tools: a, b, c" or the error); the call tests the saved servers, not the last reload, and answers the first tool names. Proved against a scratch gateway: tools, a wrong header, a stopped server, no secret in any response or the DOM.
+- 2026-12-09: chunk 116 (#1260): Home shows its search card as soon as the repository list arrives (about 0.9 s on the demo, from 6 to 19 s), the per-repository reads fill the numbers after it and run three repositories at a time through one `mapLimit` (see chunk 116).
+- 2026-12-09: chunk 118 (#1383): a refused add or sync shows the folder text only for a folder; a Git URL refused by the write gate (#1382) shows the server's own line (see chunk 118, study 0036).
+- 2026-12-09: chunk 119 (issue 1389): hostile Markdown, 82 tests and a browser run; nothing got through, no source change (see chunk 119, study 0062).
+- 2026-12-09: chunk 121 (issue 1390): the findings table names the matched advisory record and shows a disagreeing range (see chunk 121).
+- 2026-12-10: chunk 125 (issue 1409): the findings table's action cell and kind line wrap; nothing overlaps at 390 px (see chunk 125, study 0057).
+- 2026-12-10: chunk 126 (issue 1419): the Security badge, the Overview verdict and Home read GetPosture's status, status_check and checks; the TypeScript rule is gone (see chunk 126, ADR 0073).
+- 2026-12-11: status bar at 390 px (issue 1507, part of 1478): the footer's snapshot, repository, ref and keyboard hint hide below `sm`, so the commit link is on screen and tappable (see the follow-up above).
+- 2026-12-11: one `Back` link in `parts.tsx` replaces three copies (see the follow-up above); no link changed its box at 390 or 1440 px.
+
+### Chunk 127: join from an invite link with one passkey (2026-12-08, issue 1280)
+
+**Asked** (RFC 0014, "simplified sign-in", item 3; issue 1280, the UI half of 1265): the page that reads
+`#invite=<token>`, so a phone that scans the QR `ahto ui --phone` prints joins with a single "Create passkey" (Face ID)
+and is in. Every protection stays: invites sealed and single-use, passkeys bound to the origin, log entries signed.
+
+**Found** (read of `views/signin.tsx`, `identity.ts`, `networks.ts`, 2026-12-08):
+- No invite code existed in the identity UI. `networks.ts` has `createInvite` and `joinNetwork` for p2p network invites
+  (a different service: `/v1/p2p/networks`), not the identity invite; nothing to reuse there, and not a duplicate.
+- The passkey creation lived inside `addPasskey`. Joining needs the same `navigator.credentials.create` call over a
+  different user handle, so it was lifted into one `registerPasskey` that both use (not a second copy).
+- `takeHashCode` stripped only the one-time code. It became `takeHash`, which strips the code or the invite token and
+  returns both, so there is one place the address is cleaned.
+- Backend (src/identity, main `2cbfdcae`): `CreateSignInChallenge` and `AcceptInvite` are open to a caller with no
+  session; the passkey `user.id` is the UTF-8 of `joinID` (the hex of the first 16 bytes of SHA-256 over the prefix
+  `ahto/person/v1\n` and the nonce bytes); the invite answer sets the session. PR 1281 adds the CLI QR only.
+
+**Decided:**
+- The token is read from `#invite=<43 base64url characters>` when the app loads or the hash changes, removed from the
+  address with `history.replaceState` at once, and held in React state only: never in storage, a query or a log.
+- A person who is not signed in and holds an invite gets `InvitePage`: one primary "Create passkey" button, the line
+  "Sign in another way" and nothing else. No name field: `AcceptInvite` does not keep a display name (the log is
+  append-only and a name is personal data), so the page sends none and the person shows by id until a name exists.
+- `joinWithInvite` (identity.ts): challenge, one passkey for relying party = the page's host with user handle =
+  `joinPersonId(nonce)`, then `AcceptInvite` with `{token, nonce, display_name: "", credential: {passkey}}`; it sets
+  `ahto.passkey`, so the next visit leads with the passkey. The passkey offer after a code sign-in is not shown after
+  a join (it passed `how = "passkey"`).
+- A signed-in person who opens an invite link has it dropped. A refused invite says "This invite link has expired or
+  was already used. Ask for a new one."; the used-meanwhile refusal, a lapsed challenge and a cancelled Face ID each
+  have their own line (`signInError`); none mentions the one-time code.
+- A browser or address that cannot make a passkey (no WebAuthn, or an IP host) gets the page with the button off and
+  one line saying why.
+
+**Built:** `inviteFromHash`, `joinPersonId`, `joinWithInvite`, `registerPasskey` and new `signInError` lines in
+`identity.ts`; `takeHash`, `InvitePage` and the gate's invite state in `views/signin.tsx`.
+
+**Proven:** `test/identity.test.ts` (the token reader, the join id against an independent SHA-256 vector, the whole
+join call sequence with the user handle, challenge, relying party and body, the error lines) and `test/outage.test.ts`
+(the gate reads the hash, strips it from the address and shows the invite page; the page is one button and a way out; an
+expired invite shows its own line; a good invite hands the answer to the gate). `tsc --noEmit` is clean. Not run live.
+
+**Follow-ups:** the live proof of issue 1280 (a scratch gateway behind https and a phone-width screenshot); a display
+name at join if the log ever keeps one; the returning-user one-primary-action flow (RFC item 4).

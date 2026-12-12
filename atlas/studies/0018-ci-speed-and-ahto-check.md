@@ -408,7 +408,7 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 
 ## TestKeyFixtures hung on the real advisory feeds, 2026-12-04 (#824)
 
-**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on nevio-server).
+**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on a Linux test host).
 
 **Found.** A goroutine dump at `-timeout 3m` (host load 8 to 23) shows the sync handler in `advisory.Sync`, inside `httpcache.Fetch` / `download`, reading an HTTP response body. No lock, no channel, no deadlock: the test had no `osvFeed`, so `advisory.Feeds` was the real list (Go, crates.io, PyPI, Maven, npm 222 MB, Linux, KEV, EPSS) and the sync downloaded it from the internet. The five other tests that sync call `osvFeed` or set their own feeds. The same test passed once on 9f3825a only because the download then finished in time or was cached.
 
@@ -416,7 +416,7 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 
 **Built.** `src/source/codescan_test.go` (`osvFeed` in `TestKeyFixtures`), `src/source/main_test.go` (the default feed guard).
 
-**Proof.** On nevio-server, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
+**Proof.** On a Linux test host, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
 
 **Not proven live.** CI was not run before the PR; the test never touched the network on a host with it off, so offline CI runs behave as the guard does.
 
@@ -429,3 +429,81 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 **Decided.** One helper, `serveFeeds(t, ...fakeFeed)` in `src/source/findings_test.go`: it serves any number of feeds (OSV zip, KEV JSON) from one server, swaps `advisory.Feeds`, restores it on cleanup and returns the server URL. `osvZip` builds a zip body. `osvFeed` stays as a one-line wrapper so its five callers do not change.
 
 **Built.** `findings_test.go` (helpers), `security_test.go` (`TestSecurityRoutes` uses `serveFeeds`). Test-only, no query or MCP path touched, so no bench or MCP smoke.
+
+## 2026-12-08: TestMCPStructuredContent refused a SELECT 1 on main
+
+Asked: main was red (run 48160835455, f060997e) with `resource_exhausted ... lake.limits.query_memory`
+from source_run_query in TestMCPStructuredContent. The run before it (1ca41387) passed.
+Found: the test failed once in the last 40 runs (the other red run, 48153423435, was merge-markers).
+The two merged PRs in between do not touch queries. The worker cap is derived from the host's total
+memory, not its free memory (src/source/isolate.go workerCaps): query_memory (50%) divided by
+lake.limits.query_running (default 4), times 1.5 plus 1 GiB, is the RSS a worker may reach. The worker
+reads RUSAGE_SELF Maxrss, a high-water mark, so a worker started from a test binary that has run
+many parallel engines may begin near that cap (the cause is likely, not reproduced: the Mac has no Linux Maxrss).
+Decided: the test sets one worker slot for its three-file lake, so the cap is four times larger. No
+production default changed, no retry or skip.
+Built: one line of settings in src/source/mcpstructured_test.go.
+Follow-up to consider: a worker's RSS cap could count growth over the Maxrss it started with.
+
+Follow-up done in #1299, below.
+
+## A query worker's memory cap counted what it started with, 2026-12-08 (#1299)
+
+**Asked.** #1299: the worker's memory check compared its Maxrss (a high-water mark) with its cap (`workerCaps` in `src/source/isolate.go`: `query_memory / query_running * 1.5 + 1 GiB`, from the host's total memory). A worker that started high was refused even `SELECT 1` with resource_exhausted (main CI run 48160835455). PR #1298 worked around it in a test by giving it one slot.
+
+**Found.** `capWatch` in `src/source/isolate_unix.go` read `ru.Maxrss` and stopped the statement at `rss >= c.RSS`, and `end` retired the worker at half of the cap by the same number. Maxrss never falls, so whatever the worker had before the statement (its Go heap, a warm worker's earlier statements) counted against the cap of the next one. On a small host with many slots the cap is only a little over 1 GiB.
+
+**Decided.** The cap limits what a statement adds. `begin` takes a baseline of the resident memory; the watch and `end` compare the growth over it (`grown`). Where the system tells the current resident memory (Linux, `/proc/self/statm`, `currentRSS`) that is used, so memory a worker gave back is not counted twice; elsewhere (macOS) the Maxrss peak is the fallback, and its baseline is the peak at the start, so growth past the old peak is still counted. Cap semantics for runaway queries are unchanged: growth of `c.RSS` stops the statement.
+
+**Built.** `src/source/isolate_unix.go` (`usage`, `grown`, `capWatch.base`), `isolate_linux.go` and `isolate_notlinux.go` (`currentRSS`), test `isolate_rss_test.go` (`TestCapWatchCountsGrowthOverBaseline`: baseline of three times the cap, a tiny statement must not be stopped, growth past the cap must be). Failing first: with the old `isolate_unix.go` the test fails with the watch firing five times in 0.5 s. Package changed: `src/source` only (query path: bench and MCP smoke are the coordinator's gate).
+
+**Duplicates seen.** Six tests (`isolate_test.go`, `isolate_warm_test.go`) swap `workerCaps` with the same save, set, restore lines; `capCPU` in `isolate_test.go` is the one helper for the CPU-only case. Not folded here.
+
+With a per-statement baseline, total worker memory is bounded by RLIMIT_AS (1.5n + 4 GiB) and the 256-statement limit, not by retained RSS.
+
+## Tests on the shared build server (owner rule, 2026-12-09)
+
+**Asked.** On 2026-12-08 and 2026-12-09 a memory proof run (#1209) on the shared build server grew to about 204 GB against a 25 GB estimate and filled its disk to 99%, and review gates started short scratch gateways there without an approval. The owner set the rule below on 2026-12-09.
+
+**Rule.** A short scratch test may start on the build server without a new ask only when all of these hold:
+
+- at most 15 minutes;
+- at most 2 GB of disk and 4 GB of memory;
+- a loopback port only;
+- its own scratch folder;
+- a small repository;
+- killed, and its folder deleted, at the end;
+- nothing already running on the host is touched (not the installed binary, not a running gateway, no install step in a checkout);
+- the run is reported to the coordinator (what ran, when, and for how long), not named in public text.
+
+2026-12-09 (owner): public text never names the build server or any private host; write 'a Linux test host' or leave it out.
+
+Anything longer or bigger, detached, downloading, or that installs or stops something needs an approved ask that states a disk budget, and the job enforces that budget itself (it stops when its own folder passes the budget or the host's free space falls under a floor). A passed size estimate is a stop signal, and a long job keeps a disk watch.
+
+## build:race:test failed on another task's build in dist/ (#1378, 2026-12-09)
+
+What failed: on PR #1371 (head bffc9168, run 48336572258, 2026-12-09 about 15:30 UTC) `check-full` failed only in `build:race:test` with `FAIL: temporary file left in dist/` (scripts/build-race-test.sh). The PR did not touch the build.
+
+Why: `ahto check` runs tasks in parallel. In the same run, `build`, `ingest-gate:probe` and `write-gate:probe` each ran `scripts/build.sh` into the shared `dist/` (the log shows their `building dist/ahto` lines around the failure). The race test ended with `ls dist/*.tmp.*` and saw a temporary file from one of those in-flight builds, so it failed on another task's work, not on a leak of its own.
+
+Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default `dist`, unchanged for every other caller). `build:race:test` builds, runs its exec loops and checks for leftover `*.tmp.*` files only in its own scratch directory, so a parallel task cannot trip it. The script proves its own check on every run: quiet on an empty directory, failing on a planted `.tmp.` file. `mise.toml` and `ci/checks.json` are unchanged.
+
+### scratch-run.sh: exit 75 is tested and the kill cause comes from the kernel (2026-12-10, #1442)
+
+**Asked.** Two follow-ups from the reviews of #1440 and #1426. The exit 75 path of `scripts/scratch-run.sh` (no kernel memory limit holds and `--mem-watch-only` not given) had no test, and the summary named a memory kill from exit status 137 instead of from the kernel.
+
+**Found.** On a system that is not Linux the script never probes, so the decision could only be tested on a Linux host with every probe failing. A systemd scope loses its cgroup with its last process, so `memory.events` cannot be read after the command ends from outside the scope.
+
+**Decided.** `SCRATCH_RUN_NO_KERNEL_LIMIT=1` (a test hook, like `SCRATCH_RUN_NO_SYSTEMD`) makes every probe fail on any system; the test then proves exit 75, that the command did not start, and that `--mem-watch-only` lets the same run through. On the cgroup v2 path the script reads `memory.events` of its own cgroup after the command and its processes are stopped. On the systemd path a small wrapper inside the scope runs the command as its child and reads `memory.events` before the scope goes. `oom_kill` above 0 gives `cap=memory`; a stderr line says `kernel memory.events oom_kill=<n>`. Status 137 stands in only when the count cannot be read. The summary line format is unchanged.
+
+**Built.** `scripts/scratch-run.sh`, `scripts/scratch-run-test.sh` (the nolimit, watchonly and nooom cases, and an `oom_kill >= 1` assertion on the two kernel paths, which the CI cgroup and systemd jobs of `.github/workflows/scratch-run.yml` run through `SCRATCH_EXPECT_MEM`), `docs/development.md`. Also `scripts/gate-test.sh` (see ADR 0008). Not run on a Linux host: the two kernel paths are proven only by those CI jobs.
+
+### Main red on f520c50f: go test's 10-minute default and a 30-minute job with no margin (2026-12-11)
+
+**Asked.** Main run 48683139188 (#1477, Go 1.27.5 and x/net v0.65.0) was red: `check-full` was cancelled at its 30-minute limit (00:37:11 to 01:09:07Z) and `check` failed. The log shows `panic: test timed out after 10m0s` and `FAIL cli 600.713s`.
+
+**Found.** It was not a cache miss. Both runs used the same runner image (ubuntu-26.04 20261129.15.1), the same plan (36 tasks run), the same `go test -race ./...`, and both restored the `ahto-check` and `go-delta` caches. The same packages were 2 to 4 times slower on main than in #1477's own PR run 48672421440: cli 600.7s (killed) against 321.9s, debug/rewrite 456.8s against 142.3s, function 419.1s against 114.3s, p2p 100.8s against 56.8s, protocol 35.4s against 18.0s. On main the heavy race tasks (test, test:noir, test:plain, build:race:test, vuln, ui, vet, lint) all started within the first minutes; in the PR run ui, the gates and vet ran first and `go test -race ./...` started 12 minutes in. That is CPU contention from task order, not a slower test. The PR run itself took 28m34s of the 30m limit.
+
+**Decided.** Every `go test -race` task in `mise.toml` gets an explicit `-timeout 20m`: 3.7 times the 321.9s the cli package took in the PR run, and twice the default that killed it under contention. The `check-full` job limit goes from 30 to 40 minutes because the measured total (28m34s) leaves no margin and a contended run needs more. A real hang still fails, at 20 minutes.
+
+**Built.** `mise.toml` (test, test:full, test:plain, test:noir, the coverage task) and `.github/workflows/ci.yml` (`check-full` `timeout-minutes: 40`).

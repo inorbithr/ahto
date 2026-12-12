@@ -87,6 +87,11 @@ func (y *IssueSync) Pass(ctx context.Context, taskID string) (*taskv1.SyncIssues
 			res.Skipped++ // refused before any request is built
 			continue
 		}
+		if why := y.crossRepo(r, repo); why != "" {
+			log.Warn().Str("task", r.ID).Str("issue", r.Issue).Msg("task issue sync skipped: " + why)
+			res.Skipped++ // an issue of another repository is never read, commented on or closed
+			continue
+		}
 		wrote, err := y.one(ctx, r)
 		res.Written += int32(wrote)
 		if err == nil {
@@ -361,6 +366,28 @@ func issueBody(r *row) string {
 	}
 	b.WriteString(issueMarker(r.ID))
 	return b.String()
+}
+
+// crossRepo says why the issue in repository issueRepo may not be touched for task r: the
+// task belongs to a repository, and the issue is in another. A grant scoped to the task's
+// repository must not reach an issue elsewhere through the node's credentials. "" when the
+// issue is the task's own repository's, or the task has no repository (only a network-wide
+// writer can make such a task).
+func (y *IssueSync) crossRepo(r *row, issueRepo string) string {
+	if r.RepositoryID == "" {
+		return ""
+	}
+	key := ""
+	if y.resolve != nil {
+		key, _ = y.resolve(r.RepositoryID)
+	}
+	if key == "" {
+		key = strings.TrimSuffix(r.RepositoryID, ".git")
+	}
+	if strings.EqualFold(key, issueRepo) {
+		return ""
+	}
+	return "the issue is in " + issueRepo + ", not in the task's repository " + key
 }
 
 // repoKey is the identity key of the repository of r, or why there is none.

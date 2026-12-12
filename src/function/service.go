@@ -33,6 +33,7 @@ import (
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/internal/redirect"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/retry"
@@ -430,7 +431,7 @@ func (s *Server) compile(ctx context.Context, src source) (m *Manifest, manifest
 	switch {
 	case src.folder != nil:
 		if !s.allowLocal.Load() {
-			return nil, nil, nil, nil, status.Error(codes.PermissionDenied, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it")
+			return nil, nil, nil, nil, protocol.ReasonStatus(codes.PermissionDenied, protocol.ReasonFolderOnRemote, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it", nil)
 		}
 		if manifest, module, err = readFolder(*src.folder, s.localRootsList()); err != nil {
 			return nil, nil, nil, nil, err
@@ -460,9 +461,6 @@ func (s *Server) compile(ctx context.Context, src source) (m *Manifest, manifest
 	return m, manifest, module, fn, nil
 }
 
-// errRedirectedAway is the redirect a fetch refuses: to another host or scheme.
-var errRedirectedAway = errors.New("redirect to another host")
-
 // download gets the module of a fetch: https, or http while the server takes no remote
 // clients, at most MaxModuleBytes, and the module_sha256 when it is given.
 func (s *Server) download(ctx context.Context, f *functionv1.Fetch) ([]byte, error) {
@@ -488,22 +486,25 @@ func (s *Server) download(ctx context.Context, f *functionv1.Fetch) ([]byte, err
 	// A fetch reaches the host it names and no other: whoever may add a function chooses the
 	// address, so a redirect to another host would let a server it controls aim the fetch at
 	// one it did not name (atlas/rfc/0047, "What source.write reaches").
-	c := *client
-	prev := c.CheckRedirect
-	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if r.URL.Host != via[0].URL.Host || r.URL.Scheme != via[0].URL.Scheme {
-			return errRedirectedAway
-		}
-		if prev != nil {
-			return prev(r, via)
-		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
+	// Host and scheme must match the address given; redirect.Policy holds the host rule and
+	// the hop limit, the Scheme hook the exact scheme.
+	policy := redirect.Policy{Scheme: func(t *url.URL) error {
+		if t.Scheme != u.Scheme {
+			return redirect.ErrCrossHost
 		}
 		return nil
+	}}
+	c := policy.Client(client)
+	if prev := client.CheckRedirect; prev != nil {
+		c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+			if err := policy.Check(r, via); err != nil {
+				return err
+			}
+			return prev(r, via)
+		}
 	}
 	resp, err := c.Do(req)
-	if errors.Is(err, errRedirectedAway) {
+	if errors.Is(err, redirect.ErrCrossHost) {
 		return nil, status.Errorf(codes.FailedPrecondition, "downloading the module: %s redirects to another host, which a fetch does not follow; give the final address", u.Redacted())
 	}
 	if err != nil {

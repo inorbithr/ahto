@@ -58,6 +58,7 @@ func agentRun() *ucli.Command {
 			&ucli.StringFlag{Name: "commit", Usage: "with --on, the full commit hash to check out; default the folder's HEAD"},
 			&ucli.StringSliceFlag{Name: "egress-host", Usage: "with --on, a host the sandbox may reach besides the model API; repeat for more"},
 			&ucli.StringSliceFlag{Name: "edit-path", Usage: "with --on, a file or folder (relative to the repository's top) the run may change; a patch that changes others is refused by --apply; repeat for more"},
+			&ucli.BoolFlag{Name: "mcp", Usage: "with --on, also give the run ahto's MCP at the peer, read-only on the run's repository (the peer must allow it with agents.claude.sandbox_mcp, else the run is refused)"},
 			&ucli.StringFlag{Name: "model", Usage: "a full model id from the agent's models; default the agent's for the job"},
 			&ucli.IntFlag{Name: "max-turns", Usage: "stop after this many rounds; 0 is the agent's default"},
 			&ucli.StringFlag{Name: "patch", Usage: "with --on, write the run's diff to this file"},
@@ -153,7 +154,7 @@ func runRequest(ctx context.Context, cmd *ucli.Command, cfg Settings, name, repo
 	req = &agentv1.RunRequest{
 		Name: name, Prompt: prompt, Model: cmd.String("model"), MaxTurns: int32(cmd.Int("max-turns")),
 		On: cmd.String("on"), Provider: cmd.String("provider"), EgressHosts: cmd.StringSlice("egress-host"),
-		EditPaths: cmd.StringSlice("edit-path"),
+		EditPaths: cmd.StringSlice("edit-path"), Mcp: cmd.Bool("mcp"),
 	}
 	if _, err := workspace.ParseScope(req.EditPaths); err != nil {
 		return nil, "", fmt.Errorf("--edit-path: %w", err)
@@ -166,8 +167,8 @@ func runRequest(ctx context.Context, cmd *ucli.Command, cfg Settings, name, repo
 		}
 	}
 	if req.On == "" {
-		if req.Provider != "" || cmd.String("commit") != "" || len(req.EgressHosts) > 0 || len(req.EditPaths) > 0 {
-			return nil, "", errors.New("--provider, --commit, --egress-host and --edit-path are for a run on a peer: set --on")
+		if req.Provider != "" || cmd.String("commit") != "" || len(req.EgressHosts) > 0 || len(req.EditPaths) > 0 || req.Mcp {
+			return nil, "", errors.New("--provider, --commit, --egress-host, --edit-path and --mcp are for a run on a peer: set --on")
 		}
 		if !isDir {
 			return nil, "", fmt.Errorf("%s is not a folder on this machine; to run on a peer from a repository URL, set --on and --commit", repo)
@@ -263,6 +264,8 @@ func printEvent(w io.Writer, e agent.Event) {
 		r.Println(flat(e.Text, 400))
 	case agent.EventError:
 		r.Styled(ui.Fail, "error: "+agent.Printable(e.Text))
+	case agent.EventCancelled:
+		r.Styled(ui.Muted, "cancelled: "+flat(e.Text, 400))
 	}
 }
 
@@ -283,7 +286,7 @@ func agentRuns() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "agent", Usage: "only the runs of this agent"},
 			&ucli.StringFlag{Name: "peer", Usage: "only the runs this peer holds or held: a dispatch peer's name"},
-			&ucli.StringSliceFlag{Name: "state", Usage: "only runs in these states: queued, assigned, running, finished, failed, lost; repeat for more"},
+			&ucli.StringSliceFlag{Name: "state", Usage: "only runs in these states: queued, assigned, running, finished, failed, lost, cancelled, or live; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "at most this many runs"},
 			outputFlag(),
 		},
@@ -365,7 +368,7 @@ func withAgents(ctx context.Context, cmd *ucli.Command, fn func(context.Context,
 func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
 	addr := gatewayTarget(cfg, cmd)
-	err := callGateway(ctx, cfg, addr, true, newClient, fn)
+	err := callGateway(ctx, cfg, addr, true, "", newClient, fn)
 	if status.Code(err) == codes.Unavailable {
 		return dialFailed(addr, err)
 	}
@@ -376,25 +379,34 @@ func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(g
 // loopback write token and signs in as signInLocal says, then calls fn with the client
 // newClient makes for the connection. The error is fn's or the sign-in's as it is, for the
 // caller to word.
-func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn bool, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
-	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile)
+func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn bool, writeToken string, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
+	// A loopback gateway with identity off asks a write for its write token; with identity
+	// on it is ignored and never forwarded. The token goes on every call of the connection
+	// (gatewayConn's interceptors), as it went on every call of the context before. writeToken is the
+	// one the caller has (the admin gateway's); a signed-in call to loopback reads its own.
+	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile, callWriteToken(cfg, addr, signIn, writeToken))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
 	if signIn {
-		if protocol.LoopbackAddr(addr) {
-			// A loopback gateway with identity off asks a write for its write token; with
-			// identity on it is ignored and never forwarded.
-			if t, _ := resolveWriteToken(cfg, false); t != "" {
-				ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
-			}
-		}
 		if ctx, err = signInLocal(ctx, cfg, conn, addr); err != nil {
 			return err
 		}
 	}
 	return fn(ctx, newClient(conn))
+}
+
+// callWriteToken is the write token a connection to addr carries: the caller's own when it
+// has one, else, for a signed-in call to a gateway on loopback, this machine's (a gateway
+// elsewhere never gets it). These are the rules that sent the token before the interceptor
+// did, unchanged.
+func callWriteToken(cfg Settings, addr string, signIn bool, own string) string {
+	if own != "" || !signIn || !protocol.LoopbackAddr(addr) {
+		return own
+	}
+	t, _ := resolveWriteToken(cfg, false)
+	return t
 }
 
 // signInLocal signs in at the gateway behind cc with this node's key when addr is on

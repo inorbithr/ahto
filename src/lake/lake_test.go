@@ -614,3 +614,37 @@ func TestStoreEngine(t *testing.T) {
 		}
 	}
 }
+func TestSpillLimit(t *testing.T) {
+	const gb = 1_000_000_000
+	for _, c := range []struct {
+		max   string
+		free  uint64
+		known bool
+		want  string
+	}{
+		{"", 1000 * gb, true, "31250000KiB"}, // 32GB ceiling: a quarter of the disk is more
+		{"", 165 * gb, true, "31250000KiB"},  // the demo's disk: the ceiling, not 4GB (#1410)
+		{"", 100 * gb, true, "24414062KiB"},  // a quarter of 100GB
+		{"", 8 * gb, true, "1953125KiB"},     // a quarter of 8GB
+		{"", 8 * gb, false, "3906250KiB"},    // free space unknown: 4GB
+		{"10GB", 8 * gb, true, "9765625KiB"}, // the setting wins
+		{"0", 8 * gb, true, ""},              // DuckDB's own default
+	} {
+		if got := (Limits{SpillMax: c.max}).SpillLimit(c.free, c.known); got != c.want {
+			t.Errorf("SpillLimit(%q, %d, %v) = %q, want %q", c.max, c.free, c.known, got, c.want)
+		}
+	}
+}
+
+func TestValidateSpillMax(t *testing.T) {
+	for v, ok := range map[string]bool{"": true, "0": true, "0GB": true, "4GB": true, "-1GB": false, "4": false, "5%": false} {
+		var s Settings
+		s.SetDefaults()
+		s.Dir = t.TempDir()
+		s.Limits.SpillMax = v
+		err := s.Validate()
+		if bad := err != nil && strings.Contains(err.Error(), "spill_max"); bad == ok {
+			t.Errorf("spill_max %q: error %v, want ok=%v", v, err, ok)
+		}
+	}
+}

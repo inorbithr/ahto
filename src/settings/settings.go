@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/hidden"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -62,6 +63,10 @@ type Options struct {
 	SavedFile string
 	// Public refuses every save and leaves file paths out of the answers.
 	Public bool
+	// Admin, when set, says whether the caller of ctx is an admin with sign-in on: on a
+	// public gateway an admin still sees the paths, addresses and token sources that
+	// hidden.OnPublic blanks for anyone else. Nil means no caller is.
+	Admin func(ctx context.Context) bool
 	// EnvPrefix names the variable of each key: AHTO_ makes protocol.listen
 	// AHTO_PROTOCOL_LISTEN.
 	EnvPrefix string
@@ -81,6 +86,20 @@ type Options struct {
 	// fingerprint only. Off, a secret is set in the config file or its variable. A setting
 	// that names a program to run (a key called command) is written under the same rule.
 	WriteSecrets bool
+	// Caller decides who may change the gateway: UpdateSettings calls it first and returns
+	// its error as it is (the cli builds Restart on the same function). It answers the
+	// caller's id ("" when none is known). Nil allows every caller Authorize and the write
+	// gate let through.
+	Caller func(ctx context.Context) (person string, err error)
+	// RestartBlocked says why this gateway cannot restart itself ("" when it can): not run
+	// by `ahto serve`, or a platform that cannot replace a running program. Nil means it
+	// cannot restart. Public mode and a caller that is not an admin are refused here, not
+	// there.
+	RestartBlocked func() string
+	// Restart begins the restart and answers what supervises the gateway. It answers at
+	// once; the process leaves after the reply is sent. Calling it again while it
+	// restarts does nothing more. An error is returned to the caller as it is.
+	Restart func(ctx context.Context) (supervisor string, err error)
 }
 
 // Server implements settingsv1.SettingsServiceServer.
@@ -130,6 +149,29 @@ func (s *Server) readOnly() string {
 	return ""
 }
 
+// restartBlocked says why the gateway cannot restart, or "" when it can.
+func (s *Server) restartBlocked() string {
+	switch {
+	case s.opts.Public:
+		return "a public gateway cannot be restarted from here"
+	case s.opts.RestartBlocked == nil:
+		return "this gateway is not run by `ahto serve`"
+	}
+	return s.opts.RestartBlocked()
+}
+
+// RestartGateway starts a restart of the gateway process. The reply goes out first.
+func (s *Server) RestartGateway(ctx context.Context, _ *settingsv1.RestartGatewayRequest) (*settingsv1.RestartGatewayResponse, error) {
+	if why := s.restartBlocked(); why != "" {
+		return nil, status.Error(codes.FailedPrecondition, "settings: "+why)
+	}
+	sup, err := s.opts.Restart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &settingsv1.RestartGatewayResponse{Restarting: true, Supervisor: sup}, nil
+}
+
 // ListSettings lists every setting.
 func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsRequest) (*settingsv1.ListSettingsResponse, error) {
 	s.mu.Lock()
@@ -142,7 +184,7 @@ func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsReq
 	if err != nil {
 		return nil, s.failed(err)
 	}
-	return s.list(traced, saved), nil
+	return s.list(ctx, traced, saved), nil
 }
 
 // UpdateSettings checks every value together, writes the saved file and applies the live
@@ -150,6 +192,11 @@ func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsReq
 func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSettingsRequest) (*settingsv1.UpdateSettingsResponse, error) {
 	if why := s.readOnly(); why != "" {
 		return nil, status.Error(codes.FailedPrecondition, why)
+	}
+	if s.opts.Caller != nil {
+		if _, err := s.opts.Caller(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if len(req.GetValues()) == 0 && len(req.GetUnset()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "settings: nothing to change")
@@ -235,7 +282,7 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 	if saved, err = tree(next); err != nil {
 		return nil, s.failed(err)
 	}
-	resp.Settings = s.list(after, saved)
+	resp.Settings = s.list(ctx, after, saved)
 	return resp, nil
 }
 
@@ -276,12 +323,23 @@ func (s *Server) writable(byKey map[string]config.Traced, saved map[string]any, 
 	return config.Traced{Field: config.Field{Path: strings.Split(key, "."), Type: reflect.TypeFor[any]()}}, nil
 }
 
-func (s *Server) list(traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
+func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
 	out := &settingsv1.ListSettingsResponse{ReadOnlyReason: s.readOnly()}
+	if out.ReadOnlyReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+		// Sign-in is on and the caller is not an admin: UpdateSettings is NEED_ADMIN and would
+		// answer 403, so the page must not offer a control that always fails.
+		out.ReadOnlyReason = "only an admin changes settings"
+	}
 	out.Writable = out.ReadOnlyReason == ""
+	out.RestartBlockedReason = s.restartBlocked()
+	if out.RestartBlockedReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+		out.RestartBlockedReason = "only an admin restarts the gateway"
+	}
+	out.CanRestart = out.RestartBlockedReason == ""
 	if !s.opts.Public {
 		out.SavedFile = s.opts.SavedFile
 	}
+	hide := s.opts.Public && (s.opts.Admin == nil || !s.opts.Admin(ctx))
 	for _, t := range traced {
 		key := t.Key()
 		one := &settingsv1.Setting{
@@ -311,18 +369,31 @@ func (s *Server) list(traced []config.Traced, saved map[string]any) *settingsv1.
 		}
 		one.LockedReason = s.locked(t)
 		one.Editable = one.LockedReason == ""
+		if hide {
+			s.hide(one)
+		}
 		out.RestartNeeded = out.RestartNeeded || one.Pending
 		out.Settings = append(out.Settings, one)
 		if s.isEntries(key) {
-			out.Settings = append(out.Settings, s.entryList(t, saved)...)
+			out.Settings = append(out.Settings, s.entryList(t, saved, hide)...)
 		}
 	}
 	return out
 }
 
+// hide blanks the values of a row that hidden.OnPublic names, keeping the row and saying
+// why in locked_reason. The row's Pending flag is kept: it does not show a value.
+func (s *Server) hide(one *settingsv1.Setting) {
+	if hidden.OnPublic(one.GetKey(), one.GetValue()+" "+one.GetNextValue()+" "+one.GetDefaultValue()) == "" {
+		return
+	}
+	one.Value, one.NextValue, one.DefaultValue = "", "", ""
+	one.Editable, one.LockedReason = false, hidden.Reason
+}
+
 // entryList lists the rows of the entries of the map t (Options.Entries). Each applies
 // after a restart.
-func (s *Server) entryList(t config.Traced, saved map[string]any) []*settingsv1.Setting {
+func (s *Server) entryList(t config.Traced, saved map[string]any, hide bool) []*settingsv1.Setting {
 	var out []*settingsv1.Setting
 	for _, r := range entryRows(t) {
 		one := &settingsv1.Setting{
@@ -346,10 +417,16 @@ func (s *Server) entryList(t config.Traced, saved map[string]any) []*settingsv1.
 		}
 		next := r.text()
 		running, ok := s.running[r.key]
-		one.Pending = !ok || running != next
+		if !ok && !inTree(saved, r.key) {
+			running = next // a default the new entry gets, not a change anyone saved: nothing waits
+		}
+		one.Pending = running != next
 		one.Value, one.NextValue = s.showKey(r.key, running), s.showKey(r.key, next)
 		one.LockedReason = s.entryLocked(t, saved, r.entry, r.key)
 		one.Editable = one.LockedReason == ""
+		if hide {
+			s.hide(one)
+		}
 		out = append(out, one)
 	}
 	return out

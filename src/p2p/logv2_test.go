@@ -43,7 +43,7 @@ func newV2(t testing.TB) *v2Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &v2Fixture{log: NewLogV2("acme", nil, testMethods), ca: ca, admin: admin}
+	f := &v2Fixture{log: NewLogV2("acme", nil), ca: ca, admin: admin}
 	f.guardians, f.gpub = p2ptest.Guardians(4)
 	caKey, _ := KeyV2(ca)
 	adminKey, _ := KeyV2(admin)
@@ -184,7 +184,7 @@ func FuzzParseV2(f *testing.F) {
 		}
 		_ = dom.verify(e)
 		// A fresh log must refuse it or take it, never panic.
-		l := NewLogV2("acme", nil, testMethods)
+		l := NewLogV2("acme", nil)
 		_, _ = l.Append(b)
 	})
 }
@@ -271,7 +271,7 @@ func TestV2HardwareSigner(t *testing.T) {
 			}
 		}
 	}
-	replica := NewLogV2("acme", nil, testMethods)
+	replica := NewLogV2("acme", nil)
 	for i, raw := range f.log.Since(0) {
 		if _, err := replica.Append(raw); err != nil {
 			t.Fatalf("a replica refuses entry %d: %v", i, err)

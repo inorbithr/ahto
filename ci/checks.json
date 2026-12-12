@@ -15,7 +15,7 @@
       ":(exclude).env.example",
       ":(exclude,glob)*.md"
     ],
-    "proto": ["proto", "sdk", "mise.toml", "mise.lock"]
+    "proto": ["proto", "sdk", "ui/app/src/gen", "ui/app/buf.gen.yaml", "ui/app/package.json", "ui/app/pnpm-lock.yaml", "mise.toml", "mise.lock"]
   },
   "checks": [
     {"name": "fmt:check", "run": "mise run fmt:check", "inputs": ["@go"]},
@@ -32,6 +32,8 @@
     {"name": "test:outside", "run": "mise exec -- go test ./src/protocol ./skills -run 'TestAPICatalog|TestRepositoryLinks'", "inputs": ["src/protocol", "skills", "proto", "sdk", "go.mod", "go.sum", "ui/app/src/api-catalog.json", ".claude/skills", ".agents/skills"], "needs": ["go"]},
     {"name": "test:plain", "run": "mise run test:plain", "inputs": ["@go"], "needs": ["go"]},
     {"name": "test:caps", "run": "mise run test:caps", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "test:lease", "run": "mise run test:lease", "inputs": ["src/p2p", "scripts/lease-skips.sh", "go.mod", "go.sum", "mise.toml"], "needs": ["go"]},
+    {"name": "test:threshold", "run": "mise run test:threshold", "inputs": ["src/p2p/threshold", "go.mod", "go.sum", "mise.toml", "mise.lock"], "needs": ["go"]},
     {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
@@ -45,9 +47,13 @@
     {"name": "helm:check", "run": "mise run helm:check", "inputs": ["deploy/helm", "scripts/deploy-check.sh", "mise.toml", "mise.lock"]},
     {"name": "actionlint", "run": "MISE_DISABLE_TOOLS= mise run actionlint", "inputs": [".github/workflows", "scripts/actionlint.sh", "mise.toml"], "no_image": true},
     {"name": "apt:probe:test", "run": "mise run apt:probe:test", "inputs": ["scripts/apt-probe.sh", "scripts/apt-probe-test.sh", "mise.toml"]},
+    {"name": "health:probe:test", "run": "mise run health:probe:test", "inputs": ["scripts/health-probe.sh", "scripts/health-probe-test.sh", "mise.toml"]},
     {"name": "dev:limits:test", "run": "mise run dev:limits:test", "inputs": ["scripts/dev-limits-test.sh", "scripts/lib/dev-limits.sh", "scripts/dev-all.sh", "mise.toml"]},
+    {"name": "scratch:run:test", "run": "mise run scratch:run:test", "inputs": ["scripts/scratch-run.sh", "scripts/scratch-run-test.sh", "mise.toml"]},
+    {"name": "sandbox:live-check:test", "run": "mise run sandbox:live-check:test", "inputs": ["scripts/sandbox-live-check.sh", "scripts/sandbox-live-check-test.sh", "mise.toml"]},
     {"name": "deploy:wait:test", "run": "mise run deploy:wait:test", "inputs": ["scripts/wait-ready.sh", "scripts/wait-ready-test.sh", "scripts/deploy.sh", "mise.toml"]},
     {"name": "release:test", "run": "mise run release:test", "inputs": ["scripts/release-sums.sh", "scripts/release-sums-test.sh", "scripts/release-notes.sh", "scripts/release-notes-test.sh", "docs/releases", "scripts/assets.txt", "scripts/verify-sums.sh", "scripts/verify-sums-test.sh", "scripts/gate.sh", "scripts/gate-test.sh", "scripts/winget.sh", "scripts/winget-test.sh", "scripts/winget", "scripts/lib/msi.sh", "scripts/lib/sums.sh", "scripts/formula.sh", "scripts/tap.sh", "scripts/tap-test.sh", "scripts/checktag.sh", "scripts/assets.txt", ".github/workflows/release.yml", "mise.toml"]},
+    {"name": "sdk:ts:test", "run": "MISE_DISABLE_TOOLS= mise run sdk:ts:test", "inputs": ["sdk/ts", "mise.toml", "mise.lock"], "no_image": true},
     {"name": "merge-markers", "run": "mise run merge-markers", "inputs": ["."], "salt": "commit", "no_image": true},
     {"name": "ui", "run": "MISE_DISABLE_TOOLS= mise run ui:ci", "inputs": ["ui/app", "README.md", "docs", "mise.toml", "mise.lock"], "no_image": true},
     {"name": "secrets","run": "mise run secrets", "inputs": ["."], "salt": "commit", "no_image": true}

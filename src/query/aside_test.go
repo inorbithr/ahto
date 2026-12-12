@@ -1,6 +1,11 @@
 package query
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/inorbithr/ahto/src/filerole"
+)
 
 // The false positives are real ones: golang/go lists the advisories of a code generator's
 // module (src/.../_asm/go.mod), and both it and captain-claw list keys in test vectors.
@@ -50,5 +55,120 @@ func TestAsideIsNotAnIssue(t *testing.T) {
 	}
 	if g, _ := (&Analysis{Manifests: []ManifestStatus{{Path: "go.mod"}}, Findings: []Finding{gen, product}}).Grade(); g != "D" {
 		t.Fatalf("grade with a product finding: %s", g)
+	}
+}
+
+// A call set aside with a reason, of high severity, is in the default list with its kind and
+// reason (ADR 0072); a medium one, a path-based aside and the aside list itself are as before.
+// The shown call is not graded.
+func TestHighAsideShownByDefault(t *testing.T) {
+	high := Finding{Kind: KindDangerous, Severity: "high", Path: "a/tls.go", Line: 3, RuleID: "go-tls-insecure-skip-verify", Aside: AsideSuppressedInCode, AsideReason: "a lab broker"}
+	crit := Finding{Kind: KindDangerous, Severity: "critical", Path: "a/x.go", Line: 1, RuleID: "r", Aside: AsideReviewed, AsideReason: "triaged"}
+	medium := Finding{Kind: KindDangerous, Severity: "medium", Path: "a/e.go", Line: 2, RuleID: "go-exec-variable", Aside: AsideSuppressedInCode, AsideReason: "fixed tool"}
+	tests := Finding{Kind: KindSecret, Severity: "high", Path: "t/k.json", RuleID: "github-pat", Aside: "tests"}
+	for _, c := range []struct {
+		f           Finding
+		def, listed bool
+	}{{high, true, true}, {crit, true, true}, {medium, false, true}, {tests, false, true}} {
+		if got := (FindingFilter{}).Keep(&c.f); got != c.def {
+			t.Errorf("%s in the default list = %v, want %v", c.f.Key(), got, c.def)
+		}
+		if got := (FindingFilter{Aside: true}).Keep(&c.f); got != c.listed {
+			t.Errorf("%s in the aside list = %v, want %v", c.f.Key(), got, c.listed)
+		}
+	}
+	if high.Graded() || crit.Graded() {
+		t.Fatal("a call set aside is graded")
+	}
+	if g, _ := (&Analysis{Manifests: []ManifestStatus{{Path: "go.mod"}}, Findings: []Finding{high, crit}}).Grade(); g != "A" {
+		t.Fatalf("grade with only high calls set aside: %s", g)
+	}
+}
+
+// TestAsideByReasonSumsToTheTotal (#1425): for every value Finding.aside takes, and for none,
+// the per-reason counts sum to the number of findings set aside, and each reason counts its own.
+func TestAsideByReasonSumsToTheTotal(t *testing.T) {
+	reasons := []string{filerole.AsideTests, filerole.AsideExamples, filerole.AsideTooling, filerole.AsideVendored,
+		AsideSuppressedInCode, AsideReviewed}
+	mixed := []Finding{{}}
+	want := map[string]int{}
+	for i, r := range reasons {
+		for j := 0; j <= i; j++ {
+			mixed = append(mixed, Finding{Aside: r}, Finding{})
+			want[r]++
+		}
+	}
+	cases := []struct {
+		name  string
+		fs    []Finding
+		want  map[string]int
+		total int
+	}{{"none", []Finding{{}, {}}, map[string]int{}, 0}, {"empty", nil, map[string]int{}, 0}, {"every reason", mixed, want, 21}}
+	for _, r := range reasons {
+		cases = append(cases, struct {
+			name  string
+			fs    []Finding
+			want  map[string]int
+			total int
+		}{r, []Finding{{Aside: r}, {Aside: r}, {}}, map[string]int{r: 2}, 2})
+	}
+	for _, c := range cases {
+		got := AsideByReason(c.fs)
+		sum, total := 0, 0
+		for r, n := range got {
+			if n != c.want[r] {
+				t.Errorf("%s: %s = %d, want %d", c.name, r, n, c.want[r])
+			}
+			sum += n
+		}
+		for _, f := range c.fs {
+			if f.Aside != "" {
+				total++
+			}
+		}
+		if len(got) != len(c.want) || sum != total || total != c.total {
+			t.Errorf("%s: by reason %v sums to %d, aside total %d (want %d)", c.name, got, sum, total, c.total)
+		}
+	}
+}
+
+// TestAsideReasonFilter (#1425): with Aside set, AsideReason keeps only the findings set aside for that
+// reason, so each count of GetPosture.aside_by_reason opens exactly its own list; empty keeps every reason.
+func TestAsideReasonFilter(t *testing.T) {
+	fs := []Finding{{}, {Aside: filerole.AsideTests}, {Aside: filerole.AsideTests}, {Aside: AsideReviewed}, {Aside: AsideSuppressedInCode}}
+	for reason, want := range map[string]int{"": 4, filerole.AsideTests: 2, AsideReviewed: 1, AsideSuppressedInCode: 1, filerole.AsideExamples: 0} {
+		ff := FindingFilter{Aside: true, AsideReason: reason}
+		n := 0
+		for i := range fs {
+			if ff.Keep(&fs[i]) {
+				n++
+			}
+		}
+		if n != want {
+			t.Errorf("reason %q lists %d, want %d", reason, n, want)
+		}
+	}
+}
+
+// TestGradedKindsOneRule (#1470): the graded kinds are every kind but the dangerous calls,
+// and Graded, ShownAside and Grade read that one list; no graded kind is ever shown by
+// default while set aside, so ListFindings' graded view equals GetPosture's counts.
+func TestGradedKindsOneRule(t *testing.T) {
+	for _, k := range Kinds {
+		if IsGradedKind(k) != (k != KindDangerous) || slices.Contains(GradedKinds, k) != IsGradedKind(k) {
+			t.Errorf("kind %s: graded %v", k, IsGradedKind(k))
+		}
+		for _, aside := range []string{AsideSuppressedInCode, AsideReviewed, "tests", "tooling"} {
+			f := Finding{Kind: k, Severity: "critical", Aside: aside}
+			if f.Graded() {
+				t.Errorf("%s set aside as %s is graded", k, aside)
+			}
+			if shown := (FindingFilter{}).Keep(&f); shown != (k == KindDangerous && (aside == AsideSuppressedInCode || aside == AsideReviewed)) {
+				t.Errorf("%s set aside as %s in the default list = %v", k, aside, shown)
+			}
+		}
+		if f := (Finding{Kind: k, Severity: "high"}); f.Graded() != IsGradedKind(k) {
+			t.Errorf("kind %s: Graded %v, IsGradedKind %v", k, f.Graded(), IsGradedKind(k))
+		}
 	}
 }

@@ -232,3 +232,16 @@ func TestWorkerRetryableSkipsLifeCapKill(t *testing.T) {
 		t.Error("a new worker was retried")
 	}
 }
+
+// Only a process started with exactly the worker argument is a worker: the gateway, with
+// any other arguments, never takes the worker's return or its idle exit (issue 1334).
+func TestGatewayIsNeverTheWorker(t *testing.T) {
+	for _, args := range [][]string{
+		{"ahto"}, {"ahto", "serve"}, {"ahto", "serve", "--listen", "127.0.0.1:8088"},
+		{"ahto", WorkerArg, "serve"}, {WorkerArg},
+	} {
+		if RunQueryWorker(args) {
+			t.Errorf("%v was taken for a query worker", args)
+		}
+	}
+}

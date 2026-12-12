@@ -48,3 +48,40 @@ func TestText(t *testing.T) {
 		})
 	}
 }
+
+func TestValues(t *testing.T) {
+	got := Values(`Authorization: Bearer tok-1234567890 {"k":"a\"bcdefghi"} q=a%22bcdefghi short=ab`,
+		[]string{"tok-1234567890", `a"bcdefghi`, "ab", ""})
+	want := `Authorization: Bearer [secret] {"k":"[secret]"} q=[secret] short=ab`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestValuesOverlap(t *testing.T) {
+	got := Values("x abcdefgh-ZZZZ y abcdefgh", []string{"abcdefgh", "abcdefgh-ZZZZ", "abcdefgh"})
+	if got != "x [secret] y [secret]" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestValuesBare(t *testing.T) {
+	got := Values("a Bearer abcdefgh-1234 b abcdefgh-1234", []string{"Bearer abcdefgh-1234"})
+	if got != "a [secret] b [secret]" {
+		t.Errorf("got %q", got)
+	}
+	if n := Reach([]string{`a"bcdefghi`}); n != len(`a\"bcdefghi`) && n != len("a%22bcdefghi") {
+		t.Errorf("reach %d", n)
+	}
+}
+
+func TestValuesAny(t *testing.T) {
+	in := "k=ab q=a%2Bb x=ok"
+	if got := Values(in, []string{"ab", "a+b"}); got != in {
+		t.Errorf("Values masked a value under MinSecret: %q", got)
+	}
+	got := ValuesAny(in, []string{"ab", "a+b", ""})
+	if want := "k=[secret] q=[secret] x=ok"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

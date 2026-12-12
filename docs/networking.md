@@ -206,7 +206,8 @@ Everything is under `p2p` and is off until `enabled: true`. `ahto config` prints
 | `announce` | none | addresses to tell others about, in place of the ones the node finds |
 | `dht` | `true` | the network's private DHT; `false` and a node reaches only peers it has addresses for |
 | `nat.port_map`, `nat.autonat`, `nat.hole_punching` | `true` | ask the router for a port, ask peers whether an address is reachable, connect through NAT |
-| `nat.relay_service` | `false` | relay for other members; set it on a bootstrap node |
+| `nat.relay_service` | `false` | relay for other members: `true` once AutoNAT says public, `always` at once; set it on a bootstrap node |
+| `nat.relay_client`, `nat.relay_limits.*` | off | reserve on and dial through the network's relays; size the relay for member sessions ([docs/p2p.md](p2p.md)) |
 | `limits.max_peers`, `limits.max_conns_per_ip` | `200`, `8` | how many connections the node keeps |
 | `networks[].id` | | the network's name; its protocols start with `/ahto/<id>` |
 | `networks[].ca` | | the CA's public key; with it the network is a members network |

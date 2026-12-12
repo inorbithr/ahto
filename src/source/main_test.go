@@ -72,6 +72,9 @@ func TestMain(m *testing.M) {
 			runtime.KeepAlive(hog)
 		}()
 	}
+	if os.Getenv("LC_AHTO_TEST_OOM") != "" {
+		oomHelper()
+	}
 	if RunQueryWorker(os.Args) {
 		return
 	}

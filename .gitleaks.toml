@@ -21,3 +21,9 @@ paths = ['''^\.cache/''']
 description = "the RFC 6455 sample Sec-WebSocket-Key"
 regexTarget = "line"
 regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
+
+# The Settings test fixture lists the gateway's setting keys. Its "key" field holds names
+# such as p2p.limits.max_peers, which the generic-api-key rule takes for a secret.
+[[allowlists]]
+description = "the Settings fixture of setting key names"
+paths = ['''^ui/app/test/fixtures/settings-keys\.json$''']

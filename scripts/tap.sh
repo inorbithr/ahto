@@ -48,7 +48,16 @@ else
 fi
 open_prs="$(step "list pull requests of $tap" gh pr list --repo "$tap" --head "$branch" --state all --json number --jq '.[].number')"
 if [ -z "$open_prs" ]; then
-	step "open the pull request" gh pr create --repo "$tap" --head "$branch" --base main --title "ahto $tag" \
-		--body "The formula for ahto $tag, written from the release's SHA256SUMS by scripts/tap.sh in inorbithr/ahto." >/dev/null
+	# The tap's merge checks need the Docs and Monitors lines in the body (as on tap#55).
+	body="$(mktemp)"
+	trap 'rm -f "$err" "$body"' EXIT
+	cat >"$body" <<EOF
+The formula for ahto $tag, written from the release's SHA256SUMS by scripts/tap.sh in inorbithr/ahto.
+
+Docs in inorbithr/ahto: PRD: 0011 (packaging), RFC 0044 (publish path), ADR: 0008 (ahto ships as one binary; tap history).
+
+Monitors: none (the tap CI tests the formula)
+EOF
+	step "open the pull request" gh pr create --repo "$tap" --head "$branch" --base main --title "ahto $tag" --body-file "$body" >/dev/null
 fi
 echo "tap.sh: proposed ahto $tag to $tap"

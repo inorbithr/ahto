@@ -57,7 +57,7 @@ Asked: after the ahto session deployed 455207c (`v0.1.1-3-g455207c`) to the demo
 Found:
 
 - **Nothing private.** The page, its main bundle and the chunks it loads (128 files) were fetched and
-  searched: no `0x19`, `pages.dev`, `ahto-site` or `peerd`, and no server address.
+  searched: no `0x19`, `pages.dev`, `ahto-site` or `ledgerd`, and no server address.
 - **About and Settings in headless Chromium** (Playwright's image in Docker), at 1440 px:
   - no update button and no `/base/update` request;
   - no off-site link;

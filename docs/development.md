@@ -68,7 +68,7 @@ The Linux binaries are static: they build inside a pinned Alpine Go image with
 glibc and musl alike, with no minimum glibc. DuckDB's prebuilt libraries call four glibc-only
 functions; `scripts/musl-shim.c` supplies them. The link sets an 8 MiB thread stack
 (`AHTO_STACK_SIZE`, in bytes) as musl's 128 KiB default is small, and the release links
-mimalloc (`AHTO_MALLOC_LIB`, `apk add mimalloc-dev`) because musl's own malloc made a crawl 2.3
+mimalloc (`AHTO_MALLOC_LIB`, `apk add mimalloc2-dev`) because musl's own malloc made a crawl 2.3
 times slower than glibc ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
 Each build installs its own archive with `scripts/get.sh` in a clean machine and runs it: Alpine
 and Debian 12 for Linux, the macOS runner for macOS. A release published before this change
@@ -104,7 +104,7 @@ image built from `main` every night. It needs Docker, so run it on a Linux machi
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
 It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and
-the secrets `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`,
+the secrets `AHTO_PUBLISH_R2_API_TOKEN`,
 `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY` in the `release` environment. Without
 them the job logs that it skipped and ends green. `CREDENTIALS.md` in the repository root
 is the one inventory: what each secret and variable is, where it lives, what it may do, when it
@@ -117,7 +117,7 @@ is the `https://<account>.eu.r2.cloudflarestorage.com` host, and `AHTO_PUBLISH_R
 is `eu`, which `ahto doctor` sends as `cf-r2-jurisdiction` on its lifecycle read
 (the release workflow sets it for the apt and bundle jobs). Publish itself signs S3 requests against the endpoint and sends no header. Unset, nothing is sent, the default
 jurisdiction. `ahto bundle probe` proves publish works without a tag: it writes, reads and deletes under `objects/probe-<random>/`.
-Publish signs with the R2 token's own S3 key pair (access key id = `AHTO_PUBLISH_R2_PARENT_KEY_ID`, secret = SHA-256 hex of `AHTO_PUBLISH_R2_API_TOKEN`; Cloudflare R2 docs, developers.cloudflare.com/r2/api/tokens/, read 2026-12-08), so the token must have Object Read and Write on the bucket. `AHTO_PUBLISH_R2_ACCOUNT_ID` is only read by `ahto doctor`.
+Publish signs with the R2 token's own S3 key pair (access key id = `AHTO_PUBLISH_R2_PARENT_KEY_ID`, secret = SHA-256 hex of `AHTO_PUBLISH_R2_API_TOKEN`; Cloudflare R2 docs, developers.cloudflare.com/r2/api/tokens/, read 2026-12-08), so the token must have Object Read and Write on the bucket. `AHTO_PUBLISH_R2_ACCOUNT_ID` is only read by `ahto doctor` in the environment of whoever runs it (no workflow sets it since #1261); its lifecycle read needs an admin credential, not the publisher token.
 
 The signing key file is binary, so the secret holds it as base64. To make the pair: run
 `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
@@ -207,8 +207,10 @@ built under `$RUNNER_TEMP`, never in the checkout) and `scripts/release-notes-te
 
 A pre-release tag (`v0.2.1-rc.1`) is published as a GitHub pre-release, never as "latest" (found
 2026-12-08): `get.sh`, `ahto upgrade` and the next release's generated notes read the latest
-release, so they keep the last stable one. The container image skips `:latest` and the MSI is skipped. The rc is a full trial, so the tap job
-(a formula pull request nobody merges), the apt job (`0.2.1~rc.1`, which sorts before `0.2.1`) and
+release, so they keep the last stable one. The container image skips `:latest`, the MSI is skipped, and so are winget and the apt job: the apt repository has one suite, `stable`, so
+a pre-release would replace the last final release for every `apt upgrade` (found 2026-12-10, #1438; v0.2.1-rc.1 and v0.2.2-rc.1 did).
+The rc is still a trial, so the tap job
+(a formula pull request nobody merges) and
 the crawl bundle job run for it; the bundle job moves the signed `latest.json`, and the final
 release's run moves it again.
 
@@ -216,7 +218,9 @@ The file is an overview, not a list of pull requests (GitHub adds that list belo
 `docs/releases/v0.1.5.md`: `## Highlights`, one line with the commit count since the last
 release, the few changes that matter most as numbered items, each with what a user gains and
 its pull requests, then "Also in this release:" for the smaller ones and "Breaking change" for
-anything a user must change.
+anything a user must change. End with an `Upgrade:` line that links
+[Upgrading](getting-started.md#upgrading) (the commands per install method) and says whether the
+lake schema changed and what must be restarted.
 Editing the file after the release is published changes nothing; edit the release on GitHub
 instead. The generated notes start at the last published release, not at the previous tag, so
 the pull requests of a tag whose build failed (and so has no release) are not lost.
@@ -234,11 +238,12 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 
 ## Live Firecracker tests
 
-Three tests boot real microVMs and are skipped unless `AHTO_FIRECRACKER_LIVE=1`:
-`TestLive` and `TestLiveHost` in `src/sandbox/firecracker`, and `TestDispatchLive` in
+Five tests boot real microVMs and are skipped unless `AHTO_FIRECRACKER_LIVE=1`:
+`TestLive`, `TestLiveHost`, `TestLiveHostParentCap` (the parent cgroup's caps, a refused
+second guest and the host's SIGTERM stop) and `TestLiveHostKilledSweep` (a SIGKILLed host and the next start's sweep) in `src/sandbox/firecracker`, and `TestDispatchLive` in
 `src/agent` (another package, so a `-run` on the first one skips it). They need a Linux host
 with KVM, root and the image from `mise run sandbox:image`
-([host requirements](agents.md#host-requirements)). Run all three with:
+([host requirements](agents.md#host-requirements)). Run all five with:
 
 ```sh
 AHTO_SANDBOX_NPM=scripts/sandbox-npm mise run sandbox:image
@@ -261,7 +266,7 @@ mise run dev:all        # the gateway on 127.0.0.1:8080, then the UI on 127.0.0.
 mise run ui:dev         # the UI only, against a gateway already running (AHTO_UI_PORT, AHTO_API)
 mise run ui:check       # its typecheck and tests
 mise run ui:build       # build it into ui/app/dist
-mise run ui:proto       # regenerate its TypeScript from proto/ahto/source
+mise run ui:proto       # regenerate its TypeScript from proto/ahto/source (proto:check fails when src/gen is stale)
 ```
 
 `mise run dev:all` and `mise run dev` start the gateway with memory limits
@@ -271,6 +276,92 @@ default lake holds very large repositories, reached 20 GB. The script prints one
 the values it applied. To raise one, export it first, for example
 `GOMEMLIMIT=6GiB AHTO_LAKE_LIMITS_QUERY_MEMORY=4GB mise run dev:all`; a value already in your
 environment is kept. `mise run serve` and a plain `ahto serve` keep the defaults.
+
+### Scratch runs
+
+Every scratch run on a shared host (a Linux test host, a laptop) goes through
+`scripts/scratch-run.sh`, which enforces the limits itself:
+
+```sh
+scripts/scratch-run.sh --dir ~/scratch/<task> [--disk 1.8G] [--mem 4G] [--time 15m] -- <command...>
+```
+
+The root sandbox host (`ahto sandbox host`) and its base folder are OUTSIDE this script. The
+host runs as root, its guests run in the cgroup `ahto-sandbox` and not in the script's scope, and
+its folder (`/var/lib/ahto-sandbox` by default) is not the script's folder, so neither the
+script's memory limit nor its disk cap counts them. The host is bounded by its own flags:
+
+| Flag of `ahto sandbox host` | Default | Bounds |
+| --- | --- | --- |
+| `--parent-memory-mib` | 2048 | memory of all guests together (refusal `sandbox_host_full`) |
+| `--parent-pids` | 256 | processes of all guests together (refusal `sandbox_host_full`) |
+| `--max-disk-mib` | 8192 | what the host's base folder may hold, staged images and work disks (refusal `sandbox_disk_full`) |
+| `--max-sandboxes` | 64 | guests alive at once |
+| `--exit-when-idle` | off | stops the host after this long with no guest and no connection |
+
+The disk bound counts the blocks the base folder really holds (a sparse work disk counts what
+was written, the kernel and image every jail links count once) plus the whole work disk of the
+sandbox being made, and refuses it when the sum passes the flag. A host that is over its bound
+refuses new guests; it does not delete any. Stop it with `sudo timeout -s TERM 10m ...`, `ahto
+sandbox stop` or SIGTERM: it destroys every guest and exits within 30 seconds, and when it
+cannot it kills every guest's processes and exits with an error, and the next start sweeps the
+rest. A run on a shared host that starts the host must stop it again and prove, in its report,
+that `/var/lib/ahto-sandbox`, `/run/ahto-sandbox` and `/sys/fs/cgroup/ahto-sandbox` are gone.
+
+To prove one guest by hand without a gateway, use the client of the host's socket (the full
+build; the light build has no `sandbox` command):
+
+```sh
+ahto sandbox exec --mem-mib 512 -- sh -c 'head -n1 /proc/meminfo; uname -r'
+```
+
+It creates one guest, runs the command as the guest's user, prints its output, destroys the
+guest and exits with the command's exit code. A refusal prints its reason (`sandbox_host_full`
+or `sandbox_disk_full`) and exits 1.
+
+The defaults are the rule: at most 15 minutes, 1.8 GB of disk (the rule is 2 GB) and 4 GB of
+memory. The script puts HOME, the Go caches, `TMPDIR` and the XDG folders inside the folder (the
+real HOME stays in `SCRATCH_REAL_HOME`), so they count against the disk cap, and deletes the
+folder at the end (also after a cap, Ctrl-C or a signal), including a read-only module cache.
+
+- Disk is best effort. A watcher runs `du` every 0.5 s from the start and kills the run at the
+  cap, so a fast writer overshoots by what it writes in one tick (the test measures and prints
+  it). On Linux the command also gets `RLIMIT_FSIZE` (`ulimit -f`) at the cap, which bounds each
+  single file, not the folder. `du` misses a file that was deleted but is still open, a
+  subfolder it cannot read (chmod 000) and anything written outside the folder. A size-limited
+  tmpfs, a loop mount or a quota would bound the folder for real, but they need root and are not
+  used. The watcher also stops the run when free space falls under 10 GB.
+- Memory: on Linux a kernel limit must hold, read back after it is set: a `systemd-run --user
+  --scope` with `MemoryMax` and no swap, else a cgroup v2 child with `memory.max` (under its own cgroup or the parent's), else
+  `ulimit -v`. If none holds the run fails with 75 unless `--mem-watch-only` is passed. The
+  watcher also sums the resident memory of the process tree. On other systems that watcher is
+  the only limit and a warning says so. The summary names the path: `mem=systemd-scope`,
+  `cgroup-v2`, `ulimit-v` or `watch-only`. On the two cgroup paths the script reads
+  `memory.events` (`oom_kill`) after the run and prints `kernel memory.events oom_kill=<n>` on
+  stderr; above 0 the cap is `memory`, from the kernel, not inferred from status 137. A test
+  sets `SCRATCH_RUN_NO_KERNEL_LIMIT=1` to make every probe fail, on any system, and reach exit 75.
+- Processes: each tick records every descendant of the command. At the end the script stops the
+  systemd scope, empties the cgroup, kills the process group, every recorded process and, on
+  Linux, every process that carries the run's id in its environment, and waits until none is
+  left before it deletes the folder. Without a cgroup (the Mac) a process that fully detaches
+  between two ticks may escape; a process that clears its environment escapes the Linux scan.
+- Safety: it refuses a symlink, a path ending in `.` or `..`, `/`, HOME, and any ancestor of HOME
+  or of the current folder. `--reuse` takes only a folder that holds the marker file the script
+  wrote. The delete never follows a symlink and stays on one filesystem.
+- Summary: one line with the status, the cap that stopped it (none, disk, memory, time or
+  signal), the memory path, the peaks, the duration, whether the folder is deleted and whether
+  every process is gone. Exit 71, 72, 73 for disk, memory, time; 74 folder not deleted; 75 no
+  kernel memory limit; 76 a `--keep` copy failed; 77 processes survived.
+
+Keeping a result: `--keep <path in the folder> --keep-to <dir>` (a path inside the folder, no `..`
+and no absolute path), for a successful run only; a failed copy fails the run. Binding a gateway
+to loopback and turning p2p off stay the caller's job. `mise run scratch:run:test` proves it with
+small limits (it writes under 400 MB in plain folders the script and the test delete; no capped
+filesystem is used). The Linux kernel paths are proven by the `scratch-run` workflow
+(`.github/workflows/scratch-run.yml`): one job takes `mem=systemd-scope` through a lingering user
+manager, the other `mem=cgroup-v2` through a delegated scope, and in both the test fails unless the
+kernel killed the memory test. The container job of `ci.yml` prints which path it took too. A fatal
+error exits 2 before and after the run starts.
 
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.

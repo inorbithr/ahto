@@ -375,6 +375,7 @@ func replace(tmp, target string) error {
 func version(ctx context.Context, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	// ahto-scan: reviewed bin is the release binary the person asked ahto upgrade for, run only after its SHA256 matched SHA256SUMS; the argument is the constant --version (study 0063)
 	out, err := exec.CommandContext(ctx, bin, "--version").Output()
 	if err != nil {
 		return "", err

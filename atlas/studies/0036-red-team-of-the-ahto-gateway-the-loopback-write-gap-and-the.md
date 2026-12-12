@@ -436,6 +436,8 @@ Built: the echo is replaced by that message, inside the branch that generates th
 Checked by running the token block with the variable unset: the 64 character value was not
 in the output (`bash -n` and shellcheck clean).
 
+Later (2026-12-09): the `go-exec-variable` calls in ahto's own code (issue 1389) are triaged in study 0063.
+
 ## Follow-up (2026-12-03): posture sweep: the grade rests on one non-applicable advisory (issue 572)
 
 Asked: with the red-team backlog above fixed or deferred, is there an outstanding, genuine,
@@ -507,6 +509,27 @@ listed-not-graded); `go test ./src/objstore/... ./src/bundle/` green; `mise run 
 The earlier-sweep `atlas/studies/...:483` generic-secret was stale: the study's rendered
 `s3cr3t-<redacted>…` is already dismissed by `placeholderMark` (the `…` marker).
 
+## Follow-up (2026-12-09): go-exec-variable triage, src/git (issue 1389, part B)
+
+Asked: for each `go-exec-variable` call, where the variable comes from and whether a remote caller can
+influence it; fix what it can. A remote caller here is anyone who can add a repository by URL or name a
+ref to a gateway. Read at d3f74c91, git 2.56.1.
+
+| Call | The variable comes from | A remote caller can influence it? | Result |
+| --- | --- | --- | --- |
+| `src/git/runner.go:119` `Runner.Command` (every git call) | the binary: `lake.git.binary`; the arguments: callers. Revisions are typed `OID` (`ParseOID`: 40 or 64 hex). The URL and refspecs come after `--` (`mirror.go` Fetch, `lsremote.go` LsRemote). The URL is `NormalizeURL`'s: scheme allowlist, `GIT_ALLOW_PROTOCOL` and `protocol.allow=never` (`env.go`) | The URL and the ref patterns, yes; the binary no: `settings.runsProgram` withholds `lake.git.binary` from a write while the gateway takes remote callers | No option can be injected: after `--` git reads a URL and refspecs, not options. `ssh://-oProxyCommand=x/y` was taken by `NormalizeURL` and git 2.56.1 refuses it ("strange hostname blocked"); `NormalizeURL` now refuses a host that starts with a dash too, so ahto does not rely on git's check |
+| `src/git/login.go:226` (`config --get-urlmatch credential.helper base`) | binary: settings; `base` is `scheme://host/path` of the target, scheme from the allowlist | host and path, yes | An argument after fixed words, starts with `http`; no shell |
+| `src/git/login.go:237` `git credential fill` | binary: settings; stdin: `protocol`, `host`, `path`, `username` of the target | yes, and this one was a real problem: the user name of the URL is percent-decoded, so `%0A` added a line (`host=github.com`) and the helper answered for that host; ahto then sent that login to the URL's host (issue 1393, repro in it) | Fixed: `NormalizeURL` refuses a control character in the user name or password, `fromHelper` refuses an address with one; test `TestHelperInputHoldsNoInjectedLine` failed before and passes now |
+| `src/git/login.go:286` (`config --get-urlmatch`, in the save of a login) | as 226, the host only | host, yes | An argument starting `http`; no shell |
+| `src/git/login.go:298` `git credential approve` | stdin: host and path of the target, user name and token of the person who signs in | host and path, yes, but they are kept by `NormalizeURL` as escaped text; the user name is the settings' `username` | No newline can come from the URL (the same refusal as above) |
+| `src/git/login.go:337` `fromCLI` (`gh auth token --hostname H`, `glab config get token --host H`) | the program: `LookPath` of a fixed name; H: the target's host | host, yes | H is the value of a flag, never a program or a shell word; a host cannot start with a dash now |
+| `src/git/gittest/gittest.go:49` | arguments from the test that calls it | no: a test helper | none |
+
+2026-12-09 (#1402, refs #1393): the review of #1397 found the credential input built in three places and checked in one (only inside the user-name branch of `fromHelper`). Now `credentialInput` (src/git/login.go) writes the input for both `fill` and `approve` and refuses a control character in the protocol, host, path, user name and token; `fromHelper`, `StoreLogin` and the `ahto login` target (bare host or URL, now through `NormalizeURL`) all use it. Tests: `TestCredentialInputRefusesControlInEveryField`, `TestCredentialCallersRefuseControlInEveryField`, `TestLoginTarget`.
+
+Built: `src/git/url.go` (`hasControl`, dash host), `src/git/login.go` (`fromHelper`), tests in
+`src/git/url_test.go` and `src/git/login_test.go`. Nothing is suppressed.
+
 ## Follow-up (2026-12-04): the write token over `/ws`
 
 Asked: does a write over `/ws` reach the write gate with no Caller, and can the app write over `/ws` at all?
@@ -523,6 +546,28 @@ Decided and built: `/ws` keeps one Caller per connection (`upgradeCaller`, or an
 Origin, now enforced: a WebSocket upgrade (`Upgrade: websocket`, so `/ws` and `/mqtt`) is taken by the guard only with no Origin (a program) or an Origin whose host and port equal the request's Host (`OwnOrigin`, next to `LoopbackOrigin`); an Origin on another loopback port or name gets 403, like any other site. Clients: the built UI is served by the gateway, so its origin is the gateway's; the dev server (`vite.config.ts`) now sends the gateway's origin on a proxied call that came from its own page and leaves any other Origin as it came, so the gateway refuses it; SDKs, the generated snippets and other programs send no Origin. Tests: `TestWebSocketOrigin` (fails before on the other-port cases for both surfaces).
 
 Follow-up, not built here: a monitor that probes a loopback gateway for a write without the token.
+
+## Follow-up (2026-12-09): go-exec-variable triage, src/bench/history (issue 1389, part B)
+
+Read at d3f74c91. `src/bench/history` is imported by `cli/bench.go` only; no gateway surface starts it, so a
+remote caller reaches it through one input: a tasks file the person gives to `ahto bench`
+(`--tasks`, or the embedded sets), and a patch an agent in a peer sandbox sends back (`FixDispatch`).
+
+| Call | The variable comes from | A remote caller can influence it? | Result |
+| --- | --- | --- | --- |
+| `claudecode.go:147` `path auth status` | the claude binary the person configured | no | none |
+| `fix.go:39` `git clone ... b.clones[t.RepoID] dir` | a path the bench made from the task's `repo_id` | the task file only | `repo_id` is now refused when it holds a slash, or is `.`, `..` or starts with a dash |
+| `fix.go:51` `git -C mirror show t.Fix:p` | `t.Fix` and each `t.Tests` path, from the task | the task file only: a `fix` starting with a dash was an option | `LoadTasks` now takes a fix task only with full object ids for `commit` and `fix` and test paths inside the repository (`fs.ValidPath`); also stops `fix.go:55` writing a test file outside its folder with `../` |
+| `fix.go:65` `bash -c t.TestCmd` | `test_cmd` of the task | the task file only | By design: a tasks file names a command to run, like a Makefile; not changed |
+| `fixdispatch.go:102` `gitDir` (`git -C dir args`) | arguments the bench builds from OIDs and fixed words | the agent's patch is data given to git, not an argument | none |
+| `fixdispatch.go:155` `CutLake` `init`, `push` | `ft.Source` and `ft.Base` from the task | the task file only | none further (`commit` is an object id for a fix task now) |
+| `fixdispatch.go:265` `git clone d.Clone dir` | paths the bench made | no | none |
+| `historytest/historytest.go:45` | the test's arguments | no: a test helper | none |
+| `run.go:780`, `run.go:788` `git` | arguments the bench builds (mirror paths, OIDs, fixed words) | task file only | none |
+| `truth.go:41` `git` on the lake mirror | as above, `RepoID` in the mirror path | task file only | covered by the `repo_id` check |
+
+Built: `Task.validate` in `src/bench/history/task.go`, test `TestLoadTasksRefusesValuesThatEscape`. Nothing is
+suppressed.
 
 ## Scorecard code-scanning triage (2026-12-06)
 
@@ -578,3 +623,139 @@ container whose base is digest-pinned). They were dismissed on the code-scanning
 non-applicable kad-dht advisory, covered by VEX / issue #572). The standing posture is unchanged
 — alerts stay visible and none is dismissed without the owner's explicit approval; this records
 the one approved exception so a sweep does not re-flag or re-ask.
+
+## Follow-up (2026-12-09): a provider echoed the configured key in its error (issue #1321)
+
+Found while proving #1311 (the end-to-end agent test, 2026-12-09): a provider whose 401 body
+echoes the API key was relayed unchanged in the ask error (`acme: 401 Unauthorized: bad key
+sk-...`). The chat agent put the provider's text straight into the error, the events and
+the run record. The rule of ADR 0022 (secrets never in an answer) held for what ahto wrote,
+not for what a provider or tool wrote back.
+
+Fixed in PR #1325. Every event of an agent passes through `redact.Values` (the existing
+`src/internal/redact` package) before it leaves the agent package. Covered:
+- Event text, the error and done events, tool input and output, and streamed deltas (the
+  end of a stream is held back by the longest form of any secret, so a key split across two
+  deltas is still caught).
+- The values: `api_key`, MCP header and env values, and the CLI agents' proxy token of the
+  run. Config has no other secret field today; a new one must be added to `agentSecrets`.
+- The forms: as is, JSON-escaped, URL-encoded, and the bare credential after a Bearer,
+  Basic or Token prefix. Longest secret first. Values under 8 bytes are left alone: they
+  would mangle ordinary text.
+
+Not covered:
+- (Closed by #1327, 2026-12-09: `sandboxRun.scrub` now masks the run's secrets through
+  `redact.Values`; see "Sandboxed runs" below.)
+- A key echoed base64-encoded, or only in part, is not caught.
+- The peer dispatch path has no local key, so it masks nothing of its own.
+
+The `.gitleaksignore` line for this PR names commit 08e76a09, which exists only on the
+branch of PR #1325 (a fake test value in its history); a squash merge drops that commit, so
+the line is then dead and can be removed.
+
+## Sandboxed runs fold onto the same rule (issue #1327, 2026-12-09)
+
+`sandboxRun.scrub` had its own ReplaceAll for the run's MCP session and MCP route token and
+the model credential, then `secscan.Redact`. It now is `secscan.Redact(redact.Values(text,
+secrets))`, with the secrets the model credential, the route's per-run token, the MCP route
+token and the run's ahto session. So the sandbox masks the JSON-escaped and URL-encoded
+forms of them too, which the plain ReplaceAll missed (test `TestSandboxScrubRunSecrets`).
+The diff copied out of the guest masks the model credential through the same call.
+
+Length check against `redact.MinSecret` (8 bytes): the route tokens are 43 characters
+(32 random bytes, base64url) and the ahto session is 64 hex characters, all above 8. The
+model credential is a real API key or OAuth token, also longer. The one value that comes
+from outside is the session a `RunCredential` function returns; one under 8 bytes cannot
+be masked without mangling text, so `run` now refuses it (fail closed, the credential is
+revoked by the run's own defer) instead of running unmasked.
+
+## Run-credential sweep race (issue #1323, 2026-12-09)
+
+`TestRunCredentialSweep` failed with `-race` in about 1 run in 20 in the first measurement and about 1 in 30 in the second (two diagnostic runs, 2026-12-09). Instrumenting it showed the
+live run's session was valid after it was made and after the orphan was admitted, and dead
+after the next run's sweep. Cause: the lock of a live run credential is an `os.File` held
+only by the run's revoke closure. A caller that drops the closure (the test does) leaves
+the file unreferenced; the garbage collector closes it (finalizer), which releases the
+flock, and the next sweep sees a free lock and revokes a live run. Fixed in `newRunKey`:
+the key is kept in a package map until `release`, so the lock cannot be collected. In the
+gateway the closure is held by the run's `defer`, so this was latent there. The test now forces `runtime.GC()` twice between the orphan's admit and the next sweep, so it fails every time (3 of 3) when `liveRunKeys.Store` is removed; with the fix it passes `-race -count=5` and the earlier `-count=100` run. The diff copied out of the guest is masked with every run secret (credential, route token, MCP token, session) before its hash is made; `TestSandboxedDiffMasksRunSecrets` and `TestSandboxedShortSessionFailsClosed` cover both.
+
+### Note (2026-12-09): MCP secrets go through `redact.ValuesAny`, and `Values` keeps its floor (PR #1361)
+
+- MCP header and env values (`TestMCPServer`, its error text and the tool names) are masked through `redact.ValuesAny`, which has no length floor. They are credentials an operator wrote, and they were masked at any length before.
+- `redact.Values` keeps `MinSecret` = 8, so a short configured value such as "true" or "1" does not mangle ordinary provider text. The sandbox scrub of #1357 relies on that.
+- Both share one mask loop. There is no second masker in `src/agent`.
+- The mask string for MCP changed from `***` to `secscan.Mask` (`[secret]`). Anything matching on the old string is affected.
+
+## Update 2026-12-09: the gateway rule for writes on an open gateway (issue #1380, ADR 0071)
+
+The audit of #1380 (2026-12-09) found 22 of 55 non-read-only rpcs open with sign-in off and `protocol.allow_remote` on: `resolveWriteToken` gives no token, so `allowWrite` passed every write. Decision: option B, owner approval apr_01M9DRN21Z0NEMJ9BNBGNB1EV4, 2026-12-09 16:02 UTC. `allowWrite` now refuses a write from a caller that is not on this machine when `allow_remote` is on and the listen address is not loopback, with sign-in off and no write token. A write token, sign-in, a loopback bind, a read and the self-call are unchanged. `protocol.trusted_proxies` (off by default) lists socket addresses that count as this machine, for a same-host proxy or container port publish; no header is trusted. Built: src/protocol/invoke.go, config.go, http.go; tests in cli/remote_write_test.go (each audit class over REST, gRPC and MCP; forged `Ahto-Loopback`, `X-Forwarded-For`, `Forwarded` and `Host` still refused) and src/protocol/remotewrite_test.go. No existing test needed a change: the tests that set `AllowRemote` either bind loopback or do not write. Docs: docs/gateway.md.
+
+## Follow-up (2026-12-09): the UI blamed a folder for the remote write refusal (issue #1383)
+
+- What the UI showed: after the remote write gate (#1382), adding a Git URL from another machine with sign-in off and no write token is refused with `permission_denied`. The Repositories add form and a repository's sync showed "This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server's disk." The gateway's own message, which names the fix (sign in, use the write token, or call from this machine), was dropped.
+- Why: `syncRefusal` in `ui/app/src/sync.ts` returned that fixed text for any `permission_denied` or 403, written when the only such refusal was a folder add.
+- Fix: `syncRefusal(e, folder)` keeps the folder text only when the input was a folder, and shows the server's line (`serverText`) otherwise. Tests in `ui/app/test/sync.test.ts`. Not checked against a live gateway behind a real peer. Chunk 118 of PRD 0002.
+
+## Follow-up (2026-12-09): scanner precision, ahto's own page graded C on one false positive (issue 1389, part A)
+
+Asked: ahto's security page for github.com/inorbithr/ahto (demo, d3f74c91, 2026-12-09) shows grade C with
+59 findings; the grade comes from one counted finding, and it is a false positive. Make `src/secscan` more
+precise with the smallest changes, and show what each change removes.
+
+Found (the demo's findings at d3f74c91, and a scan of this checkout before and after, same files):
+
+- `generic-secret` fired on `atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md:4023`: prose, the
+  word token, a colon, and a backticked Go name (`protocol.Settings.WriteToken`). The value passes the
+  entropy floor (3.5) and `mixed`, so nothing dismissed it.
+- The `raw` rules (md5, sha1, math/rand) matched `"crypto/md5"` anywhere a string starts: the rule table's
+  own `keyword:` field and regexp source (`secscan.go:291, 293, 299`).
+- `go-math-rand-secret` asked only that the file import math/rand and hold a word like token anywhere; the
+  import line then fired (`make.go:11`, `report.go:11`, `filelock/lock.go:10`).
+- `go-weak-hash-md5` fired on `src/objstore/multipart.go:6` and `objstoretest/fake.go:10`, which carry
+  `//nolint:gosec // ...` with a reason (S3 ETags are MD5 by spec).
+
+Decided and built (`src/secscan/secscan.go`, `src/query/codescan.go`):
+
+1. A value in backticks that is a dotted code name (`^[A-Za-z_]+(\.[A-Za-z_]+)+$`) in a Markdown file is not
+   a secret (`dismissal`, so Candidates shows the reason). Narrow on purpose: only Markdown, only backticks,
+   only letters and dots, so a JWT or a made token in prose, a code block or a code file is still caught.
+2. The md5 and sha1 rules match an import spec on a line of its own (`importSpec`), so the rule table, a
+   message or a comment no longer match.
+3. `go-math-rand-secret` needs a call of `rand.X(` with a secret-like name (token, secret, password, passwd,
+   nonce, salt, session, apikey) on the same line, in a file that imports math/rand. A jitter, a shuffle or a
+   seeded pick is not a secret. Not decided: a flow over several lines (`rand.Read(b)` then `token := hex(b)`)
+   is not seen; it was kept out to stay small.
+4. A reasoned suppression is honoured as set aside, not hidden: a Go hit whose line carries
+   `//nolint:gosec` followed by `//` or `--` and a reason gets `Hit.Suppressed`, and the finding is listed
+   with `aside: "suppressed_in_code"` (`query.AsideSuppressedInCode`), so it is out of the counts and listed on request
+   like a finding in tests. A bare `//nolint:gosec` gives no reason and does not count. The comment is the
+   repository author's claim: for an untrusted repository it can hide a call from the counts, which is why
+   it is set aside with the line to read, never dropped, and why no rule other than the Go ones honours it.
+
+Measured (scan of this checkout, non-test files, base d3f74c91 against the change):
+
+- generic-secret 1 -> 0 (the RFC line); math/rand 4 -> 0 (the three import lines and the self-hit
+  `secscan.go:299`); the md5 and sha1 self-hits `secscan.go:291, 293` gone; md5 on `multipart.go:6` and
+  `fake.go:10` still listed, now set aside; `go-exec-variable` 48 calls, 44 of them carry a reasoned
+  nolint and are now set aside.
+- True positives stay: on Go's standard library (`$GOROOT/src`, a part of golang/go) generic-secret
+  stays 26 (non-test), math/rand 12 -> 0 in non-test files (all imports; none made a secret) and the 5
+  test hits remain (`crypto/tls/handshake_messages_test.go`, `rand.Read` into session ids and nonces),
+  md5 8 -> 5, sha1 9 -> 6 (the gone ones are strings that are not imports).
+- A hit is a hit in the tests: `TestImportRulesNeedAnImport`, `TestMathRandNeedsASecret`,
+  `TestReasonedNolint`, `TestMarkdownProseIsNotASecret` (the exact RFC line, and a real token in a
+  Markdown code block, in prose and in a Go file).
+
+Added the same day, for code a person has read and judged (the UI session proved `ui/app/src/markdown.tsx:185`
+`dangerouslySetInnerHTML` safe, study 0062, PR 1391): the comment `ahto-scan: reviewed <reason>` (the reason
+names the evidence, such as `(atlas/studies/0062-...)`), in a comment on the line or on a comment-only line
+directly above, in any language the scanner reads (`//`, `#`, `/* */`, and `{/* */}` in JSX). It sets `Hit.Reviewed`
+(two states, decided 2026-12-09: a reasoned linter comment is `suppressed_in_code`, only this note is
+`reviewed`, `query.AsideReviewed`, added after a per-call triage; neither is graded, both stay listed, and a
+line with both is `reviewed`). `Hit.Reason` keeps the text. The 44 exec calls with reasoned nolint comments
+show as `suppressed_in_code` until their package's triage adds the note.
+It needs a reason after "reviewed"; the same words in a string, or in a trailing comment of another line above,
+do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reason text is the finding's
+`aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
+carries it (`TestAsideReason`).

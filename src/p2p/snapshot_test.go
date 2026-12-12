@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestSnapshotAuthorize(t *testing.T) {
 		t.Fatal("an unknown peer is allowed")
 	}
 	var nilSnap *Snapshot
-	if nilSnap.Authorize(id, "read") || NewLogV2("acme", nil, testMethods).Authorize(id, "read") {
+	if nilSnap.Authorize(id, "read") || NewLogV2("acme", nil).Authorize(id, "read") {
 		t.Fatal("no snapshot must deny")
 	}
 	if _, ok := nilSnap.Lookup(id); ok {
@@ -240,7 +241,7 @@ func TestAuthenticatorsReachBound(t *testing.T) {
 		f.add(t, f.admin, c.d)
 		want(f.log, c.name, c.pk)
 	}
-	l2 := NewLogV2("acme", nil, testMethods)
+	l2 := NewLogV2("acme", nil)
 	if err := l2.Restore(f.log.Encode()); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +300,7 @@ func TestAttestationRoots(t *testing.T) {
 	if n := testing.AllocsPerRun(1000, func() { _ = s.AdmitPasskey(Passkey{AAGUID: [16]byte(aaguid), Root: tag}) }); n != 0 {
 		t.Fatalf("AdmitPasskey allocates %v", n)
 	}
-	l2 := NewLogV2("acme", nil, testMethods)
+	l2 := NewLogV2("acme", nil)
 	if err := l2.Restore(f.log.Encode()); err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +457,17 @@ func TestUngrantAndExpiry(t *testing.T) {
 	}
 }
 
+// allowTimeReader lets the log take KindMinReader 8 (maxReader), which production does not
+// until a service writes it. The one switch.
+func allowTimeReader(t *testing.T) {
+	t.Helper()
+	was := maxReader
+	maxReader = timeReader
+	t.Cleanup(func() { maxReader = was })
+}
+
 func TestMinReaderBlocks(t *testing.T) {
+	allowTimeReader(t)
 	f, id, _ := admitted(t)
 	f.log.pretend(ReaderVersion-1, 0) // a node one reader behind
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion - 1})
@@ -554,7 +565,7 @@ func TestSignerRules(t *testing.T) {
 
 func TestAppendContract(t *testing.T) {
 	f, _, _ := admitted(t)
-	g := NewLogV2("acme", nil, testMethods)
+	g := NewLogV2("acme", nil)
 	for _, r := range f.log.raws() {
 		if ok, err := g.Append(r); !ok || err != nil {
 			t.Fatalf("append: %v %v", ok, err)
@@ -566,7 +577,7 @@ func TestAppendContract(t *testing.T) {
 	if _, err := g.Append(f.log.raws()[len(f.log.raws())-1][:10]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("a short entry: %v", err)
 	}
-	h := NewLogV2("acme", nil, testMethods)
+	h := NewLogV2("acme", nil)
 	if _, err := h.Append(f.log.raws()[2]); !errors.Is(err, ErrGap) {
 		t.Fatalf("a gap: %v", err)
 	}
@@ -575,7 +586,7 @@ func TestAppendContract(t *testing.T) {
 	if _, err := g.Append(fork); !errors.Is(err, ErrFork) {
 		t.Fatalf("a fork: %v", err)
 	}
-	if _, err := NewLogV2("other", nil, testMethods).Append(f.log.raws()[0]); !errors.Is(err, ErrBadEntry) {
+	if _, err := NewLogV2("other", nil).Append(f.log.raws()[0]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another network: %v", err)
 	}
 }
@@ -614,7 +625,7 @@ func TestForkUsesOwnBranchTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	lateKey, _ := KeyV2(late)
-	other := NewLogV2("acme", nil, testMethods)
+	other := NewLogV2("acme", nil)
 	for _, raw := range f.log.raws() {
 		if _, err := other.Append(raw); err != nil {
 			t.Fatal(err)
@@ -663,14 +674,14 @@ func TestSaveLoad(t *testing.T) {
 	if err := f.log.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	l, err := LoadLogV2(path, "acme", nil, testMethods)
+	l, err := LoadLogV2(path, "acme", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if l.Len() != f.log.Len() || l.Head() != f.log.Head() || !l.Authorize(id, "read") {
 		t.Fatal("the loaded log differs")
 	}
-	if l2, err := LoadLogV2(filepath.Join(t.TempDir(), "none"), "acme", nil, testMethods); err != nil || l2.Len() != 0 {
+	if l2, err := LoadLogV2(filepath.Join(t.TempDir(), "none"), "acme", nil); err != nil || l2.Len() != 0 {
 		t.Fatal("a missing file is not an empty log")
 	}
 	b, _ := os.ReadFile(path)
@@ -681,7 +692,7 @@ func TestSaveLoad(t *testing.T) {
 		if err := os.WriteFile(bad, c, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadLogV2(bad, "acme", nil, testMethods); err == nil {
+		if _, err := LoadLogV2(bad, "acme", nil); err == nil {
 			t.Fatalf("a file with byte %d flipped loaded", i)
 		}
 	}
@@ -689,10 +700,10 @@ func TestSaveLoad(t *testing.T) {
 	if err := os.WriteFile(trunc, b[:len(b)-1], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadLogV2(trunc, "acme", nil, testMethods); err == nil {
+	if _, err := LoadLogV2(trunc, "acme", nil); err == nil {
 		t.Fatal("a truncated file loaded")
 	}
-	if _, err := LoadLogV2(path, "other", nil, testMethods); err == nil {
+	if _, err := LoadLogV2(path, "other", nil); err == nil {
 		t.Fatal("a file loaded in another network")
 	}
 	// A file cut at a frame boundary is a shorter log; cut anywhere else, it is refused.
@@ -705,7 +716,7 @@ func TestSaveLoad(t *testing.T) {
 		if err := os.WriteFile(trunc, b[:cut], 0o600); err != nil {
 			t.Fatal(err)
 		}
-		l, err := LoadLogV2(trunc, "acme", nil, testMethods)
+		l, err := LoadLogV2(trunc, "acme", nil)
 		if n, ok := ends[cut]; ok != (err == nil) || ok && l.Len() != n {
 			t.Fatalf("a file cut at byte %d: %v", cut, err)
 		}
@@ -747,7 +758,7 @@ func TestAddConcurrent(t *testing.T) {
 	if err := f.log.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	if l, err := LoadLogV2(path, "acme", nil, testMethods); err != nil || l.Len() != 2+8 {
+	if l, err := LoadLogV2(path, "acme", nil); err != nil || l.Len() != 2+8 {
 		t.Fatalf("the chain does not load: %v", err)
 	}
 }
@@ -767,7 +778,7 @@ func TestSaveConcurrent(t *testing.T) {
 		if err := errors.Join(errs...); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadLogV2(path, "acme", nil, testMethods); err != nil {
+		if _, err := LoadLogV2(path, "acme", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -788,7 +799,7 @@ func TestOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	methods := maps.Clone(testMethods)
-	l, err := LoadLogV2(path, "acme", nil, methods)
+	l, err := LoadLogV2(path, "acme", nil)
 	if err != nil {
 		t.Fatalf("the log kept the bytes Add returned: %v", err)
 	}
@@ -1105,5 +1116,179 @@ func TestUngrantOfAJoin(t *testing.T) {
 	old.add(t, old.admin, Draft{Kind: KindMinReader, Arg: UngrantJoinReader})
 	if old.log.Authorize(id, "read") {
 		t.Fatal("a node that does not know the rule still authorizes")
+	}
+}
+
+// A grant entry's expires field is the grant's end from reader 7 (atlas/rfc/0047, D9): before
+// the log is fenced to it the field is ignored on a grant, as it always was; after it the
+// grant gives nothing once its time has come, network-wide and on a glob, while the person's
+// other grants stay; admin never expires; a checkpoint keeps the times.
+func TestGrantExpiry(t *testing.T) {
+	f, _, _ := admitted(t)
+	key, _ := KeyV2(f.admin)
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
+	now := time.Now()
+	t.Cleanup(func() { clock = time.Now })
+	held := func() (RoleSet, []Scope) { g, _ := f.log.Snapshot().Credential(key); return g.Roles, g.Scoped }
+	at := func(d time.Duration) uint64 { return uint64(now.Add(d).Unix()) }
+	grant := func(bits RoleSet, glob string, exp uint64) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindGrant, Arg: uint64(bits), Time: uint64(now.Unix()), Expires: exp, F: [][]byte{[]byte("p1"), []byte(glob)}})
+		return err
+	}
+	// Before reader 7 the field is ignored: the grant holds past the time it names.
+	if err := grant(4, "", at(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	clock = func() time.Time { return now.Add(2 * time.Hour) }
+	if r, _ := held(); r != roleRead|4 {
+		t.Fatalf("before the fence: %b, want the grant to hold (the field was ignored)", r)
+	}
+	clock = time.Now
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ExpiryReader})
+	for name, err := range map[string]error{
+		"expiring before it starts": grant(8, "", at(-time.Hour)),
+		"an admin that expires":     grant(roleAdmin, "", at(time.Hour)),
+	} {
+		if !errors.Is(err, ErrBadEntry) {
+			t.Errorf("%s: %v, want %v", name, err, ErrBadEntry)
+		}
+	}
+	// Past the fence: a grant for an hour, a grant for a day, one on a glob for an hour.
+	for _, g := range []struct {
+		bits RoleSet
+		glob string
+		for_ time.Duration
+	}{{8, "", time.Hour}, {16, "", 24 * time.Hour}, {32, "acme/*", time.Hour}, {64, "acme/*", 24 * time.Hour}} {
+		if err := grant(g.bits, g.glob, at(g.for_)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, sc := held(); r != roleRead|4|8|16 || len(sc) != 1 || sc[0] != (Scope{Glob: "acme/*", Roles: 32 | 64}) {
+		t.Fatalf("before the hour: roles %b scoped %+v", r, sc)
+	}
+	clock = func() time.Time { return now.Add(2 * time.Hour) }
+	if r, sc := held(); r != roleRead|4|16 || len(sc) != 1 || sc[0] != (Scope{Glob: "acme/*", Roles: 64}) {
+		t.Fatalf("after the hour: roles %b scoped %+v; want read, 4 (never timed) and 16; 64 on acme/*", r, sc)
+	}
+	// The state a checkpoint restores holds the same: the times are in it.
+	st, err := decodeState(f.log.st.encode(), f.log.st.network, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := st.snapshot().Credential(key); g.Roles != roleRead|4|16 || len(g.Scoped) != 1 || g.Scoped[0].Roles != 64 {
+		t.Fatalf("after a checkpoint round trip: %+v", g)
+	}
+	clock = func() time.Time { return now.Add(48 * time.Hour) }
+	if r, sc := held(); r != roleRead|4 || len(sc) != 0 {
+		t.Fatalf("after the day: roles %b scoped %+v", r, sc)
+	}
+}
+
+// From reader 8 the log refuses an entry stamped past the reader's clock plus WallSkew, in
+// Append and in the writer's own seal; before it any time is taken, as it always was. The
+// refusal is not a split: the same entry is taken once the clock has caught up. Load and
+// SnapshotAt read no wall clock (atlas/rfc/0050, Phase 2 step 1).
+func TestEntryTimeUpperBound(t *testing.T) {
+	allowTimeReader(t)
+	t.Cleanup(func() { clock = time.Now })
+	now := time.Now()
+	ahead := uint64(now.Add(2 * WallSkew).Unix())
+	person := func(f *v2Fixture) Draft {
+		return Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p2"), []byte("Bo")}}
+	}
+	signed := func(f *v2Fixture) []byte { // bypasses the writer's bound: a peer's entry
+		raw, err := f.log.dom.seal(f.admin, uint64(f.log.ents.len()), f.log.head, person(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	// minReader < 8: taken, and the log's time jumps there.
+	old := newV2(t)
+	if ok, err := old.log.Append(signed(old)); err != nil || !ok {
+		t.Fatalf("minReader below %d: %v %v, want the entry taken", TimeReader, ok, err)
+	}
+
+	// minReader >= 8: refused, not stored, then taken once the clock is there.
+	f := newV2(t)
+	f.add(t, f.ca, Draft{Kind: KindMinReader, Arg: TimeReader})
+	n, raw := f.log.Len(), signed(f)
+	if _, err := f.log.Seal(f.admin, person(f)); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("the writer sealed an entry past its clock: %v", err)
+	}
+	if ok, err := f.log.Append(raw); ok || !errors.Is(err, ErrBadEntry) || !errors.Is(err, errTimeAhead) {
+		t.Fatalf("an entry stamped too far ahead: %v %v, want %v", ok, err, errTimeAhead)
+	}
+	if f.log.Len() != n || f.log.LastTime().Unix() > now.Add(time.Minute).Unix() {
+		t.Fatal("a refused entry was stored or moved the log's time")
+	}
+	inside := Draft{Kind: KindPerson, Time: uint64(now.Add(WallSkew / 2).Unix()), F: [][]byte{[]byte("p3"), []byte("Cy")}}
+	if _, err := f.log.Add(f.admin, inside); err != nil {
+		t.Fatalf("an entry inside the skew was refused: %v", err)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p4"), []byte("Di")}}); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("Add stamped past the clock: %v", err)
+	}
+	// The retry after the clock catches up: sealed on the head it names, so seal it again.
+	clock = func() time.Time { return now.Add(2 * WallSkew) }
+	if _, err := f.log.Add(f.admin, person(f)); err != nil {
+		t.Fatalf("after the clock caught up: %v", err)
+	}
+
+	// An entry a consensus group committed is taken whatever this node's clock says: the
+	// proposer bounded it, and every voter must take what was committed.
+	c := newV2(t)
+	c.add(t, c.ca, Draft{Kind: KindMinReader, Arg: TimeReader})
+	if ok, err := c.log.AppendCommitted(signed(c)); err != nil || !ok {
+		t.Fatalf("AppendCommitted of an entry ahead of the clock: %v %v", ok, err)
+	}
+
+	// Replay reads no wall clock: a log whose last entry is ahead of the clock loads, and
+	// SnapshotAt answers.
+	clock = time.Now
+	g := NewLogV2("acme", nil)
+	if err := g.load(f.log.Encode(), nil, nil); err != nil || g.Len() != f.log.Len() {
+		t.Fatalf("replay with a slow clock: %v", err)
+	}
+	if g.SnapshotAt(now.Add(3*WallSkew)) == nil {
+		t.Fatal("SnapshotAt answered nothing")
+	}
+}
+
+// Production takes no KindMinReader 8 until a service writes it; the switch allows it.
+func TestProductionRefusesReader8(t *testing.T) {
+	f := newV2(t)
+	d := Draft{Kind: KindMinReader, Arg: timeReader}
+	if _, err := f.log.Add(f.ca, d); err == nil || !strings.Contains(err.Error(), "is above 7, the newest there is") {
+		t.Fatalf("a production node took reader 8: %v", err)
+	}
+	allowTimeReader(t)
+	f.add(t, f.ca, d)
+	if f.log.Snapshot().Rotation().MinReader != timeReader {
+		t.Fatal("the switch did not allow reader 8")
+	}
+}
+
+// A fence over a log whose last entry is stamped past now plus WallSkew would lock the writer
+// out (every stamp is the last time, which the log then refuses): the writer refuses the fence
+// with the gap named, and takes it once the clock has passed the entry.
+func TestFenceOverFarAheadLog(t *testing.T) {
+	allowTimeReader(t)
+	t.Cleanup(func() { clock = time.Now })
+	now := time.Now()
+	f := newV2(t)
+	ahead := uint64(now.Add(2 * WallSkew).Unix())
+	f.add(t, f.admin, Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p2"), []byte("Bo")}}) // pre-8: any time
+	n := f.log.Len()
+	_, err := f.log.Add(f.ca, Draft{Kind: KindMinReader, Arg: timeReader})
+	if !errors.Is(err, ErrBadEntry) || !strings.Contains(err.Error(), "past this node's clock") || f.log.Len() != n {
+		t.Fatalf("the fence over a far-ahead log: %v (len %d, want %d)", err, f.log.Len(), n)
+	}
+	clock = func() time.Time { return now.Add(2 * WallSkew) }
+	f.add(t, f.ca, Draft{Kind: KindMinReader, Arg: timeReader})
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}})
+	if f.log.Len() != n+2 {
+		t.Fatal("writes did not proceed after the fence")
 	}
 }

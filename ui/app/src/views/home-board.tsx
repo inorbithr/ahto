@@ -5,7 +5,7 @@
 // this browser.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowDown, ArrowUp, Check, EyeOff, GripVertical, MoveHorizontal, PanelRight, Plus, RotateCcw, Shuffle, Star, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RPC } from "../api.ts";
 import {
   moved,
@@ -31,10 +31,12 @@ import {
 import { lakeLine, totalsOf, type RepoLake } from "../lake-data.ts";
 import { localStore } from "../local.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
-import { EYEBROW, Switch } from "../parts.tsx";
-import { ListPopover } from "./agent-picker.tsx";
+import { EYEBROW, ScrollStrip, Switch } from "../parts.tsx";
 import { BOARDS, BOXES, DocsCallout, INTRO, type BoxKind } from "./home-panels.tsx";
-import { BTN, BTN_PRI, openAdd } from "./lake.tsx";
+import { BTN, BTN_PRI, LakeLoading, openAdd } from "./lake.tsx";
+
+/** The width menu, behind the Organise button: its code (agent-picker.tsx) loads when it is first opened. */
+const ListPopover = lazy(() => import("./agent-picker.tsx").then((m) => ({ default: m.ListPopover })));
 
 const ITEM = "relative min-w-0 @container";
 const IB = "text-muted-foreground hover:text-foreground hover:bg-accent ring-ring grid size-6 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-2";
@@ -52,7 +54,9 @@ const viewName = (v: View) => VIEWS.find((x) => x.id === v)?.label ?? v;
 type Drag = { id: string; list: "page" | "sheet"; dx: number; dy: number; x: number; y: number; w: number; h: number };
 
 /** Home with a lake in it: the heading, the tabs, and the tab's board. */
-export function HomeBoard({ repos }: { repos: RepoLake[] }) {
+/** Home. `early`: only the repository list is known (`listedLake`), so the search card shows and the boxes that
+ *  need the repositories' reads wait behind the lake's loading card, which follows each read. */
+export function HomeBoard({ repos, early = false }: { repos: RepoLake[]; early?: boolean }) {
   const st = useMemo(() => localStore(), []);
   const [view, setView] = useState<View>(() => viewToShow(location.hash, st));
   const [home, setHome] = useState<View>(() => readDefaultView(st));
@@ -77,7 +81,7 @@ export function HomeBoard({ repos }: { repos: RepoLake[] }) {
   return (
     <div className={cn("w-full", sheet && "lg:pr-[380px]")}>
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-6 py-7 max-sm:px-4 max-sm:py-5">
-        <Heading repos={repos} view={view} />
+        <Heading repos={repos} view={view} early={early} />
         <DocsCallout />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Tabs view={view} home={home} />
@@ -101,22 +105,22 @@ export function HomeBoard({ repos }: { repos: RepoLake[] }) {
             {organising ? <Check /> : <Shuffle />} {organising ? "Done organising" : "Organise"}
           </button>
         </div>
-        <Board key={view} repos={repos} view={view} home={home} pickHome={pickHome} organising={organising} sheet={sheet} setSheet={setSheet} done={done} />
+        <Board key={view} repos={repos} early={early} view={view} home={home} pickHome={pickHome} organising={organising} sheet={sheet} setSheet={setSheet} done={done} />
       </div>
     </div>
   );
 }
 
-function Heading({ repos, view }: { repos: RepoLake[]; view: View }) {
+function Heading({ repos, view, early }: { repos: RepoLake[]; view: View; early: boolean }) {
   // "This machine" only where the gateway is this machine's own (GetInfoResponse.local); the demo is a server.
   const local = useNotifications().gateway.data?.info?.local !== false;
-  const line = lakeLine(totalsOf(repos));
+  const line = early ? "" : lakeLine(totalsOf(repos));
   return (
     <div className="min-w-0">
       <div className={EYEBROW}>Local lake · kept {local ? "on this machine" : "on this server"}</div>
       <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Home</h1>
       <p className="text-muted-foreground mt-1 text-[13.5px]">{INTRO[view]}</p>
-      <p className="text-muted-foreground mt-1 text-[12.5px]">{line}</p>
+      {line ? <p className="text-muted-foreground mt-1 text-[12.5px]">{line}</p> : null}
     </div>
   );
 }
@@ -147,7 +151,7 @@ function Tabs({ view, home }: { view: View; home: View }) {
     requestAnimationFrame(() => document.getElementById(`home-tab-${next.id}`)?.focus());
   };
   return (
-    <div role="tablist" aria-label="Home layouts" onKeyDown={onKey} className="bg-muted/40 inline-flex max-w-full shrink-0 overflow-x-auto rounded-lg border p-0.5">
+    <ScrollStrip role="tablist" aria-label="Home layouts" onKeyDown={onKey} keep='[aria-selected="true"]' active={view} className="bg-muted/40 inline-flex max-w-full shrink-0 rounded-lg border p-0.5">
       {VIEWS.map((v) => {
         const on = v.id === view;
         return (
@@ -171,13 +175,14 @@ function Tabs({ view, home }: { view: View; home: View }) {
           </button>
         );
       })}
-    </div>
+    </ScrollStrip>
   );
 }
 
 /** One tab's board, and in Organise mode its chrome, its drag and its panels list. */
 function Board({
   repos,
+  early,
   view,
   home,
   pickHome,
@@ -187,6 +192,7 @@ function Board({
   done,
 }: {
   repos: RepoLake[];
+  early: boolean;
   view: View;
   home: View;
   pickHome: (v: View) => void;
@@ -358,6 +364,7 @@ function Board({
     const def = BOXES[id];
     if (!def) return null;
     const { Body, kind, title } = def;
+    if (early && kind !== "top") return null; // its numbers need the repositories' reads
     const span = spanOf(layout, board, id);
     const cls = cn(ITEM, kind === "panel" && COL[span]);
     const style = lifted(id, "page");
@@ -450,45 +457,50 @@ function Board({
 
       <div id="home-board" role="tabpanel" aria-labelledby={`home-tab-${view}`} className={cn("flex flex-col gap-4", organising && "pt-2")}>
         {shown("top").length ? <div className="grid gap-4">{shown("top").flatMap(box)}</div> : null}
-        {shown("kpi").length ? (
+        {early ? <LakeLoading /> : null}
+        {early ? null : shown("kpi").length ? (
           <div className={cn("grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6", organising && "gap-y-6")}>{shown("kpi").flatMap(box)}</div>
         ) : organising ? (
           empty("Every key number is hidden.")
         ) : null}
-        {shown("panel").length ? (
+        {early ? null : shown("panel").length ? (
           <div className={cn("grid grid-cols-1 gap-4 lg:grid-cols-12", organising && "gap-y-6")}>{shown("panel").flatMap(box)}</div>
         ) : (
           empty("Every panel is hidden.")
         )}
       </div>
 
-      <ListPopover
-        open={widthOf !== null}
-        onClose={() => setWidthOf(null)}
-        anchor={widthAnchor}
-        label="Width on wide screens"
-        value={widthOf ? String(spanOf(layout, board, widthOf)) : ""}
-        options={SPANS.map((n) => ({
-          id: String(n),
-          label: SPAN_NAME[n],
-          node: (
-            <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
-              <span>
-                {SPAN_NAME[n]}
-                {widthOf && board.spans[widthOf] === n ? <span className="text-muted-foreground"> · default</span> : null}
-              </span>
-              <span className="text-muted-foreground text-[11.5px]">{n} of 12 columns</span>
-            </span>
-          ),
-        }))}
-        onPick={(v) => {
-          if (!widthOf) return;
-          const n = Number(v) as Span;
-          save(withSpan(now.current, widthOf, n));
-          say(`${titleOf(widthOf)} is ${SPAN_NAME[n].toLowerCase()} on wide screens.`);
-        }}
-        width={260}
-      />
+      {widthOf ? (
+        <Suspense fallback={null}>
+          <ListPopover
+            open
+            onClose={() => setWidthOf(null)}
+            anchor={widthAnchor}
+            label="Width on wide screens"
+            value={widthOf ? String(spanOf(layout, board, widthOf)) : ""}
+            options={SPANS.map((n) => ({
+              id: String(n),
+              label: SPAN_NAME[n],
+              node: (
+                <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
+                  <span>
+                    {SPAN_NAME[n]}
+                    {widthOf && board.spans[widthOf] === n ? <span className="text-muted-foreground"> · default</span> : null}
+                  </span>
+                  <span className="text-muted-foreground text-[11.5px]">{n} of 12 columns</span>
+                </span>
+              ),
+            }))}
+            onPick={(v) => {
+              if (!widthOf) return;
+              const n = Number(v) as Span;
+              save(withSpan(now.current, widthOf, n));
+              say(`${titleOf(widthOf)} is ${SPAN_NAME[n].toLowerCase()} on wide screens.`);
+            }}
+            width={260}
+          />
+        </Suspense>
+      ) : null}
 
       {organising && sheet ? (
         <Sheet

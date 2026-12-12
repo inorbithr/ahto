@@ -73,7 +73,19 @@ type Settings struct {
 	// Dispatch runs agents on other peers of the network, and takes runs from them, in a
 	// sandbox (RFC 0030).
 	Dispatch Dispatch `yaml:"dispatch"`
+	// MaxDetachedPerPerson is how many runs one person may have running after their call
+	// ended (RunRequest.keep_running); one more is refused with RESOURCE_EXHAUSTED. 0
+	// turns detaching off. Default DefaultMaxDetachedPerPerson.
+	MaxDetachedPerPerson int `yaml:"max_detached_per_person"`
+	// MaxDetached is the same for the whole gateway. Default DefaultMaxDetached.
+	MaxDetached int `yaml:"max_detached"`
 }
+
+// The defaults of the caps on detached runs.
+const (
+	DefaultMaxDetachedPerPerson = 2
+	DefaultMaxDetached          = 8
+)
 
 // Dispatch is where runs go (Peers, on the caller) and what this peer takes (Accept,
 // Repos and the sandbox, on the peer).
@@ -163,6 +175,10 @@ type Config struct {
 	Sandbox string `yaml:"sandbox"`
 	// Timeout bounds one run. Default 10m.
 	Timeout time.Duration `yaml:"timeout"`
+	// SandboxMCP lets a run this peer takes in a sandbox have ahto's MCP (claude only),
+	// read-only on the run's one repository, through the gate. Default false. The run must
+	// also ask with --mcp; a run that asks of a peer with this off is refused.
+	SandboxMCP bool `yaml:"sandbox_mcp"`
 }
 
 // MCP are the MCP servers given to the agents as tools.
@@ -293,6 +309,7 @@ var defaults = map[string]Config{
 // SetDefaults fills what is not set. config.Load runs it before the config files are
 // read, so a file or the environment overrides any of it.
 func (s *Settings) SetDefaults() {
+	s.MaxDetachedPerPerson, s.MaxDetached = DefaultMaxDetachedPerPerson, DefaultMaxDetached
 	if s.Default == "" {
 		s.Default = Claude
 	}
@@ -412,6 +429,9 @@ func (s *Settings) Validate() error {
 		if c.Timeout < 0 {
 			bad("%s.timeout: %s is negative", n, c.Timeout)
 		}
+		if c.SandboxMCP && n != Claude {
+			bad("%s.sandbox_mcp: only claude runs in a sandbox", n)
+		}
 		if cliAgent(n) {
 			if c.Protocol != "" {
 				bad("%s.protocol: a CLI agent speaks its own", n)
@@ -455,9 +475,15 @@ func (s *Settings) Validate() error {
 		if c.Timeout < 0 {
 			bad("%s.timeout: %s is negative", key, c.Timeout)
 		}
+		if c.SandboxMCP {
+			bad("%s.sandbox_mcp: only claude runs in a sandbox", key)
+		}
 		errs = append(errs, apiAgent(key, c)...)
 	}
 	errs = append(errs, s.Dispatch.validate()...)
+	if s.MaxDetachedPerPerson < 0 || s.MaxDetached < 0 {
+		errs = append(errs, errors.New("agents.max_detached_per_person and agents.max_detached: 0 or more"))
+	}
 	for name, m := range s.MCP.Servers {
 		if (len(m.Command) == 0) == (m.URL == "") {
 			bad("mcp.servers.%s: set either command or url", name)

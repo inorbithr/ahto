@@ -168,7 +168,7 @@ func sameSnapshot(t *testing.T, i int, l *LogV2) *Snapshot {
 	if err != nil {
 		t.Fatalf("entry %d: %v", i, err)
 	}
-	want := snapView(st.snapshot(l.methods))
+	want := snapView(st.snapshot())
 	for name, v := range snapView(got) {
 		if v != want[name] {
 			t.Fatalf("entry %d: the shared %s differ from a full rebuild", i, name)

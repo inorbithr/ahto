@@ -38,11 +38,11 @@ fails to parse leaves it empty. The MCP instructions say that the field exists.
 
 The rerun of the History bench on main (study 0009, 2026-12-03) found the counts short for a
 `go.mod` that replaces requires with local folders (`replace x => ../path`): `deps` dropped
-those requires, so `manifest` said 47 direct for peerd's `go.mod` where it has 49, and ahto
+those requires, so `manifest` said 47 direct for ledgerd's `go.mod` where it has 49, and ahto
 alone missed the question three times in three.
 
 `deps.Dependency` now carries `Local`. A require replaced by a folder is kept and counted in
 `manifest` and `security_list_dependencies`, marked `Local`. It is still never matched
-against advisories, since a folder has no version, and never watched for updates. peerd's
+against advisories, since a folder has no version, and never watched for updates. ledgerd's
 `go.mod`: direct 47 → 49, indirect 175 → 176, total 222 → 225. `security_list_dependencies`
 does not yet say which packages are local; its proto has no such field.

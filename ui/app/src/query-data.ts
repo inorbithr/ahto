@@ -5,6 +5,8 @@
 // "edited by hand" (parseSql answers null). The schema comes from the lake itself (GetSchema,
 // GET /v1/source/schema), never a list kept here. Not information_schema: since the engine's lazy views (91ac13b,
 // 2026-11-25) the lake's tables are not in DuckDB's catalog, which then lists only fp_chain. Pure: no React, no
+import { couldNot } from "./api.ts";
+
 // fetch, so node --test runs it.
 
 export type Column = { name: string; type: string; description?: string };
@@ -976,3 +978,6 @@ export function spotOf(sql: string, position: number, length = 0): Spot | null {
   const to = Math.max(from + 1, Math.min(position + Math.max(length, 1), end) - start);
   return { line, column: from + 1, text: sql.slice(start, end), from, to };
 }
+
+/** The note for the lake's tables when the read failed: one sentence, whether the error is the short line or the server's. */
+export const tablesNote = (error: string) => couldNot("read the lake's tables", error);

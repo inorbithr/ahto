@@ -100,3 +100,30 @@ slot channel bounds them in every mode.
 
 Built: src/source/isolate.go, isolate_unix.go, isolate_linux.go, isolate_notlinux.go,
 isolate_other.go, and the tests listed above.
+
+## Record of the 2026-12-09 change (issue 1374)
+
+Asked: `TestQueryWorkerMemoryCap` failed on main (Linux CI, run 48329883026, 2026-12-09): the
+over-cap query answered 429 "the query's process failed" instead of a message naming memory.
+
+Found (read from code on 2026-12-09; the CI failure was not reproduced): that text is the
+last branch of `exitMessage` in `src/source/isolate_unix.go`, reached when the worker ended
+on its own with a non-zero exit and no signal. Under the `RLIMIT_AS` cap the Go runtime can
+fail an mmap and end the process with its own `fatal error: runtime: out of memory` (exit
+status 2) before the worker writes the memory error (`memoryCapMessage`) that
+`outOfMemory` produces for DuckDB's error. The parent then sees an exit, no signal, and the
+line only on stderr. Twenty runs of the test on a quiet Linux host
+passed, so it depends on which allocation fails first. A helper worker that caps its address
+space and allocates past it (Linux, single process, 2026-12-09) ends with the runtime's out-of-memory
+fatal and exit status 2, and reached "the query's process failed" until the fix.
+
+Decided: `exitMessage` takes whether the worker's stderr said "out of memory" or "cannot allocate"
+(`tailBuffer.memory`, set when the line is written: a Go fatal error prints it first and a long
+goroutine dump after it pushes it out of the 2 KiB tail, which the first Linux run of the
+helper test showed). With a memory cap set, a non-signal non-zero exit with that note answers `memoryCapMessage`. A
+signal exit, a worker with no memory cap and any other stderr keep their messages.
+
+Built: `src/source/isolate_unix.go` (`tailBuffer.memory` in `isolate.go`, which also has the callers, the stub in
+`isolate_other.go`). Tests in `src/source/isolate_exit_test.go`: the cases of `exitMessage`,
+and a helper worker that caps its address space and allocates past it, so the Go runtime
+ends it with its own out-of-memory fatal (Linux only).

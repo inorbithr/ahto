@@ -98,7 +98,7 @@ jobs:
         - /opt/ghc:/host/ghc
         - /usr/local/.ghcup:/host/ghcup
     # A cold run compiles DuckDB's cgo packages for vet, lint and test at once.
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       # Frees the runner's disk in the background, so the checks start at once. /__t is the
       # runner's tool cache, mounted by the runner; the job takes its tools from the image.
