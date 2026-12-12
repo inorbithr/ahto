@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/network"
@@ -43,22 +44,41 @@ var (
 	phoneWriteTimeout = 10 * time.Second // one frame's write: a half-open peer never takes it
 )
 
-// phoneRate is a generic cell rate limiter for one stream: tat is when the budget is spent.
-// One goroutine owns it, so it takes no lock and no atomic. connRate (connrate.go) is the same
-// algorithm over shared atomic slots keyed by IP; its slots are not a per-stream limiter.
-type phoneRate struct{ tat, interval, burst int64 }
-
-func newPhoneRate(perSecond, burst int) phoneRate {
-	i := int64(time.Second) / int64(perSecond)
-	return phoneRate{interval: i, burst: i * int64(burst)}
+// newPhoneRate is one stream's limiter: the node's cellLimit (connrate.go) over a single slot,
+// perSecond charges a second with burst of them at once. One goroutine owns it, so the slot is
+// never contended.
+func newPhoneRate(perSecond, burst int) *cellLimit {
+	i := time.Second / time.Duration(perSecond)
+	return newCellLimit(i, i*time.Duration(burst), 1)
 }
 
-func (r *phoneRate) allow(now int64) bool {
-	next := max(r.tat, now) + r.interval
-	if next-now > r.burst {
+// phoneAdmit is one stream's admission: a live member of any role the log gives (client or
+// higher; the roles only narrow what a peer may reserve). Wrap asks it three or four times per frame (BenchmarkPhoneFrameRead). A yes holds
+// while the node's policy is the same one and for phoneAdmitTTL at most, so a revoke through a
+// new policy ends the stream at once and a member's expiry within a second. Both goroutines of
+// a stream ask, so the verdict is one immutable value behind an atomic pointer. A no is not kept.
+type phoneAdmit struct {
+	nd    *Node
+	start time.Time // the monotonic base of until
+	last  atomic.Pointer[phoneVerdict]
+}
+
+type phoneVerdict struct {
+	p     *Policy
+	until int64 // ns since start
+}
+
+const phoneAdmitTTL = time.Second
+
+func (a *phoneAdmit) allowed(id peer.ID) bool {
+	p, now := a.nd.g.policy.Load(), int64(time.Since(a.start))
+	if v := a.last.Load(); v != nil && v.p == p && now < v.until {
+		return true
+	}
+	if !p.Allowed(id) || !p.liveMember(id, time.Now()) {
 		return false
 	}
-	r.tat = next
+	a.last.Store(&phoneVerdict{p: p, until: now + int64(phoneAdmitTTL)})
 	return true
 }
 
@@ -71,18 +91,27 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	}
 	defer nd.wg.Done()
 	from := st.Conn().RemotePeer()
-	// Admission: a live member of any role the log gives (client or higher; the roles only
-	// narrow what a peer may reserve), asked again on every read and write, so a revoke ends
-	// the stream. The hub's paired list is the second gate (Attach).
-	allowed := func(id peer.ID) bool {
-		p := nd.g.policy.Load()
-		return p.Allowed(id) && p.liveMember(id, time.Now())
-	}
-	if !allowed(from) {
+	// Admission: see phoneAllowed, asked again on every read and write, so a revoke ends the
+	// stream. The hub's paired list is the second gate (Attach).
+	admit := &phoneAdmit{nd: nd, start: time.Now()}
+	if !admit.allowed(from) {
 		_ = st.Reset()
 		return
 	}
-	checked := peerconn.Wrap(st, allowed)
+	checked := peerconn.Wrap(st, admit.allowed)
+
+	if !hub.Open(from.String()) { // too many streams from this phone that have not said hello
+		_ = st.Reset()
+		return
+	}
+	opened := true
+	endOpen := func() { // once: on the way out of a failed hello, or when Attach took over the count
+		if opened {
+			opened = false
+			hub.Opened(from.String())
+		}
+	}
+	defer endOpen()
 
 	_ = st.SetReadDeadline(time.Now().Add(phoneHelloTimeout))
 	first, err := readPhoneFrame(checked, phoneMaxSmall)
@@ -97,6 +126,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	}
 	limited := st.Conn().Stat().Limited // a relayed path: the same bounds hold (the circuit's own caps are the outer ones)
 	c, err := hub.AttachResume(from.String(), nd.g.policy.Load().Name(from), "phone", limited, hello.GetHello().GetResumeSeq(), hello.GetHello().GetEpoch())
+	endOpen() // attached or refused: from here Attach's own count bounds it
 	if err != nil {
 		_ = st.Reset()
 		return
@@ -154,7 +184,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			return
 		}
 		now := int64(time.Since(start))
-		if !frames.allow(now) { // every frame, a ping, a hello or an empty one too, counts
+		if !frames.allowOne(now) { // every frame, a ping, a hello or an empty one too, counts
 			_ = st.Reset()
 			return
 		}
@@ -163,12 +193,12 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		}
 		switch frame[0] {
 		case tagAnswer:
-			if !answers.allow(now) {
+			if !answers.allowOne(now) {
 				_ = st.Reset() // a flood
 				return
 			}
 		case tagDetail:
-			if n > phoneMaxSmall || !details.allow(now) {
+			if n > phoneMaxSmall || !details.allowOne(now) {
 				_ = st.Reset()
 				return
 			}

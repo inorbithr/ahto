@@ -130,6 +130,8 @@ type PhoneHub struct {
 	items   map[string]*p2pv1.PhoneItem
 	paired  map[string]struct{}
 	conns   map[*PhoneConn]struct{}
+	opening map[string]int // streams a phone has opened and not yet attached, by peer
+	openN   int            // the sum of opening
 	watch   *phoneWatcher
 	pending map[answerKey]pendingAnswer
 	perItem map[string]int
@@ -152,7 +154,7 @@ func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
 		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
-		conns: map[*PhoneConn]struct{}{}, pending: map[answerKey]pendingAnswer{},
+		conns: map[*PhoneConn]struct{}{}, opening: map[string]int{}, pending: map[answerKey]pendingAnswer{},
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 	}
 }
@@ -214,6 +216,40 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed}}})
 	return c, nil
+}
+
+// Open counts a stream that a phone has opened and not yet attached (the time of its hello), and
+// refuses it past phoneMaxPerPeer for one phone or PhoneMaxStreams in all: a member that opens
+// streams and never says hello holds at most that many, and the stream over the bound is reset
+// at once, not held until the hello timeout. Every Open that returned true is paired with one
+// Opened. The peer need not be paired yet: Attach says that.
+func (h *PhoneHub) Open(peer string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.opening[peer] >= phoneMaxPerPeer || h.openN >= PhoneMaxStreams {
+		return false
+	}
+	h.opening[peer]++
+	h.openN++
+	return true
+}
+
+// Opened ends the count Open began: the stream attached, or failed to.
+func (h *PhoneHub) Opened(peer string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.opening[peer]--; h.opening[peer] <= 0 {
+		delete(h.opening, peer)
+	}
+	h.openN--
+}
+
+// setGateway makes the hello name the gateway's peer id now: a node rebuilt with another key
+// (a Reload) keeps the hub, and its phones must be told the id they now dial.
+func (h *PhoneHub) setGateway(id string) {
+	h.mu.Lock()
+	h.gateway = id
+	h.mu.Unlock()
 }
 
 // Detach drops a phone's stream.
@@ -817,6 +853,8 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		h := old[nd.n.ID]
 		if h == nil {
 			h = NewPhoneHub(nd.n.ID, nd.Self().ID.String())
+		} else {
+			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
 		next[nd.n.ID] = h
 		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })

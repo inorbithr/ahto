@@ -5,16 +5,20 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/protobuf/proto"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/internal/peerconn"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -569,5 +573,270 @@ func TestPhoneStreamOverCircuit(t *testing.T) {
 	}
 	if got := r.app.next(t).GetAnswerReceived(); !got.GetRelayed() {
 		t.Fatalf("answer over a circuit is not marked relayed: %v", got)
+	}
+}
+
+// loopStream serves the same bytes forever: the stream under a frame bench. Wrap asks its
+// Conn for the remote peer on every read, so Conn is cheap here.
+type loopStream struct {
+	network.Stream
+	conn network.Conn // held as the interface, so Conn() boxes nothing
+	buf  []byte
+	off  int
+}
+
+type idConn struct {
+	network.Conn
+	id peer.ID
+}
+
+func (c idConn) RemotePeer() peer.ID { return c.id }
+
+func (s *loopStream) Conn() network.Conn { return s.conn }
+func (s *loopStream) Read(b []byte) (int, error) {
+	n := copy(b, s.buf[s.off:])
+	s.off = (s.off + n) % len(s.buf)
+	return n, nil
+}
+
+// BenchmarkPhoneFrameRead is the gateway's read of one phone frame through the checked stream:
+// the 4-byte length, then the body, each read asking the admission (phoneAllowed) before and
+// after. It is the per-frame cost the issue asked to measure.
+func BenchmarkPhoneFrameRead(b *testing.B) {
+	key, ca, l := testMeshCA(b)
+	self, phone := randomID(b), randomID(b)
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: phone.String(), Name: "phone", Roles: []string{RoleMember, RoleClient}}); err != nil {
+		b.Fatal(err)
+	}
+	nd := &Node{g: &gater{}}
+	nd.g.policy.Store(NewPolicy(self, Network{ID: "acme", CA: ca}, l))
+	frame := bytes.Repeat([]byte{tagAnswer}, 512)
+	st := &loopStream{conn: idConn{id: phone}, buf: AppendFrame(nil, frame)}
+	checked := peerconn.Wrap(st, (&phoneAdmit{nd: nd, start: time.Now()}).allowed)
+	body := make([]byte, len(frame))
+	var hdr [4]byte
+	b.SetBytes(int64(len(frame)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := io.ReadFull(checked, hdr[:]); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := io.ReadFull(checked, body); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// openBare opens the phone stream and sends one byte of a hello and no more: the stream sits
+// in the hello wait. (libp2p negotiates the protocol lazily, so the handler runs at the first byte.)
+func (r *phoneRig) openBare(t *testing.T, n *Node, mac peer.AddrInfo) network.Stream {
+	t.Helper()
+	st := r.openStream(t, n, mac)
+	if _, err := st.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func (r *phoneRig) openStream(t *testing.T, n *Node, mac peer.AddrInfo) network.Stream {
+	t.Helper()
+	ctx, cancel := ctxTimeout(t, 5*time.Second)
+	defer cancel()
+	if err := n.h.Connect(ctx, mac); err != nil {
+		t.Fatal(err)
+	}
+	st, err := n.h.NewStream(phoneStreamCtx(ctx), mac.ID, Proto("acme", PhoneProtoName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Reset() })
+	return st
+}
+
+// A member that opens streams and never says hello holds at most phoneMaxPerPeer of them: the
+// next is reset at once, not at the hello timeout, and a closed one frees its place.
+func TestPhoneStreamOpenCapBeforeHello(t *testing.T) {
+	r := newPhoneRig(t)
+	held := make([]network.Stream, phoneMaxPerPeer)
+	for i := range held {
+		held[i] = r.openBare(t, r.kid, r.mac)
+	}
+	testwait.Eventually(t, "the hub counts the unattached streams", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return r.hub.opening[r.kid.ID().String()] == phoneMaxPerPeer
+	})
+	extra := r.openBare(t, r.kid, r.mac)
+	start := time.Now()
+	streamEnded(t, extra)
+	if d := time.Since(start); d > phoneHelloTimeout/2 {
+		t.Fatalf("the stream over the cap lived %v: it was held to the hello timeout", d)
+	}
+	_ = held[0].Reset()
+	testwait.Eventually(t, "a closed stream frees its place", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return r.hub.opening[r.kid.ID().String()] == phoneMaxPerPeer-1
+	})
+	if s, err := r.dial(t, r.kid, 0); err != nil { // and a phone that says hello is let in
+		t.Fatal(err)
+	} else {
+		_ = s.Close()
+	}
+	_ = held[1].Reset()
+	testwait.Eventually(t, "every count is released", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return len(r.hub.opening) == 0 && r.hub.openN == 0
+	})
+}
+
+// The same bound over a circuit: a relayed phone counts like a direct one.
+func TestPhoneStreamOpenCapOverCircuit(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	r := &phoneRig{relayMesh: m, mac: m.circuit(t)}
+	r.link = NewPhoneLink([]*Node{m.nat})
+	r.hub = r.link.Hub("acme")
+	r.app = watchApp(t, r.hub)
+	r.publish(t, item("a"))
+	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+	for range phoneMaxPerPeer {
+		r.openBare(t, r.kid, r.mac)
+	}
+	streamEnded(t, r.openBare(t, r.kid, r.mac))
+}
+
+// The race on the caps: many goroutines at once, and exactly the cap gets in, per phone and in
+// all, whether they are counted before hello (Open) or at Attach.
+func TestPhoneHubCapsUnderRace(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	const phones = PhoneMaxStreams * 2
+	peers := make([]string, phones)
+	for i := range peers {
+		peers[i] = fmt.Sprint("phone-", i)
+	}
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: peers, Snapshot: true})
+
+	race := func(try func(peer string) bool, n int) (got map[string]int) {
+		got = map[string]int{}
+		var mu sync.Mutex
+		var start, wg sync.WaitGroup
+		start.Add(1)
+		for _, p := range peers {
+			for range n {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					start.Wait()
+					if try(p) {
+						mu.Lock()
+						got[p]++
+						mu.Unlock()
+					}
+				}()
+			}
+		}
+		start.Done()
+		wg.Wait()
+		return got
+	}
+	sum := func(m map[string]int) (n int) {
+		for _, v := range m {
+			n += v
+		}
+		return n
+	}
+
+	// One phone, many opens: the per-peer cap.
+	got := race(h.Open, 8)
+	if n := sum(got); n != PhoneMaxStreams {
+		t.Fatalf("Open let %d streams in, the total cap is %d", n, PhoneMaxStreams)
+	}
+	for p, n := range got {
+		if n > phoneMaxPerPeer {
+			t.Fatalf("%s got %d open streams, the cap is %d", p, n, phoneMaxPerPeer)
+		}
+		for range n {
+			h.Opened(p)
+		}
+	}
+	if h.openN != 0 || len(h.opening) != 0 {
+		t.Fatalf("the counts did not return to zero: %d, %v", h.openN, h.opening)
+	}
+
+	// Attach: the same two caps.
+	var conns sync.Map
+	got = race(func(p string) bool {
+		c, err := h.Attach(p, p, "phone", false, 0)
+		if err == nil {
+			conns.Store(c, struct{}{})
+		}
+		return err == nil
+	}, 8)
+	if n := sum(got); n != PhoneMaxStreams {
+		t.Fatalf("Attach let %d streams in, the total cap is %d", n, PhoneMaxStreams)
+	}
+	for p, n := range got {
+		if n > phoneMaxPerPeer {
+			t.Fatalf("%s attached %d streams, the cap is %d", p, n, phoneMaxPerPeer)
+		}
+	}
+	if len(h.conns) != PhoneMaxStreams {
+		t.Fatalf("the hub holds %d streams", len(h.conns))
+	}
+}
+
+// A phone that opens the stream and never reads is let go: the writer's deadline (or the full
+// queue) ends the stream and the hub drops it, and the Mac keeps no goroutine for it.
+func TestPhoneStreamWriteToNonReader(t *testing.T) {
+	ow := phoneWriteTimeout
+	phoneWriteTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { phoneWriteTimeout = ow })
+	r := newPhoneRig(t)
+	base := settledGoroutines()
+	st := r.rawPhoneNoRead(t)
+	testwait.Eventually(t, "the phone is connected", func() bool { return len(r.hub.Phones()) == 1 })
+
+	row := strings.Repeat("x", 800)
+	var its []*p2pv1.PhoneItem
+	for i := range 100 {
+		it := item(fmt.Sprint("big-", i))
+		it.Line = row
+		its = append(its, it)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for len(r.hub.Phones()) == 1 && time.Now().Before(deadline) {
+		r.publish(t, its...) // about 90 KB a frame: the stream's window fills, the queue fills
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(r.hub.Phones()) != 0 {
+		t.Fatal("a phone that never reads was kept")
+	}
+	_ = st.Reset()
+	testwait.Eventually(t, "no goroutine is left for it", func() bool { return settledGoroutines() <= base+2 })
+}
+
+// rawPhoneNoRead opens the stream, says hello and reads nothing back.
+func (r *phoneRig) rawPhoneNoRead(t *testing.T) network.Stream {
+	t.Helper()
+	st := r.openStream(t, r.kid, r.mac)
+	hello, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{Version: 1, Network: "acme"}}})
+	if _, err := st.Write(AppendFrame(nil, hello)); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// A hub kept across a Swap names the node's current peer id: a node rebuilt with another key
+// gives the phone the id it now dials.
+func TestPhoneLinkSwapRefreshesGatewayID(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	link := NewPhoneLink([]*Node{m.relay})
+	hub := link.Hub("acme")
+	hub.setGateway("stale")
+	NewServer(nil, NewShares(nil)).WithPhone(link).Swap([]*Node{m.relay})
+	if link.Hub("acme") != hub || hub.gateway != m.relay.ID().String() {
+		t.Fatalf("hub kept for the network = %v, gateway id %q", link.Hub("acme") == hub, hub.gateway)
 	}
 }

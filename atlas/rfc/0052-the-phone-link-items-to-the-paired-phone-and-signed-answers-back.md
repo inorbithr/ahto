@@ -612,7 +612,7 @@ Pending the owner's answers at the top. Nothing is built.
   Differences: (a) the helper is `p2p.DialPhone` and `PhoneSession` inside `src/p2p`, not a separate
   package: it needs `Proto`, `ReadFrame` and `AppendFrame`, and a package that imports `p2p` cannot be
   imported by `p2p`'s own tests; the app binds it with a thin gomobile wrapper that owns the libp2p
-  host; (b) the per-stream limiter is a second GCRA beside `connRate` (that one is atomic slots by IP);
+  host; (b) the per-stream limiter was a second GCRA beside `connRate` (that one is atomic slots by IP); folded 2026-12-12 into `cellLimit` (a one-slot table, study 0079);
   (c) `PhoneLink` follows `Server.Swap`: hubs are kept per network across a restart, created for a new
   network and dropped for a gone one, and each node's handler is set at every Swap, which closes the
   gap step 2 left (a network added by a hot Reload had no hub until a restart); (d) a table over 128
@@ -632,3 +632,10 @@ Pending the owner's answers at the top. Nothing is built.
   hub's seq and a seq over 2^62 is refused. Unchanged and stated: items have no TTL (item text lives
   in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
   phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.
+- 2026-12-12: the lows of the step 3 security read (issue 1565, study 0079): a stream the phone opens
+  before its hello is counted per peer (2) and in all (16) by `PhoneHub.Open`, so a member that opens
+  streams and never speaks holds at most that many, the next is reset at once; the hub's gateway id is
+  refreshed at `Follow` when a node was rebuilt with another key; the per-frame admission is cached per
+  stream (the same policy and under 1 s; 8 allocations and about 800 ns a frame before, 0 after); the
+  per-stream limiter is a one-slot `cellLimit`. Tests added for the open race on both caps, a peer
+  that never reads, a relayed stream and the gateway id. No TLA+ spec models the phone stream.
