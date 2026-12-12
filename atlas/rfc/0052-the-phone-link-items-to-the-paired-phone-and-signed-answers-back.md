@@ -586,7 +586,7 @@ Decided (owner, 2026-12-12): a narrow grant `phone.link` (RFC 0047) that meets e
 `PhoneLinkService` methods, or `network.admin`; nothing in `P2PService` (CreateInvite,
 AdmitMember and the rest stay admin only). The preset `phone` is `read` plus `phone.link`; an agent
 credential may hold it. Pairing a phone through the local gateway is a separate design (issue
-#1580, part B). Study 0083.
+#1580, part B). Study 0085.
 
 ## Decision
 

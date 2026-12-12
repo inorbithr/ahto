@@ -24,13 +24,16 @@ local-owner helper) is a separate design.
   `src/internal/grants/grants.go`, a need in `options.proto`, a bit and a preset in
   `src/identity/grants.go`. `needBit`, `Authorize`, `Reauthorize`, `Hide` and `Holds` read the table,
   so a write row needs no new rule.
+- The gateway rechecks every open stream with `Reauthorize` (`src/protocol/invoke.go` `watch`, wired in
+  `cli/settings.go` as `opts.Recheck`): on each message and every 30 s while idle
+  (`DefaultRecheckEvery`). Nothing in the phone service rechecks.
 
 # Decision
 
 A write grant row `phone.link`, not a read row like `network.read`: the calls change what the phone
 sees, so an allowed one is journaled (a read-only rpc such as `ListPhones` is not) and the
-long-lived `WatchLink` is rechecked on revoke by the existing `Reauthorize`. No code in
-`authorize.go` changed. The grant is network-wide, like `network.read`. Rejected: widening `read`
+long-lived `WatchLink` ends on revoke through that gateway recheck, not through the row. No code in
+`authorize.go` changed. The grant is network-wide, like `network.read`: `GrantRole` refuses a resource glob for it, as for `runs.dispatch`, since a scoped grant would allow nothing. Rejected: widening `read`
 (it would let every credential take the link), and a check inside the phone service (a second copy
 of the rule). `CreateInvite`, `AdmitMember` and the rest of `P2PService` stay `network.admin`.
 
@@ -39,7 +42,9 @@ of the rule). `CreateInvite`, `AdmitMember` and the rest of `P2PService` stay `n
 The row and bit, `RolePhoneLink`, the preset `phone`, `NEED_PHONE_LINK = 9`, the five `needs`
 options, regenerated SDKs, docs and the RFC 0047 and 0052 text. Proof: `TestPhoneLinkGrant` (a member
 without it is refused each method; with it each passes; a P2PService call and AddTask are refused;
-an agent credential can hold it), `TestEveryRpcAuthorize`, `TestParseAgentGrants`.
+an agent credential can hold it), `TestEveryRpcAuthorize`, `TestParseAgentGrants`, `TestWatchLinkEndsWhenPhoneLinkIsTakenBack` (an open
+`WatchLink` ends with PermissionDenied after the revoke, 20 ms recheck), `TestGrantRolePhoneLinkIsNetworkWide`,
+`TestPhoneLinkJournalsWritesNotReads` (`PublishItems` writes `call.write`, `ListPhones` does not).
 
 # What stays unproven
 

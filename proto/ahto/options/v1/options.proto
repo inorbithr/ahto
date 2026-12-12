@@ -36,6 +36,8 @@ enum Need {
   // The grant phone.link: the five calls of PhoneLinkService (publish items, watch the link,
   // publish a detail, resolve an answer, list phones) and nothing in P2PService. Met by it or
   // by network.admin; unlike network.admin an agent credential may hold it.
+  // Network-wide only: its calls name a network, not a repository, so a grant with a
+  // resource glob is refused (scoping is unsupported for phone.link).
   NEED_PHONE_LINK = 9;
 }
 
