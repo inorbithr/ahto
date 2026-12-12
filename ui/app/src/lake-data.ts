@@ -274,9 +274,20 @@ export class LakeLoad {
     () => void this.subs.delete(f)
   );
   snapshot = () => this.view;
+  private pending = false;
+  /** The snapshot changes at once; subscribers hear of it at most once per animation frame (a timer where there
+   *  is none), so a burst of reads is one render and the last change is always the one delivered. */
   private set(change: (v: LakeLoadView) => LakeLoadView) {
     this.view = change(this.view);
-    for (const f of this.subs) f();
+    if (this.pending) return;
+    this.pending = true;
+    const flush = () => {
+      this.pending = false;
+      for (const f of this.subs) f();
+    };
+    if (typeof requestAnimationFrame === "function")
+      requestAnimationFrame(flush);
+    else setTimeout(flush, 16);
   }
   private repo(name: string, change: (r: RepoLoad) => RepoLoad) {
     this.set((v) => ({
