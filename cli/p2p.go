@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -51,7 +53,7 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 				return
 			case <-hup:
 				if err := r.srv.Reload(ctx); err != nil {
-					log.Error().Err(err).Msg("p2p: SIGHUP: the reload failed; the nodes are unchanged")
+					log.Error().Err(err).Msg("p2p: SIGHUP: the reload failed; before the swap the nodes are unchanged, after it a restarted network may be down")
 				}
 			}
 		}
@@ -227,17 +229,23 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	}
 	if len(gone) > 0 {
 		r.srv.Swap(live())
+		var wg sync.WaitGroup // in parallel: N retired nodes wait one DrainTimeout, not N
 		for _, nd := range gone {
-			r.srv.Drain(nd, p2p.DrainTimeout)
-			_ = nd.Close()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r.srv.Drain(nd, p2p.DrainTimeout)
+				_ = nd.Close()
+			}()
 		}
+		wg.Wait()
 	}
 	var restartErr error
 	for _, i := range restarting {
-		nd, err := p2p.New(s, slots[i].n)
-		if err != nil { // the files were checked: a listen address taken in between
+		nd, err := newWithRetry(s, slots[i].n)
+		if err != nil { // the files were checked: a listen address held past the retries
 			log.Error().Err(err).Str("network", slots[i].id).Msg("p2p: reload: the node did not restart; the network is down until the next reload")
-			restartErr = errors.Join(restartErr, err)
+			restartErr = errors.Join(restartErr, fmt.Errorf("network %s is down until the next reload: its node did not restart: %w", slots[i].id, err))
 			continue
 		}
 		slots[i].nd = nd
@@ -267,6 +275,20 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	r.shares.Set(s.Networks)
 	r.srv.Swap(live())
 	return restartErr
+}
+
+// restartBackoff is the waits between the tries to start a restarted node: the old node's
+// listen address may take a moment to be free after Close.
+var restartBackoff = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
+
+// newWithRetry is p2p.New, tried again after each wait in restartBackoff.
+func newWithRetry(s p2p.Settings, n p2p.Network) (nd *p2p.Node, err error) {
+	for i := 0; ; i++ {
+		if nd, err = p2p.New(s, n); err == nil || i >= len(restartBackoff) {
+			return nd, err
+		}
+		time.Sleep(restartBackoff[i])
+	}
 }
 
 // close closes every node and the identity.

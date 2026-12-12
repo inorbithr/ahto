@@ -112,10 +112,11 @@ func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequ
 		res, err = s.ops.Create(ctx, req)
 		return res.GetNetwork(), err
 	})
+	restart, err := reconfigured("create", running, err)
 	if err != nil {
-		return nil, opError(err)
+		return nil, err
 	}
-	res.RestartRequired = !running
+	res.RestartRequired = restart
 	return res, nil
 }
 
@@ -150,10 +151,11 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 		res, err = s.ops.Join(ctx, req)
 		return res.GetNetwork(), err
 	})
+	restart, err := reconfigured("join", running, err)
 	if err != nil {
-		return nil, opError(err)
+		return nil, err
 	}
-	res.RestartRequired = !running
+	res.RestartRequired = restart
 	return res, nil
 }
 
@@ -269,10 +271,11 @@ func (s *Server) FinishJoin(ctx context.Context, req *p2pv1.FinishJoinRequest) (
 		res, err = s.ops.Finish(ctx, req)
 		return res.GetNetwork(), err
 	})
+	restart, err := reconfigured("finish", running, err)
 	if err != nil {
-		return nil, opError(err)
+		return nil, err
 	}
-	res.RestartRequired = !running
+	res.RestartRequired = restart
 	return res, nil
 }
 

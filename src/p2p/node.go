@@ -14,6 +14,7 @@ import (
 
 	"github.com/libp2p/go-libp2p"
 	dht "github.com/libp2p/go-libp2p-kad-dht"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -129,7 +130,23 @@ type PeerInfo struct {
 // extra are libp2p options applied last: a test forces the reachability with them, and a
 // program that embeds the node adds what Settings has no key for.
 func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
-	key, id, err := LoadKey(s.KeyPath(n), false)
+	key, _, err := LoadKey(s.KeyPath(n), false)
+	if err != nil {
+		return nil, err
+	}
+	return NewWithKey(s, n, key, extra...)
+}
+
+// NewWithKey is New with the node key given from memory: the key file is not read, made or
+// checked, and nothing is written for it. key must be Ed25519, the one type a node has, else
+// the error says so. The caller owns the key and keeps it as safe as it keeps the file; the
+// node holds it only inside the libp2p host and never logs it. It is how a phone keeps the
+// key wrapped by the platform's secure hardware and in memory only (RFC 0051).
+func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Option) (*Node, error) {
+	if _, err := Ed25519(key); err != nil { // the one key-type check (key.go)
+		return nil, err
+	}
+	id, err := peer.IDFromPrivateKey(key)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +169,7 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 	if s.NAT.RelayLimits.MemberSession && n.Admit() != AdmitMembers {
 		return nil, fmt.Errorf("p2p: network %s: relay_limits.member_session needs a members network: the log says who is a member", n.ID)
 	}
-	g := &gater{}
+	g := &gater{rate: newConnRate(s.Limits.MaxConnRate)}
 	g.policy.Store(NewPolicy(id, n, l))
 
 	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
@@ -218,7 +235,7 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 		opts = append(opts, libp2p.EnableHolePunching())
 	}
 	opts = append(opts, s.NAT.Reachability.option()...)
-	rstats := &relayStats{}
+	rstats := &relayStats{lg: log.Logger}
 	acl := &relayACL{g: g, lg: log.Logger}
 	ropts := relayOptions(s.NAT.RelayLimits, acl, rstats)
 	if s.NAT.RelayService == RelayOn {

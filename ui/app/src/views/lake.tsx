@@ -159,7 +159,7 @@ export const BTN_PRI = primaryButton;
 export const CHIP =
   "bg-muted/40 hover:border-foreground/25 aria-pressed:bg-accent aria-pressed:text-foreground text-muted-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors";
 
-// ── The lake, read once for every page ──────────────────────────────────────
+// ── The lake, read once, where it is shown ──────────────────────────────────────
 
 let lakeCache: { gen: number; p: Promise<RepoLake[]>; load: LakeLoad } | null =
   null;
@@ -190,7 +190,7 @@ function tookWrite(name: string, ms: number) {
   }
 }
 
-/** Every repository read at its default branch, shared by Home, Repositories and the status bar, and read
+/** Every repository read at its default branch, shared by Home and the pages that show it, and read
  *  again when the lake moves (`refreshSource` bumps the generation). A failed read is not kept. `load` follows
  *  it read by read for the preloader. */
 function readLake(gen: number): Promise<RepoLake[]> {
@@ -217,13 +217,23 @@ function readLake(gen: number): Promise<RepoLake[]> {
       },
     );
     lakeCache = { gen, p, load };
+    for (const f of lakeStarted) f();
   }
   return lakeCache.p;
 }
 
-export function useLake() {
+const lakeStarted = new Set<() => void>();
+const onLakeStarted = (f: () => void) => (lakeStarted.add(f), () => void lakeStarted.delete(f));
+
+/** The lake's read. `start` says this page shows the lake (Home, the lake's own pages): it starts the read on
+ *  first use. A page that only sits in the shell passes false: it shows what a page that started the read has
+ *  read, and starts nothing; `idle` is true until some page has. The cache stays across pages. */
+export function useLake(start = true) {
   const gen = useSyncExternalStore(subscribeSource, sourceGeneration);
-  return useLoad(() => readLake(gen), `lake\u0000${gen}`);
+  const read = useSyncExternalStore(onLakeStarted, () => lakeCache?.gen === gen);
+  const on = start || read;
+  const r = useLoad(() => (on ? readLake(gen) : new Promise<RepoLake[]>(() => {})), `lake\u0000${gen}\u0000${on}`);
+  return { ...r, idle: !on };
 }
 
 const still = () => () => {};
@@ -2114,7 +2124,7 @@ export function LensAtLake({
 }) {
   const canAdd = useAllowed(RPC.addRepository);
   const repos = useRepos();
-  const lake = useLake();
+  const lake = useLake(false);
   const list = repos.data;
   useEffect(() => {
     if (list?.length === 1) location.replace(lensAt(lens, list[0].name));
@@ -2144,7 +2154,7 @@ export function LensAtLake({
       </header>
       {list.length ? (
         <>
-          {!lake.data && !lake.error ? <LakeReadingLine /> : null}
+          {!lake.data && !lake.error && !lake.idle ? <LakeReadingLine /> : null}
           <ul className="grid gap-3 sm:grid-cols-2">
             {list.map((r) => {
               const read = lake.data?.find((x) => x.repo === r.name);
@@ -2159,7 +2169,7 @@ export function LensAtLake({
                       branch={shortRef(r.defaultBranch)}
                       href={href}
                       action={action}
-                      reading={!lake.data && !lake.error}
+                      reading={!lake.data && !lake.error && !lake.idle}
                     />
                   )}
                 </li>
@@ -2218,7 +2228,7 @@ const LakePicker = () => (
 
 /** The lake's status bar, as the design writes it: its state and totals, and where the gateway listens. */
 function LakeStatus() {
-  const lake = useLake();
+  const lake = useLake(false);
   const info = useNotifications().gateway.data?.info;
   const t = lake.data ? totalsOf(lake.data) : null;
   const bad = lake.data?.filter((r) => r.error).length ?? 0;
@@ -2227,7 +2237,9 @@ function LakeStatus() {
     <StatusFooter>
       <LakeDot error={lake.error} ok={!!lake.data?.length && !bad}>
         {!lake.data
-          ? "reading the lake"
+          ? lake.idle
+            ? "lake"
+            : "reading the lake"
           : !lake.data.length
             ? "lake is empty"
             : bad

@@ -38,6 +38,8 @@ p2p:
       listen: ["/ip4/0.0.0.0/udp/4200/quic-v1", "/ip4/0.0.0.0/tcp/4200"]
 ```
 
+A program that embeds the node can hand it the key from memory with `p2p.NewWithKey` instead of the key file (Ed25519 only; the file is not read, made or written). The phone uses it to keep the key wrapped by the secure hardware.
+
 A network that sets no `listen` or `announce` uses the global ones, so a config with one
 network works as before. An address may not appear in two networks; port 0 may, since each
 listener picks its own port. At most one network may set `authority.member`. One SIGHUP

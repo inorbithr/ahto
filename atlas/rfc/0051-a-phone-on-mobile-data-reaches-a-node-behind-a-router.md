@@ -617,6 +617,14 @@ setting off.
    relay, a member, a stranger with no log entry): the stranger gets no reservation and no
    circuit; a `client` gets no reservation; the 33rd member is refused. Security read: what the
    relay logs, that no address is logged. Off: `relay_service`.
+   Built 2026-12-12: most of this was already on main from step 1 (`relayACL`, `Policy.roles` over both
+   logs, `allowReserve`, `allowCircuit`, `relays`, the stranger and `client` tests). Step 3 adds the cap
+   alert line (`relayStats.ReservationRequestHandled`: a warning with the reservation count, no peer, no
+   address, on the library's `RESERVATION_REFUSED`) and the tests that a member past the cap is refused
+   (cap set to 2 so the run is fast; the 32 default is asserted) and that the line holds no address.
+   The ACL path is unchanged and allocates nothing. Review follow-up 2026-12-12: the cap line is
+   written at most once per minute (one atomic last-write time, compare-and-swap, no allocation,
+   nothing on the granted path), so a member past the cap that retries cannot fill the log.
 4. **Keyed networks and phones** (gap 4): the validation that refuses `relay_client` or
    `mobile` on a network with a key and says why (the default for a phone is a network without a
    key, option A); a connection-rate limit in the gater path; the security read of option A with
@@ -624,6 +632,10 @@ setting off.
    grant-key import path (section 2a): the invite carries no key and nothing in it names where
    the grant goes, so the phone must hold its grant key and accept the admin's grant by paste,
    a link or a scan before it can start. Off: unchanged defaults.
+   2026-12-12: 4a built (the `relay_client` validation on a keyed network, `limits.max_conn_rate`
+   in the gater's `InterceptAccept`, off by default (0; a positive value per second per IP turns it on), the stranger handshake-cost and soak tests); the grant-key
+   import (2a) is held. 2026-12-12: the limiter counts an IPv6 source by its /64 (the first 8
+   bytes), IPv4 and IPv4-mapped IPv6 per address, so one host holding a /64 has one budget.
 5. **Terraform, ansible and the relay as a service** (gaps 6 and 7): the permanent P2P port with
    UDP in the Hetzner module and the ansible role (section 4), the relay run as a real service on
    the bootstrap node (the setting from step 1 turned on in the demo's config, with the alert of
@@ -1214,6 +1226,15 @@ Pending the owner's answers at the top. Nothing is built.
   where direct works (the detour and relay load of section 3; only loopback numbers exist, from step 1:
   RTT p50 direct 24-90 us versus relayed 50-290 us; none on a real network yet). `public` with
   `relay_service: true` and no `member_session` is refused at validation, like `always`.
+- 2026-12-12: the phone's node key can stay in memory. `p2p.NewWithKey(s, n, key crypto.PrivKey, extra...)`
+  starts a node from an Ed25519 key the caller holds; it does not read, make, check or write the key
+  file, and refuses another key type with "p2p: the node key is not ed25519". `New` loads the file as
+  before and calls it. Start-up only, no hot path. Other readers of the key file, not changed:
+  `invite.NodeKey` (src/p2p/invite/invite.go:134, makes the file on join), `cli/p2p_invite.go` 130, 307,
+  329, 496, `cli/p2p_members.go` 298, 583, 818, `cli/p2p_grant.go` 393 (+ the `.x25519` grant key
+  beside it, 217), `cli/p2p_guardian.go` 355, `cli/ui.go` 259, `cli/settings.go` 800, `cli/p2p.go` 221
+  and `cli/mcpheaders.go` 276. The CA key readers (`cli/identity.go` 131, `cli/p2p_members.go` 385, 497)
+  are separate and the phone has no CA key.
 - 2026-12-12: step 6a built (section 7, "No restart", the part before `Reload`). `Network` and
   `ListNetworks` carry the existing `restart_required` field. `ListNetworks` re-reads the saved
   settings and also lists a network they hold that no node runs, with `restart_required` true, its
