@@ -1236,3 +1236,35 @@ Pending the owner's answers at the top. Nothing is built.
   sum to reach zero (one wait for streams and calls), so a node closes only after its in-flight
   calls return or after 5 s. `BenchmarkServerNode` goes from 4.6 to 9.3 ns single-thread and from
   about 0.7 to about 7 ns per op over 14 cores, 0 B/op, 0 allocs/op.
+- 2026-12-12: step 6c built (section 7, "(4) Revoke, leave, ttl, typed errors": `RevokeInvite` and
+  `LeaveNetwork`, REST and MCP as the names table says; the MCP tools are destructive). Local admin
+  state and a local delete: no wire, log or gate change, so no TLA+ change (`InviteJoin.tla` models
+  the signed invite and the log, not the admin's revoked set).
+  `RevokeInvite` (`src/p2p/revoke.go`): per network an in-memory set (an atomic pointer to an
+  immutable map, replaced whole by a revoke) and `<id>.revoked` beside the log, lines `<id>
+  <expiry unix>`, written by atomic rename before the call answers. Entries live until the
+  request's `expires` or 168 hours from now, whichever is sooner (the spec's "the token" is the
+  `expires` field of the request, taken on the caller's word, never longer than 168 hours), and are
+  dropped at the next revoke or read. Cap 4096 live ids per network, then RESOURCE_EXHAUSTED
+  `revoked_invites_full`; a malformed id is INVALID_ARGUMENT `invite_unknown` (the spec's NOT_FOUND
+  is for the join handler's later use); an unknown well-formed id answers OK. `AdmitMember` checks
+  the set only when it has an `invite_id` and refuses with FAILED_PRECONDITION `invite_revoked`.
+  The lookup is 0 allocs. `pending_dropped` is 0 until the join protocol exists. `KindRevokeInvite`
+  is not appended: it names a token hash and a v2 log, which a v1 invite id is not; follow-up.
+  `LeaveNetwork` (`src/p2p/leave.go`): refusals first and nothing changed by them: paths from the
+  saved settings only (key, log, psk, and the `.revoked` file; the CA key only with `force`), each
+  opened through `os.Root` on the data directory (a `..`, an absolute path outside, or a link on
+  the way is refused) and `Lstat` must say a regular file (FAILED_PRECONDITION `path_refused`);
+  `confirm_peer_id` must equal the peer id of the key file (INVALID_ARGUMENT `confirm_mismatch`);
+  a CA key file needs `force` and `confirm_ca_fingerprint` equal to the log's fingerprint
+  (FAILED_PRECONDITION `last_ca_holder`). Then under the reload mutex: `Ops.Forget` writes the
+  settings without the network (the saved file's atomic rename; the last network also sets
+  `p2p.enabled` false), `Reload` stops the node, and only when no node runs the network are the
+  files removed. Deviation from the spec's order: the settings are written before the node is
+  closed, because `Reload` closes a node by seeing it gone from the settings; the files are still
+  deleted last, after the close. A failed reload keeps the files and answers `reload_failed`; the
+  repeat call finds a network that is in no settings and removes the files by the default names
+  (`<id>.key`, `.members`, `.revoked`, `.ca.key`); a custom `key_file` or `psk_file` of a network
+  already out of the settings cannot be found again (follow-up: record the paths). A network set
+  in a config file rather than the saved file is refused by the settings writer, as `CreateNetwork`
+  is.

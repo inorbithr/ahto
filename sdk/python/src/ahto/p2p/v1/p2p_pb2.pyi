@@ -347,3 +347,43 @@ class FinishJoinResponse(_message.Message):
     psk_file: str
     restart_required: bool
     def __init__(self, network: _Optional[str] = ..., psk_file: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+
+class RevokeInviteRequest(_message.Message):
+    __slots__ = ("network", "invite_id", "expires")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    INVITE_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    invite_id: str
+    expires: _timestamp_pb2.Timestamp
+    def __init__(self, network: _Optional[str] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class RevokeInviteResponse(_message.Message):
+    __slots__ = ("pending_dropped", "until")
+    PENDING_DROPPED_FIELD_NUMBER: _ClassVar[int]
+    UNTIL_FIELD_NUMBER: _ClassVar[int]
+    pending_dropped: int
+    until: _timestamp_pb2.Timestamp
+    def __init__(self, pending_dropped: _Optional[int] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class LeaveNetworkRequest(_message.Message):
+    __slots__ = ("network", "confirm_peer_id", "force", "confirm_ca_fingerprint")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    FORCE_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_CA_FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    confirm_peer_id: str
+    force: bool
+    confirm_ca_fingerprint: str
+    def __init__(self, network: _Optional[str] = ..., confirm_peer_id: _Optional[str] = ..., force: _Optional[bool] = ..., confirm_ca_fingerprint: _Optional[str] = ...) -> None: ...
+
+class LeaveNetworkResponse(_message.Message):
+    __slots__ = ("network", "files_removed", "restart_required")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    FILES_REMOVED_FIELD_NUMBER: _ClassVar[int]
+    RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    files_removed: int
+    restart_required: bool
+    def __init__(self, network: _Optional[str] = ..., files_removed: _Optional[int] = ..., restart_required: _Optional[bool] = ...) -> None: ...

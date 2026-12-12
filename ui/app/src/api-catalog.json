@@ -653,6 +653,13 @@
   },
   {
     "tag": "p2p",
+    "name": "LeaveNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}:leave",
+    "description": "Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves\nthe settings without the network, stops the network's node through the reload, then\ndeletes the key, log and psk files named by the saved settings (never by the request),\neach only when it is a regular file, not a link, under the node's data directory. A\nrepeat call after a crash removes what is left. It does not tell the admin: the admin\nrevokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the\nnetwork. A node that holds the network's CA key is refused unless `force` is set and\n`confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made\nagain. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong\nconfirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,\nreason path_refused, for a file that is a link, a directory or outside the data\ndirectory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node\ncould not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a\nnetwork the settings and the data directory do not hold."
+  },
+  {
+    "tag": "p2p",
     "name": "ListMembers",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/members",
@@ -678,6 +685,13 @@
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/log:publish",
     "description": "Hands the membership log to `to`, or when it is empty to the peers this node is connected\nto now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`\ndoes, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT\nfor no log, no target or a target that does not read; UNAVAILABLE when no peer took it."
+  },
+  {
+    "tag": "p2p",
+    "name": "RevokeInvite",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/invites/{invite_id}:revoke",
+    "description": "Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses\nan admit under that id. The id goes into a set kept in memory and in a small file of ids\nbeside the log, written before the call answers; it is dropped at the invite's expiry\n(`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite\nlives). An id that is well formed and unknown is recorded and answers OK: the node stores\nno invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite\nentry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a\nwell-formed invite id; NOT_FOUND for a network this node does not run;\nRESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file\ncannot be written."
   },
   {
     "tag": "p2p",

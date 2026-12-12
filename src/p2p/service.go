@@ -38,6 +38,8 @@ type Server struct {
 	shares *Shares
 	ops    Ops
 	rl     reloader
+	// revoked is the revoked invite ids, set by WithOps when Ops.RevokedPath is.
+	revoked *Revoked
 }
 
 // Ops is what CreateNetwork, CreateInvite, JoinNetwork, AdmitMember, PublishLog and FinishJoin do. The command line owns the code (the CA key,
@@ -55,6 +57,11 @@ type Ops struct {
 	// Saved reads the saved settings again, for ListNetworks to list a network that is
 	// saved and not running. Unset, only the running networks are listed.
 	Saved func(context.Context) (Settings, error)
+	// Forget saves the settings without network id (an atomic rename), for LeaveNetwork.
+	Forget func(ctx context.Context, id string) error
+	// RevokedPath is the file of network id's revoked invite ids, beside its log, for
+	// RevokeInvite and AdmitMember. Unset, both answer as if no invite were revoked.
+	RevokedPath func(id string) string
 }
 
 // codedError is an error from an Op that names its gRPC code.
@@ -84,7 +91,13 @@ func opError(err error) error {
 }
 
 // WithOps sets the invite and join functions and returns the server.
-func (s *Server) WithOps(o Ops) *Server { s.ops = o; return s }
+func (s *Server) WithOps(o Ops) *Server {
+	s.ops = o
+	if o.RevokedPath != nil {
+		s.revoked = NewRevoked(o.RevokedPath)
+	}
+	return s
+}
 
 // CreateNetwork makes a Personal network on this node.
 func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
@@ -156,6 +169,15 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 	if req.GetGrantTtlSeconds() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "grant_ttl_seconds must not be negative")
 	}
+	if id := req.GetInviteId(); id != "" && s.revoked != nil { // an admit with no invite id is a human act (RFC 0051 S3)
+		revoked, err := s.revoked.Has(req.GetNetwork(), id, time.Now)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "the revoked invites do not read: %v", err)
+		}
+		if revoked {
+			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonInviteRevoked, "the invite was revoked; no peer is admitted under it", nil)
+		}
+	}
 	res, err := s.ops.Admit(ctx, req)
 	if err != nil {
 		return nil, opError(err)
@@ -168,6 +190,35 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 		}
 	}
 	return res, nil
+}
+
+// RevokeInvite makes AdmitMember refuse an admit under an invite id (RFC 0051 section 7).
+// The id is on disk before the call answers. The node stores no invites, so a well-formed id
+// it never saw is recorded and answers OK.
+func (s *Server) RevokeInvite(_ context.Context, req *p2pv1.RevokeInviteRequest) (*p2pv1.RevokeInviteResponse, error) {
+	if s.revoked == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot revoke invites")
+	}
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	defer nd.leave()
+	if !ValidInviteID(req.GetInviteId()) {
+		return nil, protocol.ReasonStatus(codes.InvalidArgument, ReasonInviteUnknown, "invite_id is not an invite id", nil)
+	}
+	var exp time.Time
+	if req.GetExpires() != nil {
+		exp = req.GetExpires().AsTime()
+	}
+	until, err := s.revoked.Add(req.GetNetwork(), req.GetInviteId(), exp, time.Now())
+	switch {
+	case errors.Is(err, ErrRevokedFull):
+		return nil, protocol.ReasonStatus(codes.ResourceExhausted, ReasonRevokedFull, err.Error(), nil)
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "the revoke could not be written: %v", err)
+	}
+	return &p2pv1.RevokeInviteResponse{Until: timestamppb.New(until)}, nil
 }
 
 // PublishLog hands the membership log to the bootstrap peers, or to the targets given.

@@ -460,5 +460,59 @@ pub struct FinishJoinResponse {
     #[prost(bool, tag="3")]
     pub restart_required: bool,
 }
+/// RevokeInviteRequest is the input of RevokeInvite.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeInviteRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The invite id JoinNetwork returned (InviteId).
+    #[prost(string, tag="2")]
+    pub invite_id: ::prost::alloc::string::String,
+    /// The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
+    /// or later than 168 hours from now, it is 168 hours from now.
+    #[prost(message, optional, tag="3")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// RevokeInviteResponse is the output of RevokeInvite.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeInviteResponse {
+    /// The pending join requests the revoke dropped. 0 until the join protocol exists.
+    #[prost(uint32, tag="1")]
+    pub pending_dropped: u32,
+    /// When the node forgets the revoked id.
+    #[prost(message, optional, tag="2")]
+    pub until: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveNetworkRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This node's peer ID in the network (GetSelf, ListNetworks): a mistyped call must not
+    /// delete another network.
+    #[prost(string, tag="2")]
+    pub confirm_peer_id: ::prost::alloc::string::String,
+    /// Leave although this node holds the network's CA key. Needs confirm_ca_fingerprint.
+    #[prost(bool, tag="3")]
+    pub force: bool,
+    /// The network's fingerprint (the log's, `ahto p2p status`), for force.
+    #[prost(string, tag="4")]
+    pub confirm_ca_fingerprint: ::prost::alloc::string::String,
+}
+/// LeaveNetworkResponse is the output of LeaveNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveNetworkResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The files deleted.
+    #[prost(uint32, tag="2")]
+    pub files_removed: u32,
+    /// True when the node could not be stopped without a restart; the files are then kept.
+    #[prost(bool, tag="3")]
+    pub restart_required: bool,
+}
 include!("ahto.p2p.v1.tonic.rs");
 // @@protoc_insertion_point(module)

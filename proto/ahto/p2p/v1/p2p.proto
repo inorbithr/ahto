@@ -107,6 +107,46 @@ service P2PService {
       body: "*"
     };
   }
+  // Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses
+  // an admit under that id. The id goes into a set kept in memory and in a small file of ids
+  // beside the log, written before the call answers; it is dropped at the invite's expiry
+  // (`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite
+  // lives). An id that is well formed and unknown is recorded and answers OK: the node stores
+  // no invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite
+  // entry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a
+  // well-formed invite id; NOT_FOUND for a network this node does not run;
+  // RESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file
+  // cannot be written.
+  rpc RevokeInvite(RevokeInviteRequest) returns (RevokeInviteResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true, idempotent: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/invites/{invite_id}:revoke"
+      body: "*"
+    };
+  }
+  // Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves
+  // the settings without the network, stops the network's node through the reload, then
+  // deletes the key, log and psk files named by the saved settings (never by the request),
+  // each only when it is a regular file, not a link, under the node's data directory. A
+  // repeat call after a crash removes what is left. It does not tell the admin: the admin
+  // revokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the
+  // network. A node that holds the network's CA key is refused unless `force` is set and
+  // `confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made
+  // again. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong
+  // confirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,
+  // reason path_refused, for a file that is a link, a directory or outside the data
+  // directory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node
+  // could not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a
+  // network the settings and the data directory do not hold.
+  rpc LeaveNetwork(LeaveNetworkRequest) returns (LeaveNetworkResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}:leave"
+      body: "*"
+    };
+  }
   // Lists every network this node runs, in config order, with this node's peer ID, the
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
@@ -518,5 +558,47 @@ message FinishJoinResponse {
   // Where the key was written.
   string psk_file = 2;
   // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 3;
+}
+
+// RevokeInviteRequest is the input of RevokeInvite.
+message RevokeInviteRequest {
+  // The network id.
+  string network = 1;
+  // The invite id JoinNetwork returned (InviteId).
+  string invite_id = 2;
+  // The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
+  // or later than 168 hours from now, it is 168 hours from now.
+  google.protobuf.Timestamp expires = 3;
+}
+
+// RevokeInviteResponse is the output of RevokeInvite.
+message RevokeInviteResponse {
+  // The pending join requests the revoke dropped. 0 until the join protocol exists.
+  uint32 pending_dropped = 1;
+  // When the node forgets the revoked id.
+  google.protobuf.Timestamp until = 2;
+}
+
+// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
+message LeaveNetworkRequest {
+  // The network id.
+  string network = 1;
+  // This node's peer ID in the network (GetSelf, ListNetworks): a mistyped call must not
+  // delete another network.
+  string confirm_peer_id = 2;
+  // Leave although this node holds the network's CA key. Needs confirm_ca_fingerprint.
+  bool force = 3;
+  // The network's fingerprint (the log's, `ahto p2p status`), for force.
+  string confirm_ca_fingerprint = 4;
+}
+
+// LeaveNetworkResponse is the output of LeaveNetwork.
+message LeaveNetworkResponse {
+  // The network id.
+  string network = 1;
+  // The files deleted.
+  uint32 files_removed = 2;
+  // True when the node could not be stopped without a restart; the files are then kept.
   bool restart_required = 3;
 }

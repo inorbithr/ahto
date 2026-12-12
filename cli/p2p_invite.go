@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -147,7 +146,7 @@ func createInvite(ctx context.Context, p inviteParams) (inviteResult, error) {
 	}
 	inv := invite.Invite{
 		V:         invite.Version,
-		ID:        rand.Text(),
+		ID:        p2p.NewInviteID(),
 		Network:   n.ID,
 		Genesis:   l.Since(0)[0],
 		Bootstrap: boot,
@@ -349,6 +348,23 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 	})
 }
 
+// forgetNetwork removes network id from p2p.networks in the saved settings file (an atomic
+// rename, as saveNetwork), for LeaveNetwork. A network the file does not hold is an error: it
+// is set in a config file, which the node must edit by hand.
+func forgetNetwork(ctx context.Context, id string) error {
+	_, err := editNetworks(ctx, map[string]any{"id": id}, false, func(list []any) ([]any, error) {
+		next := slices.DeleteFunc(slices.Clone(list), func(it any) bool {
+			m, ok := it.(map[string]any)
+			return ok && m["id"] == id
+		})
+		if len(next) == len(list) {
+			return nil, p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: network %s is not in the saved settings file; remove it from the config by hand", id))
+		}
+		return next, nil
+	})
+	return err
+}
+
 // pinNetworkFingerprint sets the fingerprint of network id, which the saved settings file
 // already holds, so a half join that predates the pin gets one (issue #383).
 func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (string, error) {
@@ -410,6 +426,9 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 	values := map[string]any{"p2p.networks": list}
 	if enable {
 		values["p2p.enabled"] = true
+	} else if len(list) == 0 {
+		// The last network left (forgetNetwork): serve refuses p2p.enabled with no network.
+		values["p2p.enabled"] = false
 	}
 	next, err := config.Edit(old, values, nil)
 	if err != nil {
@@ -514,6 +533,11 @@ func p2pOps(ctx context.Context) p2p.Ops {
 				return p2p.Settings{}, errors.New("p2p: this command cannot reload its config")
 			}
 			return cfg.P2P, err
+		},
+		Forget: func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		RevokedPath: func(id string) string {
+			cfg, _ := config.FromContext[Settings](ctx)
+			return cfg.P2P.RevokedPath(p2p.Network{ID: id})
 		},
 		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
 			res, err := createNetwork(ctx, r.GetNetwork(), r.GetListen())

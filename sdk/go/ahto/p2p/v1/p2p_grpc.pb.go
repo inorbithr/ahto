@@ -36,6 +36,8 @@ const (
 	P2PService_AdmitMember_FullMethodName   = "/ahto.p2p.v1.P2PService/AdmitMember"
 	P2PService_PublishLog_FullMethodName    = "/ahto.p2p.v1.P2PService/PublishLog"
 	P2PService_FinishJoin_FullMethodName    = "/ahto.p2p.v1.P2PService/FinishJoin"
+	P2PService_RevokeInvite_FullMethodName  = "/ahto.p2p.v1.P2PService/RevokeInvite"
+	P2PService_LeaveNetwork_FullMethodName  = "/ahto.p2p.v1.P2PService/LeaveNetwork"
 	P2PService_ListNetworks_FullMethodName  = "/ahto.p2p.v1.P2PService/ListNetworks"
 	P2PService_GetSelf_FullMethodName       = "/ahto.p2p.v1.P2PService/GetSelf"
 	P2PService_ListPeers_FullMethodName     = "/ahto.p2p.v1.P2PService/ListPeers"
@@ -96,6 +98,32 @@ type P2PServiceClient interface {
 	// INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
 	// expired one, or for a network this node has not joined.
 	FinishJoin(ctx context.Context, in *FinishJoinRequest, opts ...grpc.CallOption) (*FinishJoinResponse, error)
+	// Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses
+	// an admit under that id. The id goes into a set kept in memory and in a small file of ids
+	// beside the log, written before the call answers; it is dropped at the invite's expiry
+	// (`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite
+	// lives). An id that is well formed and unknown is recorded and answers OK: the node stores
+	// no invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite
+	// entry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a
+	// well-formed invite id; NOT_FOUND for a network this node does not run;
+	// RESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file
+	// cannot be written.
+	RevokeInvite(ctx context.Context, in *RevokeInviteRequest, opts ...grpc.CallOption) (*RevokeInviteResponse, error)
+	// Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves
+	// the settings without the network, stops the network's node through the reload, then
+	// deletes the key, log and psk files named by the saved settings (never by the request),
+	// each only when it is a regular file, not a link, under the node's data directory. A
+	// repeat call after a crash removes what is left. It does not tell the admin: the admin
+	// revokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the
+	// network. A node that holds the network's CA key is refused unless `force` is set and
+	// `confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made
+	// again. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong
+	// confirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,
+	// reason path_refused, for a file that is a link, a directory or outside the data
+	// directory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node
+	// could not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a
+	// network the settings and the data directory do not hold.
+	LeaveNetwork(ctx context.Context, in *LeaveNetworkRequest, opts ...grpc.CallOption) (*LeaveNetworkResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -193,6 +221,26 @@ func (c *p2PServiceClient) FinishJoin(ctx context.Context, in *FinishJoinRequest
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FinishJoinResponse)
 	err := c.cc.Invoke(ctx, P2PService_FinishJoin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) RevokeInvite(ctx context.Context, in *RevokeInviteRequest, opts ...grpc.CallOption) (*RevokeInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeInviteResponse)
+	err := c.cc.Invoke(ctx, P2PService_RevokeInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) LeaveNetwork(ctx context.Context, in *LeaveNetworkRequest, opts ...grpc.CallOption) (*LeaveNetworkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LeaveNetworkResponse)
+	err := c.cc.Invoke(ctx, P2PService_LeaveNetwork_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -320,6 +368,32 @@ type P2PServiceServer interface {
 	// INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
 	// expired one, or for a network this node has not joined.
 	FinishJoin(context.Context, *FinishJoinRequest) (*FinishJoinResponse, error)
+	// Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses
+	// an admit under that id. The id goes into a set kept in memory and in a small file of ids
+	// beside the log, written before the call answers; it is dropped at the invite's expiry
+	// (`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite
+	// lives). An id that is well formed and unknown is recorded and answers OK: the node stores
+	// no invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite
+	// entry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a
+	// well-formed invite id; NOT_FOUND for a network this node does not run;
+	// RESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file
+	// cannot be written.
+	RevokeInvite(context.Context, *RevokeInviteRequest) (*RevokeInviteResponse, error)
+	// Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves
+	// the settings without the network, stops the network's node through the reload, then
+	// deletes the key, log and psk files named by the saved settings (never by the request),
+	// each only when it is a regular file, not a link, under the node's data directory. A
+	// repeat call after a crash removes what is left. It does not tell the admin: the admin
+	// revokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the
+	// network. A node that holds the network's CA key is refused unless `force` is set and
+	// `confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made
+	// again. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong
+	// confirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,
+	// reason path_refused, for a file that is a link, a directory or outside the data
+	// directory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node
+	// could not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a
+	// network the settings and the data directory do not hold.
+	LeaveNetwork(context.Context, *LeaveNetworkRequest) (*LeaveNetworkResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -380,6 +454,12 @@ func (UnimplementedP2PServiceServer) PublishLog(context.Context, *PublishLogRequ
 }
 func (UnimplementedP2PServiceServer) FinishJoin(context.Context, *FinishJoinRequest) (*FinishJoinResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FinishJoin not implemented")
+}
+func (UnimplementedP2PServiceServer) RevokeInvite(context.Context, *RevokeInviteRequest) (*RevokeInviteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeInvite not implemented")
+}
+func (UnimplementedP2PServiceServer) LeaveNetwork(context.Context, *LeaveNetworkRequest) (*LeaveNetworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LeaveNetwork not implemented")
 }
 func (UnimplementedP2PServiceServer) ListNetworks(context.Context, *ListNetworksRequest) (*ListNetworksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListNetworks not implemented")
@@ -528,6 +608,42 @@ func _P2PService_FinishJoin_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _P2PService_RevokeInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).RevokeInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_RevokeInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).RevokeInvite(ctx, req.(*RevokeInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_LeaveNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LeaveNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).LeaveNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_LeaveNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).LeaveNetwork(ctx, req.(*LeaveNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _P2PService_ListNetworks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListNetworksRequest)
 	if err := dec(in); err != nil {
@@ -659,6 +775,14 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FinishJoin",
 			Handler:    _P2PService_FinishJoin_Handler,
+		},
+		{
+			MethodName: "RevokeInvite",
+			Handler:    _P2PService_RevokeInvite_Handler,
+		},
+		{
+			MethodName: "LeaveNetwork",
+			Handler:    _P2PService_LeaveNetwork_Handler,
 		},
 		{
 			MethodName: "ListNetworks",

@@ -95,10 +95,12 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.P2PService.GetMemberAt` | network.admin | read |
 | `ahto.p2p.v1.P2PService.GetSelf` | network.admin | read |
 | `ahto.p2p.v1.P2PService.JoinNetwork` | network.admin | write |
+| `ahto.p2p.v1.P2PService.LeaveNetwork` | network.admin | write |
 | `ahto.p2p.v1.P2PService.ListMembers` | network.admin | read |
 | `ahto.p2p.v1.P2PService.ListNetworks` | network.admin | read |
 | `ahto.p2p.v1.P2PService.ListPeers` | network.admin | read |
 | `ahto.p2p.v1.P2PService.PublishLog` | network.admin | write |
+| `ahto.p2p.v1.P2PService.RevokeInvite` | network.admin | write |
 | `ahto.p2p.v1.P2PService.WatchPeers` | network.admin | read, stream |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
