@@ -640,7 +640,7 @@ pub struct PublishItemsRequest {
     pub paired_peers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// PublishItemsResponse is the output of PublishItems.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PublishItemsResponse {
     /// The sequence number the update has now.
     #[prost(uint64, tag="1")]
@@ -648,6 +648,19 @@ pub struct PublishItemsResponse {
     /// How many connected phones the update was handed to.
     #[prost(uint32, tag="2")]
     pub phones_reached: u32,
+    /// The rows left out of the update, each with why. Empty when every row was taken.
+    #[prost(message, repeated, tag="3")]
+    pub refused: ::prost::alloc::vec::Vec<RefusedItem>,
+}
+/// RefusedItem is a row PublishItems left out.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RefusedItem {
+    /// The item id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// Why, in snake case: too_large (the row is over 1 KiB).
+    #[prost(string, tag="2")]
+    pub reason: ::prost::alloc::string::String,
 }
 /// WatchLinkRequest is the input of WatchLink.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -766,7 +779,7 @@ pub mod publish_detail_request {
         /// The detail, at most 64 KiB.
         #[prost(message, tag="4")]
         Detail(super::PhoneDetail),
-        /// Why the item cannot be shown (snake case).
+        /// Why the item cannot be shown: any snake case word, at most 64 bytes.
         #[prost(string, tag="5")]
         Refused(::prost::alloc::string::String),
     }
@@ -790,8 +803,11 @@ pub struct ResolveAnswerRequest {
     /// What the app did.
     #[prost(enumeration="PhoneAnswerStatus", tag="4")]
     pub status: i32,
-    /// Why, in snake case: bad_signature, unknown_device, device_revoked, replay, expired,
-    /// clock, hash_changed, already_closed, not_allowed_remotely, too_large, busy, off.
+    /// Why: any snake case word (lower case letters, digits, underscore; at most 64 bytes),
+    /// or empty. The set is open: the app and the gateway add words. In use: bad_signature,
+    /// unknown_device, device_revoked, replay, expired, clock, hash_changed, already_closed,
+    /// not_allowed_remotely, too_large, busy, off, bad_frame, wrong_audience, wrong_network,
+    /// wrong_node, request_mismatch, unknown_item, malformed.
     #[prost(string, tag="5")]
     pub reason: ::prost::alloc::string::String,
 }
@@ -845,8 +861,9 @@ pub struct PhoneItem {
     /// The item id, at most 128 bytes; new for each permission prompt.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
-    /// The app's kind, opaque here: handoff, held_call, workflow_ask, model_request, notice,
-    /// permission_prompt.
+    /// The app's kind. Opaque: the gateway never reads it and the list is the app's, which may
+    /// add kinds at any time (for example handoff, held_call, workflow_ask, notice,
+    /// permission_prompt).
     #[prost(string, tag="2")]
     pub kind: ::prost::alloc::string::String,
     /// now or look.
@@ -864,7 +881,7 @@ pub struct PhoneItem {
     /// One masked line.
     #[prost(string, tag="7")]
     pub line: ::prost::alloc::string::String,
-    /// Since when it waits.
+    /// Since when it waits. A Timestamp: the only times on a row are Timestamps.
     #[prost(message, optional, tag="8")]
     pub since: ::core::option::Option<::prost_types::Timestamp>,
     /// How many it stands for.
@@ -879,7 +896,8 @@ pub struct PhoneItem {
     /// The answers the phone may give.
     #[prost(message, repeated, tag="12")]
     pub answers: ::prost::alloc::vec::Vec<PhoneAnswerOption>,
-    /// True when PhoneDetail can be fetched.
+    /// True when PhoneDetail can be fetched. A detail_get for an item without it is refused
+    /// by the gateway and never reaches the app.
     #[prost(bool, tag="13")]
     pub has_detail: bool,
     /// The machine it waits on.
@@ -908,10 +926,13 @@ pub struct PhoneDetail {
     /// SHA-256 (hex) of canonical.
     #[prost(string, tag="2")]
     pub hash: ::prost::alloc::string::String,
-    /// The exact rendering the phone draws and the hash covers, at most 64 KiB.
+    /// The exact rendering the phone draws and the hash covers, at most 64 KiB. It is the only
+    /// text of a detail: there are no sections or answers beside it (a row's answers are on
+    /// the PhoneItem). The app removes control and bidirectional characters before it hashes.
     #[prost(bytes="vec", tag="3")]
     pub canonical: ::prost::alloc::vec::Vec<u8>,
-    /// When the detail stops being valid, Unix milliseconds.
+    /// When the detail stops being valid, Unix milliseconds (an int64 here and in the signed
+    /// answer; the Timestamps are on PhoneItem and the hello only).
     #[prost(int64, tag="4")]
     pub expires_at: i64,
 }
@@ -933,7 +954,8 @@ pub struct PhoneAnswer {
     /// How it was signed.
     #[prost(enumeration="PhoneSigner", tag="5")]
     pub signer: i32,
-    /// The edited text for an edit_approve, at most 64 KiB.
+    /// The edited text for an edit_approve, at most 64 KiB. It travels here, beside the signed
+    /// message, which covers it by edit_sha256; PhoneDetail never carries it.
     #[prost(bytes="vec", tag="6")]
     pub edit: ::prost::alloc::vec::Vec<u8>,
 }
@@ -988,7 +1010,7 @@ pub struct PhoneAnswerResult {
     /// What happened.
     #[prost(enumeration="PhoneAnswerStatus", tag="2")]
     pub status: i32,
-    /// Why, in snake case.
+    /// Why: any snake case word, or empty (as ResolveAnswerRequest.reason).
     #[prost(string, tag="3")]
     pub reason: ::prost::alloc::string::String,
 }
@@ -1044,7 +1066,7 @@ pub struct PhoneDetailReply {
     /// The detail; unset when refused.
     #[prost(message, optional, tag="2")]
     pub detail: ::core::option::Option<PhoneDetail>,
-    /// Why there is none, in snake case.
+    /// Why there is none: any snake case word.
     #[prost(string, tag="3")]
     pub refused: ::prost::alloc::string::String,
 }
