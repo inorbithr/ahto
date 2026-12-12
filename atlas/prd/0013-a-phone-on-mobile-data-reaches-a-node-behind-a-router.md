@@ -47,3 +47,6 @@ The phone app itself, push notifications, and cross-organization links (RFC 0008
 - 2026-12-12: draft, with RFC 0051. No code.
 - 2026-12-12: RFC 0051 section 7 designs pairing a phone (join requests, no restart, a six digit
   compare code); the phone becomes a member through the same `AdmitMember`, never without an admin.
+- 2026-12-12: RFC 0051 now states the v1 phone flow (admission out of band, before the phone
+  dials; no pairing across a relay) and reorders its steps so step 1 is the first same-relay
+  run: phone on mobile data, a Mac behind a router, switching networks, suspend and resume.
