@@ -13,8 +13,10 @@ test("app.tsx imports no page module statically; each is a lazy() import", () =>
   const src = read("app.tsx");
   for (const p of PAGES) {
     assert.doesNotMatch(src, new RegExp(`^import [^\\n]*from "\\./views/${p}\\.tsx"`, "m"), `${p}.tsx is imported statically`);
-    assert.match(src, new RegExp(`lazy\\(\\(\\) => import\\("\\./views/${p}\\.tsx"\\)`), `${p}.tsx is not lazy`);
+    assert.match(src, new RegExp(`import\\("\\./views/${p}\\.tsx"\\)`), `${p}.tsx is not imported on demand`);
+    assert.match(src, new RegExp(`lazy\\(\\(\\) => load\\("${p}"\\)\\)`), `${p}.tsx is not lazy`);
   }
+  assert.match(src, /first in LOAD\)[^\n]*load\(first/, "the current route's import does not start at module evaluation");
   assert.match(src, /<Suspense fallback=/);
 });
 

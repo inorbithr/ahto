@@ -21,13 +21,29 @@ import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { useRepos } from "./views/code.tsx";
 
 // Each page's code loads when its route is first opened (study 0073, follow-up 2026-12-12), so the entry holds
-// the shell and first paint does not wait for every page. The same lazy() the lenses and the docs use.
-const HomePage = lazy(() => import("./views/home.tsx").then((m) => ({ default: m.HomePage })));
-const FunctionsPage = lazy(() => import("./views/functions.tsx").then((m) => ({ default: m.FunctionsPage })));
-const DebuggerPage = lazy(() => import("./views/debugger.tsx").then((m) => ({ default: m.DebuggerPage })));
-const TasksPage = lazy(() => import("./views/tasks.tsx").then((m) => ({ default: m.TasksPage })));
-const NetworksPage = lazy(() => import("./views/networks.tsx").then((m) => ({ default: m.NetworksPage })));
-const SettingsPage = lazy(() => import("./views/settings.tsx").then((m) => ({ default: m.SettingsPage })));
+// the shell and first paint does not wait for every page. The same lazy() the lenses and the docs use. Each
+// import() runs once, here: the current route's starts at module evaluation, so its chunk downloads while the
+// entry runs and React renders, and lazy() reuses that promise instead of asking again.
+const LOAD = {
+  home: () => import("./views/home.tsx").then((m) => ({ default: m.HomePage })),
+  functions: () => import("./views/functions.tsx").then((m) => ({ default: m.FunctionsPage })),
+  debugger: () => import("./views/debugger.tsx").then((m) => ({ default: m.DebuggerPage })),
+  tasks: () => import("./views/tasks.tsx").then((m) => ({ default: m.TasksPage })),
+  networks: () => import("./views/networks.tsx").then((m) => ({ default: m.NetworksPage })),
+  settings: () => import("./views/settings.tsx").then((m) => ({ default: m.SettingsPage })),
+};
+const started: Partial<Record<keyof typeof LOAD, ReturnType<(typeof LOAD)[keyof typeof LOAD]>>> = {};
+const load = <K extends keyof typeof LOAD>(id: K) => ((started[id] ??= LOAD[id]()) as ReturnType<(typeof LOAD)[K]>);
+const HomePage = lazy(() => load("home"));
+const FunctionsPage = lazy(() => load("functions"));
+const DebuggerPage = lazy(() => load("debugger"));
+const TasksPage = lazy(() => load("tasks"));
+const NetworksPage = lazy(() => load("networks"));
+const SettingsPage = lazy(() => load("settings"));
+if (location.pathname === "/") {
+  const first = location.hash.replace(/^#\/?/, "").split(/[/?#]/)[0] || "home";
+  if (first in LOAD) void load(first as keyof typeof LOAD);
+}
 
 /** `#/settings?pane=about` is { page: "settings", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
  *  rest: "a/blob/b/c.go#L3" }: the page is the first segment, and an anchor (after a second `#`) stays on

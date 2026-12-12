@@ -195,3 +195,15 @@ Same method as the follow-up above (built app, 390x844, 4x CPU, Fast-3G-like net
 | debugger | 62 | 63 | 625 | 537 | 506 | 418 | 4728 | 1396 | 4728 | 4904 | 0 | 56 | 6.01 | 5.98 | 40 | 44 |
 
 Reading it. FCP falls from about 4.75 s to 1.39 s on every app route; Docs API was already pre-rendered (1.44 s) and stays. JS on the wire falls 78 to 136 KB per route. Not better: LCP on Home (4776 to 5352) and Functions, Settings and Debugger (flat to +170) because the page's own code now loads after the shell paints, one round trip later; requests rise by 5 on Home and Docs (the page chunks). TBT reads 55 to 66 where it was 0: FCP now comes before the long tasks, and TBT counts only tasks after FCP, so it is the same work counted from an earlier point, not new work. Heap and commits are flat within noise (Settings and Debugger +4 commits for the Suspense step).
+
+Second pass (commit "start the current page's code with the entry"): `app.tsx` keeps each page's `import()` in one table (`LOAD`), `lazy()` reuses it, and the current route's import starts at module evaluation, so the page's chunk downloads while the entry runs and React renders. Same method, median of 3, FCP and LCP in ms (after = lazy routes, after-2 = with the early import).
+
+| Route | FCP before | after | after-2 | LCP before | after | after-2 | TBT after-2 |
+|---|---|---|---|---|---|---|---|
+| home | 4776 | 1388 | 1384 | 4776 | 5352 | 5456 | 72 |
+| functions | 4732 | 1388 | 1392 | 4732 | 4772 | 4416 | 72 |
+| settings | 4772 | 1388 | 1396 | 4772 | 4780 | 4404 | 68 |
+| debugger | 4728 | 1396 | 1392 | 4728 | 4904 | 4324 | 62 |
+| lake | 4728 | 1388 | 1384 | 5004 | 4296 | 4292 | 56 |
+
+Functions, Settings and Debugger LCP now beat the old build by 300 to 400 ms; FCP did not move. Home LCP did not improve (5456, within noise of 5352) and stays 680 ms above the old build: Home's chunk pulls seven more chunks (search, agents, tasks, security advisories and others), and on this 200 KB/s link they, not the request order, set the time. Tried and not kept: a `modulepreload` of Home's chunk and its imports in `index.html` took Home LCP to 5012 but FCP from 1384 to 2032, because the preloads share the link with the entry. Left open: split what Home imports so its first screen needs fewer chunks.
