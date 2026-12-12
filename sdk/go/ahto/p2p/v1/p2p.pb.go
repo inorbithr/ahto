@@ -76,7 +76,8 @@ func (*ListNetworksRequest) Descriptor() ([]byte, []int) {
 // ListNetworksResponse is the output of ListNetworks.
 type ListNetworksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The networks, in config order.
+	// The networks the node runs, in config order, then the ones the saved settings hold
+	// that no node runs (restart_required).
 	Networks      []*Network `protobuf:"bytes,1,rep,name=networks,proto3" json:"networks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -143,9 +144,13 @@ type Network struct {
 	Connected uint32 `protobuf:"varint,9,opt,name=connected,proto3" json:"connected,omitempty"`
 	// What this node shares with the network. Empty means nothing. Removing an entry stops
 	// new reads and runs; it does not recall what members already fetched.
-	Shares        []*Share `protobuf:"bytes,10,rep,name=shares,proto3" json:"shares,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Shares []*Share `protobuf:"bytes,10,rep,name=shares,proto3" json:"shares,omitempty"`
+	// True for a network the saved settings hold and no node runs: it starts at the next
+	// restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
+	// for a running network.
+	RestartRequired bool `protobuf:"varint,11,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Network) Reset() {
@@ -246,6 +251,13 @@ func (x *Network) GetShares() []*Share {
 		return x.Shares
 	}
 	return nil
+}
+
+func (x *Network) GetRestartRequired() bool {
+	if x != nil {
+		return x.RestartRequired
+	}
+	return false
 }
 
 // Share is one entry of a network's share list.
@@ -2129,7 +2141,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x15ahto/p2p/v1/p2p.proto\x12\vahto.p2p.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n" +
 	"\x13ListNetworksRequest\"H\n" +
 	"\x14ListNetworksResponse\x120\n" +
-	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\x9e\x02\n" +
+	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\xc9\x02\n" +
 	"\aNetwork\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
 	"\tadmission\x18\x02 \x01(\tR\tadmission\x12\x0e\n" +
@@ -2141,7 +2153,8 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\amembers\x18\b \x01(\rR\amembers\x12\x1c\n" +
 	"\tconnected\x18\t \x01(\rR\tconnected\x12*\n" +
 	"\x06shares\x18\n" +
-	" \x03(\v2\x12.ahto.p2p.v1.ShareR\x06shares\"3\n" +
+	" \x03(\v2\x12.ahto.p2p.v1.ShareR\x06shares\x12)\n" +
+	"\x10restart_required\x18\v \x01(\bR\x0frestartRequired\"3\n" +
 	"\x05Share\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06access\x18\x02 \x01(\tR\x06access\"*\n" +
