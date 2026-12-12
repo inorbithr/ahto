@@ -172,3 +172,47 @@ Same method as section 2 (mobile profile, medians of runs), served from the buil
 Method: the built app, 390x844, 4x CPU slowdown, Fast-3G-like network, median of 3 runs, a local capped gateway with a tiny lake of 3 small repositories, no public demo traffic. Units: requests and KB are API calls to the gateway, FCP and TBT in ms, heap in MB after GC. Home → Functions → Home still showed the lake (3 repositories, "lake in sync") before and after.
 
 Reading it. Every route except Home, Repo tree and Blob sent 15 fewer requests and 17 to 18 KB less (Docs 760 to 743 KB). Home is unchanged because it shows the lake; Repo tree and Blob never started the read. Lake here is the `/code` picker, which lists repositories and does not need the lake numbers, so it no longer reads them. Settings dropped too because its landing pane does not mount the lake pane; opening that pane reads the lake on purpose (`settings.tsx:500`). First contentful paint (about 4.7 s on every route but Docs API) did not move beyond run noise of 50 ms, so this change saves requests and bytes, not first paint; that is the lazy routes follow-up. Slower or higher, stated plainly: Docs API TBT rose from 140 to 179 ms (3 runs, about 40 ms spread, no code path of this change runs there), and Functions React commits rose from 78 to 89. History commits fell from 52 to 16. With a lake of 3 small repositories the saving is 15 requests per route; the audit's 41 to 80 requests and about 2.2 MB came from a larger lake, where the saving is larger.
+
+## Follow-up 2026-12-12: lazy routes and first paint
+
+Finding 4 and 5 of this study (one entry for every page; a blank first paint). Built on the PR 1 branch. `app.tsx` loads Home, Functions, Debugger, Tasks, Networks and Settings with `lazy()` (the same `lazy` the lenses and the docs use) inside a `Suspense` whose fallback is an empty page-colored block; the ⌘K search dialog is lazy in both shells (`views/lake.tsx`, `views/workbench.tsx`), because it pulled the agent picker, the security reads, the lenses and the City view into the entry; `index.html` carries the top bar's wordmark inside `#root`, so the first paint is the frame, and `seo.ts` `withBody` now replaces that shell with a docs page's body. `modulepreload` was not added: the entry is a `<script type="module">` in the head, which the browser already fetches at once, and the only other chunks are loaded by the page that needs them. The workbench and the lake shell stay in the entry: the shell draws with them (`lake.tsx` imports `workbench.tsx`).
+
+Entry chunk (`index-*.js`): raw 1,544,036 to 940,903 bytes, gzip -9 463,520 to 302,088, brotli 373,828 to 251,955.
+
+Same method as the follow-up above (built app, 390x844, 4x CPU, Fast-3G-like network, median of 3, local capped gateway, 3 small repositories). Requests and KB are all requests (app and API), JS KB is the JS wire bytes, times in ms, heap MB after GC.
+
+| Route | Req before | after | KB before | after | JS KB before | after | FCP before | after | LCP before | after | TBT before | after | Heap MB before | after | Commits before | after |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| home | 68 | 80 | 641 | 564 | 411 | 333 | 4776 | 1388 | 4776 | 5352 | 0 | 55 | 6.81 | 6.70 | 73 | 77 |
+| lake | 41 | 41 | 529 | 392 | 411 | 275 | 4728 | 1388 | 5004 | 4296 | 0 | 62 | 5.36 | 5.02 | 22 | 23 |
+| tree | 40 | 40 | 526 | 390 | 411 | 275 | 4744 | 1384 | 5336 | 4616 | 0 | 56 | 5.06 | 4.70 | 17 | 17 |
+| blob | 40 | 40 | 526 | 390 | 411 | 275 | 4752 | 1392 | 5368 | 4648 | 0 | 66 | 5.04 | 4.67 | 17 | 17 |
+| functions | 76 | 81 | 601 | 501 | 411 | 311 | 4732 | 1388 | 4732 | 4772 | 0 | 60 | 5.59 | 5.41 | 77 | 80 |
+| history | 40 | 40 | 526 | 389 | 411 | 275 | 4732 | 1392 | 5340 | 4628 | 0 | 54 | 4.91 | 4.58 | 16 | 16 |
+| docs | 47 | 52 | 1425 | 1309 | 660 | 544 | 4740 | 1396 | 4752 | 4036 | 0 | 59 | 7.79 | 7.51 | 23 | 23 |
+| docsapi | 44 | 49 | 1343 | 1228 | 557 | 442 | 1444 | 1456 | 1444 | 1456 | 123 | 96 | 8.04 | 7.76 | 22 | 22 |
+| settings | 43 | 48 | 681 | 575 | 505 | 398 | 4772 | 1388 | 4772 | 4780 | 0 | 59 | 6.26 | 6.09 | 18 | 22 |
+| debugger | 62 | 63 | 625 | 537 | 506 | 418 | 4728 | 1396 | 4728 | 4904 | 0 | 56 | 6.01 | 5.98 | 40 | 44 |
+
+Reading it. FCP falls from about 4.75 s to 1.39 s on every app route; Docs API was already pre-rendered (1.44 s) and stays. JS on the wire falls 78 to 136 KB per route. Not better: LCP on Home (4776 to 5352) and Functions, Settings and Debugger (flat to +170) because the page's own code now loads after the shell paints, one round trip later; requests rise by 5 on Home and Docs (the page chunks). TBT reads 55 to 66 where it was 0: FCP now comes before the long tasks, and TBT counts only tasks after FCP, so it is the same work counted from an earlier point, not new work. Heap and commits are flat within noise (Settings and Debugger +4 commits for the Suspense step).
+
+Second pass (commit "start the current page's code with the entry"): `app.tsx` keeps each page's `import()` in one table (`LOAD`), `lazy()` reuses it, and the current route's import starts at module evaluation, so the page's chunk downloads while the entry runs and React renders. Final numbers, a fresh run of both builds on all ten routes (median of 3, same method; main is the PR 1 base; entry chunk of the branch: raw 941,201, gzip 302,190, brotli 251,998). Long tasks are counted over the whole load from navigation start (`PerformanceObserver`, `longtask`, `buffered: true`); TBT counts only those after FCP.
+
+| Route | FCP main | branch | LCP main | branch | TBT main | branch | Long-task ms main | branch | Long tasks main | branch |
+|---|---|---|---|---|---|---|---|---|---|---|
+| home | 4752 | 1396 | 4752 | 5448 | 0 | 72 | 128 | 122 | 1 | 1 |
+| lake | 4724 | 1392 | 5000 | 4296 | 0 | 65 | 143 | 115 | 1 | 1 |
+| tree | 4756 | 1392 | 5344 | 4640 | 0 | 64 | 128 | 114 | 1 | 1 |
+| blob | 4748 | 1396 | 5368 | 4660 | 0 | 74 | 205 | 174 | 2 | 2 |
+| functions | 4760 | 1392 | 4760 | 4412 | 0 | 73 | 141 | 123 | 1 | 1 |
+| history | 4736 | 1396 | 5332 | 4644 | 0 | 66 | 134 | 116 | 1 | 1 |
+| docs | 4740 | 1392 | 4736 | 4020 | 0 | 62 | 143 | 112 | 1 | 1 |
+| docsapi | 1464 | 1448 | 1464 | 1448 | 133 | 98 | 233 | 198 | 2 | 2 |
+| settings | 4804 | 1388 | 4804 | 4404 | 0 | 66 | 228 | 116 | 2 | 1 |
+| debugger | 4736 | 1388 | 4736 | 4324 | 0 | 62 | 136 | 112 | 1 | 1 |
+
+Docs LCP is the median of runs under 10 s: a late LCP candidate (32 to 88 s) appeared in 3 of 6 runs on main and 1 of 3 on the branch.
+
+Reading it. FCP falls from about 4.75 s to about 1.39 s on every app route. Every route but Home has an LCP equal to or 340 to 700 ms better than main. Home regresses: 4752 to 5448 ms (+696). TBT reads 62 to 74 where it was 0 only because FCP now comes before the long tasks; the whole-load long-task time is the same or lower (for example Home 128 to 122 ms in 1 task, Settings 228 to 116 ms), so no work was added.
+
+Home's chunk statically pulls seven more chunks (search, agents, tasks, security advisories, home layout and two icon chunks) and on this 200 KB/s link their bytes and request count set the time. Tried and not kept: (a) a `modulepreload` of Home's chunk and its imports took Home LCP to about 5.0 s but FCP from 1.38 to 2.03 s, because the preloads share the link with the entry; (b) grouping those chunks into one with the build's chunk groups (`rolldownOptions.output.advancedChunks`) made the entry import a 750 KB chunk, since shared dependencies were pulled in, and was reverted unmeasured. None of the seven chunks is Home-only (agents, home layout, search, tasks and the security advisories are also used by Settings, Tasks, Security and the search dialog), so a config-only grouping cannot help. Open: Home's first screen needs fewer chunks, together with the authors count; target Home LCP at or below main's on the same setup.

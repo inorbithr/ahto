@@ -163,11 +163,12 @@ export function withHead(html: string, h: Head): string {
   return html.slice(0, a) + headHtml(h) + html.slice(b + SEO_END.length);
 }
 
-/** `html` with `body` inside its empty `#root`. The app draws over it when it starts (main.tsx). */
+/** `html` with `body` inside its `#root`, in place of the app's shell bar (index.html), which holds no <div>. The
+ *  app draws over it when it starts (main.tsx). */
 export function withBody(html: string, body: string): string {
-  const root = '<div id="root"></div>';
-  if (!html.includes(root)) throw new Error(`index.html: no ${root}`);
-  return html.replace(root, `<div id="root">${body}</div>`);
+  const root = /<div id="root">(?:(?!<\/?div)[\s\S])*<\/div>/;
+  if (!root.test(html)) throw new Error('index.html: no <div id="root">');
+  return html.replace(root, () => `<div id="root">${body}</div>`);
 }
 
 // ── The page a crawler reads ────────────────────────────────────────────────

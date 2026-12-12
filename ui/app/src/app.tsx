@@ -8,7 +8,7 @@
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { AhtoLogo, HomeLink } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
@@ -17,14 +17,33 @@ import { ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { DocsLink, TopMenu } from "./top-menu.tsx";
 import { LakeShell, LensAtLake } from "./views/lake.tsx";
-import { useRepos } from "./views/code.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
-import { DebuggerPage } from "./views/debugger.tsx";
-import { FunctionsPage } from "./views/functions.tsx";
-import { NetworksPage } from "./views/networks.tsx";
-import { HomePage } from "./views/home.tsx";
-import { SettingsPage } from "./views/settings.tsx";
-import { TasksPage } from "./views/tasks.tsx";
+import { useRepos } from "./views/code.tsx";
+
+// Each page's code loads when its route is first opened (study 0073, follow-up 2026-12-12), so the entry holds
+// the shell and first paint does not wait for every page. The same lazy() the lenses and the docs use. Each
+// import() runs once, here: the current route's starts at module evaluation, so its chunk downloads while the
+// entry runs and React renders, and lazy() reuses that promise instead of asking again.
+const LOAD = {
+  home: () => import("./views/home.tsx").then((m) => ({ default: m.HomePage })),
+  functions: () => import("./views/functions.tsx").then((m) => ({ default: m.FunctionsPage })),
+  debugger: () => import("./views/debugger.tsx").then((m) => ({ default: m.DebuggerPage })),
+  tasks: () => import("./views/tasks.tsx").then((m) => ({ default: m.TasksPage })),
+  networks: () => import("./views/networks.tsx").then((m) => ({ default: m.NetworksPage })),
+  settings: () => import("./views/settings.tsx").then((m) => ({ default: m.SettingsPage })),
+};
+const started: Partial<Record<keyof typeof LOAD, ReturnType<(typeof LOAD)[keyof typeof LOAD]>>> = {};
+const load = <K extends keyof typeof LOAD>(id: K) => ((started[id] ??= LOAD[id]()) as ReturnType<(typeof LOAD)[K]>);
+const HomePage = lazy(() => load("home"));
+const FunctionsPage = lazy(() => load("functions"));
+const DebuggerPage = lazy(() => load("debugger"));
+const TasksPage = lazy(() => load("tasks"));
+const NetworksPage = lazy(() => load("networks"));
+const SettingsPage = lazy(() => load("settings"));
+if (location.pathname === "/") {
+  const first = location.hash.replace(/^#\/?/, "").split(/[/?#]/)[0] || "home";
+  if (first in LOAD) void load(first as keyof typeof LOAD);
+}
 
 /** `#/settings?pane=about` is { page: "settings", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
  *  rest: "a/blob/b/c.go#L3" }: the page is the first segment, and an anchor (after a second `#`) stays on
@@ -175,7 +194,7 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
     docsPage
   ) : (
     <PageBoundary key={page} at={route.rest.split("#")[0]}>
-      {def.render({ params, rest: route.rest })}
+      <Suspense fallback={<div className="bg-background h-full" />}>{def.render({ params, rest: route.rest })}</Suspense>
     </PageBoundary>
   );
   const body = fit === "full" ? <div className="h-full">{content}</div> : content;

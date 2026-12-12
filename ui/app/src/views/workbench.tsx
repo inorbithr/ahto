@@ -133,12 +133,13 @@ import {
   type UpkeepState,
 } from "../workbench-data.ts";
 import { CodePage, linesText, useRepos, useSourceLoad } from "./code.tsx";
-import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
 import { debugOff, listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
 import { useNotifications } from "../notifications.tsx";
 import { LineBlame } from "./selection-bar.tsx";
 
+// The ⌘K search loads when first opened: it pulls the agent picker and the security reads into the shell otherwise.
+export const SearchDialog = lazy(() => import("./search.tsx").then((m) => ({ default: m.SearchDialog })));
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
 const LakeRepos = lazy(() => import("./lake.tsx").then((m) => ({ default: m.LakeRepos })));
@@ -431,7 +432,11 @@ function Workbench({
         )
       }
       status={<StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />}
-      overlay={keys.finding && commit ? <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} /> : null}
+      overlay={keys.finding && commit ? (
+          <Suspense fallback={null}>
+            <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} />
+          </Suspense>
+        ) : null}
       mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
     >
       {blob ? (
