@@ -1290,3 +1290,11 @@ Pending the owner's answers at the top. Nothing is built.
   already out of the settings cannot be found again (follow-up: record the paths). A network set
   in a config file rather than the saved file is refused by the settings writer, as `CreateNetwork`
   is.
+
+Shared files (review change, 2026-12-12): two networks may name one `psk_file` or `key_file`
+(a gateway set up so before this change must still start), so `Validate` does not refuse it;
+`Settings.SharedFiles` names each one and the gateway logs one warning at start. `LeaveNetwork`
+keeps a file another saved network also names: it is left out of the delete plan, the other
+files are deleted, and one log line per kept file says the kind, the name and the network that
+names it (the response has no field for it; adding one would change the proto). `path_refused`
+stays for a path outside the data directory, a link and a non-regular file.

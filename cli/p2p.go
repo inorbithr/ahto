@@ -126,6 +126,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	if !s.Enabled {
 		return nil
 	}
+	for _, w := range s.SharedFiles() {
+		log.Warn().Str("shared", w).Msg("p2p: two networks name one file; leaving one of them keeps it")
+	}
 	byID := make(map[string]runningNode, len(r.run))
 	for _, rn := range r.run {
 		byID[rn.id] = rn

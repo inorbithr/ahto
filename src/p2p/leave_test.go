@@ -269,41 +269,61 @@ func (e *leaveEnv) addBeta(mutate func(b *Network)) {
 	e.s.Networks = append(e.s.Networks, b)
 }
 
-// No leave deletes a file another network keeps: a key_file or psk_file two networks share,
-// a key_file that names another network's log, and a default-named leftover key another
-// network points at are all refused, and nothing is changed or deleted.
-func TestLeaveNetworkRefusesFilesAnotherNetworkKeeps(t *testing.T) {
+// No leave deletes a file another network keeps, and none fails for it: a key_file or
+// psk_file two networks share, a key_file that names another network's log, and a
+// default-named leftover key another network points at are kept, the rest is deleted.
+func TestLeaveNetworkKeepsFilesAnotherNetworkKeeps(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		setup  func(e *leaveEnv)
 		shared func(e *leaveEnv) string // the file the other network keeps
+		kind   string
 	}{
-		{"shared key_file", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.KeyFile = "acme.key" }) }, func(e *leaveEnv) string { return e.s.KeyPath(e.n) }},
-		{"shared psk_file", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.PSKFile = "acme.psk" }) }, func(e *leaveEnv) string { return e.s.PSKPath(e.n) }},
-		{"key_file names another network's log", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.KeyFile = "acme.members" }) }, func(e *leaveEnv) string { return e.s.LogPath(e.n) }},
+		{"shared key_file", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.KeyFile = "acme.key" }) }, func(e *leaveEnv) string { return e.s.KeyPath(e.n) }, "key"},
+		{"shared psk_file", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.PSKFile = "acme.psk" }) }, func(e *leaveEnv) string { return e.s.PSKPath(e.n) }, "psk"},
+		{"key_file names another network's log", func(e *leaveEnv) { e.addBeta(func(b *Network) { b.KeyFile = "acme.members" }) }, func(e *leaveEnv) string { return e.s.LogPath(e.n) }, "log"},
 		{"leftover default-named key another network points at", func(e *leaveEnv) {
 			e.addBeta(func(b *Network) { b.KeyFile = "acme.key" })
 			e.s.Networks = slices.DeleteFunc(e.s.Networks, func(n Network) bool { return n.ID == "acme" }) // acme is a leftover
-		}, func(e *leaveEnv) string { return e.s.KeyPath(e.n) }},
+		}, func(e *leaveEnv) string { return e.s.KeyPath(e.n) }, "key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newLeaveEnv(t)
 			tc.setup(e)
-			_, err := e.leave(e.pid, false, "")
-			if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonPathRefused || len(e.events) != 0 {
-				t.Fatalf("got %v (%s), events %v", err, protocol.Reason(err), e.events)
+			shared := tc.shared(e)
+			own := []string{e.s.KeyPath(e.n), e.s.LogPath(e.n), e.s.PSKPath(e.n), e.s.RevokedPath(e.n)}
+			res, err := e.leave(e.pid, false, "")
+			if err != nil {
+				t.Fatalf("leave: %v", err)
 			}
-			for _, f := range []string{tc.shared(e), e.s.KeyPath(e.n), e.s.LogPath(e.n), e.s.PSKPath(e.n), e.s.RevokedPath(e.n)} {
-				if !e.exists(f) {
-					t.Errorf("%s was deleted by a refused call", filepath.Base(f))
+			if !e.exists(shared) {
+				t.Fatalf("the shared %s file was deleted", tc.kind)
+			}
+			if res.FilesRemoved == 0 {
+				t.Fatal("nothing else was deleted")
+			}
+			for _, f := range own {
+				if f == e.s.PSKPath(e.n) && strings.HasPrefix(tc.name, "leftover") {
+					continue // a leftover names no psk: its psk is not found by default name
 				}
+				if f != shared && e.exists(f) {
+					t.Errorf("%s was not deleted", filepath.Base(f))
+				}
+			}
+			if tc.kind == "key" { // the other network still loads the key it names
+				if _, _, err := LoadKey(shared, false); err != nil {
+					t.Fatalf("the other network's key: %v", err)
+				}
+			}
+			if _, err := e.s.Network("beta"); err != nil {
+				t.Fatalf("beta left the settings: %v", err)
 			}
 		})
 	}
 }
 
-// Settings that make two networks keep one file are a Validate error, named by field.
-func TestValidateRefusesSharedNetworkFiles(t *testing.T) {
+// Settings that make two networks name one file still validate; SharedFiles names each.
+func TestValidateAllowsSharedNetworkFiles(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		b          Network
@@ -317,13 +337,15 @@ func TestValidateRefusesSharedNetworkFiles(t *testing.T) {
 			a := Network{ID: "acme", PSKFile: "acme.psk", Listen: []string{"/ip4/127.0.0.1/tcp/0"}}
 			tc.b.Listen = []string{"/ip4/127.0.0.1/tcp/0"}
 			s.Networks = []Network{a, tc.b}
-			err := s.Validate()
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Validate = %v, want it to name %s", err, tc.want)
+			if err := s.Validate(); err != nil {
+				t.Fatalf("Validate = %v, want none", err)
+			}
+			if w := s.SharedFiles(); len(w) != 1 || !strings.Contains(w[0], tc.want) {
+				t.Fatalf("SharedFiles = %v, want one naming %s", w, tc.want)
 			}
 			s.Networks[1] = Network{ID: "beta", Listen: tc.b.Listen}
-			if err := s.Validate(); err != nil {
-				t.Fatalf("separate files: %v", err)
+			if w := s.SharedFiles(); len(w) != 0 {
+				t.Fatalf("separate files: %v", w)
 			}
 		})
 	}

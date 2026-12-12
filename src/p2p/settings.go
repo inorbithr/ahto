@@ -426,8 +426,8 @@ func (s Settings) file(f string) string {
 type NetworkFile struct{ Kind, Path string }
 
 // Files is the files network n keeps, by the names the settings give: the key, the log, the
-// pre-shared key (when it has one), the CA key and the revoked invite ids. Two networks must
-// not share one (Validate), and leaving a network deletes only these (LeaveNetwork).
+// pre-shared key (when it has one), the CA key and the revoked invite ids. Leaving a network
+// deletes only these, and keeps one another network names too (LeaveNetwork, SharedFiles).
 func (s Settings) Files(n Network) []NetworkFile {
 	var out []NetworkFile
 	for _, f := range []NetworkFile{
@@ -441,6 +441,29 @@ func (s Settings) Files(n Network) []NetworkFile {
 			f.Path = abs
 		}
 		out = append(out, NetworkFile{f.Kind, filepath.Clean(f.Path)})
+	}
+	return out
+}
+
+// SharedFiles lists the files that two networks name, one text each ("networks[1].psk_file:
+// <path> is also the psk file of networks[0]"). It is a warning, not a Validate error: a
+// gateway that shared a psk_file or key_file before must keep starting. Leaving one of the
+// networks keeps the shared file.
+func (s Settings) SharedFiles() []string {
+	var out []string
+	owners := map[string]int{}
+	for i, n := range s.Networks {
+		for _, kp := range s.Files(n) {
+			if o, ok := owners[kp.Path]; !ok {
+				owners[kp.Path] = i
+			} else if o != i {
+				field := "key_file"
+				if kp.Kind == "psk" {
+					field = "psk_file"
+				}
+				out = append(out, fmt.Sprintf("networks[%d].%s: %s is also the %s file of networks[%d]", i, field, kp.Path, kp.Kind, o))
+			}
+		}
 	}
 	return out
 }
@@ -524,7 +547,6 @@ func (s Settings) Validate() error {
 	seen := map[string]bool{}
 	addrs := map[string]string{}
 	members := 0
-	owners := map[string]int{} // cleaned file path -> index of the network that keeps it
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
 		nquic := quic
@@ -577,19 +599,6 @@ func (s Settings) Validate() error {
 			bad(f+".id", "%q is listed twice", n.ID)
 		}
 		seen[n.ID] = true
-		// No file is two networks': a shared key_file or psk_file, or a key_file named like
-		// another network's log, would let leaving one destroy the other's identity or psk.
-		for _, kp := range s.Files(n) {
-			if o, ok := owners[kp.Path]; ok && o != i {
-				field := f + ".key_file"
-				if kp.Kind == "psk" {
-					field = f + ".psk_file"
-				}
-				bad(field, "%s is also the %s file of networks[%d]; each network keeps its own files", kp.Path, kp.Kind, o)
-			} else {
-				owners[kp.Path] = i
-			}
-		}
 		switch n.Admit() {
 		case AdmitList:
 		case AdmitMembers:
