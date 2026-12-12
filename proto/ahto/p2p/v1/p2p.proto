@@ -516,6 +516,10 @@ message AdmitMemberRequest {
   string grant_key = 7;
   // How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
   int64 grant_ttl_seconds = 8;
+  // The phone's answer key the admin saw in the join request (RFC 0052), X9.63 uncompressed,
+  // base64url. Optional. AdmitMember refuses with reason signing_key_changed when the pending
+  // request of peer_id now holds another key, or none.
+  string signing_key = 9;
 }
 
 // AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
@@ -653,6 +657,11 @@ message JoinRequest {
   google.protobuf.Timestamp received = 6;
   // When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
   google.protobuf.Timestamp expires = 7;
+  // The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
+  // a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
+  string signing_key = 8;
+  // The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
+  string key_id = 9;
 }
 
 // ListJoinRequestsRequest is the input of ListJoinRequests.

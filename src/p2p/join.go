@@ -1,7 +1,9 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
+	"crypto"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +23,8 @@ import (
 // Proto(network, "join"), served by a node that holds the CA key. One exchange of frames
 // (NextFrame framing, a status byte first in every answer):
 //
-//	joiner -> admin  first: frame{ invite text, name, kind (1 byte), commit (32 bytes) }, each a frame
+//	joiner -> admin  first: frame{ invite text, name, kind (1 byte), commit (32 bytes),
+//	                 signing_key (0 or 65 bytes), proof (0 or 64 bytes) }, each a frame
 //	admin  -> joiner 0 || Na   or   1 || reason
 //	joiner -> admin  Nj (32 bytes)
 //	admin  -> joiner 0         or   1 || reason
@@ -106,7 +109,7 @@ func (nd *Node) handleJoin(st network.Stream) {
 	defer nd.pair.finish(pc)
 	_ = st.SetReadDeadline(time.Now().Add(PairingFirstMessage))
 	lr := io.LimitReader(st, JoinReadLimit)
-	err := nd.joinExchange(st, lr, from)
+	err := nd.joinExchange(st, lr, from, ipKey(pc.conn.RemoteMultiaddr()))
 	var ref joinRefusal
 	if errors.As(err, &ref) {
 		_ = writeStatus(st, 1, []byte(ref))
@@ -121,11 +124,15 @@ func (nd *Node) handleJoin(st network.Stream) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(st, 1))
 }
 
-// joinExchange runs the exchange after the stream is accepted; r reads at most JoinReadLimit.
-func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID) error {
+// joinExchange runs the exchange after the stream is accepted; r reads at most JoinReadLimit;
+// ip is the remote address's bucket key (nil when it is not IP based).
+func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []byte) error {
 	msg, err := ReadFrame(r, JoinReadLimit)
 	if err != nil {
 		return err
+	}
+	if !nd.pair.lim.announceAllowed(from, nd.pair.lim.now()) { // one announce per peer per 10 s
+		return joinRefusal(ReasonJoinRateLimited)
 	}
 	_ = w.SetDeadline(time.Now().Add(PairingLife))
 	text, rest, err := NextFrame(msg, JoinReadLimit)
@@ -141,14 +148,33 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID) error 
 		return joinRefusal(ReasonJoinFrameRefused)
 	}
 	commit, rest, err := NextFrame(rest, paircode.CommitLen)
-	if err != nil || len(commit) != paircode.CommitLen || len(rest) != 0 {
+	if err != nil || len(commit) != paircode.CommitLen {
 		return joinRefusal(ReasonCommitMismatch)
+	}
+	skey, rest, err := NextFrame(rest, SigningKeyLen)
+	if err != nil || !ValidSigningKeyShape(skey) {
+		return joinRefusal(ReasonSigningKeyInvalid)
+	}
+	proof, rest, err := NextFrame(rest, SigningProofLen)
+	if err != nil || len(rest) != 0 {
+		return joinRefusal(ReasonSigningProofInvalid)
 	}
 	if !ValidJoinName(string(name)) {
 		return joinRefusal(ReasonJoinNameRefused)
 	}
+	if !nd.pair.lim.checksOpen(ip, nd.pair.lim.now()) { // failed checks are spent: no Ed25519 verify
+		return joinRefusal(ReasonJoinRateLimited)
+	}
 	info, err := nd.checkInvite(string(text))
 	if err != nil {
+		var ref joinRefusal
+		if errors.As(err, &ref) {
+			nd.pair.lim.checkFailed(ip, nd.pair.lim.now())
+		}
+		return err
+	}
+	// The proof is an ECDSA verify: only a holder of a valid invite reaches it.
+	if err := checkSigningProof(skey, proof, nd.n.ID, []byte(from), info.ID); err != nil {
 		return err
 	}
 	na, err := paircode.NewNonce()
@@ -167,10 +193,10 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID) error 
 	}
 	tr := paircode.Transcript{
 		Network: nd.n.ID, InviteID: info.ID, JoinerPeerID: []byte(from), AdminPeerID: []byte(nd.h.ID()),
-		Name: string(name), DeviceKind: DeviceKinds[kind[0]], Commit: commit, Nj: nj, Na: na,
+		Name: string(name), DeviceKind: DeviceKinds[kind[0]], Commit: commit, Nj: nj, Na: na, SigningKey: skey,
 	}
 	code := paircode.Code(tr.Hash())
-	if !nd.pair.add(JoinRequest{Peer: from, Name: string(name), Kind: kind[0], InviteID: info.ID, Code: code, Expires: info.Expires}) {
+	if !nd.pair.add(JoinRequest{Peer: from, Name: string(name), Kind: kind[0], InviteID: info.ID, Code: code, Expires: info.Expires, SigningKey: bytes.Clone(skey)}) {
 		return joinRefusal(ReasonJoinRequestsFull)
 	}
 	return writeStatus(w, 0, nil)
@@ -206,10 +232,10 @@ type JoinResult struct {
 }
 
 // Announce is the joiner side: it opens the join stream to admin, sends the invite text, the
-// name and the device kind with a commit, answers with its nonce and returns the compare code.
+// name and the device kind with a commit, and the answer key (a P-256 signer, or nil) with its proof of possession, answers with its nonce and returns the compare code.
 // inviteID is the id of the invite (the joiner opened it already). A refusal is an error whose text is the admin's reason. The caller has a connection to admin
 // or an address to dial it by (nd.Host()).
-func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, name string, kind uint8) (JoinResult, error) {
+func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, name string, kind uint8, answerKey crypto.Signer) (JoinResult, error) {
 	if !ValidJoinName(name) || int(kind) >= len(DeviceKinds) {
 		return JoinResult{}, errors.New("p2p join: the name or device kind is not valid")
 	}
@@ -221,6 +247,12 @@ func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 	if err != nil {
 		return JoinResult{}, err
 	}
+	var skey, proof []byte
+	if answerKey != nil {
+		if skey, proof, err = signingProof(answerKey, nd.n.ID, []byte(nd.h.ID()), inviteID); err != nil {
+			return JoinResult{}, err
+		}
+	}
 	st, err := nd.h.NewStream(ctx, admin, nd.pair.join)
 	if err != nil {
 		return JoinResult{}, err
@@ -231,6 +263,8 @@ func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 	first = AppendFrame(first, []byte(name))
 	first = AppendFrame(first, []byte{kind})
 	first = AppendFrame(first, commit[:])
+	first = AppendFrame(first, skey)
+	first = AppendFrame(first, proof)
 	if err := writeAll(st, AppendFrame(nil, first)); err != nil {
 		return JoinResult{}, err
 	}
@@ -246,7 +280,7 @@ func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 	}
 	tr := paircode.Transcript{
 		Network: nd.n.ID, InviteID: inviteID, JoinerPeerID: []byte(nd.h.ID()), AdminPeerID: []byte(admin),
-		Name: name, DeviceKind: DeviceKinds[kind], Commit: commit[:], Nj: nj, Na: na,
+		Name: name, DeviceKind: DeviceKinds[kind], Commit: commit[:], Nj: nj, Na: na, SigningKey: skey,
 	}
 	return JoinResult{Code: paircode.Code(tr.Hash()), Admin: admin}, nil
 }

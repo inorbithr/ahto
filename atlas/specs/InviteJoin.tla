@@ -59,7 +59,8 @@ CONSTANTS
     Bound,    \* join --grant opens a grant only on the node it names (openGrant)
     Checks,   \* join --grant refuses an expired grant, and one the node's own log contradicts
     ReInit,   \* the CA also signed a second genesis, with the same key
-    MaxReqs   \* join requests listed at once (src/p2p/pairing.go MaxJoinRequests)
+    MaxReqs,  \* join requests listed at once (src/p2p/pairing.go MaxJoinRequests)
+    MaxPerInvite \* pending requests of one invite (src/p2p/pairing.go MaxJoinPerInvite)
 
 \* The genesis hashes: the real one, a second one the same CA key signed, the attacker's.
 RealGen == "gR"
@@ -290,13 +291,15 @@ Live == \E i \in issued : i.content \notin revInv /\ time < i.content.exp
 \* the revoked set, and the commit against Nj, and lists the request with the code (the code and
 \* the nonces are not modelled: a request is the node and the invite it holds). A node the log
 \* names (admitted or revoked) is no stranger and gets no pairing connection. The cap refuses at
-\* MaxReqs. A request admits nothing: no action here touches realLog, jlog or settings.
+\* MaxReqs and at MaxPerInvite requests of one invite (the per-peer and failed-check rates are
+\* time limits on how often an announce is tried, not modelled). A request admits nothing: no action here touches realLog, jlog or settings.
 Announce(n, inv) ==
     /\ Live
     /\ Verifies(inv, time)
     /\ inv.content \notin revInv
     /\ ~Named(n)
     /\ Cardinality(reqs) < MaxReqs
+    /\ Cardinality({r \in reqs : r.inv = inv.content}) < MaxPerInvite
     /\ reqs' = reqs \cup {[n |-> n, inv |-> inv.content, at |-> time]}
     /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv>>
 
@@ -412,5 +415,9 @@ RequestsOnLiveInvites ==
 
 \* The list is capped.
 RequestsBounded == Cardinality(reqs) <= MaxReqs
+
+\* No invite has more than MaxPerInvite pending requests (RFC 0051 section 7, abuse limits).
+RequestsPerInviteBounded ==
+    \A r \in reqs : Cardinality({q \in reqs : q.inv = r.inv}) <= MaxPerInvite
 
 =============================================================================

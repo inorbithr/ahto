@@ -64,8 +64,10 @@ type JoinRequest struct {
 	Kind     uint8  // index into DeviceKinds
 	InviteID string
 	Code     string
-	Received time.Time
-	Expires  time.Time
+	// SigningKey is the device's answer key (65 bytes) when it sent one, proven held; the code covers it.
+	SigningKey []byte
+	Received   time.Time
+	Expires    time.Time
 }
 
 // pairing is a node's pairing state: the live invites, the pairing connections and the join
@@ -76,6 +78,8 @@ type pairing struct {
 	now  func() time.Time
 	// reqLife is JoinRequestLife; a test shortens it.
 	reqLife time.Duration
+
+	lim *joinLimits // the rate limits of the join protocol
 
 	live  atomic.Int32 // live invites
 	conns atomic.Int32 // pairing connections
@@ -103,7 +107,7 @@ type pairConn struct {
 
 func newPairing(networkID string) *pairing {
 	return &pairing{
-		join: Proto(networkID, "join"), now: time.Now, reqLife: JoinRequestLife,
+		join: Proto(networkID, "join"), now: time.Now, lim: newJoinLimits(), reqLife: JoinRequestLife,
 		invites: map[string]*liveInvite{}, peers: map[peer.ID]*pairConn{}, changed: make(chan struct{}),
 	}
 }
@@ -242,7 +246,8 @@ func (p *pairing) signal() {
 	p.changed = make(chan struct{})
 }
 
-// add lists r. A second request of the same peer under the same invite replaces the first.
+// add lists r, or refuses it (false) when its invite has MaxJoinPerInvite pending requests of
+// other peers. A second request of the same peer under the same invite replaces the first.
 // At MaxJoinRequests the oldest request is evicted for a request of a new invite; a request
 // under an invite that is listed already is refused (false).
 func (p *pairing) add(r JoinRequest) bool {
@@ -256,6 +261,9 @@ func (p *pairing) add(r JoinRequest) bool {
 	if i := slices.IndexFunc(p.reqs, func(o JoinRequest) bool { return o.Peer == r.Peer && o.InviteID == r.InviteID }); i >= 0 {
 		p.reqs = slices.Delete(p.reqs, i, i+1)
 	}
+	if p.pendingLocked(r.InviteID) >= MaxJoinPerInvite {
+		return false
+	}
 	if len(p.reqs) >= MaxJoinRequests {
 		if slices.ContainsFunc(p.reqs, func(o JoinRequest) bool { return o.InviteID == r.InviteID }) {
 			return false
@@ -265,6 +273,30 @@ func (p *pairing) add(r JoinRequest) bool {
 	p.reqs = append(p.reqs, r)
 	p.signal()
 	return true
+}
+
+// holdsKey reports whether a pending request of the peer (under the invite, when invite is not
+// empty) holds the key, given in its text form (EncodeSigningKey).
+func (p *pairing) holdsKey(peerID, invite, key string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for i := range p.reqs {
+		r := &p.reqs[i]
+		if r.Peer.String() == peerID && (invite == "" || r.InviteID == invite) && EncodeSigningKey(r.SigningKey) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// pendingLocked is the number of listed requests under invite id; the caller holds mu.
+func (p *pairing) pendingLocked(id string) (n int) {
+	for i := range p.reqs {
+		if p.reqs[i].InviteID == id {
+			n++
+		}
+	}
+	return n
 }
 
 // pruneLocked drops expired requests; the caller holds mu. It reports whether it dropped any.

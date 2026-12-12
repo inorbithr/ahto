@@ -211,6 +211,15 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonInviteRevoked, "the invite was revoked; no peer is admitted under it", nil)
 		}
 	}
+	if k := req.GetSigningKey(); k != "" { // the key the admin saw must still be the pending request's (RFC 0052)
+		if nd, err := s.node(req.GetNetwork()); err == nil {
+			ok := nd.pair.holdsKey(req.GetPeerId(), req.GetInviteId(), k)
+			nd.leave()
+			if !ok {
+				return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSigningKeyChanged, "no pending join request of this peer holds that signing key now", nil)
+			}
+		}
+	}
 	res, err := s.ops.Admit(ctx, req)
 	if err != nil {
 		return nil, opError(err)

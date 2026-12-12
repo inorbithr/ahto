@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"crypto"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,6 +63,9 @@ func iid(i int) string {
 }
 
 type pairRig struct {
+	skew   atomic.Int64  // ns the admin's join limits' clock is ahead; announce moves it past the per-peer interval
+	hold   bool          // announce does not move the clock
+	key    crypto.Signer // the joiner's answer key, nil for none
 	admin  *Node
 	srv    *Server
 	joiner *Node
@@ -92,7 +97,9 @@ func newPairRig(t *testing.T) *pairRig {
 	jn := net
 	jn.Bootstrap = []string{addr(t, admin, "tcp") + ""}
 	joiner := start(t, sj, jn)
-	return &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca}
+	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca}
+	admin.pair.lim.now = func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) }
+	return r
 }
 
 func (r *pairRig) live(t *testing.T, id string, ttl time.Duration) string {
@@ -113,6 +120,9 @@ func (r *pairRig) connect(t *testing.T) {
 
 func (r *pairRig) announce(t *testing.T, text, id string) (JoinResult, error) {
 	t.Helper()
+	if !r.hold {
+		r.skew.Add(int64(JoinPeerInterval + time.Second)) // the abuse limits are not what these tests are about
+	}
 	// The admin closes a pairing connection when the exchange ends; the next attempt dials anew.
 	testwait.Eventually(t, "the last pairing connection is gone", func() bool {
 		return r.admin.pair.conns.Load() == 0 && !connected(r.admin, r.joiner.ID()) &&
@@ -123,7 +133,7 @@ func (r *pairRig) announce(t *testing.T, text, id string) (JoinResult, error) {
 	if err := r.joiner.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()}); err != nil {
 		return JoinResult{}, err
 	}
-	return r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1)
+	return r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1, r.key)
 }
 
 // With no live invite a stranger is refused at the gater as before: no pairing connection,
@@ -133,7 +143,7 @@ func TestPairingGateClosedWithoutInvite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	_ = r.joiner.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()})
-	if _, err := r.joiner.Announce(ctx, r.admin.ID(), "x", iid(1), "n", 1); err == nil {
+	if _, err := r.joiner.Announce(ctx, r.admin.ID(), "x", iid(1), "n", 1, nil); err == nil {
 		t.Fatal("a stranger announced with no live invite")
 	}
 	testwait.Eventually(t, "the admin holds no connection to the stranger", func() bool { return !connected(r.admin, r.joiner.ID()) })
@@ -217,6 +227,8 @@ func rawFirst(invite, name string, nj []byte) []byte {
 	first = AppendFrame(first, []byte(name))
 	first = AppendFrame(first, []byte{1})
 	first = AppendFrame(first, commit[:])
+	first = AppendFrame(first, nil) // no answer key
+	first = AppendFrame(first, nil)
 	return AppendFrame(nil, first)
 }
 

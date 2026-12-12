@@ -277,7 +277,7 @@ class CreateNetworkResponse(_message.Message):
     def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
 
 class AdmitMemberRequest(_message.Message):
-    __slots__ = ("network", "peer_id", "name", "roles", "invite_id", "expires", "grant_key", "grant_ttl_seconds")
+    __slots__ = ("network", "peer_id", "name", "roles", "invite_id", "expires", "grant_key", "grant_ttl_seconds", "signing_key")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -286,6 +286,7 @@ class AdmitMemberRequest(_message.Message):
     EXPIRES_FIELD_NUMBER: _ClassVar[int]
     GRANT_KEY_FIELD_NUMBER: _ClassVar[int]
     GRANT_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    SIGNING_KEY_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     name: str
@@ -294,7 +295,8 @@ class AdmitMemberRequest(_message.Message):
     expires: _timestamp_pb2.Timestamp
     grant_key: str
     grant_ttl_seconds: int
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., grant_key: _Optional[str] = ..., grant_ttl_seconds: _Optional[int] = ...) -> None: ...
+    signing_key: str
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., grant_key: _Optional[str] = ..., grant_ttl_seconds: _Optional[int] = ..., signing_key: _Optional[str] = ...) -> None: ...
 
 class AdmitMemberResponse(_message.Message):
     __slots__ = ("network", "peer_id", "entry_index", "roles", "expires", "log_entries", "grant", "grant_expires")
@@ -403,7 +405,7 @@ class LeaveNetworkResponse(_message.Message):
     def __init__(self, network: _Optional[str] = ..., files_removed: _Optional[int] = ..., restart_required: _Optional[bool] = ...) -> None: ...
 
 class JoinRequest(_message.Message):
-    __slots__ = ("peer_id", "name", "device_kind", "invite_id", "compare_code", "received", "expires")
+    __slots__ = ("peer_id", "name", "device_kind", "invite_id", "compare_code", "received", "expires", "signing_key", "key_id")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DEVICE_KIND_FIELD_NUMBER: _ClassVar[int]
@@ -411,6 +413,8 @@ class JoinRequest(_message.Message):
     COMPARE_CODE_FIELD_NUMBER: _ClassVar[int]
     RECEIVED_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    SIGNING_KEY_FIELD_NUMBER: _ClassVar[int]
+    KEY_ID_FIELD_NUMBER: _ClassVar[int]
     peer_id: str
     name: str
     device_kind: DeviceKind
@@ -418,7 +422,9 @@ class JoinRequest(_message.Message):
     compare_code: str
     received: _timestamp_pb2.Timestamp
     expires: _timestamp_pb2.Timestamp
-    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., device_kind: _Optional[_Union[DeviceKind, str]] = ..., invite_id: _Optional[str] = ..., compare_code: _Optional[str] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    signing_key: str
+    key_id: str
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., device_kind: _Optional[_Union[DeviceKind, str]] = ..., invite_id: _Optional[str] = ..., compare_code: _Optional[str] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., signing_key: _Optional[str] = ..., key_id: _Optional[str] = ...) -> None: ...
 
 class ListJoinRequestsRequest(_message.Message):
     __slots__ = ("network",)

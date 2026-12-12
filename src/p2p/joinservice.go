@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -16,7 +17,7 @@ func joinRequestList(rs []JoinRequest) []*p2pv1.JoinRequest {
 	for i, r := range rs {
 		out[i] = &p2pv1.JoinRequest{
 			PeerId: r.Peer.String(), Name: r.Name, DeviceKind: p2pv1.DeviceKind(r.Kind), InviteId: r.InviteID,
-			CompareCode: r.Code, Received: timestamppb.New(r.Received), Expires: timestamppb.New(r.Expires),
+			CompareCode: r.Code, SigningKey: EncodeSigningKey(r.SigningKey), KeyId: AnswerKeyID(r.SigningKey), Received: timestamppb.New(r.Received), Expires: timestamppb.New(r.Expires),
 		}
 	}
 	return out
@@ -90,7 +91,8 @@ func sameRequests(a, b []JoinRequest) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !a[i].Received.Equal(b[i].Received) || a[i].Peer != b[i].Peer || a[i].InviteID != b[i].InviteID || a[i].Code != b[i].Code ||
+			a[i].Name != b[i].Name || a[i].Kind != b[i].Kind || !bytes.Equal(a[i].SigningKey, b[i].SigningKey) || !a[i].Expires.Equal(b[i].Expires) {
 			return false
 		}
 	}

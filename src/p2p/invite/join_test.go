@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,15 +90,18 @@ func TestJoinWithRealInvite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = joiner.Close() })
+	var skew atomic.Int64
+	admin.SetJoinClock(func() time.Time { return time.Now().Add(time.Duration(skew.Load())) })
 	dial := func(text string) (p2p.JoinResult, error) {
 		testwait.Eventually(t, "the last pairing connection is gone", func() bool { return joiner.Host().Network().Connectedness(admin.ID()) != 1 })
+		skew.Add(int64(p2p.JoinPeerInterval + time.Second)) // one announce per peer per 10 s
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		if err := joiner.Host().Connect(ctx, peer.AddrInfo{ID: admin.ID(), Addrs: admin.Host().Addrs()}); err != nil {
 			return p2p.JoinResult{}, err
 		}
 		inv, _, _ := invite.Open(text, l.Fingerprint(), time.Now().Add(-time.Hour))
-		return joiner.Announce(ctx, admin.ID(), text, inv.ID, "Ada's phone", 1)
+		return joiner.Announce(ctx, admin.ID(), text, inv.ID, "Ada's phone", 1, nil)
 	}
 
 	next = make1(time.Minute)

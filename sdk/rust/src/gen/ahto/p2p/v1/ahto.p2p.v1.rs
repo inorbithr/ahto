@@ -371,6 +371,11 @@ pub struct AdmitMemberRequest {
     /// How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
     #[prost(int64, tag="8")]
     pub grant_ttl_seconds: i64,
+    /// The phone's answer key the admin saw in the join request (RFC 0052), X9.63 uncompressed,
+    /// base64url. Optional. AdmitMember refuses with reason signing_key_changed when the pending
+    /// request of peer_id now holds another key, or none.
+    #[prost(string, tag="9")]
+    pub signing_key: ::prost::alloc::string::String,
 }
 /// AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -539,6 +544,13 @@ pub struct JoinRequest {
     /// When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
     #[prost(message, optional, tag="7")]
     pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    /// The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
+    /// a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
+    #[prost(string, tag="8")]
+    pub signing_key: ::prost::alloc::string::String,
+    /// The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
+    #[prost(string, tag="9")]
+    pub key_id: ::prost::alloc::string::String,
 }
 /// ListJoinRequestsRequest is the input of ListJoinRequests.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

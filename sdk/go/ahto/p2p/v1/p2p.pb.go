@@ -1688,8 +1688,12 @@ type AdmitMemberRequest struct {
 	GrantKey string `protobuf:"bytes,7,opt,name=grant_key,json=grantKey,proto3" json:"grant_key,omitempty"`
 	// How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
 	GrantTtlSeconds int64 `protobuf:"varint,8,opt,name=grant_ttl_seconds,json=grantTtlSeconds,proto3" json:"grant_ttl_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The phone's answer key the admin saw in the join request (RFC 0052), X9.63 uncompressed,
+	// base64url. Optional. AdmitMember refuses with reason signing_key_changed when the pending
+	// request of peer_id now holds another key, or none.
+	SigningKey    string `protobuf:"bytes,9,opt,name=signing_key,json=signingKey,proto3" json:"signing_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AdmitMemberRequest) Reset() {
@@ -1776,6 +1780,13 @@ func (x *AdmitMemberRequest) GetGrantTtlSeconds() int64 {
 		return x.GrantTtlSeconds
 	}
 	return 0
+}
+
+func (x *AdmitMemberRequest) GetSigningKey() string {
+	if x != nil {
+		return x.SigningKey
+	}
+	return ""
 }
 
 // AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
@@ -2465,7 +2476,12 @@ type JoinRequest struct {
 	// When the request arrived.
 	Received *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=received,proto3" json:"received,omitempty"`
 	// When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
-	Expires       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
+	Expires *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
+	// The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
+	// a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
+	SigningKey string `protobuf:"bytes,8,opt,name=signing_key,json=signingKey,proto3" json:"signing_key,omitempty"`
+	// The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
+	KeyId         string `protobuf:"bytes,9,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2547,6 +2563,20 @@ func (x *JoinRequest) GetExpires() *timestamppb.Timestamp {
 		return x.Expires
 	}
 	return nil
+}
+
+func (x *JoinRequest) GetSigningKey() string {
+	if x != nil {
+		return x.SigningKey
+	}
+	return ""
+}
+
+func (x *JoinRequest) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
 }
 
 // ListJoinRequestsRequest is the input of ListJoinRequests.
@@ -2844,7 +2874,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n" +
 	"\bsettings\x18\x03 \x01(\tR\bsettings\x12)\n" +
-	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\"\x8d\x02\n" +
+	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\"\xae\x02\n" +
 	"\x12AdmitMemberRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
@@ -2853,7 +2883,9 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\tinvite_id\x18\x05 \x01(\tR\binviteId\x124\n" +
 	"\aexpires\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1b\n" +
 	"\tgrant_key\x18\a \x01(\tR\bgrantKey\x12*\n" +
-	"\x11grant_ttl_seconds\x18\b \x01(\x03R\x0fgrantTtlSeconds\"\xad\x02\n" +
+	"\x11grant_ttl_seconds\x18\b \x01(\x03R\x0fgrantTtlSeconds\x12\x1f\n" +
+	"\vsigning_key\x18\t \x01(\tR\n" +
+	"signingKey\"\xad\x02\n" +
 	"\x13AdmitMemberResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1f\n" +
@@ -2899,7 +2931,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x14LeaveNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12#\n" +
 	"\rfiles_removed\x18\x02 \x01(\rR\ffilesRemoved\x12)\n" +
-	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired\"\xa2\x02\n" +
+	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired\"\xda\x02\n" +
 	"\vJoinRequest\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x128\n" +
@@ -2908,7 +2940,10 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\tinvite_id\x18\x04 \x01(\tR\binviteId\x12!\n" +
 	"\fcompare_code\x18\x05 \x01(\tR\vcompareCode\x126\n" +
 	"\breceived\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\breceived\x124\n" +
-	"\aexpires\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"3\n" +
+	"\aexpires\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1f\n" +
+	"\vsigning_key\x18\b \x01(\tR\n" +
+	"signingKey\x12\x15\n" +
+	"\x06key_id\x18\t \x01(\tR\x05keyId\"3\n" +
 	"\x17ListJoinRequestsRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\"P\n" +
 	"\x18ListJoinRequestsResponse\x124\n" +
