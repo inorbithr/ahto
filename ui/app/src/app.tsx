@@ -8,13 +8,14 @@
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useState } from "react";
 import { AhtoLogo, HomeLink } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
+import { lazyPage } from "./lazy-page.ts";
 import { DocsLink, TopMenu } from "./top-menu.tsx";
 import { LakeShell, LensAtLake } from "./views/lake.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
@@ -34,12 +35,12 @@ const LOAD = {
 };
 const started: Partial<Record<keyof typeof LOAD, ReturnType<(typeof LOAD)[keyof typeof LOAD]>>> = {};
 const load = <K extends keyof typeof LOAD>(id: K) => ((started[id] ??= LOAD[id]()) as ReturnType<(typeof LOAD)[K]>);
-const HomePage = lazy(() => load("home"));
-const FunctionsPage = lazy(() => load("functions"));
-const DebuggerPage = lazy(() => load("debugger"));
-const TasksPage = lazy(() => load("tasks"));
-const NetworksPage = lazy(() => load("networks"));
-const SettingsPage = lazy(() => load("settings"));
+const HomePage = lazyPage(() => load("home"), () => delete started.home);
+const FunctionsPage = lazyPage(() => load("functions"), () => delete started.functions);
+const DebuggerPage = lazyPage(() => load("debugger"), () => delete started.debugger);
+const TasksPage = lazyPage(() => load("tasks"), () => delete started.tasks);
+const NetworksPage = lazyPage(() => load("networks"), () => delete started.networks);
+const SettingsPage = lazyPage(() => load("settings"), () => delete started.settings);
 if (location.pathname === "/") {
   const first = location.hash.replace(/^#\/?/, "").split(/[/?#]/)[0] || "home";
   if (first in LOAD) void load(first as keyof typeof LOAD);
