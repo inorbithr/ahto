@@ -375,6 +375,14 @@ func TestRelaySoak(t *testing.T) {
 	})
 	testwait.Eventually(t, "nat holds a reservation", m.reserved)
 	cycle := func(i int) {
+		// The relay frees a dropped circuit a moment later; a cycle that starts before then
+		// would hit the per-peer circuit limit, which is the limit working, not the test.
+		for range 200 {
+			if m.relay.RelayStats().Circuits < 2 {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		if err := m.mem.h.Connect(ctx, m.circuit(t)); err != nil {

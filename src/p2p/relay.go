@@ -69,9 +69,8 @@ func relayOptions(l RelayLimits, g *gater, lg zerolog.Logger, st *relayStats) []
 	rc.MaxCircuits = or(l.CircuitsPerPeer, relayCircuitsPerPeer)
 	rc.BufferSize = or(l.BufferSize, relayBuffer)
 	rc.Limit = &relayv2.RelayLimit{Duration: or(l.Duration, relayCircuitTime), Data: or(l.Bytes, relayCircuitBytes)}
-	// One node per member, so the per-peer rule bounds a member; several members share a NAT
-	// address, so the address rules must not cut below the reservation cap.
-	rc.MaxReservationsPerPeer = 1
+	// go-libp2p allows one reservation per peer, which bounds a member (one node each). Members
+	// can share a NAT address, so the address rules must not cut below the reservation cap.
 	rc.MaxReservationsPerIP, rc.MaxReservationsPerASN = rc.MaxReservations, rc.MaxReservations
 	return append(opts, relayv2.WithResources(rc), relayv2.WithACL(relayACL{g, lg}))
 }

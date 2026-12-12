@@ -27,7 +27,7 @@ const (
 )
 
 func rssKiB() int {
-	out, _ := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output()
+	out, _ := exec.CommandContext(context.Background(), "ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output()
 	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
 	return n
 }
