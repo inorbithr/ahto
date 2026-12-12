@@ -448,6 +448,9 @@ func (s Settings) Validate() error {
 	if s.NAT.RelayService == RelayAlways && !s.NAT.RelayLimits.MemberSession {
 		bad("nat.relay_service", "always needs nat.relay_limits.member_session: true; without it any pinned peer may reserve")
 	}
+	if s.NAT.RelayService == RelayOn && s.NAT.Reachability == ReachPublic && !s.NAT.RelayLimits.MemberSession {
+		bad("nat.reachability", "public with relay_service: true starts the hop at once and needs nat.relay_limits.member_session: true; without it any pinned peer may reserve")
+	}
 	if s.NAT.RelayClient && s.NAT.AutoNAT != nil && !*s.NAT.AutoNAT {
 		bad("nat.relay_client", "needs nat.autonat: true")
 	}

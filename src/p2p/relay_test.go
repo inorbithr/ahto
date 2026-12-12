@@ -338,6 +338,7 @@ func TestRelaySettings(t *testing.T) {
 		"p2p.nat.relay_limits":  func(s *Settings) { s.NAT.RelayLimits.Bytes = 5 },
 		"p2p.nat.relay_service": func(s *Settings) { s.Mode, s.NAT.RelayService = ModeClient, RelayAlways },
 		"member_session":        func(s *Settings) { s.NAT.RelayService = RelayAlways }, // no ACL: any pinned peer may reserve
+		"p2p.nat.reachability":  func(s *Settings) { s.NAT.RelayService, s.NAT.Reachability = RelayOn, ReachPublic }, // public starts the no-ACL hop at once
 	} {
 		s := base()
 		change(&s)

@@ -1202,5 +1202,6 @@ Pending the owner's answers at the top. Nothing is built.
   path: it starts the hop with no reachability check, so the setting does not change it (with
   `relay_service: true`, `public` makes libp2p start the hop at once). Cost of a wrong value:
   `public` behind NAT, no reservation and unreachable; `private` on a reachable node, relayed
-  where direct works (the detour and relay load of section 3; no measured relayed-versus-direct
-  numbers exist yet, only the expectation above).
+  where direct works (the detour and relay load of section 3; only loopback numbers exist, from step 1:
+  RTT p50 direct 24-90 us versus relayed 50-290 us; none on a real network yet). `public` with
+  `relay_service: true` and no `member_session` is refused at validation, like `always`.
