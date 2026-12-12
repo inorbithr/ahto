@@ -549,6 +549,8 @@ Built as the plan's step 1, in one PR (branch `feat/log-bounded-time`), nothing 
 
 **Not proven.** No network, no multi-node run with skewed clocks (a property test with two replicas `WallSkew` apart is left to step 2's spec chunk); the TLA+ models have no wall clock and are unchanged except a comment in `LogV2.tla`.
 
+**Second read, 2026-12-12 (F1, F2, ledger).** F1: the writer refuses `KindMinReader` 8 when the log's last entry time is past `clock() + WallSkew` (`seal`, error names the gap), and `seal` refuses any stamp past the bound, so a node cannot make an entry its own append then refuses; test `TestFenceOverFarAheadLog`. F2: `maxReader` is now a variable that stays at 7 (`expiryReader`) in production, so a node refuses a `KindMinReader` 8 entry ("above 7, the newest there is") until the service that writes it exists; tests set it to 8 through `allowTimeReader`, the one switch; `TestProductionRefusesReader8`. The switch is an unexported package variable, assigned only from `_test.go` (`allowTimeReader`); no rpc, setting, log entry or environment read reaches it, so a running gateway cannot enable reader 8. Ledger: on a log below reader 8 a far-ahead entry moves the spike ledger's clock with no cap (the old `maxSkew` is gone); the spike is tagged `threshold_spike` and unused, so no code change.
+
 ## Where the open questions are
 
 The list is at the top of this document, after the title.

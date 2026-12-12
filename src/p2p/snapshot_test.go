@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -456,7 +457,17 @@ func TestUngrantAndExpiry(t *testing.T) {
 	}
 }
 
+// allowTimeReader lets the log take KindMinReader 8 (maxReader), which production does not
+// until a service writes it. The one switch.
+func allowTimeReader(t *testing.T) {
+	t.Helper()
+	was := maxReader
+	maxReader = timeReader
+	t.Cleanup(func() { maxReader = was })
+}
+
 func TestMinReaderBlocks(t *testing.T) {
+	allowTimeReader(t)
 	f, id, _ := admitted(t)
 	f.log.pretend(ReaderVersion-1, 0) // a node one reader behind
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion - 1})
@@ -1178,6 +1189,7 @@ func TestGrantExpiry(t *testing.T) {
 // refusal is not a split: the same entry is taken once the clock has caught up. Load and
 // SnapshotAt read no wall clock (atlas/rfc/0050, Phase 2 step 1).
 func TestEntryTimeUpperBound(t *testing.T) {
+	allowTimeReader(t)
 	t.Cleanup(func() { clock = time.Now })
 	now := time.Now()
 	ahead := uint64(now.Add(2 * WallSkew).Unix())
@@ -1241,5 +1253,42 @@ func TestEntryTimeUpperBound(t *testing.T) {
 	}
 	if g.SnapshotAt(now.Add(3*WallSkew)) == nil {
 		t.Fatal("SnapshotAt answered nothing")
+	}
+}
+
+// Production takes no KindMinReader 8 until a service writes it; the switch allows it.
+func TestProductionRefusesReader8(t *testing.T) {
+	f := newV2(t)
+	d := Draft{Kind: KindMinReader, Arg: timeReader}
+	if _, err := f.log.Add(f.ca, d); err == nil || !strings.Contains(err.Error(), "is above 7, the newest there is") {
+		t.Fatalf("a production node took reader 8: %v", err)
+	}
+	allowTimeReader(t)
+	f.add(t, f.ca, d)
+	if f.log.Snapshot().Rotation().MinReader != timeReader {
+		t.Fatal("the switch did not allow reader 8")
+	}
+}
+
+// A fence over a log whose last entry is stamped past now plus WallSkew would lock the writer
+// out (every stamp is the last time, which the log then refuses): the writer refuses the fence
+// with the gap named, and takes it once the clock has passed the entry.
+func TestFenceOverFarAheadLog(t *testing.T) {
+	allowTimeReader(t)
+	t.Cleanup(func() { clock = time.Now })
+	now := time.Now()
+	f := newV2(t)
+	ahead := uint64(now.Add(2 * WallSkew).Unix())
+	f.add(t, f.admin, Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p2"), []byte("Bo")}}) // pre-8: any time
+	n := f.log.Len()
+	_, err := f.log.Add(f.ca, Draft{Kind: KindMinReader, Arg: timeReader})
+	if !errors.Is(err, ErrBadEntry) || !strings.Contains(err.Error(), "past this node's clock") || f.log.Len() != n {
+		t.Fatalf("the fence over a far-ahead log: %v (len %d, want %d)", err, f.log.Len(), n)
+	}
+	clock = func() time.Time { return now.Add(2 * WallSkew) }
+	f.add(t, f.ca, Draft{Kind: KindMinReader, Arg: timeReader})
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}})
+	if f.log.Len() != n+2 {
+		t.Fatal("writes did not proceed after the fence")
 	}
 }

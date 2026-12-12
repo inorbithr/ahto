@@ -1492,10 +1492,17 @@ func TimeAhead(t uint64) bool {
 // seal is Add's signing; a zero time is now, or the last entry's when that is later. The
 // caller holds the lock.
 func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
+	if d.Kind == KindMinReader && d.Arg >= timeReader && l.st.minReader < timeReader && TimeAhead(l.st.time) {
+		// Before reader 8 any time was taken: a fence over such an entry would refuse every
+		// entry this node writes until its clock passed it.
+		return nil, fmt.Errorf("%w: the log's last entry is %d s past this node's clock and %v; reader %d waits until the clock passes it",
+			ErrBadEntry, l.st.time-uint64(clock().Unix()), WallSkew, timeReader)
+	}
 	if d.Time == 0 {
 		d.Time = l.stamp()
-	} else if l.timeAhead(d.Time) {
-		return nil, fmt.Errorf("%w: time %d is past this node's clock and %v", ErrBadEntry, d.Time, WallSkew)
+	}
+	if l.timeAhead(d.Time) {
+		return nil, fmt.Errorf("%w: time %d is past this node's clock and %v (the log's last entry is %d)", ErrBadEntry, d.Time, WallSkew, l.st.time)
 	}
 	return l.dom.seal(key, uint64(l.ents.len()), l.head, d)
 }
