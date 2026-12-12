@@ -86,50 +86,69 @@ func TestPairingNewcomerTakesAnIdleSlot(t *testing.T) {
 	}
 }
 
-// One host (one IP) fills one slot of an invite however many peer ids it makes up, so the real
-// device still joins; three hosts fill three, the limit that is left to revoking the invite.
+// One source (one IP) holds one slot of an invite: a different peer from it is refused and the
+// first request stays listed, so a device behind the same NAT is not knocked out. The same peer
+// re-sending replaces its own request. Other sources are listed up to the cap of 3.
 func TestPairingOneRequestPerSource(t *testing.T) {
 	p := newPairing("acme")
 	far := time.Now().Add(time.Hour)
-	req := func(ip string, relayed bool) JoinRequest {
-		r := JoinRequest{Peer: randomID(t), InviteID: iid(1), Expires: far}
-		if !relayed {
+	req := func(id peer.ID, ip string) JoinRequest {
+		r := JoinRequest{Peer: id, InviteID: iid(1), Expires: far}
+		if ip != "" {
 			r.setSource(ipKey(ma.StringCast("/ip4/"+ip+"/tcp/1"), new([16]byte)))
 		}
 		return r
 	}
-	for range 20 {
-		if !p.add(req("203.0.113.9", false)) {
-			t.Fatal("the attacker's own newer request was refused")
+	first, second := randomID(t), randomID(t)
+	if !p.add(req(first, "203.0.113.9")) {
+		t.Fatal("the first request was refused")
+	}
+	if p.add(req(second, "203.0.113.9")) {
+		t.Fatal("a different peer from the same source was listed")
+	}
+	if rs, _, _ := p.list(nil); len(rs) != 1 || rs[0].Peer != first {
+		t.Fatalf("the first request is not the one listed: %d listed", len(rs))
+	}
+	for range 5 {
+		if !p.add(req(first, "203.0.113.9")) {
+			t.Fatal("the same peer re-sending was refused")
 		}
 	}
-	if rs, _, _ := p.list(nil); len(rs) != 1 {
-		t.Fatalf("%d requests listed for one source, want 1", len(rs))
+	if rs, _, _ := p.list(nil); len(rs) != 1 || rs[0].Peer != first {
+		t.Fatalf("%d requests listed after the re-sends, want the one of the first peer", len(rs))
 	}
-	for _, ip := range []string{"198.51.100.1", "198.51.100.2"} {
-		if !p.add(req(ip, false)) {
-			t.Fatalf("the device at %s was refused with one slot taken", ip)
-		}
+	if !p.add(req(second, "198.51.100.1")) {
+		t.Fatal("a different peer from a different source was refused")
 	}
-	if p.add(req("198.51.100.3", false)) {
+	if !p.add(req(randomID(t), "198.51.100.2")) {
+		t.Fatal("a third source was refused")
+	}
+	if p.add(req(randomID(t), "198.51.100.3")) {
 		t.Error("a fourth source got a slot")
 	}
-	// The same source replaces its own request even when the slots are full.
-	if !p.add(req("198.51.100.2", false)) {
-		t.Error("a source with a request listed was refused for a newer one")
-	}
 	// A request under another invite is its own count.
-	if r := req("203.0.113.9", false); !p.add(JoinRequest{Peer: r.Peer, InviteID: iid(2), Expires: far, src: r.src, srcLen: r.srcLen}) {
+	r := req(randomID(t), "203.0.113.9")
+	r.InviteID = iid(2)
+	if !p.add(r) {
 		t.Error("the same source under another invite was refused")
 	}
 	// Relayed connections have no source: they are held to the per-peer rule and the cap of 3.
 	q := newPairing("acme")
-	for i := range MaxJoinPerInvite {
-		if !q.add(req("", true)) {
+	id := randomID(t)
+	for range 3 {
+		if !q.add(req(id, "")) {
+			t.Fatal("the same relayed peer re-sending was refused")
+		}
+	}
+	if rs, _, _ := q.list(nil); len(rs) != 1 {
+		t.Fatalf("%d requests listed for one relayed peer, want 1", len(rs))
+	}
+	for i := 1; i < MaxJoinPerInvite; i++ {
+		if !q.add(req(randomID(t), "")) {
 			t.Fatalf("relayed request %d refused", i)
 		}
 	}
-	if q.add(req("", true)) {
+	if q.add(req(randomID(t), "")) {
 		t.Error("a fourth relayed request got a slot")
 	}
 }

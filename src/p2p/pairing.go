@@ -72,7 +72,7 @@ type JoinRequest struct {
 	Received   time.Time
 	Expires    time.Time
 	// src is the remote IP bucket key of the connection that sent the request (srcLen 0: it has
-	// none, a relayed connection). One invite lists one request per source.
+	// none, a relayed connection). One invite lists one request per source: a newcomer from a source that holds one is refused.
 	src    [16]byte
 	srcLen uint8
 }
@@ -80,10 +80,9 @@ type JoinRequest struct {
 // setSource records the connection's remote IP key (nil for none) on r.
 func (r *JoinRequest) setSource(ip []byte) { r.srcLen = uint8(copy(r.src[:], ip)) } //nolint:gosec // at most 16
 
-// sameSender reports whether o is r's own earlier request: the same peer id, or the same source.
-func (r *JoinRequest) sameSender(o *JoinRequest) bool {
-	return o.InviteID == r.InviteID && (o.Peer == r.Peer ||
-		(r.srcLen > 0 && o.srcLen == r.srcLen && o.src == r.src))
+// sameSource reports whether o is another peer's request under r's invite from r's source.
+func (r *JoinRequest) sameSource(o *JoinRequest) bool {
+	return o.InviteID == r.InviteID && o.Peer != r.Peer && r.srcLen > 0 && o.srcLen == r.srcLen && o.src == r.src
 }
 
 // pairing is a node's pairing state: the live invites, the pairing connections and the join
@@ -287,11 +286,13 @@ func (p *pairing) signal() {
 }
 
 // add lists r, or refuses it (false) when its invite has MaxJoinPerInvite pending requests of
-// other senders. A sender is a peer id or a source (the remote IP, none for a relayed
-// connection): a new request replaces the sender's earlier request under the same invite, so
-// one host fills one slot however many peer ids it makes up, and the other slots stay for the
-// device that joins. At MaxJoinRequests the oldest request is evicted for a request of a new
-// invite; a request under an invite that is listed already is refused (false).
+// other peers, or another peer's request under the invite came from r's source (the remote IP,
+// none for a relayed connection). A request never deletes another peer's request: one source
+// holds one slot, and a newcomer from a source that holds one is refused, so a second device
+// behind the same address (a shared Wi-Fi, a carrier NAT) cannot knock out the first. The same
+// peer sending again replaces its own earlier request. At MaxJoinRequests the oldest request is
+// evicted for a request of a new invite; a request under an invite that is listed already is
+// refused (false).
 func (p *pairing) add(r JoinRequest) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -303,7 +304,10 @@ func (p *pairing) add(r JoinRequest) bool {
 	// Nothing changes until every refusal is past: a refused add leaves the table as it was.
 	own := 0
 	for i := range p.reqs {
-		if r.sameSender(&p.reqs[i]) {
+		if r.sameSource(&p.reqs[i]) {
+			return false
+		}
+		if o := &p.reqs[i]; o.InviteID == r.InviteID && o.Peer == r.Peer {
 			own++
 		}
 	}
@@ -311,7 +315,7 @@ func (p *pairing) add(r JoinRequest) bool {
 		return false
 	}
 	if own > 0 {
-		p.reqs = slices.DeleteFunc(p.reqs, func(o JoinRequest) bool { return r.sameSender(&o) })
+		p.reqs = slices.DeleteFunc(p.reqs, func(o JoinRequest) bool { return o.InviteID == r.InviteID && o.Peer == r.Peer })
 	} else if len(p.reqs) >= MaxJoinRequests {
 		if slices.ContainsFunc(p.reqs, func(o JoinRequest) bool { return o.InviteID == r.InviteID }) {
 			return false
