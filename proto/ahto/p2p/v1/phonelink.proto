@@ -170,6 +170,9 @@ message AnswerReceived {
   google.protobuf.Timestamp received = 3;
   // True when it came over a relayed connection.
   bool relayed = 4;
+  // The answer's id, as the gateway scanned it from the frame: pass it to ResolveAnswer for an
+  // answer the app cannot decode.
+  string answer_id = 5;
 }
 
 // PhonePeerChanged says a phone connected or went away.
