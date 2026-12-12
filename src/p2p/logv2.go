@@ -86,7 +86,7 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = expiryReader
+const ReaderVersion = timeReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
@@ -135,6 +135,20 @@ const (
 const (
 	expiryReader = 7
 	ExpiryReader = expiryReader
+)
+
+// timeReader is the reader version from which the log bounds an entry's time (atlas/rfc/0050,
+// Phase 2 step 1): LogV2.append refuses an entry stamped past the reader's clock plus
+// WallSkew (it is retried by the next sync, never stored), and a writer never stamps past its
+// own clock plus WallSkew. Nothing reads the wall clock on load, Restore or SnapshotAt, and
+// apply has no lower bound, so a saved log replays alike on any node at any time. Before it
+// the log takes any time not below the last entry's, as it always did, so an older log
+// replays as it did. A node that does not know the rule is fenced by the KindMinReader entry
+// and authorizes nothing, never more. TimeReader is it, for the service that writes it: no
+// service writes it to a real network yet.
+const (
+	timeReader = 8
+	TimeReader = timeReader
 )
 
 const (

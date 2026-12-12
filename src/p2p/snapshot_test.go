@@ -1172,3 +1172,74 @@ func TestGrantExpiry(t *testing.T) {
 		t.Fatalf("after the day: roles %b scoped %+v", r, sc)
 	}
 }
+
+// From reader 8 the log refuses an entry stamped past the reader's clock plus WallSkew, in
+// Append and in the writer's own seal; before it any time is taken, as it always was. The
+// refusal is not a split: the same entry is taken once the clock has caught up. Load and
+// SnapshotAt read no wall clock (atlas/rfc/0050, Phase 2 step 1).
+func TestEntryTimeUpperBound(t *testing.T) {
+	t.Cleanup(func() { clock = time.Now })
+	now := time.Now()
+	ahead := uint64(now.Add(2 * WallSkew).Unix())
+	person := func(f *v2Fixture) Draft {
+		return Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p2"), []byte("Bo")}}
+	}
+	signed := func(f *v2Fixture) []byte { // bypasses the writer's bound: a peer's entry
+		raw, err := f.log.dom.seal(f.admin, uint64(f.log.ents.len()), f.log.head, person(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	// minReader < 8: taken, and the log's time jumps there.
+	old := newV2(t)
+	if ok, err := old.log.Append(signed(old)); err != nil || !ok {
+		t.Fatalf("minReader below %d: %v %v, want the entry taken", TimeReader, ok, err)
+	}
+
+	// minReader >= 8: refused, not stored, then taken once the clock is there.
+	f := newV2(t)
+	f.add(t, f.ca, Draft{Kind: KindMinReader, Arg: TimeReader})
+	n, raw := f.log.Len(), signed(f)
+	if _, err := f.log.Seal(f.admin, person(f)); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("the writer sealed an entry past its clock: %v", err)
+	}
+	if ok, err := f.log.Append(raw); ok || !errors.Is(err, ErrBadEntry) || !errors.Is(err, errTimeAhead) {
+		t.Fatalf("an entry stamped too far ahead: %v %v, want %v", ok, err, errTimeAhead)
+	}
+	if f.log.Len() != n || f.log.LastTime().Unix() > now.Add(time.Minute).Unix() {
+		t.Fatal("a refused entry was stored or moved the log's time")
+	}
+	inside := Draft{Kind: KindPerson, Time: uint64(now.Add(WallSkew / 2).Unix()), F: [][]byte{[]byte("p3"), []byte("Cy")}}
+	if _, err := f.log.Add(f.admin, inside); err != nil {
+		t.Fatalf("an entry inside the skew was refused: %v", err)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p4"), []byte("Di")}}); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("Add stamped past the clock: %v", err)
+	}
+	// The retry after the clock catches up: sealed on the head it names, so seal it again.
+	clock = func() time.Time { return now.Add(2 * WallSkew) }
+	if _, err := f.log.Add(f.admin, person(f)); err != nil {
+		t.Fatalf("after the clock caught up: %v", err)
+	}
+
+	// An entry a consensus group committed is taken whatever this node's clock says: the
+	// proposer bounded it, and every voter must take what was committed.
+	c := newV2(t)
+	c.add(t, c.ca, Draft{Kind: KindMinReader, Arg: TimeReader})
+	if ok, err := c.log.AppendCommitted(signed(c)); err != nil || !ok {
+		t.Fatalf("AppendCommitted of an entry ahead of the clock: %v %v", ok, err)
+	}
+
+	// Replay reads no wall clock: a log whose last entry is ahead of the clock loads, and
+	// SnapshotAt answers.
+	clock = time.Now
+	g := NewLogV2("acme", nil)
+	if err := g.load(f.log.Encode(), nil, nil); err != nil || g.Len() != f.log.Len() {
+		t.Fatalf("replay with a slow clock: %v", err)
+	}
+	if g.SnapshotAt(now.Add(3*WallSkew)) == nil {
+		t.Fatal("SnapshotAt answered nothing")
+	}
+}

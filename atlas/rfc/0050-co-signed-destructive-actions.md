@@ -527,6 +527,28 @@ The review the RFC requires before production (Audit gap): a named independent c
 | 5 | shares | sealed share, zeroing, WebAuthn approval challenge | dark |
 | 6 | review | independent report, rehearsal, owner's go | ships dark until attached |
 
+## Phase 2 step 1: built (2026-12-12)
+
+Built as the plan's step 1, in one PR (branch `feat/log-bounded-time`), nothing written to any network.
+
+**What was built.**
+- `timeReader = 8` (`TimeReader`, `ReaderVersion` is now 8, `maxReader` follows) in `src/p2p/logv2.go`. `VerifyVersion` is unchanged (5). No service writes `KindMinReader` 8 yet: the writer, like `expiryReader`'s in `src/identity/roles.go`, comes with the step that needs it, and never to a real network without the owner's word.
+- Admission bound in `LogV2.append` (`src/p2p/snapshot.go`): from `minReader >= 8`, an entry whose time is past `clock() + WallSkew` is refused with `ErrBadEntry` wrapping `errTimeAhead`, not stored, logged loudly, retried by the next sync. One bound, `p2p.TimeAhead`, shared with the authority group's `Group.commit`, which had its own copy of the same check at every reader.
+- Writer bound: `seal` (so `Add`, `Seal`) refuses an explicit draft time past the same bound, and `seal` and `unsigned` stamp through one helper (`stamp`, on `clock`) instead of two copies of `max(time.Now(), last)`.
+- No wall clock in `load`, `Restore`, `startSigned` or `SnapshotAt`: they use `take`, which reads none, and `apply` has no lower bound.
+- The spike ledger (`src/p2p/threshold`, tag `threshold_spike`) uses log time for every kind: the 3600 s advance rule, `maxSkew` and the `min(et, clock+maxSkew)` judging are removed. `TestStalledClockDoesNotExpireApproval` now asserts the approval expires; `TestCheapEntriesDoNotMoveClock` and `TestHeadTimeNotEntryTime` asserted the removed rule and are replaced by `TestLogTimeIsTheLedgerClock` and `TestFinishBeforeLastDeadlineRefused`; `p2p.TestEntryTimeUpperBound` covers Append refusing an entry too far ahead at reader 8, taking it below 8, taking it once the clock catches up, and replay with a slow clock.
+- Authority tick: `Group.OpenRequests(open)` and `TickEvery` (15 min) in `src/p2p/authority/group.go`: the existing checkpoint schedule in `Group.run` also runs when a request is open and the newest entry is `TickEvery` old. No second ticker. No request kind exists yet, so nothing sets the predicate.
+
+**One change to the plan.** The only ingress to a `LogV2` in production is the raft FSM, whose `Apply` called `Append`. A wall-clock refusal there would make a voter with a slow clock, or a replay after a restart, refuse an entry the group committed, a divergence. `FSM.Apply` now calls `LogV2.AppendCommitted`, which skips the clock bound; the bound that guards the group is `Group.commit`'s, on the proposer, before the entry is proposed (it already existed, now at all readers as before). `Append`, for any other caller (tests, a future peer sync), carries the bound.
+
+**What it stops.** A writer or a delegated admin key can no longer move log time ahead of the proposer's clock by more than `WallSkew` once the log is at reader 8, and the ledger no longer has a clock that stalls when holders are quiet.
+
+**What it does not stop.** A writer inside the bound can lag its stamps, down to the previous entry's time, and stretch an approval's or window's life by the time since the last honest entry; the authority tick limits this to one `TickEvery` while an honest CA-holding leader is up, and the executor's own wall-clock check (step 3) covers gateway-local actions. Colluding clocks, and a restore of the whole log to an older head, are unchanged.
+
+**Line numbers (checked on `0fd81a5e`).** Right: `snapshot.go:658` (monotone check), `:414` (`clock`), `epoch.go:37` (`WallSkew`), `logv2.go:193` (`Entry.Time`). Wrong: `snapshot.go:1443` is `:1445` (`seal`'s stamp), and a second copy of the same stamp sits at `:1139` (`unsigned`); the `expiryReader` block is `logv2.go:129-138`, not `:143`. No `docs/` page describes log time or `WallSkew`, so no docs page changed.
+
+**Not proven.** No network, no multi-node run with skewed clocks (a property test with two replicas `WallSkew` apart is left to step 2's spec chunk); the TLA+ models have no wall clock and are unchanged except a comment in `LogV2.tla`.
+
 ## Where the open questions are
 
 The list is at the top of this document, after the title.

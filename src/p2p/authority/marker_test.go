@@ -673,3 +673,42 @@ func TestFutureEntryCannotExpireGuardianRekey(t *testing.T) {
 		t.Fatalf("a guardian signs after the refused entries: %v", err)
 	}
 }
+
+// While a request is open the leader that holds the CA key also checkpoints when the log has
+// been quiet for TickEvery, so log time moves and the request expires (RFC 0050, Phase 2 step
+// 1); with none open, or with the log busy, it does not. It is the checkpoint schedule's own
+// loop, not a second ticker.
+func TestCheckpointTickWhileRequestOpen(t *testing.T) {
+	_, ca, _ := ed25519.GenerateKey(rand.Reader)
+	caKey, _ := p2p.KeyV2(ca)
+	src := founded(t, ca, guardianKeys, 3)
+	log := p2p.NewLogV2("acme", caKey)
+	g := openGroup(t, t.TempDir(), log)
+	defer func() { _ = g.Close() }()
+	for _, f := range src.Since(0) {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet := time.Now().Add(TickEvery + time.Minute)
+	if g.tickDue(quiet) {
+		t.Fatal("a tick with no request open")
+	}
+	open := true
+	g.OpenRequests(func() bool { return open })
+	if g.tickDue(time.Now()) || !g.tickDue(quiet) {
+		t.Fatal("a tick must wait for a quiet log while a request is open")
+	}
+	open = false
+	if g.tickDue(quiet) {
+		t.Fatal("a tick after the request closed")
+	}
+	// Through run: the count is far off, the log is not quiet, so nothing is written.
+	open = true
+	g.Checkpoints(ca, 1000)
+	base := log.Len()
+	time.Sleep(300 * time.Millisecond)
+	if log.Len() != base {
+		t.Fatalf("a busy log was ticked: %d entries, want %d", log.Len(), base)
+	}
+}
