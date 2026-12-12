@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -31,9 +32,12 @@ type Server struct {
 	// WatchEvery is how often WatchPeers compares; DefaultWatchEvery when zero.
 	WatchEvery time.Duration
 
-	nodes  []*Node
+	// nodes is an immutable slice, replaced whole by Swap (RFC 0051 section 7): a reader
+	// loads it once and holds no lock.
+	nodes  atomic.Pointer[[]*Node]
 	shares *Shares
 	ops    Ops
+	rl     reloader
 }
 
 // Ops is what CreateNetwork, CreateInvite, JoinNetwork, AdmitMember, PublishLog and FinishJoin do. The command line owns the code (the CA key,
@@ -55,8 +59,9 @@ type Ops struct {
 
 // codedError is an error from an Op that names its gRPC code.
 type codedError struct {
-	code codes.Code
-	err  error
+	code   codes.Code
+	reason string // the ErrorInfo reason, "" for none
+	err    error
 }
 
 func (e *codedError) Error() string { return e.err.Error() }
@@ -64,12 +69,15 @@ func (e *codedError) Unwrap() error { return e.err }
 
 // Coded tags an Op's error with the gRPC code the service answers with. An error with no
 // tag is a request that does not hold (INVALID_ARGUMENT).
-func Coded(code codes.Code, err error) error { return &codedError{code, err} }
+func Coded(code codes.Code, err error) error { return &codedError{code: code, err: err} }
 
 // opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT.
 func opError(err error) error {
 	var c *codedError
 	if errors.As(err, &c) {
+		if c.reason != "" {
+			return protocol.ReasonStatus(c.code, c.reason, err.Error(), nil)
+		}
 		return status.Error(c.code, err.Error())
 	}
 	return status.Error(codes.InvalidArgument, err.Error())
@@ -86,10 +94,15 @@ func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequ
 	if req.GetNetwork() == "" {
 		return nil, status.Error(codes.InvalidArgument, "network is required")
 	}
-	res, err := s.ops.Create(ctx, req)
+	var res *p2pv1.CreateNetworkResponse
+	running, err := s.Reconfigure(ctx, func() (id string, err error) {
+		res, err = s.ops.Create(ctx, req)
+		return res.GetNetwork(), err
+	})
 	if err != nil {
 		return nil, opError(err)
 	}
+	res.RestartRequired = !running
 	return res, nil
 }
 
@@ -119,10 +132,15 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 	if req.GetInvite() == "" || req.GetFingerprint() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invite and fingerprint are required")
 	}
-	res, err := s.ops.Join(ctx, req)
+	var res *p2pv1.JoinNetworkResponse
+	running, err := s.Reconfigure(ctx, func() (id string, err error) {
+		res, err = s.ops.Join(ctx, req)
+		return res.GetNetwork(), err
+	})
 	if err != nil {
 		return nil, opError(err)
 	}
+	res.RestartRequired = !running
 	return res, nil
 }
 
@@ -193,10 +211,15 @@ func (s *Server) FinishJoin(ctx context.Context, req *p2pv1.FinishJoinRequest) (
 	if strings.TrimSpace(req.GetGrant()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "grant is required")
 	}
-	res, err := s.ops.Finish(ctx, req)
+	var res *p2pv1.FinishJoinResponse
+	running, err := s.Reconfigure(ctx, func() (id string, err error) {
+		res, err = s.ops.Finish(ctx, req)
+		return res.GetNetwork(), err
+	})
 	if err != nil {
 		return nil, opError(err)
 	}
+	res.RestartRequired = !running
 	return res, nil
 }
 
@@ -209,7 +232,9 @@ func NewServer(nodes []*Node, shares *Shares) *Server {
 	if shares == nil {
 		shares = NewShares(nil)
 	}
-	return &Server{nodes: nodes, shares: shares}
+	s := &Server{shares: shares}
+	s.nodes.Store(&nodes)
+	return s
 }
 
 // Local is the service as the gateway serves it in this process.
@@ -225,8 +250,9 @@ func (s *Server) Local() (protocol.Local, error) {
 // saved settings hold that no node runs, with restart_required, its peer ID from the key
 // file and counts of 0.
 func (s *Server) ListNetworks(ctx context.Context, _ *p2pv1.ListNetworksRequest) (*p2pv1.ListNetworksResponse, error) {
-	out := make([]*p2pv1.Network, 0, len(s.nodes))
-	for _, nd := range s.nodes {
+	nodes := s.Nodes()
+	out := make([]*p2pv1.Network, 0, len(nodes))
+	for _, nd := range nodes {
 		st := nd.Self()
 		shares := s.shares.List(st.Network)
 		ps := make([]*p2pv1.Share, len(shares))
@@ -281,7 +307,7 @@ func (s *Server) appendStopped(ctx context.Context, out []*p2pv1.Network) []*p2p
 
 // running reports whether a node runs network id.
 func (s *Server) running(id string) bool {
-	for _, nd := range s.nodes {
+	for _, nd := range s.Nodes() {
 		if nd.n.ID == id {
 			return true
 		}
@@ -364,6 +390,11 @@ func (s *Server) WatchPeers(req *p2pv1.WatchPeersRequest, stream grpc.ServerStre
 	if err != nil {
 		return err
 	}
+	gone, release, ok := s.watching(nd)
+	if !ok {
+		return nodeRestarted()
+	}
+	defer release()
 	ctx := stream.Context()
 	every := s.WatchEvery
 	if every <= 0 {
@@ -383,6 +414,8 @@ func (s *Server) WatchPeers(req *p2pv1.WatchPeersRequest, stream grpc.ServerStre
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-gone:
+			return nodeRestarted()
 		case <-tick.C:
 		}
 	}
@@ -475,7 +508,7 @@ func (s *Server) node(id string) (*Node, error) {
 	if id == "" {
 		return nil, status.Error(codes.InvalidArgument, "network is required")
 	}
-	for _, nd := range s.nodes {
+	for _, nd := range s.Nodes() {
 		if nd.n.ID == id {
 			return nd, nil
 		}
