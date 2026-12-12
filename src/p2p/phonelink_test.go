@@ -792,7 +792,9 @@ func TestPhoneHubAppGoneRefusesInFlight(t *testing.T) {
 			var next *fakeApp
 			if how == "ends" {
 				app.cancel()
-				<-app.done
+				if err := <-app.done; err != nil && status.Code(err) != codes.Canceled {
+					t.Fatalf("watch after cancel: %v", err)
+				}
 			} else {
 				next = watchApp(t, h)
 				if err := <-app.done; status.Code(err) != codes.Aborted {
