@@ -17,6 +17,9 @@ const (
 	// ReasonRemoteWrite: a write without the write token on a gateway that accepts remote
 	// callers (protocol.allow_remote) with sign-in off, whatever its listen address (ADR 0071).
 	ReasonRemoteWrite = "remote_write"
+	// ReasonPhoneLinkDisabled: a PhoneLinkService call on a gateway with p2p.phone.enabled off
+	// (not_found; RFC 0052).
+	ReasonPhoneLinkDisabled = "phone_link_disabled"
 	// ReasonTooManyStreams: the person holds the most open streams (protocol.limits.streams).
 	ReasonTooManyStreams = "too_many_streams"
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with

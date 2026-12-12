@@ -131,6 +131,7 @@ type PhoneHub struct {
 	paired  map[string]struct{}
 	conns   map[*PhoneConn]struct{}
 	watch   *phoneWatcher
+	install string // the app's install id from its last WatchLink: the phone's aud (RFC 0052)
 	pending map[answerKey]pendingAnswer
 	perItem map[string]int
 	details map[string]pendingDetail
@@ -207,7 +208,7 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	c := &PhoneConn{Peer: peer, Name: name, DeviceKind: deviceKind, Relayed: relayed, out: make(chan []byte, phoneOutQueue), done: make(chan struct{}), lastSeen: h.now()}
 	h.conns[c] = struct{}{}
 	c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen)}}}))
+		Version: phoneHelloVersion, InstallId: h.install, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen)}}}))
 	if resume == 0 || resume != h.seq || epoch != h.epoch {
 		c.offer(h.snapshotFrame())
 	}
@@ -461,10 +462,21 @@ func (h *PhoneHub) countAfter(req *p2pv1.PublishItemsRequest) int {
 // Watch is the app's stream: a hello, then every detail request and answer the phones
 // send. A second watcher takes over and ends the first with ABORTED.
 func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse) error) error {
+	return h.WatchAs(ctx, "", send)
+}
+
+// WatchAs is Watch for an app that names its install id: the hub keeps it (an empty one keeps
+// the last) and puts it in the hello of every phone that connects after, so the phone can learn
+// the audience its answers are signed for. When the watch ends the table is cleared and every
+// phone is told (RFC 0052).
+func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1.WatchLinkResponse) error) error {
 	w := &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
 	h.mu.Lock()
 	old := h.watch
 	h.watch = w
+	if install != "" {
+		h.install = install
+	}
 	if old != nil { // what the old app was handed or never got will not be answered by this one
 		h.refuseInFlight(phoneReasonOff)
 	}
@@ -477,6 +489,7 @@ func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse
 		if h.watch == w {
 			h.watch = nil
 			h.refuseInFlight(phoneReasonOff)
+			h.clearTable()
 		}
 		h.mu.Unlock()
 	}()
@@ -494,6 +507,22 @@ func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse
 			if err := send(ev); err != nil {
 				return err
 			}
+		}
+	}
+}
+
+// clearTable empties the table and hands every phone an empty snapshot: with no app watching
+// nobody can answer an item, so none should stay on a phone. The next app publishes its own.
+func (h *PhoneHub) clearTable() {
+	if len(h.items) == 0 {
+		return
+	}
+	clear(h.items)
+	h.seq++
+	frame := h.snapshotFrame()
+	for c := range h.conns {
+		if !c.offer(frame) {
+			h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
 		}
 	}
 }
@@ -633,7 +662,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		refuse(phoneReasonBusy)
 		return
 	}
-	if !h.event(newAnswerEvent(c, ans, now)) {
+	if !h.event(newAnswerEvent(c, key.id, ans, now)) {
 		refuse(phoneReasonBusy)
 		return
 	}
@@ -650,10 +679,10 @@ type answerEvent struct {
 }
 
 // newAnswerEvent holds ans, the answer as the phone sent it, without copying it.
-func newAnswerEvent(c *PhoneConn, ans []byte, now time.Time) *p2pv1.WatchLinkResponse {
+func newAnswerEvent(c *PhoneConn, id string, ans []byte, now time.Time) *p2pv1.WatchLinkResponse {
 	e := new(answerEvent)
 	e.ts.Seconds, e.ts.Nanos = now.Unix(), int32(now.Nanosecond())
-	e.ans.FromPeer, e.ans.AnswerFrame, e.ans.Received, e.ans.Relayed = c.Peer, ans, &e.ts, c.Relayed
+	e.ans.FromPeer, e.ans.AnswerFrame, e.ans.Received, e.ans.Relayed, e.ans.AnswerId = c.Peer, ans, &e.ts, c.Relayed, id
 	e.wrap.AnswerReceived = &e.ans
 	e.resp.Event = &e.wrap
 	return &e.resp
@@ -827,6 +856,15 @@ type PhoneLink struct {
 	p2pv1.UnimplementedPhoneLinkServiceServer
 	mu   sync.Mutex // Follow; the map itself is read without it
 	hubs atomic.Pointer[map[string]*PhoneHub]
+	off  bool // p2p.phone.enabled is off: every method answers phone_link_disabled
+}
+
+// OffPhoneLink is the service a gateway with the phone link off serves, so a caller gets the
+// reason phone_link_disabled and not the not_found of a network the node is not in.
+func OffPhoneLink() *PhoneLink {
+	s := newPhoneLink()
+	s.off = true
+	return s
 }
 
 // NewPhoneLink returns the service over the nodes' networks, each with its own hub.
@@ -885,6 +923,9 @@ func (s *PhoneLink) hub(network string) (*PhoneHub, error) {
 	if h := s.Hub(network); h != nil {
 		return h, nil
 	}
+	if s.off {
+		return nil, protocol.ReasonStatus(codes.NotFound, protocol.ReasonPhoneLinkDisabled, "the phone link is off on this gateway (p2p.phone.enabled)", nil)
+	}
 	return nil, status.Errorf(codes.NotFound, "this node is not in network %q", network)
 }
 
@@ -903,7 +944,7 @@ func (s *PhoneLink) WatchLink(req *p2pv1.WatchLinkRequest, stream grpc.ServerStr
 	if err != nil {
 		return err
 	}
-	return h.Watch(stream.Context(), stream.Send)
+	return h.WatchAs(stream.Context(), req.GetInstallId(), stream.Send)
 }
 
 // PublishDetail hands a detail to the phone that asked.

@@ -255,14 +255,16 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		local = append(local, one)
 	}
-	if ph := net.Phone(); ph != nil { // p2p.phone.enabled (RFC 0052)
-		one, err := ph.Local()
-		if err != nil {
-			closeBack()
-			return nil, nil, nil, err
-		}
-		local = append(local, one)
+	ph := net.Phone() // p2p.phone.enabled (RFC 0052); off, the service answers phone_link_disabled
+	if ph == nil {
+		ph = p2p.OffPhoneLink()
 	}
+	one, err := ph.Local()
+	if err != nil {
+		closeBack()
+		return nil, nil, nil, err
+	}
+	local = append(local, one)
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
