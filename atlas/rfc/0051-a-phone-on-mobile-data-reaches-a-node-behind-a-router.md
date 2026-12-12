@@ -308,6 +308,68 @@ Each has tests, a security read in the PR text, and ships with the new setting o
 What stays off by default everywhere: `relay_service`, `relay_client`, `p2p_port`, any
 mobile setting.
 
+## Performance and how we measure it
+
+No number below is a result. Each is a cost named from the source (go-libp2p v0.52.0, read
+2026-12-12) with the measurement that will put a figure on it.
+
+### Per option
+
+| Choice | Expected cost | How it is measured |
+| --- | --- | --- |
+| Relayed instead of direct | One more hop: the RTT is phone-to-relay plus relay-to-node, so at least the sum of two paths and often more than the direct path; the relay's upload is the throughput cap for the pair; each circuit has a byte and time budget (section 3). | Same stream, same payload, direct versus circuit, from the same phone: p50 and p99 RTT of a 1-byte ping stream, and time to move 1, 16 and 64 MiB. Relay side: the bytes and cut counters of step 1. |
+| Hole-punched direct (DCUtR) | After the punch, the direct path's RTT; before it, the relayed path. The punch itself costs a few relayed round trips (a Connect/Sync exchange over the circuit) and may fail, which leaves the circuit. | Time from circuit up to direct up, success rate per carrier and per transport (T3, T5), and the RTT before and after. |
+| TCP versus QUIC (options A and B) | TCP + TLS 1.3 or Noise: one round trip for TCP, then the security handshake and the muxer negotiation before the first stream; with a key, the key exchange first. QUIC: security is in the transport handshake, one round trip, and streams start at once. On a lossy link one lost TCP segment stalls every yamux stream on that connection (head-of-line blocking); QUIC stalls only the stream that lost data. A QUIC connection survives a network change; a TCP connection must be redialled. | Time to first answer from cold, and after a Wi-Fi to mobile-data change, over TCP forced and QUIC forced. Loss: run the same transfer with 0, 1, 3 and 5 percent induced packet loss (a link conditioner on the test Mac and the phone's network-link tool) and compare the p99 of a small request that runs beside a bulk stream. |
+| The proposed limits (64 MiB, 10 minutes, 4 circuits per peer) | A member session is bounded by 64 MiB each way per circuit and 10 minutes. The relay copies through a 2048-byte buffer by default (`relay/resources.go`, `BufferSize`), so a large buffer is a setting to test, not a free gain. A circuit that moves 64 MiB in under 10 minutes needs about 0.9 Mbit/s each way; below that the time cut fires first. | T6: the largest answers a phone session reads, over a relay with the limits on and with `BufferSize` at 2048, 16 KiB and 64 KiB: throughput, CPU on the relay, and how often each cut fires. The limits are changed only to what this shows. |
+
+### Where bytes are copied
+
+- Relay forwarding: the relay reads from one stream into a pooled buffer and writes it to the
+  other (`relay/relay.go:510-515` and `:536-539`, `copyWithBuffer` at `:560`, buffers from
+  `go-buffer-pool`). That is one read and one write per chunk plus the kernel's own copies on both
+  sockets; there is no splice and no zero copy, and the bytes cross the relay twice (in and out).
+  Both directions run in their own goroutine. A direct path has no relay copy and no relay
+  upload cap.
+- Security: the relayed circuit is encrypted end to end (the circuit connection is upgraded with
+  the same security, `p2p/protocol/circuitv2/client/transport.go:77`), so a byte is encrypted and
+  decrypted once at each end and only forwarded, never re-encrypted, by the relay. Each framed
+  record is a copy into and out of the cipher's buffer on every path, direct or not.
+- Stream framing: yamux over TCP copies into its frame buffer, QUIC streams are framed by
+  quic-go in the transport; neither is zero copy in Go. What we own is thin: the only protocol
+  in `src/p2p` is the log exchange on `members` (`node.go:256`, `:359`, `:389`), which goes
+  through `peerconn.Wrap` (`node.go:420`), a wrapper that asks the policy on each read and write,
+  so each read and write pays one more function call and a policy lookup, not a data copy.
+- The gateway's stream handling: no gateway rpc travels over a libp2p stream today (searched
+  `src/` outside `src/p2p`, 2026-12-12), so how a gateway stream copies is unknown until step 4
+  writes it. The rule for step 4: a stream's body is handed to the existing reader and writer
+  of the rpc, with no whole-body buffer, so a bulk answer is bounded by the pipe and not by
+  memory. A direct path saves the relay's two socket copies and the second network traversal,
+  and nothing else; the copies at the two ends are the same.
+
+### Existing benches and the plan per step
+
+- `src/p2p` has benches only for the membership log (`logv2_bench_test.go`: `BenchmarkParseVerifyV2`,
+  `BenchmarkAuthorizeV2`, `BenchmarkAppendV2_100k`, `BenchmarkEncodeV2_100k`, `BenchmarkLoadV2_10k`,
+  `BenchmarkLoadV1_10k`, and others) and none for streams, relays or transports (searched
+  2026-12-12). `BenchmarkAuthorizeV2` is the one that bears on the gater, since `Allowed` runs on
+  every dial and every `peerconn` read; reuse it and add to the same file, one style.
+- Step 1 adds `BenchmarkRelayCircuit` (in-process relay, a member, a payload of 1, 16 and 64
+  MiB, buffer sizes 2048, 16 KiB, 64 KiB; reports MB/s and allocs) and a check that the ACL
+  adds under one microsecond per `AllowConnect` (it calls `Policy.Allowed`).
+- Step 2 adds `BenchmarkHandshake` for TCP+TLS, TCP+Noise and QUIC between two in-process
+  hosts (time to the first stream) and the stranger-handshake cost test of its security read.
+- Step 3 adds `BenchmarkReachViaRelay` (time from dial to the first answer through a circuit)
+  and the log line for the time circuit-to-direct.
+- Step 4 adds `BenchmarkStreamCopy` (allocs per MiB through a gateway stream, direct and
+  relayed) to prove the no-whole-body rule.
+- Step 5 has no performance claim.
+- Step 6 runs T1 to T6 on a device, adds the RTT and loss runs above, and writes the table with
+  device, iOS version, carrier and date. In-process benches run on the server host the owner's
+  rule names for heavy runs (`mise go`), with `-count` high enough to compare against main; a
+  change that makes the existing p2p benches slower is a finding.
+- A PR that touches the dial, gater or stream path attaches the bench result against main in its
+  Proof section, as the owner's "stability and speed first" rule asks.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
