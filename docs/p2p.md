@@ -375,6 +375,34 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
    `GET /v1/p2p/networks/demo/self` on the laptop shows its reachability and whether the
    bootstrap peer is connected.
 
+### Strangers and the inbound slots
+
+A client that starts a connection and stops holds one of the node's inbound slots (128 on a small
+host, scaled with memory) until its handshake times out: about 4 seconds over QUIC, 15 over TCP.
+Three limits bound that, in the order they act:
+
+1. **Per source address, before the handshake.** go-libp2p opens a connection scope when a QUIC
+   packet arrives, before any TLS work. `limits.max_conns_per_ip` (default 8; one address for IPv4,
+   a /56 for IPv6) caps a source, and a built-in rate limit of its own (a burst of 16, then one new
+   connection every 5 seconds) refuses more. A source that has already
+   opened half the cap (4) is asked to prove its address first (QUIC Retry), so a spoofed address
+   cannot spend another host's share. Loopback is not
+   limited. `limits.max_conn_rate` is a separate limit that runs only for TCP.
+2. **A lane for members, by source address.** The peer ID is learned in the handshake, so nothing
+   before it says who is a member. The node therefore remembers the source address of every live
+   member's inbound connection (up to 1024 addresses, the oldest goes first; IPv4 per address,
+   IPv6 per /64; never a relayed or loopback address) and lets that address use go-libp2p's second
+   pool of slots when the first is full. A member who connected from an address before is let in
+   from it while strangers from many addresses fill the general pool. A member on an address the node
+   has not seen, such as a phone that changed network, waits for the general pool. A stranger on
+   the same address (a shared NAT) shares the lane, under the same per-address cap.
+3. **The handshake timeout** ends every stranger's handshake; the node returns to its baseline
+   goroutine count a few seconds after they stop.
+
+What none of them does: tell a member from a stranger on an address the node has not seen. A load
+spread over enough addresses to fill the general pool (16 at the default cap) refuses a first-time
+member until the strangers time out. Measured numbers: study 0095.
+
 ### Relay settings
 
 All off by default; with them off a node behaves exactly as before.

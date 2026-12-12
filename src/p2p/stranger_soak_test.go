@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
+	circuitv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	"github.com/quic-go/quic-go"
+
+	"github.com/inorbithr/ahto/src/testwait"
 
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -51,34 +58,20 @@ func TestStrangerChild(t *testing.T) {
 	var ok atomic.Int64
 	switch kind {
 	case "quic":
-		pc, err := (&net.ListenConfig{}).ListenPacket(context.Background(), "udp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+		// Rounds of n strangers: each round is a fresh socket that goes silent 1.5 s in, so the
+		// next round starts while the last one's handshakes are still timing out on the server.
+		// One round (AHTO_STRANGER_ROUNDS unset or 1) ends with the child idle; with more, the
+		// child keeps the load up until it is killed.
+		rounds, _ := strconv.Atoi(os.Getenv("AHTO_STRANGER_ROUNDS"))
+		for r := 0; r < max(rounds, 1); r++ {
+			quicStrangers(t, &wg, &ok, addr, n)
+			if r == 0 {
+				println("muted")
+			}
+			if rounds > 1 {
+				time.Sleep(500 * time.Millisecond)
+			}
 		}
-		mc := &mutable{PacketConn: pc}
-		tr := &quic.Transport{Conn: mc}
-		ua, _ := net.ResolveUDPAddr("udp", addr)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		// The client certificate never comes: the handshake stops where the server waits for it.
-		cfg := &tls.Config{
-			InsecureSkipVerify: true, NextProtos: []string{"libp2p"}, MinVersion: tls.VersionTLS13,
-			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-				<-ctx.Done()
-				return nil, ctx.Err()
-			},
-		}
-		for range n {
-			wg.Go(func() {
-				if c, err := tr.Dial(ctx, ua, cfg, &quic.Config{HandshakeIdleTimeout: time.Minute}); err == nil {
-					ok.Add(1)
-					_ = c.CloseWithError(0, "")
-				}
-			})
-		}
-		time.Sleep(1500 * time.Millisecond) // every Initial has arrived and the server's flight is out
-		mc.muted.Store(true)
-		println("muted")
 		time.Sleep(10 * time.Minute)
 	case "tcphold", "tcpclose":
 		var conns []net.Conn
@@ -104,6 +97,49 @@ func TestStrangerChild(t *testing.T) {
 		time.Sleep(10 * time.Minute)
 		_ = conns
 	}
+}
+
+// strangerSource is the address the strangers' sockets bind to, so it is their source address:
+// AHTO_STRANGER_HOST when set, else loopback. go-libp2p's per-IP limits do not apply to loopback.
+func strangerSource() string {
+	if h := os.Getenv("AHTO_STRANGER_HOST"); h != "" {
+		return h
+	}
+	return "127.0.0.1"
+}
+
+// quicStrangers dials n QUIC handshakes at addr from one socket that never sends the client
+// certificate and goes silent 1.5 s later.
+func quicStrangers(t *testing.T, wg *sync.WaitGroup, ok *atomic.Int64, addr string, n int) {
+	pc, err := (&net.ListenConfig{}).ListenPacket(context.Background(), "udp", strangerSource()+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := &mutable{PacketConn: pc}
+	tr := &quic.Transport{Conn: mc}
+	ua, _ := net.ResolveUDPAddr("udp", addr)
+	ctx, cancel := context.WithCancel(context.Background())
+	// The client certificate never comes: the handshake stops where the server waits for it.
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, NextProtos: []string{"libp2p"}, MinVersion: tls.VersionTLS13,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	for range n {
+		wg.Go(func() {
+			if c, err := tr.Dial(ctx, ua, cfg, &quic.Config{HandshakeIdleTimeout: 30 * time.Second}); err == nil {
+				ok.Add(1)
+				_ = c.CloseWithError(0, "")
+			}
+		})
+	}
+	time.Sleep(1500 * time.Millisecond) // every Initial has arrived and the server's flight is out
+	mc.muted.Store(true)
+	cancel()
+	wg.Wait()
+	_ = tr.Close()
 }
 
 type soakSample struct {
@@ -137,7 +173,7 @@ func cpuSeconds() float64 {
 // closed at once, with the connection-rate gater off and on. The strangers are a child process
 // of this test, so the numbers are the gateway's alone. It runs only with AHTO_STRANGER_SOAK=1
 // (about two minutes); AHTO_STRANGER_N sets how many strangers per case (default 500).
-// AHTO_STRANGER_HOST=<ip> listens on and dials that address instead of 127.0.0.1
+// AHTO_STRANGER_HOST=<ip> listens on, dials and (QUIC) sends from that address instead of 127.0.0.1
 // (go-libp2p does not apply its per-IP limit to loopback). Study 0091 holds the numbers.
 func TestStrangerLoad(t *testing.T) {
 	if os.Getenv("AHTO_STRANGER_SOAK") == "" {
@@ -262,4 +298,227 @@ func heapAlloc() uint64 {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	return ms.HeapAlloc
+}
+
+// lanIP is a non-loopback IPv4 address of this machine, the source a member dials from while
+// the strangers come from 127.0.0.1.
+func lanIP(t *testing.T) string {
+	as, _ := net.InterfaceAddrs()
+	for _, a := range as {
+		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLoopback() && ipn.IP.IsPrivate() {
+			return ipn.IP.String()
+		}
+	}
+	t.Skip("no private LAN address to dial from")
+	return ""
+}
+
+// memberCase is one thing a member does to the gateway, timed.
+type memberCase struct {
+	name string
+	run  func(ctx context.Context) error
+}
+
+// trial runs c count times (a fresh connection each time) and returns the successes and the
+// sorted latencies of the successful ones.
+func trial(c memberCase, count int, perTry time.Duration, between func()) (ok int, lat []time.Duration, lastErr error) {
+	for range count {
+		between()
+		ctx, cancel := context.WithTimeout(context.Background(), perTry)
+		t0 := time.Now()
+		if err := c.run(ctx); err == nil {
+			ok++
+			lat = append(lat, time.Since(t0))
+		} else {
+			lastErr = err
+		}
+		cancel()
+	}
+	slices.Sort(lat)
+	return ok, lat, lastErr
+}
+
+// quant is relay_perf_test.go's pct, which does not take an empty list (every try may fail).
+func quant(l []time.Duration, p float64) time.Duration {
+	if len(l) == 0 {
+		return 0
+	}
+	return pct(l, p).Round(time.Millisecond)
+}
+
+// TestStrangerMembers measures what a QUIC stranger load does to members of the network: a
+// member's QUIC dial, its TCP fallback, a relay-client member reserving on the node, and a phone
+// member dialing a circuit through it, each with and without 1000 strangers per round holding
+// the node's inbound slots. Members dial over loopback (go-libp2p's per-IP limits skip it, so
+// they are not the ones limited), the strangers come from the machine's LAN address. AHTO_STRANGER_SOAK=1; AHTO_STRANGER_TRIES (default 40) per case;
+// AHTO_STRANGER_PROF=<dir> writes a CPU profile of the loaded phase and heap profiles.
+func TestStrangerMembers(t *testing.T) {
+	if os.Getenv("AHTO_STRANGER_SOAK") == "" {
+		t.Skip("set AHTO_STRANGER_SOAK=1")
+	}
+	tries := 40
+	if v, err := strconv.Atoi(os.Getenv("AHTO_STRANGER_TRIES")); err == nil && v > 0 {
+		tries = v
+	}
+	lan := lanIP(t)
+	m := newRelayMesh(t, func(s *Settings) {
+		if v, err := strconv.Atoi(os.Getenv("AHTO_STRANGER_PERIP")); err == nil && v > 0 {
+			s.Limits.MaxConnsPerIP = v // a stand-in for many source addresses: one source can fill the inbound slots
+		}
+		s.Listen = []string{"/ip4/127.0.0.1/tcp/0", "/ip4/" + lan + "/tcp/0", "/ip4/127.0.0.1/udp/0/quic-v1", "/ip4/" + lan + "/udp/0/quic-v1"}
+	})
+	testwait.Eventually(t, "nat holds a reservation on the relay", m.reserved)
+	var qport, tport, loPort, lanTport string // loopback ports are the members' (go-libp2p does not limit loopback); the LAN UDP port is the strangers'
+	for _, a := range m.relay.Self().Listen {
+		ip, _ := a.ValueForProtocol(ma.P_IP4)
+		if v, err := a.ValueForProtocol(ma.P_UDP); err == nil {
+			if ip == lan {
+				loPort = v
+			} else {
+				qport = v
+			}
+		}
+		if v, err := a.ValueForProtocol(ma.P_TCP); err == nil {
+			if ip == lan {
+				lanTport = v
+			} else {
+				tport = v
+			}
+		}
+	}
+	quicAddr := "/ip4/127.0.0.1/udp/" + qport + "/quic-v1"
+	tcpAddr := "/ip4/127.0.0.1/tcp/" + tport
+	if os.Getenv("AHTO_STRANGER_MEMBERSRC") == "lan" { // members dial from the LAN address, so go-libp2p's per-source limits count them
+		quicAddr, tcpAddr = "/ip4/"+lan+"/udp/"+loPort+"/quic-v1", "/ip4/"+lan+"/tcp/"+lanTport
+	}
+	rid := m.relay.ID()
+	only := func(h host.Host, id peer.ID, as ...string) peer.AddrInfo {
+		h.Peerstore().ClearAddrs(id)
+		if sw, ok := h.Network().(*swarm.Swarm); ok {
+			sw.Backoff().Clear(id) // each try stands alone: a refused one must not make the next fail by backoff
+		}
+		ai := peer.AddrInfo{ID: id}
+		for _, a := range as {
+			ai.Addrs = append(ai.Addrs, ma.StringCast(a))
+		}
+		h.Peerstore().AddAddrs(id, ai.Addrs, time.Minute)
+		return ai
+	}
+	drop := func(n *Node) func() {
+		return func() {
+			for _, p := range n.h.Network().Peers() {
+				_ = n.h.Network().ClosePeer(p)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	cases := []struct {
+		memberCase
+		between func()
+	}{
+		{memberCase{"member QUIC dial", func(ctx context.Context) error {
+			return m.mem.h.Connect(ctx, only(m.mem.h, rid, quicAddr))
+		}}, drop(m.mem)},
+		{memberCase{"member TCP fallback dial", func(ctx context.Context) error {
+			return m.mem.h.Connect(ctx, only(m.mem.h, rid, tcpAddr))
+		}}, drop(m.mem)},
+		{memberCase{"relay-client member reserves (QUIC)", func(ctx context.Context) error {
+			_, err := circuitv2.Reserve(ctx, m.mem.h, only(m.mem.h, rid, quicAddr))
+			return err
+		}}, drop(m.mem)},
+		{memberCase{"phone member dials a circuit (QUIC to the relay)", func(ctx context.Context) error {
+			only(m.kid.h, m.nat.ID())
+			rc := ma.StringCast(quicAddr + "/p2p/" + rid.String() + "/p2p-circuit")
+			only(m.kid.h, rid, quicAddr)
+			return m.kid.h.Connect(ctx, peer.AddrInfo{ID: m.nat.ID(), Addrs: []ma.Multiaddr{rc}})
+		}}, func() {
+			drop(m.kid)()
+			for range 200 { // the relay frees a dropped circuit a moment later (see TestRelaySoak)
+				if m.relay.RelayStats().Circuits == 0 {
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}},
+	}
+	run := func(label string) {
+		for _, c := range cases {
+			ok, lat, lerr := trial(c.memberCase, tries, 8*time.Second, c.between)
+			t.Logf("MEMBER %-6s %-52s success %d/%d p50 %v p95 %v max %v", label, c.name, ok, tries, quant(lat, .5), quant(lat, .95), quant(lat, 1))
+			if lerr != nil {
+				t.Logf("  last error: %.2000v", lerr)
+			}
+		}
+	}
+	run("none")
+	if l := m.relay.g.lane; l != nil {
+		t.Logf("lane holds %d member sources", l.size())
+	}
+
+	// The strangers come from the LAN address, which go-libp2p limits per source. With
+	// AHTO_STRANGER_SRC=loopback they come from 127.0.0.1, which it does not: the stand-in for
+	// many sources, each under the per-source limit, that together fill the inbound slots.
+	src, target := lan, lan+":"+loPort
+	if os.Getenv("AHTO_STRANGER_SRC") == "loopback" {
+		src, target = "127.0.0.1", "127.0.0.1:"+qport
+	}
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run", "^TestStrangerChild$")
+	child.Env = append(os.Environ(), "AHTO_STRANGER_KIND=quic", "AHTO_STRANGER_N=1000", "AHTO_STRANGER_ROUNDS=1000000", "AHTO_STRANGER_ADDR="+target, "AHTO_STRANGER_HOST="+src)
+	stderr, _ := child.StderrPipe()
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	ready := make(chan struct{})
+	go func() {
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			if strings.HasPrefix(sc.Text(), "muted") {
+				close(ready)
+			}
+		}
+	}()
+	select {
+	case <-ready:
+	case <-time.After(30 * time.Second):
+		t.Fatal("strangers never started")
+	}
+	g0 := runtime.NumGoroutine()
+	var peakIn, peakHalf, peakG atomic.Int64
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			peakIn.Store(max(peakIn.Load(), int64(inboundConns(m.relay))))
+			peakHalf.Store(max(peakHalf.Load(), int64(halfOpen())))
+			peakG.Store(max(peakG.Load(), int64(runtime.NumGoroutine())))
+		}
+	})
+	prof := os.Getenv("AHTO_STRANGER_PROF")
+	var cpuf *os.File
+	cpu0 := cpuSeconds()
+	t0 := time.Now()
+	if prof != "" {
+		cpuf, _ = os.Create(prof + "/cpu.pprof")
+		_ = pprof.StartCPUProfile(cpuf)
+	}
+	run("loaded")
+	secs := time.Since(t0).Seconds()
+	if prof != "" {
+		pprof.StopCPUProfile()
+		_ = cpuf.Close()
+		runtime.GC()
+		hf, _ := os.Create(prof + "/heap.pprof")
+		_ = pprof.Lookup("heap").WriteTo(hf, 0)
+		_ = hf.Close()
+	}
+	close(stop)
+	wg.Wait()
+	t.Logf("LOAD peak inbound conns %d, peak half-open handshakes %d, peak goroutines +%d, heap %d KiB, RSS %d KiB, CPU %.2fs over %.0fs (%.0f%% of a core)",
+		peakIn.Load(), peakHalf.Load(), peakG.Load()-int64(g0), heapAlloc()>>10, rssKiB(), cpuSeconds()-cpu0, secs, 100*(cpuSeconds()-cpu0)/secs)
 }
