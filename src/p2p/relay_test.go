@@ -2,20 +2,24 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	circuitv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
+	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	ma "github.com/multiformats/go-multiaddr"
 	"go.yaml.in/yaml/v4"
 
@@ -292,7 +296,7 @@ func TestRelayOffByDefault(t *testing.T) {
 	if n := startOpts(t, on, Network{ID: "acme"}); n.relay != nil || slicesContains(n.h.Mux().Protocols(), "/libp2p/circuit/relay/0.2.0/hop") {
 		t.Fatal("relay_service: true started the hop with no AutoNAT result")
 	}
-	if len(relayOptions(RelayLimits{}, nil, n.lg, &relayStats{})) != 1 {
+	if len(relayOptions(RelayLimits{}, nil, &relayStats{})) != 1 {
 		t.Fatal("limits and the access check apply with member_session off")
 	}
 }
@@ -326,6 +330,7 @@ func TestRelaySettings(t *testing.T) {
 		"p2p.nat.relay_client":  func(s *Settings) { s.NAT.RelayClient, s.NAT.AutoNAT = true, new(false) },
 		"p2p.nat.relay_limits":  func(s *Settings) { s.NAT.RelayLimits.Bytes = 5 },
 		"p2p.nat.relay_service": func(s *Settings) { s.Mode, s.NAT.RelayService = ModeClient, RelayAlways },
+		"member_session":        func(s *Settings) { s.NAT.RelayService = RelayAlways }, // no ACL: any pinned peer may reserve
 	} {
 		s := base()
 		change(&s)
@@ -550,5 +555,131 @@ func BenchmarkRelayCounter(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		st.BytesTransferred(2048)
+	}
+}
+
+// A reservation is checked at the grant, so a member whose role becomes client keeps it and
+// its circuits until enforce: then the reservation and the circuits are gone.
+func TestRelayEnforceEndsReservationOnRoleChange(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	echo(m.nat)
+	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context()), m.nat.ID(), echoProto); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a circuit is open", func() bool { return m.relay.RelayStats().Circuits == 1 })
+	m.relay.enforce()
+	if st := m.relay.RelayStats(); st.Reservations != 1 || st.Circuits != 1 {
+		t.Fatalf("enforce cut a member that still passes the ACL: %+v", st)
+	}
+
+	id := m.nat.ID()
+	if _, err := m.log.Add(m.key, Entry{Action: ActAdmit, Peer: id.String(), Name: id.String()[:8], Roles: []string{RoleMember, RoleClient}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.relay.log.Merge(m.log.Since(0)); err != nil {
+		t.Fatal(err)
+	}
+	m.relay.enforce()
+	testwait.Eventually(t, "the reservation and its circuits are gone", func() bool {
+		st := m.relay.RelayStats()
+		return st.Reservations == 0 && st.Circuits == 0
+	})
+	if !m.relay.g.policy.Load().Allowed(id) {
+		t.Fatal("the client member is still a member")
+	}
+}
+
+// The v2 log decides over v1 for relay candidates: a v2 revoke drops a peer v1 still lists,
+// and a disabled peer is never one.
+func TestRelaysV2PrecedenceAndDisabled(t *testing.T) {
+	key, _, l := testMeshCA(t)
+	f := newV2(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	bits := 1 | uint64(roleBit(RoleRelay))
+	a, b, c := randomID(t), randomID(t), randomID(t)
+	var adm []byte
+	for _, id := range []peer.ID{a, b} {
+		raw := f.add(t, f.admin, Draft{Kind: KindAdmit, Arg: bits, F: [][]byte{[]byte(id), []byte("n"), []byte("p1")}})
+		if id == a {
+			adm = raw
+		}
+	}
+	for _, id := range []peer.ID{a, b, c} { // v1 lists all three as relays
+		if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: id.String(), Name: "n", Roles: []string{RoleMember, RoleRelay}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewPolicy(randomID(t), Network{ID: "acme"}, l)
+	p.v2 = f.log
+	has := func(id peer.ID) bool { return slices.Contains(p.relays(), id) }
+	if !has(a) || !has(b) || !has(c) {
+		t.Fatalf("before the revoke: %v", p.relays())
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(a), hashOf(adm)}})
+	if has(a) {
+		t.Error("a peer the v2 log revoked is still a relay candidate through v1")
+	}
+	if !has(b) || !has(c) {
+		t.Errorf("live peers dropped: %v", p.relays())
+	}
+	p.disabled = map[peer.ID]string{b: "off"}
+	if has(b) {
+		t.Error("a disabled peer is a relay candidate")
+	}
+	if n := len(p.relays()); n != 1 {
+		t.Errorf("%d candidates, want 1", n)
+	}
+}
+
+// A hop that fails to start leaves nothing running: no goroutine, no open host.
+func TestNewRelayFailureLeavesNothing(t *testing.T) {
+	old := newRelay
+	newRelay = func(host.Host, ...relayv2.Option) (*relayv2.Relay, error) { return nil, errors.New("forced") }
+	t.Cleanup(func() { newRelay = old })
+	s := withKey(t, testSettings(t, ModeServer))
+	s.NAT.RelayService, s.NAT.RelayLimits = RelayAlways, RelayLimits{MemberSession: true}
+	key, ca, l := testMeshCA(t)
+	_ = key
+	id := keyFor(t, s)
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: id.String(), Name: "n", Roles: []string{RoleMember, RoleRelay}}); err != nil {
+		t.Fatal(err)
+	}
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(s.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	s.Networks = []Network{net}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	settle := func() int {
+		time.Sleep(300 * time.Millisecond)
+		runtime.GC()
+		return runtime.NumGoroutine()
+	}
+	for range 2 { // warm up package-level goroutines
+		_, _ = New(s, s.Networks[0])
+	}
+	g0 := settle()
+	for range 5 {
+		if nd, err := New(s, s.Networks[0]); err == nil {
+			_ = nd.Close()
+			t.Fatal("New succeeded with a forced hop failure")
+		}
+	}
+	var g1 int
+	for range 20 {
+		if g1 = settle(); g1 <= g0 {
+			break
+		}
+	}
+	if g1 > g0 {
+		_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+		t.Fatalf("goroutines %d -> %d after failed starts", g0, g1)
 	}
 }

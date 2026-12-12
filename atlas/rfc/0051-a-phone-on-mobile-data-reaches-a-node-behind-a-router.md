@@ -1185,3 +1185,10 @@ Pending the owner's answers at the top. Nothing is built.
   DHT's streams otherwise wait on a direct connection (go-libp2p swarm `waitForDirectConn`). Step 3's
   ACL is included here; the gateway streams do not exist yet, so only the membership sync sets
   `WithAllowLimitedConn`. Proof is in the PR.
+- 2026-12-12: security read of step 1 followed up. Fixed: the ACL is now also applied to a held
+  reservation at each enforce (a member changed to `client` loses it and its circuits);
+  relay candidates follow the v2 log over v1 and skip disabled peers; `relay_service: always`
+  needs `member_session`. Open, not fixed (L1): go-libp2p caps circuits per peer at 4 as source
+  and as destination, so a live member can hold 4 circuits to one victim for the circuit
+  duration (10 minutes) and starve other members' access to it through this relay. Candidate
+  fixes: a per-destination cap in the ACL, a shorter duration, a second relay.

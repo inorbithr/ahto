@@ -381,12 +381,29 @@ All off by default; with them off a node behaves exactly as before.
 
 A relayed connection carries the membership sync (the node opens its streams with
 `network.WithAllowLimitedConn`), not bulk transfers. A node reached only through a relay stays
-out of the DHT routing table. Revoking a member closes its reservation and circuits at once.
+out of the DHT routing table. Revoking a member, or changing its role to `client`, closes its
+reservation and circuits at the next enforce (a log change runs one at once; a timer runs one otherwise). `relay_service:
+always` is refused without `relay_limits.member_session: true`.
 The relay sees which members talk, when and how many bytes, not the content: the circuit is
 encrypted end to end. Worst case on a relay is reservations times circuits per peer times
 bytes each way; read that before turning `always` on.
 
 The laptop's own repositories stay in Personal: the demo network's entry has no `share`.
+
+#### Operator notes
+
+- **`member_session` is the access check.** With `relay_service: true` and no
+  `relay_limits.member_session`, the hop keeps go-libp2p's defaults and no member check: a
+  peer the gater lets connect (a pinned non-member bootstrap peer, for one) can reserve and
+  open circuits. `always` without `member_session` is refused at settings validation. The demo
+  node must run with `member_session: true`.
+- **Circuits per peer.** go-libp2p caps the circuits a peer may hold at 4 (`circuits_per_peer`),
+  counted for the peer as source and as destination. A live member can open 4 circuits to one
+  victim member and keep them for the circuit duration (10 minutes), so other members cannot
+  reach that victim through this relay meanwhile. It costs the attacker 4 circuits and no
+  more than the byte limit; there is no code to stop it in this step. Mitigations to weigh
+  later: a per-destination cap in the ACL, a shorter duration, or a second relay
+  (a node keeps reservations on 2 relays).
 
 ## Not built yet
 

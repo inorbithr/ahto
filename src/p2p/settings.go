@@ -395,6 +395,9 @@ func (s Settings) Validate() error {
 	if s.Mode == ModeClient && s.NAT.RelayService != RelayOff {
 		bad("nat.relay_service", "a client does not relay; set mode: server")
 	}
+	if s.NAT.RelayService == RelayAlways && !s.NAT.RelayLimits.MemberSession {
+		bad("nat.relay_service", "always needs nat.relay_limits.member_session: true; without it any pinned peer may reserve")
+	}
 	if s.NAT.RelayClient && s.NAT.AutoNAT != nil && !*s.NAT.AutoNAT {
 		bad("nat.relay_client", "needs nat.autonat: true")
 	}

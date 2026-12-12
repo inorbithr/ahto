@@ -2,6 +2,8 @@ package p2p
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -58,7 +60,7 @@ func (nd *Node) RelayStats() RelayStats {
 
 // relayOptions are the hop's options. With member_session off there is only the counter:
 // go-libp2p's defaults and no access check, as before.
-func relayOptions(l RelayLimits, g *gater, lg zerolog.Logger, st *relayStats) []relayv2.Option {
+func relayOptions(l RelayLimits, acl *relayACL, st *relayStats) []relayv2.Option {
 	opts := []relayv2.Option{relayv2.WithMetricsTracer(st)}
 	if !l.MemberSession {
 		return opts
@@ -72,7 +74,7 @@ func relayOptions(l RelayLimits, g *gater, lg zerolog.Logger, st *relayStats) []
 	// go-libp2p allows one reservation per peer, which bounds a member (one node each). Members
 	// can share a NAT address, so the address rules must not cut below the reservation cap.
 	rc.MaxReservationsPerIP, rc.MaxReservationsPerASN = rc.MaxReservations, rc.MaxReservations
-	return append(opts, relayv2.WithResources(rc), relayv2.WithACL(relayACL{g, lg}))
+	return append(opts, relayv2.WithResources(rc), relayv2.WithACL(acl))
 }
 
 func or[T comparable](v, def T) T {
@@ -86,25 +88,58 @@ func or[T comparable](v, def T) T {
 // relayACL lets only live members use the hop: a reservation for a member that is not a
 // client, a circuit from a member to a member. The policy is read on every call, so a revoke
 // applies to the next request; go-libp2p calls it once per reservation and once per circuit.
+// It also keeps the peers it let reserve, so enforce can cut one whose role has since changed:
+// go-libp2p checks the ACL only at the reservation and at the circuit.
 type relayACL struct {
-	g  *gater
-	lg zerolog.Logger
+	g    *gater
+	lg   zerolog.Logger
+	mu   sync.Mutex
+	held map[peer.ID]struct{}
 }
 
-func (a relayACL) AllowReserve(p peer.ID, _ ma.Multiaddr) bool {
+func (a *relayACL) AllowReserve(p peer.ID, _ ma.Multiaddr) bool {
 	ok := a.g.policy.Load().allowReserve(p, time.Now())
 	if !ok {
 		a.lg.Info().Str("peer", p.String()).Msg("p2p: relay reservation refused")
+		return false
 	}
-	return ok
+	a.mu.Lock()
+	if a.held == nil {
+		a.held = map[peer.ID]struct{}{}
+	}
+	a.held[p] = struct{}{}
+	a.mu.Unlock()
+	return true
 }
 
-func (a relayACL) AllowConnect(src peer.ID, _ ma.Multiaddr, dest peer.ID) bool {
+func (a *relayACL) AllowConnect(src peer.ID, _ ma.Multiaddr, dest peer.ID) bool {
 	ok := a.g.policy.Load().allowCircuit(src, dest, time.Now())
 	if !ok {
 		a.lg.Info().Str("peer", src.String()).Str("dest", dest.String()).Msg("p2p: relay circuit refused")
 	}
 	return ok
+}
+
+// revoked returns the peers that hold a reservation and no longer pass allowReserve, and
+// forgets them and every peer for which gone is true (no longer connected). Closing a holder's
+// connection ends its reservation and the circuits to it; a circuit source that lost
+// membership is cut by Allowed, which is the same live-member test.
+func (a *relayACL) revoked(p *Policy, now time.Time, gone func(peer.ID) bool) (out []peer.ID) {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id := range a.held {
+		switch {
+		case gone(id):
+			delete(a.held, id)
+		case !p.allowReserve(id, now):
+			delete(a.held, id)
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // roles is what the membership logs say about id: its roles as bits of Roles, whether the
@@ -150,7 +185,9 @@ func (p *Policy) liveMember(id peer.ID, now time.Time) bool {
 }
 
 // relays are the peers a relay client may reserve on: the live members the log gives the
-// relay role, else (a network with no log) the pinned bootstrap peers. Never this node.
+// relay role, else (a network with no log) the pinned bootstrap peers. Never this node. The v2
+// log decides first, as in roles: a peer it names but not as live (revoked, expired) is
+// dropped even when the v1 log still lists it, and so is a disabled peer.
 func (p *Policy) relays() []peer.ID {
 	var out []peer.ID
 	switch {
@@ -161,7 +198,7 @@ func (p *Policy) relays() []peer.ID {
 		}
 		if p.log != nil {
 			for _, m := range p.log.Members() {
-				if m.Has(RoleRelay) && m.Live(now) {
+				if m.Has(RoleRelay) && m.Live(now) && !slices.Contains(out, m.ID) && !p.v2Names(m.ID, now) {
 					out = append(out, m.ID)
 				}
 			}
@@ -171,7 +208,17 @@ func (p *Policy) relays() []peer.ID {
 			out = append(out, id)
 		}
 	}
+	out = slices.DeleteFunc(out, func(id peer.ID) bool { _, off := p.disabled[id]; return off })
 	return slicesDeleteSelf(out, p.self)
+}
+
+// v2Names is true when the v2 log names id, live or not: its answer then stands over v1's.
+func (p *Policy) v2Names(id peer.ID, now time.Time) bool {
+	if p.v2 == nil {
+		return false
+	}
+	_, _, named := p.v2.roles(id, now)
+	return named
 }
 
 func slicesDeleteSelf(ids []peer.ID, self peer.ID) []peer.ID {
@@ -232,3 +279,6 @@ func (nd *Node) streamCtx(ctx context.Context) context.Context {
 	}
 	return ctx
 }
+
+// newRelay starts the hop; a variable so a test can force its failure.
+var newRelay = relayv2.New
