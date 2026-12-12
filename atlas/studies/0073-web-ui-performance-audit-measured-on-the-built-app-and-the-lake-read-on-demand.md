@@ -380,6 +380,6 @@ In the browser (the built app, 390x844, 4x CPU, Fast 3G, median of 5 runs, a cap
 | functions | 95 / 89 | 141 / 137 | 305 / 305 | 3.60 / 3.60 | 5.67 / 5.69 |
 | overview10k | 408 / 240 | 171 / 147 | 536 / 561 | 18.61 / 14.82 | 21.06 / 17.13 |
 
-Columns are main / PR 7. Script ms is CDP `Performance.getMetrics` ScriptDuration over the load; load alloc is the sampling heap profiler's total for the load; heap after GC is `Runtime.getHeapUsage` after `HeapProfiler.collectGarbage`. On `overview10k`, TBT falls by 168 ms and the heap after load by 3.9 MB. Script time does not fall (536 to 561 ms, within the spread of 453 to 637 across runs): the parse is a small part of that page's script, and its saving shows as shorter tasks rather than less total script.
+Columns are main / PR 7. Script ms is CDP `Performance.getMetrics` ScriptDuration over the load; load alloc is what the sampling heap profiler (2 KB interval, started before navigation) still holds at the end of the load, so it counts memory the load allocated and kept, not every short-lived allocation; heap after GC is `Runtime.getHeapUsage` after `HeapProfiler.collectGarbage`. On `overview10k`, TBT falls by 168 ms and the heap after load by 3.9 MB. Script time does not fall (536 to 561 ms, within the spread of 453 to 637 across runs): the parse is a small part of that page's script, and its saving shows as shorter tasks rather than less total script.
 
 Not measured: a real large repository (the 10,000 authors are synthetic), the public demo, a real phone.
