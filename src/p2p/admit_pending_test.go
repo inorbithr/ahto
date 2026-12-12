@@ -38,12 +38,13 @@ func newAdmitRig(t *testing.T) *admitRig {
 		},
 	})
 	a.srv.revoked = r.srv.revoked
-	k := answerKey(t)
+	k := newAnswerKey(t)
 	if _, err := pairWithKey(t, r, k, a.id); err != nil {
 		t.Fatal(err)
 	}
 	pub, _ := KeyV2(k)
 	a.key = EncodeSigningKey(pub[1:])
+	r.settle(t) // the admin's handler is done: a test may swap the pairing clock
 	return a
 }
 

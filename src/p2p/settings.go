@@ -58,6 +58,8 @@ type Settings struct {
 	Announce []string `yaml:"announce"`
 	// NAT says how the node gets through NAT.
 	NAT NAT `yaml:"nat"`
+	// Phone is the phone link (RFC 0052).
+	Phone Phone `yaml:"phone"`
 	// DHT runs the network's private Kademlia DHT, so members find each other's addresses
 	// from the bootstrap peers alone. Default on.
 	DHT *bool `yaml:"dht"`
@@ -66,6 +68,13 @@ type Settings struct {
 	// Networks are the closed networks the node is in (RFC 0034: an organization is one). Each
 	// runs its own host with its own key, so two organizations see unrelated peer IDs.
 	Networks []Network `yaml:"networks"`
+}
+
+// Phone is the phone link: items to the paired phone and its signed answers back (RFC 0052).
+type Phone struct {
+	// Enabled serves PhoneLinkService on the gateway, for the terminal app on this machine.
+	// Default off.
+	Enabled bool `yaml:"enabled"`
 }
 
 // NAT says how a node gets through NAT.
@@ -514,6 +523,9 @@ func (s Settings) Validate() error {
 		bad("nat.relay_limits", "no value is negative")
 	} else if s.NAT.RelayService == RelayOff {
 		bad("nat.relay_limits", "member_session sizes the relay hop; set nat.relay_service")
+	}
+	if s.Phone.Enabled && !s.Enabled {
+		bad("phone.enabled", "needs p2p.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")
