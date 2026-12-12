@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -229,6 +230,22 @@ func TestWithoutLocalAndPrivateOnly(t *testing.T) {
 	}
 }
 
+// tcpPort is the TCP port n is bound to.
+func tcpPort(t *testing.T, n *Node) int {
+	t.Helper()
+	for _, m := range n.Self().Listen {
+		if v, err := m.ValueForProtocol(ma.P_TCP); err == nil {
+			p, err := strconv.Atoi(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatalf("no tcp address in %v", n.Self().Listen)
+	return 0
+}
+
 func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -322,15 +339,18 @@ func TestDialableForConfigured(t *testing.T) {
 // reported to have is still refused. The node's own addresses are injected so the test
 // does not depend on the host having a LAN address.
 func TestBootstrapLoopbackWithLANNode(t *testing.T) {
-	pa, pb := freePort(t), freePort(t)
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
-	sa.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", pa)}
-	sb.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", pb)}
+	// Port 0: the kernel picks a free port at bind time. Probing a free port first and
+	// binding it later raced with every other test and package binding ports at once.
+	sa.Listen = []string{"/ip4/0.0.0.0/tcp/0"}
+	sb.Listen = []string{"/ip4/0.0.0.0/tcp/0"}
 	a, b := keyFor(t, sa), keyFor(t, sb)
 	peers := []Peer{{ID: a.String(), Name: "a"}, {ID: b.String(), Name: "b"}}
 	na := start(t, sa, Network{ID: "acme", Peers: peers})
+	pa := tcpPort(t, na)
 	boot := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", pa, a)
 	nb := start(t, sb, Network{ID: "acme", Peers: peers, Bootstrap: []string{boot}})
+	pb := tcpPort(t, nb)
 	lan := mas(t, "/ip4/10.0.0.5/tcp/1") // the host's LAN address, whether or not it has one
 	nb.dialOK = dialableFor(func() []ma.Multiaddr { return append(lan, mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pb))...) },
 		func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pa)) })
