@@ -120,7 +120,11 @@ let repositories: Promise<Repository[]> | null = null;
 
 export { sharedRead };
 
-const once = <T,>(key: string, load: () => Promise<T>): Promise<T> => sharedRead(kept as Map<string, Promise<T>>, key, load);
+/** The most answers `kept` holds (study 0073, PR 6): past it the oldest makes room, and a page that asks for an
+ *  evicted answer reads it again. A long session otherwise keeps every file text and tree it ever opened. */
+export const KEPT_MAX = 1000;
+const once = <T,>(key: string, load: () => Promise<T>): Promise<T> =>
+  sharedRead(kept as Map<string, Promise<T>>, key, load, { max: KEPT_MAX });
 
 const immutable = <D extends DescMessage>(schema: D, path: string): Promise<MessageShape<D>> =>
   once(path, async () => parse(schema, await call<JsonValue>(path)));
