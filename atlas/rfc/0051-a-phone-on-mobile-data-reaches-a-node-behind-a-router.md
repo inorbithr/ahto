@@ -1192,3 +1192,5 @@ Pending the owner's answers at the top. Nothing is built.
   and as destination, so a live member can hold 4 circuits to one victim for the circuit
   duration (10 minutes) and starve other members' access to it through this relay. Candidate
   fixes: a per-destination cap in the ACL, a shorter duration, a second relay.
+- 2026-12-12: question 4 for the gateway and phone streams over a relay is answered by the design in
+  RFC 0052 (the phone link protocol is allowed on limited connections between members).

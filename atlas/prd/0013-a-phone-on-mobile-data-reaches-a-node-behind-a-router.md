@@ -38,9 +38,23 @@ router. The design is in RFC 0051; nothing is built until the owner approves it.
 5. The iOS background and reconnect behaviour is measured with the test plan in RFC 0051, and
    the numbers are written into the docs before any promise is made about them.
 
+## The phone link (added 2026-12-12, RFC 0052)
+
+Asked (owner, 2026-12-12): a terminal app on the Mac has things that wait for the person (a
+handoff, a held tool call, an agent's permission prompt); ahto carries them to the paired phone
+and carries the person's signed answer back, and the terminal app never listens on a network.
+Design: RFC 0052. How we tell it is solved:
+
+6. The phone, on mobile data and reaching the Mac only through the relay, sees a new item within
+   the budget of RFC 0052 and its answer reaches the terminal app, which acts once.
+7. An answer that is replayed, changed, expired, signed by an unpinned key or sent from another
+   peer is refused by the terminal app; a revoked phone's answers are refused at once.
+8. With `p2p.phone.enabled` off (the default) a node behaves exactly as before.
+
 ## Not in this PRD
 
-The phone app itself, push notifications, and cross-organization links (RFC 0008, later).
+The phone app itself, push notifications (wake push, RFC 0048), and cross-organization links
+(RFC 0008, later).
 
 ## Status log
 
@@ -50,3 +64,5 @@ The phone app itself, push notifications, and cross-organization links (RFC 0008
 - 2026-12-12: RFC 0051 now states the v1 phone flow (admission out of band, before the phone
   dials; no pairing across a relay) and reorders its steps so step 1 is the first same-relay
   run: phone on mobile data, a Mac behind a router, switching networks, suspend and resume.
+- 2026-12-12: RFC 0052 (draft) designs the phone link: items and signed answers between the
+  terminal app and the paired phone, over the relay. No code.
