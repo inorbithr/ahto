@@ -33,15 +33,28 @@ GCRA (owner rule: one implementation of one thing).
 
 - `PhoneHub.Open` and `Opened`: a per-peer count (2) and a total (16) of streams not yet attached,
   under the hub's one mutex, taken before the hello read and released when `AttachResume` returns.
-  A stream over the bound is reset at once and holds no goroutine past the handler's return. The
-  count is not keyed by the paired list: Attach still says that.
+  Security read, must-fix (2026-12-12): the first version counted any admitted member, so 8 non-phone
+  members with 2 silent streams each filled all 16 and, reopening at each 10 s hello timeout, kept
+  the real phone reset on every dial. `Open` now refuses a peer not in `h.paired` (one map lookup
+  under the lock it takes), so only a paired phone holds a place. A paired phone at its cap of 2
+  ends its oldest unattached stream and takes the place, so a burst redial is not reset while the old
+  handler unwinds, nor held off for up to 10 s by a half-open stream. The count is also released at
+  the first failure (a dead read, a bad hello), before the reset, not at the handler's return.
 - `Follow` calls `setGateway` for a kept hub. It is a field write under the hub's mutex, which the
   hello read already holds. PR 1567 also edits `reload.go`; this change touches only
   `phonelink.go`'s `Follow`.
 - `phoneAdmit` caches a yes per stream: valid while the node's policy pointer is the same and for 1 s
   at most (a member's expiry is time, a revoke makes a new policy). A no is never kept. After:
-  about 130 to 290 ns, 0 allocations a frame (same bench, same machine, noisy). The cost is a
-  revoke by a mutated log under an unchanged policy pointer, bounded at 1 s.
+  about 130 to 290 ns, 0 allocations a frame for the admit and read check (the first bench reused
+  its body buffer and skipped the deadline, so it was not the real path). `BenchmarkPhoneFrameRead`
+  now reads as `servePhone` does (deadline, length, a body slice of its own): 169 ns, 516 B, 2 allocs
+  before the header moved out of the loop, 164 ns, 512 B, 1 alloc after (count 5, M4 Pro). The one
+  allocation left is the body slice: the hub keeps an answer frame until the app has it (the event
+  holds the bytes without a copy), so a reused buffer would need a copy of every answer; that copy
+  and the slice are the same cost, and a ping or empty frame is rate-limited to 20 a second. What the
+  cache costs: for at most 1 s, a revoked member (log changed, policy value unchanged) still receives
+  item frames and its answers still reach `HandleFrame` (it checks `h.conns`, not membership). The
+  app verifies the signature and its own device list, so this is accepted (RFC 0052 status log).
 - `newPhoneRate` is now `newCellLimit(interval, burst, 1)` with `allowOne`; the numbers are the same
   (10 answers a second, burst 20; 4 detail requests a second, burst 4; 20 frames a second, burst 40).
   `BenchmarkPhoneRate` went from about 2.5 ns to 6 to 8 ns (an atomic CAS instead of a plain
@@ -52,7 +65,12 @@ GCRA (owner rule: one implementation of one thing).
 `TestPhoneStreamOpenCapBeforeHello` and `TestPhoneStreamOpenCapOverCircuit` (direct and relayed),
 `TestPhoneHubCapsUnderRace` (256 goroutines on `Open`, then on `Attach`: exactly 16 in, at most 2 a
 phone), `TestPhoneStreamWriteToNonReader` (a phone that never reads is dropped, goroutines back to
-base) and `TestPhoneLinkSwapRefreshesGatewayID`. With `Open` disabled the cap tests fail.
+base) and `TestPhoneLinkSwapRefreshesGatewayID`. With `Open` disabled the cap tests fail. Added for the security read: `TestPhoneHubOpenRefusesUnpaired`
+(8 unpaired identities hammer `Open`, none gets a place, the paired phone gets its two, a redial at
+the cap evicts the oldest, a repeated `Opened` is a no-op), `TestPhoneStreamNonPairedMemberTakesNoSlot`
+(a real unpaired member's silent streams are reset at once, the paired phone still attaches),
+`TestPhoneStreamOpenCapBeforeHello` and `...OverCircuit` (a redial at the cap ends the oldest silent
+stream at once, direct and relayed) and `TestPhoneAdmitRevokeWithinTTL`.
 
 # Not proven
 

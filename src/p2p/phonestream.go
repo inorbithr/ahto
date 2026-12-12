@@ -100,27 +100,24 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	}
 	checked := peerconn.Wrap(st, admit.allowed)
 
-	if !hub.Open(from.String()) { // too many streams from this phone that have not said hello
+	slot := hub.Open(from.String(), func() { _ = st.Reset() })
+	if slot == nil { // not a paired phone, or no place for it
 		_ = st.Reset()
 		return
 	}
-	opened := true
-	endOpen := func() { // once: on the way out of a failed hello, or when Attach took over the count
-		if opened {
-			opened = false
-			hub.Opened(from.String())
-		}
-	}
+	endOpen := func() { hub.Opened(slot) } // idempotent: given back at the first failure, not at the handler's return
 	defer endOpen()
 
 	_ = st.SetReadDeadline(time.Now().Add(phoneHelloTimeout))
 	first, err := readPhoneFrame(checked, phoneMaxSmall)
 	if err != nil {
+		endOpen() // dead: its place is free before the reset, not after the handler unwinds
 		_ = st.Reset()
 		return
 	}
 	var hello p2pv1.PhoneFrame
 	if proto.Unmarshal(first, &hello) != nil || hello.GetHello() == nil || hello.GetHello().GetNetwork() != nd.n.ID {
+		endOpen()
 		_ = st.Reset()
 		return
 	}
@@ -168,9 +165,9 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 
 	answers, details, frames := newPhoneRate(phoneAnswerRate, phoneAnswerBurst), newPhoneRate(phoneDetailRate, phoneDetailBurst), newPhoneRate(phoneFrameRate, phoneFrameBurst)
 	start := time.Now()
+	var hdr [4]byte // one for the stream: declared in the loop it escapes through io.ReadFull, an allocation a frame
 	for {
 		_ = st.SetReadDeadline(time.Now().Add(phoneIdleTimeout))
-		var hdr [4]byte
 		if _, err := io.ReadFull(checked, hdr[:]); err != nil {
 			return
 		}

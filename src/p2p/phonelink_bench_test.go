@@ -128,10 +128,12 @@ func BenchmarkPhoneRate(b *testing.B) {
 // A phone's stream open before hello: the count and its release (two lock takes).
 func BenchmarkPhoneOpenCount(b *testing.B) {
 	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{PairedPeers: []string{"phone"}, Snapshot: true}); err != nil {
+		b.Fatal(err)
+	}
+	noEvict := func() {}
 	b.ReportAllocs()
 	for b.Loop() {
-		if h.Open("phone") {
-			h.Opened("phone")
-		}
+		h.Opened(h.Open("phone", noEvict))
 	}
 }

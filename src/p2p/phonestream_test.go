@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -595,16 +596,18 @@ type idConn struct {
 
 func (c idConn) RemotePeer() peer.ID { return c.id }
 
-func (s *loopStream) Conn() network.Conn { return s.conn }
+func (s *loopStream) Conn() network.Conn              { return s.conn }
+func (s *loopStream) SetReadDeadline(time.Time) error { return nil }
 func (s *loopStream) Read(b []byte) (int, error) {
 	n := copy(b, s.buf[s.off:])
 	s.off = (s.off + n) % len(s.buf)
 	return n, nil
 }
 
-// BenchmarkPhoneFrameRead is the gateway's read of one phone frame through the checked stream:
-// the 4-byte length, then the body, each read asking the admission (phoneAllowed) before and
-// after. It is the per-frame cost the issue asked to measure.
+// BenchmarkPhoneFrameRead is the gateway's read of one phone frame as servePhone's loop does it,
+// short of the hub: the read deadline, the 4-byte length, then a body of its own (the hub keeps an
+// answer, so each frame is a new slice), each read asking the admission (phoneAllowed). HandleFrame
+// is BenchmarkPhoneAnswerForward; the rate cells are BenchmarkPhoneRate.
 func BenchmarkPhoneFrameRead(b *testing.B) {
 	key, ca, l := testMeshCA(b)
 	self, phone := randomID(b), randomID(b)
@@ -616,15 +619,16 @@ func BenchmarkPhoneFrameRead(b *testing.B) {
 	frame := bytes.Repeat([]byte{tagAnswer}, 512)
 	st := &loopStream{conn: idConn{id: phone}, buf: AppendFrame(nil, frame)}
 	checked := peerconn.Wrap(st, (&phoneAdmit{nd: nd, start: time.Now()}).allowed)
-	body := make([]byte, len(frame))
-	var hdr [4]byte
 	b.SetBytes(int64(len(frame)))
 	b.ReportAllocs()
 	b.ResetTimer()
+	var hdr [4]byte
 	for b.Loop() {
+		_ = st.SetReadDeadline(time.Now().Add(phoneIdleTimeout))
 		if _, err := io.ReadFull(checked, hdr[:]); err != nil {
 			b.Fatal(err)
 		}
+		body := make([]byte, binary.BigEndian.Uint32(hdr[:]))
 		if _, err := io.ReadFull(checked, body); err != nil {
 			b.Fatal(err)
 		}
@@ -657,42 +661,145 @@ func (r *phoneRig) openStream(t *testing.T, n *Node, mac peer.AddrInfo) network.
 	return st
 }
 
-// A member that opens streams and never says hello holds at most phoneMaxPerPeer of them: the
-// next is reset at once, not at the hello timeout, and a closed one frees its place.
+// A paired phone that opens streams and never says hello holds at most phoneMaxPerPeer of them,
+// and a redial at the cap is let in at once: the oldest silent stream is ended and its place
+// taken, not held to the hello timeout (a half-open stream would hold it that long).
 func TestPhoneStreamOpenCapBeforeHello(t *testing.T) {
 	r := newPhoneRig(t)
 	held := make([]network.Stream, phoneMaxPerPeer)
 	for i := range held {
 		held[i] = r.openBare(t, r.kid, r.mac)
 	}
-	testwait.Eventually(t, "the hub counts the unattached streams", func() bool {
+	count := func() int {
 		r.hub.mu.Lock()
 		defer r.hub.mu.Unlock()
-		return r.hub.opening[r.kid.ID().String()] == phoneMaxPerPeer
-	})
-	extra := r.openBare(t, r.kid, r.mac)
-	start := time.Now()
-	streamEnded(t, extra)
-	if d := time.Since(start); d > phoneHelloTimeout/2 {
-		t.Fatalf("the stream over the cap lived %v: it was held to the hello timeout", d)
+		return len(r.hub.opening[r.kid.ID().String()])
 	}
-	_ = held[0].Reset()
-	testwait.Eventually(t, "a closed stream frees its place", func() bool {
-		r.hub.mu.Lock()
-		defer r.hub.mu.Unlock()
-		return r.hub.opening[r.kid.ID().String()] == phoneMaxPerPeer-1
-	})
-	if s, err := r.dial(t, r.kid, 0); err != nil { // and a phone that says hello is let in
+	testwait.Eventually(t, "the hub counts the unattached streams", func() bool { return count() == phoneMaxPerPeer })
+	start := time.Now()
+	extra := r.openBare(t, r.kid, r.mac) // the redial at the cap
+	streamEnded(t, held[0])              // the oldest silent one goes
+	if d := time.Since(start); d > phoneHelloTimeout/2 {
+		t.Fatalf("the redial waited %v: the old stream held its place to the hello timeout", d)
+	}
+	testwait.Eventually(t, "the new stream has the place", func() bool { return count() == phoneMaxPerPeer })
+	if s, err := r.dial(t, r.kid, 0); err != nil { // and the phone's real dial is let in (it takes the next place)
 		t.Fatal(err)
 	} else {
 		_ = s.Close()
 	}
+	_ = extra.Reset()
 	_ = held[1].Reset()
 	testwait.Eventually(t, "every count is released", func() bool {
 		r.hub.mu.Lock()
 		defer r.hub.mu.Unlock()
 		return len(r.hub.opening) == 0 && r.hub.openN == 0
 	})
+}
+
+// A member that is not a paired phone takes no place before hello: 8 identities worth of silent
+// streams (here every unpaired member the mesh has, several streams each) leave the count at
+// zero, and the paired phone still attaches.
+func TestPhoneStreamNonPairedMemberTakesNoSlot(t *testing.T) {
+	r := newPhoneRig(t)
+	for range 2 * phoneMaxPerPeer {
+		// Reset at once, never held: libp2p may say so while negotiating or at the first read.
+		ctx, cancel := ctxTimeout(t, 5*time.Second)
+		if err := r.mem.h.Connect(ctx, r.mac); err != nil {
+			t.Fatal(err)
+		}
+		st, err := r.mem.h.NewStream(phoneStreamCtx(ctx), r.mac.ID, Proto("acme", PhoneProtoName))
+		cancel()
+		if err != nil {
+			continue
+		}
+		_, _ = st.Write([]byte{0})
+		streamEnded(t, st)
+	}
+	r.hub.mu.Lock()
+	n := r.hub.openN
+	r.hub.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("an unpaired member holds %d places", n)
+	}
+	s := r.mustDial(t, 0)
+	mustRecv(t, s)
+}
+
+// The same at the hub, with 8 unpaired identities hammering Open: none gets a place, and the
+// paired phone gets its two.
+func TestPhoneHubOpenRefusesUnpaired(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"phone"}, Snapshot: true})
+	var wg sync.WaitGroup
+	var got atomic.Int32
+	for i := range 8 {
+		wg.Go(func() {
+			for range 64 {
+				if h.Open(fmt.Sprint("other-", i), func() {}) != nil {
+					got.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got.Load() != 0 || h.openN != 0 {
+		t.Fatalf("unpaired peers took %d places, openN %d", got.Load(), h.openN)
+	}
+	a, b := h.Open("phone", func() {}), h.Open("phone", func() {})
+	if a == nil || b == nil {
+		t.Fatal("the paired phone was refused after the hammering")
+	}
+	var ended atomic.Bool
+	c := h.Open("phone", func() { ended.Store(true) }) // at the cap: the oldest (a) is ended, c takes its place
+	if c == nil || h.openN != phoneMaxPerPeer || len(h.opening["phone"]) != phoneMaxPerPeer {
+		t.Fatalf("redial at the cap: c=%v openN=%d", c, h.openN)
+	}
+	if ended.Load() {
+		t.Fatal("the new stream's own end was called")
+	}
+	h.Opened(a) // already given up: a no-op
+	if h.openN != phoneMaxPerPeer {
+		t.Fatalf("a repeat Opened changed the count: %d", h.openN)
+	}
+	h.Opened(b)
+	h.Opened(c)
+	if h.openN != 0 || len(h.opening) != 0 {
+		t.Fatalf("counts not back to zero: %d, %v", h.openN, h.opening)
+	}
+}
+
+// The admission's 1 s cache (RFC 0052): a revoke written to the log under the same policy value
+// is seen within phoneAdmitTTL, and a revoke that makes a new policy at once.
+func TestPhoneAdmitRevokeWithinTTL(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	self, phone := randomID(t), randomID(t)
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: phone.String(), Name: "phone", Roles: []string{RoleMember, RoleClient}}); err != nil {
+		t.Fatal(err)
+	}
+	nd := &Node{g: &gater{}}
+	nd.g.policy.Store(NewPolicy(self, Network{ID: "acme", CA: ca}, l))
+	a := &phoneAdmit{nd: nd, start: time.Now()}
+	if !a.allowed(phone) {
+		t.Fatal("a live member was refused")
+	}
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: phone.String()}); err != nil {
+		t.Fatal(err)
+	}
+	// The same policy value: the cached yes holds, for at most the TTL.
+	if !a.allowed(phone) {
+		t.Skip("the policy reads the log live: no window to pin")
+	}
+	a.start = a.start.Add(-2 * phoneAdmitTTL) // the TTL has passed
+	if a.allowed(phone) {
+		t.Fatal("a revoked member is still admitted after the TTL")
+	}
+	// A new policy (what the node makes on a log change) ends it with no wait.
+	b := &phoneAdmit{nd: nd, start: time.Now()}
+	nd.g.policy.Store(NewPolicy(self, Network{ID: "acme", CA: ca}, l))
+	if b.allowed(phone) {
+		t.Fatal("a revoked member is admitted under a new policy")
+	}
 }
 
 // The same bound over a circuit: a relayed phone counts like a direct one.
@@ -704,15 +811,25 @@ func TestPhoneStreamOpenCapOverCircuit(t *testing.T) {
 	r.app = watchApp(t, r.hub)
 	r.publish(t, item("a"))
 	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+	var held []network.Stream
 	for range phoneMaxPerPeer {
-		r.openBare(t, r.kid, r.mac)
+		held = append(held, r.openBare(t, r.kid, r.mac))
 	}
 	testwait.Eventually(t, "the hub counts the relayed streams", func() bool {
 		r.hub.mu.Lock()
 		defer r.hub.mu.Unlock()
-		return r.hub.opening[r.kid.ID().String()] == phoneMaxPerPeer
+		return len(r.hub.opening[r.kid.ID().String()]) == phoneMaxPerPeer
 	})
-	streamEnded(t, r.openBare(t, r.kid, r.mac))
+	r.openBare(t, r.kid, r.mac) // a redial at the cap ends the oldest silent stream (which one is the handlers' order)
+	ended := make(chan struct{}, len(held))
+	for _, st := range held {
+		go func() { _, _ = io.Copy(io.Discard, st); ended <- struct{}{} }()
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no silent stream was ended by the redial at the cap")
+	}
 }
 
 // The race on the caps: many goroutines at once, and exactly the cap gets in, per phone and in
@@ -757,17 +874,27 @@ func TestPhoneHubCapsUnderRace(t *testing.T) {
 	}
 
 	// One phone, many opens: the per-peer cap.
-	got := race(h.Open, 8)
-	if n := sum(got); n != PhoneMaxStreams {
-		t.Fatalf("Open let %d streams in, the total cap is %d", n, PhoneMaxStreams)
+	var slots []*openSlot
+	var smu sync.Mutex
+	race(func(p string) bool {
+		sl := h.Open(p, func() {})
+		smu.Lock()
+		slots = append(slots, sl)
+		smu.Unlock()
+		return sl != nil
+	}, 8)
+	h.mu.Lock()
+	for p, l := range h.opening {
+		if len(l) > phoneMaxPerPeer {
+			t.Fatalf("%s holds %d open streams, the cap is %d", p, len(l), phoneMaxPerPeer)
+		}
 	}
-	for p, n := range got {
-		if n > phoneMaxPerPeer {
-			t.Fatalf("%s got %d open streams, the cap is %d", p, n, phoneMaxPerPeer)
-		}
-		for range n {
-			h.Opened(p)
-		}
+	if h.openN != PhoneMaxStreams {
+		t.Fatalf("Open holds %d streams, the total cap is %d", h.openN, PhoneMaxStreams)
+	}
+	h.mu.Unlock()
+	for _, sl := range slots {
+		h.Opened(sl)
 	}
 	if h.openN != 0 || len(h.opening) != 0 {
 		t.Fatalf("the counts did not return to zero: %d, %v", h.openN, h.opening)
@@ -775,7 +902,7 @@ func TestPhoneHubCapsUnderRace(t *testing.T) {
 
 	// Attach: the same two caps.
 	var conns sync.Map
-	got = race(func(p string) bool {
+	got := race(func(p string) bool {
 		c, err := h.Attach(p, p, "phone", false, 0)
 		if err == nil {
 			conns.Store(c, struct{}{})
