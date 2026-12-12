@@ -6042,6 +6042,10 @@ The entry held every page, so a phone on Fast 3G showed nothing for 4.7 s (study
 
 After pages loaded on demand, Home's LCP was about 5450 ms against main's 4752 (study 0073). Home now asks the gateway for a page of authors and the totals, and its boxes below the first screen (`home-panels-more.tsx`) and the width menu load after the first screen. Home LCP is 4364 ms (main 4752, PR 2 about 5450), so the regression is fixed. Worse: Home API 209 to 261 KB and 64 to 75 API requests against main, and render commits 88 to 102 against PR 2. Measured on the built app at 390x844, 4x CPU, Fast 3G, median of 3, on a capped local gateway; the numbers are in study 0073. Open: an authors count from the gateway and batching the redraws.
 
+#### Follow-up 2026-12-12: lake notifications batched per frame
+
+`LakeLoad` told its subscribers after every repository answer. It now tells them at most once per animation frame (a 16 ms timer where there is no `requestAnimationFrame`), and the last change is always delivered (study 0073, fix 3). Home's React commits fall from 101 to 92 and its total blocking time from 79 to 68 ms at 390 px, 4x CPU, Fast 3G, median of 3, on a small local lake. Worse: the lake shows up to one frame later. Open: Home's remaining redraws do not come from the lake, and heap grows about 0.1 MB per Home, Functions, Home round trip, on main as on this change.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.

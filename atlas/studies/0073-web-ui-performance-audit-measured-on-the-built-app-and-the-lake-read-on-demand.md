@@ -152,6 +152,8 @@ The audit itself changed no code. Next step for the owner: take the fixes in the
 
 Decided 2026-12-12: fix 1 first, because it is the smallest change and removes the most bytes on the most routes. Built in PR 1: `useLake(start = true)` in `views/lake.tsx` starts the read only for a page that shows the lake; the shell's status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing (`idle` is true until then). The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one. Fixes 2 to 5 stay open.
 
+Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
+
 ## Follow-up 2026-12-12: lake read on demand
 
 Same method as section 2 (mobile profile, medians of runs), served from the built `dist` of origin/main (before) and of the PR 1 branch (after), against the same gateway and repositories.
@@ -247,3 +249,39 @@ Method: the built app (`pnpm build`, served as static files in front of the gate
 Other routes are unchanged within noise (PR 2 and PR 3 differ by under 50 ms of LCP). Docs LCP on main (32056) is a late LCP candidate seen on main and not on the branches.
 
 Not measured: the public demo, a real phone, a larger lake. The numbers are for a lake of 3 to 4 small repositories, so Home's author and total reads are cheaper here than on a large lake.
+
+## Follow-up 2026-12-12: batched lake notifications (PR 4)
+
+Fix 3 of section 5. `LakeLoad` (`lake-data.ts`) told every subscriber after every change, so each repository answer (started, ended, failed, finished) redrew Home and the lake views. It now changes its snapshot at once and tells subscribers once per animation frame (`requestAnimationFrame`, or a 16 ms timer where there is none, as in node tests). Many answers in one frame are one render; the last change is always the one delivered, so the final "done" state is not lost. `test/lake-load.test.ts` has a test that fails on the old code (20 reads inside one frame give 0 calls, then exactly 1 with the last snapshot) and passes on the new.
+
+Same method as section 2: built app as static files, `/api` proxied to a local gateway (GOMEMLIMIT 2 GiB) with a lake of 3 to 4 small repositories, 390x844, 4x CPU, Fast 3G, cache off, median of 3 runs, heap after `HeapProfiler.collectGarbage`, React commits counted through the devtools hook. Each cell is main / this branch.
+
+| Route | FCP | LCP | TBT ms | Long-task ms | API KB | API req | JS KB | Heap MB | Commits |
+|---|---|---|---|---|---|---|---|---|---|
+| home | 1384 / 1380 | 4376 / 4352 | 79 / 68 | 178 / 118 | 261 / 261 | 75 / 75 | 337 / 337 | 7.29 / 7.33 | 101 / 92 |
+| lake | 1384 / 1392 | 4308 / 4300 | 73 / 66 | 123 / 116 | 108 / 108 | 37 / 37 | 275 / 275 | 5.26 / 5.33 | 23 / 23 |
+| tree | 1388 / 1392 | 4644 / 4628 | 79 / 57 | 129 / 107 | 104 / 104 | 36 / 36 | 275 / 275 | 4.95 / 4.95 | 17 / 17 |
+| blob | 1384 / 1392 | 4640 / 4660 | 84 / 75 | 184 / 175 | 104 / 104 | 36 / 36 | 275 / 275 | 4.93 / 4.92 | 17 / 17 |
+| functions | 1392 / 1388 | 4404 / 4400 | 74 / 65 | 124 / 115 | 179 / 179 | 72 / 72 | 311 / 311 | 5.66 / 5.71 | 78 / 78 |
+| history | 1388 / 1396 | 4624 / 4636 | 63 / 52 | 113 / 102 | 104 / 104 | 36 / 36 | 275 / 275 | 4.81 / 4.87 | 16 / 16 |
+| docs | 1384 / 1384 | 4024 / 4024 | 73 / 57 | 123 / 107 | 754 / 754 | 37 / 37 | 546 / 546 | 7.87 / 7.92 | 23 / 23 |
+| docsapi | 1468 / 1440 | 1468 / 1440 | 110 / 91 | 210 / 191 | 754 / 754 | 37 / 37 | 443 / 443 | 8.13 / 8.19 | 22 / 22 |
+| settings | 1384 / 1388 | 4424 / 4400 | 80 / 63 | 130 / 113 | 168 / 168 | 37 / 37 | 399 / 399 | 6.38 / 6.43 | 20 / 20 |
+| debugger | 1384 / 1388 | 4320 / 4324 | 76 / 65 | 126 / 115 | 108 / 108 | 55 / 55 | 419 / 419 | 6.28 / 6.34 | 40 / 41 |
+
+What got better: Home commits 101 to 92, Home TBT 79 to 68 ms and its long tasks 178 to 118 ms. Most other routes lose 7 to 20 ms of TBT and 7 to 20 ms of long tasks; that is the shared lake read ending in fewer redraws, and part of it is run-to-run noise (3 runs). FCP, LCP, API requests, API KB and JS KB are the same within noise: this change moves no bytes.
+
+What got worse or did not move: the lake reaches the screen up to one frame (16 ms) later than before, by design. Home commits fell by only 9 of 101, not by the dozens the audit hoped for: most of Home's redraws do not come from the lake notifications (its own queries and panels redraw too), so this fix is smaller than its size in section 5 suggested. Heap is 0.04 to 0.07 MB higher on most routes (noise level; it is one heap sample per run). Debugger commits went 40 to 41.
+
+Five round trips Home, Functions, Home (heap in MB after a garbage collection at Home; two series each, listed as home at start, then after each return):
+
+| Build | Series | start | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|---|
+| main | 1 | 7.34 | 7.74 | 7.85 | 7.96 | 8.09 | 8.20 |
+| main | 2 | 7.35 | 7.76 | 7.86 | 8.17 | 8.13 | 8.28 |
+| branch | 1 | 7.34 | 7.85 | 7.93 | 8.06 | 8.14 | 8.23 |
+| branch | 2 | 7.36 | 7.86 | 7.95 | 8.10 | 8.14 | 8.20 |
+
+Total React commits after five round trips: main 877 and 878, branch 799 and 787, so about 9 to 10 percent fewer. The heap grows by about 0.1 MB per round trip on main and on the branch alike, and had not levelled off after five. This change neither adds to that growth nor fixes it. Five round trips on a 3-repository lake cannot prove memory stays bounded; a longer run, and a heap snapshot comparison to find what is kept, are open.
+
+Not measured: the public demo, a real phone, a large lake (where more answers arrive per frame and the gain should be larger).

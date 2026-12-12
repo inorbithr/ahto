@@ -59,6 +59,9 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 		}
 	})
 	var once sync.Once
+	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
+		r.srv.WithPhone(p2p.NewPhoneLink(r.srv.Nodes()))
+	}
 	return r.m, r.srv, func() {
 		once.Do(func() {
 			signal.Stop(hup)
@@ -129,6 +132,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	if !s.Enabled {
 		return nil
 	}
+	for _, w := range s.SharedFiles() {
+		log.Warn().Str("shared", w).Msg("p2p: two networks name one file; leaving one of them keeps it")
+	}
 	byID := make(map[string]runningNode, len(r.run))
 	for _, rn := range r.run {
 		byID[rn.id] = rn
@@ -167,6 +173,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 			if err != nil {
 				return err
 			}
+			r.srv.Attach(nd)
 			fresh = append(fresh, nd)
 			if n.Authority.Member {
 				if nm != nil {
@@ -246,6 +253,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	var restartErr error
 	for _, i := range restarting {
 		nd, err := newWithRetry(s, slots[i].n)
+		if err == nil {
+			r.srv.Attach(nd)
+		}
 		if err != nil { // the files were checked: a listen address held past the retries
 			log.Error().Err(err).Str("network", slots[i].id).Msg("p2p: reload: the node did not restart; the network is down until the next reload")
 			restartErr = errors.Join(restartErr, fmt.Errorf("network %s is down until the next reload: its node did not restart: %w", slots[i].id, err))
