@@ -1,0 +1,384 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/pprof"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testwait"
+)
+
+// serveWith runs fn with the P2PService serveP2P makes over the config at cfgPath, as
+// `ahto serve` does, and stops it after.
+func serveWith(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p2p.Server)) {
+	t.Helper()
+	o := Options{EnvPrefix: EnvPrefix}
+	cmd := &ucli.Command{
+		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
+		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+		Action: func(ctx context.Context, _ *ucli.Command) error {
+			_, svc, stop, err := serveP2P(ctx)
+			if err != nil {
+				return err
+			}
+			defer stop()
+			fn(ctx, svc.WithOps(p2pOps(ctx)))
+			return nil
+		},
+	}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error", "--lake", filepath.Join(t.TempDir(), "lake")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reloadConfig is a config of loopback networks, each on a free port: id[:psk] entries.
+func reloadConfig(t *testing.T, dir string, ids ...string) string {
+	t.Helper()
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "p2p:\n  enabled: true\n  dir: %s\n  nat: {port_map: false, autonat: false, hole_punching: false}\n  networks:\n", dir)
+	for _, id := range ids {
+		fmt.Fprintf(&b, "    - {id: %s, listen: [/ip4/127.0.0.1/tcp/0]}\n", id)
+	}
+	return b.String()
+}
+
+func nodeOf(svc *p2p.Server, id string) *p2p.Node {
+	for _, nd := range svc.Nodes() {
+		if nd.Self().Network == id {
+			return nd
+		}
+	}
+	return nil
+}
+
+// watchStream is a WatchPeers stream with no transport.
+type watchStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (w watchStream) Context() context.Context             { return w.ctx }
+func (w watchStream) Send(*p2pv1.WatchPeersResponse) error { return nil }
+
+// Reload starts a network the settings gained, with no restart and no change to the nodes
+// that ran; a key-file change restarts only that node and ends its WatchPeers with
+// node_restarted; a start that fails leaves every node running and answers reload_failed.
+func TestReloadStartsRestartsAndFails(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	for _, id := range []string{"acme", "beta", "gamma", "delta"} {
+		if _, _, err := p2p.LoadKey(filepath.Join(keys, id+".key"), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	psk := filepath.Join(keys, "delta.psk")
+	writePSK := func(b byte) {
+		key := bytes.Repeat([]byte{b}, 32)
+		if err := os.Remove(psk); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := writePSKFile(psk, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfig(t, cfgPath, reloadConfig(t, keys, "acme", "beta"))
+
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		acme, beta := nodeOf(svc, "acme"), nodeOf(svc, "beta")
+		if acme == nil || beta == nil || len(svc.Nodes()) != 2 {
+			t.Fatalf("nodes at start: %v", svc.Nodes())
+		}
+
+		// A new network starts with no restart.
+		writeConfig(t, cfgPath, reloadConfig(t, keys, "acme", "beta", "gamma"))
+		if err := svc.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		res, err := svc.ListNetworks(ctx, &p2pv1.ListNetworksRequest{})
+		if err != nil || len(res.GetNetworks()) != 3 {
+			t.Fatalf("list: %v %v", res, err)
+		}
+		for _, n := range res.GetNetworks() {
+			if n.GetRestartRequired() {
+				t.Errorf("%s asks for a restart", n.GetId())
+			}
+		}
+		if nodeOf(svc, "acme") != acme || nodeOf(svc, "beta") != beta || nodeOf(svc, "gamma") == nil {
+			t.Fatal("the reload changed a node that did not change, or did not start gamma")
+		}
+
+		// A psk network waits for its file, then starts; a rewritten file restarts it alone.
+		writeConfig(t, cfgPath, reloadConfig(t, keys, "acme", "beta", "gamma")+"    - {id: delta, psk_file: delta.psk, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+		if err := svc.Reload(ctx); err != nil || nodeOf(svc, "delta") != nil {
+			t.Fatalf("a psk network with no file: %v, running %v", err, nodeOf(svc, "delta"))
+		}
+		writePSK(1)
+		if err := svc.Reload(ctx); err != nil || nodeOf(svc, "delta") == nil {
+			t.Fatalf("delta did not start once its file was there: %v", err)
+		}
+		delta, gamma := nodeOf(svc, "delta"), nodeOf(svc, "gamma")
+
+		wctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() {
+			ended <- svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "delta"}, watchStream{ctx: wctx})
+		}()
+		var other sync.WaitGroup
+		other.Add(1)
+		go func() { // gamma's stream must not end
+			defer other.Done()
+			_ = svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "gamma"}, watchStream{ctx: wctx})
+		}()
+		testwait.Eventually(t, "the watches did not register", func() bool { return len(svc.Nodes()) == 4 })
+
+		writePSK(2)
+		if err := svc.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		err = <-ended
+		if status.Code(err) != codes.Unavailable || protocol.Reason(err) != p2p.ReasonNodeRestarted {
+			t.Fatalf("the watch of the restarted network ended with %v", err)
+		}
+		if nodeOf(svc, "delta") == nil || nodeOf(svc, "delta") == delta {
+			t.Fatal("delta was not restarted")
+		}
+		if nodeOf(svc, "acme") != acme || nodeOf(svc, "beta") != beta || nodeOf(svc, "gamma") != gamma {
+			t.Fatal("the restart of delta touched another node")
+		}
+
+		// A network that cannot start (its address is taken) fails the reload and leaves the nodes.
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		if _, _, err := p2p.LoadKey(filepath.Join(keys, "bad.key"), true); err != nil {
+			t.Fatal(err)
+		}
+		before := svc.Nodes()
+		writeConfig(t, cfgPath, reloadConfig(t, keys, "acme", "beta", "gamma")+
+			"    - {id: delta, psk_file: delta.psk, listen: [/ip4/127.0.0.1/tcp/0]}\n"+
+			fmt.Sprintf("    - {id: bad, listen: [/ip4/127.0.0.1/tcp/%d]}\n", l.Addr().(*net.TCPAddr).Port))
+		err = svc.Reload(ctx)
+		if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != p2p.ReasonReloadFailed {
+			t.Fatalf("a failed start: %v", err)
+		}
+		after := svc.Nodes()
+		if len(after) != len(before) {
+			t.Fatalf("nodes after a failed reload: %d, want %d", len(after), len(before))
+		}
+		for i := range before {
+			if after[i] != before[i] {
+				t.Errorf("node %d changed by a failed reload", i)
+			}
+		}
+		cancel()
+		other.Wait()
+	})
+}
+
+// A join, a create and a SIGHUP-style reload at once do not lose a settings write: every
+// network saved by a call runs afterwards (run with -race).
+func TestReloadConcurrentWithSaves(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	saved := filepath.Join(dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	// The config file sets p2p.networks, which saveNetwork refuses to hide: the networks
+	// live in the saved file only.
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+keys+"\n  nat: {port_map: false, autonat: false, hole_punching: false}\n")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\np2p:\n  networks:\n    - {id: acme, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	if _, _, err := p2p.LoadKey(filepath.Join(keys, "acme.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		const n = 6
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				id := fmt.Sprintf("net%d", i)
+				res, err := svc.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id, Listen: []string{"/ip4/127.0.0.1/tcp/0"}})
+				if err != nil || res.GetRestartRequired() {
+					t.Errorf("CreateNetwork %s: %v %v", id, res, err)
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				if err := svc.Reload(ctx); err != nil {
+					t.Errorf("Reload: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+		if err := svc.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(svc.Nodes()); got != n+1 {
+			t.Errorf("running networks: %d, want %d (a settings write was lost)", got, n+1)
+		}
+	})
+}
+
+// A soak: Reload adds and removes a network 40 times while readers hit the node list and
+// WatchPeers streams come and go. Afterwards the goroutines are back to where they were and
+// the heap is flat after a GC. With AHTO_SOAK_PROFILE=<dir> it writes heap and CPU profiles
+// there (run with -race for the data-race check).
+func TestReloadSoak(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	for _, id := range []string{"acme", "beta"} {
+		if _, _, err := p2p.LoadKey(filepath.Join(keys, id+".key"), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	two, three := reloadConfig(t, keys, "acme"), reloadConfig(t, keys, "acme", "beta")
+	writeConfig(t, cfgPath, two)
+	heap := func() uint64 {
+		var m runtime.MemStats
+		for range 3 {
+			runtime.GC()
+		}
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		svc.WatchEvery = 5 * time.Millisecond
+		cycle := func(n int) {
+			var reads atomic.Int64
+			rctx, stopReaders := context.WithCancel(ctx)
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for rctx.Err() == nil {
+						_, _ = svc.GetSelf(rctx, &p2pv1.GetSelfRequest{Network: "acme"})
+						_, _ = svc.GetSelf(rctx, &p2pv1.GetSelfRequest{Network: "beta"})
+						reads.Add(2)
+					}
+				}()
+			}
+			wg.Add(1)
+			go func() { // a watcher that comes back each time its node restarts
+				defer wg.Done()
+				for rctx.Err() == nil {
+					_ = svc.WatchPeers(&p2pv1.WatchPeersRequest{Network: "beta"}, watchStream{ctx: rctx})
+				}
+			}()
+			for i := range n {
+				cfg := three
+				if i%2 == 1 {
+					cfg = two
+				}
+				writeConfig(t, cfgPath, cfg)
+				if err := svc.Reload(ctx); err != nil {
+					t.Errorf("Reload %d: %v", i, err)
+				}
+			}
+			stopReaders()
+			wg.Wait()
+			t.Logf("%d reloads, %d reads of the node list", n, reads.Load())
+		}
+		cycle(4) // warm up: pools, the first node's lazily made state
+		base, baseHeap := runtime.NumGoroutine(), heap()
+		if dir := os.Getenv("AHTO_SOAK_PROFILE"); dir != "" {
+			f, err := os.Create(filepath.Join(dir, "cpu.pprof"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = pprof.StartCPUProfile(f)
+			defer func() { pprof.StopCPUProfile(); _ = f.Close() }()
+		}
+		cycle(40)
+		writeConfig(t, cfgPath, two)
+		if err := svc.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		testwait.Eventually(t, "goroutines did not return to the baseline", func() bool { return runtime.NumGoroutine() <= base+2 })
+		end := heap()
+		t.Logf("goroutines %d -> %d, heap %d -> %d bytes", base, runtime.NumGoroutine(), baseHeap, end)
+		if end > baseHeap+baseHeap/4+4<<20 {
+			t.Errorf("the heap grew from %d to %d bytes", baseHeap, end)
+		}
+		if dir := os.Getenv("AHTO_SOAK_PROFILE"); dir != "" {
+			for _, p := range []string{"heap", "allocs"} {
+				f, err := os.Create(filepath.Join(dir, p+".pprof"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = pprof.Lookup(p).WriteTo(f, 0)
+				_ = f.Close()
+			}
+		}
+	})
+}
+
+// A restarted node whose listen address is still held for a moment starts once it is free,
+// and one whose address stays held fails with an error that is its own.
+func TestNewWithRetryWaitsForAddress(t *testing.T) {
+	p2pEnv(t)
+	f := false
+	dir := t.TempDir()
+	if _, _, err := p2p.LoadKey(filepath.Join(dir, "acme.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Close() }()
+	s := p2p.Settings{Enabled: true, Mode: p2p.ModeServer, Dir: dir, NAT: p2p.NAT{PortMap: &f, AutoNAT: &f, HolePunching: &f}}
+	n := p2p.Network{ID: "acme", KeyFile: "acme.key", Listen: []string{"/ip4/127.0.0.1/tcp/" + fmt.Sprint(hold.Addr().(*net.TCPAddr).Port)}}
+	s.Networks = []p2p.Network{n}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(150*time.Millisecond, func() { _ = hold.Close() })
+	nd, err := newWithRetry(s, s.Networks[0])
+	if err != nil {
+		t.Fatalf("the node did not start after the address was freed: %v", err)
+	}
+	_ = nd.Close()
+	// Held for good: the retries end and the error comes back.
+	hold2, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold2.Close() }()
+	s.Networks[0].Listen = []string{"/ip4/127.0.0.1/tcp/" + fmt.Sprint(hold2.Addr().(*net.TCPAddr).Port)}
+	start := time.Now()
+	if nd, err := newWithRetry(s, s.Networks[0]); err == nil {
+		_ = nd.Close()
+		t.Fatal("a node started on a held address")
+	}
+	if d := time.Since(start); d < 600*time.Millisecond {
+		t.Errorf("gave up after %v, want the three waits (700ms)", d)
+	}
+}

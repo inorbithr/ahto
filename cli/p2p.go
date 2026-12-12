@@ -2,11 +2,16 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -16,11 +21,11 @@ import (
 	"github.com/inorbithr/ahto/src/safego"
 )
 
-// serveP2P starts the P2P node when p2p.enabled is set and reloads its peer list on
-// SIGHUP. Bootstrap dials run in the background, so a bootstrap peer that is down does
-// not hold the gateway back. m is the node's identity (authorityMember), nil when it is
-// off. net is the P2PService over the nodes and their share lists (RFC 0034), nil when
-// p2p is off. stop closes them all.
+// serveP2P starts the P2P nodes when p2p.enabled is set and reloads them on SIGHUP, and
+// after a call that saves a network (Reload). Bootstrap dials run in the background, so a
+// bootstrap peer that is down does not hold the gateway back. m is the node's identity
+// (authorityMember), nil when it is off. net is the P2PService over the nodes and their
+// share lists (RFC 0034), nil when p2p is off. stop closes them all.
 func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if !cfg.P2P.Enabled {
@@ -30,48 +35,13 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 		_, err := cfg.P2P.Network("")
 		return nil, nil, nil, err
 	}
-	// One node per network (RFC 0034): its own host, key and listen addresses, so the
-	// organizations cannot link this node. At most one network runs the authority member.
-	nodes := make([]*p2p.Node, 0, len(cfg.P2P.Networks))
-	closeAll := func() {
-		if m != nil {
-			m.close()
-		}
-		for _, nd := range nodes {
-			_ = nd.Close()
-		}
+	nodeCtx, cancel := context.WithCancel(ctx)
+	r := &p2pRuntime{base: ctx, ctx: nodeCtx, shares: p2p.NewShares(nil)}
+	r.srv = p2p.NewServer(nil, r.shares).WithReload(r.reload)
+	if err := r.apply(cfg, true); err != nil {
+		cancel()
+		return nil, nil, nil, err
 	}
-	for _, n := range cfg.P2P.Networks {
-		nd, err := p2p.New(cfg.P2P, n)
-		if err != nil {
-			closeAll()
-			return nil, nil, nil, err
-		}
-		nodes = append(nodes, nd)
-		nm, err := authorityMember(cfg.P2P, n, nd)
-		if err != nil {
-			closeAll()
-			return nil, nil, nil, err
-		}
-		if nm != nil {
-			m = nm
-		}
-		st := nd.Self()
-		log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
-			Interface("listen", st.Listen).Bool("dht", *cfg.P2P.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
-	}
-
-	shares := p2p.NewShares(cfg.P2P.Networks)
-	ctx, cancel := context.WithCancel(ctx)
-	for i, nd := range nodes {
-		id := cfg.P2P.Networks[i].ID
-		safego.Go("p2p start "+id, func() {
-			if err := nd.Start(ctx); err != nil && ctx.Err() == nil {
-				log.Warn().Err(err).Str("network", id).Msg("p2p: started without a bootstrap peer")
-			}
-		})
-	}
-
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	done := make(chan struct{})
@@ -79,19 +49,268 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 		defer close(done)
 		for {
 			select {
-			case <-ctx.Done():
+			case <-nodeCtx.Done():
 				return
 			case <-hup:
-				reloadPeers(ctx, nodes, shares, cfg.P2P.Networks)
+				if err := r.srv.Reload(ctx); err != nil {
+					log.Error().Err(err).Msg("p2p: SIGHUP: the reload failed; before the swap the nodes are unchanged, after it a restarted network may be down")
+				}
 			}
 		}
 	})
-	return m, p2p.NewServer(nodes, shares), func() {
+	return r.m, r.srv, func() {
 		signal.Stop(hup)
 		cancel()
 		<-done
-		closeAll()
+		r.close()
 	}, nil
+}
+
+// p2pRuntime is the nodes this process runs and what Reload does to them (RFC 0051
+// section 7). The Server's mutex covers apply, so run and m need no lock of their own.
+type p2pRuntime struct {
+	base   context.Context // holds the settings and the way to read them again
+	ctx    context.Context // lives as long as the nodes
+	srv    *p2p.Server
+	shares *p2p.Shares
+	m      *member // the authority member, at most one, only from startup
+	run    []runningNode
+}
+
+// runningNode is a node with the restart key its network had when it started.
+type runningNode struct {
+	id  string
+	nd  *p2p.Node
+	key string
+}
+
+// restartKey is what makes a running node of network n out of date: the pre-shared key
+// file's content (FinishJoin writes it). "missing" is a psk file that is not there yet;
+// "" a network with no psk file.
+func restartKey(s p2p.Settings, n p2p.Network) string {
+	path := s.PSKPath(n)
+	if path == "" {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "missing"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// reload reads the settings again and applies them: the one body of SIGHUP and of a call
+// that saved a network.
+func (r *p2pRuntime) reload(context.Context) error {
+	cfg, ok, err := reloadSettings(r.base)
+	if !ok {
+		return errors.New("this command cannot reload its config")
+	}
+	if err != nil {
+		return fmt.Errorf("the config does not load: %w", err)
+	}
+	return r.apply(cfg, false)
+}
+
+// apply makes the running nodes match cfg: it starts the networks that are new, restarts
+// the one whose key file changed (closed first, started second: both would bind the same
+// listen addresses), gives the others their peer list and log, closes the ones cfg no
+// longer holds, and swaps the server's list. Nodes are made before any is closed, so a
+// failure there leaves the old ones running. At startup an error is fatal, a network with
+// no psk file is an error, and the authority member starts; after it, a network whose psk
+// file is not there yet waits, and a network that would run the authority member is refused
+// (the gateway's identity is built once).
+func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
+	s := cfg.P2P
+	if !s.Enabled {
+		return nil
+	}
+	byID := make(map[string]runningNode, len(r.run))
+	for _, rn := range r.run {
+		byID[rn.id] = rn
+	}
+	type slot struct {
+		runningNode
+		n       p2p.Network
+		restart bool
+	}
+	slots := make([]slot, 0, len(s.Networks))
+	var fresh []*p2p.Node
+	var nm *member
+	defer func() {
+		if err != nil { // nothing was swapped in: the old nodes stay
+			for _, nd := range fresh {
+				_ = nd.Close()
+			}
+			if nm != nil {
+				nm.close()
+			}
+		}
+	}()
+	for _, n := range s.Networks {
+		key := restartKey(s, n)
+		cur, ok := byID[n.ID]
+		switch {
+		case !ok:
+			if !startup && key == "missing" {
+				log.Info().Str("network", n.ID).Msg("p2p: reload: waiting for the psk file; the network starts when it is written")
+				continue
+			}
+			if n.Authority.Member && !startup {
+				return fmt.Errorf("network %s would run the authority member; restart to start it", n.ID)
+			}
+			nd, err := p2p.New(s, n)
+			if err != nil {
+				return err
+			}
+			fresh = append(fresh, nd)
+			if n.Authority.Member {
+				if nm != nil {
+					return fmt.Errorf("network %s would run a second authority member; at most one network may", n.ID)
+				}
+				if nm, err = authorityMember(s, n, nd); err != nil {
+					return err
+				}
+			}
+			st := nd.Self()
+			log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
+				Interface("listen", st.Listen).Bool("dht", *s.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
+			slots = append(slots, slot{runningNode: runningNode{id: n.ID, nd: nd, key: key}, n: n})
+		case cur.key != key:
+			if n.Authority.Member {
+				return fmt.Errorf("network %s runs the authority member; restart to change its key", n.ID)
+			}
+			// Everything the new node needs is checked now, while the old one still runs.
+			if _, _, err := p2p.LoadKey(s.KeyPath(n), false); err != nil {
+				return err
+			}
+			if path := s.PSKPath(n); path != "" {
+				if _, err := p2p.LoadPSK(path); err != nil {
+					return err
+				}
+			}
+			slots = append(slots, slot{runningNode: runningNode{id: n.ID, key: key}, n: n, restart: true})
+		default:
+			slots = append(slots, slot{runningNode: cur, n: n})
+		}
+	}
+	if nm != nil && r.m != nil {
+		return errors.New("a second authority member")
+	}
+	var gone []*p2p.Node // taken out of the list: drained, then closed
+	var restarting []int
+	for i, sl := range slots {
+		if sl.restart {
+			gone = append(gone, byID[sl.id].nd)
+			restarting = append(restarting, i)
+		}
+	}
+	for _, rn := range r.run {
+		if !slices.ContainsFunc(slots, func(sl slot) bool { return sl.id == rn.id }) {
+			gone = append(gone, rn.nd)
+		}
+	}
+	live := func() []*p2p.Node {
+		out := make([]*p2p.Node, 0, len(slots))
+		for _, sl := range slots {
+			if sl.nd != nil {
+				out = append(out, sl.nd)
+			}
+		}
+		return out
+	}
+	// The point of no return: from here the old nodes of a restart and a removal go.
+	for _, i := range restarting {
+		slots[i].nd = nil
+	}
+	if r.m == nil {
+		r.m, nm = nm, nil // the runtime owns it now
+	}
+	if len(gone) > 0 {
+		r.srv.Swap(live())
+		var wg sync.WaitGroup // in parallel: N retired nodes wait one DrainTimeout, not N
+		for _, nd := range gone {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r.srv.Drain(nd, p2p.DrainTimeout)
+				_ = nd.Close()
+			}()
+		}
+		wg.Wait()
+	}
+	var restartErr error
+	for _, i := range restarting {
+		nd, err := newWithRetry(s, slots[i].n)
+		if err != nil { // the files were checked: a listen address held past the retries
+			log.Error().Err(err).Str("network", slots[i].id).Msg("p2p: reload: the node did not restart; the network is down until the next reload")
+			restartErr = errors.Join(restartErr, fmt.Errorf("network %s is down until the next reload: its node did not restart: %w", slots[i].id, err))
+			continue
+		}
+		slots[i].nd = nd
+		fresh = append(fresh, nd)
+	}
+	// Fresh nodes are in the runtime now: a later error must not close them.
+	started := fresh
+	fresh = nil
+	for _, nd := range started {
+		id := nd.Self().Network
+		safego.Go("p2p start "+id, func() {
+			if err := nd.Start(r.ctx); err != nil && r.ctx.Err() == nil {
+				log.Warn().Err(err).Str("network", id).Msg("p2p: started without a bootstrap peer")
+			}
+		})
+	}
+	r.run = r.run[:0]
+	for _, sl := range slots {
+		if sl.nd == nil {
+			continue
+		}
+		if !slices.Contains(started, sl.nd) {
+			refreshNode(sl.nd, sl.n)
+		}
+		r.run = append(r.run, sl.runningNode)
+	}
+	r.shares.Set(s.Networks)
+	r.srv.Swap(live())
+	return restartErr
+}
+
+// restartBackoff is the waits between the tries to start a restarted node: the old node's
+// listen address may take a moment to be free after Close.
+var restartBackoff = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
+
+// newWithRetry is p2p.New, tried again after each wait in restartBackoff.
+func newWithRetry(s p2p.Settings, n p2p.Network) (nd *p2p.Node, err error) {
+	for i := 0; ; i++ {
+		if nd, err = p2p.New(s, n); err == nil || i >= len(restartBackoff) {
+			return nd, err
+		}
+		time.Sleep(restartBackoff[i])
+	}
+}
+
+// close closes every node and the identity.
+func (r *p2pRuntime) close() {
+	if r.m != nil {
+		r.m.close()
+	}
+	for _, nd := range r.srv.Nodes() {
+		_ = nd.Close()
+	}
+}
+
+// refreshNode gives a running node its network's new peer list and reads its membership
+// log file again. A list that does not apply leaves the old one in place.
+func refreshNode(nd *p2p.Node, n p2p.Network) {
+	cut := nd.SetPeers(n)
+	log.Info().Str("network", n.ID).Int("peer_list", len(n.Peers)).Int("disconnected", len(cut)).Msg("p2p: peer list reloaded")
+	if added, err := nd.ReloadLog(); err != nil {
+		log.Error().Err(err).Str("network", n.ID).Int("added", added).Msg("p2p: reload: the membership log file does not load")
+	} else if added > 0 {
+		log.Info().Str("network", n.ID).Int("added", added).Msg("p2p: membership log reloaded")
+	}
 }
 
 // reloadSettings reads the settings again; ok is false when ctx holds no way to.
@@ -102,38 +321,6 @@ func reloadSettings(ctx context.Context) (cfg Settings, ok bool, err error) {
 	}
 	cfg, err = reload(ctx)
 	return cfg, true, err
-}
-
-// reloadPeers reads the config again and gives each node its network's new peer list, and
-// every network its new share list. A config that does not load leaves the old lists in
-// place; a network no longer in it keeps its old peer list until the next restart and
-// shares nothing from now on.
-func reloadPeers(ctx context.Context, nodes []*p2p.Node, shares *p2p.Shares, running []p2p.Network) {
-	cfg, ok, err := reloadSettings(ctx)
-	if !ok {
-		log.Warn().Msg("p2p: SIGHUP, but this command cannot reload its config")
-		return
-	}
-	if err != nil {
-		log.Error().Err(err).Msg("p2p: SIGHUP: the config does not load; the peer lists are unchanged")
-		return
-	}
-	shares.Set(cfg.P2P.Networks)
-	for i, nd := range nodes {
-		id := running[i].ID
-		n, err := cfg.P2P.Network(id)
-		if err != nil {
-			log.Error().Err(err).Str("network", id).Msg("p2p: SIGHUP: the peer list is unchanged")
-			continue
-		}
-		cut := nd.SetPeers(n)
-		log.Info().Str("network", id).Int("peer_list", len(n.Peers)).Int("disconnected", len(cut)).Msg("p2p: peer list reloaded")
-		if added, err := nd.ReloadLog(); err != nil {
-			log.Error().Err(err).Str("network", id).Int("added", added).Msg("p2p: SIGHUP: the membership log file does not load")
-		} else if added > 0 {
-			log.Info().Str("network", id).Int("added", added).Msg("p2p: membership log reloaded")
-		}
-	}
 }
 
 // P2PCommand returns the "p2p" command: the node key and peer ID of a network.

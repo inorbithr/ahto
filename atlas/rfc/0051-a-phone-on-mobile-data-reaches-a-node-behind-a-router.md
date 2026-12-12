@@ -1242,3 +1242,20 @@ Pending the owner's answers at the top. Nothing is built.
   settings and also lists a network they hold that no node runs, with `restart_required` true, its
   peer id read from the key file by `LoadKey` and counts of 0; a running network answers false.
   Settings that do not load add nothing. No `Reload` (step 6b).
+- 2026-12-12: step 6b built (section 7, "No restart", `Reload`). `cli/p2p.go` has one `apply` that
+  `serveP2P` runs at startup, SIGHUP runs, and `CreateNetwork`, `JoinNetwork` and `FinishJoin` run
+  after they save (`p2p.Server.Reconfigure`: read, change, write and Reload under one mutex); each
+  answers `restart_required` from whether the network runs afterwards. The server's node list is an
+  `atomic.Pointer` to an immutable slice (`Nodes`, `Swap`): `s.node(...)` is an atomic load of the
+  list plus a hold on the node (below), 0 B/op and 0 allocs/op, no lock. A network whose psk file changed is taken out of the list, drained
+  and closed, then started again; a network with a psk file not written yet waits; a network that
+  is gone from the settings is closed; a new network that would run the authority member is refused
+  (the gateway's identity is built once, at startup). Streams on a retired node end with
+  UNAVAILABLE `node_restarted` (`Drain`, at most 5 s). A failed Reload answers FAILED_PRECONDITION
+  `reload_failed` with the settings saved and the old nodes running. 2026-12-12 (later): in-flight unary calls are now waited for. `s.node` adds to one of 256
+  cache-line stripes of the node's counter (`inflight`, random stripe, same stripe on leave),
+  re-reads the list to prove no `Swap` ran in between, and returns a `held` node the handler
+  defers `leave()` on; `Drain` closes the stream signal and then waits, up to 5 s, for the stripe
+  sum to reach zero (one wait for streams and calls), so a node closes only after its in-flight
+  calls return or after 5 s. `BenchmarkServerNode` goes from 4.6 to 9.3 ns single-thread and from
+  about 0.7 to about 7 ns per op over 14 cores, 0 B/op, 0 allocs/op.
