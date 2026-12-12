@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -63,6 +64,8 @@ func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 // whether the admission is live at now. Both logs satisfy it.
 type memberView interface {
 	admits(id peer.ID, now time.Time) (name string, live, named bool)
+	// roles is the same answer with the node's roles, as bits of Roles. It allocates nothing.
+	roles(id peer.ID, now time.Time) (roles uint8, live, named bool)
 }
 
 // admits is the v1 log's answer. The name is the log's, live or not.
@@ -77,6 +80,34 @@ func (l *Log) admits(id peer.ID, now time.Time) (string, bool, bool) {
 func (l *LogV2) admits(id peer.ID, _ time.Time) (string, bool, bool) {
 	live, named := l.Snapshot().Admits(id)
 	return "", live, named
+}
+
+// roles is the v1 log's answer; it reads the member in place, with no copy of its roles.
+func (l *Log) roles(id peer.ID, now time.Time) (uint8, bool, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	m, ok := l.members[id]
+	if !ok {
+		return 0, false, false
+	}
+	var bits uint8
+	for _, r := range m.Roles {
+		bits |= roleBit(r)
+	}
+	return bits, m.Live(now), true
+}
+
+// roles is the v2 log's answer: the transport roles of the node's binding.
+func (l *LogV2) roles(id peer.ID, _ time.Time) (uint8, bool, bool) {
+	return l.Snapshot().transportRoles(id)
+}
+
+// roleBit is role as a bit of Roles, the encoding both logs keep a node's roles in.
+func roleBit(role string) uint8 {
+	if i := slices.Index(Roles, role); i >= 0 {
+		return 1 << i
+	}
+	return 0
 }
 
 // views are the membership logs the policy holds, in the order they decide: v2 first,

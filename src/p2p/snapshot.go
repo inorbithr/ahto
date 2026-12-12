@@ -320,6 +320,32 @@ func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
 	return s.live(s.grant(b, ok), ok), ok
 }
 
+// transportRoles is Admits with the node's transport roles, as bits of Roles. It takes no
+// lock and allocates nothing.
+func (s *Snapshot) transportRoles(id peer.ID) (roles uint8, live, named bool) {
+	if s == nil || s.blocked {
+		return 0, false, false
+	}
+	b, ok := s.peers.get(id)
+	if !ok {
+		return 0, false, false
+	}
+	return b.transport, s.live(s.grant(b, ok), ok), true
+}
+
+// relays are the live nodes that hold the relay role.
+func (s *Snapshot) relays() (out []peer.ID) {
+	if s == nil || s.blocked {
+		return nil
+	}
+	for id, b := range s.peers.all() {
+		if b.transport&roleBit(RoleRelay) != 0 && s.live(s.grant(b, true), true) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // Credential is the grant of a credential key (type tag, then key) while it counts: live,
 // unexpired and readable here. It takes no lock and allocates nothing.
 func (s *Snapshot) Credential(key []byte) (Grant, bool) {
