@@ -91,12 +91,19 @@ func (l settingsList) get(key string) settingRow {
 // and hands its router to check.
 func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 	t.Helper()
+	serveSettingsWith(t, nil, args, check)
+}
+
+// serveSettingsWith is serveSettings with the p2p server the gateway serves beside its own
+// services (nil: none), as `ahto serve` passes it.
+func serveSettingsWith(t *testing.T, net *p2p.Server, args []string, check func(h http.Handler)) {
+	t.Helper()
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
+			g, _, closeAll, err := gateway(ctx, cmd, nil, net)
 			if err != nil {
 				return err
 			}
@@ -382,6 +389,49 @@ func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
 				_, info := stats(h, "127.0.0.1:1234", "/v1/base/info")
 				if got := strings.Contains(info, "GetNodeStats"); got != tc.denied {
 					t.Errorf("denied_rpcs names GetNodeStats = %v, want %v: %s", got, tc.denied, info)
+				}
+			})
+		})
+	}
+}
+
+// The phone link follows the p2p service's rule: with p2p.phone.enabled, no sign-in and a
+// public or remote-open gateway it is not served (denied_rpcs names it); a loopback-only
+// gateway serves it. The MCP tools come from the same protocol.rpcs policy (issue #1574).
+func TestPhoneLinkAccessWithoutSignIn(t *testing.T) {
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+	t.Setenv(EnvPrefix+"ENV", "development")
+	for _, tc := range []struct {
+		name, public, remote string
+		denied               bool
+	}{
+		{name: "loopback"},
+		{name: "public", public: "true", denied: true},
+		{name: "remote", remote: "true", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EnvPrefix+"PUBLIC", tc.public)
+			t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", tc.remote)
+			if tc.remote != "" {
+				t.Setenv(EnvPrefix+"PROTOCOL_WRITE_TOKEN", testWriteToken)
+			}
+			serveSettingsWith(t, p2p.NewServer(nil, nil).WithPhone(p2p.NewPhoneLink(nil)), nil, func(h http.Handler) {
+				var info map[string]any
+				if code := callPath(t, h, http.MethodGet, "/v1/base/info", "", &info); code != http.StatusOK {
+					t.Fatalf("info: %d", code)
+				}
+				raw, _ := json.Marshal(info["denied_rpcs"])
+				if got := strings.Contains(string(raw), "PhoneLinkService.ListPhones"); got != tc.denied {
+					t.Errorf("denied_rpcs names ListPhones = %v, want %v: %s", got, tc.denied, raw)
+				}
+				// A loopback caller reaches the rpc when it is served (the service answers that the
+				// network has no hub) and not when it is denied (no such route).
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/v1/phone/networks/acme/phones", nil)
+				req.RemoteAddr = "127.0.0.1:1234"
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if got := strings.Contains(rec.Body.String(), "hub") || strings.Contains(rec.Body.String(), "network"); got == tc.denied {
+					t.Errorf("ListPhones from loopback: %d %s, denied want %v", rec.Code, rec.Body.String(), tc.denied)
 				}
 			})
 		})
