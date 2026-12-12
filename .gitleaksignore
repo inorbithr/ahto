@@ -2,3 +2,6 @@
 08e76a09dc33e980d053d3213633263d0b32fdfe:src/agent/chat_test.go:generic-api-key:418
 e35a7af58e6e1b18502c0325b961554aa6762126:cli/idempotency_test.go:generic-api-key:372
 979e86257240099421d13a6d8b67034ba01d9b5d:docs/releases/v0.2.4.md:generic-api-key:28
+# Public half (uncompressed P-256) of the terminal app's invented test key, pinned in TestPhoneAnswerTermVector; not a secret.
+8dddb2969ccab6a80f19de5458a51c701ebb17eb:src/p2p/phonelink_test.go:generic-api-key:1087
+src/p2p/phonelink_test.go:generic-api-key:1087

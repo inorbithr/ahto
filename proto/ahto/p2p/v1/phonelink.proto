@@ -26,9 +26,11 @@ service PhoneLinkService {
   // snapshot set the table becomes exactly upserts; otherwise upserts are added or replaced
   // and resolved_ids are removed. paired_peers is the whole list of phones the app has
   // pinned (peer ids only): a phone that is not on it is served nothing, an empty list
-  // serves nobody. A row is at most 1 KiB and the table at most 256 items. Errors:
+  // serves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB
+  // is refused alone: the rest of the update is applied, the row is named in refused (reason
+  // too_large) and an older row with its id is removed. Errors:
   // INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;
-  // RESOURCE_EXHAUSTED for a row over 1 KiB or a table over 256 items; NOT_FOUND for a
+  // RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
   // network this node does not run; FAILED_PRECONDITION for a seq that is not newer.
   rpc PublishItems(PublishItemsRequest) returns (PublishItemsResponse) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
@@ -102,6 +104,16 @@ message PublishItemsResponse {
   uint64 accepted_seq = 1;
   // How many connected phones the update was handed to.
   uint32 phones_reached = 2;
+  // The rows left out of the update, each with why. Empty when every row was taken.
+  repeated RefusedItem refused = 3;
+}
+
+// RefusedItem is a row PublishItems left out.
+message RefusedItem {
+  // The item id.
+  string id = 1;
+  // Why, in snake case: too_large (the row is over 1 KiB).
+  string reason = 2;
 }
 
 // WatchLinkRequest is the input of WatchLink.
@@ -195,7 +207,7 @@ message PublishDetailRequest {
   oneof result {
     // The detail, at most 64 KiB.
     PhoneDetail detail = 4;
-    // Why the item cannot be shown (snake case).
+    // Why the item cannot be shown: any snake case word, at most 64 bytes.
     string refused = 5;
   }
 }
@@ -213,8 +225,11 @@ message ResolveAnswerRequest {
   string from_peer = 3;
   // What the app did.
   PhoneAnswerStatus status = 4;
-  // Why, in snake case: bad_signature, unknown_device, device_revoked, replay, expired,
-  // clock, hash_changed, already_closed, not_allowed_remotely, too_large, busy, off.
+  // Why: any snake case word (lower case letters, digits, underscore; at most 64 bytes),
+  // or empty. The set is open: the app and the gateway add words. In use: bad_signature,
+  // unknown_device, device_revoked, replay, expired, clock, hash_changed, already_closed,
+  // not_allowed_remotely, too_large, busy, off, bad_frame, wrong_audience, wrong_network,
+  // wrong_node, request_mismatch, unknown_item, malformed.
   string reason = 5;
 }
 
@@ -266,8 +281,9 @@ message PhonePeer {
 message PhoneItem {
   // The item id, at most 128 bytes; new for each permission prompt.
   string id = 1;
-  // The app's kind, opaque here: handoff, held_call, workflow_ask, model_request, notice,
-  // permission_prompt.
+  // The app's kind. Opaque: the gateway never reads it and the list is the app's, which may
+  // add kinds at any time (for example handoff, held_call, workflow_ask, notice,
+  // permission_prompt).
   string kind = 2;
   // now or look.
   string level = 3;
@@ -279,7 +295,7 @@ message PhoneItem {
   string title = 6;
   // One masked line.
   string line = 7;
-  // Since when it waits.
+  // Since when it waits. A Timestamp: the only times on a row are Timestamps.
   google.protobuf.Timestamp since = 8;
   // How many it stands for.
   uint32 count = 9;
@@ -289,7 +305,8 @@ message PhoneItem {
   string deadline_action = 11;
   // The answers the phone may give.
   repeated PhoneAnswerOption answers = 12;
-  // True when PhoneDetail can be fetched.
+  // True when PhoneDetail can be fetched. A detail_get for an item without it is refused
+  // by the gateway and never reaches the app.
   bool has_detail = 13;
   // The machine it waits on.
   string machine = 14;
@@ -311,9 +328,12 @@ message PhoneDetail {
   string item_id = 1;
   // SHA-256 (hex) of canonical.
   string hash = 2;
-  // The exact rendering the phone draws and the hash covers, at most 64 KiB.
+  // The exact rendering the phone draws and the hash covers, at most 64 KiB. It is the only
+  // text of a detail: there are no sections or answers beside it (a row's answers are on
+  // the PhoneItem). The app removes control and bidirectional characters before it hashes.
   bytes canonical = 3;
-  // When the detail stops being valid, Unix milliseconds.
+  // When the detail stops being valid, Unix milliseconds (an int64 here and in the signed
+  // answer; the Timestamps are on PhoneItem and the hello only).
   int64 expires_at = 4;
 }
 
@@ -329,7 +349,8 @@ message PhoneAnswer {
   bytes signature = 4;
   // How it was signed.
   PhoneSigner signer = 5;
-  // The edited text for an edit_approve, at most 64 KiB.
+  // The edited text for an edit_approve, at most 64 KiB. It travels here, beside the signed
+  // message, which covers it by edit_sha256; PhoneDetail never carries it.
   bytes edit = 6;
 }
 
@@ -380,7 +401,7 @@ message PhoneAnswerResult {
   string answer_id = 1;
   // What happened.
   PhoneAnswerStatus status = 2;
-  // Why, in snake case.
+  // Why: any snake case word, or empty (as ResolveAnswerRequest.reason).
   string reason = 3;
 }
 
@@ -418,7 +439,7 @@ message PhoneDetailReply {
   string request_id = 1;
   // The detail; unset when refused.
   PhoneDetail detail = 2;
-  // Why there is none, in snake case.
+  // Why there is none: any snake case word.
   string refused = 3;
 }
 

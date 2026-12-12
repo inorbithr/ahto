@@ -59,12 +59,22 @@ class PublishItemsRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., paired_peers: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PublishItemsResponse(_message.Message):
-    __slots__ = ("accepted_seq", "phones_reached")
+    __slots__ = ("accepted_seq", "phones_reached", "refused")
     ACCEPTED_SEQ_FIELD_NUMBER: _ClassVar[int]
     PHONES_REACHED_FIELD_NUMBER: _ClassVar[int]
+    REFUSED_FIELD_NUMBER: _ClassVar[int]
     accepted_seq: int
     phones_reached: int
-    def __init__(self, accepted_seq: _Optional[int] = ..., phones_reached: _Optional[int] = ...) -> None: ...
+    refused: _containers.RepeatedCompositeFieldContainer[RefusedItem]
+    def __init__(self, accepted_seq: _Optional[int] = ..., phones_reached: _Optional[int] = ..., refused: _Optional[_Iterable[_Union[RefusedItem, _Mapping]]] = ...) -> None: ...
+
+class RefusedItem(_message.Message):
+    __slots__ = ("id", "reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    reason: str
+    def __init__(self, id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class WatchLinkRequest(_message.Message):
     __slots__ = ("network", "install_id", "version")
