@@ -3506,8 +3506,9 @@ export const IdentityService: GenService<{
    * one-time code) and starts a session, returning the session and the person. The
    * session secret is set as a cookie, never in the answer. With a session cookie present
    * it renews that session instead: the one tap the enterprise profile asks for after an
-   * hour idle. Needs no session. The one-time code is refused whenever allow_remote is
-   * true, and over a remote connection.
+   * hour idle. Needs no session. The one-time code redeems only from a caller on this
+   * machine's own socket (a loopback address, no forwarding header), with allow_remote set
+   * or not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.VerifySignIn
    */
