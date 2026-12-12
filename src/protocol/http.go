@@ -127,9 +127,40 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if caller.Loopback && g.settings.AllowRemote && (g.writeToken == "" || !g.writeTokenOK(caller.WriteToken)) {
 			caller.Loopback = false
 		}
+		if sessionWriteRefused(r, caller) {
+			writeProblem(w, FromError(ReasonStatus(codes.PermissionDenied, ReasonForeignOrigin,
+				"a write that carries the session cookie must come from the gateway's own origin", nil)))
+			return
+		}
 		ctx := WithCaller(withVisit(r.Context(), v), caller)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// sessionWriteRefused reports whether r is a write the browser attached the session cookie to from a
+// page that is not the gateway's own. A cookie rides along on a request from any page on the same site,
+// and a port is not part of a site, so a state-changing request (any method but GET, HEAD and OPTIONS,
+// the JSON-RPC and MCP posts included) that is authenticated by the cookie alone names its own origin:
+// Origin equals the Host it was sent to (or X-Forwarded-Host behind a proxy, which a page cannot set
+// without a preflight), or, with no Origin, Sec-Fetch-Site is same-origin or none. A request with
+// neither header is a program with a cookie jar. A session in the header, a bearer key and a write
+// token are not attached by a browser, so they pass.
+func sessionWriteRefused(r *http.Request, c *Caller) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	if !c.HasSession || r.Header.Get(SessionHeader) != "" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		return !OwnOrigin(origin, r.Host) && !OwnOrigin(origin, r.Header.Get("X-Forwarded-Host"))
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+		return false
+	}
+	return true
 }
 
 // forwarded reports whether r carries a header a proxy adds for what it forwards:

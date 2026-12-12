@@ -123,8 +123,10 @@ func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
 		Origin: r.Header.Get("Origin"), Client: r.UserAgent(), WriteToken: r.Header.Get(WriteHeader),
 		Loopback: loopback, TLS: r.TLS != nil, grpc: isGRPC(r), w: w,
 	}
-	if !loopback && LoopbackOrigin(c.Origin) {
-		c.Origin = "" // a remote caller does not speak for this machine's pages, or their passkeys
+	if LoopbackOrigin(c.Origin) && (!loopback || !OwnOrigin(c.Origin, r.Host)) {
+		// A remote caller does not speak for this machine's pages, or their passkeys; nor does a page on
+		// another port of this machine: a passkey is bound to the gateway's own origin.
+		c.Origin = ""
 	}
 	secret := r.Header.Get(SessionHeader)
 	if ck, err := r.Cookie(SessionCookie); secret == "" && err == nil {
