@@ -431,8 +431,9 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
 }
 
 /** Everyone whose commits change `path` along the history of `commit`, the most commits first; with `since`
- *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out. */
-export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number): Promise<ListAuthorsResponse> =>
+ *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out.
+ *  With `limit` only that many come back, and `total` still counts them all (0 or none: every author). */
+export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number, limit?: number): Promise<ListAuthorsResponse> =>
   immutable(
     ListAuthorsResponseSchema,
     address("authors", {
@@ -441,6 +442,7 @@ export const listAuthors = (repo: string, commit: string, path = "", since?: num
       path,
       since: since === undefined ? undefined : new Date(since).toISOString(),
       until: until === undefined ? undefined : new Date(until).toISOString(),
+      limit: limit || undefined,
     }),
   );
 

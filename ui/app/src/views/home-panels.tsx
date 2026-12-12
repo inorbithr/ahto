@@ -15,7 +15,7 @@ import { crashAt, debugOff, debuggerAt, listCrashes, listRuns, runPageAt, runSta
 import { agoText, bytesText, dayText, num, plural } from "../format.ts";
 import { addedMs, isBuiltin, listFunctions } from "../functions.ts";
 import type { Board, View } from "../home-layout.ts";
-import { hostOf, hotSpotsOf, lakeMonths, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
+import { activeCount, hostOf, hotSpotsOf, lakeMonths, latestOf, peopleCount, peopleOf, peopleText, totalsOf, type RepoLake } from "../lake-data.ts";
 import { go as goTo, plainClick } from "../nav.ts";
 import { ReadOnly, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
@@ -218,13 +218,14 @@ function KCommits({ repos }: { repos: RepoLake[] }) {
 
 function KAuthors({ repos }: { repos: RepoLake[] }) {
   const now = useNow(60_000);
-  const people = peopleOf(repos);
-  const active = people?.filter((p) => (p.last ?? 0) > now - 90 * 86_400_000).length ?? 0;
+  const all = peopleCount(repos);
+  const active = activeCount(repos, now);
+  // Counted per repository when the lists are cut: someone in two repositories is in both, so it is not "people".
   return (
     <Kpi
-      label="Active people"
-      value={people ? num(active) : "—"}
-      sub={people ? `committed in the last 90 days · ${num(people.length)} in all` : "The lake has not listed its people yet"}
+      label={all?.exact ? "Active people" : "Active authors"}
+      value={active ? num(active.n) : "—"}
+      sub={all ? `committed in the last 90 days${all.exact ? "" : ", per repository"} · ${peopleText(all)} in all` : "The lake has not listed its people yet"}
     />
   );
 }
@@ -658,10 +659,13 @@ function PLately({ repos }: { repos: RepoLake[] }) {
 
 function PPeople({ repos }: { repos: RepoLake[] }) {
   const people = peopleOf(repos);
+  const all = peopleCount(repos);
   const top = people?.[0]?.commits ?? 1;
   const at = lakeContext(repos).at;
+  // The list is the most active of each repository; the count says whether it is people or author entries.
+  const total = all ? (all.exact ? `${peopleText(all)} in all` : `${peopleText(all)} across ${plural(repos.length, "repository", "repositories")}`) : undefined;
   return (
-    <Panel title="People" description={people ? `${num(people.length)} in all` : undefined} pad>
+    <Panel title="People" description={total} pad>
       {people?.length ? (
         <ul className="grid gap-x-6 gap-y-2 @2xl:grid-cols-2">
           {people.slice(0, 8).map((p, i) => (
