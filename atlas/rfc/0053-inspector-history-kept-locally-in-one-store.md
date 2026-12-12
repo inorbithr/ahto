@@ -478,3 +478,162 @@ never stored, and the event is stored anyway:
 
 No code, test or bench. The same-length rule, the empty-entry reads and the `part_withheld`
 answer need tests at step 1 (ingest) and step 2 (reads); the REST mapping was read, not run.
+
+## Amendment 2026-12-12 (C9): encrypted kept history, so admins and the host cannot read it
+
+Status of this amendment: Proposed. Design only; nothing is built. It answers question 5 above
+("encryption at rest ... a later RFC") by extending this RFC rather than adding a parallel one:
+the store, the owner rule and the wire stay as written, and this section adds a client-side
+encryption layer on top. Asked by the terminal app (its RFC 0011, phase 4, change request C9),
+read-only, 2026-12-12. Study 0093 holds the findings.
+
+### Dependency: fix the ownership check first
+
+Encryption stops the host and an admin who reads the disk. It does not replace the owner check
+of the sections above, and it is worth little before it: until `InspectService` exists with the
+check inside the store (ADR 0079), there is nothing to encrypt for. Order: (1) build the owner
+check and its admin-refusal test (steps 1 and 2 above); (2) only then this layer. Ciphertext
+behind a missing owner check would still leak sizes, times and links to any caller.
+
+### What exists today (read 2026-12-12)
+
+The gateway keeps no per-person session or chat transcript on main. What it keeps: runs and run
+events (`src/runs`, with `StartedBy` the signing-in person, `src/runs/store.go:178`), the node's
+call journal and session records (`src/identity`), debug and agent-tap views (`src/debug`,
+`src/agenttap`, ahto's own traffic, no owner). The only per-person transcript store is the one
+this RFC specifies, and it is not built. So there is no plaintext history to migrate on main
+today; the migration section below covers a store built before this layer and a client that
+already sent plaintext.
+
+### Scope: what is encrypted
+
+Encrypted by the client before it is sent, with a key the gateway never holds: the part bodies
+(`InspectPart.data`: prompts, answers, tool output, terminal content), the `line` of each event
+and the session `title`. Not encrypted: everything the server needs to run retention, paging,
+quotas and the owner check, listed under "What the server still sees". Runs and the call journal
+are out of scope: they are ahto's own records, not a person's transcript, and an admin may read
+them by design.
+
+### Key hierarchy
+
+- **History key (HK).** A random 256-bit key per person, made on the first device that turns
+  history on. It never leaves a device unwrapped.
+- **Part keys.** Each part is sealed with AEAD (XChaCha20-Poly1305) under a key derived from HK
+  with HKDF over a context of `owner, session id, digest`. The digest stays the sha256 of the
+  masked plaintext as sent today, so the client's id rules and idempotency are unchanged. Per
+  owner dedupe still works (same plaintext, same digest, same ciphertext slot), which means the
+  server can tell that two parts of one owner are equal; that is accepted and stated below.
+- **Device wrapping.** HK is stored as a set of wrapped copies, one per device: wrapped to the
+  device's non-exportable key (a Secure Enclave P-256 key agreement key in the terminal app) or,
+  for the web, to a key derived from the passkey PRF extension output. The gateway stores the
+  wrapped copies as opaque blobs in a new table beside the owner table, keyed by owner and
+  device credential id, readable only by the owner.
+- **New device.** An already enrolled device approves it: the new device shows its public key
+  and a short code, the old device checks the code, wraps HK to the new public key and uploads
+  the copy. The gateway only relays an opaque blob; it cannot add a device by itself, because it
+  cannot unwrap HK to wrap it again. A passkey with PRF can unwrap its own copy on any browser
+  that holds it, so a synced passkey is a second route.
+- **All devices lost.** HK is gone unless the person made a recovery copy: HK wrapped to a
+  recovery secret the person keeps (a printed code, or a key in their own manager). Without it
+  the history is unreadable by anyone, including the owner and the host; the person starts a new
+  HK and the old ciphertext ages out by retention or is forgotten. This is the price of "the
+  host cannot read it" and the capability text says it.
+
+### What the server can still see
+
+Counts, times, ids, kinds, sources, durations, token counts, the sizes of ciphertext parts (a
+few bytes more than plaintext), the digest of each part, the position and link graph, the owner,
+the visibility, who shared with whom, and which parts of one owner repeat. It cannot see
+content, title or line. Sizes and times reveal activity patterns (when someone works, how long a
+turn was); that is stated to the person, not hidden.
+
+### Search and indexing trade-offs
+
+The server cannot search content: no full-text, no handoff, no Improver, no eval read of kept
+history, which already follows the rule "not ahto's own features". Search runs in the terminal
+app over a local index it builds from what it decrypts; it is rebuilt per device. A server side
+search over blind or tokenized indexes is rejected for v1: it leaks term equality and costs
+index size. Filtering by metadata (client, time, kind, tokens) still works on the server.
+
+### Sharing with an admin when the person chooses
+
+Sharing a session wraps that session's key, not HK, to the recipient's published public key
+(each person publishes one history-sharing public key; a changed key is shown to the owner
+before the next share). The session key is the HKDF output for that session, so a share gives
+that session only, nothing before or after outside it. The wrapped copy is a new share row the
+owner can delete; unsharing removes the copy, but a recipient who already decrypted keeps what
+they read, which the share dialog says. An admin is treated exactly like any member: no special
+path, no override (ADR 0079).
+
+### Revocation and rotation
+
+- Unshare and forget work as before and also delete the wrapped session keys.
+- Removing a device deletes its wrapped HK copy. That does not un-know HK on a stolen device
+  that already unwrapped it, so removing a device that may be compromised triggers rotation.
+- Rotation makes HK2, re-wraps it to the remaining devices, and seals new parts under HK2. Old
+  parts are re-sealed in the background by a device (read, decrypt, seal, put, delete) or simply
+  left under HK1 until retention drops them; the person chooses. A removed person's wrapped
+  copies are deleted with their history (question 13).
+
+### Backups
+
+The `inspect/` folder is already excluded from backups, bundles and peer sync. If a person's own
+disk backup holds it, it holds ciphertext and the wrapped HK blobs: useless without a device or
+the recovery secret. Nothing in a backup lets the host read history.
+
+### What this does NOT protect against
+
+- A compromised client or device that holds HK: it reads everything. Malware on the Mac, or a
+  tab process of the same user that can reach the Secure Enclave prompt, is out of scope.
+- A malicious or compromised gateway binary: ahto serves the web UI and the SDK. A gateway that
+  serves modified script to a browser, or a modified API that asks a client to wrap HK to the
+  gateway's key, defeats client side encryption for the web. The terminal app, whose code is
+  not served by the gateway, is stronger. A pinned, signed web build would narrow this; it is
+  not in v1 and the web path is labelled weaker.
+- Metadata (see above), equal-part detection, and traffic analysis.
+- A recipient who was shared a session and kept a copy.
+- Weak client masking: what is sent is masked best effort; encryption does not change that.
+- The ahto scanner: the server-side secret scan (question 7) cannot read ciphertext, so the
+  scan moves to the client before sealing and the withheld slot (amendment above) is decided
+  there. The `line` mask (`redact`) likewise runs on the client.
+
+### Migration of existing plaintext history
+
+No plaintext history exists on main. For a store that was built and filled before this layer:
+a client with the new key re-sends each part sealed under the new scheme, the server accepts the
+sealed copy beside the old one (flag `sealed` on the part row), the client then asks the server
+to delete the old digest, and a sweep removes unsealed parts after a cutoff. Until the cutoff
+the capability answer says `encrypted_history: partial`. Plaintext parts and sealed parts are
+never mixed in one event after the cutoff.
+
+### Wire sketch (no field numbers; settled at build)
+
+`GetInspectCapabilities` adds `encrypted_history` (`none`, `partial`, `full`) and `key_slots`.
+`InspectPart` adds `sealed` (bool, default false for compatibility) and `key_id`. New rpcs for
+the wrapped-key blobs: put, list and delete a wrapped HK copy for a device; put and delete a
+wrapped session key for a share. All need `session`, owner only, secret-hinted like the rest.
+
+### Performance numbers to measure later (none was run)
+
+Per part: seal and open ns/op, B/op and allocs/op for 1 KiB, 64 KiB and 4 MiB; ingest throughput
+(events and MB/s) sealed versus the plaintext path of step 1, zstd before seal (ciphertext does
+not compress); extra bytes per part (nonce, tag, key id); first-read latency on a new device
+including unwrap; local index build time per 100,000 events; wrap and unwrap time per device.
+Reuse the benches named under Measurement; add no parallel harness. Zero copy: seal in place
+into the request buffer where the AEAD allows it, one copy named if not.
+
+### Open owner questions (C9)
+
+16. Is "the host cannot read it" worth "if all devices and the recovery secret are lost, the history is gone"? Recommend yes.
+17. Recovery secret required at first turn-on, or offered? Recommend required, printable.
+18. Web on the gateway's own script: allow with the weaker-protection label, or terminal app only? Recommend allow, labelled.
+19. Keep per-owner dedupe (server sees equal parts) or random nonce per part? Recommend dedupe off for the terminal app, on only if the saving is measured.
+20. Rotate on every device removal, or ask? Recommend ask, default rotate.
+21. Does an admin share use the same public key as a member share? Recommend yes, no special key.
+22. Ship the ownership check (steps 1 and 2) before any of this? Recommend yes.
+
+### Not proven (C9)
+
+Design only. No key, wrap, seal or bench exists. Unproven: that the passkey PRF output is
+available on the browsers in use; that Secure Enclave key agreement wraps to a second device as
+sketched; the size of the metadata leak; the cost numbers above.
