@@ -431,8 +431,9 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
 }
 
 /** Everyone whose commits change `path` along the history of `commit`, the most commits first; with `since`
- *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out. */
-export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number): Promise<ListAuthorsResponse> =>
+ *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out.
+ *  With `limit` only that many come back, and `total` still counts them all (0 or none: every author). */
+export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number, limit?: number): Promise<ListAuthorsResponse> =>
   immutable(
     ListAuthorsResponseSchema,
     address("authors", {
@@ -441,6 +442,7 @@ export const listAuthors = (repo: string, commit: string, path = "", since?: num
       path,
       since: since === undefined ? undefined : new Date(since).toISOString(),
       until: until === undefined ? undefined : new Date(until).toISOString(),
+      limit: limit || undefined,
     }),
   );
 
@@ -602,6 +604,9 @@ async function historyStream(
   if (got) onRead?.(got.commits.length);
   return got;
 }
+
+/** A protobuf timestamp in epoch ms, undefined when unset. */
+export const ms = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : undefined);
 
 /** When a history row landed on the line the history follows (its commit time), in ms: a history is in this order,
  *  newest first, while the author time can be months older (a reviewed change that waited). The author time on a

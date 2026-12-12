@@ -6034,6 +6034,14 @@ A private repository's name stood in the web UI as a worked example: in the comm
 
 Every page used to start the lake-wide read (resolve, activity, authors, files summary and history for each repository) because the shell's status bar and the lens pickers called `useLake()`: 45 to 80 API requests and about 1.7 MB on Functions, History, Docs, Docs API and the Debugger (study 0073). `useLake(start = true)` now starts the read only for a page that shows the lake (Home, Settings' lake pane, Search); the status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing, and the status bar says "lake" until then. The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one; measured on the built app (390x844, 4x CPU, Fast-3G-like, median of 3, 3 small repositories), Functions, History, Docs, Docs API, Settings and Lake went from 51 to 87 requests down to 36 to 72 (15 fewer, 17 to 18 KB less), Home was unchanged at 64, and first paint did not move; the table is in the study's follow-up.
 
+#### Follow-up 2026-12-12: pages load on demand
+
+The entry held every page, so a phone on Fast 3G showed nothing for 4.7 s (study 0073). Home, Functions, Debugger, Tasks, Networks and Settings are now `lazy()` imports behind a `Suspense` (an empty page-colored block as fallback), the ⌘K search dialog loads when first opened, and `index.html` paints the top bar's wordmark before any script. The entry falls from 1.54 MB to 0.94 MB (brotli 374 to 252 KB) and FCP from about 4.75 s to 1.39 s at 390 px, 4x CPU, Fast 3G; Home's LCP rises about 0.6 s because its code loads after the shell. `test/lazy-routes.test.ts` fails on the old sources and passes on the new.
+
+#### Follow-up 2026-12-12: a lighter Home
+
+After pages loaded on demand, Home's LCP was about 5450 ms against main's 4752 (study 0073). Home now asks the gateway for a page of authors and the totals, and its boxes below the first screen (`home-panels-more.tsx`) and the width menu load after the first screen. Home LCP is 4364 ms (main 4752, PR 2 about 5450), so the regression is fixed. Worse: Home API 209 to 261 KB and 64 to 75 API requests against main, and render commits 88 to 102 against PR 2. Measured on the built app at 390x844, 4x CPU, Fast 3G, median of 3, on a capped local gateway; the numbers are in study 0073. Open: an authors count from the gateway and batching the redraws.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.
