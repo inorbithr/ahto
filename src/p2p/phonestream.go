@@ -26,7 +26,9 @@ const (
 	phoneAnswerBurst = 20
 	phoneDetailRate  = 4 // detail requests per second per stream
 	phoneDetailBurst = 4
-	phoneMaxPerPeer  = 2 // streams per phone: the redial makes before it breaks
+	phoneMaxPerPeer  = 2  // streams per phone: the redial makes before it breaks
+	phoneFrameRate   = 20 // frames of any kind per second per stream (a ping is one per 30 s)
+	phoneFrameBurst  = 40
 
 	tagHello  = 1<<3 | 2 // the first byte of a PhoneFrame body by field
 	tagDetail = 3<<3 | 2
@@ -94,7 +96,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		return
 	}
 	limited := st.Conn().Stat().Limited // a relayed path: the same bounds hold (the circuit's own caps are the outer ones)
-	c, err := hub.Attach(from.String(), nd.g.policy.Load().Name(from), "phone", limited, hello.GetHello().GetResumeSeq())
+	c, err := hub.AttachResume(from.String(), nd.g.policy.Load().Name(from), "phone", limited, hello.GetHello().GetResumeSeq(), hello.GetHello().GetEpoch())
 	if err != nil {
 		_ = st.Reset()
 		return
@@ -106,6 +108,12 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	wg.Go(func() { // the one writer: frames out, in order, each with a deadline
 		var buf []byte // reused: the length and the frame in one write
 		for {
+			select { // a dropped phone is seen first: a full queue never keeps the writer going
+			case <-c.Done():
+				_ = st.Reset()
+				return
+			default:
+			}
 			select {
 			case f := <-c.Frames():
 				if len(f) > PhoneMaxFrame {
@@ -128,7 +136,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	})
 	defer func() { close(stop); wg.Wait(); _ = st.Close() }()
 
-	answers, details := newPhoneRate(phoneAnswerRate, phoneAnswerBurst), newPhoneRate(phoneDetailRate, phoneDetailBurst)
+	answers, details, frames := newPhoneRate(phoneAnswerRate, phoneAnswerBurst), newPhoneRate(phoneDetailRate, phoneDetailBurst), newPhoneRate(phoneFrameRate, phoneFrameBurst)
 	start := time.Now()
 	for {
 		_ = st.SetReadDeadline(time.Now().Add(phoneIdleTimeout))
@@ -145,10 +153,14 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		if _, err := io.ReadFull(checked, frame); err != nil {
 			return
 		}
+		now := int64(time.Since(start))
+		if !frames.allow(now) { // every frame, a ping, a hello or an empty one too, counts
+			_ = st.Reset()
+			return
+		}
 		if n == 0 {
 			continue
 		}
-		now := int64(time.Since(start))
 		switch frame[0] {
 		case tagAnswer:
 			if !answers.allow(now) {

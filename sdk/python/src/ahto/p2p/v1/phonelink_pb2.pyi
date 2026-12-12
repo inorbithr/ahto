@@ -281,20 +281,22 @@ class ItemsUpdate(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PhoneHello(_message.Message):
-    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq")
+    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     INSTALL_ID_FIELD_NUMBER: _ClassVar[int]
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     NODE_PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NODE_TIME_FIELD_NUMBER: _ClassVar[int]
     RESUME_SEQ_FIELD_NUMBER: _ClassVar[int]
+    EPOCH_FIELD_NUMBER: _ClassVar[int]
     version: int
     install_id: str
     network: str
     node_peer_id: str
     node_time: _timestamp_pb2.Timestamp
     resume_seq: int
-    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ...) -> None: ...
+    epoch: int
+    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ...) -> None: ...
 
 class PhoneAnswerResult(_message.Message):
     __slots__ = ("answer_id", "status", "reason")

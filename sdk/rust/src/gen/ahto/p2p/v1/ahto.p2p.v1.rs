@@ -818,6 +818,10 @@ pub struct PhoneHello {
     /// The last item seq the phone has.
     #[prost(uint64, tag="6")]
     pub resume_seq: u64,
+    /// The table epoch: random per hub. The gateway's hello carries its own; the phone's carries
+    /// the epoch of the table it holds. A resume_seq counts only under the same epoch.
+    #[prost(uint64, tag="7")]
+    pub epoch: u64,
 }
 /// PhoneAnswerResult is what happened to an answer, for the phone.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

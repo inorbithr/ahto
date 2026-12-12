@@ -40,12 +40,13 @@ type PhoneSession struct {
 	relayed bool
 	opened  time.Time
 
-	wmu  sync.Mutex // one writer at a time; buf is its reused frame buffer
-	buf  []byte
-	mu   sync.Mutex
-	seq  uint64 // the last item seq received
-	stop chan struct{}
-	once sync.Once
+	wmu   sync.Mutex // one writer at a time; buf is its reused frame buffer
+	buf   []byte
+	mu    sync.Mutex
+	seq   uint64 // the last item seq received
+	epoch uint64 // the Mac's table epoch from its hello
+	stop  chan struct{}
+	once  sync.Once
 }
 
 // DialPhone opens the phone stream from h to the Mac node of network and sends the hello.
@@ -53,20 +54,40 @@ type PhoneSession struct {
 // current one no table is resent. node's addresses may be direct or a relay circuit
 // (<relay>/p2p-circuit/p2p/<mac>): the stream is opened with the limited connection allowance,
 // which a direct connection never consults. The Mac's hello is read before it returns.
+// DialPhone sends no table epoch, so the Mac always sends the table; DialPhoneResume resumes.
 func DialPhone(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq uint64) (*PhoneSession, error) {
+	return DialPhoneResume(ctx, h, network, node, installID, resumeSeq, 0)
+}
+
+// errPhoneDial is what leaves a failed dial: libp2p's own errors can carry the Mac's addresses,
+// and a phone's log or screen is not the place for them.
+var errPhoneDial = errors.New("p2p: the phone stream could not be opened")
+
+func dialErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errPhoneDial, err)
+	}
+	return errPhoneDial
+}
+
+// DialPhoneResume is DialPhone for a phone that also holds the Mac's table epoch (Epoch of the
+// session it had): with the same epoch and the Mac's own seq no table is resent.
+func DialPhoneResume(ctx context.Context, h host.Host, network string, node peer.AddrInfo, installID string, resumeSeq, epoch uint64) (*PhoneSession, error) {
 	if len(node.Addrs) > 0 {
 		if err := h.Connect(ctx, node); err != nil {
-			return nil, err
+			return nil, dialErr(ctx)
 		}
 	}
 	st, err := h.NewStream(phoneStreamCtx(ctx), node.ID, Proto(network, PhoneProtoName))
 	if err != nil {
-		return nil, err
+		return nil, dialErr(ctx)
 	}
+	stopReset := context.AfterFunc(ctx, func() { _ = st.Reset() }) // a ctx without a deadline still ends the hello read
+	defer stopReset()
 	s := &PhoneSession{h: h, network: network, node: node, install: installID, st: st, opened: time.Now(), seq: resumeSeq,
 		relayed: st.Conn().Stat().Limited, stop: make(chan struct{})}
 	if err := s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, InstallId: installID, Network: network, ResumeSeq: resumeSeq}}}); err != nil {
+		Version: phoneHelloVersion, InstallId: installID, Network: network, ResumeSeq: resumeSeq, Epoch: epoch}}}); err != nil {
 		_ = st.Reset()
 		return nil, err
 	}
@@ -83,6 +104,7 @@ func DialPhone(ctx context.Context, h host.Host, network string, node peer.AddrI
 		return nil, err
 	}
 	s.hello = f.GetHello()
+	s.epoch = s.hello.GetEpoch()
 	go s.pinger(phonePingEvery)
 	return s, nil
 }
@@ -169,16 +191,22 @@ func (s *PhoneSession) pinger(every time.Duration) {
 	}
 }
 
+// Epoch is the Mac's table epoch from its hello: what to pass as epoch to a redial with Seq.
+func (s *PhoneSession) Epoch() uint64 { return s.epoch }
+
+// DueIn is how long until the phone redials (0 when it is due): the number Due waits for.
+func (s *PhoneSession) DueIn() time.Duration { return max(0, phoneRedialAfter-time.Since(s.opened)) }
+
 // Due is a timer that fires 9 minutes after the stream opened: a circuit ends at 10, so the
 // phone redials now.
 func (s *PhoneSession) Due() <-chan time.Time {
-	return time.After(max(0, phoneRedialAfter-time.Since(s.opened)))
+	return time.After(s.DueIn())
 }
 
 // Redial opens the next stream to the same Mac with this one's last item seq, before this one
 // is closed: make before break. The caller reads the new session's frames, then Closes this one.
 func (s *PhoneSession) Redial(ctx context.Context) (*PhoneSession, error) {
-	return DialPhone(ctx, s.h, s.network, s.node, s.install, s.Seq())
+	return DialPhoneResume(ctx, s.h, s.network, s.node, s.install, s.Seq(), s.epoch)
 }
 
 // Close ends the stream.

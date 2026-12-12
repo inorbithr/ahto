@@ -2,6 +2,8 @@ package p2p
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"math/big"
 	"slices"
 	"strconv"
@@ -120,6 +122,7 @@ type phoneWatcher struct {
 // and it never covers a read, a write or a clock beyond one read per call.
 type PhoneHub struct {
 	network, gateway string
+	epoch            uint64 // random per hub: a resume seq counts only under the same epoch
 	now              func() time.Time
 
 	mu      sync.Mutex
@@ -147,11 +150,18 @@ type ringSlot struct {
 // NewPhoneHub returns an empty hub for a network on a gateway whose peer id is gateway.
 func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
-		network: network, gateway: gateway, now: time.Now,
+		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
 		conns: map[*PhoneConn]struct{}{}, pending: map[answerKey]pendingAnswer{},
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 	}
+}
+
+// newEpoch is a random nonzero number: the table's identity for the life of the hub.
+func newEpoch() uint64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint64(b[:])>>2 + 1
 }
 
 func phoneFrame(f *p2pv1.PhoneFrame) []byte {
@@ -168,7 +178,15 @@ func resultFrame(id string, st p2pv1.PhoneAnswerStatus, reason string) []byte {
 // queues the table first, so a phone that redials never needs the deltas it missed: resume is
 // the last item seq the phone holds, and when it is the hub's own the phone missed nothing and
 // no table is sent. The hub keeps no deltas, so a phone that is behind gets the whole table.
+// Attach carries no epoch, so the table is always sent: see AttachResume.
 func (h *PhoneHub) Attach(peer, name, deviceKind string, relayed bool, resume uint64) (*PhoneConn, error) {
+	return h.AttachResume(peer, name, deviceKind, relayed, resume, 0)
+}
+
+// AttachResume is Attach for a phone that also holds the table epoch the hub's hello gave it. A
+// seq is no proof of the same table (a restarted or new hub counts again from the app's own
+// numbers), so the table is skipped only when the epoch is this hub's and the seq is its own.
+func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, resume, epoch uint64) (*PhoneConn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.paired[peer]; !ok {
@@ -189,8 +207,8 @@ func (h *PhoneHub) Attach(peer, name, deviceKind string, relayed bool, resume ui
 	c := &PhoneConn{Peer: peer, Name: name, DeviceKind: deviceKind, Relayed: relayed, out: make(chan []byte, phoneOutQueue), done: make(chan struct{}), lastSeen: h.now()}
 	h.conns[c] = struct{}{}
 	c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, Network: h.network, NodePeerId: h.gateway, NodeTime: timestamppb.New(c.lastSeen)}}}))
-	if resume == 0 || resume != h.seq {
+		Version: phoneHelloVersion, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen)}}}))
+	if resume == 0 || resume != h.seq || epoch != h.epoch {
 		c.offer(h.snapshotFrame())
 	}
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
@@ -283,6 +301,9 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 	if n := h.countAfter(req); n > PhoneMaxItems {
 		return nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
 	}
+	if err := h.fits(req); err != nil {
+		return nil, err
+	}
 	seq := req.GetSeq()
 	if seq <= h.seq { // 0 means "the next"; a snapshot's lower seq is never taken back: the table only moves forward
 		seq = h.seq + 1
@@ -320,6 +341,47 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		}
 	}
 	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached}, nil
+}
+
+// fits refuses an update whose delta frame, or whose whole table after it, would not fit one
+// frame (PhoneMaxFrame): the writer resets a stream on a frame over it, so a phone would redial
+// forever. 256 rows of 1 KiB are 256 KiB, so the row bound alone is not enough. Tables that
+// cannot reach the limit by the row bound skip the count.
+func (h *PhoneHub) fits(req *p2pv1.PublishItemsRequest) error {
+	const per, fixed = 4, 64 // a field's tag and length, and the frame's own fields
+	up := req.GetUpserts()
+	delta := fixed
+	for _, id := range req.GetResolvedIds() {
+		delta += len(id) + per
+	}
+	if (len(h.items)+len(up))*(PhoneMaxRow+per)+delta <= PhoneMaxFrame {
+		return nil
+	}
+	sizes := make(map[string]int, len(h.items)+len(up))
+	if !req.GetSnapshot() {
+		for id, it := range h.items {
+			sizes[id] = proto.Size(it)
+		}
+	}
+	for _, id := range req.GetResolvedIds() {
+		delete(sizes, id)
+	}
+	for _, it := range up {
+		n := proto.Size(it) + per
+		delta += n
+		sizes[it.GetId()] = n - per
+	}
+	table := fixed
+	for _, n := range sizes {
+		table += n + per
+	}
+	if req.GetSnapshot() {
+		delta = table
+	}
+	if max(delta, table) > PhoneMaxFrame {
+		return status.Errorf(codes.ResourceExhausted, "the update or the table would not fit one %d byte frame", PhoneMaxFrame)
+	}
+	return nil
 }
 
 // sameAsPaired reports whether peers (a list the app sends, without repeats) is the paired set.
@@ -528,8 +590,10 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		c.offer(r.frame)
 		return
 	}
-	if _, ok := h.pending[key]; ok {
-		return // in flight; its result comes (or a refusal, if the app goes)
+	if p, ok := h.pending[key]; ok { // in flight: the result goes to the phone's newest stream, not the one that died
+		p.conn = c
+		h.pending[key] = p
+		return
 	}
 	it, ok := h.items[string(item)]
 	if !ok {

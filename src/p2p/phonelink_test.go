@@ -925,3 +925,119 @@ func TestPhoneLinkNonAdminRefused(t *testing.T) {
 		t.Errorf("items %d, asked %d", hub.Items(), asked.Load())
 	}
 }
+
+// A seq is not an epoch: after a restart or on a new hub a phone holding seq N must not skip a
+// different table whose seq is also N.
+func TestPhoneHubResumeNeedsTheEpoch(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Upserts: []*p2pv1.PhoneItem{item("a")}})
+	hello := func(c *PhoneConn) uint64 { return phoneFrameOf(t, c).GetHello().GetEpoch() }
+	c0 := mustAttach(t, h, "p1")
+	epoch := hello(c0)
+	if epoch == 0 || epoch != h.epoch {
+		t.Fatalf("the hello carries epoch %d, the hub holds %d", epoch, h.epoch)
+	}
+	h.Detach(c0)
+
+	same, err := h.AttachResume("p1", "p1", "ios", false, h.seq, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(same)
+	noFrame(t, same) // the same table: nothing resent
+	h.Detach(same)
+
+	// Another hub (a restart) at the same seq: the phone's epoch is not its own, the table is sent.
+	h2 := NewPhoneHub("acme", "gw")
+	publish(t, h2, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Upserts: []*p2pv1.PhoneItem{item("b")}})
+	if h2.seq != h.seq || h2.epoch == epoch {
+		t.Fatalf("setup: seq %d/%d epoch %d/%d", h.seq, h2.seq, epoch, h2.epoch)
+	}
+	c2, err := h2.AttachResume("p1", "p1", "ios", false, h.seq, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(c2)
+	if f := phoneFrameOf(t, c2).GetItems(); f == nil || !f.Snapshot || f.Upserts[0].Id != "b" {
+		t.Fatalf("a phone of another table got %v", f)
+	}
+	// A phone that sends no epoch (a client that predates it) gets the table too.
+	c3, _ := h.AttachResume("p1", "p1", "ios", false, h.seq, 0)
+	hello(c3)
+	if phoneFrameOf(t, c3).GetItems() == nil {
+		t.Fatal("no epoch, no table")
+	}
+	// A snapshot with a lower seq never lowers the hub's own.
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Seq: 50, Upserts: []*p2pv1.PhoneItem{item("c")}})
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Seq: 5, Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("d")}})
+	if h.seq <= 50 {
+		t.Fatalf("seq went back to %d", h.seq)
+	}
+}
+
+// 256 rows of 1 KiB are 256 KiB: more than one frame. The update is refused so the writer never
+// meets a frame it must reset on.
+func TestPhoneHubTableMustFitOneFrame(t *testing.T) {
+	fat := func(id string) *p2pv1.PhoneItem {
+		it := item(id)
+		it.Line = strings.Repeat("x", PhoneMaxRow-200)
+		if proto.Size(it) > PhoneMaxRow {
+			t.Fatalf("setup: %d", proto.Size(it))
+		}
+		return it
+	}
+	var all, some []*p2pv1.PhoneItem
+	for i := range PhoneMaxItems {
+		all = append(all, fat(strconv.Itoa(i)))
+	}
+	some = all[:100]
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, Upserts: all, PairedPeers: []string{"p1"}}); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("256 rows of 1 KiB: %v", err)
+	}
+	if h.Items() != 0 || h.seq != 0 {
+		t.Fatal("a refused update changed the table")
+	}
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: some, PairedPeers: []string{"p1"}})
+	// Grown past the frame in deltas: refused at the delta that crosses it, the table stays.
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Upserts: all[100:]}); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("a delta over the frame: %v", err)
+	}
+	c := mustAttach(t, h, "p1")
+	phoneFrameOf(t, c)
+	if b := <-c.Frames(); len(b) > PhoneMaxFrame {
+		t.Fatalf("the table frame is %d bytes", len(b))
+	}
+	// Replacing rows in place does not double-count them.
+	publish(t, h, &p2pv1.PublishItemsRequest{Upserts: some})
+}
+
+// A repeat of an answer still in flight, on a new stream after a redial, gets its result there.
+func TestPhoneHubRepeatAnswerAcrossRedial(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Upserts: []*p2pv1.PhoneItem{item("a")}})
+	app := watchApp(t, h)
+	c1 := mustAttach(t, h, "p1")
+	app.next(t)
+	phoneFrameOf(t, c1)
+	phoneFrameOf(t, c1)
+	_, frame := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "x1", Signed: []byte("s")})
+	h.HandleFrame(c1, frame)
+	if app.next(t).GetAnswerReceived() == nil {
+		t.Fatal("the app was not told")
+	}
+	h.Detach(c1)
+	app.next(t)
+	c2 := mustAttach(t, h, "p1")
+	app.next(t)
+	phoneFrameOf(t, c2)
+	phoneFrameOf(t, c2)
+	h.HandleFrame(c2, frame) // the repeat: in flight, the app is not told twice
+	if err := h.Resolve(&p2pv1.ResolveAnswerRequest{FromPeer: "p1", AnswerId: "x1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); err != nil {
+		t.Fatal(err)
+	}
+	if r := phoneFrameOf(t, c2).GetResult(); r.GetAnswerId() != "x1" || r.GetStatus() != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED {
+		t.Fatalf("the new stream got %v", r)
+	}
+	noFrame(t, c1)
+}

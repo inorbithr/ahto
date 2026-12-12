@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -471,4 +472,70 @@ func TestPhoneStreamSoak(t *testing.T) {
 		t.Fatalf("heap grew from %d to %d bytes", baseH, h)
 	}
 	t.Logf("%d connect/redial cycles, %d frames; goroutines %d -> %d, heap %d -> %d KiB", cycles, frames, baseG, settledGoroutines(), baseH>>10, heap()>>10)
+}
+
+// Every frame counts against one limit: a flood of pings, hellos or empty frames is cut like a
+// flood of answers, and none of them is a way to keep a stream awake without bound.
+func TestPhoneStreamFrameFloodReset(t *testing.T) {
+	r := newPhoneRig(t)
+	ping, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Ping{Ping: &p2pv1.PhonePing{}}})
+	for name, f := range map[string][]byte{"ping": ping, "empty": {}} {
+		st := r.rawPhone(t)
+		_, _ = st.Write(bytes.Repeat(AppendFrame(nil, f), 200))
+		streamEnded(t, st)
+		testwait.Eventually(t, name+" flood: the hub dropped the phone", func() bool { return len(r.hub.Phones()) == 0 })
+	}
+	s := r.mustDial(t, 0) // a phone that pings at its own pace is fine
+	mustRecv(t, s)
+	if err := s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Ping{Ping: &p2pv1.PhonePing{}}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if len(r.hub.Phones()) != 1 {
+		t.Fatal("one ping reset the stream")
+	}
+}
+
+// A redial resumes only under the epoch of the table it holds.
+func TestPhoneStreamResumeEpoch(t *testing.T) {
+	r := newPhoneRig(t)
+	s := r.mustDial(t, 0)
+	mustRecv(t, s) // the table (DialPhone read the hello)
+	if s.Epoch() == 0 || s.Epoch() != r.hub.epoch {
+		t.Fatalf("session epoch %d, hub %d", s.Epoch(), r.hub.epoch)
+	}
+	ctx, cancel := ctxTimeout(t, 5*time.Second)
+	defer cancel()
+	for name, epoch := range map[string]uint64{"same": s.Epoch(), "other": s.Epoch() + 1} {
+		n, err := DialPhoneResume(ctx, r.kid.h, "acme", r.mac, "install-1", r.hub.seq, epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := recv(n, 300*time.Millisecond)
+		if gotTable := err == nil && f.GetItems().GetSnapshot(); gotTable != (name == "other") {
+			t.Fatalf("%s epoch: table sent = %v", name, gotTable)
+		}
+		_ = n.Close()
+		testwait.Eventually(t, "detached", func() bool { return len(r.hub.Phones()) == 1 })
+	}
+	if d := s.DueIn(); d <= 0 || d > phoneRedialAfter {
+		t.Fatalf("DueIn = %v", d)
+	}
+}
+
+// A dial whose context ends before the Mac's hello returns, with no address in the error.
+func TestPhoneDialCtxEndsHelloAndHidesAddrs(t *testing.T) {
+	r := newPhoneRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	dead := peer.AddrInfo{ID: r.mem.ID(), Addrs: r.mac.Addrs} // an id that is not at that address
+	_, err := DialPhone(ctx, r.kid.h, "acme", dead, "i", 0)
+	if err == nil {
+		t.Fatal("dialed a wrong peer")
+	}
+	for _, a := range r.mac.Addrs {
+		if strings.Contains(err.Error(), a.String()) {
+			t.Fatalf("the error carries an address: %v", err)
+		}
+	}
 }
