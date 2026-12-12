@@ -427,6 +427,9 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 		t.Fatal("the 65th answer was queued")
 	}
 	h.mu.Unlock()
+	for i := 0; i < n; i++ { // the app has all 64 events before the next phase, so the hub's watch queue is empty again
+		app.next(t)
+	}
 	for i := 0; i < n; i++ {
 		if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: fmt.Sprint("a", i), FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED}); err != nil {
 			t.Fatal(err)
@@ -437,9 +440,7 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 		id := fmt.Sprint("r", i)
 		_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i30", AnswerId: id})
 		h.HandleFrame(c, f)
-		for len(app.events) > 0 {
-			<-app.events
-		}
+		app.next(t) // this answer's event has left the hub's watch queue
 		if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: id, FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); err != nil {
 			t.Fatalf("%d: %v", i, err)
 		}
