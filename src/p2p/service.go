@@ -62,6 +62,10 @@ type Ops struct {
 	// RevokedPath is the file of network id's revoked invite ids, beside its log, for
 	// RevokeInvite and AdmitMember. Unset, both answer as if no invite were revoked.
 	RevokedPath func(id string) string
+	// OpenInvite checks an invite (the invite package's Open): CreateInvite counts the
+	// invite it made as live, and the join protocol opens an announce's invite with it. Unset,
+	// no invite opens the pairing gate.
+	OpenInvite InviteOpener
 }
 
 // codedError is an error from an Op that names its gRPC code.
@@ -95,6 +99,9 @@ func (s *Server) WithOps(o Ops) *Server {
 	s.ops = o
 	if o.RevokedPath != nil {
 		s.revoked = NewRevoked(o.RevokedPath)
+	}
+	for _, nd := range s.Nodes() { // nodes started before the ops were set
+		s.Attach(nd)
 	}
 	return s
 }
@@ -134,8 +141,34 @@ func (s *Server) CreateInvite(ctx context.Context, req *p2pv1.CreateInviteReques
 	if err != nil {
 		return nil, opError(err)
 	}
+	s.noteInvite(req.GetNetwork(), res)
 	return res, nil
 }
+
+// noteInvite counts the invite a node that serves join just made as live, which opens the
+// pairing gate until it expires or is revoked. The invite is opened to read its id and expiry;
+// it is not stored or logged.
+func (s *Server) noteInvite(network string, res *p2pv1.CreateInviteResponse) {
+	nd, err := s.node(network)
+	if err != nil {
+		return
+	}
+	defer nd.leave()
+	if !nd.admin || s.ops.OpenInvite == nil {
+		return
+	}
+	if info, err := s.ops.OpenInvite(res.GetInvite(), res.GetFingerprint(), time.Now()); err == nil {
+		nd.pair.addInvite(info.ID, info.Expires)
+	}
+}
+
+// Attach gives a node the invite opener and the revoked set the join protocol needs, and
+// starts serving join when the node holds the CA key. The command line calls it for each node
+// it makes.
+func (s *Server) Attach(nd *Node) { nd.serveJoin(s.ops.OpenInvite, s.revoked) }
+
+// Revoked is the set of revoked invite ids, nil until WithOps gave a path.
+func (s *Server) Revoked() *Revoked { return s.revoked }
 
 // JoinNetwork joins a network from an invite. Its request is never logged here.
 func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
@@ -218,7 +251,7 @@ func (s *Server) RevokeInvite(_ context.Context, req *p2pv1.RevokeInviteRequest)
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "the revoke could not be written: %v", err)
 	}
-	return &p2pv1.RevokeInviteResponse{Until: timestamppb.New(until)}, nil
+	return &p2pv1.RevokeInviteResponse{Until: timestamppb.New(until), PendingDropped: uint32(nd.pair.revokeInvite(req.GetInviteId()))}, nil //nolint:gosec // at most MaxJoinRequests
 }
 
 // PublishLog hands the membership log to the bootstrap peers, or to the targets given.

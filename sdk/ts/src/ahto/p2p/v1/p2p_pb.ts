@@ -13,20 +13,20 @@
 // `ahto p2p init --save`, `ahto p2p invite` and `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_ahto_base_v1_options } from "../../base/v1/options_pb.ts";
 import { file_ahto_options_v1_options } from "../../options/v1/options_pb.ts";
 import { file_google_api_annotations } from "../../../google/api/annotations_pb.ts";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
-import type { Message } from "@bufbuild/protobuf";
+import type { Message, UnknownEnum } from "@bufbuild/protobuf";
 
 /**
  * Describes the file ahto/p2p/v1/p2p.proto.
  */
 export const file_ahto_p2p_v1_p2p: GenFile = /*@__PURE__*/
-  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIuABCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlEhgKEHJlc3RhcnRfcmVxdWlyZWQYCyABKAgiJQoFU2hhcmUSDAoEcmVwbxgBIAEoCRIOCgZhY2Nlc3MYAiABKAkiIQoOR2V0U2VsZlJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSLdAQoPR2V0U2VsZlJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIMCgRtb2RlGAMgASgJEg4KBmxpc3RlbhgEIAMoCRINCgVhZGRycxgFIAMoCRIUCgxyZWFjaGFiaWxpdHkYBiABKAkSDwoHcm91dGluZxgHIAEoDRIpCglib290c3RyYXAYCCADKAsyFi5haHRvLnAycC52MS5Cb290c3RyYXASEwoLbG9nX2VudHJpZXMYCSABKAQSFAoMcHJpdmF0ZV9vbmx5GAogASgIIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIisgEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCBIbChNub19kaWFsYWJsZV9hZGRyZXNzGAggASgIIl4KEkdldE1lbWJlckF0UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSJgoCYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIo0BChNHZXRNZW1iZXJBdFJlc3BvbnNlEg0KBWZvdW5kGAEgASgIEgwKBGxpdmUYAiABKAgSDwoHcmV2b2tlZBgDIAEoCBIMCgRuYW1lGAQgASgJEg0KBXJvbGVzGAUgAygJEisKB2V4cGlyZXMYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIk4KE0NyZWF0ZUludml0ZVJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRITCgt0dGxfc2Vjb25kcxgCIAEoAxIRCglib290c3RyYXAYAyADKAkimAEKFENyZWF0ZUludml0ZVJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDgoGaW52aXRlGAIgASgJEhMKC2ZpbmdlcnByaW50GAMgASgJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCW5lZWRzX3BzaxgGIAEoCEoECAQQBVIEY29kZSJVChJKb2luTmV0d29ya1JlcXVlc3QSDgoGaW52aXRlGAEgASgJEhMKC2ZpbmdlcnByaW50GAIgASgJEg4KBmxpc3RlbhgEIAMoCUoECAMQBFIEY29kZSKeAQoTSm9pbk5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhMKC2ZpbmdlcnByaW50GAIgASgJEg8KB3BlZXJfaWQYAyABKAkSEQoJaW52aXRlX2lkGAQgASgJEhAKCHNldHRpbmdzGAUgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBiABKAgSEQoJZ3JhbnRfa2V5GAcgASgJIjcKFENyZWF0ZU5ldHdvcmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDgoGbGlzdGVuGAIgAygJImUKFUNyZWF0ZU5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSEAoIc2V0dGluZ3MYAyABKAkSGAoQcmVzdGFydF9yZXF1aXJlZBgEIAEoCCLBAQoSQWRtaXRNZW1iZXJSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEg0KBXJvbGVzGAQgAygJEhEKCWludml0ZV9pZBgFIAEoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglncmFudF9rZXkYByABKAkSGQoRZ3JhbnRfdHRsX3NlY29uZHMYCCABKAMi3wEKE0FkbWl0TWVtYmVyUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhMKC2VudHJ5X2luZGV4GAMgASgDEg0KBXJvbGVzGAQgAygJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2xvZ19lbnRyaWVzGAYgASgDEg0KBWdyYW50GAcgASgJEjEKDWdyYW50X2V4cGlyZXMYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjAKEVB1Ymxpc2hMb2dSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCgoCdG8YAiADKAkieQoSUHVibGlzaExvZ1Jlc3BvbnNlEisKB3RhcmdldHMYASADKAsyGi5haHRvLnAycC52MS5QdWJsaXNoVGFyZ2V0EhMKC2xvZ19lbnRyaWVzGAIgASgDEgwKBGhlYWQYAyABKAkSEwoLZmluZ2VycHJpbnQYBCABKAkiOwoNUHVibGlzaFRhcmdldBIPCgdwZWVyX2lkGAEgASgJEgoKAm9rGAIgASgIEg0KBWVycm9yGAMgASgJIiIKEUZpbmlzaEpvaW5SZXF1ZXN0Eg0KBWdyYW50GAEgASgJIlEKEkZpbmlzaEpvaW5SZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhAKCHBza19maWxlGAIgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYAyABKAgiZgoTUmV2b2tlSW52aXRlUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEhEKCWludml0ZV9pZBgCIAEoCRIrCgdleHBpcmVzGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJaChRSZXZva2VJbnZpdGVSZXNwb25zZRIXCg9wZW5kaW5nX2Ryb3BwZWQYASABKA0SKQoFdW50aWwYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIm4KE0xlYXZlTmV0d29ya1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIXCg9jb25maXJtX3BlZXJfaWQYAiABKAkSDQoFZm9yY2UYAyABKAgSHgoWY29uZmlybV9jYV9maW5nZXJwcmludBgEIAEoCSJYChRMZWF2ZU5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhUKDWZpbGVzX3JlbW92ZWQYAiABKA0SGAoQcmVzdGFydF9yZXF1aXJlZBgDIAEoCDLlDgoKUDJQU2VydmljZRJ3Cg1DcmVhdGVOZXR3b3JrEiEuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1JlcXVlc3QaIi5haHRvLnAycC52MS5DcmVhdGVOZXR3b3JrUmVzcG9uc2UiH8jzGAeC0+STAhU6ASoiEC92MS9wMnAvbmV0d29ya3MSjAEKDENyZWF0ZUludml0ZRIgLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlcXVlc3QaIS5haHRvLnAycC52MS5DcmVhdGVJbnZpdGVSZXNwb25zZSI3wvMYAiAByPMYB4LT5JMCJzoBKiIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vaW52aXRlcxJ8CgtKb2luTmV0d29yaxIfLmFodG8ucDJwLnYxLkpvaW5OZXR3b3JrUmVxdWVzdBogLmFodG8ucDJwLnYxLkpvaW5OZXR3b3JrUmVzcG9uc2UiKsLzGAIgAcjzGAeC0+STAho6ASoiFS92MS9wMnAvbmV0d29ya3M6am9pbhKJAQoLQWRtaXRNZW1iZXISHy5haHRvLnAycC52MS5BZG1pdE1lbWJlclJlcXVlc3QaIC5haHRvLnAycC52MS5BZG1pdE1lbWJlclJlc3BvbnNlIjfC8xgCIAHI8xgHgtPkkwInOgEqIiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzEoQBCgpQdWJsaXNoTG9nEh4uYWh0by5wMnAudjEuUHVibGlzaExvZ1JlcXVlc3QaHy5haHRvLnAycC52MS5QdWJsaXNoTG9nUmVzcG9uc2UiNcjzGAeC0+STAis6ASoiJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2xvZzpwdWJsaXNoEoABCgpGaW5pc2hKb2luEh4uYWh0by5wMnAudjEuRmluaXNoSm9pblJlcXVlc3QaHy5haHRvLnAycC52MS5GaW5pc2hKb2luUmVzcG9uc2UiMcLzGAIgAcjzGAeC0+STAiE6ASoiHC92MS9wMnAvbmV0d29ya3M6ZmluaXNoLWpvaW4SoQEKDFJldm9rZUludml0ZRIgLmFodG8ucDJwLnYxLlJldm9rZUludml0ZVJlcXVlc3QaIS5haHRvLnAycC52MS5SZXZva2VJbnZpdGVSZXNwb25zZSJMwvMYBBABGAHI8xgHgtPkkwI6OgEqIjUvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9pbnZpdGVzL3tpbnZpdGVfaWR9OnJldm9rZRKKAQoMTGVhdmVOZXR3b3JrEiAuYWh0by5wMnAudjEuTGVhdmVOZXR3b3JrUmVxdWVzdBohLmFodG8ucDJwLnYxLkxlYXZlTmV0d29ya1Jlc3BvbnNlIjXC8xgCEAHI8xgHgtPkkwIlOgEqIiAvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfTpsZWF2ZRJ0CgxMaXN0TmV0d29ya3MSIC5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXF1ZXN0GiEuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVzcG9uc2UiH5ACAcjzGAeC0+STAhISEC92MS9wMnAvbmV0d29ya3MSdAoHR2V0U2VsZhIbLmFodG8ucDJwLnYxLkdldFNlbGZSZXF1ZXN0GhwuYWh0by5wMnAudjEuR2V0U2VsZlJlc3BvbnNlIi6QAgHI8xgHgtPkkwIhEh8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9zZWxmEnsKCUxpc3RQZWVycxIdLmFodG8ucDJwLnYxLkxpc3RQZWVyc1JlcXVlc3QaHi5haHRvLnAycC52MS5MaXN0UGVlcnNSZXNwb25zZSIvkAIByPMYB4LT5JMCIhIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMShwEKCldhdGNoUGVlcnMSHi5haHRvLnAycC52MS5XYXRjaFBlZXJzUmVxdWVzdBofLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXNwb25zZSI2yPMYB9DzGAGC0+STAigSJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzL3dhdGNoMAESgwEKC0xpc3RNZW1iZXJzEh8uYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXF1ZXN0GiAuYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXNwb25zZSIxkAIByPMYB4LT5JMCJBIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycxKQAQoLR2V0TWVtYmVyQXQSHy5haHRvLnAycC52MS5HZXRNZW1iZXJBdFJlcXVlc3QaIC5haHRvLnAycC52MS5HZXRNZW1iZXJBdFJlc3BvbnNlIj6QAgHI8xgHgtPkkwIxEi8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzL3twZWVyX2lkfS9hdEI0WjJnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3AycC92MTtwMnB2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIuABCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlEhgKEHJlc3RhcnRfcmVxdWlyZWQYCyABKAgiJQoFU2hhcmUSDAoEcmVwbxgBIAEoCRIOCgZhY2Nlc3MYAiABKAkiIQoOR2V0U2VsZlJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSLdAQoPR2V0U2VsZlJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIMCgRtb2RlGAMgASgJEg4KBmxpc3RlbhgEIAMoCRINCgVhZGRycxgFIAMoCRIUCgxyZWFjaGFiaWxpdHkYBiABKAkSDwoHcm91dGluZxgHIAEoDRIpCglib290c3RyYXAYCCADKAsyFi5haHRvLnAycC52MS5Cb290c3RyYXASEwoLbG9nX2VudHJpZXMYCSABKAQSFAoMcHJpdmF0ZV9vbmx5GAogASgIIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIisgEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCBIbChNub19kaWFsYWJsZV9hZGRyZXNzGAggASgIIl4KEkdldE1lbWJlckF0UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSJgoCYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIo0BChNHZXRNZW1iZXJBdFJlc3BvbnNlEg0KBWZvdW5kGAEgASgIEgwKBGxpdmUYAiABKAgSDwoHcmV2b2tlZBgDIAEoCBIMCgRuYW1lGAQgASgJEg0KBXJvbGVzGAUgAygJEisKB2V4cGlyZXMYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIk4KE0NyZWF0ZUludml0ZVJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRITCgt0dGxfc2Vjb25kcxgCIAEoAxIRCglib290c3RyYXAYAyADKAkimAEKFENyZWF0ZUludml0ZVJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDgoGaW52aXRlGAIgASgJEhMKC2ZpbmdlcnByaW50GAMgASgJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCW5lZWRzX3BzaxgGIAEoCEoECAQQBVIEY29kZSJVChJKb2luTmV0d29ya1JlcXVlc3QSDgoGaW52aXRlGAEgASgJEhMKC2ZpbmdlcnByaW50GAIgASgJEg4KBmxpc3RlbhgEIAMoCUoECAMQBFIEY29kZSKeAQoTSm9pbk5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhMKC2ZpbmdlcnByaW50GAIgASgJEg8KB3BlZXJfaWQYAyABKAkSEQoJaW52aXRlX2lkGAQgASgJEhAKCHNldHRpbmdzGAUgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBiABKAgSEQoJZ3JhbnRfa2V5GAcgASgJIjcKFENyZWF0ZU5ldHdvcmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDgoGbGlzdGVuGAIgAygJImUKFUNyZWF0ZU5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSEAoIc2V0dGluZ3MYAyABKAkSGAoQcmVzdGFydF9yZXF1aXJlZBgEIAEoCCLBAQoSQWRtaXRNZW1iZXJSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEg0KBXJvbGVzGAQgAygJEhEKCWludml0ZV9pZBgFIAEoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglncmFudF9rZXkYByABKAkSGQoRZ3JhbnRfdHRsX3NlY29uZHMYCCABKAMi3wEKE0FkbWl0TWVtYmVyUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhMKC2VudHJ5X2luZGV4GAMgASgDEg0KBXJvbGVzGAQgAygJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2xvZ19lbnRyaWVzGAYgASgDEg0KBWdyYW50GAcgASgJEjEKDWdyYW50X2V4cGlyZXMYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjAKEVB1Ymxpc2hMb2dSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCgoCdG8YAiADKAkieQoSUHVibGlzaExvZ1Jlc3BvbnNlEisKB3RhcmdldHMYASADKAsyGi5haHRvLnAycC52MS5QdWJsaXNoVGFyZ2V0EhMKC2xvZ19lbnRyaWVzGAIgASgDEgwKBGhlYWQYAyABKAkSEwoLZmluZ2VycHJpbnQYBCABKAkiOwoNUHVibGlzaFRhcmdldBIPCgdwZWVyX2lkGAEgASgJEgoKAm9rGAIgASgIEg0KBWVycm9yGAMgASgJIiIKEUZpbmlzaEpvaW5SZXF1ZXN0Eg0KBWdyYW50GAEgASgJIlEKEkZpbmlzaEpvaW5SZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhAKCHBza19maWxlGAIgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYAyABKAgiZgoTUmV2b2tlSW52aXRlUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEhEKCWludml0ZV9pZBgCIAEoCRIrCgdleHBpcmVzGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJaChRSZXZva2VJbnZpdGVSZXNwb25zZRIXCg9wZW5kaW5nX2Ryb3BwZWQYASABKA0SKQoFdW50aWwYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIm4KE0xlYXZlTmV0d29ya1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIXCg9jb25maXJtX3BlZXJfaWQYAiABKAkSDQoFZm9yY2UYAyABKAgSHgoWY29uZmlybV9jYV9maW5nZXJwcmludBgEIAEoCSJYChRMZWF2ZU5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhUKDWZpbGVzX3JlbW92ZWQYAiABKA0SGAoQcmVzdGFydF9yZXF1aXJlZBgDIAEoCCLeAQoLSm9pblJlcXVlc3QSDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEiwKC2RldmljZV9raW5kGAMgASgOMhcuYWh0by5wMnAudjEuRGV2aWNlS2luZBIRCglpbnZpdGVfaWQYBCABKAkSFAoMY29tcGFyZV9jb2RlGAUgASgJEiwKCHJlY2VpdmVkGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIrCgdleHBpcmVzGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIqChdMaXN0Sm9pblJlcXVlc3RzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIkYKGExpc3RKb2luUmVxdWVzdHNSZXNwb25zZRIqCghyZXF1ZXN0cxgBIAMoCzIYLmFodG8ucDJwLnYxLkpvaW5SZXF1ZXN0IisKGFdhdGNoSm9pblJlcXVlc3RzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIkcKGVdhdGNoSm9pblJlcXVlc3RzUmVzcG9uc2USKgoIcmVxdWVzdHMYASADKAsyGC5haHRvLnAycC52MS5Kb2luUmVxdWVzdCqIAQoKRGV2aWNlS2luZBIbChdERVZJQ0VfS0lORF9VTlNQRUNJRklFRBAAEhUKEURFVklDRV9LSU5EX1BIT05FEAESFgoSREVWSUNFX0tJTkRfVEFCTEVUEAISFgoSREVWSUNFX0tJTkRfTEFQVE9QEAMSFgoSREVWSUNFX0tJTkRfU0VSVkVSEAQypxEKClAyUFNlcnZpY2USdwoNQ3JlYXRlTmV0d29yaxIhLmFodG8ucDJwLnYxLkNyZWF0ZU5ldHdvcmtSZXF1ZXN0GiIuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1Jlc3BvbnNlIh/I8xgHgtPkkwIVOgEqIhAvdjEvcDJwL25ldHdvcmtzEowBCgxDcmVhdGVJbnZpdGUSIC5haHRvLnAycC52MS5DcmVhdGVJbnZpdGVSZXF1ZXN0GiEuYWh0by5wMnAudjEuQ3JlYXRlSW52aXRlUmVzcG9uc2UiN8LzGAIgAcjzGAeC0+STAic6ASoiIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2ludml0ZXMSfAoLSm9pbk5ldHdvcmsSHy5haHRvLnAycC52MS5Kb2luTmV0d29ya1JlcXVlc3QaIC5haHRvLnAycC52MS5Kb2luTmV0d29ya1Jlc3BvbnNlIirC8xgCIAHI8xgHgtPkkwIaOgEqIhUvdjEvcDJwL25ldHdvcmtzOmpvaW4SiQEKC0FkbWl0TWVtYmVyEh8uYWh0by5wMnAudjEuQWRtaXRNZW1iZXJSZXF1ZXN0GiAuYWh0by5wMnAudjEuQWRtaXRNZW1iZXJSZXNwb25zZSI3wvMYAiAByPMYB4LT5JMCJzoBKiIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycxKEAQoKUHVibGlzaExvZxIeLmFodG8ucDJwLnYxLlB1Ymxpc2hMb2dSZXF1ZXN0Gh8uYWh0by5wMnAudjEuUHVibGlzaExvZ1Jlc3BvbnNlIjXI8xgHgtPkkwIrOgEqIiYvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9sb2c6cHVibGlzaBKAAQoKRmluaXNoSm9pbhIeLmFodG8ucDJwLnYxLkZpbmlzaEpvaW5SZXF1ZXN0Gh8uYWh0by5wMnAudjEuRmluaXNoSm9pblJlc3BvbnNlIjHC8xgCIAHI8xgHgtPkkwIhOgEqIhwvdjEvcDJwL25ldHdvcmtzOmZpbmlzaC1qb2luEqEBCgxSZXZva2VJbnZpdGUSIC5haHRvLnAycC52MS5SZXZva2VJbnZpdGVSZXF1ZXN0GiEuYWh0by5wMnAudjEuUmV2b2tlSW52aXRlUmVzcG9uc2UiTMLzGAQQARgByPMYB4LT5JMCOjoBKiI1L3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vaW52aXRlcy97aW52aXRlX2lkfTpyZXZva2USigEKDExlYXZlTmV0d29yaxIgLmFodG8ucDJwLnYxLkxlYXZlTmV0d29ya1JlcXVlc3QaIS5haHRvLnAycC52MS5MZWF2ZU5ldHdvcmtSZXNwb25zZSI1wvMYAhAByPMYB4LT5JMCJToBKiIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya306bGVhdmUSdAoMTGlzdE5ldHdvcmtzEiAuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVxdWVzdBohLmFodG8ucDJwLnYxLkxpc3ROZXR3b3Jrc1Jlc3BvbnNlIh+QAgHI8xgHgtPkkwISEhAvdjEvcDJwL25ldHdvcmtzEnQKB0dldFNlbGYSGy5haHRvLnAycC52MS5HZXRTZWxmUmVxdWVzdBocLmFodG8ucDJwLnYxLkdldFNlbGZSZXNwb25zZSIukAIByPMYB4LT5JMCIRIfL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vc2VsZhJ7CglMaXN0UGVlcnMSHS5haHRvLnAycC52MS5MaXN0UGVlcnNSZXF1ZXN0Gh4uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVzcG9uc2UiL5ACAcjzGAeC0+STAiISIC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzEocBCgpXYXRjaFBlZXJzEh4uYWh0by5wMnAudjEuV2F0Y2hQZWVyc1JlcXVlc3QaHy5haHRvLnAycC52MS5XYXRjaFBlZXJzUmVzcG9uc2UiNsjzGAfQ8xgBgtPkkwIoEiYvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9wZWVycy93YXRjaDABEpgBChBMaXN0Sm9pblJlcXVlc3RzEiQuYWh0by5wMnAudjEuTGlzdEpvaW5SZXF1ZXN0c1JlcXVlc3QaJS5haHRvLnAycC52MS5MaXN0Sm9pblJlcXVlc3RzUmVzcG9uc2UiN5ACAcjzGAeC0+STAioSKC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2pvaW4tcmVxdWVzdHMSpAEKEVdhdGNoSm9pblJlcXVlc3RzEiUuYWh0by5wMnAudjEuV2F0Y2hKb2luUmVxdWVzdHNSZXF1ZXN0GiYuYWh0by5wMnAudjEuV2F0Y2hKb2luUmVxdWVzdHNSZXNwb25zZSI+yPMYB9DzGAGC0+STAjASLi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2pvaW4tcmVxdWVzdHMvd2F0Y2gwARKDAQoLTGlzdE1lbWJlcnMSHy5haHRvLnAycC52MS5MaXN0TWVtYmVyc1JlcXVlc3QaIC5haHRvLnAycC52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlIjGQAgHI8xgHgtPkkwIkEiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzEpABCgtHZXRNZW1iZXJBdBIfLmFodG8ucDJwLnYxLkdldE1lbWJlckF0UmVxdWVzdBogLmFodG8ucDJwLnYxLkdldE1lbWJlckF0UmVzcG9uc2UiPpACAcjzGAeC0+STAjESLy92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMve3BlZXJfaWR9L2F0QjRaMmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vcDJwL3YxO3AycHYxYgZwcm90bzM", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListNetworksRequest is the input of ListNetworks. It takes no fields.
@@ -1264,7 +1264,7 @@ export const RevokeInviteRequestSchema: GenMessage<RevokeInviteRequest> = /*@__P
  */
 export type RevokeInviteResponse = Message<"ahto.p2p.v1.RevokeInviteResponse"> & {
   /**
-   * The pending join requests the revoke dropped. 0 until the join protocol exists.
+   * The join requests waiting under the invite that the revoke dropped.
    *
    * @generated from field: uint32 pending_dropped = 1;
    */
@@ -1362,6 +1362,199 @@ export type LeaveNetworkResponse = Message<"ahto.p2p.v1.LeaveNetworkResponse"> &
  */
 export const LeaveNetworkResponseSchema: GenMessage<LeaveNetworkResponse> = /*@__PURE__*/
   messageDesc(file_ahto_p2p_v1_p2p, 33);
+
+/**
+ * JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
+ * invite_id, compare_code and the times is chosen by the device: show name as untrusted text.
+ *
+ * @generated from message ahto.p2p.v1.JoinRequest
+ */
+export type JoinRequest = Message<"ahto.p2p.v1.JoinRequest"> & {
+  /**
+   * The device's peer ID, from its authenticated connection. AdmitMember takes it.
+   *
+   * @generated from field: string peer_id = 1;
+   */
+  peerId: string;
+
+  /**
+   * The name the device chose: at most 64 bytes, NFC, no control or format characters. Untrusted.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * What the device says it is.
+   *
+   * @generated from field: ahto.p2p.v1.DeviceKind device_kind = 3;
+   */
+  deviceKind: DeviceKind;
+
+  /**
+   * The id of the invite the device holds. AdmitMember takes it as invite_id.
+   *
+   * @generated from field: string invite_id = 4;
+   */
+  inviteId: string;
+
+  /**
+   * Six digits, bound to every other field. The admin compares them with the device's screen.
+   *
+   * @generated from field: string compare_code = 5;
+   */
+  compareCode: string;
+
+  /**
+   * When the request arrived.
+   *
+   * @generated from field: google.protobuf.Timestamp received = 6;
+   */
+  received?: Timestamp | undefined;
+
+  /**
+   * When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
+   *
+   * @generated from field: google.protobuf.Timestamp expires = 7;
+   */
+  expires?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.JoinRequest.
+ * Use `create(JoinRequestSchema)` to create a new message.
+ */
+export const JoinRequestSchema: GenMessage<JoinRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 34);
+
+/**
+ * ListJoinRequestsRequest is the input of ListJoinRequests.
+ *
+ * @generated from message ahto.p2p.v1.ListJoinRequestsRequest
+ */
+export type ListJoinRequestsRequest = Message<"ahto.p2p.v1.ListJoinRequestsRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.ListJoinRequestsRequest.
+ * Use `create(ListJoinRequestsRequestSchema)` to create a new message.
+ */
+export const ListJoinRequestsRequestSchema: GenMessage<ListJoinRequestsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 35);
+
+/**
+ * ListJoinRequestsResponse is the output of ListJoinRequests.
+ *
+ * @generated from message ahto.p2p.v1.ListJoinRequestsResponse
+ */
+export type ListJoinRequestsResponse = Message<"ahto.p2p.v1.ListJoinRequestsResponse"> & {
+  /**
+   * The waiting requests, oldest first.
+   *
+   * @generated from field: repeated ahto.p2p.v1.JoinRequest requests = 1;
+   */
+  requests: JoinRequest[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.ListJoinRequestsResponse.
+ * Use `create(ListJoinRequestsResponseSchema)` to create a new message.
+ */
+export const ListJoinRequestsResponseSchema: GenMessage<ListJoinRequestsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 36);
+
+/**
+ * WatchJoinRequestsRequest is the input of WatchJoinRequests.
+ *
+ * @generated from message ahto.p2p.v1.WatchJoinRequestsRequest
+ */
+export type WatchJoinRequestsRequest = Message<"ahto.p2p.v1.WatchJoinRequestsRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.WatchJoinRequestsRequest.
+ * Use `create(WatchJoinRequestsRequestSchema)` to create a new message.
+ */
+export const WatchJoinRequestsRequestSchema: GenMessage<WatchJoinRequestsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 37);
+
+/**
+ * WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
+ *
+ * @generated from message ahto.p2p.v1.WatchJoinRequestsResponse
+ */
+export type WatchJoinRequestsResponse = Message<"ahto.p2p.v1.WatchJoinRequestsResponse"> & {
+  /**
+   * The waiting requests, oldest first. A client replaces what it has.
+   *
+   * @generated from field: repeated ahto.p2p.v1.JoinRequest requests = 1;
+   */
+  requests: JoinRequest[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.WatchJoinRequestsResponse.
+ * Use `create(WatchJoinRequestsResponseSchema)` to create a new message.
+ */
+export const WatchJoinRequestsResponseSchema: GenMessage<WatchJoinRequestsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 38);
+
+/**
+ * DeviceKind is what a joining device says it is.
+ *
+ * @generated from enum ahto.p2p.v1.DeviceKind
+ */
+export const DeviceKind = {
+  /**
+   * @generated from enum value: DEVICE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_PHONE = 1;
+   */
+  PHONE: 1,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_TABLET = 2;
+   */
+  TABLET: 2,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_LAPTOP = 3;
+   */
+  LAPTOP: 3,
+
+  /**
+   * @generated from enum value: DEVICE_KIND_SERVER = 4;
+   */
+  SERVER: 4,
+} as const;
+
+/**
+ * DeviceKind is what a joining device says it is.
+ *
+ * @generated from enum ahto.p2p.v1.DeviceKind
+ */
+export type DeviceKind = (typeof DeviceKind)[keyof typeof DeviceKind] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.DeviceKind.
+ */
+export const DeviceKindSchema: GenEnum<DeviceKind> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_p2p, 0);
 
 /**
  * P2PService reports this node's networks, its own state in each, its peers and the
@@ -1556,6 +1749,38 @@ export const P2PService: GenService<{
     methodKind: "server_streaming";
     input: typeof WatchPeersRequestSchema;
     output: typeof WatchPeersResponseSchema;
+  },
+  /**
+   * Lists the join requests waiting on this node (RFC 0051 section 7): a device that holds a
+   * live invite and announced itself over the join protocol, with its peer ID, the name it
+   * chose (untrusted text), its device kind, the invite id and the six-digit compare code the
+   * admin checks against the device's own screen. A request admits nothing: AdmitMember does,
+   * and clears the request. The list is in memory only (a restart empties it), at most 16 per
+   * network, and an entry goes with its invite, 10 minutes after it arrived at the latest, or
+   * when the invite is revoked or the peer is admitted or revoked. Only a node that holds the
+   * network's CA key serves the join protocol; on another node the list is empty. Errors:
+   * INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this node does not run.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.ListJoinRequests
+   */
+  listJoinRequests: {
+    methodKind: "unary";
+    input: typeof ListJoinRequestsRequestSchema;
+    output: typeof ListJoinRequestsResponseSchema;
+  },
+  /**
+   * Streams the join requests of one network: first the list ListJoinRequests gives, then the
+   * whole list again each time a request arrives, is admitted, revoked or expires. It is
+   * event driven, not polled. It never ends by itself; it ends when the caller goes away, or
+   * with UNAVAILABLE, reason node_restarted, when the network's node is replaced. Over REST
+   * it is a server-sent event stream. Errors: as ListJoinRequests.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.WatchJoinRequests
+   */
+  watchJoinRequests: {
+    methodKind: "server_streaming";
+    input: typeof WatchJoinRequestsRequestSchema;
+    output: typeof WatchJoinRequestsResponseSchema;
   },
   /**
    * Lists the members the network's membership log names, revoked and expired ones too,

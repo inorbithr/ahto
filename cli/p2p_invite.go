@@ -534,7 +534,8 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			}
 			return cfg.P2P, err
 		},
-		Forget: func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		Forget:     func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		OpenInvite: openInviteInfo,
 		RevokedPath: func(id string) string {
 			cfg, _ := config.FromContext[Settings](ctx)
 			return cfg.P2P.RevokedPath(p2p.Network{ID: id})
@@ -639,4 +640,12 @@ func admitMember(ctx context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.Admit
 		}
 	}
 	return out, nil
+}
+
+// openInviteInfo is invite.Open as the join protocol and CreateInvite use it: the invite's id,
+// network and expiry, with the error of a bad signature, expiry or fingerprint. The expiry is
+// returned with an error too, so the caller can tell an expired invite from a bad one.
+func openInviteInfo(text, fingerprint string, now time.Time) (p2p.InviteInfo, error) {
+	inv, _, err := invite.Open(text, fingerprint, now)
+	return p2p.InviteInfo{ID: inv.ID, Network: inv.Network, Expires: inv.Expires}, err
 }

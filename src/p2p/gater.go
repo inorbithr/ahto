@@ -158,6 +158,18 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	return p.bootstrap[id]
 }
 
+// decided reports whether a membership log names id, live or revoked: its join request, if
+// any, is settled.
+func (p *Policy) decided(id peer.ID) bool {
+	now := time.Now()
+	for _, v := range p.views() {
+		if _, _, named := v.admits(id, now); named {
+			return true
+		}
+	}
+	return false
+}
+
 // Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {
 	if n, ok := p.enabled[id]; ok {
@@ -183,6 +195,9 @@ type gater struct {
 	secured func(peer.ID)
 	// addrOK, when set, says whether an address may be dialed (see dialableFor).
 	addrOK atomic.Pointer[func(ma.Multiaddr) bool]
+	// pair is the node's pairing state: while a live invite exists, a stranger's inbound
+	// connection is let in as a pairing connection (RFC 0051 section 7). Nil in a bare gater.
+	pair *pairing
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -198,11 +213,20 @@ func (g *gater) InterceptAddrDial(id peer.ID, a ma.Multiaddr) bool {
 	return true
 }
 func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool { return true }
-func (g *gater) InterceptSecured(_ network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
-	ok := g.allowed(id)
+func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
+	ok := g.allowed(id) || (dir == network.DirInbound && g.pair != nil && g.pair.open())
 	if ok && g.secured != nil {
 		g.secured(id)
 	}
 	return ok
 }
-func (g *gater) InterceptUpgraded(network.Conn) (bool, control.DisconnectReason) { return true, 0 }
+
+// InterceptUpgraded is where a stranger let in by InterceptSecured becomes a pairing
+// connection, or is refused when no invite is live any more or MaxPairingConns are held. With
+// no live invite it is the one atomic load and the answer it always gave.
+func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
+	if g.pair == nil || !g.pair.open() || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
+		return true, 0
+	}
+	return g.pair.register(c), 0
+}

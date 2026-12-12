@@ -58,7 +58,8 @@ CONSTANTS
     Psk,      \* the network has a psk_file (issue #282): its nodes need a grant
     Bound,    \* join --grant opens a grant only on the node it names (openGrant)
     Checks,   \* join --grant refuses an expired grant, and one the node's own log contradicts
-    ReInit    \* the CA also signed a second genesis, with the same key
+    ReInit,   \* the CA also signed a second genesis, with the same key
+    MaxReqs   \* join requests listed at once (src/p2p/pairing.go MaxJoinRequests)
 
 \* The genesis hashes: the real one, a second one the same CA key signed, the attacker's.
 RealGen == "gR"
@@ -88,9 +89,11 @@ VARIABLES
     keyMade,   \* keyMade[n]: the node key for the network exists
     grants,    \* the signed grants: [n, idx (its admit entry), exp (a tick)]
     pskHeld,   \* pskHeld[n]: node n has written the psk file
-    fresh      \* every grant opened so far was unexpired and fit the node's own log then
+    fresh,     \* every grant opened so far was unexpired and fit the node's own log then
+    revInv,    \* the invites the admin revoked (RevokeInvite, src/p2p/revoke.go)
+    reqs       \* the join requests the admin lists (src/p2p/join.go, pairing.go): in memory only
 
-vars == <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+vars == <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv, reqs>>
 
 Genesis(g) == [act |-> "genesis", g |-> g]
 
@@ -155,11 +158,15 @@ Init ==
     /\ grants = {}
     /\ pskHeld = [n \in Nodes |-> FALSE]
     /\ fresh = TRUE
+    /\ revInv = {}
+    /\ reqs = {}
 
 Tick ==
     /\ time < MaxTime
     /\ time' = time + 1
-    /\ UNCHANGED <<issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+    \* A request goes with its invite (and no later than 10 minutes after it arrived: a tick is coarser).
+    /\ reqs' = {r \in reqs : time + 1 < r.inv.exp}
+    /\ UNCHANGED <<issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv>>
 
 \* p2pInvite: the admin with the CA key signs an invite for the real genesis.
 Issue(b, ttl) ==
@@ -167,7 +174,7 @@ Issue(b, ttl) ==
     /\ time + ttl <= MaxTime + MaxTTL
     /\ Cardinality(issued) < MaxIssued
     /\ issued' = issued \cup {[content |-> [gen |-> RealGen, boot |-> b, exp |-> time + ttl], at |-> time]}
-    /\ UNCHANGED <<time, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+    /\ UNCHANGED <<time, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv, reqs>>
 
 \* `ahto p2p admit [--invite id]`: the CA signs the node into the real log. An admit that
 \* names an invite is refused when another node was admitted under it (Log.check,
@@ -180,13 +187,15 @@ Admit(n, inv) ==
     /\ inv = NoInv \/ \A j \in 1..Len(realLog) :
            ~(realLog[j].act = "admit" /\ realLog[j].inv = inv /\ realLog[j].subj # n)
     /\ realLog' = Append(realLog, [act |-> "admit", subj |-> n, by |-> CA, inv |-> inv])
-    /\ UNCHANGED <<time, issued, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+    /\ reqs' = {r \in reqs : r.n # n}   \* AdmitMember clears the request
+    /\ UNCHANGED <<time, issued, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv>>
 
 \* `ahto p2p revoke`.
 Revoke(n) ==
     /\ Len(realLog) < MaxLen
     /\ realLog' = Append(realLog, [act |-> "revoke", subj |-> n, by |-> CA])
-    /\ UNCHANGED <<time, issued, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+    /\ reqs' = {r \in reqs : r.n # n}   \* a revoked member's request goes too
+    /\ UNCHANGED <<time, issued, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv>>
 
 \* p2pJoin, openInvite: any invite, checked, and the node not in the network yet.
 JoinStart(n, inv) ==
@@ -194,14 +203,14 @@ JoinStart(n, inv) ==
     /\ Verifies(inv, time)
     /\ stage' = [stage EXCEPT ![n] = "verified"]
     /\ via' = [via EXCEPT ![n] = [inv |-> inv, at |-> time]]
-    /\ UNCHANGED <<time, issued, realLog, settings, jlog, keyMade, grants, pskHeld, fresh>>
+    /\ UNCHANGED <<time, issued, realLog, settings, jlog, keyMade, grants, pskHeld, fresh, revInv, reqs>>
 
 \* saveNetwork: the network goes into the saved settings file.
 JoinSettings(n) ==
     /\ stage[n] = "verified"
     /\ settings' = [settings EXCEPT ![n] = TRUE]
     /\ stage' = [stage EXCEPT ![n] = "settings"]
-    /\ UNCHANGED <<time, issued, realLog, via, jlog, keyMade, grants, pskHeld, fresh>>
+    /\ UNCHANGED <<time, issued, realLog, via, jlog, keyMade, grants, pskHeld, fresh, revInv, reqs>>
 
 \* Log.Save and LoadKey: the one-entry log, then the node key. Join ends.
 JoinLog(n) ==
@@ -209,13 +218,13 @@ JoinLog(n) ==
     /\ jlog' = [jlog EXCEPT ![n] = <<Genesis(via[n].inv.content.gen)>>]
     /\ keyMade' = [keyMade EXCEPT ![n] = TRUE]
     /\ stage' = [stage EXCEPT ![n] = "none"]
-    /\ UNCHANGED <<time, issued, realLog, via, settings, grants, pskHeld, fresh>>
+    /\ UNCHANGED <<time, issued, realLog, via, settings, grants, pskHeld, fresh, revInv, reqs>>
 
 \* The process stops between two writes. What was written stays.
 Crash(n) ==
     /\ stage[n] \in {"verified", "settings"}
     /\ stage' = [stage EXCEPT ![n] = "none"]
-    /\ UNCHANGED <<time, issued, realLog, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+    /\ UNCHANGED <<time, issued, realLog, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv, reqs>>
 
 \* serve starts with the saved network, and then Node.Sync with a bootstrap peer: Merge
 \* the entries of the log it serves, or stop at the first one that does not append.
@@ -227,7 +236,7 @@ Sync(n) ==
                /\ IF jlog[n] = <<>> THEN TRUE
                   ELSE Len(o) >= Len(jlog[n]) /\ SubSeq(o, 1, Len(jlog[n])) = jlog[n]
                /\ jlog' = [jlog EXCEPT ![n] = o]
-    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, keyMade, grants, pskHeld, fresh>>
+    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, keyMade, grants, pskHeld, fresh, revInv, reqs>>
 
 \* A node's own log says the peer was revoked.
 RevokedIn(l, n) == \E j \in 1..Len(l) : l[j].act = "revoke" /\ l[j].subj = n
@@ -247,7 +256,7 @@ Grant(n) ==
         /\ realLog[i].act = "admit" /\ realLog[i].subj = n
         /\ \A j \in (i + 1)..Len(realLog) : ~(realLog[j].act = "revoke" /\ realLog[j].subj = n)
         /\ grants' = grants \cup {[n |-> n, idx |-> i, exp |-> time + MaxTTL]}
-    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, pskHeld, fresh>>
+    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, pskHeld, fresh, revInv, reqs>>
 
 \* `ahto p2p join --grant`: node m joined the network, holds a grant and opens it. openGrant
 \* checks the CA signature, that the grant names this node, that the seal opens under this
@@ -260,13 +269,44 @@ OpenGrant(m, g) ==
     /\ Checks => (time < g.exp /\ GrantLogOK(jlog[m], g, m))
     /\ pskHeld' = [pskHeld EXCEPT ![m] = TRUE]
     /\ fresh' = (fresh /\ time < g.exp /\ GrantLogOK(jlog[m], g, m))
-    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants>>
+    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants, revInv, reqs>>
+
+\* RevokeInvite (RFC 0051 section 7): the id goes into the admin's revoked set and its waiting
+\* requests are dropped; the join handler and AdmitMember refuse it from then on.
+RevokeInvite(c) ==
+    /\ revInv' = revInv \cup {c}
+    /\ reqs' = {r \in reqs : r.inv # c}
+    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh>>
+
+\* Named: the log admits or revokes node n, so it is a member (or was) and no stranger.
+Named(n) == \E i \in 1..Len(realLog) : realLog[i].act \in {"admit", "revoke"} /\ realLog[i].subj = n
+
+\* Live: the pairing gate is open, a counted invite the CA signed, not revoked, not expired
+\* (pairing.live, cleared at expiry or revoke).
+Live == \E i \in issued : i.content \notin revInv /\ time < i.content.exp
+
+\* The join protocol (join.go handleJoin): a stranger on a pairing connection sends an invite,
+\* a name, a kind and a commit, then Na and Nj; the admin checks the signature, the expiry and
+\* the revoked set, and the commit against Nj, and lists the request with the code (the code and
+\* the nonces are not modelled: a request is the node and the invite it holds). A node the log
+\* names (admitted or revoked) is no stranger and gets no pairing connection. The cap refuses at
+\* MaxReqs. A request admits nothing: no action here touches realLog, jlog or settings.
+Announce(n, inv) ==
+    /\ Live
+    /\ Verifies(inv, time)
+    /\ inv.content \notin revInv
+    /\ ~Named(n)
+    /\ Cardinality(reqs) < MaxReqs
+    /\ reqs' = reqs \cup {[n |-> n, inv |-> inv.content, at |-> time]}
+    /\ UNCHANGED <<time, issued, realLog, stage, via, settings, jlog, keyMade, grants, pskHeld, fresh, revInv>>
 
 Next ==
     \/ Tick
     \/ \E b \in Boots, ttl \in 1..(MaxTTL + 1) : Issue(b, ttl)
     \/ \E n \in Nodes, inv \in {NoInv} \cup {{i.content} : i \in issued} : Admit(n, inv)
     \/ \E n \in Nodes : Revoke(n)
+    \/ \E i \in issued : RevokeInvite(i.content)
+    \/ \E n \in Nodes, inv \in Invites : Announce(n, inv)
     \/ \E n \in Nodes, inv \in Invites : JoinStart(n, inv)
     \/ \E n \in Nodes : Grant(n)
     \/ \E m \in Nodes, g \in grants : OpenGrant(m, g)
@@ -288,6 +328,8 @@ TypeOK ==
            /\ pskHeld[n] \in BOOLEAN
     /\ grants \subseteq [n : Nodes, idx : 1..MaxLen, exp : 0..(MaxTime + MaxTTL)]
     /\ fresh \in BOOLEAN
+    /\ revInv \subseteq Contents
+    /\ reqs \subseteq [n : Nodes, inv : Contents, at : 0..MaxTime]
 
 \* Stated without Verifies, so a change to that check shows. Every join that wrote anything
 \* was verified on an invite the CA signed, as signed (no byte changed), before it expired,
@@ -356,5 +398,19 @@ InviteUsedOnce ==
         (realLog[i].act = "admit" /\ realLog[j].act = "admit"
          /\ realLog[i].inv # NoInv /\ realLog[i].inv = realLog[j].inv)
             => realLog[i].subj = realLog[j].subj
+
+\* RFC 0051 section 7 (join requests): a listed request was made on an invite the CA signed, as
+\* signed, that is neither revoked nor expired now, and its node is no member of the log: a
+\* request goes at the invite's expiry, at a revoke of the invite, and at an admit or a revoke
+\* of the node.
+RequestsOnLiveInvites ==
+    \A r \in reqs :
+        /\ \E i \in issued : i.content = r.inv
+        /\ r.inv \notin revInv
+        /\ time < r.inv.exp
+        /\ ~Named(r.n)
+
+\* The list is capped.
+RequestsBounded == Cardinality(reqs) <= MaxReqs
 
 =============================================================================

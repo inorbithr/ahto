@@ -92,6 +92,11 @@ type Node struct {
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
+
+	admin   bool // this node keeps the CA key file: it serves the join protocol (RFC 0051 section 7)
+	pair    *pairing
+	open    InviteOpener // set by Server.Attach, with revoked
+	revoked *Revoked
 }
 
 // Status is what a node knows about itself.
@@ -152,7 +157,8 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 	if s.NAT.RelayLimits.MemberSession && n.Admit() != AdmitMembers {
 		return nil, fmt.Errorf("p2p: network %s: relay_limits.member_session needs a members network: the log says who is a member", n.ID)
 	}
-	g := &gater{}
+	pair := newPairing(n.ID)
+	g := &gater{pair: pair}
 	g.policy.Store(NewPolicy(id, n, l))
 
 	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
@@ -177,7 +183,7 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
 		libp2p.ConnectionGater(g),
-		libp2p.ResourceManager(rm),
+		libp2p.ResourceManager(pairingRM{ResourceManager: rm, p: pair}),
 		libp2p.ConnectionManager(cm),
 		libp2p.ProtocolVersion("/ahto/" + n.ID + "/1.0.0"),
 		libp2p.UserAgent("ahto"),
@@ -229,6 +235,7 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 	nd := &Node{
 		s: s, n: n, g: g, done: make(chan struct{}), boot: map[peer.ID]bool{},
 		log: l, kick: make(chan struct{}, 1), lg: log.Logger,
+		admin: holdsCA(s, n), pair: pair,
 	}
 	nd.rstats, nd.acl = rstats, acl
 	nd.relayed = s.NAT.RelayClient || s.NAT.RelayService != RelayOff
@@ -619,6 +626,7 @@ func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
 	nd.pruneRouting()
+	nd.settleJoinRequests(p)
 	for _, id := range nd.h.Network().Peers() {
 		if nd.cutIfDenied(p, id) {
 			cut = append(cut, id)
@@ -637,7 +645,7 @@ func (nd *Node) enforce() []peer.ID {
 // cutIfDenied closes the connections of id when p does not allow it, and reports whether
 // it did. enforce and the connect event share it, so there is one allow check.
 func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
-	if p.Allowed(id) {
+	if p.Allowed(id) || nd.pair.lookup(id) != nil { // a pairing peer has its own 30 seconds
 		return false
 	}
 	_ = nd.h.Network().ClosePeer(id)
@@ -945,6 +953,7 @@ func (nd *Node) Close() error {
 	nd.closed = true
 	nd.lifeMu.Unlock()
 	nd.cancel()
+	nd.pair.close()
 	nd.saveAddrs() // before the host closes its peerstore
 	err := nd.sub.Close()
 	if nd.dht != nil {

@@ -162,6 +162,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 			if err != nil {
 				return err
 			}
+			r.srv.Attach(nd)
 			fresh = append(fresh, nd)
 			if n.Authority.Member {
 				if nm != nil {
@@ -235,6 +236,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 	var restartErr error
 	for _, i := range restarting {
 		nd, err := p2p.New(s, slots[i].n)
+		if err == nil {
+			r.srv.Attach(nd)
+		}
 		if err != nil { // the files were checked: a listen address taken in between
 			log.Error().Err(err).Str("network", slots[i].id).Msg("p2p: reload: the node did not restart; the network is down until the next reload")
 			restartErr = errors.Join(restartErr, err)

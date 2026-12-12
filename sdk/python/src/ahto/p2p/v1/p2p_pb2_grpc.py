@@ -76,6 +76,16 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchPeersRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchPeersResponse.FromString,
                 _registered_method=True)
+        self.ListJoinRequests = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/ListJoinRequests',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListJoinRequestsRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListJoinRequestsResponse.FromString,
+                _registered_method=True)
+        self.WatchJoinRequests = channel.unary_stream(
+                '/ahto.p2p.v1.P2PService/WatchJoinRequests',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsResponse.FromString,
+                _registered_method=True)
         self.ListMembers = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/ListMembers',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListMembersRequest.SerializeToString,
@@ -244,6 +254,32 @@ class P2PServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListJoinRequests(self, request, context):
+        """Lists the join requests waiting on this node (RFC 0051 section 7): a device that holds a
+        live invite and announced itself over the join protocol, with its peer ID, the name it
+        chose (untrusted text), its device kind, the invite id and the six-digit compare code the
+        admin checks against the device's own screen. A request admits nothing: AdmitMember does,
+        and clears the request. The list is in memory only (a restart empties it), at most 16 per
+        network, and an entry goes with its invite, 10 minutes after it arrived at the latest, or
+        when the invite is revoked or the peer is admitted or revoked. Only a node that holds the
+        network's CA key serves the join protocol; on another node the list is empty. Errors:
+        INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this node does not run.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WatchJoinRequests(self, request, context):
+        """Streams the join requests of one network: first the list ListJoinRequests gives, then the
+        whole list again each time a request arrives, is admitted, revoked or expires. It is
+        event driven, not polled. It never ends by itself; it ends when the caller goes away, or
+        with UNAVAILABLE, reason node_restarted, when the network's node is replaced. Over REST
+        it is a server-sent event stream. Errors: as ListJoinRequests.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListMembers(self, request, context):
         """Lists the members the network's membership log names, revoked and expired ones too,
         by name then peer ID, with whether each is connected now. A member that is offline
@@ -329,6 +365,16 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     servicer.WatchPeers,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchPeersRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchPeersResponse.SerializeToString,
+            ),
+            'ListJoinRequests': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListJoinRequests,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListJoinRequestsRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListJoinRequestsResponse.SerializeToString,
+            ),
+            'WatchJoinRequests': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchJoinRequests,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsResponse.SerializeToString,
             ),
             'ListMembers': grpc.unary_unary_rpc_method_handler(
                     servicer.ListMembers,
@@ -667,6 +713,60 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/WatchPeers',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchPeersRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchPeersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListJoinRequests(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/ListJoinRequests',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListJoinRequestsRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListJoinRequestsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchJoinRequests(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/WatchJoinRequests',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.WatchJoinRequestsResponse.FromString,
             options,
             channel_credentials,
             insecure,
