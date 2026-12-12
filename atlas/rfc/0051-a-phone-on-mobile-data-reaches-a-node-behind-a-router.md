@@ -39,12 +39,32 @@ proposed; no code until the owner approves.
 8. Turn the relay client on by default later, for server-mode nodes behind NAT? Recommendation:
    not in this RFC; ask after step 3 has run for a month on the demo.
 9. Pairing (section 7): may the gater let a non-member in for the `join` protocol while a live
-   invite exists? Recommendation: yes, with the limits of section 7.
+   invite exists? Recommendation: yes, with the limits of section 7 and the resource-manager
+   allowlist (Security read S2); not through a relay (question 16).
 10. Reload in the running gateway or start in the call? Recommendation: Reload.
-11. Default invite ttl 10 minutes for a network with a psk too? Recommendation: yes.
+11. Default invite ttl: keep today's 24 hours (see "Invite lifetime", question 15), also for a
+    network with a psk? Recommendation: yes; the 10 minute default first drafted is dropped.
 12. Does the invite name the CA-holding admin as the first bootstrap? Recommendation: yes.
 13. Does `LeaveNetwork` delete key and log? Recommendation: yes, with `confirm_peer_id`.
 14. Six digits or eight for the compare code? Recommendation: six.
+15. Invite lifetime (the owner wished for longer invites): default 24 hours, at most 7 days, and
+    an opt-in standing invite? Recommendation: keep 24 hours and 7 days now; add a standing
+    invite (use count, label, listed, revocable, expires within 30 days, renewable), never one
+    without expiry, only after RevokeInvite and a list of invites exist (section 7, "Invite
+    lifetime").
+16. Pairing through a relay: the phone is not a member yet, so neither the relay's gater nor its
+    ACL lets it reach an admin that sits behind a router (section 7, Security read S1).
+    Recommendation: v1 pairs only against a directly dialable admin address (public IP, port
+    mapping, or the same Wi-Fi); a relay pairing lane is a later RFC, because it makes every
+    relay an announce door for non-members.
+17. Who may reject a join request, and does a standing invite's pending cap count per invite or
+    per network? Recommendation: an admin can dismiss a request (`DismissJoinRequest`), which
+    frees its slot; the pending cap is per invite (3) and per network (16).
+18. A revoked invite is enforced only on the node that holds the CA key (v1 logs have no
+    revoke-invite entry); a delegated admin node that never saw the revocation can still write
+    an admit under that id. Accept, or require the v2 log for `RevokeInvite`? Recommendation:
+    accept for v1 and say so in the docs; the admit is a human act, so the revocation guards the
+    announce door, not the log.
 
 ## Asked (owner, 2026-12-12)
 
@@ -173,7 +193,13 @@ connection of a non-member is closed at `InterceptSecured` before any stream ope
 libp2p host per network. On top, step 1 adds the relay ACL, so the rule is stated where the
 relay is, not only implied by the gater: `AllowReserve` is true only for a live member that is
 not `client` and not disabled; `AllowConnect` is true only when `src` is a live member and `dest`
-holds a reservation (which makes `dest` a member too).
+holds a reservation (which makes `dest` a member too). The policy cannot answer the role
+question today: the gater's `memberView` returns name, live and named only (`gater.go:64-65`),
+and the v2 view names nobody (`:77-80`). Step 1 adds a role accessor to both views; until it
+exists the ACL would have to fall back to "live member", which is what the first draft assumed
+without saying so (Security read S6). A node the pinned bootstrap list names is `Allowed`
+without a log entry on a v1 network (`gater.go:109-128`); the ACL asks the log for the role and
+a bootstrap peer with no entry gets no reservation and no circuit.
 
 ### 2. QUIC on private networks
 
@@ -229,9 +255,15 @@ exposed one, so it gets the same limits.
   (today `protocol = "tcp"` at `:33` and one loop over `module.server.ports` at `:28`), so the
   UDP rule is added with the TCP rule for the same port. This is also the queued firewall fix:
   the module can express more than TCP, and a P2P node can then be opened with one variable.
-- `allowed_cidrs` (default the whole internet, `variables.tf:45-49`) already applies to every
-  rule; the README says to narrow it for a private server, and P2P rules inherit it.
-- `deploy/ansible/roles/ahto/tasks/main.yml:48-58` adds the same two ufw rules when a variable
+- `allowed_cidrs` (default the whole internet, `variables.tf:45-49`) applies to every rule today
+  and the README says to narrow it for a private server. P2P rules must not inherit it: an
+  operator who narrows it to the office range for ssh would silently cut off every phone, whose
+  carrier address nobody can list, and one who leaves it open for P2P opens ssh too. So the
+  module gets `p2p_allowed_cidrs`, default the whole internet, used only by the P2P rules, and
+  the README says the P2P port is a public door by design: membership is the gater, not the
+  firewall (Security read S10).
+- `deploy/ansible/roles/ahto/tasks/main.yml:48-58` adds the same two ufw rules (`proto: any`
+  for the one port, or two rules; ufw's `limit` is not used, as it would cut a busy relay) when a variable
   `ahto_p2p_port` is set, so the cloud firewall and the host firewall cannot disagree. Hetzner is
   the only provider today; the README's "Add a provider" rule (`README.md:51`, open exactly the
   ports in `module.server.ports`) is extended to the UDP list so a new provider cannot repeat
@@ -333,8 +365,14 @@ terminal. Nothing here is built. The terminal app builds against the names below
   (`p2p.proto:42`). So the admin cannot list its open invites, and cannot revoke one: there is
   no revoke-invite call. The v2 log has `KindRevokeInvite` (`logv2.go:58`, applied at
   `snapshot.go:933`) but nothing issues it and v1, the format in use, has no such entry.
-- The default ttl is 24 hours, 1 hour with a pre-shared key (`cli/p2p_invite.go:43,145-148`,
-  `p2p.proto:352-353`).
+- The default ttl is 24 hours (`cli/p2p_invite.go:43,145-148`), at most 168 hours
+  (`inviteMaxTTL`, `:44`; refused at `:149-151`). The proto comment (`p2p.proto:352-353`) and
+  `docs/p2p.md:95` say "1 hour for a network with a pre-shared key", but no code does that:
+  `createInvite` has no psk branch (checked 2026-12-12; the first draft of this section repeated
+  the claim). The docs and the proto comment are wrong and are fixed with the constant.
+- `AdmitMember` does not check the invite it names: `admitMember` copies `invite_id` into the
+  entry as text (`cli/p2p_invite.go:667`); the only check is that no other peer was admitted
+  under the id (`members.go:456-458`). An admin who types any id, or none, is admitted.
 - A node never learns of a join until it is admitted: a stranger is stopped in the connection
   gater at `InterceptSecured` (`gater.go:170-176`, `Policy.Allowed` `:109-128`), so a joiner
   cannot even open a stream to the admin. Only the log file reaches the running node, and only
@@ -373,10 +411,19 @@ terminal. Nothing here is built. The terminal app builds against the names below
 - The gater change this needs, and the largest cost of the section: today a stranger never
   gets past `InterceptSecured`. The change: while at least one live invite exists on a node
   (a count kept by CreateInvite and cleared at expiry or revoke, in memory), the gater lets a
-  non-member secured connection through into a "pairing" state in which the only protocol the
-  host serves it is `join`; every other handler resets the stream for a peer that is not
-  `Allowed`, and the resource manager gives pairing connections a small scope. The connection
-  closes after the exchange, or after 30 seconds. With no live invite the gater is unchanged
+  non-member secured connection through into a "pairing" state in which the only protocols the
+  host serves it are `join` and identify. Today membership is enforced only at the gater: the
+  host's other handlers (DHT, relay hop, autonat, hole punch, `members`) serve any peer that got
+  past it, and `peerconn.Wrap` covers only the `members` stream (`node.go:420`). So the pairing
+  state cannot rely on each handler checking. The one choke point is the resource manager the
+  node already installs (`node.go:140-146`): a wrapper whose stream scope's `SetProtocol`
+  (called for every inbound stream after negotiation, `basic_host.go:359` in v0.52.0, also for
+  the built-in protocols) returns an error for a peer in the pairing set unless the protocol is
+  `join` or identify; the host then resets the stream. The wrapper also gives pairing
+  connections a small scope. The connection
+  closes after the exchange, after 5 seconds without a first message, or after 30 seconds. A
+  test opens every protocol the host registers from a pairing peer and expects a reset for all
+  but `join` and identify. With no live invite the gater is unchanged
   (a node with no invite open behaves exactly as before, as PRD 0013 line 4 asks). This is
   open question 9.
 - A request admits nothing. The admin sees it, and `AdmitMember` (`p2p.proto:77`) with the
@@ -405,7 +452,11 @@ SIGHUP gives an operator the same result, and the response of each call is the r
 real start, not a second copy of it. The cost: the server's node list becomes an
 `atomic.Pointer` to an immutable slice (a copy-on-write on a join, which is rare), so every
 read path pays one atomic load and no lock (`service.go:222-244` and every `s.node(...)`).
-A Reload that fails leaves the old nodes running and answers FAILED_PRECONDITION
+Reload runs under one mutex (SIGHUP and a `JoinNetwork` can arrive together), refuses a second
+network that would run the authority member (`cli/p2p.go:34` allows at most one), and closes
+a replaced or removed node only after its in-flight calls return or after 5 seconds, so a
+reader holding the old slice never uses a closed node. A Reload that fails leaves the old
+nodes running and answers FAILED_PRECONDITION
 `reload_failed`; the settings stay saved and `restart_required` is true, so the old behaviour
 is the fallback.
 
@@ -419,17 +470,21 @@ settings hold and the node does not run.
 to the application, so the transcript is the application's own, on the `join` stream:
 
 1. joiner to admin: `commit = SHA-256("ahto/p2p-pair/v1/commit\n" || Nj)`, with `Nj` 32 random
-   bytes, together with the invite, name and device kind;
+   bytes, together with the invite, name and device kind (the commit is a 32-byte message of
+   exactly that length; the admin refuses another);
 2. admin to joiner: `Na`, 32 random bytes (the admin has checked the invite first);
 3. joiner to admin: `Nj`; the admin checks it against the commit.
 
 Both sides then compute, with SHA-256 (already in the binary and the log's hash, `logv2.go:11,515`,
 so no new dependency), over length-prefixed (a 4-byte big-endian length each) fields:
 
-`T = SHA-256("ahto/p2p-pair/v1\n" || network || invite_id || joiner_peer_id || admin_peer_id || Nj || Na)`
+`T = SHA-256("ahto/p2p-pair/v1\n" || network || invite_id || joiner_peer_id || admin_peer_id || name || device_kind || commit || Nj || Na)`
 
 (peer ids as their binary form from the authenticated connection, so a field cannot be spoofed
-in text). Six digits without bias: read `x` as the first four bytes of `T`, big endian; if `x`
+in text). The first draft left out the name, the device kind and the commit: then the name the
+admin reads on the screen was not bound to the code, and a forwarder could pair a different
+name with the same exchange. They are in now, so every value the admin sees is covered. Both
+screens also show the last 8 characters of the joiner's peer id next to the code. Six digits without bias: read `x` as the first four bytes of `T`, big endian; if `x`
 is at or above 4 294 000 000 (the largest multiple of 1 000 000 under 2^32) take the next four
 bytes, up to the eighth; if all eight are rejected (probability under 10^-28) hash `T || counter`
 and continue. The code is `x mod 1 000 000`, left padded with zeros. A transcript hash over the
@@ -445,38 +500,50 @@ and the phone dials the admin by the id in the invite, so a relay or a network a
 sit between them without being seen as a different peer id. The code defends the step the
 transport cannot: that the peer id the admin is about to admit is the device in the owner's
 hand. The attacks it stops: (a) a leaked or photographed invite used by someone else (the
-admin sees two requests with two codes and only one matches the phone); (b) an invite whose
-bootstrap was swapped, so the phone announces to the wrong node (that node's id is in the
-code, and the real admin never shows a matching request); (c) a relay that forwards an
-announce under its own identity. The commit step stops a joiner-side attacker from choosing
+admin sees two requests with two codes and only one matches the phone); (b) a node that is
+not the admin answering the phone's dial (the bootstrap list is inside the CA-signed invite,
+`cli/p2p_invite.go:65-72,406`, so it cannot be swapped without the signature failing; but the
+invite lists several bootstraps and today names none as the CA holder, so the phone could
+announce to a member that is not the admin: step C adds a signed `admin` peer id to the invite,
+the phone dials only that id and refuses another, and the admin's id is in the code); (c) a
+node that forwards the phone's announce to the real admin under its own identity (the
+admin lists that node's peer id, and the session differs, so the codes differ). The commit step stops a joiner-side attacker from choosing
 `Nj` after seeing `Na` to grind a chosen code. Guessing: an attacker who must match a code he
 cannot see succeeds with probability 10^-6 per request; with the limits below (one request per
-peer per 10 seconds, at most 3 peers per invite, 16 requests listed) an invite that lives for
-10 minutes gives an attacker under 3 attempts, about 3 in a million, and each attempt is a
-visible extra request. The code is not a secret and not an authenticator: it is shown on both
+peer per 10 seconds, at most 3 pending peers per invite, 16 requests listed) an attacker has
+at most 3 attempts until the admin dismisses or admits one, about 3 in a million, whatever the
+invite's lifetime; each attempt is a visible extra request, and a request that does not match
+the phone is dismissed, which is a human act, not a free retry. The numbers assume the admin
+compares: a request the admin admits without comparing is not defended. The code is not a secret and not an authenticator: it is shown on both
 screens, and an admin who admits without comparing gains nothing from it. It does not defend
 a compromised phone or admin node.
 
 **(4) Revoke, leave, ttl, typed errors.**
 
 - `RevokeInvite(network, invite_id)`: new, because no call exists. It adds the id to a set the
-  admin node keeps in memory and in a small file beside the log (ids only, dropped at their
-  expiry, so the file cannot grow past the live invites), refuses an announce under it,
+  admin node keeps in memory and in a small file beside the log (ids only, written before the
+  call answers, so a crash cannot forget a revoke; dropped at their expiry, so the file cannot
+  grow past the live invites), checked by the `join` handler and by `AdmitMember` on this node
+  (see open question 18 for a delegated admin node), refuses an announce under it,
   drops its pending requests and, for a v2 log, may also append `KindRevokeInvite`
   (`logv2.go:58`). `NEED_ADMIN`; NOT_FOUND `invite_unknown` for an id the node cannot place
   (an id of an expired invite revokes nothing and answers OK).
 - `LeaveNetwork(network)`: new, because none exists; `ahto p2p revoke` is the admin side.
   It stops the network's node through `Reload`, removes the network from the saved settings
-  and deletes its key, log file and psk file. It asks for `confirm_peer_id` in the request so
-  a mistyped call cannot delete another network. `NEED_ADMIN`. It does not tell the admin: the
+  and deletes its key, log file and psk file. The paths come from the saved settings
+  (`s.LogPath(n)`, `s.PSKPath(n)`), never from the request, and each is removed by exact path
+  after the node is closed (no glob, no directory delete). It asks for `confirm_peer_id` in the
+  request so a mistyped call cannot delete another network. `NEED_ADMIN`; because an agent
+  can call it through MCP, the MCP tool is marked destructive and needs the same confirm. It does not tell the admin: the
   admin revokes the member as today. A node that is the only holder of the CA key is refused
-  with FAILED_PRECONDITION `last_ca_holder` unless `force` is set.
-- Default ttl: `CreateInvite` with `ttl_seconds` 0 becomes 10 minutes (1 hour with a psk is
-  dropped; a psk network gives 10 minutes too, as a psk join needs one more round trip, see
-  open question 11). The maximum stays 168 hours. The constant `inviteTTL`
-  (`cli/p2p_invite.go:43`) is the one source for the CLI flag default, the RPC default, the
-  proto comment and `docs/p2p.md:95`, a change of default that is a behaviour change and goes
-  in the release notes.
+  with FAILED_PRECONDITION `last_ca_holder` unless `force` is set, and `force` also needs
+  `confirm_ca_fingerprint` (the log's fingerprint, `docs/p2p.md`), because deleting the only
+  CA key ends the network for good.
+- Default ttl: unchanged at 24 hours, maximum 168 hours (see "Invite lifetime"; the 10 minute
+  default of the first draft is dropped on the owner's wish for longer invites). The constant
+  `inviteTTL` (`cli/p2p_invite.go:43`) is the one source for the CLI flag default, the RPC
+  default, the proto comment and `docs/p2p.md:95`; the proto comment and the docs line drop
+  "1 hour for a pre-shared key", which the code never did.
 - Typed errors: each new refusal is a gRPC code and an `ErrorInfo` with domain `ahto.p2p.v1`
   and a snake_case reason, with metadata, as `agent.proto:270-276`. Existing calls keep their
   codes; they get reasons where a client needs to branch.
@@ -502,17 +569,87 @@ REST: `GET /v1/p2p/networks/{network}/join-requests`, `GET .../join-requests/wat
 `POST /v1/p2p/networks/{network}:announce`. MCP tools follow the names as `AdmitMember` does
 (`p2p_admit_member`, `docs/p2p.md:98`).
 
+#### Invite lifetime (owner question 15)
+
+The owner wished for longer invites. The facts first, then the options. Read 2026-12-12 on
+origin/main.
+
+- Today `CreateInvite` defaults to 24 hours (`cli/p2p_invite.go:43,145-148`) and refuses anything
+  over 168 hours, 7 days, or at or below zero (`:44,149-151`; the flag text says the same,
+  `:84`). There is no never-expires invite.
+- What makes a longer or standing invite safe, each checked in code:
+  1. It grants nothing by itself. An invite is a CA signature over id, network, genesis,
+     bootstrap and expiry (`cli/p2p_invite.go:48-72`); `createInvite` writes no log entry
+     (`:140-205`); a joiner only checks the signature and the expiry (`openInvite`,
+     `:381-411`). Admission is an `ActAdmit` entry signed by the CA or a delegate
+     (`members.go:444-447`, applied at `:487-496`), written by `AdmitMember` (`service.go:128`,
+     `cli/p2p_invite.go:658-680`) from a peer id the admin gives. The gater lets in only
+     `Allowed` peers (`gater.go:109-128,170`). Until this RFC's step C an invite lets a peer do
+     nothing on the network; with step C it lets a stranger announce and wait (section 7).
+  2. Revocable by id: not today. There is no revoke-invite call; the v2 log has
+     `KindRevokeInvite` (`logv2.go:58`, `snapshot.go:933`) but nothing issues it and v1, the
+     format in use, has none. `RevokeInvite` (this RFC) needs state the stateless invites do
+     not have: a revoked-id set on the CA node, written to disk before the call answers (a
+     standing invite also needs a record of the invites issued: id, label, created, expiry,
+     use limit, so a list can show them and a revoke can name one).
+  3. Lists its uses: the log's spent map holds one peer per invite id (`members.go:138,495`),
+     so today it shows who used a one-shot invite and nothing for many. A standing invite for
+     several devices therefore needs a different spend: the admin writes `invite_id` as
+     `<id>:<joiner peer id>` in the admit entry (the field is free text, `members.go:78-80`,
+     and `AdmitMember` does not validate it, `cli/p2p_invite.go:667`); the existing check then
+     spends per device, refuses the same device under another entry, and a count of entries
+     with the id prefix is the number of uses. The use limit is enforced by the admin node at
+     announce time, since the log does not enforce it.
+  4. Spent per device on admit: true for one id and one device today (`members.go:456-458`,
+     same peer re-admitted is allowed, a second peer is `ErrInviteSpent`); the per-device key
+     above keeps that rule.
+  5. Join-request rate and list caps so a leaked link cannot flood the admin: new in section 7
+     (not built): one announce per peer per 10 seconds, 3 pending per invite, 16 per network, 5
+     failed checks per second per node, 8 pairing connections. A longer life does not change
+     the caps, but a standing invite needs the cap to count pending requests (question 17).
+  6. The six-digit compare code as the check against a wrong device: new in section 7 (not
+     built). Today there is no compare at all: the admin types a peer id that the invitee sent
+     by some other channel. With the code, a leaked invite gives an attacker a visible,
+     mismatching request, not an admission.
+- What a leaked standing invite still costs: the bootstrap addresses and the genesis it carries
+  (not secret within the network, but they name the admin's address), and request spam that the
+  caps bound and an admin who admits without comparing can turn into an admission. Safe enough
+  only with points 2, 3, 5 and 6 built; without them a long invite is a long-lived link that
+  cannot be recalled.
+
+| Option | What it gives | Risk |
+| --- | --- | --- |
+| A. Default 24 h (today), at most 7 days | No change; no new state; covers "send it tonight, join tomorrow" | A leaked 7-day link cannot be revoked until `RevokeInvite` exists; it grants nothing by itself |
+| B. A. plus a standing invite: a use count (say 10), a label, expiry within 30 days, renewable by signing a new one with the same label, listed and revocable | One link for a family of devices or a team onboarding | Needs `RevokeInvite`, a list of invites and the per-device spend (points 2 and 3); more state on the CA node |
+| C. B. without an expiry | Never expires | A forgotten link lives for ever, and the log cannot enforce its use limit; not recommended |
+
+Recommendation (one line): keep the 24 hour default and the 7 day maximum now, and add option B
+after `RevokeInvite` and a list of invites exist, never option C.
+
 #### Abuse limits, and what a request reveals
 
 - Who may announce: only a holder of a live, unexpired, unrevoked invite signed by this
   network's CA, shown in the first message; the gater lets a stranger in only while a live
   invite exists on the node, for the `join` protocol only, for 30 seconds, with 8 pairing
   connections at once and 64 KiB per message. Anyone else is closed at the first message.
-- Rate: one announce per peer id per 10 seconds; at most 3 distinct peer ids per invite (an
+- Rate: one announce per peer id per 10 seconds; at most 3 pending peer ids per invite (an
   invite admits one node, `members.go:456-458`, so a third and later request under it is
   almost certainly an attack; the oldest is kept and the rest answer `join_rate_limited`); at
-  most 16 listed per network; at most 5 invite checks per second per node. A failed signature
-  costs one Ed25519 verify, before any allocation of an entry.
+  most 16 listed per network. The cap is on pending requests, not on all requests ever, and the
+  admin can dismiss one (`DismissJoinRequest`, open question 17); a cap that only counts up
+  would let a leaked link fill the 3 slots with the attacker's keys and lock the real phone
+  out for the invite's life (Security read S4). Failed checks (bad signature, expired,
+  revoked, spent) are limited to 5 per second per node and 2 per remote IP, and only they
+  draw on that bucket, so an attacker without a valid invite cannot starve a real announce
+  (a first draft counted every check). Pairing connections: 8 at once and 2 per remote IP
+  (the per-IP rule of `node.go:142-145` already counts connections), 5 seconds to the first
+  message. A failed signature costs one Ed25519 verify, before any allocation of an entry. An
+  attacker holding a valid invite can still keep 2 connections per IP busy for 30 seconds; the
+  effect is a delayed pairing, never a membership change, and the answer is to revoke and
+  issue a new invite.
+- Already spent: the admin also looks the invite id up in the log's spent set
+  (`members.go:138,495`) and answers `invite_spent` for a different peer, before the request
+  is listed; the same peer announcing again is fine.
 - What a request reveals, and to whom: the peer id, the name the joiner chose, a device kind,
   the invite id and the code, to the admin over `NEED_ADMIN` and loopback, never to other
   members, never in the log, never gossiped. The invite itself is not stored or listed
@@ -544,7 +681,7 @@ swaps a pointer; it adds one atomic load to each read path and no lock.
 A. `Reload` and the response fields (`restart_required` on `Network`, saved networks in
 `ListNetworks`): no pairing, no gater change; proof is a test that a `JoinNetwork` makes a
 running network with no restart and the benches of section 6 unchanged. B. `RevokeInvite`,
-`LeaveNetwork`, the 10 minute default, typed reasons. C. The `join` protocol, the gater's
+`LeaveNetwork`, `DismissJoinRequest`'s store, the docs fix for the invite ttl, typed reasons. C. The `join` protocol, the gater's
 pairing state, `ListJoinRequests`, `WatchJoinRequests`, the compare code, `AnnounceJoin`;
 security review before merge, the benches above attached.
 
@@ -569,6 +706,8 @@ security review before merge, the benches above attached.
 14. Is the six digit code enough, or eight? Recommendation: six; it defends a human-visible
     mismatch among at most 3 requests, not a guess in private, and six is what a person
     compares at a glance.
+15 to 18. Invite lifetime, pairing through a relay, dismissing requests, revocation on a
+    delegated node: stated in full in the list at the top of this document.
 
 ## Performance and how we measure it
 
@@ -632,6 +771,31 @@ No number below is a result. Each is a cost named from the source (go-libp2p v0.
 - A PR that touches the dial, gater or stream path attaches the bench result against main in its
   Proof section, as the owner's "stability and speed first" rule asks.
 
+## Security read 2026-12-12
+
+An independent read of the whole RFC as it stood after the invite-lifetime text, checked
+against the code named in each row (origin/main, head deb08d27 for section 7; go-libp2p
+v0.52.0). Verdict: HOLD for step C (pairing) until S1, S2 and S3 are built as written; PASS for
+steps 1 to 5 (relay, QUIC, firewall) with S6, S9 and S10 applied. Each finding was fixed in the
+text above where text can fix it; what is left is a question.
+
+| # | Finding | Where checked | Resolution |
+| --- | --- | --- | --- |
+| S1 | Pairing through a relay cannot work as drafted: the phone is not a member, so the relay's gater refuses its connection at `InterceptSecured` and the relay ACL refuses `AllowConnect` for a non-member `src`; section 7's "relay address as bootstrap" and question 9's "carrier NAT" reason contradicted section 1. | `gater.go:109-128,170`; section 1 ACL | Section 7 now says v1 pairs only against a directly dialable admin; open question 16 asks the owner; question 9 cut back. |
+| S2 | The pairing state said "every other handler resets the stream", but membership is enforced only at the gater: DHT, relay hop, autonat, hole punch and `members` handlers serve any peer past it, and `peerconn.Wrap` covers only `members`. A non-member in pairing state could use the node's relay and DHT. | `node.go:150-210,256,420`; `basic_host.go:359` | One choke point: a resource-manager wrapper whose `SetProtocol` refuses everything but `join` and identify for a pairing peer, plus a test over every registered protocol. Text in section 7(1). |
+| S3 | The admit does not check its invite: `admitMember` copies `invite_id` as text, so `RevokeInvite`, expiry and use limits are enforced only where the announce is accepted, not at the log. | `cli/p2p_invite.go:658-680`; `members.go:456-458` | Stated in "What exists"; `AdmitMember` on the CA node also checks the revoked set; per-device spend key for standing invites; question 18 for delegated nodes. |
+| S4 | A cap of 3 distinct peer ids per invite, counted forever, lets a leaked link fill the slots with the attacker's keys and lock the real phone out; the 5 checks per second per node could be starved by an attacker with no valid invite. | section 7 limits | Cap counts pending requests; `DismissJoinRequest` frees a slot (question 17); the 5 per second bucket counts only failed checks and also 2 per IP; 2 pairing connections per IP and a 5 second first-message deadline. A valid-invite holder can still delay a pairing; recorded, answer is revoke. |
+| S5 | The compare-code transcript did not bind the name, the device kind or the commit, so the name on the admin's screen was not covered by the code. Also attack (b), "swapped bootstrap", cannot happen without breaking the CA signature, and the invite names no CA holder among several bootstraps, so a non-admin bootstrap could be the node the phone announces to. | `cli/p2p_invite.go:48-72,406` | `T` now covers name, device kind and commit; screens show a peer id tail; the invite gains a signed `admin` peer id and the joiner dials only it (step C); attack list corrected. Commit-reveal re-derived: neither side can adapt its nonce to the other's, and the code is per session, so a forwarder's two sessions differ. Rejection sampling re-checked: 4 294 000 000 is 4294 x 10^6, the largest multiple of 10^6 below 2^32, so `x mod 10^6` is uniform. |
+| S6 | The relay ACL needs the member's role, but the policy cannot answer it (the view returns name, live and named only; v2 names nobody), and a pinned bootstrap peer is `Allowed` without a log entry on a v1 network. | `gater.go:64-80,109-128` | Step 1 adds a role accessor to both views; a bootstrap peer with no entry gets no reservation. Text in section 1. |
+| S7 | The "1 hour with a psk" default for invites is in the proto comment and the docs but not in code (24 hours always); section 7 repeated it. | `cli/p2p_invite.go:145-148`; `p2p.proto:352-353`; `docs/p2p.md:95` | Corrected in "What exists"; docs and proto comment fixed with the constant; the 10 minute default is dropped (question 15). |
+| S8 | `Reload` with a copy-on-write node list: two Reloads at once (SIGHUP and a join), a node closed under an in-flight call, and a second authority-member network were not covered. | `cli/p2p.go:34,60-72` | One mutex, close after in-flight calls or 5 seconds, a second authority member refused (section 7(2)). |
+| S9 | `LeaveNetwork` deletes key, log and psk: paths and force were under-specified. A forced leave of the only CA holder is unrecoverable, and an agent can call it over MCP. | section 7(4) | Paths from the saved settings by exact path after the node is closed, never from the request; `force` also needs the log's fingerprint; the MCP tool is destructive and needs the same confirm. |
+| S10 | The firewall rules reused `allowed_cidrs`: narrowing it for ssh would cut off phones silently; leaving it open for P2P opens ssh. | `providers/hetzner/variables.tf:45-49`; `main.tf:28-36` | Separate `p2p_allowed_cidrs`, default open, README says the door is public by design; ansible rule for the one port without `ufw limit`. Section 4. |
+| S11 | Checked and found sound: QUIC without a key leaves a stranger a handshake but no stream (`gater.go:169-176`); the relay relays only end-to-end secured circuits; the relayed stream needs `WithAllowLimitedConn`; the compare code is not a secret and the text says so; a request is never written to the log. | as cited | No change. |
+
+Not changed and still an owner decision: questions 15 to 18. Not proven: nothing in this read ran
+code; each row is a reading of the cited lines on the dates above.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
@@ -640,5 +804,8 @@ Pending the owner's answers at the top. Nothing is built.
 
 - 2026-12-12: proposed. Facts checked against origin/main and go-libp2p v0.52.0 (tag of
   2026-11-14) on 2026-12-12.
+- 2026-12-12: "Invite lifetime" added to section 7 (open question 15) and an independent
+  "Security read 2026-12-12" (verdict HOLD for step C until S1 to S3 are built as written);
+  the 10 minute invite default is dropped; questions 16 to 18 added.
 - 2026-12-12: section 7 added, pairing a phone: join requests, Reload without restart, the compare
   code, RevokeInvite, LeaveNetwork. Facts read on origin/main head deb08d27.
