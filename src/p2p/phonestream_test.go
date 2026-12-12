@@ -539,3 +539,35 @@ func TestPhoneDialCtxEndsHelloAndHidesAddrs(t *testing.T) {
 		}
 	}
 }
+
+// The phone's stream crosses a circuit (RFC 0052 step 1): the Mac (nat) is reachable only through
+// the relay, the phone dials the circuit address, the hello and the table arrive, and the app is
+// told the connection is relayed.
+func TestPhoneStreamOverCircuit(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	r := &phoneRig{relayMesh: m, mac: m.circuit(t)}
+	r.link = NewPhoneLink([]*Node{m.nat})
+	r.hub = r.link.Hub("acme")
+	r.app = watchApp(t, r.hub)
+	r.publish(t, item("a"))
+	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+
+	s := r.mustDial(t, 0)
+	if !s.Relayed() {
+		t.Fatal("a circuit connection does not report relayed")
+	}
+	if it := mustRecv(t, s).GetItems(); it == nil || !it.Snapshot || len(it.Upserts) != 1 {
+		t.Fatalf("first frame is not the table: %v", it)
+	}
+	if ev := r.app.next(t).GetPeerChanged(); ev.GetState() != p2pv1.PhoneState_PHONE_STATE_CONNECTED || !ev.Relayed {
+		t.Fatalf("peer event = %v", ev)
+	}
+	signed := []byte(`{"code":"allow_once","item":"a","v":1}`)
+	key, _ := phoneKey(t)
+	if err := s.SendAnswer(&p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "op1", Signed: signed, Signature: mustSign(t, key, PhoneAnswerDomain, signed), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.app.next(t).GetAnswerReceived(); !got.GetRelayed() {
+		t.Fatalf("answer over a circuit is not marked relayed: %v", got)
+	}
+}
