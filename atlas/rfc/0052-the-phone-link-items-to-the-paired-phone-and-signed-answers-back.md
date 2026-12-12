@@ -578,6 +578,184 @@ append as `p2p.*`. The MCP tools come from the same `protocol.rpcs` policy (`pro
 in `cli/settings_test.go` fails on main (public and remote cases list no denied phone rpc and a
 loopback call reaches the service) and passes with the fix; a loopback-only gateway still serves it.
 
+## The local-owner helper for the pairing calls (issue #1580, 2026-12-12)
+
+Status: proposed. Design only; no code until the owner answers the questions below and an
+independent security read of this section passes. Part A of the owner's decision (a narrow
+`phone.link` grant for the five `PhoneLinkService` methods) is a separate, smaller change;
+RFC 0047 holds the grant model and cross-refers here (its section of 2026-12-12).
+
+### Asked
+
+With sign-in on, every pairing call is `NEED_ADMIN` (`proto/ahto/p2p/v1/p2p.proto`:
+`CreateInvite` line 45, `AdmitMember` 77, `RevokeInvite` 120, `ListJoinRequests` 195,
+`WatchJoinRequests` 205) and an agent credential cannot hold `network.admin`
+(`src/identity/grants.go:153-154`). The terminal app on the owner's own Mac therefore cannot pair
+the phone unless it signs in as the owner. The owner decided: pairing goes through a local-owner
+helper, designed here first.
+
+### What exists (read on origin/main at b41f0426, 2026-12-12)
+
+- Sign-in on: `Authorize` lets a call through only with a live session whose credential holds
+  the need; `network.admin` meets everything (`src/identity/authorize.go:111-121,180`).
+  Every refusal is journaled `call.denied` (`authorize.go:557-560`).
+- A caller on this machine's socket is told apart from a remote one: `Caller.LocalSocket()`
+  (`src/protocol/principal.go:72`), set from the socket peer, Host, Origin and the absence of a
+  forwarding header (`src/protocol/http.go:95-121`). Identity already uses it for one thing: the
+  one-time code of `ahto ui` is minted and redeemed only on the local socket
+  (`authorize.go:97-99,433-443`, `cli/ui.go:234`).
+- The write token (`cli/settings.go:378-388`, kept 0600 under the data dir by `lakedir`) is
+  minted only with `allow_remote` when sign-in is on (`settings.go:382`); with sign-in on
+  and `allow_remote` off it does not exist. It proves "this machine", not "the owner", and
+  `Authorize` does not read it.
+- The admin listener (`cli/p2p_admin.go:22-30`, `src/protocol/admin.go:28-56`) exists only for
+  `allow_remote` with sign-in off. Not available here.
+- `ahto ui --phone` (`cli/ui_phone.go`, RFC 0047 "Phone sign-in") has the owner's own session
+  make a member invite for a phone's passkey. It runs as the owner by design.
+- `AdmitMember` already looks up the pending join request of the peer and refuses a changed
+  signing key and a revoked invite (`src/p2p/service.go:215-243`); one admit per request
+  (`:251-253`). `RevokeInvite` records ids in a file beside the log (`p2p.proto:110-120`).
+- `authorize.go` has a helper `pin` that overwrites a request field after the check
+  (`authorize.go:549-555`), used for scoped grants; the journal is one hash-chained file a day
+  under `audit/`, never request content (`src/identity/journal.go:24-26,40-43`), and `rpc`s
+  marked `secret` (`CreateInvite`, `AdmitMember`) keep no text in the call log
+  (`src/protocol/mcp.go:389`).
+- The join protocol has the name, device kind and compare code (`src/p2p/join.go:140-225`,
+  `Node.Announce` `:264`, `JoinRequest` `p2p.proto:645-665`), but nothing in the gateway calls
+  `Announce`, and `JoinNetworkRequest` (`p2p.proto:447-457`) has only invite, fingerprint and
+  listen addresses.
+
+### The threat, plainly
+
+Anything the same OS user can read is readable by every process of that user: the write token,
+the node key (`owner`), the agent credentials, a session file. So no file and no loopback
+socket proves "the owner" against a malicious local process or an agent that was handed the
+user's rights. The only things such a process cannot do are things that need a human act on a
+surface it cannot drive: a Touch ID or passkey prompt, or a click in the owner's signed-in
+browser session. The design therefore does not try to authenticate the app. It lets a local
+caller ask, and the owner approve, with the approval bounded and visible.
+
+### The options, weighed
+
+| Option | What it proves | A malicious local process, or a stolen agent credential, could | Verdict |
+|---|---|---|---|
+| Loopback admin listener (`p2p_admin.go`) | a process in the network namespace | do everything P2PService offers, no owner step; also absent with sign-in on | no |
+| Write token (`settings.go:376`) | the file is readable by the caller | read it (same user) and call whatever the token opens; with sign-in on it opens nothing | no |
+| Owner session or `ahto ui --phone` flow | the caller is the owner | that is signing the app in as the owner, which the owner decision refuses; a copied cookie or key is the owner for every call | no, for the app; yes, as the place the owner approves |
+| Unix socket, file mode 0600 | the same uid | connect, as above | no |
+| Unix socket with peer credentials (LOCAL_PEERCRED, audit token, code signature of the peer) | the uid, and maybe the binary | the uid is shared by every agent; a signature check is bypassed by anything that can inject into or spawn the app; macOS only | defence in depth, later, not the proof |
+| One-time code the owner confirms in the UI | a human with the owner's session saw this exact request and typed or clicked | file a request (a prompt the owner declines); it cannot approve | recommended base |
+| Passkey or Touch ID confirmation per admit | a human present at the Mac, per irreversible act | nothing without the finger; at worst a misleading prompt | recommended for admit |
+
+### Recommendation: the app asks, the owner approves, the gateway acts
+
+The terminal app never receives an admin credential. It holds a pairing lease the owner
+approved. One new surface, in `src/identity` beside the one-time code, serves it.
+
+1. **Ask.** The app calls `RequestPairing{network}` on the loopback gateway. It is allowed only
+   when `Caller.LocalSocket()` (as `CreateOneTimeCode`, `authorize.go:97-99`), carries the app's
+   own secret hash (fresh 256 bits it keeps in memory), and the setting is on. The gateway keeps
+   one pending request, with a client label (the User-Agent, shown as untrusted text), the
+   network, and a 10 minute life (the QR life of `ui --phone`, `phoneInviteTTL`). A second
+   request while one is pending is refused (`already_pending`), so a hostile process cannot
+   flood the owner.
+2. **Approve.** The owner's signed-in UI session (a person holding `network.admin`) sees "The
+   terminal app wants to pair a phone to network X for 10 minutes" and approves with
+   `ApprovePairing` (declared `NEED_ADMIN`, so default-deny as every rpc). No agent credential
+   can call it. The CLI with the node key is deliberately not an approval path: the key is a
+   file the same user, and any agent, can read. A UI session that has gone idle needs the
+   existing reauth first (`errReauth`, `authorize.go:32,127`). Approval mints the lease.
+3. **The lease** is bound to the app's secret hash, one network, 10 minutes, memory only (a
+   restart or sign-out of the approver ends it), and covers exactly four calls, the request
+   fields pinned by the gateway after the check (`pin`, `authorize.go:549`):
+   `CreateInvite` (network pinned, ttl capped at the lease life, at most 3 invites, the invite
+   id remembered as the lease's own), `ListJoinRequests` and `WatchJoinRequests` (network
+   pinned, only requests whose invite id the lease made), `RevokeInvite` (only an invite id the
+   lease made).
+4. **Admit is a separate human act, per admit.** The lease does not carry `AdmitMember`. The app
+   calls `RequestAdmit{peer_id, invite_id, signing_key}`; the gateway finds the pending join
+   request itself (`service.go:222`, which refuses a changed key `:229`) and shows the owner
+   its name, device kind and compare code, the six digits the owner compares with the phone's
+   screen (RFC 0051 section 7). The owner confirms in the UI; with a passkey it is a Touch ID
+   assertion (RFC 0050 step 5, "Passkey assertion check", not built; until it is, a live
+   session plus the explicit click, with the limit stated in the questions). On confirm the
+   gateway itself runs `AdmitMember` with the role fixed, the invite and key it read from the
+   request, and `expires` as set by the owner; the app learns only ok. One confirm, one admit.
+
+### What the helper can never do
+
+Enforced in the gateway, not in the app, each with a test in the code PR:
+
+- Never a role above the fixed one (`client`, question 3; never `bootstrap`, `relay`, `member`
+  if `client` is chosen, a CA or guardian role, or `network.admin`); `AdmitMember`'s `roles` is
+  overwritten, not validated.
+- Never any identity rpc: no guardian, `RekeyCA`, `SignQuorumRequest`, grants, invites to the
+  sign-in service, sessions, one-time codes.
+- Never read or export a key. `CreateInvite` signs the invite with the network's CA key inside
+  the gateway (that is existing behaviour); the helper signs nothing else and no response holds
+  key material.
+- Never another network than the one in the lease, and never a network the gateway does not run.
+- Never revoke or remove a member, and never revoke an invite it did not make. Question 4: it
+  may revoke its own invites only (recommended).
+- Never change settings, never turn itself on, never extend or renew its own lease, never
+  approve its own request (`ApprovePairing` is admin).
+- Never admit without a fresh owner confirm for that exact peer, invite and key.
+- Never reach an rpc outside the list; every other call on a lease is `PermissionDenied` and
+  journaled as `call.denied`.
+
+### Audit
+
+The existing journal (`audit/`, hash-chained, `journal.go:24-43`) and its person field. New
+actions, one line each, target and reason only: `pair.request` (network id, client label cut to
+64 bytes), `pair.approve` and `pair.deny` (the approving person, lease id), `pair.call` (lease
+id, rpc name, network id, outcome; the existing `call.write` and `call.denied` rules otherwise),
+`pair.admit_request` and `pair.admit` (peer id, invite id, key id, role, confirming person),
+`pair.expire`, `pair.off` (leases and invites ended). Never in a line or a log: the invite, its
+fingerprint, the app's secret or its hash, the join name, the compare code, a signing key, or
+anything the app sends to the phone (items, answers, terminal content: those never pass this
+helper). Reads (`ListJoinRequests`) are journaled as `pair.call` with a count, never the rows.
+Refusals (wrong secret, expired lease, an rpc outside the list, a second pending request) are
+journaled, rate limited by the journal's own limit (`journalRate`).
+
+### Switched off
+
+Setting `p2p.phone.pairing_helper` (env `AHTO_P2P_PHONE_PAIRING_HELPER`), a child of
+`p2p.phone` (`src/p2p/settings.go:62`), default off: the RFC rule is that every step ships off, and
+it turns on only when `p2p.phone.enabled` is on too. Off means `RequestPairing` answers
+`Unimplemented` and nothing is stored. Turned off on a running gateway (a Reload): every pending
+request and lease ends at once, and every invite the helper made is revoked by the gateway
+itself (`RevokeInvite`'s file, written before the call answers), so an unscanned QR is dead.
+A phone already admitted stays a member: removing a member is a separate owner act. Question 5
+asks whether it should default on once reviewed.
+
+### Terminal app joining as a Mac (the second point of #1580)
+
+Not fixed by this design; a separate item. A Mac that joins with `JoinNetwork` never shows as a
+join request with name, kind and compare code because `JoinNetworkRequest` has no name or
+device kind and nothing calls `Node.Announce` (`src/p2p/join.go:264`). The fix is small and
+independent: two optional request fields (`name`, `device_kind`) and the gateway calling
+`Announce` when the joined network's node starts (the network starts at the next restart,
+`p2p.proto` `JoinNetwork` comment, so the announce waits for it). The helper does not depend on
+it: for a phone the join already carries all three. Until it is built, `RequestAdmit` for a
+Mac shows peer id and invite id only, and the confirm says so.
+
+### Open questions for the owner
+
+1. Approve in the web UI only (recommended), or also a Touch ID prompt in a small native helper?
+2. Is a live signed-in session plus an explicit click enough for admit until RFC 0050 step 5
+   (passkey assertion) exists, or hold admit until it does? (recommended: enough, stated)
+3. Role the phone is admitted as: `client` (recommended, least) or `member`?
+4. May the helper revoke the invites it made (recommended), or none?
+5. Default off until reviewed and live-proved (recommended), then on with `p2p.phone.enabled`?
+6. Lease life 10 minutes and at most 3 invites (recommended), or shorter?
+7. Fix the Mac join announce first (recommended: after the helper), or before?
+
+### Not proven
+
+Nothing ran. The UI surface for approval does not exist (`ui/app` has only the catalog entries
+for the join request rpcs); the passkey step-up is RFC 0050 step 5. WebAuthn from a plain
+`http://localhost` origin was not tried here.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
@@ -643,3 +821,4 @@ Pending the owner's answers at the top. Nothing is built.
   hub's seq and a seq over 2^62 is refused. Unchanged and stated: items have no TTL (item text lives
   in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
   phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.
+- 2026-12-12: design of the local-owner helper for the pairing calls added (issue #1580, proposed; study 0083). Design only.

@@ -1232,3 +1232,14 @@ Built: `src/internal/grants`, `src/identity` (`readBit`, the `Authorize` case, `
 options and p2p protos with the regenerated SDKs, `docs/identity.md`, `docs/mcp.md`,
 `docs/grants.md`, the `--grants` help. Tests: `TestNetworkReadGrant`, `TestEveryRpcAuthorize`,
 `TestParseAgentGrants`.
+
+## 2026-12-12: pairing for a terminal app on the owner's Mac (issue #1580)
+
+Asked: with sign-in on, an agent credential cannot hold `network.admin`, so the terminal app
+cannot run the pairing calls. Owner decision: a narrow `phone.link` grant for the five
+`PhoneLinkService` methods (a separate change, recorded here when built), and the pairing calls
+through a local-owner helper. The helper is designed in RFC 0052, "The local-owner helper for the
+pairing calls": the app asks on the local socket, the owner approves in a signed-in session, the
+gateway runs the calls under a short lease that can never admit, raise a role or read a key. No
+grant is added for it: the lease is not a credential in the log. Status: proposed, nothing built.
+
