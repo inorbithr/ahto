@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // IdentityCommand returns the "identity" command group: what the owner does to the
@@ -34,10 +37,15 @@ func IdentityCommand() *ucli.Command {
 				"only when the code is the one this machine computes for that key and nonce. It signs in as " +
 				"this node's owner over loopback with the node key, as `ahto ui` does, so it runs where the " +
 				"gateway and its key are (also `docker exec` into a container). It refuses a key that is " +
-				"already a credential of anyone. The key fingerprint and the code are printed; no secret is.",
+				"already a credential of anyone. The key fingerprint is printed; the code never is, so a pasted key " +
+				"that was swapped for another cannot be \"confirmed\" by reading it back. Arguments are visible to other " +
+				"users in `ps`: `--from <file>` (or `-` for stdin) reads `key`, `signature`, `nonce`, `code` and " +
+				"`label` as `name: value` lines instead, and a flag overrides the line. The owner session this " +
+				"opens is ended when the command ends.",
 			Flags: []ucli.Flag{listenFlag,
 				&ucli.BoolFlag{Name: "begin", Usage: "print the challenge the app signs"},
 				&ucli.BoolFlag{Name: "finish", Usage: "add the key the app made"},
+				&ucli.StringFlag{Name: "from", Usage: "a file (`-` for stdin) of `name: value` lines for key, signature, nonce, code and label, so none shows in the process list"},
 				&ucli.StringFlag{Name: "key", Usage: "the new key's id in hex: its type byte (01 Ed25519, 02 P-256, 03 ML-DSA-65), then the raw public key"},
 				&ucli.StringFlag{Name: "signature", Usage: "the new key's possession signature in hex (P-256 as r||s, 64 bytes)"},
 				&ucli.StringFlag{Name: "nonce", Usage: "the nonce `--begin` printed, in hex"},
@@ -57,6 +65,11 @@ func identityAddKey(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
+	// Both steps are for the machine the gateway runs on, so a challenge is never taken from, and
+	// a key never sent to, a gateway somewhere else.
+	if addr, err := urlDialAddr(base); err != nil || !protocol.LoopbackAddr(addr) {
+		return fmt.Errorf("identity add-key: the gateway at %s is not on this machine", base)
+	}
 	w := cmd.Writer
 	if cmd.Bool("begin") {
 		var ch identityv1.CreateSignInChallengeResponse
@@ -70,24 +83,60 @@ func identityAddKey(ctx context.Context, cmd *ucli.Command) error {
 	return identityAddKeyFinish(ctx, cmd, base)
 }
 
-func identityAddKeyFinish(ctx context.Context, cmd *ucli.Command, base string) error {
-	key, err := hex.DecodeString(cmd.String("key"))
+// addKeyInputs reads --from (a file, or - for stdin) as `name: value` lines. A flag the
+// caller also gave wins, so a file can hold the secrets and the flags the rest.
+func addKeyInputs(cmd *ucli.Command) (func(name string) string, error) {
+	vals := map[string]string{}
+	if from := cmd.String("from"); from != "" {
+		var b []byte
+		var err error
+		if from == "-" {
+			b, err = io.ReadAll(io.LimitReader(cmd.Reader, 1<<16))
+		} else {
+			b, err = os.ReadFile(from)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("identity add-key: --from: %w", err)
+		}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if k, v, ok := strings.Cut(line, ":"); ok {
+				vals[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+			}
+		}
+	}
+	return func(name string) string {
+		if v := cmd.String(name); v != "" {
+			return v
+		}
+		return vals[name]
+	}, nil
+}
+
+func identityAddKeyFinish(ctx context.Context, cmd *ucli.Command, base string) (err error) {
+	in, err := addKeyInputs(cmd)
+	if err != nil {
+		return err
+	}
+	key, err := hex.DecodeString(in("key"))
 	if err != nil || len(key) < 2 {
 		return errors.New("identity add-key: --key is the key id in hex: the type byte, then the raw public key")
 	}
-	sig, err := hex.DecodeString(cmd.String("signature"))
+	sig, err := hex.DecodeString(in("signature"))
 	if err != nil || len(sig) == 0 {
 		return errors.New("identity add-key: --signature is the signature in hex")
 	}
-	nonce, err := hex.DecodeString(cmd.String("nonce"))
+	nonce, err := hex.DecodeString(in("nonce"))
 	if err != nil || len(nonce) == 0 {
 		return errors.New("identity add-key: --nonce is the nonce --begin printed, in hex")
 	}
 	w := cmd.Writer
-	fp, code := identity.KeyFingerprint(key), identity.AddKeyCode(nonce, key)
-	_, _ = fmt.Fprintf(w, "key: %s\ncode: %s\n", fp, code)
-	if !strings.EqualFold(strings.TrimSpace(cmd.String("code")), code) {
-		return fmt.Errorf("identity add-key: the code is not %s: it is not the key the app shows, or not this challenge; nothing was added", code)
+	// The key's fingerprint is shown so the owner can compare it with the app. The code is never
+	// printed, not even on a mismatch: whoever swapped the pasted key would read the code of the
+	// swapped key and type it.
+	fp := identity.KeyFingerprint(key)
+	_, _ = fmt.Fprintf(w, "key: %s\n", fp)
+	if !strings.EqualFold(strings.TrimSpace(in("code")), identity.AddKeyCode(nonce, key)) {
+		return fmt.Errorf("identity add-key: code does not match for key %s: it is not the key the app shows, or not this challenge; nothing was added", fp)
 	}
 	// The same trust as `ahto ui`: the node key, read by this OS user, signs in over loopback,
 	// fresh each time (AddCredential wants a sign-in from the last five minutes).
@@ -95,19 +144,39 @@ func identityAddKeyFinish(ctx context.Context, cmd *ucli.Command, base string) e
 	if err != nil {
 		return err
 	}
+	// The session was opened for this one add: end it when the command ends, ok or not.
+	defer func() {
+		if rerr := endSession(ctx, base, session); rerr != nil && err == nil {
+			err = rerr
+		}
+	}()
 	req := &identityv1.AddCredentialRequest{Nonce: nonce, Credential: &identityv1.NewCredential{
-		Label: cmd.String("label"),
+		Label: in("label"),
 		Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
 			KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
 		}},
 	}}
 	var res identityv1.AddCredentialResponse
 	if _, err := callProto(ctx, http.MethodPost, base+"/v1/identity/credentials", session, req, &res); err != nil {
-		if strings.Contains(err.Error(), "bound already") {
+		// The log's refusal of a bound key is the one FAILED_PRECONDITION AddCredential gives.
+		if se := (*identity.StatusError)(nil); errors.As(err, &se) && se.Code == "failed_precondition" {
 			return fmt.Errorf("identity add-key: key %s is a credential already: %w", fp, err)
 		}
 		return fmt.Errorf("identity add-key: %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "added: key %s is now a credential of %s\n", fp, res.GetCredential().GetPersonId())
+	return nil
+}
+
+// endSession revokes the session secret on the gateway, by the id the gateway gives it.
+func endSession(ctx context.Context, base, session string) error {
+	var cur identityv1.GetSessionResponse
+	if _, err := callProto(ctx, http.MethodGet, base+"/v1/identity/session", session, nil, &cur); err != nil {
+		return fmt.Errorf("identity add-key: ending the owner session: %w", err)
+	}
+	var none identityv1.RevokeSessionResponse
+	if _, err := callProto(ctx, http.MethodPost, base+"/v1/identity/sessions/revoke", session, &identityv1.RevokeSessionRequest{Id: cur.GetSession().GetId()}, &none); err != nil {
+		return fmt.Errorf("identity add-key: ending the owner session: %w", err)
+	}
 	return nil
 }

@@ -151,13 +151,29 @@ ahto identity add-key --finish --key <key id hex> --signature <hex> --nonce <hex
 
 The key id is the key type byte (`01` Ed25519, `02` P-256 as the 65-byte uncompressed point, `03`
 ML-DSA-65) then the raw public key. A P-256 signature is `r || s`, 64 bytes. `--finish` prints the
-key's fingerprint and the code it computes; it adds the key only when `--code`, read from the app's
-screen, is that code, so the owner sees it is the same key and the same challenge. It signs in as the
-owner over loopback with the node key, as `ahto ui` does, so it needs the node key file readable by
-the OS user and a gateway on this machine. The nonce lives five minutes and works once. A key that is
-already a credential, of anyone, is refused, and so is a signature that does not prove the key. The
-add is in the audit log as `credential.add` (key id and person, nothing secret).
+key's fingerprint, never the code: it adds the key only when `--code`, read from the app's screen, is
+the code it computes for that key and nonce, so the owner sees it is the same key and the same
+challenge. A mismatch prints the fingerprint and "code does not match", nothing more; if the command
+printed the code, a pasted key swapped for another would show the code of the swapped key and the
+owner would type it. `--begin` and `--finish` both refuse a gateway that is not on this machine. The
+command signs in as the owner over loopback with the node key, as `ahto ui` does, so it needs the node
+key file readable by the OS user, and it ends that owner session when it finishes, whether the add
+worked or not. The nonce lives five minutes and works once. A key that is already a credential, of
+anyone, is refused, and so is a signature that does not prove the key. The add is in the audit log as
+`credential.add` (key id and person, nothing secret).
 
+Pass the values in a file or on stdin, not as arguments: `--from <file>` (or `--from -`) reads
+`key: <hex>`, `signature: <hex>`, `nonce: <hex>`, `code: <code>` and `label: <name>` lines, and a flag
+overrides its line. Arguments are visible to every user on the machine in the process list. Someone who
+sees them within the five minutes could bind the app's key to their own person first, since the key
+and signature are not secret, which denies the owner the add. It does not give them the owner's
+access: the code and the node key are still needed.
+
+**After this, the app's key is a permanent admin credential of the owner's person, until it is
+revoked.** It signs in as the owner and carries every grant the owner has, with no expiry. To take it
+back, revoke the credential as an admin: `POST /v1/identity/revoke` with the credential's id (the key
+id in hex; `GET /v1/identity/credentials` lists them), which signs out its sessions and stops it
+signing in.
 ## Bring someone in
 
 An admin creates an invite; the person accepts it with their own device key or a passkey and
