@@ -9,7 +9,7 @@
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Lock, Search, ShieldCheck, X } from "lucide-react";
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
 import { formatCode, isBase, shortRef, type Lines } from "../code-route.ts";
@@ -153,6 +153,7 @@ import { bytesText, num, plural, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
+import { ariaRowCount, ariaRowIndex, drawnRuns, FLAT, OVER, OVER_STEP, pageOf, rowKey, useBand } from "../row-window.ts";
 import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
 import { Back, CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
@@ -1288,28 +1289,119 @@ function Probes(p: ListProps) {
             )}
           </Note>
         ) : (
-          <table className={TABLE}>
-            <thead>
-              <tr className={HEAD}>
-                <th>State</th>
-                <th>Line</th>
-                <th>Service</th>
-                <th>Records</th>
-                <th className="text-right">Hits</th>
-                <th>Asked</th>
-                <th className="text-right">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((x) => {
+          <ProbeTable rows={rows} open={open} now={now} pick={(id) => p.set({ probe: id })} reload={r.reload} />
+        )}
+        <MoreFooter m={m} size={PAGE} />
+      </section>
+    </>
+  );
+}
+
+/** Rows measured as this tall (px) until a drawn row is measured: the probe row's two lines of 12.5 px text and its padding. */
+const PROBE_ROW_PX = 53;
+
+/** The probe rows. A list of more than FLAT rows is drawn as a window of them (row-window.ts): the rows on the screen,
+ *  OVER each side, the lit row and the open one, with spacers between. Up, Down, Page Up, Page Down, Home and End move
+ *  the lit row through all of them (one tab stop, the lit row's: a roving tabindex), Enter and Space open it. The
+ *  browser's find in page sees only the drawn rows; the list's filters narrow it. */
+export function ProbeTable({ rows, open, now, pick, reload }: { rows: Probe[]; open: string; now: number; pick: (id: string | null) => void; reload: () => void }) {
+  const L = PROBE_LIMITS;
+  const n = rows.length;
+  const windowed = n > FLAT;
+  const body = useRef<HTMLTableSectionElement>(null);
+  const [px, setPx] = useState(PROBE_ROW_PX);
+  const [active, setActive] = useState(0);
+  const lit = Math.max(0, Math.min(active, n - 1));
+  const shownAt = rows.findIndex((x) => x.id === open);
+  const band = useBand({
+    box: body,
+    target: body,
+    row: px,
+    enabled: windowed,
+    band: OVER,
+    step: OVER_STEP,
+    above: (first) => (shownAt >= 0 && shownAt + 1 < first ? (body.current?.querySelector<HTMLElement>("[data-detail]")?.offsetHeight ?? 0) : 0),
+  });
+  const runs = drawnRuns(n, band, lit, shownAt);
+  // A key moved the lit row: focus it once drawn. A click or a poll does not move focus.
+  const focusing = useRef(false);
+  useEffect(() => {
+    if (!focusing.current) return;
+    focusing.current = false;
+    body.current?.querySelector<HTMLElement>(`tr[data-i="${lit}"]`)?.focus();
+  }, [lit]);
+  // The drawn rows' mean height stands for the rest, so the spacers and the scroll bar follow the real rows.
+  useEffect(() => {
+    if (!windowed || !body.current) return;
+    const trs = body.current.querySelectorAll<HTMLElement>("tr[data-i]");
+    if (!trs.length) return;
+    let sum = 0;
+    trs.forEach((t) => (sum += t.getBoundingClientRect().height));
+    const mean = sum / trs.length;
+    if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);
+  });
+  const keys = (e: KeyboardEvent<HTMLTableRowElement>, i: number, toggle: string | null) => {
+    if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      pick(toggle);
+      return;
+    }
+    const to = rowKey(e.key, i, n, pageOf(window.innerHeight, px));
+    if (to === null) return;
+    e.preventDefault();
+    focusing.current = true;
+    setActive(to);
+  };
+  const spacer = (key: string, rowsSkipped: number) =>
+    rowsSkipped > 0 ? (
+      <tr key={key} aria-hidden="true" style={{ height: rowsSkipped * px }}>
+        <td colSpan={7} className="p-0" />
+      </tr>
+    ) : null;
+  let end = 0;
+  return (
+    <table className={TABLE} aria-rowcount={ariaRowCount(n)}>
+      <thead>
+        <tr className={HEAD} aria-rowindex={windowed ? 1 : undefined}>
+          <th>State</th>
+          <th>Line</th>
+          <th>Service</th>
+          <th>Records</th>
+          <th className="text-right">Hits</th>
+          <th>Asked</th>
+          <th className="text-right">
+            <span className="sr-only">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody ref={body}>
+        {runs.flatMap(([a, z]) => {
+          const gap = spacer(`gap${a}`, a - 1 - end);
+          end = z;
+          // One flat list, keyed by probe: a row that stays drawn keeps its element (and the focus) as the band moves.
+          return [
+            gap,
+            ...rows.slice(a - 1, z).map((x, k) => {
+                const i = a - 1 + k;
                 const [label, tone] = probeStateText(x.state);
                 const left = minutesLeft(x, now);
                 const shown = open === x.id;
                 return (
                   <Fragment key={x.id}>
-                    <tr className={ROW} aria-selected={shown} aria-expanded={shown} onClick={() => p.set({ probe: shown ? null : x.id })}>
+                    <tr
+                      className={cn(ROW, "focus-visible:bg-accent/70 focus-visible:ring-ring outline-none focus-visible:ring-2 focus-visible:ring-inset")}
+                      data-i={i}
+                      tabIndex={i === lit ? 0 : -1}
+                      aria-selected={shown}
+                      aria-expanded={shown}
+                      aria-rowindex={ariaRowIndex(i, n)}
+                      onClick={() => {
+                        setActive(i);
+                        pick(shown ? null : x.id);
+                      }}
+                      onKeyDown={(e) => keys(e, i, shown ? null : x.id)}
+                    >
                       <td>
                         <Pill tone={tone}>{label}</Pill>
                       </td>
@@ -1348,11 +1440,11 @@ function Probes(p: ListProps) {
                         </div>
                       </td>
                       <td className="text-right">
-                        <ProbeActions probe={x} done={r.reload} />
+                        <ProbeActions probe={x} done={reload} />
                       </td>
                     </tr>
                     {shown ? (
-                      <tr className="bg-muted/30 border-b last:border-b-0">
+                      <tr data-detail className="bg-muted/30 border-b last:border-b-0">
                         <td colSpan={7} className="px-4 py-3">
                           <ProbeHits probe={x} />
                         </td>
@@ -1360,13 +1452,12 @@ function Probes(p: ListProps) {
                     ) : null}
                   </Fragment>
                 );
-              })}
-            </tbody>
-          </table>
-        )}
-        <MoreFooter m={m} size={PAGE} />
-      </section>
-    </>
+            }),
+          ];
+        })}
+        {spacer("tail", n - end)}
+      </tbody>
+    </table>
   );
 }
 
@@ -3146,12 +3237,12 @@ function useRunEvents(id: string, open: boolean) {
           const page = await listRunEvents(id, last, ctl.signal);
           if (page.length) {
             // Event text can carry this machine's paths and emails (a started state names its dir): mask them once, here.
-            all = [...all, ...page.map((e) => ({ ...e, text: hideLocal(e.text) }))];
+            for (const e of page) all.push({ ...e, text: hideLocal(e.text) });
             last = int(page[page.length - 1].seq);
           }
           if (page.length < RUN_EVENTS_MAX) break;
         }
-        setEvents(all);
+        setEvents(all.slice());
         setError(null);
       } catch (e) {
         if (ctl.signal.aborted) return;
