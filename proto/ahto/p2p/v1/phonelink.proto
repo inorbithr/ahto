@@ -1,0 +1,426 @@
+syntax = "proto3";
+
+// The phone link: items from a terminal app on this machine to the paired phone, and the
+// phone's signed answers back (atlas/rfc/0052-the-phone-link-items-to-the-paired-phone-and-signed-answers-back.md).
+//
+// The terminal app calls PhoneLinkService on its own gateway over loopback and never listens
+// on a network. The gateway keeps the item table, fans an update out to the phones paired to
+// this machine, and forwards a phone's answer to the app exactly as the phone sent it. Only
+// the app verifies an answer (P-256 over DomainDigest("ahto-phone-answer-v1", signed)); the
+// gateway checks size, rate and that the item is open, and verifies nothing. Every method
+// needs a network admin while identity is on and a loopback caller while it is off, as the
+// writing methods of P2PService do. The service exists only when p2p.phone.enabled is set.
+// The messages below are also what the phone stream carries (PhoneFrame).
+package ahto.p2p.v1;
+
+import "ahto/base/v1/options.proto";
+import "ahto/options/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
+
+// PhoneLinkService carries items to the paired phone and the phone's signed answers back.
+service PhoneLinkService {
+  // Replaces or updates the item table and tells every connected paired phone. With
+  // snapshot set the table becomes exactly upserts; otherwise upserts are added or replaced
+  // and resolved_ids are removed. paired_peers is the whole list of phones the app has
+  // pinned (peer ids only): a phone that is not on it is served nothing, an empty list
+  // serves nobody. A row is at most 1 KiB and the table at most 256 items. Errors:
+  // INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;
+  // RESOURCE_EXHAUSTED for a row over 1 KiB or a table over 256 items; NOT_FOUND for a
+  // network this node does not run; FAILED_PRECONDITION for a seq that is not newer.
+  rpc PublishItems(PublishItemsRequest) returns (PublishItemsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/items"
+      body: "*"
+    };
+  }
+  // Streams what the app must act on: first a hello, then each detail a phone asks for and
+  // each signed answer a phone sends, as received. One app watches at a time: a second
+  // call takes over and ends the first with ABORTED. It never ends by itself. Over REST it
+  // is a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
+  // for a network this node does not run. It is a write for the gateway's rules (it takes
+  // the link from the real app and hands the caller the phones' answers), so with sign-in
+  // off it needs the write token.
+  rpc WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse) {
+    option (ahto.options.v1.long_lived) = true;
+    option (ahto.base.v1.tool) = {read_only: false};
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {get: "/v1/phone/networks/{network}/link/watch"};
+  }
+  // Answers a detail request: sends the detail (at most 64 KiB) to the phone that asked, or
+  // tells it the item cannot be shown. Errors: INVALID_ARGUMENT for an unknown request id or
+  // neither detail nor refused; RESOURCE_EXHAUSTED for a detail over 64 KiB.
+  rpc PublishDetail(PublishDetailRequest) returns (PublishDetailResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/details"
+      body: "*"
+    };
+  }
+  // Tells the phone what the app did with an answer it verified, and keeps the result so a
+  // phone that sends the same answer again gets it without the app hearing of it twice. The
+  // result is information for the phone only: the app's own state is the truth. Errors:
+  // INVALID_ARGUMENT for an unknown answer or a status that is not set.
+  rpc ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/answers:resolve"
+      body: "*"
+    };
+  }
+  // Lists the phones connected to the phone link now. No side effects.
+  rpc ListPhones(ListPhonesRequest) returns (ListPhonesResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/phone/networks/{network}/phones"};
+  }
+}
+
+// PublishItemsRequest is the input of PublishItems.
+message PublishItemsRequest {
+  // The network id.
+  string network = 1;
+  // The app's sequence number. Zero lets the gateway number the update. Otherwise it must
+  // be newer than the last one unless snapshot is set.
+  uint64 seq = 2;
+  // True replaces the whole table with upserts.
+  bool snapshot = 3;
+  // Items to add or replace.
+  repeated PhoneItem upserts = 4;
+  // Items to remove, by id.
+  repeated string resolved_ids = 5;
+  // The peer ids of the phones the app has pinned: the only phones served.
+  repeated string paired_peers = 6;
+}
+
+// PublishItemsResponse is the output of PublishItems.
+message PublishItemsResponse {
+  // The sequence number the update has now.
+  uint64 accepted_seq = 1;
+  // How many connected phones the update was handed to.
+  uint32 phones_reached = 2;
+}
+
+// WatchLinkRequest is the input of WatchLink.
+message WatchLinkRequest {
+  // The network id.
+  string network = 1;
+  // The app's install id.
+  string install_id = 2;
+  // The app's version.
+  string version = 3;
+}
+
+// WatchLinkResponse is one thing for the app to act on.
+message WatchLinkResponse {
+  oneof event {
+    // First message: who this gateway is.
+    WatchLinkHello hello = 1;
+    // A phone opened an item and wants its detail.
+    DetailRequested detail_requested = 2;
+    // A phone sent an answer.
+    AnswerReceived answer_received = 3;
+    // A phone connected or went away.
+    PhonePeerChanged peer_changed = 4;
+  }
+}
+
+// WatchLinkHello opens a WatchLink stream.
+message WatchLinkHello {
+  // This gateway's peer id in the network.
+  string gateway_peer_id = 1;
+  // The network id.
+  string network = 2;
+  // The gateway's clock.
+  google.protobuf.Timestamp node_time = 3;
+}
+
+// DetailRequested says a phone wants the detail of an open item.
+message DetailRequested {
+  // Answer it with PublishDetail under this id.
+  string request_id = 1;
+  // The item.
+  string item_id = 2;
+  // The phone, taken from the authenticated stream.
+  string from_peer = 3;
+}
+
+// AnswerReceived is a phone's answer, untouched.
+message AnswerReceived {
+  // The phone, taken from the authenticated stream and never from the message.
+  string from_peer = 1;
+  // A PhoneAnswer exactly as the phone sent it: the gateway has not decoded or re-encoded it.
+  bytes answer_frame = 2;
+  // When the gateway read it.
+  google.protobuf.Timestamp received = 3;
+  // True when it came over a relayed connection.
+  bool relayed = 4;
+}
+
+// PhonePeerChanged says a phone connected or went away.
+message PhonePeerChanged {
+  // The phone's peer id.
+  string peer_id = 1;
+  // Its name.
+  string name = 2;
+  // What happened.
+  PhoneState state = 3;
+  // True when the connection is relayed.
+  bool relayed = 4;
+}
+
+// PhoneState is what happened to a phone's connection.
+enum PhoneState {
+  // Not set.
+  PHONE_STATE_UNSPECIFIED = 0;
+  // It connected.
+  PHONE_STATE_CONNECTED = 1;
+  // It went away.
+  PHONE_STATE_DISCONNECTED = 2;
+  // Its membership was revoked.
+  PHONE_STATE_REVOKED = 3;
+}
+
+// PublishDetailRequest is the input of PublishDetail.
+message PublishDetailRequest {
+  // The network id.
+  string network = 1;
+  // The id DetailRequested gave.
+  string request_id = 2;
+  // The item.
+  string item_id = 3;
+  oneof result {
+    // The detail, at most 64 KiB.
+    PhoneDetail detail = 4;
+    // Why the item cannot be shown (snake case).
+    string refused = 5;
+  }
+}
+
+// PublishDetailResponse is the output of PublishDetail.
+message PublishDetailResponse {}
+
+// ResolveAnswerRequest is the input of ResolveAnswer.
+message ResolveAnswerRequest {
+  // The network id.
+  string network = 1;
+  // The answer's id (its op).
+  string answer_id = 2;
+  // The phone the answer came from (AnswerReceived.from_peer).
+  string from_peer = 3;
+  // What the app did.
+  PhoneAnswerStatus status = 4;
+  // Why, in snake case: bad_signature, unknown_device, device_revoked, replay, expired,
+  // clock, hash_changed, already_closed, not_allowed_remotely, too_large, busy, off.
+  string reason = 5;
+}
+
+// ResolveAnswerResponse is the output of ResolveAnswer.
+message ResolveAnswerResponse {}
+
+// PhoneAnswerStatus is what the app did with an answer.
+enum PhoneAnswerStatus {
+  // Not set.
+  PHONE_ANSWER_STATUS_UNSPECIFIED = 0;
+  // The app verified it and acted.
+  PHONE_ANSWER_STATUS_ACCEPTED = 1;
+  // The app or the gateway refused it.
+  PHONE_ANSWER_STATUS_REFUSED = 2;
+}
+
+// ListPhonesRequest is the input of ListPhones.
+message ListPhonesRequest {
+  // The network id.
+  string network = 1;
+}
+
+// ListPhonesResponse is the phones connected now.
+message ListPhonesResponse {
+  // By peer id.
+  repeated PhonePeer phones = 1;
+}
+
+// PhonePeer is one phone on the link.
+message PhonePeer {
+  // Its peer id.
+  string peer_id = 1;
+  // Its name.
+  string name = 2;
+  // What kind of device it is.
+  string device_kind = 3;
+  // True while its stream is open.
+  bool connected = 4;
+  // True when the connection is relayed.
+  bool relayed = 5;
+  // The last measured round trip in milliseconds; 0 before one.
+  uint32 rtt_ms = 6;
+  // The last frame from it.
+  google.protobuf.Timestamp last_seen = 7;
+}
+
+// PhoneItem is one row of the list: a thing that waits for the person. It never carries
+// content, only kind, names, counts, times and one masked line of at most 160 characters.
+message PhoneItem {
+  // The item id, at most 128 bytes; new for each permission prompt.
+  string id = 1;
+  // The app's kind, opaque here: handoff, held_call, workflow_ask, model_request, notice,
+  // permission_prompt.
+  string kind = 2;
+  // now or look.
+  string level = 3;
+  // The project.
+  string project = 4;
+  // The tab.
+  string tab = 5;
+  // The title.
+  string title = 6;
+  // One masked line.
+  string line = 7;
+  // Since when it waits.
+  google.protobuf.Timestamp since = 8;
+  // How many it stands for.
+  uint32 count = 9;
+  // When it stops waiting.
+  google.protobuf.Timestamp deadline = 10;
+  // What happens at the deadline: deny, ask_on_mac, or empty.
+  string deadline_action = 11;
+  // The answers the phone may give.
+  repeated PhoneAnswerOption answers = 12;
+  // True when PhoneDetail can be fetched.
+  bool has_detail = 13;
+  // The machine it waits on.
+  string machine = 14;
+  // The agent it belongs to.
+  string agent = 15;
+}
+
+// PhoneAnswerOption is an answer a row allows.
+message PhoneAnswerOption {
+  // The code, for example allow_once, deny, approve.
+  string code = 1;
+  // The label the phone draws.
+  string label = 2;
+}
+
+// PhoneDetail is what the phone draws when the person opens an item.
+message PhoneDetail {
+  // The item.
+  string item_id = 1;
+  // SHA-256 (hex) of canonical.
+  string hash = 2;
+  // The exact rendering the phone draws and the hash covers, at most 64 KiB.
+  bytes canonical = 3;
+  // When the detail stops being valid, Unix milliseconds.
+  int64 expires_at = 4;
+}
+
+// PhoneAnswer is the phone's signed answer.
+message PhoneAnswer {
+  // The item.
+  string item_id = 1;
+  // The answer's id: the op inside signed.
+  string answer_id = 2;
+  // The signed message: canonical JSON, exactly as the phone signed it.
+  bytes signed = 3;
+  // The signature, 64 bytes r || s, low s.
+  bytes signature = 4;
+  // How it was signed.
+  PhoneSigner signer = 5;
+  // The edited text for an edit_approve, at most 64 KiB.
+  bytes edit = 6;
+}
+
+// PhoneSigner is how an answer was signed.
+enum PhoneSigner {
+  // Not set.
+  PHONE_SIGNER_UNSPECIFIED = 0;
+  // A P-256 key, raw r || s.
+  PHONE_SIGNER_P256_RAW = 1;
+  // A passkey assertion (later).
+  PHONE_SIGNER_WEBAUTHN = 2;
+}
+
+// ItemsUpdate is an item update as the phone gets it.
+message ItemsUpdate {
+  // The sequence number.
+  uint64 seq = 1;
+  // True replaces the whole list.
+  bool snapshot = 2;
+  // Items to add or replace.
+  repeated PhoneItem upserts = 3;
+  // Items to remove.
+  repeated string resolved_ids = 4;
+}
+
+// PhoneHello is the first frame in each direction on the phone stream.
+message PhoneHello {
+  // The protocol version.
+  uint32 version = 1;
+  // The app's install id.
+  string install_id = 2;
+  // The network id.
+  string network = 3;
+  // The gateway's peer id.
+  string node_peer_id = 4;
+  // The gateway's clock.
+  google.protobuf.Timestamp node_time = 5;
+  // The last item seq the phone has.
+  uint64 resume_seq = 6;
+  // The table epoch: random per hub. The gateway's hello carries its own; the phone's carries
+  // the epoch of the table it holds. A resume_seq counts only under the same epoch.
+  uint64 epoch = 7;
+}
+
+// PhoneAnswerResult is what happened to an answer, for the phone.
+message PhoneAnswerResult {
+  // The answer.
+  string answer_id = 1;
+  // What happened.
+  PhoneAnswerStatus status = 2;
+  // Why, in snake case.
+  string reason = 3;
+}
+
+// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
+message PhoneFrame {
+  oneof body {
+    // Each side's first frame.
+    PhoneHello hello = 1;
+    // Item updates, gateway to phone.
+    ItemsUpdate items = 2;
+    // The phone asks for a detail.
+    PhoneDetailGet detail_get = 3;
+    // The detail, gateway to phone.
+    PhoneDetailReply detail = 4;
+    // The phone's signed answer.
+    PhoneAnswer answer = 5;
+    // What happened to an answer.
+    PhoneAnswerResult result = 6;
+    // Keeps the stream awake.
+    PhonePing ping = 7;
+  }
+}
+
+// PhoneDetailGet asks for the detail of an item.
+message PhoneDetailGet {
+  // Echoed in the reply.
+  string request_id = 1;
+  // The item.
+  string item_id = 2;
+}
+
+// PhoneDetailReply is a detail for a request, or why there is none.
+message PhoneDetailReply {
+  // The request.
+  string request_id = 1;
+  // The detail; unset when refused.
+  PhoneDetail detail = 2;
+  // Why there is none, in snake case.
+  string refused = 3;
+}
+
+// PhonePing keeps the stream awake.
+message PhonePing {}

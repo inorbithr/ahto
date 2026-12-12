@@ -58,6 +58,9 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 			}
 		}
 	})
+	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
+		r.srv.WithPhone(p2p.NewPhoneLink(r.srv.Nodes()))
+	}
 	return r.m, r.srv, func() {
 		signal.Stop(hup)
 		cancel()
