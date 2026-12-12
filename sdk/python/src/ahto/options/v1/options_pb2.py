@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import descriptor_pb2 as google_dot_protobuf_dot_descriptor__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1d\x61hto/options/v1/options.proto\x12\x0f\x61hto.options.v1\x1a google/protobuf/descriptor.proto*\xa3\x01\n\x04Need\x12\x14\n\x10NEED_UNSPECIFIED\x10\x00\x12\x0f\n\x0bNEED_PUBLIC\x10\x01\x12\x10\n\x0cNEED_SESSION\x10\x02\x12\r\n\tNEED_READ\x10\x03\x12\x14\n\x10NEED_TASKS_WRITE\x10\x04\x12\x15\n\x11NEED_SOURCE_WRITE\x10\x05\x12\x16\n\x12NEED_RUNS_DISPATCH\x10\x06\x12\x0e\n\nNEED_ADMIN\x10\x07:M\n\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e\x32\x15.ahto.options.v1.NeedR\x05needs:?\n\nlong_lived\x12\x1e.google.protobuf.MethodOptions\x18\xba\x8e\x03 \x01(\x08R\tlongLivedB<Z:github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1d\x61hto/options/v1/options.proto\x12\x0f\x61hto.options.v1\x1a google/protobuf/descriptor.proto*\xba\x01\n\x04Need\x12\x14\n\x10NEED_UNSPECIFIED\x10\x00\x12\x0f\n\x0bNEED_PUBLIC\x10\x01\x12\x10\n\x0cNEED_SESSION\x10\x02\x12\r\n\tNEED_READ\x10\x03\x12\x14\n\x10NEED_TASKS_WRITE\x10\x04\x12\x15\n\x11NEED_SOURCE_WRITE\x10\x05\x12\x16\n\x12NEED_RUNS_DISPATCH\x10\x06\x12\x0e\n\nNEED_ADMIN\x10\x07\x12\x15\n\x11NEED_NETWORK_READ\x10\x08:M\n\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e\x32\x15.ahto.options.v1.NeedR\x05needs:?\n\nlong_lived\x12\x1e.google.protobuf.MethodOptions\x18\xba\x8e\x03 \x01(\x08R\tlongLivedB<Z:github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,5 +34,5 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z:github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1'
   _globals['_NEED']._serialized_start=85
-  _globals['_NEED']._serialized_end=248
+  _globals['_NEED']._serialized_end=271
 # @@protoc_insertion_point(module_scope)

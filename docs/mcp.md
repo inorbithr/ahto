@@ -520,6 +520,7 @@ journal. With sign-in on, the tool list leaves out the task writes an agent may 
 | `member` (default; `read` is an alias) | `read` | `agent-key` | `mcp-session-member` |
 | `tasks` | `read`, `tasks.write` | `agent-key-tasks` | `mcp-session-tasks` |
 | `source` | `read`, `source.write` | `agent-key-source` | `mcp-session-source` |
+| `network` | `read`, `network.read` | `agent-key-network` | `mcp-session-network` |
 | a list, such as `read,tasks.write` | exactly those (a list equal to a preset is that preset) | `agent-key-` and a short hash of the list | `mcp-session-` and the same hash |
 | `owner` | `network.admin`, with the node's key | none | `mcp-session` |
 

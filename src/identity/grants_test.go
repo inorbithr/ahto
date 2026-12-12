@@ -250,7 +250,7 @@ func TestGrantByName(t *testing.T) {
 		}
 	}
 	_, err = f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Grants: []string{"nope"}})
-	if msg := status.Convert(err).Message(); !strings.Contains(msg, "network.admin, read, tasks.write, source.write, runs.dispatch") {
+	if msg := status.Convert(err).Message(); !strings.Contains(msg, "network.admin, read, network.read, tasks.write, source.write, runs.dispatch") {
 		t.Errorf("unknown grant: %q", msg)
 	}
 }
@@ -261,7 +261,8 @@ func TestParseAgentGrants(t *testing.T) {
 		grants string
 	}{
 		"member": {"member", "read"}, "read": {"member", "read"}, "tasks": {"tasks", "read,tasks.write"},
-		"tasks.write,read": {"tasks", "read,tasks.write"}, " read , tasks.write ": {"tasks", "read,tasks.write"},
+		"tasks.write,read": {"tasks", "read,tasks.write"}, "network": {"network", "read,network.read"},
+		"network.read,read": {"network", "read,network.read"}, " read , tasks.write ": {"tasks", "read,tasks.write"},
 	} {
 		g, err := ParseAgentGrants(in)
 		if err != nil || g.Key != want.key || strings.Join(g.Grants, ",") != want.grants {
@@ -299,7 +300,7 @@ func TestGrantsOfCallerAndCallNote(t *testing.T) {
 		{"p1", RoleMember, "", []string{"read"}},
 		{"p2", RoleTasksWrite, "", []string{"tasks.write"}},
 		{"p3", RoleMember | RoleTasksWrite, "", []string{"read", "tasks.write"}},
-		{"p4", RoleAdmin, "", []string{"network.admin", "read", "tasks.write", "source.write", "runs.dispatch"}},
+		{"p4", RoleAdmin, "", []string{"network.admin", "read", "network.read", "tasks.write", "source.write", "runs.dispatch"}},
 	} {
 		if got := f.svc.Grants(incoming(sessionID(t, f.session(t, f.person(t, r.id, r.roles, r.glob))))); !slices.Equal(got, r.want) {
 			t.Errorf("%s holds %v, want %v", r.id, got, r.want)
