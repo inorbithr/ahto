@@ -6030,6 +6030,10 @@ Of the five copies left after `CommitRow` (`parts.tsx`), none can be a `CommitRo
 
 A private repository's name stood in the web UI as a worked example: in the comment that says why `commit-message.ts` exists, and in two unit tests (`commit-message.test.ts`, `code-graph.test.ts`). The public repository carries no private names, so the tests now use `examplecorp/ledgerd`, the same example the docs use, and the comment says "a commit in a private repository". A guard in `networks-screens.test.ts` asserted that the public networks page never shows that name; the name is gone from the source, so the guard keeps only its `@` check, which still proves no address is shown.
 
+#### Follow-up 2026-12-12: lake read only where it is shown
+
+Every page used to start the lake-wide read (resolve, activity, authors, files summary and history for each repository) because the shell's status bar and the lens pickers called `useLake()`: 45 to 80 API requests and about 1.7 MB on Functions, History, Docs, Docs API and the Debugger (study 0073). `useLake(start = true)` now starts the read only for a page that shows the lake (Home, Settings' lake pane, Search); the status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing, and the status bar says "lake" until then. The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one; measured on the built app (390x844, 4x CPU, Fast-3G-like, median of 3, 3 small repositories), Functions, History, Docs, Docs API, Settings and Lake went from 51 to 87 requests down to 36 to 72 (15 fewer, 17 to 18 KB less), Home was unchanged at 64, and first paint did not move; the table is in the study's follow-up.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.
