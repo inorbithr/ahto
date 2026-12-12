@@ -1177,3 +1177,11 @@ Pending the owner's answers at the top. Nothing is built.
   questions 19 to 22 added. go-libp2p v0.52.0 defaults re-read in the module cache.
 - 2026-12-12: section 4b added, a permanent relay on the demo network (cost, abuse surface, deploy
   checks, monitors, performance); open question 23.
+- 2026-12-12: step 1 built (relay client hook, `relay_service: always`, member-session relay limits
+  with a members-only ACL and limited-connection streams, all off by default; keys
+  `p2p.nat.relay_client`, `p2p.nat.relay_service`, `p2p.nat.relay_limits.*`). Findings: a client-mode
+  node has no circuit transport unless `libp2p.EnableRelay()` is added (`NoListenAddrs` turns it
+  off); a node reached only through a relay is kept out of the DHT routing table, because the
+  DHT's streams otherwise wait on a direct connection (go-libp2p swarm `waitForDirectConn`). Step 3's
+  ACL is included here; the gateway streams do not exist yet, so only the membership sync sets
+  `WithAllowLimitedConn`. Proof is in the PR.
