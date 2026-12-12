@@ -65,6 +65,33 @@ step and a short wait for the relay to hold the entry. Nothing here is built.
     Recommendation: v1 pairs only against a directly dialable admin address (public IP, port
     mapping, or the same Wi-Fi); a relay pairing lane is a later RFC, because it makes every
     relay an announce door for non-members.
+    **Proposed answer, 2026-12-12 (a proposal for the owner to decide, not a decision; nothing
+    is built).** The invite is the pass.
+    - A small pass protocol on a relay node verifies the invite with the existing invite package
+      (`invite.Open` in `src/p2p/invite/invite.go`: the CA's signature, the expiry, the genesis
+      fingerprint) and the revoked-invite set of step 6c. A valid invite lets exactly that one
+      peer through the relay's gater (`gater` in `src/p2p/gater.go`, which today refuses a
+      stranger at `InterceptSecured`) and through `relayACL.AllowConnect` (`src/p2p/relay.go`)
+      to the invite's admin only: one circuit, spent on first use. Every other destination stays
+      refused by `Policy.allowCircuit`.
+    - The pass runs under the limits the relay already has (`relayOptions`, the
+      `relayCircuitsPerPeer`, `relayCircuitTime` and `relayCircuitBytes` values in
+      `src/p2p/relay.go`) and under the per-IP connection rate (`connRate.allow` in
+      `src/p2p/connrate.go`).
+    - A customer who wants their own control puts their existing firewall in front of the relay
+      port. ahto builds no firewall of its own.
+    - Order: the phone link over the relay (RFC 0052 step 1, merged) first, relay pairing after.
+    - Threats. (a) A leaked invite: anyone holding it gets one circuit to the admin, who still
+      compares the six digits and admits by hand; invites expire and can be revoked. Residual: a
+      pairing slot is used. (b) The relay as an oracle for invite validity: a pass attempt would
+      reveal whether an invite verifies, so every refusal is answered the same way and at the
+      same cost, and attempts are rate-limited per IP. Residual: timing and rate differences an
+      attacker could still measure over many attempts. (c) Slot exhaustion: holders of valid
+      invites fill the relay's reservation and pairing slots; passes are capped per invite and
+      per relay and spent on first use. Residual: a holder of many valid invites can still
+      occupy the per-relay cap until the passes expire.
+    - Not changed: members-only relay use for everything else; the join protocol's own checks
+      (the compare code and the admission by an admin); the defaults, which stay off.
 17. Who may reject a join request, and does a standing invite's pending cap count per invite or
     per network? Recommendation: an admin can dismiss a request (`DismissJoinRequest`), which
     frees its slot; the pending cap is per invite (3) and per network (16).
@@ -1259,3 +1286,4 @@ Pending the owner's answers at the top. Nothing is built.
   sum to reach zero (one wait for streams and calls), so a node closes only after its in-flight
   calls return or after 5 s. `BenchmarkServerNode` goes from 4.6 to 9.3 ns single-thread and from
   about 0.7 to about 7 ns per op over 14 cores, 0 B/op, 0 allocs/op.
+- 2026-12-12: question 16 has a proposed answer (the invite is the pass on a relay, with threat notes); a proposal for the owner to decide. Docs only, nothing built.
