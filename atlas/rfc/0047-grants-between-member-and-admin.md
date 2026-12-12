@@ -1232,3 +1232,53 @@ Built: `src/internal/grants`, `src/identity` (`readBit`, the `Authorize` case, `
 options and p2p protos with the regenerated SDKs, `docs/identity.md`, `docs/mcp.md`,
 `docs/grants.md`, the `--grants` help. Tests: `TestNetworkReadGrant`, `TestEveryRpcAuthorize`,
 `TestParseAgentGrants`.
+
+## 2026-12-12: `ahto identity add-key`, a device key added to the owner once
+
+Asked: the terminal app should sign in as the owner with a device key of its own (owner decision
+2026-12-12: "signs in as you with its own device key now; scan pairing follows later"). Adding the
+key needs `AddCredential`, whose challenge nonce is bound to the request's `Origin`
+(`src/identity/invites.go` `AddCredential`, `service.go` challenge). A web page and a native app
+have different origins, so neither could make the nonce for the other.
+
+Decided: one CLI command, `ahto identity add-key`, which makes the challenge and submits
+`AddCredential` itself, both with no `Origin` header (bound to the empty origin, as every client
+that is not a browser). Two steps, because the app holds the key: `--begin` prints the network
+fingerprint and the nonce (stateless, five minutes, single use); the app signs
+`SHA-256("ahto-poc" || fingerprint bytes || nonce || key id)` (`PossessionText`; Ed25519 signs the
+digest, P-256 signs the text and sends `r || s`); `--finish --key --signature --nonce --code` adds
+it. Both screens show the key fingerprint and a code, 10 hex characters of
+`SHA-256("ahto/add-key/v1\ncode\n" || hex(nonce) || "\n" || key id)` (`identity.AddKeyCode`); `--finish`
+adds the key only when the typed code equals the one it computes. The credential belongs to the
+owner's person, so it holds the person's roles (roles live on the person,
+`p2p/snapshot.go` Credential), including `network.admin`.
+
+Trust, exactly what `ahto ui` uses (`cli/ui.go` `mintCode`, `cli/agent.go` `ownerSignIn`): the node
+key file, read by the OS user that runs the command; a gateway address that is a loopback address
+(`protocol.LoopbackAddr`; else "not on this machine" and nothing is sent); a fresh key sign-in with
+no `Origin` (not a cached session, because `AddCredential` wants a sign-in from the last five
+minutes, `invites.go`). No new trust mechanism and no new gateway route or gate: key sign-in and
+`AddCredential` have no loopback gate of their own (only the one-time code has, `authorize.go`
+`local`); the gateway's checks (session, freshness, proof of possession, the log refusing a bound
+key with "bound already") apply as for any caller.
+
+Docker: with host networking a call from the Mac arrives from loopback and is local; through a
+published port the caller may be the bridge address, which is not a loopback socket
+(`Caller.LocalSocket`), so it needs the authority lease and `allow_remote` (`authorize.go` lease
+check, `protocol/http.go`). `docker exec <container> ahto identity add-key ...` runs inside the
+container and reaches its gateway on loopback, with the key file in the container, so it avoids the
+question. Not run live on a published port.
+
+Never: it adds no credential without the app's possession proof and the owner's typed code; it
+refuses a key already bound to anyone; it prints no secret (the node key, the session, the
+signature are never printed; the fingerprint, code and nonce are not secrets); it does not ask the
+gateway for a one-time code and mints no session for the app. A label is checked and not kept. Scan
+pairing (the app shows a code and the owner approves it on the page) follows later.
+
+Also: the stale comment on `VerifySignIn` (one-time code "refused whenever allow_remote is true")
+now says the code redeems from this machine's own socket with or without `allow_remote` (ADR 0071;
+`code_test.go` `TestOneTimeCodeAndLeaseThroughHandlerWithAllowRemote`).
+
+Built: `cli/identity_addkey.go`, `src/identity/addkey.go`, `docs/identity.md`. Tests:
+`TestIdentityAddKey` (add, sign-in with the new key and its grants, journal, a bound key refused, a
+wrong proof refused, a wrong code refused, a gateway elsewhere refused), `TestAddKeyCode`.
