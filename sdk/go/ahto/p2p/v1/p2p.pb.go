@@ -36,6 +36,62 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// DeviceKind is what a joining device says it is.
+type DeviceKind int32
+
+const (
+	DeviceKind_DEVICE_KIND_UNSPECIFIED DeviceKind = 0
+	DeviceKind_DEVICE_KIND_PHONE       DeviceKind = 1
+	DeviceKind_DEVICE_KIND_TABLET      DeviceKind = 2
+	DeviceKind_DEVICE_KIND_LAPTOP      DeviceKind = 3
+	DeviceKind_DEVICE_KIND_SERVER      DeviceKind = 4
+)
+
+// Enum value maps for DeviceKind.
+var (
+	DeviceKind_name = map[int32]string{
+		0: "DEVICE_KIND_UNSPECIFIED",
+		1: "DEVICE_KIND_PHONE",
+		2: "DEVICE_KIND_TABLET",
+		3: "DEVICE_KIND_LAPTOP",
+		4: "DEVICE_KIND_SERVER",
+	}
+	DeviceKind_value = map[string]int32{
+		"DEVICE_KIND_UNSPECIFIED": 0,
+		"DEVICE_KIND_PHONE":       1,
+		"DEVICE_KIND_TABLET":      2,
+		"DEVICE_KIND_LAPTOP":      3,
+		"DEVICE_KIND_SERVER":      4,
+	}
+)
+
+func (x DeviceKind) Enum() *DeviceKind {
+	p := new(DeviceKind)
+	*p = x
+	return p
+}
+
+func (x DeviceKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DeviceKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_p2p_v1_p2p_proto_enumTypes[0].Descriptor()
+}
+
+func (DeviceKind) Type() protoreflect.EnumType {
+	return &file_ahto_p2p_v1_p2p_proto_enumTypes[0]
+}
+
+func (x DeviceKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DeviceKind.Descriptor instead.
+func (DeviceKind) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{0}
+}
+
 // ListNetworksRequest is the input of ListNetworks. It takes no fields.
 type ListNetworksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1632,8 +1688,12 @@ type AdmitMemberRequest struct {
 	GrantKey string `protobuf:"bytes,7,opt,name=grant_key,json=grantKey,proto3" json:"grant_key,omitempty"`
 	// How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
 	GrantTtlSeconds int64 `protobuf:"varint,8,opt,name=grant_ttl_seconds,json=grantTtlSeconds,proto3" json:"grant_ttl_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The phone's answer key the admin saw in the join request (RFC 0052), X9.63 uncompressed,
+	// base64url. Optional. AdmitMember refuses with reason signing_key_changed when the pending
+	// request of peer_id now holds another key, or none.
+	SigningKey    string `protobuf:"bytes,9,opt,name=signing_key,json=signingKey,proto3" json:"signing_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AdmitMemberRequest) Reset() {
@@ -1720,6 +1780,13 @@ func (x *AdmitMemberRequest) GetGrantTtlSeconds() int64 {
 		return x.GrantTtlSeconds
 	}
 	return 0
+}
+
+func (x *AdmitMemberRequest) GetSigningKey() string {
+	if x != nil {
+		return x.SigningKey
+	}
+	return ""
 }
 
 // AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
@@ -2134,6 +2201,568 @@ func (x *FinishJoinResponse) GetRestartRequired() bool {
 	return false
 }
 
+// RevokeInviteRequest is the input of RevokeInvite.
+type RevokeInviteRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The network id.
+	Network string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	// The invite id JoinNetwork returned (InviteId).
+	InviteId string `protobuf:"bytes,2,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
+	// The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
+	// or later than 168 hours from now, it is 168 hours from now.
+	Expires       *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires,proto3" json:"expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeInviteRequest) Reset() {
+	*x = RevokeInviteRequest{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeInviteRequest) ProtoMessage() {}
+
+func (x *RevokeInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeInviteRequest.ProtoReflect.Descriptor instead.
+func (*RevokeInviteRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *RevokeInviteRequest) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *RevokeInviteRequest) GetInviteId() string {
+	if x != nil {
+		return x.InviteId
+	}
+	return ""
+}
+
+func (x *RevokeInviteRequest) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
+	}
+	return nil
+}
+
+// RevokeInviteResponse is the output of RevokeInvite.
+type RevokeInviteResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The join requests waiting under the invite that the revoke dropped.
+	PendingDropped uint32 `protobuf:"varint,1,opt,name=pending_dropped,json=pendingDropped,proto3" json:"pending_dropped,omitempty"`
+	// When the node forgets the revoked id.
+	Until         *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeInviteResponse) Reset() {
+	*x = RevokeInviteResponse{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeInviteResponse) ProtoMessage() {}
+
+func (x *RevokeInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeInviteResponse.ProtoReflect.Descriptor instead.
+func (*RevokeInviteResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *RevokeInviteResponse) GetPendingDropped() uint32 {
+	if x != nil {
+		return x.PendingDropped
+	}
+	return 0
+}
+
+func (x *RevokeInviteResponse) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
+}
+
+// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
+type LeaveNetworkRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The network id.
+	Network string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	// This node's peer ID in the network (GetSelf, ListNetworks): a mistyped call must not
+	// delete another network.
+	ConfirmPeerId string `protobuf:"bytes,2,opt,name=confirm_peer_id,json=confirmPeerId,proto3" json:"confirm_peer_id,omitempty"`
+	// Leave although this node holds the network's CA key. Needs confirm_ca_fingerprint.
+	Force bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
+	// The network's fingerprint (the log's, `ahto p2p status`), for force.
+	ConfirmCaFingerprint string `protobuf:"bytes,4,opt,name=confirm_ca_fingerprint,json=confirmCaFingerprint,proto3" json:"confirm_ca_fingerprint,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *LeaveNetworkRequest) Reset() {
+	*x = LeaveNetworkRequest{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveNetworkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveNetworkRequest) ProtoMessage() {}
+
+func (x *LeaveNetworkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveNetworkRequest.ProtoReflect.Descriptor instead.
+func (*LeaveNetworkRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *LeaveNetworkRequest) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *LeaveNetworkRequest) GetConfirmPeerId() string {
+	if x != nil {
+		return x.ConfirmPeerId
+	}
+	return ""
+}
+
+func (x *LeaveNetworkRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
+}
+
+func (x *LeaveNetworkRequest) GetConfirmCaFingerprint() string {
+	if x != nil {
+		return x.ConfirmCaFingerprint
+	}
+	return ""
+}
+
+// LeaveNetworkResponse is the output of LeaveNetwork.
+type LeaveNetworkResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The network id.
+	Network string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	// The files deleted.
+	FilesRemoved uint32 `protobuf:"varint,2,opt,name=files_removed,json=filesRemoved,proto3" json:"files_removed,omitempty"`
+	// True when the node could not be stopped without a restart; the files are then kept.
+	RestartRequired bool `protobuf:"varint,3,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *LeaveNetworkResponse) Reset() {
+	*x = LeaveNetworkResponse{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveNetworkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveNetworkResponse) ProtoMessage() {}
+
+func (x *LeaveNetworkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveNetworkResponse.ProtoReflect.Descriptor instead.
+func (*LeaveNetworkResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *LeaveNetworkResponse) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *LeaveNetworkResponse) GetFilesRemoved() uint32 {
+	if x != nil {
+		return x.FilesRemoved
+	}
+	return 0
+}
+
+func (x *LeaveNetworkResponse) GetRestartRequired() bool {
+	if x != nil {
+		return x.RestartRequired
+	}
+	return false
+}
+
+// JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
+// invite_id, compare_code and the times is chosen by the device: show name as untrusted text.
+type JoinRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The device's peer ID, from its authenticated connection. AdmitMember takes it.
+	PeerId string `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	// The name the device chose: at most 64 bytes, NFC, no control or format characters. Untrusted.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// What the device says it is.
+	DeviceKind DeviceKind `protobuf:"varint,3,opt,name=device_kind,json=deviceKind,proto3,enum=ahto.p2p.v1.DeviceKind" json:"device_kind,omitempty"`
+	// The id of the invite the device holds. AdmitMember takes it as invite_id.
+	InviteId string `protobuf:"bytes,4,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
+	// Six digits, bound to every other field. The admin compares them with the device's screen.
+	CompareCode string `protobuf:"bytes,5,opt,name=compare_code,json=compareCode,proto3" json:"compare_code,omitempty"`
+	// When the request arrived.
+	Received *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=received,proto3" json:"received,omitempty"`
+	// When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
+	Expires *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
+	// The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
+	// a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
+	SigningKey string `protobuf:"bytes,8,opt,name=signing_key,json=signingKey,proto3" json:"signing_key,omitempty"`
+	// The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
+	KeyId         string `protobuf:"bytes,9,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JoinRequest) Reset() {
+	*x = JoinRequest{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JoinRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JoinRequest) ProtoMessage() {}
+
+func (x *JoinRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JoinRequest.ProtoReflect.Descriptor instead.
+func (*JoinRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *JoinRequest) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *JoinRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *JoinRequest) GetDeviceKind() DeviceKind {
+	if x != nil {
+		return x.DeviceKind
+	}
+	return DeviceKind_DEVICE_KIND_UNSPECIFIED
+}
+
+func (x *JoinRequest) GetInviteId() string {
+	if x != nil {
+		return x.InviteId
+	}
+	return ""
+}
+
+func (x *JoinRequest) GetCompareCode() string {
+	if x != nil {
+		return x.CompareCode
+	}
+	return ""
+}
+
+func (x *JoinRequest) GetReceived() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Received
+	}
+	return nil
+}
+
+func (x *JoinRequest) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
+	}
+	return nil
+}
+
+func (x *JoinRequest) GetSigningKey() string {
+	if x != nil {
+		return x.SigningKey
+	}
+	return ""
+}
+
+func (x *JoinRequest) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+// ListJoinRequestsRequest is the input of ListJoinRequests.
+type ListJoinRequestsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The network id.
+	Network       string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListJoinRequestsRequest) Reset() {
+	*x = ListJoinRequestsRequest{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListJoinRequestsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListJoinRequestsRequest) ProtoMessage() {}
+
+func (x *ListJoinRequestsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListJoinRequestsRequest.ProtoReflect.Descriptor instead.
+func (*ListJoinRequestsRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ListJoinRequestsRequest) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+// ListJoinRequestsResponse is the output of ListJoinRequests.
+type ListJoinRequestsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The waiting requests, oldest first.
+	Requests      []*JoinRequest `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListJoinRequestsResponse) Reset() {
+	*x = ListJoinRequestsResponse{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListJoinRequestsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListJoinRequestsResponse) ProtoMessage() {}
+
+func (x *ListJoinRequestsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListJoinRequestsResponse.ProtoReflect.Descriptor instead.
+func (*ListJoinRequestsResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *ListJoinRequestsResponse) GetRequests() []*JoinRequest {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+// WatchJoinRequestsRequest is the input of WatchJoinRequests.
+type WatchJoinRequestsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The network id.
+	Network       string `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchJoinRequestsRequest) Reset() {
+	*x = WatchJoinRequestsRequest{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchJoinRequestsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchJoinRequestsRequest) ProtoMessage() {}
+
+func (x *WatchJoinRequestsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchJoinRequestsRequest.ProtoReflect.Descriptor instead.
+func (*WatchJoinRequestsRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *WatchJoinRequestsRequest) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+// WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
+type WatchJoinRequestsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The waiting requests, oldest first. A client replaces what it has.
+	Requests      []*JoinRequest `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchJoinRequestsResponse) Reset() {
+	*x = WatchJoinRequestsResponse{}
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchJoinRequestsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchJoinRequestsResponse) ProtoMessage() {}
+
+func (x *WatchJoinRequestsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_p2p_v1_p2p_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchJoinRequestsResponse.ProtoReflect.Descriptor instead.
+func (*WatchJoinRequestsResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_p2p_v1_p2p_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *WatchJoinRequestsResponse) GetRequests() []*JoinRequest {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
 var File_ahto_p2p_v1_p2p_proto protoreflect.FileDescriptor
 
 const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
@@ -2245,7 +2874,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n" +
 	"\bsettings\x18\x03 \x01(\tR\bsettings\x12)\n" +
-	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\"\x8d\x02\n" +
+	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\"\xae\x02\n" +
 	"\x12AdmitMemberRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
@@ -2254,7 +2883,9 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\tinvite_id\x18\x05 \x01(\tR\binviteId\x124\n" +
 	"\aexpires\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1b\n" +
 	"\tgrant_key\x18\a \x01(\tR\bgrantKey\x12*\n" +
-	"\x11grant_ttl_seconds\x18\b \x01(\x03R\x0fgrantTtlSeconds\"\xad\x02\n" +
+	"\x11grant_ttl_seconds\x18\b \x01(\x03R\x0fgrantTtlSeconds\x12\x1f\n" +
+	"\vsigning_key\x18\t \x01(\tR\n" +
+	"signingKey\"\xad\x02\n" +
 	"\x13AdmitMemberResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1f\n" +
@@ -2284,7 +2915,50 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x12FinishJoinResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x19\n" +
 	"\bpsk_file\x18\x02 \x01(\tR\apskFile\x12)\n" +
-	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired2\xb4\f\n" +
+	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired\"\x82\x01\n" +
+	"\x13RevokeInviteRequest\x12\x18\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x1b\n" +
+	"\tinvite_id\x18\x02 \x01(\tR\binviteId\x124\n" +
+	"\aexpires\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"q\n" +
+	"\x14RevokeInviteResponse\x12'\n" +
+	"\x0fpending_dropped\x18\x01 \x01(\rR\x0ependingDropped\x120\n" +
+	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"\xa3\x01\n" +
+	"\x13LeaveNetworkRequest\x12\x18\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\x12&\n" +
+	"\x0fconfirm_peer_id\x18\x02 \x01(\tR\rconfirmPeerId\x12\x14\n" +
+	"\x05force\x18\x03 \x01(\bR\x05force\x124\n" +
+	"\x16confirm_ca_fingerprint\x18\x04 \x01(\tR\x14confirmCaFingerprint\"\x80\x01\n" +
+	"\x14LeaveNetworkResponse\x12\x18\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\x12#\n" +
+	"\rfiles_removed\x18\x02 \x01(\rR\ffilesRemoved\x12)\n" +
+	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired\"\xda\x02\n" +
+	"\vJoinRequest\x12\x17\n" +
+	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x128\n" +
+	"\vdevice_kind\x18\x03 \x01(\x0e2\x17.ahto.p2p.v1.DeviceKindR\n" +
+	"deviceKind\x12\x1b\n" +
+	"\tinvite_id\x18\x04 \x01(\tR\binviteId\x12!\n" +
+	"\fcompare_code\x18\x05 \x01(\tR\vcompareCode\x126\n" +
+	"\breceived\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\breceived\x124\n" +
+	"\aexpires\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1f\n" +
+	"\vsigning_key\x18\b \x01(\tR\n" +
+	"signingKey\x12\x15\n" +
+	"\x06key_id\x18\t \x01(\tR\x05keyId\"3\n" +
+	"\x17ListJoinRequestsRequest\x12\x18\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\"P\n" +
+	"\x18ListJoinRequestsResponse\x124\n" +
+	"\brequests\x18\x01 \x03(\v2\x18.ahto.p2p.v1.JoinRequestR\brequests\"4\n" +
+	"\x18WatchJoinRequestsRequest\x12\x18\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\"Q\n" +
+	"\x19WatchJoinRequestsResponse\x124\n" +
+	"\brequests\x18\x01 \x03(\v2\x18.ahto.p2p.v1.JoinRequestR\brequests*\x88\x01\n" +
+	"\n" +
+	"DeviceKind\x12\x1b\n" +
+	"\x17DEVICE_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11DEVICE_KIND_PHONE\x10\x01\x12\x16\n" +
+	"\x12DEVICE_KIND_TABLET\x10\x02\x12\x16\n" +
+	"\x12DEVICE_KIND_LAPTOP\x10\x03\x12\x16\n" +
+	"\x12DEVICE_KIND_SERVER\x10\x042\xa7\x11\n" +
 	"\n" +
 	"P2PService\x12w\n" +
 	"\rCreateNetwork\x12!.ahto.p2p.v1.CreateNetworkRequest\x1a\".ahto.p2p.v1.CreateNetworkResponse\"\x1f\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/p2p/networks\x12\x8c\x01\n" +
@@ -2294,12 +2968,16 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\n" +
 	"PublishLog\x12\x1e.ahto.p2p.v1.PublishLogRequest\x1a\x1f.ahto.p2p.v1.PublishLogResponse\"5\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02+:\x01*\"&/v1/p2p/networks/{network}/log:publish\x12\x80\x01\n" +
 	"\n" +
-	"FinishJoin\x12\x1e.ahto.p2p.v1.FinishJoinRequest\x1a\x1f.ahto.p2p.v1.FinishJoinResponse\"1\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/p2p/networks:finish-join\x12t\n" +
+	"FinishJoin\x12\x1e.ahto.p2p.v1.FinishJoinRequest\x1a\x1f.ahto.p2p.v1.FinishJoinResponse\"1\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/p2p/networks:finish-join\x12\xa1\x01\n" +
+	"\fRevokeInvite\x12 .ahto.p2p.v1.RevokeInviteRequest\x1a!.ahto.p2p.v1.RevokeInviteResponse\"L\xc2\xf3\x18\x04\x10\x01\x18\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02::\x01*\"5/v1/p2p/networks/{network}/invites/{invite_id}:revoke\x12\x8a\x01\n" +
+	"\fLeaveNetwork\x12 .ahto.p2p.v1.LeaveNetworkRequest\x1a!.ahto.p2p.v1.LeaveNetworkResponse\"5\xc2\xf3\x18\x02\x10\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02%:\x01*\" /v1/p2p/networks/{network}:leave\x12t\n" +
 	"\fListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1f\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x90\x02\x01\x12t\n" +
 	"\aGetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\".\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x90\x02\x01\x12{\n" +
 	"\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"/\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x90\x02\x01\x12\x87\x01\n" +
 	"\n" +
-	"WatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\"6\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x83\x01\n" +
+	"WatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\"6\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x98\x01\n" +
+	"\x10ListJoinRequests\x12$.ahto.p2p.v1.ListJoinRequestsRequest\x1a%.ahto.p2p.v1.ListJoinRequestsResponse\"7\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02*\x12(/v1/p2p/networks/{network}/join-requests\x90\x02\x01\x12\xa4\x01\n" +
+	"\x11WatchJoinRequests\x12%.ahto.p2p.v1.WatchJoinRequestsRequest\x1a&.ahto.p2p.v1.WatchJoinRequestsResponse\">\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x020\x12./v1/p2p/networks/{network}/join-requests/watch0\x01\x12\x83\x01\n" +
 	"\vListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"1\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x90\x02\x01\x12\x90\x01\n" +
 	"\vGetMemberAt\x12\x1f.ahto.p2p.v1.GetMemberAtRequest\x1a .ahto.p2p.v1.GetMemberAtResponse\">\xc8\xf3\x18\a\x82\xd3\xe4\x93\x021\x12//v1/p2p/networks/{network}/members/{peer_id}/at\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
 
@@ -2315,84 +2993,110 @@ func file_ahto_p2p_v1_p2p_proto_rawDescGZIP() []byte {
 	return file_ahto_p2p_v1_p2p_proto_rawDescData
 }
 
-var file_ahto_p2p_v1_p2p_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_ahto_p2p_v1_p2p_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_ahto_p2p_v1_p2p_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_ahto_p2p_v1_p2p_proto_goTypes = []any{
-	(*ListNetworksRequest)(nil),   // 0: ahto.p2p.v1.ListNetworksRequest
-	(*ListNetworksResponse)(nil),  // 1: ahto.p2p.v1.ListNetworksResponse
-	(*Network)(nil),               // 2: ahto.p2p.v1.Network
-	(*Share)(nil),                 // 3: ahto.p2p.v1.Share
-	(*GetSelfRequest)(nil),        // 4: ahto.p2p.v1.GetSelfRequest
-	(*GetSelfResponse)(nil),       // 5: ahto.p2p.v1.GetSelfResponse
-	(*Bootstrap)(nil),             // 6: ahto.p2p.v1.Bootstrap
-	(*ListPeersRequest)(nil),      // 7: ahto.p2p.v1.ListPeersRequest
-	(*ListPeersResponse)(nil),     // 8: ahto.p2p.v1.ListPeersResponse
-	(*Peer)(nil),                  // 9: ahto.p2p.v1.Peer
-	(*WatchPeersRequest)(nil),     // 10: ahto.p2p.v1.WatchPeersRequest
-	(*WatchPeersResponse)(nil),    // 11: ahto.p2p.v1.WatchPeersResponse
-	(*ListMembersRequest)(nil),    // 12: ahto.p2p.v1.ListMembersRequest
-	(*ListMembersResponse)(nil),   // 13: ahto.p2p.v1.ListMembersResponse
-	(*Member)(nil),                // 14: ahto.p2p.v1.Member
-	(*GetMemberAtRequest)(nil),    // 15: ahto.p2p.v1.GetMemberAtRequest
-	(*GetMemberAtResponse)(nil),   // 16: ahto.p2p.v1.GetMemberAtResponse
-	(*CreateInviteRequest)(nil),   // 17: ahto.p2p.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),  // 18: ahto.p2p.v1.CreateInviteResponse
-	(*JoinNetworkRequest)(nil),    // 19: ahto.p2p.v1.JoinNetworkRequest
-	(*JoinNetworkResponse)(nil),   // 20: ahto.p2p.v1.JoinNetworkResponse
-	(*CreateNetworkRequest)(nil),  // 21: ahto.p2p.v1.CreateNetworkRequest
-	(*CreateNetworkResponse)(nil), // 22: ahto.p2p.v1.CreateNetworkResponse
-	(*AdmitMemberRequest)(nil),    // 23: ahto.p2p.v1.AdmitMemberRequest
-	(*AdmitMemberResponse)(nil),   // 24: ahto.p2p.v1.AdmitMemberResponse
-	(*PublishLogRequest)(nil),     // 25: ahto.p2p.v1.PublishLogRequest
-	(*PublishLogResponse)(nil),    // 26: ahto.p2p.v1.PublishLogResponse
-	(*PublishTarget)(nil),         // 27: ahto.p2p.v1.PublishTarget
-	(*FinishJoinRequest)(nil),     // 28: ahto.p2p.v1.FinishJoinRequest
-	(*FinishJoinResponse)(nil),    // 29: ahto.p2p.v1.FinishJoinResponse
-	(*timestamppb.Timestamp)(nil), // 30: google.protobuf.Timestamp
+	(DeviceKind)(0),                   // 0: ahto.p2p.v1.DeviceKind
+	(*ListNetworksRequest)(nil),       // 1: ahto.p2p.v1.ListNetworksRequest
+	(*ListNetworksResponse)(nil),      // 2: ahto.p2p.v1.ListNetworksResponse
+	(*Network)(nil),                   // 3: ahto.p2p.v1.Network
+	(*Share)(nil),                     // 4: ahto.p2p.v1.Share
+	(*GetSelfRequest)(nil),            // 5: ahto.p2p.v1.GetSelfRequest
+	(*GetSelfResponse)(nil),           // 6: ahto.p2p.v1.GetSelfResponse
+	(*Bootstrap)(nil),                 // 7: ahto.p2p.v1.Bootstrap
+	(*ListPeersRequest)(nil),          // 8: ahto.p2p.v1.ListPeersRequest
+	(*ListPeersResponse)(nil),         // 9: ahto.p2p.v1.ListPeersResponse
+	(*Peer)(nil),                      // 10: ahto.p2p.v1.Peer
+	(*WatchPeersRequest)(nil),         // 11: ahto.p2p.v1.WatchPeersRequest
+	(*WatchPeersResponse)(nil),        // 12: ahto.p2p.v1.WatchPeersResponse
+	(*ListMembersRequest)(nil),        // 13: ahto.p2p.v1.ListMembersRequest
+	(*ListMembersResponse)(nil),       // 14: ahto.p2p.v1.ListMembersResponse
+	(*Member)(nil),                    // 15: ahto.p2p.v1.Member
+	(*GetMemberAtRequest)(nil),        // 16: ahto.p2p.v1.GetMemberAtRequest
+	(*GetMemberAtResponse)(nil),       // 17: ahto.p2p.v1.GetMemberAtResponse
+	(*CreateInviteRequest)(nil),       // 18: ahto.p2p.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),      // 19: ahto.p2p.v1.CreateInviteResponse
+	(*JoinNetworkRequest)(nil),        // 20: ahto.p2p.v1.JoinNetworkRequest
+	(*JoinNetworkResponse)(nil),       // 21: ahto.p2p.v1.JoinNetworkResponse
+	(*CreateNetworkRequest)(nil),      // 22: ahto.p2p.v1.CreateNetworkRequest
+	(*CreateNetworkResponse)(nil),     // 23: ahto.p2p.v1.CreateNetworkResponse
+	(*AdmitMemberRequest)(nil),        // 24: ahto.p2p.v1.AdmitMemberRequest
+	(*AdmitMemberResponse)(nil),       // 25: ahto.p2p.v1.AdmitMemberResponse
+	(*PublishLogRequest)(nil),         // 26: ahto.p2p.v1.PublishLogRequest
+	(*PublishLogResponse)(nil),        // 27: ahto.p2p.v1.PublishLogResponse
+	(*PublishTarget)(nil),             // 28: ahto.p2p.v1.PublishTarget
+	(*FinishJoinRequest)(nil),         // 29: ahto.p2p.v1.FinishJoinRequest
+	(*FinishJoinResponse)(nil),        // 30: ahto.p2p.v1.FinishJoinResponse
+	(*RevokeInviteRequest)(nil),       // 31: ahto.p2p.v1.RevokeInviteRequest
+	(*RevokeInviteResponse)(nil),      // 32: ahto.p2p.v1.RevokeInviteResponse
+	(*LeaveNetworkRequest)(nil),       // 33: ahto.p2p.v1.LeaveNetworkRequest
+	(*LeaveNetworkResponse)(nil),      // 34: ahto.p2p.v1.LeaveNetworkResponse
+	(*JoinRequest)(nil),               // 35: ahto.p2p.v1.JoinRequest
+	(*ListJoinRequestsRequest)(nil),   // 36: ahto.p2p.v1.ListJoinRequestsRequest
+	(*ListJoinRequestsResponse)(nil),  // 37: ahto.p2p.v1.ListJoinRequestsResponse
+	(*WatchJoinRequestsRequest)(nil),  // 38: ahto.p2p.v1.WatchJoinRequestsRequest
+	(*WatchJoinRequestsResponse)(nil), // 39: ahto.p2p.v1.WatchJoinRequestsResponse
+	(*timestamppb.Timestamp)(nil),     // 40: google.protobuf.Timestamp
 }
 var file_ahto_p2p_v1_p2p_proto_depIdxs = []int32{
-	2,  // 0: ahto.p2p.v1.ListNetworksResponse.networks:type_name -> ahto.p2p.v1.Network
-	3,  // 1: ahto.p2p.v1.Network.shares:type_name -> ahto.p2p.v1.Share
-	6,  // 2: ahto.p2p.v1.GetSelfResponse.bootstrap:type_name -> ahto.p2p.v1.Bootstrap
-	9,  // 3: ahto.p2p.v1.ListPeersResponse.peers:type_name -> ahto.p2p.v1.Peer
-	9,  // 4: ahto.p2p.v1.WatchPeersResponse.peers:type_name -> ahto.p2p.v1.Peer
-	14, // 5: ahto.p2p.v1.ListMembersResponse.members:type_name -> ahto.p2p.v1.Member
-	30, // 6: ahto.p2p.v1.Member.expires:type_name -> google.protobuf.Timestamp
-	30, // 7: ahto.p2p.v1.GetMemberAtRequest.at:type_name -> google.protobuf.Timestamp
-	30, // 8: ahto.p2p.v1.GetMemberAtResponse.expires:type_name -> google.protobuf.Timestamp
-	30, // 9: ahto.p2p.v1.CreateInviteResponse.expires:type_name -> google.protobuf.Timestamp
-	30, // 10: ahto.p2p.v1.AdmitMemberRequest.expires:type_name -> google.protobuf.Timestamp
-	30, // 11: ahto.p2p.v1.AdmitMemberResponse.expires:type_name -> google.protobuf.Timestamp
-	30, // 12: ahto.p2p.v1.AdmitMemberResponse.grant_expires:type_name -> google.protobuf.Timestamp
-	27, // 13: ahto.p2p.v1.PublishLogResponse.targets:type_name -> ahto.p2p.v1.PublishTarget
-	21, // 14: ahto.p2p.v1.P2PService.CreateNetwork:input_type -> ahto.p2p.v1.CreateNetworkRequest
-	17, // 15: ahto.p2p.v1.P2PService.CreateInvite:input_type -> ahto.p2p.v1.CreateInviteRequest
-	19, // 16: ahto.p2p.v1.P2PService.JoinNetwork:input_type -> ahto.p2p.v1.JoinNetworkRequest
-	23, // 17: ahto.p2p.v1.P2PService.AdmitMember:input_type -> ahto.p2p.v1.AdmitMemberRequest
-	25, // 18: ahto.p2p.v1.P2PService.PublishLog:input_type -> ahto.p2p.v1.PublishLogRequest
-	28, // 19: ahto.p2p.v1.P2PService.FinishJoin:input_type -> ahto.p2p.v1.FinishJoinRequest
-	0,  // 20: ahto.p2p.v1.P2PService.ListNetworks:input_type -> ahto.p2p.v1.ListNetworksRequest
-	4,  // 21: ahto.p2p.v1.P2PService.GetSelf:input_type -> ahto.p2p.v1.GetSelfRequest
-	7,  // 22: ahto.p2p.v1.P2PService.ListPeers:input_type -> ahto.p2p.v1.ListPeersRequest
-	10, // 23: ahto.p2p.v1.P2PService.WatchPeers:input_type -> ahto.p2p.v1.WatchPeersRequest
-	12, // 24: ahto.p2p.v1.P2PService.ListMembers:input_type -> ahto.p2p.v1.ListMembersRequest
-	15, // 25: ahto.p2p.v1.P2PService.GetMemberAt:input_type -> ahto.p2p.v1.GetMemberAtRequest
-	22, // 26: ahto.p2p.v1.P2PService.CreateNetwork:output_type -> ahto.p2p.v1.CreateNetworkResponse
-	18, // 27: ahto.p2p.v1.P2PService.CreateInvite:output_type -> ahto.p2p.v1.CreateInviteResponse
-	20, // 28: ahto.p2p.v1.P2PService.JoinNetwork:output_type -> ahto.p2p.v1.JoinNetworkResponse
-	24, // 29: ahto.p2p.v1.P2PService.AdmitMember:output_type -> ahto.p2p.v1.AdmitMemberResponse
-	26, // 30: ahto.p2p.v1.P2PService.PublishLog:output_type -> ahto.p2p.v1.PublishLogResponse
-	29, // 31: ahto.p2p.v1.P2PService.FinishJoin:output_type -> ahto.p2p.v1.FinishJoinResponse
-	1,  // 32: ahto.p2p.v1.P2PService.ListNetworks:output_type -> ahto.p2p.v1.ListNetworksResponse
-	5,  // 33: ahto.p2p.v1.P2PService.GetSelf:output_type -> ahto.p2p.v1.GetSelfResponse
-	8,  // 34: ahto.p2p.v1.P2PService.ListPeers:output_type -> ahto.p2p.v1.ListPeersResponse
-	11, // 35: ahto.p2p.v1.P2PService.WatchPeers:output_type -> ahto.p2p.v1.WatchPeersResponse
-	13, // 36: ahto.p2p.v1.P2PService.ListMembers:output_type -> ahto.p2p.v1.ListMembersResponse
-	16, // 37: ahto.p2p.v1.P2PService.GetMemberAt:output_type -> ahto.p2p.v1.GetMemberAtResponse
-	26, // [26:38] is the sub-list for method output_type
-	14, // [14:26] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	3,  // 0: ahto.p2p.v1.ListNetworksResponse.networks:type_name -> ahto.p2p.v1.Network
+	4,  // 1: ahto.p2p.v1.Network.shares:type_name -> ahto.p2p.v1.Share
+	7,  // 2: ahto.p2p.v1.GetSelfResponse.bootstrap:type_name -> ahto.p2p.v1.Bootstrap
+	10, // 3: ahto.p2p.v1.ListPeersResponse.peers:type_name -> ahto.p2p.v1.Peer
+	10, // 4: ahto.p2p.v1.WatchPeersResponse.peers:type_name -> ahto.p2p.v1.Peer
+	15, // 5: ahto.p2p.v1.ListMembersResponse.members:type_name -> ahto.p2p.v1.Member
+	40, // 6: ahto.p2p.v1.Member.expires:type_name -> google.protobuf.Timestamp
+	40, // 7: ahto.p2p.v1.GetMemberAtRequest.at:type_name -> google.protobuf.Timestamp
+	40, // 8: ahto.p2p.v1.GetMemberAtResponse.expires:type_name -> google.protobuf.Timestamp
+	40, // 9: ahto.p2p.v1.CreateInviteResponse.expires:type_name -> google.protobuf.Timestamp
+	40, // 10: ahto.p2p.v1.AdmitMemberRequest.expires:type_name -> google.protobuf.Timestamp
+	40, // 11: ahto.p2p.v1.AdmitMemberResponse.expires:type_name -> google.protobuf.Timestamp
+	40, // 12: ahto.p2p.v1.AdmitMemberResponse.grant_expires:type_name -> google.protobuf.Timestamp
+	28, // 13: ahto.p2p.v1.PublishLogResponse.targets:type_name -> ahto.p2p.v1.PublishTarget
+	40, // 14: ahto.p2p.v1.RevokeInviteRequest.expires:type_name -> google.protobuf.Timestamp
+	40, // 15: ahto.p2p.v1.RevokeInviteResponse.until:type_name -> google.protobuf.Timestamp
+	0,  // 16: ahto.p2p.v1.JoinRequest.device_kind:type_name -> ahto.p2p.v1.DeviceKind
+	40, // 17: ahto.p2p.v1.JoinRequest.received:type_name -> google.protobuf.Timestamp
+	40, // 18: ahto.p2p.v1.JoinRequest.expires:type_name -> google.protobuf.Timestamp
+	35, // 19: ahto.p2p.v1.ListJoinRequestsResponse.requests:type_name -> ahto.p2p.v1.JoinRequest
+	35, // 20: ahto.p2p.v1.WatchJoinRequestsResponse.requests:type_name -> ahto.p2p.v1.JoinRequest
+	22, // 21: ahto.p2p.v1.P2PService.CreateNetwork:input_type -> ahto.p2p.v1.CreateNetworkRequest
+	18, // 22: ahto.p2p.v1.P2PService.CreateInvite:input_type -> ahto.p2p.v1.CreateInviteRequest
+	20, // 23: ahto.p2p.v1.P2PService.JoinNetwork:input_type -> ahto.p2p.v1.JoinNetworkRequest
+	24, // 24: ahto.p2p.v1.P2PService.AdmitMember:input_type -> ahto.p2p.v1.AdmitMemberRequest
+	26, // 25: ahto.p2p.v1.P2PService.PublishLog:input_type -> ahto.p2p.v1.PublishLogRequest
+	29, // 26: ahto.p2p.v1.P2PService.FinishJoin:input_type -> ahto.p2p.v1.FinishJoinRequest
+	31, // 27: ahto.p2p.v1.P2PService.RevokeInvite:input_type -> ahto.p2p.v1.RevokeInviteRequest
+	33, // 28: ahto.p2p.v1.P2PService.LeaveNetwork:input_type -> ahto.p2p.v1.LeaveNetworkRequest
+	1,  // 29: ahto.p2p.v1.P2PService.ListNetworks:input_type -> ahto.p2p.v1.ListNetworksRequest
+	5,  // 30: ahto.p2p.v1.P2PService.GetSelf:input_type -> ahto.p2p.v1.GetSelfRequest
+	8,  // 31: ahto.p2p.v1.P2PService.ListPeers:input_type -> ahto.p2p.v1.ListPeersRequest
+	11, // 32: ahto.p2p.v1.P2PService.WatchPeers:input_type -> ahto.p2p.v1.WatchPeersRequest
+	36, // 33: ahto.p2p.v1.P2PService.ListJoinRequests:input_type -> ahto.p2p.v1.ListJoinRequestsRequest
+	38, // 34: ahto.p2p.v1.P2PService.WatchJoinRequests:input_type -> ahto.p2p.v1.WatchJoinRequestsRequest
+	13, // 35: ahto.p2p.v1.P2PService.ListMembers:input_type -> ahto.p2p.v1.ListMembersRequest
+	16, // 36: ahto.p2p.v1.P2PService.GetMemberAt:input_type -> ahto.p2p.v1.GetMemberAtRequest
+	23, // 37: ahto.p2p.v1.P2PService.CreateNetwork:output_type -> ahto.p2p.v1.CreateNetworkResponse
+	19, // 38: ahto.p2p.v1.P2PService.CreateInvite:output_type -> ahto.p2p.v1.CreateInviteResponse
+	21, // 39: ahto.p2p.v1.P2PService.JoinNetwork:output_type -> ahto.p2p.v1.JoinNetworkResponse
+	25, // 40: ahto.p2p.v1.P2PService.AdmitMember:output_type -> ahto.p2p.v1.AdmitMemberResponse
+	27, // 41: ahto.p2p.v1.P2PService.PublishLog:output_type -> ahto.p2p.v1.PublishLogResponse
+	30, // 42: ahto.p2p.v1.P2PService.FinishJoin:output_type -> ahto.p2p.v1.FinishJoinResponse
+	32, // 43: ahto.p2p.v1.P2PService.RevokeInvite:output_type -> ahto.p2p.v1.RevokeInviteResponse
+	34, // 44: ahto.p2p.v1.P2PService.LeaveNetwork:output_type -> ahto.p2p.v1.LeaveNetworkResponse
+	2,  // 45: ahto.p2p.v1.P2PService.ListNetworks:output_type -> ahto.p2p.v1.ListNetworksResponse
+	6,  // 46: ahto.p2p.v1.P2PService.GetSelf:output_type -> ahto.p2p.v1.GetSelfResponse
+	9,  // 47: ahto.p2p.v1.P2PService.ListPeers:output_type -> ahto.p2p.v1.ListPeersResponse
+	12, // 48: ahto.p2p.v1.P2PService.WatchPeers:output_type -> ahto.p2p.v1.WatchPeersResponse
+	37, // 49: ahto.p2p.v1.P2PService.ListJoinRequests:output_type -> ahto.p2p.v1.ListJoinRequestsResponse
+	39, // 50: ahto.p2p.v1.P2PService.WatchJoinRequests:output_type -> ahto.p2p.v1.WatchJoinRequestsResponse
+	14, // 51: ahto.p2p.v1.P2PService.ListMembers:output_type -> ahto.p2p.v1.ListMembersResponse
+	17, // 52: ahto.p2p.v1.P2PService.GetMemberAt:output_type -> ahto.p2p.v1.GetMemberAtResponse
+	37, // [37:53] is the sub-list for method output_type
+	21, // [21:37] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_ahto_p2p_v1_p2p_proto_init() }
@@ -2405,13 +3109,14 @@ func file_ahto_p2p_v1_p2p_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_p2p_v1_p2p_proto_rawDesc), len(file_ahto_p2p_v1_p2p_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   30,
+			NumEnums:      1,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_ahto_p2p_v1_p2p_proto_goTypes,
 		DependencyIndexes: file_ahto_p2p_v1_p2p_proto_depIdxs,
+		EnumInfos:         file_ahto_p2p_v1_p2p_proto_enumTypes,
 		MessageInfos:      file_ahto_p2p_v1_p2p_proto_msgTypes,
 	}.Build()
 	File_ahto_p2p_v1_p2p_proto = out.File

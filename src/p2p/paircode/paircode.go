@@ -88,6 +88,10 @@ type Transcript struct {
 	Commit       []byte
 	Nj           []byte
 	Na           []byte
+	// SigningKey is the joiner's answer key as it sent it (RFC 0052: a P-256 key, 65 bytes,
+	// X9.63 uncompressed), empty for a device that sends none. It is the tenth field, so the
+	// person who compares the code has compared the key.
+	SigningKey []byte
 }
 
 // appendField appends a 4-byte big-endian length and then the field.
@@ -96,7 +100,7 @@ func appendField[T string | []byte](dst []byte, f T) []byte {
 	return append(dst, f...)
 }
 
-// appendFields appends the nine fields in the RFC's order.
+// appendFields appends the ten fields in the RFC's order.
 func (t *Transcript) appendFields(dst []byte) []byte {
 	dst = appendField(dst, t.Network)
 	dst = appendField(dst, t.InviteID)
@@ -106,14 +110,16 @@ func (t *Transcript) appendFields(dst []byte) []byte {
 	dst = appendField(dst, t.DeviceKind)
 	dst = appendField(dst, t.Commit)
 	dst = appendField(dst, t.Nj)
-	return appendField(dst, t.Na)
+	dst = appendField(dst, t.Na)
+	return appendField(dst, t.SigningKey)
 }
 
-// Hash is T = SHA-256(Domain || the nine length-prefixed fields). The message is built in
-// a stack buffer (512 bytes holds a typical one) and hashed once, so a normal pairing
+// Hash is T = SHA-256(Domain || the ten length-prefixed fields, the last the signing key, which
+// is empty for a device that sends none). The message is built in
+// a stack buffer (640 bytes holds a typical one) and hashed once, so a normal pairing
 // allocates nothing.
 func (t *Transcript) Hash() [sha256.Size]byte {
-	var arr [512]byte
+	var arr [640]byte
 	return sha256.Sum256(t.appendFields(append(arr[:0], Domain...)))
 }
 
@@ -153,4 +159,17 @@ func PeerTail(id string) string {
 		return id
 	}
 	return id[len(id)-TailLen:]
+}
+
+// ProofDomain starts the message a phone signs to prove it holds its answer key (RFC 0052).
+const ProofDomain = "ahto-phone-pair-v1"
+
+// ProofMessage is what the proof of possession covers: the network id, the joiner's member peer
+// id (binary form) and the invite id, each as a 4-byte big-endian length and the field. The
+// signature is over SHA-256(ProofDomain || ProofMessage), r || s with the low s.
+func ProofMessage(network string, joiner []byte, inviteID string) []byte {
+	dst := make([]byte, 0, 12+len(network)+len(joiner)+len(inviteID))
+	dst = appendField(dst, network)
+	dst = appendField(dst, joiner)
+	return appendField(dst, inviteID)
 }

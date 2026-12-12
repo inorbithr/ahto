@@ -371,6 +371,11 @@ pub struct AdmitMemberRequest {
     /// How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
     #[prost(int64, tag="8")]
     pub grant_ttl_seconds: i64,
+    /// The phone's answer key the admin saw in the join request (RFC 0052), X9.63 uncompressed,
+    /// base64url. Optional. AdmitMember refuses with reason signing_key_changed when the pending
+    /// request of peer_id now holds another key, or none.
+    #[prost(string, tag="9")]
+    pub signing_key: ::prost::alloc::string::String,
 }
 /// AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -459,6 +464,157 @@ pub struct FinishJoinResponse {
     /// Always true: the gateway starts the network at its next restart.
     #[prost(bool, tag="3")]
     pub restart_required: bool,
+}
+/// RevokeInviteRequest is the input of RevokeInvite.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeInviteRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The invite id JoinNetwork returned (InviteId).
+    #[prost(string, tag="2")]
+    pub invite_id: ::prost::alloc::string::String,
+    /// The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
+    /// or later than 168 hours from now, it is 168 hours from now.
+    #[prost(message, optional, tag="3")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// RevokeInviteResponse is the output of RevokeInvite.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeInviteResponse {
+    /// The join requests waiting under the invite that the revoke dropped.
+    #[prost(uint32, tag="1")]
+    pub pending_dropped: u32,
+    /// When the node forgets the revoked id.
+    #[prost(message, optional, tag="2")]
+    pub until: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveNetworkRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This node's peer ID in the network (GetSelf, ListNetworks): a mistyped call must not
+    /// delete another network.
+    #[prost(string, tag="2")]
+    pub confirm_peer_id: ::prost::alloc::string::String,
+    /// Leave although this node holds the network's CA key. Needs confirm_ca_fingerprint.
+    #[prost(bool, tag="3")]
+    pub force: bool,
+    /// The network's fingerprint (the log's, `ahto p2p status`), for force.
+    #[prost(string, tag="4")]
+    pub confirm_ca_fingerprint: ::prost::alloc::string::String,
+}
+/// LeaveNetworkResponse is the output of LeaveNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveNetworkResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The files deleted.
+    #[prost(uint32, tag="2")]
+    pub files_removed: u32,
+    /// True when the node could not be stopped without a restart; the files are then kept.
+    #[prost(bool, tag="3")]
+    pub restart_required: bool,
+}
+/// JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
+/// invite_id, compare_code and the times is chosen by the device: show name as untrusted text.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinRequest {
+    /// The device's peer ID, from its authenticated connection. AdmitMember takes it.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The name the device chose: at most 64 bytes, NFC, no control or format characters. Untrusted.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// What the device says it is.
+    #[prost(enumeration="DeviceKind", tag="3")]
+    pub device_kind: i32,
+    /// The id of the invite the device holds. AdmitMember takes it as invite_id.
+    #[prost(string, tag="4")]
+    pub invite_id: ::prost::alloc::string::String,
+    /// Six digits, bound to every other field. The admin compares them with the device's screen.
+    #[prost(string, tag="5")]
+    pub compare_code: ::prost::alloc::string::String,
+    /// When the request arrived.
+    #[prost(message, optional, tag="6")]
+    pub received: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
+    #[prost(message, optional, tag="7")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    /// The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
+    /// a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
+    #[prost(string, tag="8")]
+    pub signing_key: ::prost::alloc::string::String,
+    /// The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
+    #[prost(string, tag="9")]
+    pub key_id: ::prost::alloc::string::String,
+}
+/// ListJoinRequestsRequest is the input of ListJoinRequests.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListJoinRequestsRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+}
+/// ListJoinRequestsResponse is the output of ListJoinRequests.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListJoinRequestsResponse {
+    /// The waiting requests, oldest first.
+    #[prost(message, repeated, tag="1")]
+    pub requests: ::prost::alloc::vec::Vec<JoinRequest>,
+}
+/// WatchJoinRequestsRequest is the input of WatchJoinRequests.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchJoinRequestsRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+}
+/// WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WatchJoinRequestsResponse {
+    /// The waiting requests, oldest first. A client replaces what it has.
+    #[prost(message, repeated, tag="1")]
+    pub requests: ::prost::alloc::vec::Vec<JoinRequest>,
+}
+/// DeviceKind is what a joining device says it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum DeviceKind {
+    Unspecified = 0,
+    Phone = 1,
+    Tablet = 2,
+    Laptop = 3,
+    Server = 4,
+}
+impl DeviceKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "DEVICE_KIND_UNSPECIFIED",
+            Self::Phone => "DEVICE_KIND_PHONE",
+            Self::Tablet => "DEVICE_KIND_TABLET",
+            Self::Laptop => "DEVICE_KIND_LAPTOP",
+            Self::Server => "DEVICE_KIND_SERVER",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "DEVICE_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "DEVICE_KIND_PHONE" => Some(Self::Phone),
+            "DEVICE_KIND_TABLET" => Some(Self::Tablet),
+            "DEVICE_KIND_LAPTOP" => Some(Self::Laptop),
+            "DEVICE_KIND_SERVER" => Some(Self::Server),
+            _ => None,
+        }
+    }
 }
 include!("ahto.p2p.v1.tonic.rs");
 // @@protoc_insertion_point(module)
