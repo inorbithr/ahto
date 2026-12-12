@@ -48,7 +48,6 @@ import {
   type GetActivityResponse,
   StreamActivityResponseSchema,
   GetUpkeepResponseSchema,
-  ListAuthorsResponseSchema,
   ListFileStatsResponseSchema,
   type ListFileStatsResponse,
   StreamFileStatsResponseSchema,
@@ -59,7 +58,6 @@ import {
   SearchResponseSchema,
   type SearchResponse,
   type GetUpkeepResponse,
-  type ListAuthorsResponse,
   type RunQueryResponse,
   type ActivityBucket,
   type FindFilesResponse,
@@ -98,7 +96,7 @@ export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/sou
 export { SearchKind };
 export type { BlameCommit, BlameHunk } from "./gen/ahto/source/v1/source_pb.ts";
 export type { GetBlameResponse, GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
-export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
+export type { GetUpkeepResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 export type { Review, ReviewComment, ReviewMessage, Reviewer } from "./gen/ahto/source/v1/source_pb.ts";
 
@@ -130,6 +128,25 @@ const once = <T,>(key: string, load: () => Promise<T>): Promise<T> =>
 
 const immutable = <D extends DescMessage>(schema: D, path: string): Promise<MessageShape<D>> =>
   once(path, async () => parse(schema, await call<JsonValue>(path)));
+
+/** An answer kept as the gateway sent it, read from the JSON with no schema copy (study 0073, PR 7). For a long list
+ *  that the page only reads to build its own rows (ListAuthors: up to 7 MB for the Linux kernel): `parse` walks the
+ *  whole tree again and allocates a message per row, about four times what `JSON.parse` cost. The reader of such an
+ *  answer takes the protobuf JSON as it is: int64 as a string, a timestamp as RFC 3339 (`jsonTimestampMs`), an unset
+ *  field absent or at its default. */
+const plain = <T,>(path: string): Promise<T> => once(path, () => call<T>(path));
+
+/** ListAuthors' answer as the gateway sends it; see `plain`. */
+export type AuthorsAnswer = { authors?: OwnerJson[]; total?: string | number };
+/** An Owner (source.proto) in protobuf JSON, the fields `peopleFrom` reads. */
+export type OwnerJson = {
+  name?: string;
+  email?: string;
+  commits?: string | number;
+  firstTime?: string;
+  lastTime?: string;
+  profile?: { forge?: string; login?: string; url?: string; bot?: boolean };
+};
 
 /** How many answers are kept; for tests and the developer's curiosity. */
 export const keptCount = () => kept.size + refs.size + (repositories ? 1 : 0);
@@ -418,9 +435,8 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
 /** Everyone whose commits change `path` along the history of `commit`, the most commits first; with `since`
  *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out.
  *  With `limit` only that many come back, and `total` still counts them all (0 or none: every author). */
-export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number, limit?: number): Promise<ListAuthorsResponse> =>
-  immutable(
-    ListAuthorsResponseSchema,
+export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number, limit?: number): Promise<AuthorsAnswer> =>
+  plain<AuthorsAnswer>(
     address("authors", {
       repo,
       commit,
