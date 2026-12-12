@@ -26,6 +26,7 @@ import {
 import { cn } from "@inorbithr/ui/frame/cn";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -129,13 +130,13 @@ import {
   sourceGeneration,
   subscribeSource,
 } from "../source.ts";
-import { SearchDialog } from "./search.tsx";
 import { useRepos, useSourceLoad } from "./code.tsx";
 import {
   Kv,
   LakeDot,
   RepoMenu,
   RightPanel,
+  SearchDialog,
   Sec,
   Shell,
   shortName,
@@ -2325,10 +2326,9 @@ export function LakeShell({
         add ? (
           <AddRepositoryDialog key={add.source} start={add.source} />
         ) : keys.finding ? (
-          <SearchDialog
-            scope={{ pages: [...rail, ...foot] }}
-            onClose={keys.close}
-          />
+          <Suspense fallback={null}>
+            <SearchDialog scope={{ pages: [...rail, ...foot] }} onClose={keys.close} />
+          </Suspense>
         ) : null
       }
       mainClass={mainClass}
