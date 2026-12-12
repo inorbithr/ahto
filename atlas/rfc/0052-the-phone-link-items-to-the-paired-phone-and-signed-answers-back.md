@@ -58,6 +58,19 @@ The phone reaches the Mac through the network's own relay when the phone is on m
    measurements.
 10. One row per answer in the existing audit export (`ExportAuditEvents`), without any text?
     Recommendation: yes, and the terminal app keeps its own Inspector row.
+11. The terminal app's own design (its RFC 0008) leaves an agent's permission prompt out of its
+    version 1, because Ahto never answered an allow and the hook timeout behaviour was not
+    confirmed. This RFC carries `allow_once` for a prompt because the owner asked for it. Confirm
+    that an allow may be signed on the phone at all, and that it stays off until the hook
+    timeout is measured? Recommendation: yes to both: the code exists in the wire, the terminal
+    app's switch for it defaults off, and step 7 measures the hook first.
+12. An allow is offered on the phone only when the screen shows the whole tool input, unmasked
+    and untruncated (security read 2026-12-12, finding 1); otherwise the prompt shows `deny` and
+    `open_on_mac` only. Accept that a long or secret-bearing command cannot be allowed from the
+    phone? Recommendation: yes; the signed text is what the person read.
+13. May a second paired phone revoke the first (a signed `revoke_device`, lowering trust only), so
+    a lost phone can be cut off when the owner is away from the Mac? Recommendation: yes, later
+    (needs the passkey or a second Secure Enclave answer; deny-direction only).
 
 ## Asked (owner, 2026-12-12)
 
@@ -185,10 +198,41 @@ chip.
 | `nonce` | 16 random bytes, base64url | single use |
 | `op` | the operation id: hash of the other fields in RFC 0049's way | a signer recomputes it and never signs an id it was handed |
 
+**Canonical form, exactly.** The phone builds the bytes and signs them; the verifier checks the
+signature over the `signed` bytes as received and only then parses them. It never re-serialises
+and compares. The parser refuses: a key not in byte order, any space or newline outside strings,
+a duplicate or an unknown key, a number that is not a plain base-10 integer (no sign, fraction,
+exponent or leading zero; times are Unix milliseconds below 2^53), a string with a control
+character, an unpaired surrogate or an escape other than `\"`, `\\` and `\uXXXX` for controls
+(text is NFC, identifiers are ASCII), and a `v` it does not know. `item`, `hash`, `net`, `node`,
+`aud` and `code` are ASCII only. Test vectors with the bad cases go in step 3 and in the app.
+`op` is SHA-256 (hex) of the canonical message with `op` removed (RFC 0049's way: the id is a
+content hash), so no field can change without changing `op`; the app recomputes it from the
+fields and refuses a mismatch.
+
+**What the person read is what is hashed.** `hash` is SHA-256 of `canonical`, and `canonical` is
+the exact rendering the phone draws (the masked, truncated text with control and bidirectional
+characters shown escaped): the phone renders from `canonical` and from nothing else, and
+recomputes the hash itself. `sections` is not a second text: it is derived from `canonical` on the
+phone, or dropped. The terminal app builds `canonical` and its hash, so a gateway that shows the
+phone other text breaks the hash at the app. For a permission prompt `request_hash` is the hash of
+the real tool name and input; the phone cannot recompute it (it shows a rendering), so it only
+copies it, and it binds the answer to one call, not to the display. Therefore an allow is offered
+only when `canonical` is the whole input, unmasked and untruncated (question 12).
+`allow_once` also needs an item id of at least 128 random bits, so a stolen phone cannot sign
+ahead for a prompt that does not exist yet.
+
 The signature is `r || s` (64 bytes, low `s`) over `DomainDigest("ahto-phone-answer-v1", message)`:
-the phone hashes domain and message with SHA-256 and signs that digest, exactly what
-`SignDomain`/`VerifyDomain` do, so there is one signature check (`VerifyKey`) and a signature made
-for the log, for a sign-in or for RFC 0050 cannot pass as a phone answer, nor the reverse. The key
+the phone hashes domain and message with SHA-256 and signs that digest, the form
+`SignDomain`/`VerifyDomain` check, so there is one signature check (`VerifyKey`) and a signature
+made for the log, for a sign-in or for RFC 0050 cannot pass as a phone answer, nor the reverse.
+Two reads on the code (2026-12-12): `VerifyKey` accepts either form of `s` (`logv2.go:431`, the
+log enforces low `s` elsewhere), so the low-`s` rule is the verifier's own check here, not
+something `VerifyDomain` gives; and the Secure Enclave returns DER, so the phone converts to
+`r || s` and normalises `s` to the low form before it sends. `DomainDigest` has no separator
+after the domain; the domains in the tree today (`ahto-partial-cred`, `ahto-ceremony-cred`,
+`ahto/node-stats/v1\n`, `ahto.debug.intake.v1`, the sign-in context) are none a prefix of
+another, and a test in step 1 keeps it so: no domain may be a prefix of another. The key
 is held in `KeyV2` form (`0x02` + the 65 byte X9.63 point).
 
 **The pin.** The phone's answer key travels in the join request (RFC 0051 section 7): the
@@ -197,7 +241,14 @@ joiner's `JoinNetworkRequest.signing_key` and the wire message of the `join` str
 and `JoinRequest.key_id` show it to the admin. Because the key must be what the person sees, the
 compare code `T` of RFC 0051 section 7 (3) gets `signing_key` as one more length-prefixed field:
 the person who compares the six digits has compared the key too, and a node that forwards the
-announce cannot swap it. At the Admit click the terminal app pins (peer id, key id, key) in its
+announce cannot swap it. The gateway computes `T` and the key id, and
+the app cannot trust the gateway, so the control the app relies on is the key id it computes itself
+from the key bytes (its `key_id`, 32 hex characters), shown in its own Admit dialog and compared
+with the key id on the phone's screen; `T` is the second check. The join message also carries a
+proof of possession: a signature by the answer key, domain `ahto-phone-pair-v1`, over the network
+id, the member peer id and the invite id, so a key that the phone does not hold, or a public key
+copied from elsewhere, is refused at the gateway and again by the app before the pin. The app
+refuses to pin a key already pinned to another peer id. At the Admit click the terminal app pins (peer id, key id, key) in its
 own file and calls `AdmitMember` with the same `signing_key`; the gateway refuses it with
 `signing_key_changed` if the pending request now holds another key (a re-announce in the gap). The
 pin lives only on the Mac, in the terminal app, which is the trust root: a gateway that was
@@ -213,18 +264,28 @@ is low; `aud`, `net` and `node` are this install, this network and this gateway;
 and is open; `hash` equals the item's current hash; the code is allowed for the kind and for the
 item's `answers`; `signed_at` is within 2 minutes of the Mac's clock and `expires_at` is not past
 and not after `signed_at` plus the limit of question 6 and not after the item's deadline; the nonce
-was not used by this key; `op` equals the id the app computes. Then it acts once, through the same
+was not used by this key (a nonce is kept until `expires_at` plus 2 minutes, the clock skew, and in
+the pin file so a restart does not forget it; when the set is full the answer is refused, never the
+oldest nonce dropped); `op` equals the id the app computes. Then it acts once, through the same
 function the Mac's own button calls; the first valid answer closes the item everywhere.
 
 **What the gateway checks (cheap, before the app sees it):** the stream's peer is a live member
 with a role of `client` or higher (the same policy the gater uses, asked once per frame through
-`peerconn.Wrap`'s check), the item id is one the app has published and not resolved, the frame is
-at most 128 KiB, and the peer has not exceeded 10 answers per second (burst 20) or 4 detail
-requests per second. It does not verify the signature, hash the message or keep a nonce set.
+`peerconn.Wrap`'s check) **and is on the paired list**: the app sends the peer ids it has pinned
+(ids only, no keys) in `PublishItems.paired_peers`, and a member that is not on it gets its stream
+reset before any item line or detail is sent. Without this every member of a shared network, such
+as another person's phone, could open the stream and read item lines and details. An empty list
+serves nobody. The item id is one the app has published and not resolved; frames from the phone are
+at most 1 KiB (`hello`, `detail_get`, `ping`) or 72 KiB (`answer`), from the Mac at most 128 KiB;
+the peer has not exceeded 10 answers per second (burst 20) or 4 detail requests per second; and the
+gateway holds at most 2 phone streams per peer (the redial) and 16 in all, the rest reset. Across all
+peers the app-bound queue holds at most 64 answer frames (8 MiB at the cap); when full the new frame
+is refused with a result `busy`, never queued without bound, and no item has more than 4 answers
+waiting. It does not verify the signature, hash the message or keep a nonce set.
 
 **Single use and idempotent retry.** The nonce is single use per key at the app. A retry of the
 same frame (the phone resends after a relay cut) is not a replay: the gateway keeps
-`answer_id` (the `op`) to result for the answer's life plus 60 seconds and, for a repeat, sends
+(peer id, `answer_id`) (the `op`) to result for the answer's life plus 60 seconds and, for a repeat, sends
 the stored result without telling the app again. The app still refuses a changed answer with the
 same nonce.
 
@@ -240,8 +301,15 @@ same nonce.
 | Revoke | the Mac's Revoke button removes the pin at once (the next answer is `unknown_device`); no network is needed; `ahto p2p revoke` removes the member in the log, the gater closes its connections and the relay drops its circuits (RFC 0008); the gateway then sends `PhonePeerChanged{REVOKED}` and the app unpins as well | an answer already verified cannot be undone; the log revoke reaches other nodes as the log is published |
 | A leaked invite or a swapped key at pairing | the compare code covers peer, name, device kind and the key; the Admit click is a person looking at a key id; the gateway's `signing_key_changed` | an admin who clicks without comparing is not defended (RFC 0051) |
 | A flood of answers by a member | the per-peer rate above; one valid answer closes an item | a hostile member costs the gateway a decode per frame, bounded by the rate |
-| The phone's clock is wrong | the hello carries the server time; the phone offsets by it; the app refuses `clock` beyond 2 minutes | an answer refused, never an answer wrongly accepted |
+| The phone's clock is wrong, or a gateway lies in the hello's `node_time` | the hello carries the server time; the phone offsets by it; the app refuses `clock` beyond 2 minutes of its own clock, so a lied offset only gets answers refused; the phone takes `node` from the authenticated remote peer id of the stream, never from the hello | an answer refused, never an answer wrongly accepted |
 | A pin that never expires | revoke is the control; the Phones card shows "last answered" | a lost phone nobody revoked (question for the owner's habits, not a protocol) |
+
+Table bounds in memory (finding 6 below): at most 256 items of 1 KiB (256 KiB); cached details at
+most 4 MiB in all (the oldest drop and are asked for again); results 1024 at about 100 bytes; the
+answer queue 8 MiB; 16 streams, each with one pooled 128 KiB read buffer (2 MiB). Worst case about
+15 MiB per gateway; the soak reports the real figure. The phone treats a result from the gateway as
+information only: the gateway can say "accepted" falsely, so the Mac's state is the truth and the
+terminal app's next item update closes the item on the phone.
 
 ## What ahto stores, and for how long
 
@@ -296,10 +364,10 @@ terminal app is always the client):
 
 | Kind | Name | Request fields | Response fields |
 | --- | --- | --- | --- |
-| rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string) | `accepted_seq`, `phones_reached` (uint32) |
+| rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string), `paired_peers` (repeated peer id: the only phones served) | `accepted_seq`, `phones_reached` (uint32) |
 | rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `DISCONNECTED` / `REVOKED`, `relayed`) |
 | rpc | `PublishDetail(PublishDetailRequest) returns (PublishDetailResponse)` | `request_id`, `item_id`, `detail` (`PhoneDetail`) or `refused` (reason) | empty |
-| rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_ACCEPTED` / `PHONE_ANSWER_REFUSED`, `reason` (snake case: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `off`, ...) | empty |
+| rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_ACCEPTED` / `PHONE_ANSWER_REFUSED`, `reason` (snake case: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `busy`, `off`, ...) | empty |
 | rpc | `ListPhones(ListPhonesRequest) returns (ListPhonesResponse)`, no side effects | `network` | repeated `PhonePeer`: `peer_id`, `name`, `device_kind`, `connected`, `relayed`, `rtt`, `last_seen` |
 
 | Message | Fields |
@@ -313,7 +381,7 @@ terminal app is always the client):
 
 | Kind | Name | What changes |
 | --- | --- | --- |
-| field | `JoinNetworkRequest.signing_key` | the phone's answer key (X9.63, base64url); empty for a node that is not a phone |
+| field | `JoinNetworkRequest.signing_key`, `.signing_proof` | the phone's answer key (X9.63, base64url) and its proof of possession (domain `ahto-phone-pair-v1`); empty for a node that is not a phone |
 | field | `JoinRequest.signing_key`, `JoinRequest.key_id` | what `ListJoinRequests` and `WatchJoinRequests` show the admin; `key_id` is the first 32 hex characters of SHA-256 of the key bytes (the app's existing definition) |
 | wire | first message of the `join` stream | gains `signing_key`; the compare code `T` gains it as a length-prefixed field |
 | field | `AdmitMemberRequest.signing_key` | optional echo of the key the admin saw; refused with reason `signing_key_changed` if it differs from the pending request |
@@ -410,7 +478,7 @@ its own setting off. Order is the order of dependence.
    (the phone stream does not exist yet; the test registers a test handler under the phone
    protocol name). Tests: three in-process hosts: the phone protocol crosses a circuit, an
    unlisted protocol fails with `ErrLimitedConn`, the existing members test is unchanged, the
-   handler sees `Limited`. Security read: only the listed protocols cross; nothing else changes.
+   handler sees `Limited`, and no signing domain in the tree is a prefix of another. Security read: only the listed protocols cross; nothing else changes.
    Proof: `BenchmarkAuthorizeV2` and the existing p2p benches unchanged.
 2. **The hub and the loopback service.** `phonelink.proto`, `PhoneLinkService`, the item table
    and fan-out, `p2p.phone.enabled`. Tests: a fake phone stream in process, publish, resolve,
@@ -426,7 +494,7 @@ its own setting off. Order is the order of dependence.
 4. **Pairing carries the key.** `signing_key` in the join request, the wire message, the compare
    code `T`, `JoinRequest.signing_key` and `key_id`, `AdmitMemberRequest.signing_key` with
    `signing_key_changed`. Needs RFC 0051 step 6. Until then the manual flow works with the app
-   alone. Tests: the key is in `T` (a swapped key changes the code), a re-announce with another key,
+   alone. Tests: the proof of possession, the key is in `T` (a swapped key changes the code), a re-announce with another key,
    a malformed key refused. Security read: the code transcript with the key, the no-restart
    requirement.
 5. **Revoke and peer events.** `PhonePeerChanged`, `ListPhones`, the audit row per answer
@@ -475,6 +543,25 @@ Read for a design, not a diff; the code PRs each carry their own.
 | 7 | The phone protocol on a circuit opens a relay path for a member to flood a Mac | per-peer rate, the relay's per-peer circuit limits (RFC 0051 L1 stays open and is not made worse), frames capped at 128 KiB |
 | 8 | Customer data in logs | rows carry no text; the audit row has ids, code and status only |
 
+### Security read 2026-12-12 (a fresh reader's pass on this document)
+
+| # | Finding | Severity | Resolution |
+| --- | --- | --- | --- |
+| 1 | The phone signed a hash over `canonical` but drew `sections`, and for a prompt the hash covered the unmasked input the phone cannot see: a gateway could show other text with the true hash and the app would accept | high | the phone draws only from `canonical`, the hash is over that rendering, an allow only for a whole unmasked input (text above, question 12) |
+| 2 | Any live `client` member could open the phone stream and read item lines and details, and send answers | high | the gateway serves only the app's paired list of peer ids (text above) |
+| 3 | The pin came through the gateway: with a compromised gateway at pairing the key and `T` could both be forged | medium | the app computes the key id itself, the dialog compares it with the phone's screen; proof of possession at join; `T` is the second check |
+| 4 | The text said `VerifyDomain` gives low `s`; it does not (`VerifyKey` accepts either `s`); DER versus `r || s` | medium | stated as the verifier's own check and the phone's conversion (text above) |
+| 5 | Canonical JSON had no parsing rules (key order, numbers, unicode, duplicates) and `op` was undefined | medium | exact rules and `op` as a content hash, vectors in the tests (text above) |
+| 6 | Unbounded queues and per-frame sizes; stream count per peer; answer cache keyed by `answer_id` alone | medium | caps, `busy`, (peer, `answer_id`) key (text above) |
+| 7 | Nonce kept only to `expires_at`, lost on restart, or dropped when full | low | until `expires_at` plus skew, in the pin file, full means refuse |
+| 8 | An allow with no human: the key policy (biometry each use) cannot be verified by the app, and a software key looks the same as a Secure Enclave key | medium | owner question 12 limits what an allow can be; an attestation check at pairing is a follow-up, not a v1 promise; the compare of key ids is the control |
+| 9 | Item ids guessable would let a stolen phone sign ahead | low | 128 random bits for a prompt |
+| 10 | This RFC carries an allow while the terminal app's own RFC 0008 leaves it out of v1 | medium | owner question 11 |
+| 11 | A stolen phone can be revoked only on the Mac | low | owner question 13 |
+| 12 | Phone's `aud`, `net`, `node` are told by the hello | low | `node` from the authenticated peer; the app checks the other two against itself; a wrong value only gets the answer refused |
+| 13 | Relay path (member allowlist, the 9 minute redial under the 10 minute cap) | low, no new exposure found | the relay sees metadata only (circuit, bytes); the redial window has two streams for the same peer, capped at 2 per peer; the circuit is end-to-end secured, so the relay cannot read or alter frames |
+| 14 | Privacy of item text on the wire and at rest | low | masked lines cross the relay inside the end-to-end secured circuit; gateway memory only, never a log, metric or event; the phone keeps nothing past an item's life (still to confirm) |
+
 Not proven: nothing in this RFC ran. The latency numbers are expectations; carrier behaviour,
 iOS background and wake timing, and the redial time at the 10 minute cut are for step 7. Whether the
 protocol's `Limited` check on the inbound side matches what go-libp2p v0.52.0 does with limited
@@ -489,3 +576,4 @@ Pending the owner's answers at the top. Nothing is built.
 - 2026-12-12: proposed. Facts read on origin/main head 6c19ee91 (the relay step of RFC 0051 is
   merged), the terminal app's design document and core stand-in (read only), RFC 0050 step 5 and
   RFC 0049 on main.
+- 2026-12-12: security read by a fresh reader: findings and fixes in the table above; owner questions 11 to 13 added.
