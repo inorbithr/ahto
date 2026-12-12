@@ -1203,3 +1203,14 @@ Pending the owner's answers at the top. Nothing is built.
   the pre-move code opens here and re-encodes to the same bytes. Its imports are the standard
   library, `src/p2p` and the libp2p peer and crypto types `src/p2p` already uses; no `cli`, no
   DuckDB, `CGO_ENABLED=0` builds it. The phone side drops its copy and imports this package.
+- 2026-12-12: step 1 follow-up, `p2p.nat.reachability: auto|private|public` (default auto, unchanged).
+  Gap: AutoRelay reserves only after AutoNAT reports Private (`relayClientOption`, go-libp2p
+  AutoRelay), and a Mac whose only peer is the relay may stay at Unknown, so the phone has nothing
+  to dial. `private` passes `libp2p.ForceReachabilityPrivate`, `public` passes
+  `ForceReachabilityPublic`, at node start only. `relay_service: always` is left on its own start
+  path: it starts the hop with no reachability check, so the setting does not change it (with
+  `relay_service: true`, `public` makes libp2p start the hop at once). Cost of a wrong value:
+  `public` behind NAT, no reservation and unreachable; `private` on a reachable node, relayed
+  where direct works (the detour and relay load of section 3; only loopback numbers exist, from step 1:
+  RTT p50 direct 24-90 us versus relayed 50-290 us; none on a real network yet). `public` with
+  `relay_service: true` and no `member_session` is refused at validation, like `always`.
