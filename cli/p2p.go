@@ -94,17 +94,26 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 	}, nil
 }
 
+// reloadSettings reads the settings again; ok is false when ctx holds no way to.
+func reloadSettings(ctx context.Context) (cfg Settings, ok bool, err error) {
+	reload, ok := config.FromContext[Reload[Settings]](ctx)
+	if !ok || reload == nil {
+		return cfg, false, nil
+	}
+	cfg, err = reload(ctx)
+	return cfg, true, err
+}
+
 // reloadPeers reads the config again and gives each node its network's new peer list, and
 // every network its new share list. A config that does not load leaves the old lists in
 // place; a network no longer in it keeps its old peer list until the next restart and
 // shares nothing from now on.
 func reloadPeers(ctx context.Context, nodes []*p2p.Node, shares *p2p.Shares, running []p2p.Network) {
-	reload, ok := config.FromContext[Reload[Settings]](ctx)
-	if !ok || reload == nil {
+	cfg, ok, err := reloadSettings(ctx)
+	if !ok {
 		log.Warn().Msg("p2p: SIGHUP, but this command cannot reload its config")
 		return
 	}
-	cfg, err := reload(ctx)
 	if err != nil {
 		log.Error().Err(err).Msg("p2p: SIGHUP: the config does not load; the peer lists are unchanged")
 		return

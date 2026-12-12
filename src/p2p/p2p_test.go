@@ -23,7 +23,7 @@ func off() *bool { f := false; return &f }
 
 // testSettings is a node in its own directory that listens on loopback only, with NAT
 // help off so nothing leaves the machine.
-func testSettings(t *testing.T, mode string) Settings {
+func testSettings(t testing.TB, mode string) Settings {
 	t.Helper()
 	s := Settings{Enabled: true, Mode: mode, Dir: t.TempDir(), NAT: NAT{PortMap: off(), AutoNAT: off(), HolePunching: off()}}
 	if mode == ModeServer {
@@ -33,7 +33,7 @@ func testSettings(t *testing.T, mode string) Settings {
 	return s
 }
 
-func keyFor(t *testing.T, s Settings) peer.ID {
+func keyFor(t testing.TB, s Settings) peer.ID {
 	t.Helper()
 	_, id, err := LoadKey(s.KeyPath(Network{ID: "acme", KeyFile: "acme.key"}), true)
 	if err != nil {
@@ -42,7 +42,7 @@ func keyFor(t *testing.T, s Settings) peer.ID {
 	return id
 }
 
-func start(t *testing.T, s Settings, n Network) *Node {
+func start(t testing.TB, s Settings, n Network) *Node {
 	t.Helper()
 	s.Networks = []Network{n}
 	s.SetDefaults()

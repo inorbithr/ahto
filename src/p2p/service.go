@@ -48,6 +48,9 @@ type Ops struct {
 	Admit   func(context.Context, *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error)
 	Publish func(context.Context, *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error)
 	Finish  func(context.Context, *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error)
+	// Saved reads the saved settings again, for ListNetworks to list a network that is
+	// saved and not running. Unset, only the running networks are listed.
+	Saved func(context.Context) (Settings, error)
 }
 
 // codedError is an error from an Op that names its gRPC code.
@@ -218,8 +221,10 @@ func (s *Server) Local() (protocol.Local, error) {
 	return protocol.Local{Name: Name, Desc: &p2pv1.P2PService_ServiceDesc, Impl: s, Files: files}, nil
 }
 
-// ListNetworks lists every network this node runs, in config order.
-func (s *Server) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2pv1.ListNetworksResponse, error) {
+// ListNetworks lists every network this node runs, in config order, then each network the
+// saved settings hold that no node runs, with restart_required, its peer ID from the key
+// file and counts of 0.
+func (s *Server) ListNetworks(ctx context.Context, _ *p2pv1.ListNetworksRequest) (*p2pv1.ListNetworksResponse, error) {
 	out := make([]*p2pv1.Network, 0, len(s.nodes))
 	for _, nd := range s.nodes {
 		st := nd.Self()
@@ -241,7 +246,47 @@ func (s *Server) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2p
 			Shares:       ps,
 		})
 	}
-	return &p2pv1.ListNetworksResponse{Networks: out}, nil
+	return &p2pv1.ListNetworksResponse{Networks: s.appendStopped(ctx, out)}, nil
+}
+
+// appendStopped adds the networks the saved settings hold that no node runs. Settings that
+// do not load add nothing: the running networks are still true.
+func (s *Server) appendStopped(ctx context.Context, out []*p2pv1.Network) []*p2pv1.Network {
+	if s.ops.Saved == nil {
+		return out
+	}
+	saved, err := s.ops.Saved(ctx)
+	if err != nil {
+		return out
+	}
+	for _, n := range saved.Networks {
+		if s.running(n.ID) {
+			continue
+		}
+		var peerID string
+		if _, id, err := LoadKey(saved.KeyPath(n), false); err == nil {
+			peerID = id.String()
+		}
+		out = append(out, &p2pv1.Network{
+			Id:              n.ID,
+			Admission:       n.Admit(),
+			Ca:              n.CA,
+			PeerId:          peerID,
+			Mode:            saved.Mode,
+			RestartRequired: true,
+		})
+	}
+	return out
+}
+
+// running reports whether a node runs network id.
+func (s *Server) running(id string) bool {
+	for _, nd := range s.nodes {
+		if nd.n.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // Shares is the share lists this server reports, the same instance a reload swaps.

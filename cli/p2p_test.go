@@ -243,6 +243,23 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			if acme.GetPeerId() != aID.String() || beta.GetPeerId() != betaID.String() {
 				return fmt.Errorf("peer IDs: acme %s beta %s", acme.GetPeerId(), beta.GetPeerId())
 			}
+			if acme.GetRestartRequired() || beta.GetRestartRequired() {
+				return fmt.Errorf("a running network asks for a restart: acme %v beta %v", acme.GetRestartRequired(), beta.GetRestartRequired())
+			}
+			// A network the settings hold and no node runs is listed with restart_required,
+			// its peer ID from its key file and counts of 0 (RFC 0051 section 7).
+			_, gammaID, err := p2p.LoadKey(filepath.Join(keys, "gamma.key"), true)
+			if err != nil {
+				return err
+			}
+			writeConfig(t, cfgPath, config(true)+"    - {id: gamma, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+			ns = networks()
+			gamma := ns["gamma"]
+			if len(ns) != 3 || gamma == nil || !gamma.GetRestartRequired() || gamma.GetPeerId() != gammaID.String() ||
+				gamma.GetMembers() != 0 || gamma.GetConnected() != 0 || ns["acme"].GetRestartRequired() || ns["beta"].GetRestartRequired() {
+				return fmt.Errorf("list networks with a saved one that is not running: %v", ns)
+			}
+			writeConfig(t, cfgPath, config(true))
 			if sh := acme.GetShares(); len(sh) != 1 || sh[0].GetRepo() != "github.com/acme/*" || sh[0].GetAccess() != "read" {
 				return fmt.Errorf("acme shares: %v", sh)
 			}

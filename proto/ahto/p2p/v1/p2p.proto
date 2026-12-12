@@ -171,7 +171,8 @@ message ListNetworksRequest {}
 
 // ListNetworksResponse is the output of ListNetworks.
 message ListNetworksResponse {
-  // The networks, in config order.
+  // The networks the node runs, in config order, then the ones the saved settings hold
+  // that no node runs (restart_required).
   repeated Network networks = 1;
 }
 
@@ -199,6 +200,10 @@ message Network {
   // What this node shares with the network. Empty means nothing. Removing an entry stops
   // new reads and runs; it does not recall what members already fetched.
   repeated Share shares = 10;
+  // True for a network the saved settings hold and no node runs: it starts at the next
+  // restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
+  // for a running network.
+  bool restart_required = 11;
 }
 
 // Share is one entry of a network's share list.

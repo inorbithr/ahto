@@ -1203,3 +1203,8 @@ Pending the owner's answers at the top. Nothing is built.
   the pre-move code opens here and re-encodes to the same bytes. Its imports are the standard
   library, `src/p2p` and the libp2p peer and crypto types `src/p2p` already uses; no `cli`, no
   DuckDB, `CGO_ENABLED=0` builds it. The phone side drops its copy and imports this package.
+- 2026-12-12: step 6a built (section 7, "No restart", the part before `Reload`). `Network` and
+  `ListNetworks` carry the existing `restart_required` field. `ListNetworks` re-reads the saved
+  settings and also lists a network they hold that no node runs, with `restart_required` true, its
+  peer id read from the key file by `LoadKey` and counts of 0; a running network answers false.
+  Settings that do not load add nothing. No `Reload` (step 6b).
