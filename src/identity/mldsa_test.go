@@ -34,7 +34,7 @@ func TestDeviceKeyMLDSA(t *testing.T) {
 	_, _, err = f.accept(c, invite(), dev, possession)
 	code(t, err, codes.FailedPrecondition)
 
-	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ReaderVersion})
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindMinReader, Arg: 3}) // the reader that parses wide entries, not the newest, which also bounds entry time
 	if _, _, err := f.accept(c, invite(), dev, possession); err != nil {
 		t.Fatalf("an ML-DSA-65 device key after reader 3: %v", err)
 	}

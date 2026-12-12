@@ -39,7 +39,6 @@ const (
 	ceremonyDomain = "ahto-ceremony-cred"
 	version        = 1
 	maxExpiry      = 24 * 3600
-	maxSkew        = 3600 // the most one entry advances the ledger's clock
 	// ReshareMethod is the method an approval must name to open a reshare.
 	ReshareMethod = "reshare"
 )
@@ -175,30 +174,19 @@ func (l *Ledger) Apply(raw []byte) error {
 		return err
 	}
 	l.n++
-	// The ledger's clock is the head's time, never an entry's own. The first entry (the
-	// genesis, trusted) sets it uncapped. After that only an accepted record that a holder
-	// signed (open, deal, response, justification, partial) advances it, by at most maxSkew
-	// per record; entries of any other kind, refused records and node-written records
-	// (request, finish, used-approval) never move it, so no number of cheap entries
-	// accumulates. A node-written record is judged at min(its time, clock + maxSkew) without
-	// moving the clock. Residual: a writer can still skew a deadline or an expiry by up to
-	// maxSkew, and a holder's record by the same per record. Phase 2: the log itself enforces
-	// a monotone, bounded entry time.
+	// The ledger's clock is log time: the time of the newest entry of any kind. The log keeps
+	// it monotone, and from reader 8 refuses an entry stamped past the reader's clock plus
+	// p2p.WallSkew, so no writer moves it further ahead and a quiet holder set cannot stall
+	// it. There is no clock rule of the ledger's own (RFC 0050, Phase 2 step 1). Residual: a
+	// writer inside the bound can stamp behind real time, down to the previous entry's.
 	et := int64(e.Time) //nolint:gosec // unix seconds
-	if l.now == 0 {
-		l.now = et
-	}
+	l.now = max(l.now, et)
 	if e.Kind < KindCeremonyOpen || e.Kind > KindApprovalUsed {
 		return nil
 	}
-	t := max(l.now, min(et, l.now+maxSkew))
-	if err := l.apply(e, raw, t); err != nil {
+	if err := l.apply(e, raw, l.now); err != nil {
 		l.Refused = append(l.Refused, Refusal{Index: e.Index, Kind: e.Kind, Reason: err.Error()})
 		return nil //nolint:nilerr // a refused record is recorded, not an error of the log
-	}
-	switch e.Kind {
-	case KindCeremonyOpen, KindDeal, KindResponse, KindJustify, KindPartial:
-		l.now = t
 	}
 	return nil
 }

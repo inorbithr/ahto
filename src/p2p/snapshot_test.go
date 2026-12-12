@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -456,7 +457,17 @@ func TestUngrantAndExpiry(t *testing.T) {
 	}
 }
 
+// allowTimeReader lets the log take KindMinReader 8 (maxReader), which production does not
+// until a service writes it. The one switch.
+func allowTimeReader(t *testing.T) {
+	t.Helper()
+	was := maxReader
+	maxReader = timeReader
+	t.Cleanup(func() { maxReader = was })
+}
+
 func TestMinReaderBlocks(t *testing.T) {
+	allowTimeReader(t)
 	f, id, _ := admitted(t)
 	f.log.pretend(ReaderVersion-1, 0) // a node one reader behind
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion - 1})
@@ -1170,5 +1181,114 @@ func TestGrantExpiry(t *testing.T) {
 	clock = func() time.Time { return now.Add(48 * time.Hour) }
 	if r, sc := held(); r != roleRead|4 || len(sc) != 0 {
 		t.Fatalf("after the day: roles %b scoped %+v", r, sc)
+	}
+}
+
+// From reader 8 the log refuses an entry stamped past the reader's clock plus WallSkew, in
+// Append and in the writer's own seal; before it any time is taken, as it always was. The
+// refusal is not a split: the same entry is taken once the clock has caught up. Load and
+// SnapshotAt read no wall clock (atlas/rfc/0050, Phase 2 step 1).
+func TestEntryTimeUpperBound(t *testing.T) {
+	allowTimeReader(t)
+	t.Cleanup(func() { clock = time.Now })
+	now := time.Now()
+	ahead := uint64(now.Add(2 * WallSkew).Unix())
+	person := func(f *v2Fixture) Draft {
+		return Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p2"), []byte("Bo")}}
+	}
+	signed := func(f *v2Fixture) []byte { // bypasses the writer's bound: a peer's entry
+		raw, err := f.log.dom.seal(f.admin, uint64(f.log.ents.len()), f.log.head, person(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	// minReader < 8: taken, and the log's time jumps there.
+	old := newV2(t)
+	if ok, err := old.log.Append(signed(old)); err != nil || !ok {
+		t.Fatalf("minReader below %d: %v %v, want the entry taken", TimeReader, ok, err)
+	}
+
+	// minReader >= 8: refused, not stored, then taken once the clock is there.
+	f := newV2(t)
+	f.add(t, f.ca, Draft{Kind: KindMinReader, Arg: TimeReader})
+	n, raw := f.log.Len(), signed(f)
+	if _, err := f.log.Seal(f.admin, person(f)); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("the writer sealed an entry past its clock: %v", err)
+	}
+	if ok, err := f.log.Append(raw); ok || !errors.Is(err, ErrBadEntry) || !errors.Is(err, errTimeAhead) {
+		t.Fatalf("an entry stamped too far ahead: %v %v, want %v", ok, err, errTimeAhead)
+	}
+	if f.log.Len() != n || f.log.LastTime().Unix() > now.Add(time.Minute).Unix() {
+		t.Fatal("a refused entry was stored or moved the log's time")
+	}
+	inside := Draft{Kind: KindPerson, Time: uint64(now.Add(WallSkew / 2).Unix()), F: [][]byte{[]byte("p3"), []byte("Cy")}}
+	if _, err := f.log.Add(f.admin, inside); err != nil {
+		t.Fatalf("an entry inside the skew was refused: %v", err)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p4"), []byte("Di")}}); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("Add stamped past the clock: %v", err)
+	}
+	// The retry after the clock catches up: sealed on the head it names, so seal it again.
+	clock = func() time.Time { return now.Add(2 * WallSkew) }
+	if _, err := f.log.Add(f.admin, person(f)); err != nil {
+		t.Fatalf("after the clock caught up: %v", err)
+	}
+
+	// An entry a consensus group committed is taken whatever this node's clock says: the
+	// proposer bounded it, and every voter must take what was committed.
+	c := newV2(t)
+	c.add(t, c.ca, Draft{Kind: KindMinReader, Arg: TimeReader})
+	if ok, err := c.log.AppendCommitted(signed(c)); err != nil || !ok {
+		t.Fatalf("AppendCommitted of an entry ahead of the clock: %v %v", ok, err)
+	}
+
+	// Replay reads no wall clock: a log whose last entry is ahead of the clock loads, and
+	// SnapshotAt answers.
+	clock = time.Now
+	g := NewLogV2("acme", nil)
+	if err := g.load(f.log.Encode(), nil, nil); err != nil || g.Len() != f.log.Len() {
+		t.Fatalf("replay with a slow clock: %v", err)
+	}
+	if g.SnapshotAt(now.Add(3*WallSkew)) == nil {
+		t.Fatal("SnapshotAt answered nothing")
+	}
+}
+
+// Production takes no KindMinReader 8 until a service writes it; the switch allows it.
+func TestProductionRefusesReader8(t *testing.T) {
+	f := newV2(t)
+	d := Draft{Kind: KindMinReader, Arg: timeReader}
+	if _, err := f.log.Add(f.ca, d); err == nil || !strings.Contains(err.Error(), "is above 7, the newest there is") {
+		t.Fatalf("a production node took reader 8: %v", err)
+	}
+	allowTimeReader(t)
+	f.add(t, f.ca, d)
+	if f.log.Snapshot().Rotation().MinReader != timeReader {
+		t.Fatal("the switch did not allow reader 8")
+	}
+}
+
+// A fence over a log whose last entry is stamped past now plus WallSkew would lock the writer
+// out (every stamp is the last time, which the log then refuses): the writer refuses the fence
+// with the gap named, and takes it once the clock has passed the entry.
+func TestFenceOverFarAheadLog(t *testing.T) {
+	allowTimeReader(t)
+	t.Cleanup(func() { clock = time.Now })
+	now := time.Now()
+	f := newV2(t)
+	ahead := uint64(now.Add(2 * WallSkew).Unix())
+	f.add(t, f.admin, Draft{Kind: KindPerson, Time: ahead, F: [][]byte{[]byte("p2"), []byte("Bo")}}) // pre-8: any time
+	n := f.log.Len()
+	_, err := f.log.Add(f.ca, Draft{Kind: KindMinReader, Arg: timeReader})
+	if !errors.Is(err, ErrBadEntry) || !strings.Contains(err.Error(), "past this node's clock") || f.log.Len() != n {
+		t.Fatalf("the fence over a far-ahead log: %v (len %d, want %d)", err, f.log.Len(), n)
+	}
+	clock = func() time.Time { return now.Add(2 * WallSkew) }
+	f.add(t, f.ca, Draft{Kind: KindMinReader, Arg: timeReader})
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}})
+	if f.log.Len() != n+2 {
+		t.Fatal("writes did not proceed after the fence")
 	}
 }
