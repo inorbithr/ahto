@@ -296,15 +296,30 @@ func (nd *Node) relayClientOption() libp2p.Option {
 	)
 }
 
-// streamCtx lets a stream opened with ctx cross a relayed connection, which carries limits:
-// go-libp2p refuses one otherwise (network.ErrLimitedConn). A node with no relay setting
-// opens its streams exactly as before.
-func (nd *Node) streamCtx(ctx context.Context) context.Context {
-	if nd.relayed {
-		return network.WithAllowLimitedConn(ctx, "ahto membership sync")
+// limitedProtocols is the one list of member streams allowed on a relayed (limited)
+// connection, by the name Proto takes. Every other protocol (the bulk fetches, the DHT, the
+// join and anything added later) stays direct only (RFC 0052).
+var limitedProtocols = [...]string{"members", "phone"}
+
+// streamCtx lets a stream of the named protocol (a limitedProtocols entry) opened with ctx
+// cross a relayed connection, which carries limits: go-libp2p refuses one otherwise
+// (network.ErrLimitedConn). The reason string is the protocol's name. A name off the list, or
+// a node with no relay setting, opens its streams exactly as before.
+func (nd *Node) streamCtx(ctx context.Context, proto string) context.Context {
+	if !nd.relayed {
+		return ctx
+	}
+	for _, p := range limitedProtocols {
+		if p == proto {
+			return network.WithAllowLimitedConn(ctx, p)
+		}
 	}
 	return ctx
 }
+
+// limitedPath reports whether s arrived over a relayed (limited) connection, for a handler
+// that applies the member-session budget there.
+func limitedPath(s network.Stream) bool { return s.Conn().Stat().Limited }
 
 // newRelay starts the hop; a variable so a test can force its failure.
 var newRelay = relayv2.New

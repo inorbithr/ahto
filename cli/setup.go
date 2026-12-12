@@ -75,7 +75,7 @@ func SetupCommand() *ucli.Command {
 			"gateway with the same sign-in. --agent-role says whose rights those sessions carry: member (the\n" +
 			"default) is an agent credential of its own, a device key admitted as a member, that reads and cannot\n" +
 			"write; tasks is one that also writes tasks (read and tasks.write); source is one that also adds and\n" +
-			"syncs repositories and functions (read and source.write); a list of grant names such as\n" +
+			"syncs repositories and functions (read and source.write); network is one that also lists networks, peers and members (read and network.read); a list of grant names such as\n" +
 			"read,tasks.write is one with exactly those; owner is the node's key. For a gateway in a container the helper and the proxy must run there:\n" +
 			"--helper-prefix \"docker exec ahto\" (the helper still dials the host and port of --mcp-url).\n" +
 			"Claude Code's entry is written at user scope, so every project has it; with --agent-role owner that\n" +

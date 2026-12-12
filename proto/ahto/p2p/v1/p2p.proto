@@ -111,7 +111,7 @@ service P2PService {
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
   rpc ListNetworks(ListNetworksRequest) returns (ListNetworksResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_NETWORK_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/p2p/networks"};
   }
@@ -120,7 +120,7 @@ service P2PService {
   // peers. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this
   // node does not run.
   rpc GetSelf(GetSelfRequest) returns (GetSelfResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_NETWORK_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/self"};
   }
@@ -128,7 +128,7 @@ service P2PService {
   // direction and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for
   // a network this node does not run.
   rpc ListPeers(ListPeersRequest) returns (ListPeersResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_NETWORK_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/peers"};
   }
@@ -149,7 +149,7 @@ service P2PService {
   // admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
   // this node does not run.
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_NETWORK_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/members"};
   }

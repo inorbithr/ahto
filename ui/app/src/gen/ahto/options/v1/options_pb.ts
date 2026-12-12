@@ -17,7 +17,7 @@ import type { UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/options/v1/options.proto.
  */
 export const file_ahto_options_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("Ch1haHRvL29wdGlvbnMvdjEvb3B0aW9ucy5wcm90bxIPYWh0by5vcHRpb25zLnYxKqMBCgROZWVkEhQKEE5FRURfVU5TUEVDSUZJRUQQABIPCgtORUVEX1BVQkxJQxABEhAKDE5FRURfU0VTU0lPThACEg0KCU5FRURfUkVBRBADEhQKEE5FRURfVEFTS1NfV1JJVEUQBBIVChFORUVEX1NPVVJDRV9XUklURRAFEhYKEk5FRURfUlVOU19ESVNQQVRDSBAGEg4KCk5FRURfQURNSU4QBzpNCgVuZWVkcxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLmOAyABKA4yFS5haHRvLm9wdGlvbnMudjEuTmVlZFIFbmVlZHM6PwoKbG9uZ19saXZlZBIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLqOAyABKAhSCWxvbmdMaXZlZEI8WjpnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL29wdGlvbnMvdjE7b3B0aW9uc3YxYgZwcm90bzM", [file_google_protobuf_descriptor]);
+  fileDesc("Ch1haHRvL29wdGlvbnMvdjEvb3B0aW9ucy5wcm90bxIPYWh0by5vcHRpb25zLnYxKroBCgROZWVkEhQKEE5FRURfVU5TUEVDSUZJRUQQABIPCgtORUVEX1BVQkxJQxABEhAKDE5FRURfU0VTU0lPThACEg0KCU5FRURfUkVBRBADEhQKEE5FRURfVEFTS1NfV1JJVEUQBBIVChFORUVEX1NPVVJDRV9XUklURRAFEhYKEk5FRURfUlVOU19ESVNQQVRDSBAGEg4KCk5FRURfQURNSU4QBxIVChFORUVEX05FVFdPUktfUkVBRBAIOk0KBW5lZWRzEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuY4DIAEoDjIVLmFodG8ub3B0aW9ucy52MS5OZWVkUgVuZWVkczo/Cgpsb25nX2xpdmVkEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuo4DIAEoCFIJbG9uZ0xpdmVkQjxaOmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vb3B0aW9ucy92MTtvcHRpb25zdjFiBnByb3RvMw", [file_google_protobuf_descriptor]);
 
 /**
  * Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
@@ -82,6 +82,14 @@ export const Need = {
    * @generated from enum value: NEED_ADMIN = 7;
    */
   ADMIN: 7,
+
+  /**
+   * The grant network.read: the listing calls of P2PService (networks, self, peers, members),
+   * which show peer and listen addresses, so read does not carry them. Met by it or by network.admin.
+   *
+   * @generated from enum value: NEED_NETWORK_READ = 8;
+   */
+  NETWORK_READ: 8,
 } as const;
 
 /**
