@@ -30,6 +30,7 @@ import (
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/p2p/invite"
 )
 
 // The membership commands (atlas/rfc/0008, chunk 2). The CA key stays on the admin's
@@ -419,7 +420,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
 			&ucli.StringFlag{Name: "invite", Usage: "the invite id `ahto p2p join` printed: it spends the invite, and the log refuses a second peer under it"},
-			&ucli.DurationFlag{Name: "grant-ttl", Value: inviteTTL, Usage: "how long the grant opens, at most 168h (with --grant)"},
+			&ucli.DurationFlag{Name: "grant-ttl", Value: invite.TTL, Usage: "how long the grant opens, at most 168h (with --grant)"},
 			&ucli.StringFlag{Name: "grant", Usage: "the grant key `ahto p2p join` printed on the node (psk networks): prints the pre-shared key sealed to that node"},
 			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
 		},
