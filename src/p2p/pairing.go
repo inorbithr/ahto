@@ -22,6 +22,9 @@ const (
 	MaxPairingConns = 8
 	// PairingFirstMessage is how long a pairing connection has to send its first message.
 	PairingFirstMessage = 5 * time.Second
+	// PairingMinHold is how long a pairing connection that has opened no join stream keeps its
+	// slot against a newcomer: past it, a full table gives the oldest such slot to the newcomer.
+	PairingMinHold = time.Second
 	// PairingLife is the longest a pairing connection lives.
 	PairingLife = 30 * time.Second
 	// JoinReadLimit is the most the join handler reads from a stream.
@@ -68,6 +71,19 @@ type JoinRequest struct {
 	SigningKey []byte
 	Received   time.Time
 	Expires    time.Time
+	// src is the remote IP bucket key of the connection that sent the request (srcLen 0: it has
+	// none, a relayed connection). One invite lists one request per source.
+	src    [16]byte
+	srcLen uint8
+}
+
+// setSource records the connection's remote IP key (nil for none) on r.
+func (r *JoinRequest) setSource(ip []byte) { r.srcLen = uint8(copy(r.src[:], ip)) } //nolint:gosec // at most 16
+
+// sameSender reports whether o is r's own earlier request: the same peer id, or the same source.
+func (r *JoinRequest) sameSender(o *JoinRequest) bool {
+	return o.InviteID == r.InviteID && (o.Peer == r.Peer ||
+		(r.srcLen > 0 && o.srcLen == r.srcLen && o.src == r.src))
 }
 
 // pairing is a node's pairing state: the live invites, the pairing connections and the join
@@ -100,6 +116,7 @@ type liveInvite struct {
 // pairConn is one pairing connection.
 type pairConn struct {
 	conn    network.Conn
+	since   time.Time
 	joining atomic.Bool // a join stream was opened: a second is refused
 	first   *time.Timer
 	life    *time.Timer
@@ -172,28 +189,51 @@ func (p *pairing) revokeInvite(id string) int {
 	return 0
 }
 
-// register makes c a pairing connection, or refuses it when MaxPairingConns are held. It starts the connection's two timers: it closes at 5 seconds with no join
-// stream and at 30 seconds in any case.
+// register makes c a pairing connection. When MaxPairingConns are held it takes the slot of the
+// oldest connection that has opened no join stream and held its slot for PairingMinHold, and
+// refuses c when there is none: a stranger that holds a slot proves no invite, so a device
+// that is about to join outlasts it. It starts the connection's two timers: it closes at 5
+// seconds with no join stream and at 30 seconds in any case. The clock is read only when the
+// table is full.
 func (p *pairing) register(c network.Conn) bool {
 	p.mu.Lock()
 	id := c.RemotePeer()
 	old := p.peers[id] // the same peer dialing again: the new connection replaces the old one
-	if p.closed || (old == nil && len(p.peers) >= MaxPairingConns) {
+	if p.closed {
 		p.mu.Unlock()
 		return false
 	}
-	pc := &pairConn{conn: c}
+	var evict *pairConn
+	if old == nil && len(p.peers) >= MaxPairingConns {
+		now := p.now()
+		for _, v := range p.peers {
+			if !v.joining.Load() && now.Sub(v.since) >= PairingMinHold && (evict == nil || v.since.Before(evict.since)) {
+				evict = v
+			}
+		}
+		if evict == nil {
+			p.mu.Unlock()
+			return false
+		}
+	}
+	pc := &pairConn{conn: c, since: p.now()}
 	pc.first = time.AfterFunc(PairingFirstMessage, func() {
 		if !pc.joining.Load() {
 			p.finish(pc)
 		}
 	})
 	pc.life = time.AfterFunc(PairingLife, func() { p.finish(pc) })
+	if evict != nil { // leaves the table now, so the new peer fits
+		delete(p.peers, evict.conn.RemotePeer())
+	}
 	p.peers[id] = pc
 	p.conns.Store(int32(len(p.peers))) //nolint:gosec // at most MaxPairingConns
 	p.mu.Unlock()
 	if old != nil {
 		p.finish(old)
+	}
+	if evict != nil {
+		p.finish(evict)
 	}
 	return true
 }
@@ -247,9 +287,11 @@ func (p *pairing) signal() {
 }
 
 // add lists r, or refuses it (false) when its invite has MaxJoinPerInvite pending requests of
-// other peers. A second request of the same peer under the same invite replaces the first.
-// At MaxJoinRequests the oldest request is evicted for a request of a new invite; a request
-// under an invite that is listed already is refused (false).
+// other senders. A sender is a peer id or a source (the remote IP, none for a relayed
+// connection): a new request replaces the sender's earlier request under the same invite, so
+// one host fills one slot however many peer ids it makes up, and the other slots stay for the
+// device that joins. At MaxJoinRequests the oldest request is evicted for a request of a new
+// invite; a request under an invite that is listed already is refused (false).
 func (p *pairing) add(r JoinRequest) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -259,16 +301,17 @@ func (p *pairing) add(r JoinRequest) bool {
 		r.Expires = life // r.Expires is the invite's; the request goes with it or at its own limit
 	}
 	// Nothing changes until every refusal is past: a refused add leaves the table as it was.
-	old := slices.IndexFunc(p.reqs, func(o JoinRequest) bool { return o.Peer == r.Peer && o.InviteID == r.InviteID })
-	others := p.pendingLocked(r.InviteID)
-	if old >= 0 {
-		others-- // the replaced request is this peer's own
+	own := 0
+	for i := range p.reqs {
+		if r.sameSender(&p.reqs[i]) {
+			own++
+		}
 	}
-	if others >= MaxJoinPerInvite {
+	if p.pendingLocked(r.InviteID)-own >= MaxJoinPerInvite {
 		return false
 	}
-	if old >= 0 {
-		p.reqs = slices.Delete(p.reqs, old, old+1)
+	if own > 0 {
+		p.reqs = slices.DeleteFunc(p.reqs, func(o JoinRequest) bool { return r.sameSender(&o) })
 	} else if len(p.reqs) >= MaxJoinRequests {
 		if slices.ContainsFunc(p.reqs, func(o JoinRequest) bool { return o.InviteID == r.InviteID }) {
 			return false
