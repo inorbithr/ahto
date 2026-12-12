@@ -219,6 +219,8 @@ Home's chunk statically pulls seven more chunks (search, agents, tasks, security
 
 ## Follow-up 2026-12-12: a lighter Home (PR 3)
 
+Also in PR 3: a page whose chunk failed to load (offline, or stale file names after a deploy) could not be retried, because `started` and React.lazy both kept the rejected promise. `ui/app/src/lazy-page.ts` drops the entry and swaps in a fresh lazy on rejection, so the error boundary's Try again imports the chunk again (test in `lazy-routes.test.ts`).
+
 PR 2 fixed first paint everywhere but left Home's LCP behind main's. This follow-up makes Home ask for less and load its lower boxes after the first screen, and measures all three builds side by side.
 
 Result, stated plainly: Home LCP is 4752 ms on main, about 5450 ms on PR 2 and 4364 ms with PR 3. The regression is fixed, and Home is now 388 ms faster than main. Home's FCP stays at 1384 ms (main 4752).
