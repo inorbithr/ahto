@@ -70,6 +70,8 @@ type pairRig struct {
 	srv    *Server
 	joiner *Node
 	ca     string
+	sj     Settings // the joiner's settings and network, for a second node under the same identity
+	jn     Network
 }
 
 // newPairRig is an admin that holds a CA key file and serves join, and a stranger node that
@@ -101,7 +103,7 @@ func newPairRig(t *testing.T) *pairRig {
 	jn := net
 	jn.Bootstrap = []string{addr(t, admin, "tcp")}
 	joiner := start(t, sj, jn)
-	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca}
+	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca, sj: sj, jn: jn}
 	admin.pair.lim.now = func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) }
 	return r
 }
@@ -272,6 +274,76 @@ func TestPairingWrongNjFails(t *testing.T) {
 	if rs, _, _ := r.admin.JoinRequests(); len(rs) != 0 {
 		t.Errorf("%d requests listed", len(rs))
 	}
+}
+
+// secondConn dials the admin from a second node that holds the joiner's key, the way a bootstrap
+// dial, a simultaneous dial or an app retry reaches the admin with a second connection of the
+// same peer. (A forced dial from the joiner's own host does not: libp2p reuses the connection
+// it holds.) It waits until the admin holds two connections to the peer.
+func (r *pairRig) secondConn(t *testing.T) *Node {
+	t.Helper()
+	two := start(t, r.sj, r.jn)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := two.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()}); err != nil {
+		t.Fatal(err)
+	}
+	return two
+}
+
+// A second connection of the same peer while a join is in flight is refused and closed: the
+// join on the first connection gets its answer. (Before the fix the second replaced the first
+// and the joiner's stream was reset.)
+func TestPairingSecondConnectionKeepsJoinInFlight(t *testing.T) {
+	r := newPairRig(t)
+	id := iid(8)
+	text := r.live(t, id, time.Minute)
+	r.connect(t)
+	first := r.admin.pair.lookup(r.joiner.ID())
+	if first == nil {
+		t.Fatal("no pairing connection")
+	}
+	st, err := r.joiner.h.NewStream(t.Context(), r.admin.ID(), r.admin.pair.join)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Reset() }()
+	nj, _ := paircode.NewNonce()
+	if _, err := st.Write(rawFirst(text, "n", nj)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAnswer(st, paircode.NonceLen); err != nil { // the join is in flight: the admin awaits the reveal
+		t.Fatal(err)
+	}
+	two := r.secondConn(t)
+	testwait.Eventually(t, "the admin closes the second connection", func() bool {
+		return two.h.Network().Connectedness(r.admin.ID()) != network.Connected
+	})
+	if got := r.admin.pair.lookup(r.joiner.ID()); got != first {
+		t.Fatal("the second connection replaced the one with a join in flight")
+	}
+	if _, err := st.Write(AppendFrame(nil, nj)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAnswer(st, 0); err != nil {
+		t.Fatalf("the join in flight lost its answer: %v", err)
+	}
+}
+
+// A second connection of the same peer while the first is idle still replaces it.
+func TestPairingSecondConnectionReplacesIdle(t *testing.T) {
+	r := newPairRig(t)
+	r.live(t, iid(9), time.Minute)
+	r.connect(t)
+	first := r.admin.pair.lookup(r.joiner.ID())
+	if first == nil {
+		t.Fatal("no pairing connection")
+	}
+	r.secondConn(t)
+	testwait.Eventually(t, "the second connection replaces the idle one", func() bool {
+		got := r.admin.pair.lookup(r.joiner.ID())
+		return got != nil && got != first && r.admin.pair.conns.Load() == 1
+	})
 }
 
 // A revoked invite and an expired one are refused, and a bad signature is unknown.

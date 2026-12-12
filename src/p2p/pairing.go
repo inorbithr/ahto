@@ -172,12 +172,19 @@ func (p *pairing) revokeInvite(id string) int {
 	return 0
 }
 
-// register makes c a pairing connection, or refuses it when MaxPairingConns are held. It starts the connection's two timers: it closes at 5 seconds with no join
+// register makes c a pairing connection, or refuses it when MaxPairingConns are held or the
+// same peer's pairing connection carries a join in flight. It starts the connection's two timers: it closes at 5 seconds with no join
 // stream and at 30 seconds in any case.
 func (p *pairing) register(c network.Conn) bool {
 	p.mu.Lock()
 	id := c.RemotePeer()
-	old := p.peers[id] // the same peer dialing again: the new connection replaces the old one
+	old := p.peers[id] // the same peer dialing again: the new connection replaces an idle old one
+	if old != nil && old.joining.Load() {
+		// A join is in flight on the old connection: keep it and refuse the newcomer (the gater
+		// closes only that one). Replacing it would reset the joiner's stream mid-answer.
+		p.mu.Unlock()
+		return false
+	}
 	if p.closed || (old == nil && len(p.peers) >= MaxPairingConns) {
 		p.mu.Unlock()
 		return false
