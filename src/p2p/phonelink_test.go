@@ -119,7 +119,7 @@ func phoneKey(t testing.TB) (*ecdsa.PrivateKey, []byte) {
 
 func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 	h := NewPhoneHub("acme", "gw")
-	if _, err := h.Attach("phone1", "iPhone", "ios", false); status.Code(err) != codes.PermissionDenied {
+	if _, err := h.Attach("phone1", "iPhone", "ios", false, 0); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("an unpaired phone attached: %v", err)
 	}
 	res := publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a"), item("b")}, PairedPeers: []string{"phone1"}})
@@ -127,7 +127,7 @@ func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 		t.Fatalf("res = %v", res)
 	}
 	app := watchApp(t, h)
-	c, err := h.Attach("phone1", "iPhone", "ios", true)
+	c, err := h.Attach("phone1", "iPhone", "ios", true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 
 func mustAttach(t *testing.T, h *PhoneHub, peer string) *PhoneConn {
 	t.Helper()
-	c, err := h.Attach(peer, peer, "ios", false)
+	c, err := h.Attach(peer, peer, "ios", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func TestPhoneHubTableBounds(t *testing.T) {
 	}
 	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: peers})
 	for i, p := range peers {
-		_, err := h.Attach(p, p, "", false)
+		_, err := h.Attach(p, p, "", false, 0)
 		if (i < PhoneMaxStreams) != (err == nil) {
 			t.Fatalf("phone %d: %v", i, err)
 		}
@@ -667,7 +667,7 @@ func TestPhoneHubSoak(t *testing.T) {
 			go func() { // a phone that redials
 				defer wg.Done()
 				for n := 0; ctx.Err() == nil; n++ {
-					c, err := h.Attach(peers[p], peers[p], "ios", n%2 == 0)
+					c, err := h.Attach(peers[p], peers[p], "ios", n%2 == 0, 0)
 					if err != nil {
 						continue
 					}

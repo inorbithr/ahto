@@ -92,7 +92,12 @@ func (s *Server) Nodes() []*Node {
 // Swap makes next the running nodes, in one step. The caller closes a node it took out
 // with Drain then Close: a call that found the node before the swap holds it (s.node) and
 // Drain waits for it to return.
-func (s *Server) Swap(next []*Node) { s.nodes.Store(&next) }
+func (s *Server) Swap(next []*Node) {
+	s.nodes.Store(&next)
+	if s.phone != nil {
+		s.phone.Follow(next) // a network a hot Reload starts gets its phone hub and handler
+	}
+}
 
 // Reload runs the reload function under the mutex; its failure is FAILED_PRECONDITION
 // reload_failed. Without one it does nothing.

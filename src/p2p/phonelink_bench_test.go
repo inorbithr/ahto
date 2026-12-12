@@ -3,6 +3,7 @@ package p2p
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"google.golang.org/protobuf/proto"
@@ -23,7 +24,7 @@ func BenchmarkPhoneAnswerForward(b *testing.B) {
 	}
 	w := &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
 	h.watch = w
-	c, err := h.Attach("phone", "phone", "ios", false)
+	c, err := h.Attach("phone", "phone", "ios", false, 0)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func BenchmarkPhoneItemsFanout(b *testing.B) {
 			}
 			var conns []*PhoneConn
 			for _, p := range peers {
-				c, err := h.Attach(p, p, "ios", false)
+				c, err := h.Attach(p, p, "ios", false, 0)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -110,5 +111,16 @@ func BenchmarkVerifyPhoneAnswer(b *testing.B) {
 		if !VerifyPhoneAnswer(pub, signed, sig) {
 			b.Fatal("does not verify")
 		}
+	}
+}
+
+// The stream loop's per-frame limiter: no lock, no allocation.
+func BenchmarkPhoneRate(b *testing.B) {
+	r := newPhoneRate(phoneAnswerRate, phoneAnswerBurst)
+	b.ReportAllocs()
+	var now int64
+	for b.Loop() {
+		now += int64(time.Second) / phoneAnswerRate
+		r.allow(now)
 	}
 }
