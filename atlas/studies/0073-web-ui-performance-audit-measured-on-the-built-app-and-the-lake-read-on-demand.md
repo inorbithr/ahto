@@ -142,7 +142,7 @@ Later, not ordered:
 | Commit-addressed reads (`authors`, `activity`, `files/summary`, `history`, `tree`, `arrow/stats`, `raw/blob`) answer `Cache-Control: public, max-age=31536000, immutable` | Repeat visit and reload: 0 bytes instead of up to 1.7 MB; fixes the duplicate raw fetch of one image (logo.svg x2) |
 | Serve docs from the emitted `.md`/`.html` per page instead of the 430 KB corpus; do not load the highlighter on `/docs` until a code block shows | -140 KB brotli on `/docs` and `/docs/api`, 659 KB to about 400 KB JS |
 | Parse the protobuf JSON once, or ask for binary on large lists, instead of `JsonValue` then schema copy (`source.ts:147`, `:169`) | Removes the largest copy on Home (the 7 MB authors list) |
-| Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings (to be measured) |
+| Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings. Built, PR 10: script on pan 1,114 to 359 ms, hover 1,078 to 343, zoom 811 to 252 at 1,200 buildings |
 | Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth. Probe list built, PR 8 (DOM 6,914 to 798 nodes); the hit list is not windowed (see "Follow-up 2026-12-12: a windowed probe list (PR 8)") |
 | Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions. Measured in PR 6: no leak; the heap levels off. Built: `kept` in `source.ts` gets a cap (1000); `lakeCache` is one slot, the other caches were capped already |
 
@@ -457,3 +457,43 @@ What was folded. The probe and hit filters share one matcher, `rowsMatching` in 
 Not proven: a real phone, a screen reader's speech, a probe with 5,000 hits, the public demo. Hit rows that wrap (a long log line) are measured by their mean height, so the scroll bar can shift a little as rows are drawn.
 
 Tests: `test/probe-window.test.ts` (the hit filter: the fields matched, case, shown columns only, a row keeping its place, a blank query, a match far down; `rowsMatching`).
+## Follow-up 2026-12-12: the city memo (PR 10)
+
+The "Memoize `order` in `city.tsx` and the building layer" row (finding 8), which the study had not measured. Measured now on main first: the cost is real. On a lake of 1,200 files the City draws 1,200 buildings (5,414 DOM nodes at load). Every pan move, wheel step and pointer enter re-rendered the whole board: the sort of all buildings, and three SVG polygons per building, though only the viewBox or one tooltip had changed.
+
+What changed (`views/city.tsx`, and `city-draw.ts` for the geometry). Each building is a memoized `Tower` component. The back-to-front order (`depthOrder`), each building's tone and the set of dimmed buildings are `useMemo` values keyed on what changes them. The hover, pick and open callbacks are stable (`useCallback`, with refs for the board element and the route), so a frame gives every `Tower` the same props except the one or two whose tone changed. The projection (`turnXY`, `project`, `ISO`) moved to `city-draw.ts` as pure functions, so the view and the test share them. No new library. The 2D outline width is passed as `undefined` in 3D, so a zoom leaves 3D towers alone.
+
+Method. Same as PRs 7 and 8: the built app served statically in front of a capped local `ahto serve` (GOMEMLIMIT=2GiB, its own data dir, a 1,200-file repository), Chrome 390x844, 4x CPU, Fast 3G, median of 5, main and branch alternated, never the public demo. Pan is 40 pointer moves with the button down, hover is 40 pointer enters, zoom is wheel steps, select is 10 clicks. Columns are CDP ScriptDuration and task duration over the interaction, React commits over the interaction, and, over the whole run, TBT and the longest task; heap is after a forced GC.
+
+| Interaction | Metric | main | branch |
+|---|---|---|---|
+| pan (40 moves) | Script ms / task ms | 1,114 / 1,585 | 359 / 789 |
+| pan | React commits | 42 | 42 |
+| pan | TBT ms / longest task ms (whole run) | 138 / 122 | 146 / 134 |
+| pan | Heap MB after GC | 11.90 | 10.52 |
+| hover (40 enters) | Script ms / task ms | 1,078 / 1,453 | 343 / 682 |
+| hover | React commits | 40 | 40 |
+| hover | TBT / longest task | 139 / 122 | 119 / 119 |
+| hover | Heap MB | 11.95 | 10.64 |
+| zoom | Script ms / task ms | 811 / 1,217 | 252 / 642 |
+| zoom | React commits | 31 | 31 |
+| zoom | TBT / longest task | 151 / 134 | 115 / 125 |
+| zoom | Heap MB | 11.95 | 10.50 |
+| select (10 clicks) | Script ms / task ms | 262 / 407 | 103 / 242 |
+| select | React commits | 27 | 27 |
+| select | TBT / longest task | 126 / 119 | 107 / 116 |
+| select | Heap MB | 11.90 | 10.56 |
+| load | Script ms (whole run) / TBT / heap MB | 386 / 146 / 11.54 | 355 / 141 / 10.18 |
+| Home (no change expected) | Script ms / commits / DOM / heap MB | 2 / 2 / 295 / 5.48 | 7 / 2 / 295 / 5.49 |
+
+In plain words: the time a drag, a hover run or a zoom spends in script falls to about a third (pan 1,114 to 359 ms, hover 1,078 to 343, zoom 811 to 252) and task time to about half. The commit counts do not fall: the City component still renders once per event (it owns the view and the tooltip); what stopped is the 1,200 buildings under it re-rendering. The memo is therefore proven by script time and by the unchanged screenshots, not by fewer commits.
+
+What got worse, plainly: nothing measurable is clearly worse. Pan's TBT and longest task read 8 and 12 ms higher on the branch (138 to 146, 122 to 134), inside the spread between runs (the same main build varies by about 15 ms); the load's longest task (128 to 136) is the same noise. Home's script reads 5 ms higher (2 to 7 ms, no City code runs there). The branch carries a little more code (`city-draw.ts`, the memos), and it holds the memo below.
+
+What the memo holds and when it drops. `order`: one array of references to the buildings (N pointers, sorted). `tones`: a Map of N path to color strings, an estimated 100 KB or less at 1,200 buildings, not measured on its own (the path strings are the ones the buildings already hold; the color text is short). `dimmed`: a Set of at most N paths, empty with no search or owner filter. Each `Tower` fiber keeps its last props (N small objects, the same references). All of it grows linearly with the buildings; the heap after GC on the branch is lower by about 1.4 MB at 1,200 buildings (11.90 to 10.52), because a frame no longer allocates and discards 1,200 trees of elements. `order` is rebuilt when the city or the turn changes; `tones` when the city, the palette, the owner coloring, the last-range or the per-file stats change; `dimmed` when the city, the search text, the owner filter or the per-file stats change. All are dropped when the City view unmounts.
+
+Same pictures. Screenshots of main and the branch (`func.mjs`) were taken for a hover, a select, a search that dims ("pkg1/"), a rotate and the 2D view; the PNG files are byte-identical.
+
+Tests: `test/city-draw.test.ts` (turn by 0 to 4 quarters, the 3D and 2D projection, the depth order, and that the input is not changed). The `Tower` memo is a `React.memo` and is proven by the measured script time and the identical screenshots.
+
+Not measured: a repository above 1,200 files (the layout caps there), a real phone, the public demo.

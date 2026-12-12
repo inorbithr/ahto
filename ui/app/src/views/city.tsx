@@ -8,6 +8,8 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Maximize2, Minus, Plus, RotateCw, Search, X } from "lucide-react";
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -16,6 +18,7 @@ import {
   type ReactNode,
   type WheelEvent as RWheelEvent,
 } from "react";
+import { depthOrder, project } from "../city-draw.ts";
 import { formatCode } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { KeyHint, Note, PICKED, useSize } from "../parts.tsx";
@@ -125,7 +128,6 @@ function layoutCity(
   return { districts, buildings, size };
 }
 
-const ISO = { c: Math.cos(Math.PI / 6), s: Math.sin(Math.PI / 6) };
 const pts = (p: (readonly [number, number])[]) =>
   p.map(([a, b]) => `${a.toFixed(2)},${b.toFixed(2)}`).join(" ");
 
@@ -145,6 +147,72 @@ function shade(hex: string, by: number) {
   const f = (v: number) => Math.round(Math.max(0, Math.min(255, v * by)));
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
+
+const BOX = 0.78;
+
+type TowerProps = {
+  b: Building;
+  size: number;
+  turn: number;
+  flat: boolean;
+  tone: string;
+  dim: boolean;
+  /** The 2D outline's width; undefined in 3D, so a zoom leaves 3D towers alone. */
+  stroke: number | undefined;
+  onEnter: (b: Building, g: SVGGElement) => void;
+  onLeave: () => void;
+  onPick: (path: string) => void;
+  onOpen: (path: string) => void;
+};
+
+/** One building: a roof and, in 3D, the two faces that look at the viewer. Memoized: a pan, a zoom or a hover
+ *  gives every building the same props except the one or two whose tone changes. */
+const Tower = memo(function Tower({ b, size, turn, flat, tone, dim, stroke, onEnter, onLeave, onPick, onOpen }: TowerProps) {
+  const x0 = b.x - BOX / 2;
+  const y0 = b.y - BOX / 2;
+  const z = flat ? 0 : b.h;
+  const box4 = (zz: number) => [
+    project(size, turn, flat, x0, y0, zz),
+    project(size, turn, flat, x0 + BOX, y0, zz),
+    project(size, turn, flat, x0 + BOX, y0 + BOX, zz),
+    project(size, turn, flat, x0, y0 + BOX, zz),
+  ];
+  const top = box4(z);
+  const base = box4(0);
+  // The two faces that look at the viewer after the turn: the ones lowest on the screen.
+  const faces = [0, 1, 2, 3].map((i) => {
+    const j = (i + 1) % 4;
+    return { i, j, mid: (base[i][1] + base[j][1]) / 2 };
+  });
+  faces.sort((a, b2) => b2.mid - a.mid);
+  return (
+    <g
+      data-building={b.file.path}
+      className="cursor-pointer"
+      opacity={dim ? 0.15 : 1}
+      onPointerEnter={(e) => onEnter(b, e.currentTarget)}
+      onPointerLeave={onLeave}
+      onClick={() => onPick(b.file.path)}
+      onDoubleClick={() => onOpen(b.file.path)}
+    >
+      {flat
+        ? null
+        : faces.slice(0, 2).map(({ i, j }, n) => (
+            <polygon
+              key={i}
+              points={pts([base[i], base[j], top[j], top[i]])}
+              fill={shade(tone, n === 0 ? 0.62 : 0.8)}
+            />
+          ))}
+      <polygon
+        points={pts(top)}
+        fill={shade(tone, flat ? 1 : 1.12)}
+        stroke={flat ? "var(--background)" : undefined}
+        strokeWidth={stroke}
+      />
+    </g>
+  );
+});
 
 function Seg<T extends string>({
   value,
@@ -362,6 +430,37 @@ export default function City({ here }: { here: At }) {
     return () => window.removeEventListener("keydown", key);
   }, [tab]);
 
+  // The buildings are the board's weight (up to 1200, three polygons each). A pan, a zoom or a hover redraws the
+  // component for the viewBox or the tooltip, so everything a building needs is held here, keyed on what changes
+  // it, and each building is a memoized Tower that a frame does not touch (study 0073 finding 8).
+  const order = useMemo(() => (city ? depthOrder(city.buildings, city.size, turn) : []), [city, turn]);
+  const tones = useMemo(
+    () => new Map((city?.buildings ?? []).map((b) => [b.file.path, toneOf(b.file)])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [city, c, ownerTone, lastRange, perFile],
+  );
+  const dimmed = useMemo(
+    () => new Set((city?.buildings ?? []).filter((b) => !lit(b.file)).map((b) => b.file.path)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [city, q, owner, perFile],
+  );
+  const hereRef = useRef(here);
+  hereRef.current = here;
+  const boardRef = useRef(board.el);
+  boardRef.current = board.el;
+  const enter = useCallback((b: Building, g: SVGGElement) => {
+    const el = boardRef.current;
+    if (drag.current?.on || !el) return;
+    const r = g.getBoundingClientRect();
+    const c0 = el.getBoundingClientRect();
+    setHover({ b, x: r.left + r.width / 2 - c0.left, y: r.top - c0.top });
+  }, []);
+  const leave = useCallback(() => setHover(null), []);
+  const choosePath = useCallback((path: string) => setPicked(path), []);
+  const openPath = useCallback((path: string) => {
+    location.hash = blobHref(hereRef.current, path).replace(/^#/, "");
+  }, []);
+
   if (error) return <Note>{error}</Note>;
   if (!city || !files) return <Note>Walking the folders to build the city…</Note>;
 
@@ -370,16 +469,7 @@ export default function City({ here }: { here: At }) {
 
   // Rotation turns the board a quarter at a time around its middle; 2D looks straight down.
   const S = city.size;
-  const turnXY = (x: number, y: number): [number, number] => {
-    for (let i = 0; i < turn % 4; i++) [x, y] = [S - y, x];
-    return [x, y];
-  };
-  const P = (x: number, y: number, z = 0) => {
-    const [a, b] = turnXY(x, y);
-    return flat
-      ? ([a, b] as const)
-      : ([(a - b) * ISO.c, (a + b) * ISO.s - z] as const);
-  };
+  const P = (x: number, y: number, z = 0) => project(S, turn, flat, x, y, z);
   const corners = city.districts.flatMap((d) => [
     P(d.x, d.y),
     P(d.x + d.w, d.y),
@@ -418,12 +508,6 @@ export default function City({ here }: { here: At }) {
     setOpen(false);
     setActive(0);
   };
-  const depth = (b: Building) => {
-    const [a, d] = turnXY(b.x, b.y);
-    return a + d;
-  };
-  const order = [...city.buildings].sort((a, b) => depth(a) - depth(b));
-  const k = 0.78;
   const totalLines = files.reduce((n, f) => n + f.lines, 0);
 
   // A press only becomes a drag after it moves, so a click on a building, label or tile still lands.
@@ -927,59 +1011,22 @@ export default function City({ here }: { here: At }) {
                 );
               })}
               {order.map((b) => {
-                const x0 = b.x - k / 2;
-                const y0 = b.y - k / 2;
-                const z = flat ? 0 : b.h;
-                const box4 = (zz: number) => [
-                  P(x0, y0, zz),
-                  P(x0 + k, y0, zz),
-                  P(x0 + k, y0 + k, zz),
-                  P(x0, y0 + k, zz),
-                ];
-                const top = box4(z);
-                const base = box4(0);
                 const on = hover?.b === b || pick === b;
-                const tone = on ? PICK : toneOf(b.file);
-                // The two faces that look at the viewer after the turn: the ones lowest on the screen.
-                const faces = [0, 1, 2, 3].map((i) => {
-                  const j = (i + 1) % 4;
-                  return { i, j, mid: (base[i][1] + base[j][1]) / 2 };
-                });
-                faces.sort((a, b2) => b2.mid - a.mid);
                 return (
-                  <g
+                  <Tower
                     key={b.file.path}
-                    data-building={b.file.path}
-                    className="cursor-pointer"
-                    opacity={lit(b.file) ? 1 : 0.15}
-                    onPointerEnter={(e) => {
-                      if (drag.current?.on || !board.el) return;
-                      const r = (e.currentTarget as SVGGElement).getBoundingClientRect();
-                      const c0 = board.el.getBoundingClientRect();
-                      setHover({ b, x: r.left + r.width / 2 - c0.left, y: r.top - c0.top });
-                    }}
-                    onPointerLeave={() => setHover(null)}
-                    onClick={() => setPicked(b.file.path)}
-                    onDoubleClick={() =>
-                      (location.hash = blobHref(here, b.file.path).replace(/^#/, ""))
-                    }
-                  >
-                    {flat
-                      ? null
-                      : faces.slice(0, 2).map(({ i, j }, n) => (
-                          <polygon
-                            key={i}
-                            points={pts([base[i], base[j], top[j], top[i]])}
-                            fill={shade(tone, n === 0 ? 0.62 : 0.8)}
-                          />
-                        ))}
-                    <polygon
-                      points={pts(top)}
-                      fill={shade(tone, flat ? 1 : 1.12)}
-                      stroke={flat ? "var(--background)" : undefined}
-                      strokeWidth={flat ? 1 / px : undefined}
-                    />
-                  </g>
+                    b={b}
+                    size={S}
+                    turn={turn}
+                    flat={flat}
+                    tone={on ? PICK : (tones.get(b.file.path) ?? NONE)}
+                    dim={dimmed.has(b.file.path)}
+                    stroke={flat ? 1 / px : undefined}
+                    onEnter={enter}
+                    onLeave={leave}
+                    onPick={choosePath}
+                    onOpen={openPath}
+                  />
                 );
               })}
               {chips}

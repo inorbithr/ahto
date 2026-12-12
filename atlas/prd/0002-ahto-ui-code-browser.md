@@ -6528,6 +6528,7 @@ The web UI reads a long list the page only turns into its own rows, ListAuthors,
 - 2026-12-10: chunk 126 (issue 1419): the Security badge, the Overview verdict and Home read GetPosture's status, status_check and checks; the TypeScript rule is gone (see chunk 126, ADR 0073).
 - 2026-12-11: status bar at 390 px (issue 1507, part of 1478): the footer's snapshot, repository, ref and keyboard hint hide below `sm`, so the commit link is on screen and tappable (see the follow-up above).
 - 2026-12-11: one `Back` link in `parts.tsx` replaces three copies (see the follow-up above); no link changed its box at 390 or 1440 px.
+- 2026-12-12: the City view draws each building as a memoized component with its order, tones and dimming kept between frames (study 0073, finding 8, PR 10): at 1,200 buildings a pan, hover or zoom spends about a third of the script time (pan 1,114 to 359 ms, 390 px, 4x CPU, Fast 3G, median of 5); React commits and the pictures are unchanged.
 
 ### Chunk 127: join from an invite link with one passkey (2026-12-08, issue 1280)
 
