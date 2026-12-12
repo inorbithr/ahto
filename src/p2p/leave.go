@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -95,6 +96,9 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 		}
 		removed++
 	}
+	for _, k := range plan.kept {
+		log.Info().Str("network", id).Msg("p2p: leave kept a file another network names: " + k)
+	}
 	return &p2pv1.LeaveNetworkResponse{Network: id, FilesRemoved: uint32(removed)}, nil //nolint:gosec // a handful of files
 }
 
@@ -110,6 +114,7 @@ type leavePlan struct {
 	dir   string
 	files []leaveFile
 	has   map[string]string // kind -> rel, for the files that exist
+	kept  []string          // "<kind> file <rel>: <why>", files another network names too
 }
 
 func (p *leavePlan) close() {
@@ -120,7 +125,8 @@ func (p *leavePlan) close() {
 
 // planLeave names the files of network n from the settings s and checks each: it must be
 // inside the data directory (no `..`, no link on the way: os.Root), and Lstat must say a
-// regular file. A missing file is skipped. A link, a directory or a path outside is refused.
+// regular file. A missing file is skipped. A file another saved network names too is kept: it
+// is left out of the plan and listed in kept. A link, a directory or a path outside is refused.
 // Nothing is followed and nothing is deleted here.
 func planLeave(s Settings, n Network) (*leavePlan, error) {
 	p := &leavePlan{has: map[string]string{}}
@@ -150,10 +156,7 @@ func planLeave(s Settings, n Network) (*leavePlan, error) {
 	named := s.Files(n)
 	for _, f := range named {
 		abs := f.Path // cleaned and absolute (Files)
-		if who, ok := others[abs]; ok {
-			p.close()
-			return nil, pathRefused(f.Kind, "is also the "+who)
-		}
+		who, shared := others[abs]
 		rel, err := filepath.Rel(dir, abs)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			p.close()
@@ -169,6 +172,13 @@ func planLeave(s Settings, n Network) (*leavePlan, error) {
 		case !fi.Mode().IsRegular():
 			p.close()
 			return nil, pathRefused(f.Kind, "is not a regular file (a link or a directory)")
+		}
+		if shared {
+			p.kept = append(p.kept, f.Kind+" file "+rel+": it is also the "+who)
+			if f.Kind == "key" { // still this node's key: confirm_peer_id is checked against it
+				p.has[f.Kind] = rel
+			}
+			continue
 		}
 		if slices.ContainsFunc(p.files, func(x leaveFile) bool { return x.rel == rel }) {
 			continue

@@ -34,9 +34,9 @@ import {
   type Level,
   type SeverityKey,
 } from "../security-data.ts";
-import type { Finding, GetPostureResponse, ListFindingsResponse } from "../source.ts";
+import { ms, type Finding, type GetPostureResponse, type ListFindingsResponse } from "../source.ts";
 import { num } from "./lenses.tsx";
-import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories } from "./security-advisories.tsx";
+import { AdvisoryRows, advisoryHref, KevMark, useAdvisories } from "./security-advisories.tsx";
 import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";
 import { FeedsBanner, StatusMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";

@@ -8,6 +8,7 @@ public: false
 summary: "First, a same-relay run (step 1): a relay client hook, an unconditional relay hop setting and relay limits with limited-connection streams, so a phone admitted out of band reaches a Mac behind a router. Nodes behind a router get a relay client (AutoRelay) whose relay candidates are the members the network's log names with the relay role; a relay serves only live members and with limits sized for a member session. QUIC stays on for networks without a pre-shared key and the gater is the membership gate; a network with a key stays TCP and is not mobile-friendly. The Hetzner module and the ansible role get an optional P2P port, off by default. iOS background behaviour is measured, not assumed. No code until the owner approves."
 ---
 
+2026-12-12: the compare code is built as a pure function, `src/p2p/paircode` (commit and its check, the transcript hash, the six digits with the rejection loop, the peer id tail hint); 6d wires it into the `join` stream.
 # A phone on mobile data reaches a node behind a router
 
 PRD 0013. Extends RFC 0008 (the network, the log, the gater; ADR 0008, one binary). Status:
@@ -1297,3 +1298,12 @@ Pending the owner's answers at the top. Nothing is built.
   is.
 - 2026-12-12: step 6d built (section 7, "(1) Join requests" and "(3) The compare code"): see the dated line under the compare code; proof in the pull request.
 2026-12-12 (merge of #1544 and #1543): the duplicate is folded. `connRate` and the join table were the same generic cell rate algorithm; `cellLimit` (`src/p2p/connrate.go`) is now the one type, built with an interval, a burst and a slot count (4096 for connections, 1024 for each join table), and `ipKey` the one key helper (IPv4 per address, IPv6 per /64, copied once into a caller's `[16]byte` so nothing reaches the heap). Wire names and reasons are unchanged; `BenchmarkGaterAccept` and `BenchmarkJoinLimits` stay at 0 allocs.
+
+
+Shared files (review change, 2026-12-12): two networks may name one `psk_file` or `key_file`
+(a gateway set up so before this change must still start), so `Validate` does not refuse it;
+`Settings.SharedFiles` names each one and the gateway logs one warning at start. `LeaveNetwork`
+keeps a file another saved network also names: it is left out of the delete plan, the other
+files are deleted, and one log line per kept file says the kind, the name and the network that
+names it (the response has no field for it; adding one would change the proto). `path_refused`
+stays for a path outside the data directory, a link and a non-regular file.
