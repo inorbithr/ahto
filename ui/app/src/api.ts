@@ -257,9 +257,51 @@ async function failOn(path: string, res: Response): Promise<Response> {
   return res;
 }
 
-export const getHealth = (signal?: AbortSignal) => call<Health>("/healthz", { signal });
-export const getInfo = (signal?: AbortSignal) => call<Info>("/v1/base/info", { signal });
-export const getServices = (signal?: AbortSignal) => call<Services>("/v1/base/services", { signal });
+/** When a kept answer stops being reused (`sharedRead` with `ttl`); an answer still in flight has none. */
+const expires = new WeakMap<Promise<unknown>, number>();
+
+/** One read per key in `cache`, shared by every caller. A read that fails, or whose answer `keep` refuses (one
+ *  that failed in part), is dropped once it settles so the next caller reads again; it drops only its own entry,
+ *  never a newer one made after the cache was cleared. With `max`, the oldest entry makes room for a new one.
+ *  With `ttl` (ms), a settled answer is reused that long and then read again; with none it is kept until the
+ *  cache is cleared. */
+export function sharedRead<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+  { keep, max, ttl }: { keep?: (v: T) => boolean; max?: number; ttl?: number } = {},
+): Promise<T> {
+  const had = cache.get(key);
+  if (had && !((expires.get(had) ?? Infinity) <= Date.now())) return had;
+  if (had) cache.delete(key);
+  if (max && cache.size >= max) cache.delete(cache.keys().next().value as string);
+  const p = load();
+  const drop = () => {
+    if (cache.get(key) === p) cache.delete(key);
+  };
+  p.then((v) => (keep && !keep(v) ? drop() : ttl ? expires.set(p, Date.now() + ttl) : undefined), drop);
+  cache.set(key, p);
+  return p;
+}
+
+// The three gateway facts are one shared read each (study 0073, fix 4): callers that ask while a read is in
+// flight get that read, and an answer is reused for a short time. A read that fails is not kept. The loaders
+// get no caller's signal, since one caller leaving must not cancel the read for the others; a caller's own
+// signal only stops its wait (abortable).
+//   health   5 s: under the 10 s poll, so every poll reads the network; only callers at the same moment share.
+//   info     10 min: fixed for the life of the process (version, start, denied rpcs); a restart shows as a
+//            health failure, which forgets it (getGateway).
+//   services 5 min: backend readiness moves slowly; a health failure forgets it as well.
+const GATEWAY = new Map<string, Promise<unknown>>();
+const gatewayRead = <T,>(path: string, ttl: number, signal?: AbortSignal): Promise<T> => {
+  const p = sharedRead(GATEWAY as Map<string, Promise<T>>, path, () => call<T>(path), { ttl });
+  return signal ? abortable(p, signal) : p;
+};
+/** Forget the kept gateway answers, so the next read asks the gateway (after sign-in or sign-out, or an outage). */
+export const forgetGateway = () => GATEWAY.clear();
+export const getHealth = (signal?: AbortSignal) => gatewayRead<Health>("/healthz", 5_000, signal);
+export const getInfo = (signal?: AbortSignal) => gatewayRead<Info>("/v1/base/info", 600_000, signal);
+export const getServices = (signal?: AbortSignal) => gatewayRead<Services>("/v1/base/services", 300_000, signal);
 
 /** GET /v1/base/update (proto ahto.base.v1.CheckUpdateResponse): the default branch's latest commit on GitHub
  *  against the running build. The gateway keeps the answer for an hour; `refresh` asks GitHub now. */
@@ -311,7 +353,13 @@ export const allowedBy = (info: Info | null | undefined, rpc: string) => !info?.
 /** Everything Home shows, in one go. */
 export type Gateway = { health: Health; info: Info; services: Services; at: number };
 export async function getGateway(signal?: AbortSignal): Promise<Gateway> {
-  const [health, info, services] = await Promise.all([getHealth(signal), getInfo(signal), getServices(signal)]);
+  // Health is the only read made on every poll; info and services come from their kept answers. When health
+  // fails the gateway may be restarting, so what was kept is forgotten and the next poll reads it all again.
+  const health = await getHealth(signal).catch((e: unknown) => {
+    forgetGateway();
+    throw e;
+  });
+  const [info, services] = await Promise.all([getInfo(signal), getServices(signal)]);
   return { health, info, services, at: Date.now() };
 }
 
@@ -826,18 +874,9 @@ export function useStream<S>(
 
 /** One read shared by every part of the page that asks the same thing within a minute (the Overview asks
  *  for the same searches as its tiles); a failed read is forgotten so the next ask tries again. */
-const CACHE = new Map<string, { at: number; p: Promise<unknown> }>();
-export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const hit = CACHE.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.p as Promise<T>;
-  const p = load();
-  CACHE.set(key, { at: Date.now(), p });
-  p.catch(() => {
-    if (CACHE.get(key)?.p === p) CACHE.delete(key);
-  });
-  while (CACHE.size > 120) CACHE.delete(CACHE.keys().next().value as string);
-  return p;
-}
+const CACHE = new Map<string, Promise<unknown>>();
+export const cached = <T,>(key: string, load: () => Promise<T>, ttl = 60_000): Promise<T> =>
+  sharedRead(CACHE as Map<string, Promise<T>>, key, load, { ttl, max: 120 });
 
 /** `p`, but rejected with an AbortError as soon as `signal` stops (the shared read goes on for the others). */
 export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
