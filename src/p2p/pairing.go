@@ -258,13 +258,18 @@ func (p *pairing) add(r JoinRequest) bool {
 	if life := r.Received.Add(p.reqLife); r.Expires.IsZero() || life.Before(r.Expires) {
 		r.Expires = life // r.Expires is the invite's; the request goes with it or at its own limit
 	}
-	if i := slices.IndexFunc(p.reqs, func(o JoinRequest) bool { return o.Peer == r.Peer && o.InviteID == r.InviteID }); i >= 0 {
-		p.reqs = slices.Delete(p.reqs, i, i+1)
+	// Nothing changes until every refusal is past: a refused add leaves the table as it was.
+	old := slices.IndexFunc(p.reqs, func(o JoinRequest) bool { return o.Peer == r.Peer && o.InviteID == r.InviteID })
+	others := p.pendingLocked(r.InviteID)
+	if old >= 0 {
+		others-- // the replaced request is this peer's own
 	}
-	if p.pendingLocked(r.InviteID) >= MaxJoinPerInvite {
+	if others >= MaxJoinPerInvite {
 		return false
 	}
-	if len(p.reqs) >= MaxJoinRequests {
+	if old >= 0 {
+		p.reqs = slices.Delete(p.reqs, old, old+1)
+	} else if len(p.reqs) >= MaxJoinRequests {
 		if slices.ContainsFunc(p.reqs, func(o JoinRequest) bool { return o.InviteID == r.InviteID }) {
 			return false
 		}
@@ -275,18 +280,32 @@ func (p *pairing) add(r JoinRequest) bool {
 	return true
 }
 
-// holdsKey reports whether a pending request of the peer (under the invite, when invite is not
-// empty) holds the key, given in its text form (EncodeSigningKey).
-func (p *pairing) holdsKey(peerID, invite, key string) bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	for i := range p.reqs {
-		r := &p.reqs[i]
-		if r.Peer.String() == peerID && (invite == "" || r.InviteID == invite) && EncodeSigningKey(r.SigningKey) == key {
-			return true
+// pending is the newest unexpired request of the peer (under the invite, when invite is not
+// empty), after the expired are dropped, for AdmitMember to check what it admits against.
+func (p *pairing) pending(peerID, invite string) (JoinRequest, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pruneLocked() {
+		p.signal()
+	}
+	for i := len(p.reqs) - 1; i >= 0; i-- {
+		if r := p.reqs[i]; r.Peer.String() == peerID && (invite == "" || r.InviteID == invite) {
+			return r, true
 		}
 	}
-	return false
+	return JoinRequest{}, false
+}
+
+// drop removes the peer's request under the invite and wakes the watchers: it is admitted, and
+// a second admit must not find it.
+func (p *pairing) drop(peerID, invite string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := len(p.reqs)
+	p.reqs = slices.DeleteFunc(p.reqs, func(r JoinRequest) bool { return r.Peer.String() == peerID && r.InviteID == invite })
+	if len(p.reqs) != n {
+		p.signal()
+	}
 }
 
 // pendingLocked is the number of listed requests under invite id; the caller holds mu.

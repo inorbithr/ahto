@@ -229,11 +229,14 @@ func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.Co
 }
 
 // InterceptUpgraded is where a stranger let in by InterceptSecured becomes a pairing
-// connection, or is refused when no invite is live any more or MaxPairingConns are held. With
-// no live invite it is the one atomic load and the answer it always gave.
+// connection, or is refused when no invite is live any more or MaxPairingConns are held. A
+// peer the log allows costs one atomic load more.
 func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
-	if g.pair == nil || !g.pair.open() || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
+	if g.pair == nil || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
 		return true, 0
+	}
+	if !g.pair.open() { // the invite ended between InterceptSecured and here: a stranger has no way in
+		return false, 0
 	}
 	return g.pair.register(c), 0
 }

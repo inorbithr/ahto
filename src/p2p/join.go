@@ -197,6 +197,13 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 		Name: string(name), DeviceKind: DeviceKinds[kind[0]], Commit: commit, Nj: nj, Na: na, SigningKey: skey,
 	}
 	code := paircode.Code(tr.Hash())
+	// The exchange took up to PairingLife: the invite may have expired or been revoked since checkInvite.
+	if !info.Expires.IsZero() && !time.Now().Before(info.Expires) {
+		return joinRefusal(ReasonInviteExpired)
+	}
+	if err := nd.checkRevoked(info.ID); err != nil {
+		return err
+	}
 	if !nd.pair.add(JoinRequest{Peer: from, Name: string(name), Kind: kind[0], InviteID: info.ID, Code: code, Expires: info.Expires, SigningKey: bytes.Clone(skey)}) {
 		return joinRefusal(ReasonJoinRequestsFull)
 	}
@@ -213,16 +220,22 @@ func (nd *Node) checkInvite(text string) (InviteInfo, error) {
 		}
 		return info, joinRefusal(ReasonInviteUnknown)
 	}
-	if nd.revoked != nil {
-		gone, err := nd.revoked.Has(nd.n.ID, info.ID, time.Now)
-		if err != nil {
-			return info, err
-		}
-		if gone {
-			return info, joinRefusal(ReasonInviteRevoked)
-		}
+	return info, nd.checkRevoked(info.ID)
+}
+
+// checkRevoked refuses an invite id on the revoked list; the error is a joinRefusal.
+func (nd *Node) checkRevoked(id string) error {
+	if nd.revoked == nil {
+		return nil
 	}
-	return info, nil
+	gone, err := nd.revoked.Has(nd.n.ID, id, time.Now)
+	if err != nil {
+		return err
+	}
+	if gone {
+		return joinRefusal(ReasonInviteRevoked)
+	}
+	return nil
 }
 
 // JoinResult is what a finished announce gives the joiner: the six digits to compare and the
@@ -296,12 +309,28 @@ func readAnswer(r io.Reader, want int) ([]byte, error) {
 		return nil, errors.New("p2p join: empty answer")
 	}
 	if b[0] != 0 {
-		return nil, joinRefusal(b[1:])
+		return nil, joinRefusal(cleanReason(b[1:]))
 	}
 	if len(b)-1 != want {
 		return nil, errors.New("p2p join: the answer has the wrong length")
 	}
 	return b[1:], nil
+}
+
+// maxReasonLen is the longest admin reason a joiner repeats in its error.
+const maxReasonLen = 64
+
+// cleanReason is an admin's refusal text made safe to show: at most maxReasonLen bytes, and
+// anything but printable ASCII becomes '?', so a hostile admin cannot put control characters,
+// escape sequences or a long text into the joiner's error.
+func cleanReason(b []byte) []byte {
+	b = bytes.Clone(b[:min(len(b), maxReasonLen)])
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
+		}
+	}
+	return b
 }
 
 // settleJoinRequests drops the join requests of peers the log names now (admitted or revoked).

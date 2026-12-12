@@ -204,22 +204,33 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 	if req.GetGrantTtlSeconds() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "grant_ttl_seconds must not be negative")
 	}
-	if id := req.GetInviteId(); id != "" && s.revoked != nil { // an admit with no invite id is a human act (RFC 0051 S3)
-		revoked, err := s.revoked.Has(req.GetNetwork(), id, time.Now)
+	// The pending join request of this peer decides what is checked (RFC 0052): its invite id
+	// is the one tested against the revoked set, whatever the caller sent, and when it holds a
+	// signing key the caller must echo that key. An admit that matches no request is a human act.
+	invite, key := req.GetInviteId(), req.GetSigningKey()
+	var pend JoinRequest
+	var found bool
+	if nd, err := s.node(req.GetNetwork()); err == nil {
+		pend, found = nd.pair.pending(req.GetPeerId(), invite)
+		nd.leave()
+	} else if key != "" {
+		return nil, err // the key cannot be checked with no node to hold the request: refuse rather than skip it
+	}
+	if found {
+		invite = pend.InviteID
+		if EncodeSigningKey(pend.SigningKey) != key {
+			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSigningKeyChanged, "no pending join request of this peer holds that signing key now", nil)
+		}
+	} else if key != "" {
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSigningKeyChanged, "no pending join request of this peer holds that signing key now", nil)
+	}
+	if invite != "" && s.revoked != nil { // an admit with no invite id and no request is a human act (RFC 0051 S3)
+		revoked, err := s.revoked.Has(req.GetNetwork(), invite, time.Now)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "the revoked invites do not read: %v", err)
 		}
 		if revoked {
 			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonInviteRevoked, "the invite was revoked; no peer is admitted under it", nil)
-		}
-	}
-	if k := req.GetSigningKey(); k != "" { // the key the admin saw must still be the pending request's (RFC 0052)
-		if nd, err := s.node(req.GetNetwork()); err == nil {
-			ok := nd.pair.holdsKey(req.GetPeerId(), req.GetInviteId(), k)
-			nd.leave()
-			if !ok {
-				return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSigningKeyChanged, "no pending join request of this peer holds that signing key now", nil)
-			}
 		}
 	}
 	res, err := s.ops.Admit(ctx, req)
@@ -229,6 +240,9 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 	// The running node takes the new entry in at once, as it does on SIGHUP.
 	if nd, err := s.node(req.GetNetwork()); err == nil {
 		defer nd.leave()
+		if found { // one admit per request: a second finds none
+			nd.pair.drop(req.GetPeerId(), invite)
+		}
 		if _, err := nd.ReloadLog(); err != nil {
 			return nil, status.Errorf(codes.Internal, "admitted, but the node could not read its log: %v", err)
 		}
