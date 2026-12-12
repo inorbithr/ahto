@@ -567,6 +567,17 @@ iOS background and wake timing, and the redial time at the 10 minute cut are for
 protocol's `Limited` check on the inbound side matches what go-libp2p v0.52.0 does with limited
 inbound streams is read in step 1, not assumed here.
 
+### Access on a remote-open gateway (found 2026-12-12, issue #1574)
+
+Found: `docs/p2p.md` says a public or remote-open gateway without sign-in leaves
+`PhoneLinkService` out, but `cli/settings.go` denied only `p2p.*` in `protocol.rpcs` for that case.
+The phone link is added to the served list later, so a caller that could reach the main port could
+read `ListPhones` (writes still needed the write token). Fix: `phonelink.*` is denied in the same
+append as `p2p.*`. The MCP tools come from the same `protocol.rpcs` policy (`protocol.mcp.allow` and
+`deny` only narrow it further), so no second rule is needed. Proof: `TestPhoneLinkAccessWithoutSignIn`
+in `cli/settings_test.go` fails on main (public and remote cases list no denied phone rpc and a
+loopback call reaches the service) and passes with the fix; a loopback-only gateway still serves it.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.

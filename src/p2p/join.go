@@ -110,7 +110,7 @@ func (nd *Node) handleJoin(st network.Stream) {
 	_ = st.SetReadDeadline(time.Now().Add(PairingFirstMessage))
 	lr := io.LimitReader(st, JoinReadLimit)
 	var ipb [16]byte
-	err := nd.joinExchange(st, lr, from, ipKey(pc.conn.RemoteMultiaddr(), &ipb))
+	err := nd.joinExchange(st, lr, from, pairSource(pc.conn, &ipb))
 	var ref joinRefusal
 	if errors.As(err, &ref) {
 		_ = writeStatus(st, 1, []byte(ref))
@@ -123,6 +123,16 @@ func (nd *Node) handleJoin(st network.Stream) {
 	_ = st.CloseWrite()
 	_ = st.SetReadDeadline(time.Now().Add(joinDrain))
 	_, _ = io.Copy(io.Discard, io.LimitReader(st, 1))
+}
+
+// pairSource is the bucket key of a pairing connection's remote IP, written into buf, nil when
+// it has none. A relayed (limited) connection has none: its remote address is the relay's, and
+// the relay's IP is not the peer's, so it must not give every relayed peer one budget.
+func pairSource(c network.Conn, buf *[16]byte) []byte {
+	if c.Stat().Limited {
+		return nil
+	}
+	return ipKey(c.RemoteMultiaddr(), buf)
 }
 
 // joinExchange runs the exchange after the stream is accepted; r reads at most JoinReadLimit;
@@ -204,7 +214,9 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 	if err := nd.checkRevoked(info.ID); err != nil {
 		return err
 	}
-	if !nd.pair.add(JoinRequest{Peer: from, Name: string(name), Kind: kind[0], InviteID: info.ID, Code: code, Expires: info.Expires, SigningKey: bytes.Clone(skey)}) {
+	req := JoinRequest{Peer: from, Name: string(name), Kind: kind[0], InviteID: info.ID, Code: code, Expires: info.Expires, SigningKey: bytes.Clone(skey)}
+	req.setSource(ip)
+	if !nd.pair.add(req) {
 		return joinRefusal(ReasonJoinRequestsFull)
 	}
 	return writeStatus(w, 0, nil)

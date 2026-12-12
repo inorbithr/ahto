@@ -58,14 +58,17 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 			}
 		}
 	})
+	var once sync.Once
 	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
 		r.srv.WithPhone(p2p.NewPhoneLink(r.srv.Nodes()))
 	}
 	return r.m, r.srv, func() {
-		signal.Stop(hup)
-		cancel()
-		<-done
-		r.close()
+		once.Do(func() {
+			signal.Stop(hup)
+			cancel()
+			<-done
+			r.close()
+		})
 	}, nil
 }
 
@@ -301,12 +304,14 @@ func newWithRetry(s p2p.Settings, n p2p.Network) (nd *p2p.Node, err error) {
 	}
 }
 
-// close closes every node and the identity.
+// close stops the server (a later reload starts nothing), drains and closes every node,
+// and closes the identity.
 func (r *p2pRuntime) close() {
+	nodes := r.srv.Close(p2p.DrainTimeout) // takes the reload mutex: apply, which sets r.m, is over
 	if r.m != nil {
 		r.m.close()
 	}
-	for _, nd := range r.srv.Nodes() {
+	for _, nd := range nodes {
 		_ = nd.Close()
 	}
 }

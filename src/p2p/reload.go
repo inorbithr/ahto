@@ -63,8 +63,9 @@ const DrainTimeout = 5 * time.Second
 // reloader is what a reload shares: one mutex for Reload and the settings save of the
 // calls that start a network, and the stream signal per node.
 type reloader struct {
-	mu sync.Mutex // Reload, and read-change-write-Reload of a saving call
-	fn func(context.Context) error
+	mu     sync.Mutex // Reload, and read-change-write-Reload of a saving call
+	fn     func(context.Context) error
+	closed bool // set by Close under mu: a later Reload or Reconfigure starts nothing
 
 	wmu     sync.Mutex // watchers; taken at a stream's start and end only
 	watched map[*Node]*watchers
@@ -107,7 +108,39 @@ func (s *Server) Reload(ctx context.Context) error {
 	return s.reloadLocked(ctx)
 }
 
+// Close retires every node the way a reload does: under the reload mutex it sets the
+// closed flag (a Reload or Reconfigure after it fails and starts nothing), swaps in an
+// empty list, and drains the nodes in parallel, up to max. It returns them for the caller
+// to Close. A second Close returns nil.
+func (s *Server) Close(max time.Duration) []*Node {
+	s.rl.mu.Lock()
+	defer s.rl.mu.Unlock()
+	if s.rl.closed {
+		return nil
+	}
+	s.rl.closed = true
+	nodes := s.Nodes()
+	s.Swap(nil)
+	var wg sync.WaitGroup
+	for _, nd := range nodes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Drain(nd, max)
+		}()
+	}
+	wg.Wait()
+	return nodes
+}
+
+func errServerClosed() error {
+	return protocol.ReasonStatus(codes.FailedPrecondition, ReasonReloadFailed, "p2p: reload: the server is stopped", nil)
+}
+
 func (s *Server) reloadLocked(ctx context.Context) error {
+	if s.rl.closed {
+		return errServerClosed()
+	}
 	if s.rl.fn == nil {
 		return nil
 	}
@@ -125,6 +158,9 @@ func (s *Server) reloadLocked(ctx context.Context) error {
 func (s *Server) Reconfigure(ctx context.Context, change func() (id string, err error)) (running bool, err error) {
 	s.rl.mu.Lock()
 	defer s.rl.mu.Unlock()
+	if s.rl.closed {
+		return false, errServerClosed()
+	}
 	id, err := change()
 	if err != nil {
 		return false, err
