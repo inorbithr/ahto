@@ -1085,7 +1085,7 @@ func TestPhoneSnakeCase(t *testing.T) {
 func TestPhoneAnswerTermVector(t *testing.T) {
 	const (
 		frameB64  = "CiRpdG1fOWYyYzRlN2ExYjNkNWY2MDcxODI5M2E0YjVjNmQ3ZTgSQDQ5OGQxYTAwZTY1Njk1MzM5ZDFkYjU4MjcxZGE4NDU3MDNiMWM4MjZlZDYyOGRkZjdjNmUxNzk0MTVkODIzMjAavgN7ImF1ZCI6Imluc3RfdGVzdF9tYWMiLCJjb2RlIjoiZGVueSIsImV4cGlyZXNfYXQiOjE3OTcwNDAwNjAwMDAsImhhc2giOiJlMzI1NTk5NjI2ZWI2ZDhjZWZkNzA3MjQ4NWViZjYwMWU4ZjJmMzBkNWVkMTY1ZDYyMzA1YmU0ODk1MDc3M2ViIiwiaXRlbSI6Iml0bV85ZjJjNGU3YTFiM2Q1ZjYwNzE4MjkzYTRiNWM2ZDdlOCIsIm5ldCI6Im5ldF90ZXN0Iiwibm9kZSI6IjEyRDNLb29XVGVzdE5vZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjQ5OGQxYTAwZTY1Njk1MzM5ZDFkYjU4MjcxZGE4NDU3MDNiMWM4MjZlZDYyOGRkZjdjNmUxNzk0MTVkODIzMjAiLCJyZXF1ZXN0X2hhc2giOiI0MzRkNDNmNTZjNmRiODgzMTA4MTQ1MjkxMmY1YWFiOTM0ZTEzNGFkNTUxY2Y4MTI5MWRjODNjYjY1MjdjZDc2Iiwic2lnbmVkX2F0IjoxNzk3MDQwMDAwMDAwLCJ2IjoxfSJA5WjgbsbzoPwQll0waJQreRGUjb88X5MKtv2HTzd9g2cCj2bh8ZEjgo7vAadLdutj6GuSPe1tPGjNBELI+wGZuigB"
-		keyHex    = "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794"
+		keyHex    = "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794" // gitleaks:allow (public half of an invented test key)
 		digestHex = "1af2c533fd076baefab6b328057000c2076aeb31d382e476826740be372c6c65"
 		sigHex    = "e568e06ec6f3a0fc10965d3068942b7911948dbf3c5f930ab6fd874f377d8367028f66e1f19123828eef01a74b76eb63e86b923ded6d3c68cd0442c8fb0199ba"
 	)
@@ -1200,13 +1200,17 @@ func TestPhoneHubWatchEndClearsTable(t *testing.T) {
 	phoneFrameOf(t, c)
 	phoneFrameOf(t, c)
 	app2 := watchApp(t, h) // takes over: the table stays
-	<-app.done
+	if err := <-app.done; status.Code(err) != codes.Aborted {
+		t.Fatalf("taken-over watch ended with %v, want Aborted", err)
+	}
 	noFrame(t, c)
 	if h.Items() != 2 {
 		t.Fatalf("a takeover cleared the table: %d", h.Items())
 	}
 	app2.cancel()
-	<-app2.done
+	if err := <-app2.done; err != nil && status.Code(err) != codes.Canceled {
+		t.Fatalf("cancelled watch ended with %v", err)
+	}
 	it := phoneFrameOf(t, c).GetItems()
 	if !it.GetSnapshot() || len(it.GetUpserts()) != 0 || it.GetSeq() != 2 {
 		t.Fatalf("end frame = %v", it)
