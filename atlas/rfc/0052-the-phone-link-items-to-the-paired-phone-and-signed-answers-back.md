@@ -597,6 +597,30 @@ Pending the owner's answers at the top. Nothing is built.
   answer path is 2 allocations (213 ns/op measured); (f) answer verification is
   `VerifyPhoneAnswer` (low `s` plus `VerifyDomain`), called by the app and the tests, never by the
   hub. Per-peer rate limits, 2 streams per peer and `resume_seq` belong to the stream handler (step 3).
+- 2026-12-12: step 3 built (the phone stream and the phone's dialing helper), off by default
+  (`p2p.phone.enabled`). `src/p2p/phonestream.go` (the handler), `src/p2p/phoneclient.go` (the helper).
+  Admission is the policy's live-member test (`Policy.liveMember`, the one the relay uses; every role
+  the log gives, a client included) asked on every read and write through `peerconn.Wrap`, then the
+  hub's paired list in `Attach`; a refusal is a reset before any item line. Frame cap 128 KiB read from
+  the length alone (over it: reset, nothing read); from the phone 1 KiB for a hello, detail_get and
+  ping, 72 KiB for an answer (the hub refuses over it); 10 answers per second (burst 20) and 4 detail
+  requests per second per stream, over it the stream is reset; 2 streams per peer and 16 in all (in
+  `Attach`); a hello within 10 s and some frame (the phone pings every 30 s) within 90 s, each write
+  within 10 s. `resume_seq`: the hub keeps no deltas, so a phone whose seq is the hub's gets no table and
+  a phone behind gets the whole table (the RFC's "or a snapshot"). The phone redials at 9 minutes with
+  its last seq (`PhoneSession.Due`, `Redial`: make before break, the old stream closed by the caller).
+  Differences: (a) the helper is `p2p.DialPhone` and `PhoneSession` inside `src/p2p`, not a separate
+  package: it needs `Proto`, `ReadFrame` and `AppendFrame`, and a package that imports `p2p` cannot be
+  imported by `p2p`'s own tests; the app binds it with a thin gomobile wrapper that owns the libp2p
+  host; (b) the per-stream limiter is a second GCRA beside `connRate` (that one is atomic slots by IP);
+  (c) `PhoneLink` follows `Server.Swap`: hubs are kept per network across a restart, created for a new
+  network and dropped for a gone one, and each node's handler is set at every Swap, which closes the
+  gap step 2 left (a network added by a hot Reload had no hub until a restart); (d) a table over 128
+  KiB (about 256 rows of 500 bytes) does not fit one frame: the stream is reset and the phone redials;
+  splitting the snapshot is a follow-up. The relayed case waits for step 1: the handler marks a path
+  `Limited` as relayed and applies the same bounds, the helper opens with the limited-connection
+  allowance, but whether a host serves a stream on a circuit without the allowance on the listening
+  side, and the relay RTT bench, are step 1's. Same Wi-Fi needs nothing from step 1.
 - 2026-12-12: step 2 hardened after a second security read of PR 1560 (code read at head cf798f7d):
   (1) the answer scan reads the whole answer and refuses a repeated item or answer id as
   `bad_frame` (protobuf keeps the last value, the scan kept the first); (2) `WatchLink` is marked

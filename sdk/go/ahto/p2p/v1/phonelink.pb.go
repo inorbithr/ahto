@@ -1745,7 +1745,10 @@ type PhoneHello struct {
 	// The gateway's clock.
 	NodeTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=node_time,json=nodeTime,proto3" json:"node_time,omitempty"`
 	// The last item seq the phone has.
-	ResumeSeq     uint64 `protobuf:"varint,6,opt,name=resume_seq,json=resumeSeq,proto3" json:"resume_seq,omitempty"`
+	ResumeSeq uint64 `protobuf:"varint,6,opt,name=resume_seq,json=resumeSeq,proto3" json:"resume_seq,omitempty"`
+	// The table epoch: random per hub. The gateway's hello carries its own; the phone's carries
+	// the epoch of the table it holds. A resume_seq counts only under the same epoch.
+	Epoch         uint64 `protobuf:"varint,7,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1818,6 +1821,13 @@ func (x *PhoneHello) GetNodeTime() *timestamppb.Timestamp {
 func (x *PhoneHello) GetResumeSeq() uint64 {
 	if x != nil {
 		return x.ResumeSeq
+	}
+	return 0
+}
+
+func (x *PhoneHello) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
 	}
 	return 0
 }
@@ -2324,7 +2334,7 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1a\n" +
 	"\bsnapshot\x18\x02 \x01(\bR\bsnapshot\x120\n" +
 	"\aupserts\x18\x03 \x03(\v2\x16.ahto.p2p.v1.PhoneItemR\aupserts\x12!\n" +
-	"\fresolved_ids\x18\x04 \x03(\tR\vresolvedIds\"\xd9\x01\n" +
+	"\fresolved_ids\x18\x04 \x03(\tR\vresolvedIds\"\xef\x01\n" +
 	"\n" +
 	"PhoneHello\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x1d\n" +
@@ -2335,7 +2345,8 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"nodePeerId\x127\n" +
 	"\tnode_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\bnodeTime\x12\x1d\n" +
 	"\n" +
-	"resume_seq\x18\x06 \x01(\x04R\tresumeSeq\"\x80\x01\n" +
+	"resume_seq\x18\x06 \x01(\x04R\tresumeSeq\x12\x14\n" +
+	"\x05epoch\x18\a \x01(\x04R\x05epoch\"\x80\x01\n" +
 	"\x11PhoneAnswerResult\x12\x1b\n" +
 	"\tanswer_id\x18\x01 \x01(\tR\banswerId\x126\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1e.ahto.p2p.v1.PhoneAnswerStatusR\x06status\x12\x16\n" +

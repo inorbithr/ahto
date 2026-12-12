@@ -2,12 +2,16 @@ package p2p
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"math/big"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/network"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -118,6 +122,7 @@ type phoneWatcher struct {
 // and it never covers a read, a write or a clock beyond one read per call.
 type PhoneHub struct {
 	network, gateway string
+	epoch            uint64 // random per hub: a resume seq counts only under the same epoch
 	now              func() time.Time
 
 	mu      sync.Mutex
@@ -145,11 +150,18 @@ type ringSlot struct {
 // NewPhoneHub returns an empty hub for a network on a gateway whose peer id is gateway.
 func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
-		network: network, gateway: gateway, now: time.Now,
+		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
 		conns: map[*PhoneConn]struct{}{}, pending: map[answerKey]pendingAnswer{},
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 	}
+}
+
+// newEpoch is a random nonzero number: the table's identity for the life of the hub.
+func newEpoch() uint64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint64(b[:])>>2 + 1
 }
 
 func phoneFrame(f *p2pv1.PhoneFrame) []byte {
@@ -161,10 +173,20 @@ func resultFrame(id string, st p2pv1.PhoneAnswerStatus, reason string) []byte {
 	return phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Result{Result: &p2pv1.PhoneAnswerResult{AnswerId: id, Status: st, Reason: reason}}})
 }
 
-// Attach registers a phone's stream. It refuses a peer the app has not paired and a
-// seventeenth phone, and otherwise queues the whole table first, so a phone that redials
-// never needs the deltas it missed.
-func (h *PhoneHub) Attach(peer, name, deviceKind string, relayed bool) (*PhoneConn, error) {
+// Attach registers a phone's stream. It refuses a peer the app has not paired, a third
+// stream of one phone (the redial makes before it breaks) and a seventeenth phone. Otherwise it
+// queues the table first, so a phone that redials never needs the deltas it missed: resume is
+// the last item seq the phone holds, and when it is the hub's own the phone missed nothing and
+// no table is sent. The hub keeps no deltas, so a phone that is behind gets the whole table.
+// Attach carries no epoch, so the table is always sent: see AttachResume.
+func (h *PhoneHub) Attach(peer, name, deviceKind string, relayed bool, resume uint64) (*PhoneConn, error) {
+	return h.AttachResume(peer, name, deviceKind, relayed, resume, 0)
+}
+
+// AttachResume is Attach for a phone that also holds the table epoch the hub's hello gave it. A
+// seq is no proof of the same table (a restarted or new hub counts again from the app's own
+// numbers), so the table is skipped only when the epoch is this hub's and the seq is its own.
+func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, resume, epoch uint64) (*PhoneConn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.paired[peer]; !ok {
@@ -173,11 +195,22 @@ func (h *PhoneHub) Attach(peer, name, deviceKind string, relayed bool) (*PhoneCo
 	if len(h.conns) >= PhoneMaxStreams {
 		return nil, status.Error(codes.ResourceExhausted, "too many phones connected")
 	}
+	own := 0
+	for o := range h.conns {
+		if o.Peer == peer {
+			own++
+		}
+	}
+	if own >= phoneMaxPerPeer {
+		return nil, status.Error(codes.ResourceExhausted, "too many streams from this phone")
+	}
 	c := &PhoneConn{Peer: peer, Name: name, DeviceKind: deviceKind, Relayed: relayed, out: make(chan []byte, phoneOutQueue), done: make(chan struct{}), lastSeen: h.now()}
 	h.conns[c] = struct{}{}
 	c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, Network: h.network, NodePeerId: h.gateway, NodeTime: timestamppb.New(c.lastSeen)}}}))
-	c.offer(h.snapshotFrame())
+		Version: phoneHelloVersion, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen)}}}))
+	if resume == 0 || resume != h.seq || epoch != h.epoch {
+		c.offer(h.snapshotFrame())
+	}
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed}}})
 	return c, nil
@@ -268,6 +301,9 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 	if n := h.countAfter(req); n > PhoneMaxItems {
 		return nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
 	}
+	if err := h.fits(req); err != nil {
+		return nil, err
+	}
 	seq := req.GetSeq()
 	if seq <= h.seq { // 0 means "the next"; a snapshot's lower seq is never taken back: the table only moves forward
 		seq = h.seq + 1
@@ -305,6 +341,47 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		}
 	}
 	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached}, nil
+}
+
+// fits refuses an update whose delta frame, or whose whole table after it, would not fit one
+// frame (PhoneMaxFrame): the writer resets a stream on a frame over it, so a phone would redial
+// forever. 256 rows of 1 KiB are 256 KiB, so the row bound alone is not enough. Tables that
+// cannot reach the limit by the row bound skip the count.
+func (h *PhoneHub) fits(req *p2pv1.PublishItemsRequest) error {
+	const per, fixed = 4, 64 // a field's tag and length, and the frame's own fields
+	up := req.GetUpserts()
+	delta := fixed
+	for _, id := range req.GetResolvedIds() {
+		delta += len(id) + per
+	}
+	if (len(h.items)+len(up))*(PhoneMaxRow+per)+delta <= PhoneMaxFrame {
+		return nil
+	}
+	sizes := make(map[string]int, len(h.items)+len(up))
+	if !req.GetSnapshot() {
+		for id, it := range h.items {
+			sizes[id] = proto.Size(it)
+		}
+	}
+	for _, id := range req.GetResolvedIds() {
+		delete(sizes, id)
+	}
+	for _, it := range up {
+		n := proto.Size(it) + per
+		delta += n
+		sizes[it.GetId()] = n - per
+	}
+	table := fixed
+	for _, n := range sizes {
+		table += n + per
+	}
+	if req.GetSnapshot() {
+		delta = table
+	}
+	if max(delta, table) > PhoneMaxFrame {
+		return status.Errorf(codes.ResourceExhausted, "the update or the table would not fit one %d byte frame", PhoneMaxFrame)
+	}
+	return nil
 }
 
 // sameAsPaired reports whether peers (a list the app sends, without repeats) is the paired set.
@@ -513,8 +590,10 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		c.offer(r.frame)
 		return
 	}
-	if _, ok := h.pending[key]; ok {
-		return // in flight; its result comes (or a refusal, if the app goes)
+	if p, ok := h.pending[key]; ok { // in flight: the result goes to the phone's newest stream, not the one that died
+		p.conn = c
+		h.pending[key] = p
+		return
 	}
 	it, ok := h.items[string(item)]
 	if !ok {
@@ -699,32 +778,54 @@ func VerifyPhoneAnswer(key, signed, sig []byte) bool {
 		VerifyDomain(key, PhoneAnswerDomain, signed, sig)
 }
 
-// PhoneLink is PhoneLinkService over one hub per network, the nodes the gateway runs.
+// PhoneLink is PhoneLinkService over one hub per network, the nodes the gateway runs. The hubs
+// follow the node list: Follow runs at every Swap, so a network a hot Reload starts gets its hub
+// and its phone stream handler, and one it retires loses them.
 type PhoneLink struct {
 	p2pv1.UnimplementedPhoneLinkServiceServer
-	hubs map[string]*PhoneHub
+	mu   sync.Mutex // Follow; the map itself is read without it
+	hubs atomic.Pointer[map[string]*PhoneHub]
 }
 
 // NewPhoneLink returns the service over the nodes' networks, each with its own hub.
 func NewPhoneLink(nodes []*Node) *PhoneLink {
-	hubs := make([]*PhoneHub, 0, len(nodes))
-	for _, nd := range nodes {
-		hubs = append(hubs, NewPhoneHub(nd.n.ID, nd.Self().ID.String()))
-	}
-	return newPhoneLink(hubs...)
-}
-
-func newPhoneLink(hubs ...*PhoneHub) *PhoneLink {
-	s := &PhoneLink{hubs: make(map[string]*PhoneHub, len(hubs))}
-	for _, h := range hubs {
-		s.hubs[h.network] = h
-	}
+	s := newPhoneLink()
+	s.Follow(nodes)
 	return s
 }
 
-// Hub is the hub of a network, nil when the gateway does not run it. The phone stream
-// handler (step 3) attaches phones to it.
-func (s *PhoneLink) Hub(network string) *PhoneHub { return s.hubs[network] }
+func newPhoneLink(hubs ...*PhoneHub) *PhoneLink {
+	s := &PhoneLink{}
+	m := make(map[string]*PhoneHub, len(hubs))
+	for _, h := range hubs {
+		m[h.network] = h
+	}
+	s.hubs.Store(&m)
+	return s
+}
+
+// Follow makes the hubs match nodes (Server.Swap calls it): a network that has a hub keeps it
+// (its items and phones live on across a restart of the network; the old node's streams end with
+// its host and the phones redial), a new one gets a hub, a gone one loses its hub. Each node
+// serves /ahto/<network-id>/phone/1.0.0 into the hub of its network.
+func (s *PhoneLink) Follow(nodes []*Node) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := *s.hubs.Load()
+	next := make(map[string]*PhoneHub, len(nodes))
+	for _, nd := range nodes {
+		h := old[nd.n.ID]
+		if h == nil {
+			h = NewPhoneHub(nd.n.ID, nd.Self().ID.String())
+		}
+		next[nd.n.ID] = h
+		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })
+	}
+	s.hubs.Store(&next)
+}
+
+// Hub is the hub of a network, nil when the gateway does not run it.
+func (s *PhoneLink) Hub(id string) *PhoneHub { return (*s.hubs.Load())[id] }
 
 // Local is the service as the gateway serves it in this process.
 func (s *PhoneLink) Local() (protocol.Local, error) {
@@ -739,7 +840,7 @@ func (s *PhoneLink) hub(network string) (*PhoneHub, error) {
 	if network == "" {
 		return nil, status.Error(codes.InvalidArgument, "network is required")
 	}
-	if h := s.hubs[network]; h != nil {
+	if h := s.Hub(network); h != nil {
 		return h, nil
 	}
 	return nil, status.Errorf(codes.NotFound, "this node is not in network %q", network)
