@@ -38,15 +38,25 @@ type RelayStats struct{ Reservations, Circuits, Bytes int64 }
 
 // relayStats counts for go-libp2p's MetricsTracer; one atomic add per call, no allocation. The
 // per-chunk call is BytesTransferred.
-type relayStats struct{ reservations, circuits, bytes atomic.Int64 }
+type relayStats struct {
+	reservations, circuits, bytes atomic.Int64
+	lg                            zerolog.Logger // zero value logs nothing
+}
 
-func (*relayStats) RelayStatus(bool)                      {}
-func (c *relayStats) ConnectionOpened()                   { c.circuits.Add(1) }
-func (c *relayStats) ConnectionClosed(time.Duration)      { c.circuits.Add(-1) }
-func (*relayStats) ConnectionRequestHandled(pbv2.Status)  {}
-func (*relayStats) ReservationRequestHandled(pbv2.Status) {}
-func (c *relayStats) BytesTransferred(n int)              { c.bytes.Add(int64(n)) }
-func (c *relayStats) ReservationClosed(n int)             { c.reservations.Add(-int64(n)) }
+func (*relayStats) RelayStatus(bool)                     {}
+func (c *relayStats) ConnectionOpened()                  { c.circuits.Add(1) }
+func (c *relayStats) ConnectionClosed(time.Duration)     { c.circuits.Add(-1) }
+func (*relayStats) ConnectionRequestHandled(pbv2.Status) {}
+func (c *relayStats) ReservationRequestHandled(st pbv2.Status) {
+	// An ACL refusal is PERMISSION_DENIED, logged by the ACL; RESERVATION_REFUSED is the
+	// library's cap (total, per address or per network): the alert line of RFC 0051 section
+	// 3. It names the count and no peer or address, and costs nothing on a granted request.
+	if st == pbv2.Status_RESERVATION_REFUSED {
+		c.lg.Warn().Int64("reservations", c.reservations.Load()).Msg("p2p: relay reservations at the cap")
+	}
+}
+func (c *relayStats) BytesTransferred(n int)  { c.bytes.Add(int64(n)) }
+func (c *relayStats) ReservationClosed(n int) { c.reservations.Add(-int64(n)) }
 func (c *relayStats) ReservationAllowed(renewal bool) {
 	if !renewal {
 		c.reservations.Add(1)

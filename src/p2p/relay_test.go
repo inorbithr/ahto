@@ -19,8 +19,10 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	circuitv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
+	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/rs/zerolog"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/testwait"
@@ -682,4 +684,43 @@ func TestNewRelayFailureLeavesNothing(t *testing.T) {
 		_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
 		t.Fatalf("goroutines %d -> %d after failed starts", g0, g1)
 	}
+}
+
+// A member past the reservation cap is refused, and the refusal writes the alert line with
+// the count and no peer or address. The cap is a setting (default relayReservations, 32), so
+// the test sets 2: nat holds the first, one crowd member the second, the next is the refused.
+func TestRelayRefusesMemberPastTheCap(t *testing.T) {
+	if relayReservations != 32 {
+		t.Fatalf("the default cap is %d, the RFC says 32", relayReservations)
+	}
+	m := newRelayMeshN(t, func(s *Settings) { s.NAT.RelayLimits.Reservations = 2 }, 2)
+	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+	relay := peer.AddrInfo{ID: m.relay.ID(), Addrs: m.relay.h.Addrs()}
+	if _, err := circuitv2.Reserve(t.Context(), m.crowd[0].h, relay); err != nil {
+		t.Fatalf("a live member under the cap was refused: %v", err)
+	}
+	if _, err := circuitv2.Reserve(t.Context(), m.crowd[1].h, relay); err == nil {
+		t.Fatal("a member past the cap got a reservation")
+	}
+	if got := m.relay.RelayStats().Reservations; got != 2 {
+		t.Fatalf("%d reservations, want the cap of 2", got)
+	}
+}
+
+// The cap alert line is written for a refused reservation only, and holds no peer or address.
+func TestRelayCapAlertLine(t *testing.T) {
+	var buf strings.Builder
+	st := &relayStats{lg: zerolog.New(&buf)}
+	st.ReservationAllowed(false)
+	st.ReservationRequestHandled(pbv2.Status_OK)
+	st.ReservationRequestHandled(pbv2.Status_PERMISSION_DENIED)
+	if buf.Len() != 0 {
+		t.Fatalf("a granted or ACL-refused request wrote %q", buf.String())
+	}
+	st.ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED)
+	got := buf.String()
+	if !strings.Contains(got, "relay reservations at the cap") || !strings.Contains(got, `"reservations":1`) || strings.Contains(got, "peer") || strings.Contains(got, "/ip") {
+		t.Fatalf("alert line %q", got)
+	}
+	(&relayStats{}).ReservationRequestHandled(pbv2.Status_RESERVATION_REFUSED) // zero logger: silent
 }
