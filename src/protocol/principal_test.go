@@ -1,10 +1,13 @@
 package protocol
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,13 +82,17 @@ func TestCallerOrigin(t *testing.T) {
 		origin   string
 		loopback bool
 		want     string
+		host     string // the Host the request was sent to; "localhost:3000" when empty
 	}{
-		{"http://localhost:3000", false, ""},
-		{"http://127.0.0.1:5173", false, ""},
-		{"http://localhost:3000", true, "http://localhost:3000"},
-		{"https://app.example", false, "https://app.example"},
+		{"http://localhost:3000", false, "", ""},
+		{"http://127.0.0.1:5173", false, "", ""},
+		{"http://localhost:3000", true, "http://localhost:3000", ""},
+		{"http://127.0.0.1:5173", true, "", "127.0.0.1:8080"}, // a page on another port is not the gateway's own
+		{"http://127.0.0.1:8080", true, "http://127.0.0.1:8080", "127.0.0.1:8080"},
+		{"https://app.example", false, "https://app.example", ""},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+		r.Host = cmp.Or(tc.host, "localhost:3000")
 		r.Header.Set("Origin", tc.origin)
 		if got := callerOf(httptest.NewRecorder(), r, tc.loopback).Origin; got != tc.want {
 			t.Errorf("%s, loopback %v: origin %q; want %q", tc.origin, tc.loopback, got, tc.want)
@@ -104,6 +111,82 @@ func TestCallerLoopbackMetadata(t *testing.T) {
 		}
 		if got := md.Get(MDSurface); len(got) != 1 || got[0] != SurfaceMCP {
 			t.Errorf("surface: %q", got)
+		}
+	}
+}
+
+// TestSessionWriteOwnOrigin: a state-changing request authenticated by the session cookie must name the
+// gateway's own origin (or Sec-Fetch-Site same-origin or none when it sends no Origin). A session in the
+// header, a read, and a request with no browser headers are not held to it.
+func TestSessionWriteOwnOrigin(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }})
+	secret := strings.Repeat("ab", 32)
+	cookie := []string{"Cookie", SessionCookie + "=" + secret}
+	host := strings.TrimPrefix(url, "http://")
+	with := func(h ...string) []string { return append(append([]string{}, cookie...), h...) }
+	const body = `{"count":1,"interval_ms":1}`
+	for _, tc := range []struct {
+		name, method, path string
+		header             []string
+		code               int
+	}{
+		{"other port, text/plain", "POST", "/v1/base/watch", with("Origin", "http://127.0.0.1:1", "Content-Type", "text/plain"), 403},
+		{"other loopback name", "POST", "/v1/base/watch", with("Origin", "http://localhost:"+strings.Split(host, ":")[1]), 403},
+		{"null origin", "POST", "/v1/base/watch", with("Origin", "null"), 403},
+		{"other site", "POST", "/v1/base/watch", with("Origin", "https://example.com"), 403},
+		{"MCP post, other port", "POST", "/mcp", with("Origin", "http://127.0.0.1:1", "Content-Type", "text/plain"), 403},
+		{"same site fetch metadata", "POST", "/v1/base/watch", with("Sec-Fetch-Site", "same-site"), 403},
+		{"cross site fetch metadata", "POST", "/v1/base/watch", with("Sec-Fetch-Site", "cross-site"), 403},
+		{"own origin", "POST", "/v1/base/watch", with("Origin", url), 200},
+		{"forwarded host", "POST", "/v1/base/watch", with("Origin", "https://demo.example", "X-Forwarded-Host", "demo.example"), 403}, // a forwarded request is refused earlier without allow_remote
+		{"same-origin metadata", "POST", "/v1/base/watch", with("Sec-Fetch-Site", "same-origin"), 200},
+		{"none metadata", "POST", "/v1/base/watch", with("Sec-Fetch-Site", "none"), 200},
+		{"no browser headers", "POST", "/v1/base/watch", cookie, 200},
+		{"session header, other port", "POST", "/v1/base/watch", []string{SessionHeader, secret, "Origin", "http://127.0.0.1:1"}, 200},
+		{"no session, other port", "POST", "/v1/base/watch", []string{"Origin", "http://127.0.0.1:1"}, 200},
+		{"read, other port", "GET", "/v1/base/ping?message=hi", with("Origin", "http://127.0.0.1:1"), 200},
+	} {
+		b := ""
+		if tc.method == "POST" && tc.path != "/mcp" {
+			b = body
+		}
+		if tc.path == "/mcp" {
+			b = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+		}
+		code, out := do(t, tc.method, url+tc.path, b, tc.header...)
+		if code != tc.code {
+			t.Errorf("%s: %d %s, want %d", tc.name, code, out, tc.code)
+		}
+		if tc.code == 403 && !slices.Contains([]string{"forwarded host", "null origin", "other site"}, tc.name) && !strings.Contains(out, ReasonForeignOrigin) {
+			t.Errorf("%s: body %s lacks the reason %s", tc.name, out, ReasonForeignOrigin)
+		}
+	}
+}
+
+// TestSessionWriteForwardedHost: behind a proxy (allow_remote) the Origin is the public one, and the
+// Host the proxy forwards is either that or the backend's.
+func TestSessionWriteForwardedHost(t *testing.T) {
+	c := &Caller{HasSession: true}
+	mk := func(origin, host, xfh string) *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/x", nil)
+		r.Host = host
+		r.Header.Set("Origin", origin)
+		if xfh != "" {
+			r.Header.Set("X-Forwarded-Host", xfh)
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		r    *http.Request
+		want bool
+	}{
+		{"public host kept", mk("https://demo.example", "demo.example", ""), false},
+		{"forwarded host", mk("https://demo.example", "127.0.0.1:8080", "demo.example"), false},
+		{"other site", mk("https://evil.example", "demo.example", "demo.example"), true},
+	} {
+		if got := sessionWriteRefused(tc.r, c); got != tc.want {
+			t.Errorf("%s: refused = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
