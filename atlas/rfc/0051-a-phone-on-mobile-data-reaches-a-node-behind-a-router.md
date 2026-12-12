@@ -92,9 +92,10 @@ step and a short wait for the relay to hold the entry. Nothing here is built.
 23. A permanent relay on the demo network (section 4b): ahto's own demo node in the relay role,
     the hop started unconditionally (`relay_service: always`), member-session limits, members
     only, run by the existing service unit, the P2P port opened through `p2p_port`, the invite's
-    `bootstrap` field naming it? Recommendation: yes, but turn the always-on hop on only after
-    step 3 (the ACL) ships; before it, any live member can reserve and the worst case is the
-    cap (16 GiB upload per 10 minutes, about 96 GiB an hour), so do not enable it before then.
+    `bootstrap` field naming it? Recommendation: yes, with the always-on hop turned on only once
+    step 3 (the ACL) is built; before it, any live member can reserve and the worst case is the
+    cap (16 GiB upload per 10 minutes, about 96 GiB an hour). Step 3 is built (step 3, "Built
+    2026-12-12"), so that condition is met. Decided 2026-12-12, see step 5.
 24. A leaked invite can keep the pairing door busy: an attacker with the link and fresh keys
     refills the 3 pending slots every time they expire (10 minutes) and delays the real phone
     until the admin revokes and issues a new invite. Accept for v1? Recommendation: yes; it
@@ -447,7 +448,8 @@ measured in the first run (step 1), not assumed here.
 Owner question 23 (below). The proposal, in one place; nothing here is built or applied.
 
 Recommendation: yes, but only in this order: step 3 (the ACL) ships first, then the demo turns
-the hop on. Until step 3 ships, do not enable the always-on hop on the demo.
+the hop on. Step 3 is built (step 3, "Built 2026-12-12": the ACL was already on main from step 1,
+`src/p2p/relay.go`), so the condition is met; the demo's first run is decided in step 5.
 
 What "permanent" means, setting by setting:
 
@@ -644,6 +646,63 @@ setting off.
    line now has a variable, and what a Mac needs for a real join, section 4a) and the README
    rule for new providers. Tests: `terraform validate` and `fmt`, an ansible lint, and a
    plan-free review; the security read is about `allowed_cidrs` defaults. Off: `p2p_port` null.
+   Decided 2026-12-12 (owner): run the relay on the demo host now so a phone on mobile data reaches
+   the owner's Mac. The owner chose the fastest way: open port 4100 by hand once, keep the default
+   caps, and let the deploy change follow as its own PR. Verified against the code on 2026-12-12:
+   - Config (merged over the role's base through `ahto_config_overrides`, no role change needed for
+     it; a hand edit of `/etc/ahto/ahto.yaml` is overwritten by the next role run, the template task
+     is `deploy/ansible/roles/ahto/tasks/render.yml:2-7`, so the same keys go into the overrides
+     before the next role run): `p2p.enabled: true`, `p2p.mode: server`,
+     `p2p.dir: /var/lib/ahto/p2p` (the unit is `ProtectSystem=strict` and writes only
+     `/var/lib/ahto`, `ahto.service.j2`), `p2p.nat.relay_service: always` with
+     `p2p.nat.relay_limits.member_session: true` (`always` without it is refused,
+     `src/p2p/settings.go:509-510`), one network with `id`, `ca`, `listen` (udp 4100 quic-v1 and
+     tcp 4100) and `announce` (the same with the public address), no `psk_file` (QUIC stays on),
+     no `share`, and `p2p.limits.max_conn_rate: 5` (default 0, off; `settings.go:215`).
+     `max_conns_per_ip` stays at its default 8. `public: true` is unchanged.
+   - Members only: the relay ACL refuses a peer the log does not name as a live member and refuses
+     a reservation to a `client` (`src/p2p/relay.go:126-151`, `:188-203`). A circuit needs both ends
+     to be live members. The phone is admitted as `client`: it may dial a circuit, never reserve.
+   - Identity: the host makes its own node key (`ahto p2p init --network <id>`, which prints only the
+     peer id); the CA key stays on the owner's Mac; no private key is copied. The owner admits the
+     host from the CA machine with `ahto p2p admit <peer id> --network <id> --role bootstrap --role
+     relay` and `ahto p2p publish` (flags in `cli/p2p_members.go:419-423`, `:464-470`). A host with no
+     log yet starts with an empty one (`ReadEntries` returns none for a missing file,
+     `src/p2p/members.go:562-565`), and it would refuse the Mac's publish because the Mac is not a
+     bootstrap peer of the host, so the signed log file (`<id>.members`) is copied to the host's
+     `p2p.dir` once. Public data, no secret in it.
+   - Ports: 4100 over UDP (QUIC, the mobile path) and TCP (fallback), opened in ufw by hand once, no
+     `ufw limit`. The role opens only OpenSSH, 80 and 443/tcp today
+     (`deploy/ansible/roles/ahto/tasks/main.yml:48-58`) and has no `ahto_p2p_port`; a rule added by
+     hand is not removed by ansible (not confirmed), so rollback deletes it by hand.
+   - Default caps, all settings (`src/p2p/relay.go:20-30`, `:89-104`): 32 reservations, 1 per peer,
+     reservation 1 hour, 4 circuits per peer, 10 minutes and 64 MiB each way per circuit. Worst case
+     about 96 GiB an hour each way (section 4b); a demo day moves a few MiB.
+   - Proven in process only: `TestRelaySoak`, the opt-in `TestRelayPerf`, the ACL, cap and revoke
+     tests, and the phone stream across a circuit. Not proven: a real network or carrier, QUIC under a
+     stranger's load, the relay's cost inside the demo process, egress at the cap, iOS in the
+     background.
+   - Risks: Cloudflare proxies HTTP only, so peers learn the origin address from the announce, and
+     80 and 443 become reachable on it directly (check the origin certificate and any
+     Cloudflare-only rule). A stranger can finish a QUIC/TLS handshake before the gater refuses it:
+     CPU per attempt, no stream; QUIC address validation and whether `max_conn_rate` covers QUIC
+     are not confirmed (the limiter counts before the security handshake, TCP, `settings.go:212-214`).
+     The relay shares the `serve` process, so a flood or crash restarts the gateway (question 25;
+     no `TasksMax` or `LimitNOFILE` yet, `MemoryMax` is shared). The demo makes no invites, so the
+     pairing door stays shut.
+   - Pairing over a relay is not allowed in v1, so a phone on mobile data is admitted out of band: it
+     shows its peer id, the owner admits it as `client` on the Mac, publishes, and the phone then
+     dials through the relay (a re-dial can take up to about 75 s). Compare-code pairing still needs
+     the same Wi-Fi.
+   - The Mac sets `p2p.nat.relay_client: true` (needs `nat.autonat`, on by default), preferably
+     `nat.reachability: private`, and the demo in the network's `bootstrap`.
+   - Left for its own PR (not part of this decision's first run): the role's `ahto_p2p_port`
+     variable (ufw tcp and udp, default empty), `TasksMax` and `LimitNOFILE` in `ahto.service.j2`
+     (today only `MemoryMax` and `CPUWeight`), and a post-roll check; the check cannot use
+     `GET /v1/p2p/networks/<id>/self` on the public port, because a public gateway without sign-in
+     denies `p2p.*`, so it reads the `p2p: node up` log line or runs on loopback. Rollback: restore the
+     config backup, restart and wait for `/readyz`, delete both ufw rules, optionally revoke the
+     host's peer id and publish.
 6. **Pairing** (gap 5, section 7, steps A to C there): `Reload`, then `RevokeInvite` and
    `LeaveNetwork`, then the `join` protocol. Not needed for the first test or for the v1 phone
    flow; it makes admission possible without the person carrying a peer id, for an admin that
@@ -1194,6 +1253,8 @@ Pending the owner's answers at the top. Nothing is built.
   reordered the steps so step 1 is the first same-relay run (relay client hook, unconditional
   relay hop, limits and limited-connection streams); the importable invite package is step 2;
   questions 19 to 22 added. go-libp2p v0.52.0 defaults re-read in the module cache.
+- 2026-12-12: step 5 gets the owner's decision for the demo's first run (relay by hand, default caps,
+  members only; study 82); questions 23 and 4b no longer wait for step 3, which is built.
 - 2026-12-12: section 4b added, a permanent relay on the demo network (cost, abuse surface, deploy
   checks, monitors, performance); open question 23.
 - 2026-12-12: step 1 built (relay client hook, `relay_service: always`, member-session relay limits
