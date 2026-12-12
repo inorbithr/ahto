@@ -44,6 +44,7 @@ func newAdmitRig(t *testing.T) *admitRig {
 	}
 	pub, _ := KeyV2(k)
 	a.key = EncodeSigningKey(pub[1:])
+	r.settle(t) // the admin's handler is done: a test may swap the pairing clock
 	return a
 }
 

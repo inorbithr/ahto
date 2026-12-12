@@ -94,8 +94,12 @@ func newPairRig(t *testing.T) *pairRig {
 		OpenInvite:  fakeOpen,
 		RevokedPath: func(id string) string { return filepath.Join(sa.Dir, id+".revoked") },
 	})
+	// The joiner lists the admin so its own gater lets it dial. Its DHT is off: the DHT dials
+	// the bootstrap peers on its own schedule, and such a dial replaces a pairing connection
+	// (the admin keeps one per peer), resetting the stream of an Announce in flight.
+	sj.DHT = off()
 	jn := net
-	jn.Bootstrap = []string{addr(t, admin, "tcp") + ""}
+	jn.Bootstrap = []string{addr(t, admin, "tcp")}
 	joiner := start(t, sj, jn)
 	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca}
 	admin.pair.lim.now = func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) }
@@ -118,16 +122,23 @@ func (r *pairRig) connect(t *testing.T) {
 	}
 }
 
+// settle waits until the admin's handler has finished and the pairing connection is gone: it
+// closes the connection when the exchange ends, and the next attempt dials anew. What the
+// handler wrote to the admin is then safe to read or replace from the test.
+func (r *pairRig) settle(t *testing.T) {
+	t.Helper()
+	testwait.Eventually(t, "the last pairing connection is gone", func() bool {
+		return r.admin.pair.conns.Load() == 0 && !connected(r.admin, r.joiner.ID()) &&
+			r.joiner.h.Network().Connectedness(r.admin.ID()) != network.Connected
+	})
+}
+
 func (r *pairRig) announce(t *testing.T, text, id string) (JoinResult, error) {
 	t.Helper()
 	if !r.hold {
 		r.skew.Add(int64(JoinPeerInterval + time.Second)) // the abuse limits are not what these tests are about
 	}
-	// The admin closes a pairing connection when the exchange ends; the next attempt dials anew.
-	testwait.Eventually(t, "the last pairing connection is gone", func() bool {
-		return r.admin.pair.conns.Load() == 0 && !connected(r.admin, r.joiner.ID()) &&
-			r.joiner.h.Network().Connectedness(r.admin.ID()) != network.Connected
-	})
+	r.settle(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	if err := r.joiner.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()}); err != nil {
