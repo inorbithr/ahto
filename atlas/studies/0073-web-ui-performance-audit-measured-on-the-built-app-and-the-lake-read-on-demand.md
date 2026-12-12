@@ -144,7 +144,7 @@ Later, not ordered:
 | Parse the protobuf JSON once, or ask for binary on large lists, instead of `JsonValue` then schema copy (`source.ts:147`, `:169`) | Removes the largest copy on Home (the 7 MB authors list) |
 | Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings (to be measured) |
 | Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth |
-| Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions |
+| Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions. Measured in PR 6: no leak; the heap levels off. Built: `kept` in `source.ts` gets a cap (1000); `lakeCache` is one slot, the other caches were capped already |
 
 ## Decided and built
 
@@ -155,6 +155,8 @@ Decided 2026-12-12: fix 1 first, because it is the smallest change and removes t
 Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
 
 Fix 4 (2026-12-12): built in PR 5, see "Follow-up 2026-12-12: one shared read for gateway info (PR 5)". Gateway info, services and health are one shared read each, and the status poll reads only health.
+
+Heap over round trips (2026-12-12): measured in PR 6, see "Follow-up 2026-12-12: heap over 20 round trips (PR 6)". Not a leak; `kept` in `source.ts`, the one store with no cap, now holds at most 1000 answers (issue 1584).
 
 ## Follow-up 2026-12-12: lake read on demand
 
@@ -312,3 +314,44 @@ Method: the built app served as static files in front of a capped local gateway 
 | debugger | 1392 / 1396 | 4328 / 4352 | 69 / 84 | 119 / 134 | 107 / 17 | 55 / 34 | 420 / 420 | 6.28 / 6.35 | 41 / 41 |
 
 Not measured: the public demo, a real phone, a gateway that restarts while a tab is open (covered by `test/gateway-read.test.ts` and `test/outage.test.ts`, not by a run).
+
+## Follow-up 2026-12-12: heap over 20 round trips (PR 6)
+
+Question (issue 1584): the heap after a forced GC grows about 0.1 MB per Home, Functions, Home round trip (PR 4 and PR 5 follow-ups). A leak, or caches filling to their caps?
+
+Method: the built app on main (b41f0426), 390x844, 4x CPU, a visible tab, a capped local gateway with a tiny lake (never the public demo). Each trip is Home, Functions, Home; the heap is read after a forced GC. Three series of 20 trips, a heap snapshot after trips 2 and 20 in the third. Note: `requestAnimationFrame` is paused in hidden tabs, so lake notifications wait until the tab is visible again; the series was taken in a visible tab.
+
+Heap in MB after trip N (series 1, 2, 3):
+
+| Trip | 1 | 2 | 3 |
+|---|---|---|---|
+| 0 | 6.45 | 6.63 | 6.47 |
+| 1 | 7.26 | 7.29 | 7.28 |
+| 2 | 7.46 | 7.48 | 7.47 |
+| 5 | 7.67 | 7.69 | 7.68 |
+| 10 | 7.95 | 7.87 | 7.85 |
+| 15 | 8.04 | 7.96 | 8.01 |
+| 20 | 8.10 | 8.02 | 8.03 |
+
+Growth per trip, MB (mean over the span; series 1, 2, 3): trips 1 to 5: 0.103, 0.100, 0.101; trips 5 to 10: 0.055, 0.037, 0.034; trips 10 to 20: 0.015, 0.015, 0.018. The "0.1 MB per trip" was the first five trips only. Two WatchSnapshots streams stay open on every trip (as designed), so no stream piles up.
+
+Snapshot diff, trip 2 to trip 20 (heap 14.29 to 15.18 MB self; retained of GC roots +864 KB), top 10 by retained growth, constructor, count, retained KB:
+
+| # | Constructor | Count | Retained KB | Delta KB |
+|---|---|---|---|---|
+| 1 | (GC roots) | 1 to 1 | 13956 to 14820 | +864 |
+| 2 | system / Code | 1158 to 1429 | 2140 to 2624 | +484 |
+| 3 | system / InstructionStream | 1158 to 1429 | 1540 to 1889 | +349 |
+| 4 | blink::NetworkResourcesData | 2 to 2 | 50 to 279 | +229 |
+| 5 | blink::InspectorNetworkAgent | 2 to 2 | 52 to 281 | +229 |
+| 6 | blink HashTable backing (strings) | 7 to 7 | 60 to 287 | +227 |
+| 7 | blink::NetworkResourcesData::ResourceData | 146 to 854 | 42 to 247 | +205 |
+| 8 | module Context (the bundle's top scope) | 1 to 1 | 362 to 497 | +135 |
+| 9 | system / ProtectedFixedArray | 173 to 315 | 120 to 234 | +114 |
+| 10 | Object (page data) | 16066 to 16181 | 1882 to 1906 | +25 |
+
+Retainers: the growth is V8's compiled code (Code and InstructionStream, held by the closures of the bundle's top scope: the engine tiers up functions that ran more often), and the DevTools protocol's own network buffer (`NetworkResourcesData`, which the measuring client causes; a page without DevTools open does not have it). Page data is flat: `Object` grows by 115 objects and 25 KB over 18 trips, and no component, promise or array class is among the growers.
+
+Decision: not a leak. The heap levels off (0.015 MB per trip from trip 10), and what grows is compiled code and the measuring tool's buffer, not retained page data. The caches: `lakeCache` is one slot; `cached` and the gateway reads are capped (`max` 120, 60 s TTL; 3 keys); `refs` holds one entry per repository and ref. Only `kept` in `source.ts` (immutable answers and file texts by address) had no cap, so a long session kept everything it opened. It now holds at most 1000 (`KEPT_MAX`, the oldest makes room; an evicted answer is read again). The round trip reads the same addresses each time, so this does not change the numbers above. `test/source.test.ts` covers the cap.
+
+Not proven: a session that opens thousands of different files (the cap is proven by a unit test, not by a long run); the public demo; a real phone.
