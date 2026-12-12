@@ -6046,6 +6046,10 @@ After pages loaded on demand, Home's LCP was about 5450 ms against main's 4752 (
 
 `LakeLoad` told its subscribers after every repository answer. It now tells them at most once per animation frame (a 16 ms timer where there is no `requestAnimationFrame`), and the last change is always delivered (study 0073, fix 3). Home's React commits fall from 101 to 92 and its total blocking time from 79 to 68 ms at 390 px, 4x CPU, Fast 3G, median of 3, on a small local lake. Worse: the lake shows up to one frame later. Open: Home's remaining redraws do not come from the lake, and heap grows about 0.1 MB per Home, Functions, Home round trip, on main as on this change.
 
+#### Follow-up 2026-12-12: one shared read for gateway info
+
+The web UI reads the gateway's info, services and health through one shared read each (study 0073, fix 4, issue 1569). Callers at the same moment share one request, answers are reused for a short time, a failed read is never kept, and a failed health check forgets the rest. The status poll reads only health. Every route makes 20 fewer API requests on load, and an idle tab makes 16.5 requests a minute instead of 33.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.
