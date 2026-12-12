@@ -213,6 +213,7 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 	if *s.NAT.HolePunching {
 		opts = append(opts, libp2p.EnableHolePunching())
 	}
+	opts = append(opts, s.NAT.Reachability.option()...)
 	rstats := &relayStats{lg: log.Logger}
 	acl := &relayACL{g: g, lg: log.Logger}
 	ropts := relayOptions(s.NAT.RelayLimits, acl, rstats)

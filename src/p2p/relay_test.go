@@ -50,6 +50,12 @@ func newRelayMesh(t *testing.T, tune func(*Settings)) *relayMesh { return newRel
 
 // newRelayMeshN also starts crowd more member clients, for a run with many circuits.
 func newRelayMeshN(t *testing.T, tune func(*Settings), crowd int) *relayMesh {
+	return newRelayMeshNAT(t, tune, crowd, func(*Settings) {}, libp2p.ForceReachabilityPrivate())
+}
+
+// newRelayMeshNAT starts the mesh with natTune applied to the NAT node's settings and
+// natOpts as its extra libp2p options (the other tests force it private to skip AutoNAT).
+func newRelayMeshNAT(t *testing.T, tune func(*Settings), crowd int, natTune func(*Settings), natOpts ...libp2p.Option) *relayMesh {
 	t.Helper()
 	key, ca, l := testMeshCA(t)
 	sr, sn := testSettings(t, ModeServer), testSettings(t, ModeServer)
@@ -95,7 +101,8 @@ func newRelayMeshN(t *testing.T, tune func(*Settings), crowd int) *relayMesh {
 	for _, s := range []*Settings{&sn, &sm, &sk, &so} {
 		s.NAT.AutoNAT, s.NAT.RelayClient = new(true), true
 	}
-	m.nat = startOpts(t, sn, onR, libp2p.ForceReachabilityPrivate())
+	natTune(&sn)
+	m.nat = startOpts(t, sn, onR, natOpts...)
 	m.mem = start(t, sm, onR)
 	m.kid = start(t, sk, onR)
 	m.outsd = start(t, so, onR)
@@ -332,7 +339,8 @@ func TestRelaySettings(t *testing.T) {
 		"p2p.nat.relay_client":  func(s *Settings) { s.NAT.RelayClient, s.NAT.AutoNAT = true, new(false) },
 		"p2p.nat.relay_limits":  func(s *Settings) { s.NAT.RelayLimits.Bytes = 5 },
 		"p2p.nat.relay_service": func(s *Settings) { s.Mode, s.NAT.RelayService = ModeClient, RelayAlways },
-		"member_session":        func(s *Settings) { s.NAT.RelayService = RelayAlways }, // no ACL: any pinned peer may reserve
+		"member_session":        func(s *Settings) { s.NAT.RelayService = RelayAlways },                              // no ACL: any pinned peer may reserve
+		"p2p.nat.reachability":  func(s *Settings) { s.NAT.RelayService, s.NAT.Reachability = RelayOn, ReachPublic }, // public starts the no-ACL hop at once
 	} {
 		s := base()
 		change(&s)
@@ -760,4 +768,43 @@ func BenchmarkRelayRefused(b *testing.B) {
 			st.ReservationRequestHandled(pbv2.Status_OK)
 		}
 	})
+}
+
+// With reachability: private and no forced option in the test, the NAT node reserves on a
+// member relay; public does not, and auto keeps go-libp2p's rule (AutoNAT with no peer to
+// ask stays unknown, so no reservation).
+func TestReachabilitySetting(t *testing.T) {
+	for _, c := range []struct {
+		r    Reachability
+		want bool
+	}{{ReachPrivate, true}, {ReachPublic, false}, {ReachAuto, false}} {
+		m := newRelayMeshNAT(t, nil, 0, func(s *Settings) { s.NAT.Reachability = c.r })
+		if c.want {
+			testwait.Eventually(t, "nat reserves with reachability: "+reachNames[c.r], m.reserved)
+			continue
+		}
+		time.Sleep(3 * time.Second) // the first reservation round starts at once when it will happen
+		if m.relay.RelayStats().Reservations != 0 {
+			t.Errorf("reachability: %s reserved", reachNames[c.r])
+		}
+	}
+}
+
+func TestReachabilityParse(t *testing.T) {
+	for in, want := range map[string]Reachability{"": ReachAuto, "auto": ReachAuto, "private": ReachPrivate, "public": ReachPublic} {
+		var n NAT
+		if err := yaml.Unmarshal([]byte("reachability: "+in), &n); err != nil || n.Reachability != want {
+			t.Errorf("reachability: %q read as %v, %v", in, n.Reachability, err)
+		}
+		if out, err := yaml.Marshal(NAT{Reachability: want}); err != nil || !strings.Contains(string(out), "reachability: "+reachNames[want]) {
+			t.Errorf("wrote %q, %v", out, err)
+		}
+	}
+	var n NAT
+	if err := yaml.Unmarshal([]byte("reachability: sometimes"), &n); err == nil || !strings.Contains(err.Error(), "p2p.nat.reachability") {
+		t.Errorf("reachability: sometimes was read: %v", err)
+	}
+	if len(ReachAuto.option()) != 0 {
+		t.Error("auto adds a libp2p option")
+	}
 }
