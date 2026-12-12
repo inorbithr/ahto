@@ -360,7 +360,8 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
          announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
    ```
 
-   Open UDP and TCP 4100 to it. Keep `public: true` for the site: a public gateway without
+   Open UDP and TCP 4100 to it. Today that is by hand (`ufw allow 4100/tcp` and `ufw allow 4100/udp`,
+   no `limit`): the deploy role opens only SSH, 80 and 443 and has no port variable yet. Keep `public: true` for the site: a public gateway without
    sign-in does not serve P2PService, and the demo node shares nothing.
 4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap
    /ip4/203.0.113.10/udp/4100/quic-v1/p2p/<demo peer id>`. The laptop runs `ahto p2p join`,
