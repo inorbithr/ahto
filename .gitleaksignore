@@ -1,3 +1,4 @@
 3e5b68274ed66ed50932d250b6dac4096d39fdc1:src/secscan/secscan_test.go:private-key:358
 08e76a09dc33e980d053d3213633263d0b32fdfe:src/agent/chat_test.go:generic-api-key:418
 e35a7af58e6e1b18502c0325b961554aa6762126:cli/idempotency_test.go:generic-api-key:372
+979e86257240099421d13a6d8b67034ba01d9b5d:docs/releases/v0.2.4.md:generic-api-key:28
