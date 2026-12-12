@@ -86,7 +86,11 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 			}
 		}
 	})
-	return m, p2p.NewServer(nodes, shares), func() {
+	net = p2p.NewServer(nodes, shares)
+	if cfg.P2P.Phone.Enabled {
+		net.WithPhone(p2p.NewPhoneLink(nodes))
+	}
+	return m, net, func() {
 		signal.Stop(hup)
 		cancel()
 		<-done

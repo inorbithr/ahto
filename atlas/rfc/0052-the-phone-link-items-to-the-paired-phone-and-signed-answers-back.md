@@ -577,3 +577,16 @@ Pending the owner's answers at the top. Nothing is built.
   merged), the terminal app's design document and core stand-in (read only), RFC 0050 step 5 and
   RFC 0049 on main.
 - 2026-12-12: security read by a fresh reader: findings and fixes in the table above; owner questions 11 to 13 added.
+- 2026-12-12: step 2 built (the hub and the loopback service), off by default (`p2p.phone.enabled`).
+  `proto/ahto/p2p/v1/phonelink.proto`, `src/p2p/phonelink.go`. Differences from the text above, all
+  forced by the code: (a) buf lint wants enum values prefixed by the enum name, so the enums are
+  `PhoneAnswerStatus` (`PHONE_ANSWER_STATUS_ACCEPTED`/`REFUSED`), `PhoneState` and `PhoneSigner`
+  (`PHONE_SIGNER_P256_RAW`); (b) `ResolveAnswerRequest` carries `from_peer` (the (peer, answer id)
+  key of the result table needs it, and `AnswerReceived.from_peer` gives it); (c) the hub gives a
+  detail request its own id so two phones cannot collide, and `ListPhones` and the connected and
+  disconnected `PhonePeerChanged` events are in this step because the conn table is (revoke audit
+  rows stay in step 5); (d) no detail cache yet (the app is asked each time; the 64 KiB bound holds);
+  (e) one mutex covers the hub's maps instead of an owner goroutine: nothing under it waits, and the
+  answer path is 2 allocations (213 ns/op measured); (f) answer verification is
+  `VerifyPhoneAnswer` (low `s` plus `VerifyDomain`), called by the app and the tests, never by the
+  hub. Per-peer rate limits, 2 streams per peer and `resume_seq` belong to the stream handler (step 3).

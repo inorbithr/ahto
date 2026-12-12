@@ -1,0 +1,717 @@
+package p2p
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
+
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// fakeApp is the terminal app: it watches the link and collects what the hub hands it.
+type fakeApp struct {
+	events chan *p2pv1.WatchLinkResponse
+	done   chan error
+	cancel context.CancelFunc
+}
+
+func watchApp(t *testing.T, h *PhoneHub) *fakeApp {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	a := &fakeApp{events: make(chan *p2pv1.WatchLinkResponse, 128), done: make(chan error, 1), cancel: cancel}
+	go func() { a.done <- h.Watch(ctx, func(r *p2pv1.WatchLinkResponse) error { a.events <- r; return nil }) }()
+	t.Cleanup(cancel)
+	if ev := a.next(t); ev.GetHello().GetGatewayPeerId() != h.gateway {
+		t.Fatalf("hello = %v", ev)
+	}
+	return a
+}
+
+func (a *fakeApp) next(t *testing.T) *p2pv1.WatchLinkResponse {
+	t.Helper()
+	select {
+	case ev := <-a.events:
+		return ev
+	case <-time.After(5 * time.Second):
+		t.Fatal("the app got no event")
+		return nil
+	}
+}
+
+// phoneFrameOf reads the next frame the hub queued for the phone.
+func phoneFrameOf(t *testing.T, c *PhoneConn) *p2pv1.PhoneFrame {
+	t.Helper()
+	select {
+	case b := <-c.Frames():
+		var f p2pv1.PhoneFrame
+		if err := proto.Unmarshal(b, &f); err != nil {
+			t.Fatal(err)
+		}
+		return &f
+	case <-time.After(5 * time.Second):
+		t.Fatal("the phone got no frame")
+		return nil
+	}
+}
+
+func noFrame(t *testing.T, c *PhoneConn) {
+	t.Helper()
+	select {
+	case b := <-c.Frames():
+		t.Fatalf("an unexpected frame: %x", b)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func item(id string) *p2pv1.PhoneItem {
+	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true,
+		Answers: []*p2pv1.PhoneAnswerOption{{Code: "allow_once", Label: "Allow"}, {Code: "deny", Label: "Deny"}}}
+}
+
+func publish(t *testing.T, h *PhoneHub, req *p2pv1.PublishItemsRequest) *p2pv1.PublishItemsResponse {
+	t.Helper()
+	res, err := h.Publish(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func answerBytes(t *testing.T, a *p2pv1.PhoneAnswer) (answer, frame []byte) {
+	t.Helper()
+	answer, _ = proto.Marshal(a)
+	frame, _ = proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: a}})
+	return answer, frame
+}
+
+func phoneKey(t testing.TB) (*ecdsa.PrivateKey, []byte) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := KeyV2(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k, pub
+}
+
+func TestPhoneHubItemsAndSnapshot(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Attach("phone1", "iPhone", "ios", false); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("an unpaired phone attached: %v", err)
+	}
+	res := publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a"), item("b")}, PairedPeers: []string{"phone1"}})
+	if res.AcceptedSeq != 1 || res.PhonesReached != 0 {
+		t.Fatalf("res = %v", res)
+	}
+	app := watchApp(t, h)
+	c, err := h.Attach("phone1", "iPhone", "ios", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := phoneFrameOf(t, c); f.GetHello().GetNodePeerId() != "gw" || f.GetHello().GetNetwork() != "acme" {
+		t.Fatalf("hello = %v", f)
+	}
+	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Seq != 1 {
+		t.Fatalf("snapshot = %v", f)
+	}
+	if ev := app.next(t).GetPeerChanged(); ev.PeerId != "phone1" || ev.State != p2pv1.PhoneState_PHONE_STATE_CONNECTED || !ev.Relayed {
+		t.Fatalf("peer event = %v", ev)
+	}
+	// A delta reaches the phone, encoded once and shared by every phone.
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"phone1", "phone2"}})
+	c2 := mustAttach(t, h, "phone2")
+	res = publish(t, h, &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("c")}, ResolvedIds: []string{"a"}, PairedPeers: []string{"phone1", "phone2"}})
+	if res.PhonesReached != 2 || res.AcceptedSeq != 3 {
+		t.Fatalf("res = %v", res)
+	}
+	phoneFrameOf(t, c2)
+	phoneFrameOf(t, c2)
+	b1, b2 := <-c.Frames(), <-c2.Frames()
+	if &b1[0] != &b2[0] {
+		t.Error("two phones got two encodings of one update")
+	}
+	var f p2pv1.PhoneFrame
+	if err := proto.Unmarshal(b1, &f); err != nil || f.GetItems().Snapshot || f.GetItems().ResolvedIds[0] != "a" || f.GetItems().Upserts[0].Id != "c" {
+		t.Fatalf("delta = %v %v", &f, err)
+	}
+	if h.Items() != 2 {
+		t.Fatalf("items = %d", h.Items())
+	}
+	// A stale seq is refused; a snapshot replaces the table; an unpaired phone is cut off.
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Seq: 2, PairedPeers: []string{"phone1"}}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("stale seq: %v", err)
+	}
+	res = publish(t, h, &p2pv1.PublishItemsRequest{Seq: 10, Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("z")}, PairedPeers: []string{"phone1"}})
+	if res.AcceptedSeq != 10 || h.Items() != 1 || res.PhonesReached != 1 {
+		t.Fatalf("snapshot: %v, %d items", res, h.Items())
+	}
+	select {
+	case <-c2.Done():
+	default:
+		t.Fatal("a phone that is no longer paired is still connected")
+	}
+	if got := h.Phones(); len(got) != 1 || got[0].PeerId != "phone1" || !got[0].Relayed {
+		t.Fatalf("phones = %v", got)
+	}
+}
+
+func mustAttach(t *testing.T, h *PhoneHub, peer string) *PhoneConn {
+	t.Helper()
+	c, err := h.Attach(peer, peer, "ios", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestPhoneHubDetailRoundTrip(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a"), {Id: "nodetail"}}, PairedPeers: []string{"p1", "p2"}})
+	app := watchApp(t, h)
+	c1, c2 := mustAttach(t, h, "p1"), mustAttach(t, h, "p2")
+	app.next(t)
+	app.next(t)
+	phoneFrameOf(t, c1)
+	phoneFrameOf(t, c1)
+	phoneFrameOf(t, c2)
+	phoneFrameOf(t, c2)
+	ask := func(c *PhoneConn, id, itemID string) {
+		b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: id, ItemId: itemID}}})
+		h.HandleFrame(c, b)
+	}
+	ask(c1, "same", "a")
+	ask(c2, "same", "a") // the phones pick their own ids: no collision
+	r1, r2 := app.next(t).GetDetailRequested(), app.next(t).GetDetailRequested()
+	if r1.FromPeer != "p1" || r2.FromPeer != "p2" || r1.RequestId == r2.RequestId || r1.ItemId != "a" {
+		t.Fatalf("requests = %v %v", r1, r2)
+	}
+	d := &p2pv1.PhoneDetail{ItemId: "a", Hash: "h", Canonical: []byte("go test ./...")}
+	if err := h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: r2.RequestId, ItemId: "a", Result: &p2pv1.PublishDetailRequest_Detail{Detail: d}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := phoneFrameOf(t, c2).GetDetail(); got.RequestId != "same" || !proto.Equal(got.Detail, d) {
+		t.Fatalf("detail = %v", got)
+	}
+	noFrame(t, c1)
+	if err := h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: r1.RequestId, Result: &p2pv1.PublishDetailRequest_Refused{Refused: "gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := phoneFrameOf(t, c1).GetDetail(); got.Refused != "gone" || got.Detail != nil {
+		t.Fatalf("refusal = %v", got)
+	}
+	if err := h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: r1.RequestId, Result: &p2pv1.PublishDetailRequest_Refused{Refused: "x"}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a request answered twice: %v", err)
+	}
+	if err := h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: "1", Result: &p2pv1.PublishDetailRequest_Detail{Detail: &p2pv1.PhoneDetail{Canonical: make([]byte, PhoneMaxDetail+1)}}}); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("a detail over 64 KiB: %v", err)
+	}
+	ask(c1, "x", "nodetail")
+	if got := phoneFrameOf(t, c1).GetDetail(); got.Refused != "no_detail" {
+		t.Fatalf("an item without detail: %v", got)
+	}
+}
+
+// The signed answer reaches the app as the bytes the phone sent, the app verifies it, and a
+// wrong signature is refused by the verifier and the phone is told.
+func TestPhoneHubAnswerForwardedAndVerified(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	key, pub := phoneKey(t)
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"p1"}})
+	app := watchApp(t, h)
+	c := mustAttach(t, h, "p1")
+	app.next(t)
+	phoneFrameOf(t, c)
+	phoneFrameOf(t, c)
+
+	signed := []byte(`{"code":"allow_once","item":"a","v":1}`)
+	sig, err := SignDomain(key, PhoneAnswerDomain, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "op1", Signed: signed, Signature: sig, Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}
+	raw, frame := answerBytes(t, good)
+	h.HandleFrame(c, frame)
+	got := app.next(t).GetAnswerReceived()
+	if got.FromPeer != "p1" || !bytes.Equal(got.AnswerFrame, raw) || got.Received == nil {
+		t.Fatalf("answer = %v", got)
+	}
+	var seen p2pv1.PhoneAnswer
+	if err := proto.Unmarshal(got.AnswerFrame, &seen); err != nil || !VerifyPhoneAnswer(pub, seen.Signed, seen.Signature) {
+		t.Fatalf("the app cannot verify what the hub forwarded: %v", err)
+	}
+	if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: "op1", FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); err != nil {
+		t.Fatal(err)
+	}
+	if r := phoneFrameOf(t, c).GetResult(); r.AnswerId != "op1" || r.Status != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED {
+		t.Fatalf("result = %v", r)
+	}
+	// A retry (the phone resent after a cut) gets the stored result and the app is not told.
+	h.HandleFrame(c, frame)
+	if r := phoneFrameOf(t, c).GetResult(); r.AnswerId != "op1" || r.Status != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED {
+		t.Fatalf("retry result = %v", r)
+	}
+	select {
+	case ev := <-app.events:
+		t.Fatalf("the app heard of a retry: %v", ev)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: "op1", FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("an answer resolved twice: %v", err)
+	}
+
+	// A wrong signature (made under another domain, as a log signature would be, and by
+	// another key) is forwarded as received and refused by the one verifier.
+	other, _ := phoneKey(t)
+	for name, sg := range map[string][]byte{
+		"another key":    mustSign(t, other, PhoneAnswerDomain, signed),
+		"another domain": mustSign(t, key, "ahto-partial-cred", signed),
+		"flipped byte":   append([]byte{sig[0] ^ 1}, sig[1:]...),
+		"short":          sig[:63],
+	} {
+		if VerifyPhoneAnswer(pub, signed, sg) {
+			t.Errorf("%s verified", name)
+		}
+	}
+	if VerifyPhoneAnswer(pub, append([]byte("x"), signed...), sig) {
+		t.Error("a changed message verified")
+	}
+	bad := &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "op2", Signed: signed, Signature: mustSign(t, other, PhoneAnswerDomain, signed)}
+	_, frame = answerBytes(t, bad)
+	h.HandleFrame(c, frame)
+	got = app.next(t).GetAnswerReceived()
+	_ = proto.Unmarshal(got.AnswerFrame, &seen)
+	if VerifyPhoneAnswer(pub, seen.Signed, seen.Signature) {
+		t.Fatal("the pinned key accepted another key's signature")
+	}
+	if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: "op2", FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, Reason: "bad_signature"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := phoneFrameOf(t, c).GetResult(); r.Status != p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED || r.Reason != "bad_signature" {
+		t.Fatalf("result = %v", r)
+	}
+	// A high s is refused by the verifier though VerifyKey takes it.
+	hi := append([]byte(nil), sig...)
+	flipToHighS(hi)
+	if VerifyPhoneAnswer(pub, signed, hi) {
+		t.Error("a high s verified")
+	}
+}
+
+func mustSign(t *testing.T, k *ecdsa.PrivateKey, domain string, msg []byte) []byte {
+	t.Helper()
+	s, err := SignDomain(k, domain, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// flipToHighS turns a low-s signature into its equal high-s twin (s -> n - s).
+func flipToHighS(sig []byte) {
+	n := elliptic.P256().Params().N
+	s := new(big.Int).SetBytes(sig[32:])
+	s.Sub(n, s).FillBytes(sig[32:])
+}
+
+func TestPhoneHubAnswerRefusals(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a"), item("b")}, PairedPeers: []string{"p1"}})
+	c := mustAttach(t, h, "p1")
+	phoneFrameOf(t, c)
+	phoneFrameOf(t, c)
+	send := func(item, id string) {
+		_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: item, AnswerId: id, Signed: []byte("x"), Signature: make([]byte, 64)})
+		h.HandleFrame(c, f)
+	}
+	reason := func() string { return phoneFrameOf(t, c).GetResult().Reason }
+	send("a", "1")
+	if r := reason(); r != "off" { // no app watches
+		t.Fatalf("reason = %s", r)
+	}
+	app := watchApp(t, h)
+	send("gone", "2")
+	if r := reason(); r != "already_closed" {
+		t.Fatalf("reason = %s", r)
+	}
+	h.HandleFrame(c, []byte{0x2a, 0x03, 0x0a, 0x01}) // an answer field that is cut short
+	h.HandleFrame(c, []byte{0xff})
+	_, f := answerBytes(t, &p2pv1.PhoneAnswer{Signed: []byte("x")})
+	h.HandleFrame(c, f)
+	if r := reason(); r != "bad_frame" {
+		t.Fatalf("reason = %s", r)
+	}
+	_, f = answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "a", AnswerId: "big", Edit: make([]byte, PhoneMaxAnswer)})
+	h.HandleFrame(c, f)
+	if r := reason(); r != "too_large" {
+		t.Fatalf("reason = %s", r)
+	}
+	// At most 4 answers wait for one item; the fifth is told busy, and the table's 64 cap
+	// holds across items.
+	for i := 0; i < 5; i++ {
+		send("a", fmt.Sprint("w", i))
+	}
+	if r := reason(); r != "busy" {
+		t.Fatalf("reason = %s", r)
+	}
+	noFrame(t, c)
+	for i := 0; i < 4; i++ {
+		if ev := app.next(t).GetAnswerReceived(); ev == nil {
+			t.Fatal("no answer")
+		}
+	}
+	// A phone that is gone cannot send.
+	h.Detach(c)
+	send("b", "late")
+	noFrame(t, c)
+}
+
+func TestPhoneHubPendingAndResultBounds(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	var items []*p2pv1.PhoneItem
+	for i := 0; i < 40; i++ {
+		items = append(items, item(fmt.Sprint("i", i)))
+	}
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: items, PairedPeers: []string{"p1"}})
+	app := watchApp(t, h)
+	c := mustAttach(t, h, "p1")
+	go func() { // drain what the phone would read
+		for {
+			select {
+			case <-c.Frames():
+			case <-c.Done():
+				return
+			}
+		}
+	}()
+	// 64 answers wait across items; the 65th is busy. Items i0..i15 take 4 each.
+	n := 0
+	for i := 0; i < 16; i++ {
+		for j := 0; j < 4; j++ {
+			_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: fmt.Sprint("i", i), AnswerId: fmt.Sprint("a", n)})
+			h.HandleFrame(c, f)
+			n++
+		}
+	}
+	h.mu.Lock()
+	if len(h.pending) != phoneMaxPending {
+		t.Fatalf("pending = %d", len(h.pending))
+	}
+	h.mu.Unlock()
+	_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i20", AnswerId: "over"})
+	h.HandleFrame(c, f)
+	h.mu.Lock()
+	if _, ok := h.pending[answerKey{"p1", "over"}]; ok {
+		t.Fatal("the 65th answer was queued")
+	}
+	h.mu.Unlock()
+	for i := 0; i < n; i++ {
+		if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: fmt.Sprint("a", i), FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Resolve 1100 answers: the result table never passes 1024 and keeps the newest.
+	for i := 0; i < PhoneMaxResults+76-n; i++ {
+		id := fmt.Sprint("r", i)
+		_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i30", AnswerId: id})
+		h.HandleFrame(c, f)
+		for len(app.events) > 0 {
+			<-app.events
+		}
+		if err := h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: id, FromPeer: "p1", Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED}); err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.results) != PhoneMaxResults || len(h.ring) != PhoneMaxResults {
+		t.Fatalf("results = %d, ring = %d", len(h.results), len(h.ring))
+	}
+	if _, ok := h.results[answerKey{"p1", "r0"}]; ok {
+		t.Error("the oldest result is kept")
+	}
+	if _, ok := h.results[answerKey{"p1", fmt.Sprint("r", PhoneMaxResults+75-n)}]; !ok {
+		t.Error("the newest result is gone")
+	}
+}
+
+func TestPhoneHubTableBounds(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	many := func(n int) []*p2pv1.PhoneItem {
+		out := make([]*p2pv1.PhoneItem, n)
+		for i := range out {
+			out[i] = item(fmt.Sprint("i", i))
+		}
+		return out
+	}
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: many(PhoneMaxItems)})
+	for name, req := range map[string]*p2pv1.PublishItemsRequest{
+		"a 257th item":     {Upserts: []*p2pv1.PhoneItem{item("extra")}},
+		"a 257 item batch": {Snapshot: true, Upserts: many(PhoneMaxItems + 1)},
+		"257 distinct":     {Snapshot: true, Upserts: append(many(PhoneMaxItems), item("extra"))},
+		"a long row":       {Upserts: []*p2pv1.PhoneItem{{Id: "i1", Line: strings.Repeat("x", PhoneMaxRow)}}},
+		"a long id":        {Upserts: []*p2pv1.PhoneItem{{Id: strings.Repeat("x", phoneMaxID+1)}}},
+		"no id":            {Upserts: []*p2pv1.PhoneItem{{}}},
+		"a long peer id":   {PairedPeers: []string{strings.Repeat("x", phoneMaxID+1)}},
+		"too many peers":   {PairedPeers: make([]string, phoneMaxPeers+1)},
+	} {
+		if _, err := h.Publish(req); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if h.Items() != PhoneMaxItems {
+		t.Fatalf("a refused update changed the table: %d", h.Items())
+	}
+	// A replace at the cap, a remove with an add, and a duplicate in one batch fit.
+	publish(t, h, &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("i1")}})
+	publish(t, h, &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("extra")}, ResolvedIds: []string{"i0"}})
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("d"), item("d")}})
+	if h.Items() != 1 {
+		t.Fatalf("items = %d", h.Items())
+	}
+	// 16 phones at most.
+	var peers []string
+	for i := 0; i < PhoneMaxStreams+1; i++ {
+		peers = append(peers, fmt.Sprint("p", i))
+	}
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: peers})
+	for i, p := range peers {
+		_, err := h.Attach(p, p, "", false)
+		if (i < PhoneMaxStreams) != (err == nil) {
+			t.Fatalf("phone %d: %v", i, err)
+		}
+	}
+}
+
+func TestPhoneHubSlowPhoneAndTakeover(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}})
+	c := mustAttach(t, h, "p1") // two frames queued; it never reads
+	for i := 0; i < phoneOutQueue; i++ {
+		publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}, Upserts: []*p2pv1.PhoneItem{item("a")}})
+	}
+	select {
+	case <-c.Done():
+	default:
+		t.Fatal("a phone that fell behind was kept")
+	}
+	first := watchApp(t, h)
+	second := watchApp(t, h)
+	if err := <-first.done; status.Code(err) != codes.Aborted {
+		t.Fatalf("the first watcher ended with %v", err)
+	}
+	second.cancel()
+	if err := <-second.done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPhoneLinkService(t *testing.T) {
+	s := newPhoneLink(NewPhoneHub("acme", "gw"))
+	ctx := t.Context()
+	if _, err := s.PublishItems(ctx, &p2pv1.PublishItemsRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("no network: %v", err)
+	}
+	if _, err := s.ListPhones(ctx, &p2pv1.ListPhonesRequest{Network: "other"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("another network: %v", err)
+	}
+	res, err := s.PublishItems(ctx, &p2pv1.PublishItemsRequest{Network: "acme", Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"p1"}})
+	if err != nil || res.AcceptedSeq != 1 {
+		t.Fatalf("%v %v", res, err)
+	}
+	mustAttach(t, s.Hub("acme"), "p1")
+	if l, err := s.ListPhones(ctx, &p2pv1.ListPhonesRequest{Network: "acme"}); err != nil || len(l.Phones) != 1 {
+		t.Fatalf("%v %v", l, err)
+	}
+	if _, err := s.ResolveAnswer(ctx, &p2pv1.ResolveAnswerRequest{Network: "acme", AnswerId: "x"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("an unset status: %v", err)
+	}
+	if _, err := s.PublishDetail(ctx, &p2pv1.PublishDetailRequest{Network: "acme"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("an empty detail: %v", err)
+	}
+}
+
+// Every method needs an admin, and so is a write (a loopback caller with the write token
+// while identity is off) unless it is marked free of side effects: the rule of P2PService.
+func TestPhoneLinkIdentityRules(t *testing.T) {
+	sd := p2pv1.File_ahto_p2p_v1_phonelink_proto.Services().ByName("PhoneLinkService")
+	reads := map[string]bool{"ListPhones": true}
+	for i := 0; i < sd.Methods().Len(); i++ {
+		m := sd.Methods().Get(i)
+		o := m.Options().(*descriptorpb.MethodOptions)
+		if proto.GetExtension(o, optionsv1.E_Needs).(optionsv1.Need) != optionsv1.Need_NEED_ADMIN {
+			t.Errorf("%s does not need an admin", m.Name())
+		}
+		if free := o.GetIdempotencyLevel() == descriptorpb.MethodOptions_NO_SIDE_EFFECTS; free != reads[string(m.Name())] {
+			t.Errorf("%s: no side effects = %v", m.Name(), free)
+		}
+	}
+
+	// On a gateway with no sign-in: a write without the write token is refused, a read is
+	// served, and a deny policy (what a public or remote-open gateway sets) removes it all.
+	local, err := newPhoneLink(NewPhoneHub("acme", "gw")).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(deny []string, method, url, body, token string) int {
+		g, err := protocol.New(t.Context(), protocol.Settings{WriteToken: "s3cret-write-token", Rpcs: protocol.Policy{Deny: deny}},
+			protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		go func() { _ = protocol.ServeListener(ctx, g, lis) }()
+		req, _ := http.NewRequestWithContext(ctx, method, "http://"+lis.Addr().String()+url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Ahto-Write", token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	pub := `{"snapshot":true}`
+	if got := call(nil, "POST", "/v1/phone/networks/acme/items", pub, ""); got != http.StatusForbidden && got != http.StatusUnauthorized {
+		t.Errorf("a write without the write token: %d", got)
+	}
+	if got := call(nil, "POST", "/v1/phone/networks/acme/items", pub, "s3cret-write-token"); got != http.StatusOK {
+		t.Errorf("a write with the write token: %d", got)
+	}
+	if got := call(nil, "GET", "/v1/phone/networks/acme/phones", "", ""); got != http.StatusOK {
+		t.Errorf("a read: %d", got)
+	}
+	if got := call([]string{PhoneLinkName + ".*"}, "GET", "/v1/phone/networks/acme/phones", "", ""); got == http.StatusOK {
+		t.Errorf("a denied read: %d", got)
+	}
+}
+
+// TestPhoneHubSoak is 16 phones that connect, answer, ask for details and drop for a few
+// seconds while the app publishes, watches and resolves: under -race, the goroutines come
+// back to where they were, the heap is flat after a collection and no row or result leaks.
+func TestPhoneHubSoak(t *testing.T) {
+	if testing.Short() {
+		t.Skip("soak")
+	}
+	h := NewPhoneHub("acme", "gw")
+	peers := make([]string, PhoneMaxStreams)
+	for i := range peers {
+		peers[i] = fmt.Sprint("phone-", i)
+	}
+	var items []*p2pv1.PhoneItem
+	for i := 0; i < 32; i++ {
+		items = append(items, item(fmt.Sprint("item-", i)))
+	}
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: items, PairedPeers: peers})
+
+	round := func(d time.Duration) {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		defer cancel()
+		var wg sync.WaitGroup
+		appDone := make(chan struct{})
+		go func() { // the app: watch, resolve every answer, serve every detail
+			defer close(appDone)
+			_ = h.Watch(ctx, func(r *p2pv1.WatchLinkResponse) error {
+				switch ev := r.Event.(type) {
+				case *p2pv1.WatchLinkResponse_AnswerReceived:
+					var a p2pv1.PhoneAnswer
+					_ = proto.Unmarshal(ev.AnswerReceived.AnswerFrame, &a)
+					_ = h.Resolve(&p2pv1.ResolveAnswerRequest{AnswerId: a.AnswerId, FromPeer: ev.AnswerReceived.FromPeer, Status: p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_ACCEPTED})
+				case *p2pv1.WatchLinkResponse_DetailRequested:
+					_ = h.PublishDetail(&p2pv1.PublishDetailRequest{RequestId: ev.DetailRequested.RequestId, Result: &p2pv1.PublishDetailRequest_Detail{Detail: &p2pv1.PhoneDetail{ItemId: ev.DetailRequested.ItemId, Canonical: []byte("x")}}})
+				}
+				return nil
+			})
+		}()
+		wg.Add(1)
+		go func() { // the app: publish
+			defer wg.Done()
+			for i := 0; ctx.Err() == nil; i++ {
+				_, _ = h.Publish(&p2pv1.PublishItemsRequest{PairedPeers: peers, Upserts: []*p2pv1.PhoneItem{item(fmt.Sprint("item-", i%32))}, ResolvedIds: []string{fmt.Sprint("item-", (i+7)%32)}})
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		for p := range peers {
+			wg.Add(1)
+			go func() { // a phone that redials
+				defer wg.Done()
+				for n := 0; ctx.Err() == nil; n++ {
+					c, err := h.Attach(peers[p], peers[p], "ios", n%2 == 0)
+					if err != nil {
+						continue
+					}
+					for i := 0; i < 20 && ctx.Err() == nil; i++ {
+						_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: fmt.Sprint("item-", i), AnswerId: fmt.Sprint(peers[p], "-", n, "-", i)})
+						h.HandleFrame(c, f)
+						g, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: "r", ItemId: fmt.Sprint("item-", i)}}})
+						h.HandleFrame(c, g)
+						for len(c.out) > 0 {
+							<-c.out
+						}
+						time.Sleep(time.Millisecond)
+					}
+					h.Detach(c)
+				}
+			}()
+		}
+		wg.Wait()
+		<-appDone
+	}
+	heap := func() uint64 {
+		var m runtime.MemStats
+		for i := 0; i < 3; i++ {
+			runtime.GC()
+		}
+		runtime.ReadMemStats(&m)
+		return m.HeapInuse
+	}
+	round(time.Second) // warm
+	time.Sleep(50 * time.Millisecond)
+	g0, h0 := runtime.NumGoroutine(), heap()
+	round(3 * time.Second)
+	time.Sleep(50 * time.Millisecond)
+	g1, h1 := runtime.NumGoroutine(), heap()
+	t.Logf("goroutines %d -> %d, heap in use %d -> %d KiB, items %d", g0, g1, h0>>10, h1>>10, h.Items())
+	if g1 > g0 {
+		t.Errorf("goroutines grew from %d to %d", g0, g1)
+	}
+	if h1 > h0+2<<20 {
+		t.Errorf("the heap grew from %d to %d bytes", h0, h1)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.conns) != 0 || len(h.pending) > phoneMaxPending || len(h.results) > PhoneMaxResults || len(h.details) > phoneMaxDetails || len(h.items) > PhoneMaxItems {
+		t.Errorf("conns %d pending %d results %d details %d items %d", len(h.conns), len(h.pending), len(h.results), len(h.details), len(h.items))
+	}
+}
