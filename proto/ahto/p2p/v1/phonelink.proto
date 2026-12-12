@@ -13,6 +13,7 @@ syntax = "proto3";
 // The messages below are also what the phone stream carries (PhoneFrame).
 package ahto.p2p.v1;
 
+import "ahto/base/v1/options.proto";
 import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
@@ -40,9 +41,12 @@ service PhoneLinkService {
   // each signed answer a phone sends, as received. One app watches at a time: a second
   // call takes over and ends the first with ABORTED. It never ends by itself. Over REST it
   // is a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
-  // for a network this node does not run.
+  // for a network this node does not run. It is a write for the gateway's rules (it takes
+  // the link from the real app and hands the caller the phones' answers), so with sign-in
+  // off it needs the write token.
   rpc WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse) {
     option (ahto.options.v1.long_lived) = true;
+    option (ahto.base.v1.tool) = {read_only: false};
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {get: "/v1/phone/networks/{network}/link/watch"};
   }

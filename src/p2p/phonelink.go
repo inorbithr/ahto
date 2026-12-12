@@ -42,6 +42,7 @@ const (
 	phoneMaxPerItem     = 4        // of them, for one item
 	phoneMaxDetails     = 64       // detail requests handed to the app and not answered
 	phoneMaxPeers       = 64       // phones the app may pair
+	phoneMaxSeq         = 1 << 62  // the app's seq; the hub's own stays far from the end of uint64
 	phoneMaxID          = 128      // an item id, an answer id, a peer id, in bytes
 	phoneOutQueue       = 32       // frames waiting for one phone's stream
 	phoneWatchQueue     = 64       // events waiting for the app
@@ -132,7 +133,15 @@ type PhoneHub struct {
 	details map[string]pendingDetail
 	detSeq  uint64
 	results map[answerKey]phoneResult
-	ring    []answerKey // results in the order they were stored, oldest first
+	ring    []ringSlot // results in the order they were stored, a circle of PhoneMaxResults slots
+	rhead   int        // the oldest slot
+}
+
+// ringSlot remembers when a key's result was stored, so evicting it never removes a newer
+// result stored under the same key.
+type ringSlot struct {
+	key answerKey
+	at  time.Time
 }
 
 // NewPhoneHub returns an empty hub for a network on a gateway whose peer id is gateway.
@@ -263,6 +272,9 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			return nil, status.Errorf(codes.InvalidArgument, "peer %q is listed twice", p)
 		}
 	}
+	if req.GetSeq() > phoneMaxSeq {
+		return nil, status.Errorf(codes.InvalidArgument, "seq is at most %d", uint64(phoneMaxSeq))
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !req.GetSnapshot() && req.GetSeq() != 0 && req.GetSeq() <= h.seq {
@@ -272,7 +284,7 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		return nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
 	}
 	seq := req.GetSeq()
-	if seq == 0 {
+	if seq <= h.seq { // 0 means "the next"; a snapshot's lower seq is never taken back: the table only moves forward
 		seq = h.seq + 1
 	}
 	h.seq = seq
@@ -369,6 +381,9 @@ func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse
 	h.mu.Lock()
 	old := h.watch
 	h.watch = w
+	if old != nil { // what the old app was handed or never got will not be answered by this one
+		h.refuseInFlight(phoneReasonOff)
+	}
 	h.mu.Unlock()
 	if old != nil {
 		close(old.taken)
@@ -377,6 +392,7 @@ func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse
 		h.mu.Lock()
 		if h.watch == w {
 			h.watch = nil
+			h.refuseInFlight(phoneReasonOff)
 		}
 		h.mu.Unlock()
 	}()
@@ -395,6 +411,21 @@ func (h *PhoneHub) Watch(ctx context.Context, send func(*p2pv1.WatchLinkResponse
 				return err
 			}
 		}
+	}
+}
+
+// refuseInFlight ends every answer and detail request the app has not settled, because the
+// app that was to settle them is gone: each phone is told REFUSED (or the detail is refused)
+// and nothing is stored, so a retry is passed to the next app. The signature's single-use
+// nonce is what stops an answer from acting twice.
+func (h *PhoneHub) refuseInFlight(reason string) {
+	for k, p := range h.pending {
+		h.unpend(k, p)
+		p.conn.offer(resultFrame(k.id, p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
+	}
+	for k, d := range h.details {
+		delete(h.details, k)
+		d.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: d.phoneID, Refused: reason}}}))
 	}
 }
 
@@ -447,8 +478,12 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 
 // answer forwards one PhoneAnswer to the app, or says why not to the phone.
 func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
+	// The whole answer is scanned: protobuf takes the last value of a repeated field, so a
+	// frame that names an item or an id twice is refused rather than read one way here and
+	// another way by the app.
 	var item, id []byte
-	for b := ans; len(b) > 0 && (item == nil || id == nil); {
+	var repeated bool
+	for b := ans; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
 			break
@@ -461,8 +496,10 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 			}
 			b = b[n:]
 			if num == 1 {
+				repeated = repeated || item != nil
 				item = v
 			} else {
+				repeated = repeated || id != nil
 				id = v
 			}
 			continue
@@ -473,13 +510,16 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		b = b[n:]
 	}
 	refuse := func(reason string) {
+		if len(id) > phoneMaxID { // the id is echoed, so it is capped
+			id = id[:phoneMaxID]
+		}
 		c.offer(resultFrame(string(id), p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
 	}
 	if len(ans) > PhoneMaxAnswer {
 		refuse(phoneReasonTooLarge)
 		return
 	}
-	if len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID {
+	if repeated || len(item) == 0 || len(id) == 0 || len(id) > phoneMaxID {
 		refuse(phoneReasonBadFrame)
 		return
 	}
@@ -489,7 +529,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		return
 	}
 	if _, ok := h.pending[key]; ok {
-		return // in flight; its result comes
+		return // in flight; its result comes (or a refusal, if the app goes)
 	}
 	it, ok := h.items[string(item)]
 	if !ok {
@@ -622,14 +662,26 @@ func (h *PhoneHub) Resolve(req *p2pv1.ResolveAnswerRequest) error {
 	}
 	h.unpend(key, p)
 	frame := resultFrame(key.id, req.GetStatus(), req.GetReason())
-	if len(h.ring) >= PhoneMaxResults {
-		delete(h.results, h.ring[0])
-		h.ring = append(h.ring[:0], h.ring[1:]...)
-	}
-	h.results[key] = phoneResult{frame: frame, at: now}
-	h.ring = append(h.ring, key)
+	h.storeResult(key, phoneResult{frame: frame, at: now})
 	p.conn.offer(frame)
 	return nil
+}
+
+// storeResult keeps a result in a ring of PhoneMaxResults slots: the oldest slot is reused,
+// with no copy of the ring, and its result is dropped only if it is still that slot's own.
+func (h *PhoneHub) storeResult(key answerKey, r phoneResult) {
+	slot := ringSlot{key, r.at}
+	if len(h.ring) < PhoneMaxResults {
+		h.ring = append(h.ring, slot)
+	} else {
+		old := h.ring[h.rhead]
+		if cur, ok := h.results[old.key]; ok && cur.at.Equal(old.at) {
+			delete(h.results, old.key)
+		}
+		h.ring[h.rhead] = slot
+		h.rhead = (h.rhead + 1) % PhoneMaxResults
+	}
+	h.results[key] = r
 }
 
 // Phones lists the phones connected, by peer id.
