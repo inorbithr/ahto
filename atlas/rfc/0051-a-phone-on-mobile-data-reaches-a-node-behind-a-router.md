@@ -1214,3 +1214,12 @@ Pending the owner's answers at the top. Nothing is built.
   where direct works (the detour and relay load of section 3; only loopback numbers exist, from step 1:
   RTT p50 direct 24-90 us versus relayed 50-290 us; none on a real network yet). `public` with
   `relay_service: true` and no `member_session` is refused at validation, like `always`.
+- 2026-12-12: the phone's node key can stay in memory. `p2p.NewWithKey(s, n, key crypto.PrivKey, extra...)`
+  starts a node from an Ed25519 key the caller holds; it does not read, make, check or write the key
+  file, and refuses another key type with "p2p: the node key is not ed25519". `New` loads the file as
+  before and calls it. Start-up only, no hot path. Other readers of the key file, not changed:
+  `invite.NodeKey` (src/p2p/invite/invite.go:134, makes the file on join), `cli/p2p_invite.go` 130, 307,
+  329, 496, `cli/p2p_members.go` 298, 583, 818, `cli/p2p_grant.go` 393 (+ the `.x25519` grant key
+  beside it, 217), `cli/p2p_guardian.go` 355, `cli/ui.go` 259, `cli/settings.go` 800, `cli/p2p.go` 221
+  and `cli/mcpheaders.go` 276. The CA key readers (`cli/identity.go` 131, `cli/p2p_members.go` 385, 497)
+  are separate and the phone has no CA key.
