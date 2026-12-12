@@ -421,6 +421,30 @@ func (s Settings) file(f string) string {
 	return filepath.Join(s.Dir, f)
 }
 
+// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked) and its
+// cleaned absolute path.
+type NetworkFile struct{ Kind, Path string }
+
+// Files is the files network n keeps, by the names the settings give: the key, the log, the
+// pre-shared key (when it has one), the CA key and the revoked invite ids. Two networks must
+// not share one (Validate), and leaving a network deletes only these (LeaveNetwork).
+func (s Settings) Files(n Network) []NetworkFile {
+	var out []NetworkFile
+	for _, f := range []NetworkFile{
+		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
+		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
+	} {
+		if f.Path == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(f.Path); err == nil {
+			f.Path = abs
+		}
+		out = append(out, NetworkFile{f.Kind, filepath.Clean(f.Path)})
+	}
+	return out
+}
+
 // Network is the network named id, or the only one when id is empty.
 func (s Settings) Network(id string) (Network, error) {
 	if id == "" && len(s.Networks) == 1 {
@@ -500,6 +524,7 @@ func (s Settings) Validate() error {
 	seen := map[string]bool{}
 	addrs := map[string]string{}
 	members := 0
+	owners := map[string]int{} // cleaned file path -> index of the network that keeps it
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
 		nquic := quic
@@ -552,6 +577,19 @@ func (s Settings) Validate() error {
 			bad(f+".id", "%q is listed twice", n.ID)
 		}
 		seen[n.ID] = true
+		// No file is two networks': a shared key_file or psk_file, or a key_file named like
+		// another network's log, would let leaving one destroy the other's identity or psk.
+		for _, kp := range s.Files(n) {
+			if o, ok := owners[kp.Path]; ok && o != i {
+				field := f + ".key_file"
+				if kp.Kind == "psk" {
+					field = f + ".psk_file"
+				}
+				bad(field, "%s is also the %s file of networks[%d]; each network keeps its own files", kp.Path, kp.Kind, o)
+			} else {
+				owners[kp.Path] = i
+			}
+		}
 		switch n.Admit() {
 		case AdmitList:
 		case AdmitMembers:

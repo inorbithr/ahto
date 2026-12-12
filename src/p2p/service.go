@@ -201,6 +201,11 @@ func (s *Server) RevokeInvite(_ context.Context, req *p2pv1.RevokeInviteRequest)
 	if s.revoked == nil {
 		return nil, status.Error(codes.Unimplemented, "this gateway cannot revoke invites")
 	}
+	// Under the reload mutex, taken before the node is held (a leave drains held nodes while
+	// it holds the mutex): a revoke racing LeaveNetwork would write the revoked file again
+	// after the leave deleted it. A revoke is rare, so waiting for a reload costs nothing.
+	s.rl.mu.Lock()
+	defer s.rl.mu.Unlock()
 	nd, err := s.node(req.GetNetwork())
 	if err != nil {
 		return nil, err
