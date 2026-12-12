@@ -29,6 +29,7 @@ func testSettings(t *testing.T, mode string) Settings {
 	if mode == ModeServer {
 		s.Listen = []string{"/ip4/127.0.0.1/udp/0/quic-v1", "/ip4/127.0.0.1/tcp/0"}
 	}
+	s.Limits.MaxConnRate = 100000 // tests open many loopback connections from one IP; keyed_test.go tests the limit
 	s.SetDefaults()
 	return s
 }

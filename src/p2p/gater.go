@@ -183,6 +183,8 @@ type gater struct {
 	secured func(peer.ID)
 	// addrOK, when set, says whether an address may be dialed (see dialableFor).
 	addrOK atomic.Pointer[func(ma.Multiaddr) bool]
+	// rate, when set, caps new inbound connections per source IP (see connRate).
+	rate *connRate
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -197,7 +199,12 @@ func (g *gater) InterceptAddrDial(id peer.ID, a ma.Multiaddr) bool {
 	}
 	return true
 }
-func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool { return true }
+
+// InterceptAccept runs before the security handshake on TCP, so a stranger who opens
+// connections faster than the rate pays nothing but the accept. It cannot see a peer ID.
+func (g *gater) InterceptAccept(c network.ConnMultiaddrs) bool {
+	return g.rate == nil || g.rate.allow(c.RemoteMultiaddr())
+}
 func (g *gater) InterceptSecured(_ network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
 	ok := g.allowed(id)
 	if ok && g.secured != nil {

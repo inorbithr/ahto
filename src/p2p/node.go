@@ -148,7 +148,7 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 	if s.NAT.RelayLimits.MemberSession && n.Admit() != AdmitMembers {
 		return nil, fmt.Errorf("p2p: network %s: relay_limits.member_session needs a members network: the log says who is a member", n.ID)
 	}
-	g := &gater{}
+	g := &gater{rate: newConnRate(s.Limits.MaxConnRate)}
 	g.policy.Store(NewPolicy(id, n, l))
 
 	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())

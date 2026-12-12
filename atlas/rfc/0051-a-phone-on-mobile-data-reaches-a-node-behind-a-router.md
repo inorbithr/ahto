@@ -624,6 +624,9 @@ setting off.
    grant-key import path (section 2a): the invite carries no key and nothing in it names where
    the grant goes, so the phone must hold its grant key and accept the admin's grant by paste,
    a link or a scan before it can start. Off: unchanged defaults.
+   2026-12-12: 4a built (the `relay_client` validation on a keyed network, `limits.max_conn_rate`
+   in the gater's `InterceptAccept`, the stranger handshake-cost and soak tests); the grant-key
+   import (2a) is held.
 5. **Terraform, ansible and the relay as a service** (gaps 6 and 7): the permanent P2P port with
    UDP in the Hetzner module and the ansible role (section 4), the relay run as a real service on
    the bootstrap node (the setting from step 1 turned on in the demo's config, with the alert of
