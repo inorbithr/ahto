@@ -345,7 +345,8 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
      enabled: true
      mode: server
      nat:
-       relay_service: true
+       relay_service: always
+       relay_limits: {member_session: true}
      networks:
        - id: demo
          ca: ed25519:...
@@ -359,11 +360,50 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
    /ip4/203.0.113.10/udp/4100/quic-v1/p2p/<demo peer id>`. The laptop runs `ahto p2p join`,
    the CA machine admits the peer ID it prints and publishes, and the laptop restarts
    `ahto serve`.
-5. **Behind NAT** the laptop reaches the demo node directly, and the other members through the
-   demo node's relay or a punched hole. `GET /v1/p2p/networks/demo/self` on the laptop shows
-   its reachability and whether the bootstrap peer is connected.
+5. **Behind NAT** the laptop reaches the demo node directly. To reach the other members
+   through the demo node's relay, both sides turn on `nat.relay_client` (the laptop holds a
+   reservation on the demo node, because the log gives the demo node the `relay` role; a member
+   that dials it through a circuit sets the same key). Without that key nobody holds a
+   reservation and a member behind a router is reached only by a punched hole or not at all.
+   `GET /v1/p2p/networks/demo/self` on the laptop shows its reachability and whether the
+   bootstrap peer is connected.
+
+### Relay settings
+
+All off by default; with them off a node behaves exactly as before.
+
+| Key | What it does |
+|---|---|
+| `nat.relay_service` | `true` starts the relay hop once AutoNAT says the node is public (go-libp2p's rule); `always` starts it at once, for a VM with an open firewall that AutoNAT cannot confirm. Bootstrap and relay nodes only. |
+| `nat.relay_client` | a server that is not publicly reachable keeps a reservation on the network's relays (live members with the `relay` role); a client mode node holds none but may dial through a circuit. Needs `nat.autonat`. |
+| `nat.relay_limits.member_session` | with `relay_service`: only live members of the log may reserve (not a `client`) or open a circuit, and the limits below take member-session values. Needs a members network. |
+| `nat.relay_limits.reservations`, `reservation_ttl`, `circuits_per_peer`, `duration`, `bytes`, `buffer_size` | `32`, `1h`, `4`, `10m`, `64 MiB` each way, `2048`; set only with `member_session`. |
+
+A relayed connection carries the membership sync (the node opens its streams with
+`network.WithAllowLimitedConn`), not bulk transfers. A node reached only through a relay stays
+out of the DHT routing table. Revoking a member, or changing its role to `client`, closes its
+reservation and circuits at the next enforce (a log change runs one at once; a timer runs one otherwise). `relay_service:
+always` is refused without `relay_limits.member_session: true`.
+The relay sees which members talk, when and how many bytes, not the content: the circuit is
+encrypted end to end. Worst case on a relay is reservations times circuits per peer times
+bytes each way; read that before turning `always` on.
 
 The laptop's own repositories stay in Personal: the demo network's entry has no `share`.
+
+#### Operator notes
+
+- **`member_session` is the access check.** With `relay_service: true` and no
+  `relay_limits.member_session`, the hop keeps go-libp2p's defaults and no member check: a
+  peer the gater lets connect (a pinned non-member bootstrap peer, for one) can reserve and
+  open circuits. `always` without `member_session` is refused at settings validation. The demo
+  node must run with `member_session: true`.
+- **Circuits per peer.** go-libp2p caps the circuits a peer may hold at 4 (`circuits_per_peer`),
+  counted for the peer as source and as destination. A live member can open 4 circuits to one
+  victim member and keep them for the circuit duration (10 minutes), so other members cannot
+  reach that victim through this relay meanwhile. It costs the attacker 4 circuits and no
+  more than the byte limit; there is no code to stop it in this step. Mitigations to weigh
+  later: a per-destination cap in the ACL, a shorter duration, or a second relay
+  (a node keeps reservations on 2 relays).
 
 ## Not built yet
 

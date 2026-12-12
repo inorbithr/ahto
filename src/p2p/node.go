@@ -23,6 +23,7 @@ import (
 	rcmgr "github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	"github.com/libp2p/go-libp2p/p2p/muxer/yamux"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
+	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
 	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
@@ -78,6 +79,12 @@ type Node struct {
 
 	dialOK func(ma.Multiaddr) bool // an address this node may dial (dialableFor)
 
+	rstats  *relayStats
+	acl     *relayACL                 // who the hop let reserve
+	relay   *relayv2.Relay            // the hop of relay_service: always, else nil
+	relayed bool                      // a relay setting is on: streams may cross a relayed connection
+	hp      atomic.Pointer[host.Host] // h, for the relay peer source that runs while New is still returning
+
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
@@ -114,7 +121,10 @@ type PeerInfo struct {
 // New makes the host for network n with the node key from Dir; it listens at once and
 // dials nothing until Start. A members network loads its membership log from Dir, an
 // empty one when the file is missing: it fills from the bootstrap peers.
-func New(s Settings, n Network) (*Node, error) {
+//
+// extra are libp2p options applied last: a test forces the reachability with them, and a
+// program that embeds the node adds what Settings has no key for.
+func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 	key, id, err := LoadKey(s.KeyPath(n), false)
 	if err != nil {
 		return nil, err
@@ -134,6 +144,9 @@ func New(s Settings, n Network) (*Node, error) {
 		if psk, err = LoadPSK(path); err != nil {
 			return nil, err
 		}
+	}
+	if s.NAT.RelayLimits.MemberSession && n.Admit() != AdmitMembers {
+		return nil, fmt.Errorf("p2p: network %s: relay_limits.member_session needs a members network: the log says who is a member", n.ID)
 	}
 	g := &gater{}
 	g.policy.Store(NewPolicy(id, n, l))
@@ -200,14 +213,26 @@ func New(s Settings, n Network) (*Node, error) {
 	if *s.NAT.HolePunching {
 		opts = append(opts, libp2p.EnableHolePunching())
 	}
-	if s.NAT.RelayService {
-		opts = append(opts, libp2p.EnableRelayService())
+	rstats := &relayStats{}
+	acl := &relayACL{g: g, lg: log.Logger}
+	ropts := relayOptions(s.NAT.RelayLimits, acl, rstats)
+	if s.NAT.RelayService == RelayOn {
+		opts = append(opts, libp2p.EnableRelayService(ropts...))
 	}
 	// The DHT needs the host and the host takes its routing as an option, so the node is
 	// made first and the DHT is built when libp2p asks for it.
 	nd := &Node{
 		s: s, n: n, g: g, done: make(chan struct{}), boot: map[peer.ID]bool{},
 		log: l, kick: make(chan struct{}, 1), lg: log.Logger,
+	}
+	nd.rstats, nd.acl = rstats, acl
+	nd.relayed = s.NAT.RelayClient || s.NAT.RelayService != RelayOff
+	if s.NAT.RelayClient && s.Mode == ModeClient {
+		// NoListenAddrs turns the circuit transport off; a client that dials through a relay needs it.
+		opts = append(opts, libp2p.EnableRelay())
+	}
+	if s.NAT.RelayClient && s.Mode == ModeServer { // a client does not listen: nothing to reserve for
+		opts = append(opts, nd.relayClientOption())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if *s.DHT {
@@ -217,7 +242,17 @@ func New(s Settings, n Network) (*Node, error) {
 			return d, err
 		}))
 	}
-	h, err := libp2p.New(opts...)
+	h, err := libp2p.New(append(opts, extra...)...)
+	if err == nil {
+		nd.hp.Store(&h)
+		if s.NAT.RelayService == RelayAlways {
+			// The hop at once: libp2p's own waits for AutoNAT to say public, which a
+			// firewalled VM that AutoNAT cannot confirm never gets.
+			if nd.relay, err = newRelay(h, ropts...); err != nil {
+				_ = h.Close()
+			}
+		}
+	}
 	if err == nil {
 		nd.dialOK = dialableFor(func() []ma.Multiaddr {
 			return append(h.Network().ListenAddresses(), h.Addrs()...)
@@ -247,7 +282,11 @@ func New(s Settings, n Network) (*Node, error) {
 		if nd.dht != nil {
 			_ = nd.dht.Close()
 		}
+		if nd.relay != nil {
+			_ = nd.relay.Close() // its background goroutine runs until closed
+		}
 		_ = h.Close()
+		_ = rm.Close()
 		return nil, err
 	}
 	nd.h, nd.sub, nd.ctx, nd.cancel = h, sub, ctx, cancel
@@ -356,7 +395,7 @@ func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err erro
 	if nd.log == nil {
 		return 0, 0, errors.New("p2p: this network has no membership log")
 	}
-	st, err := nd.h.NewStream(ctx, id, Proto(nd.n.ID, "members"))
+	st, err := nd.h.NewStream(nd.streamCtx(ctx), id, Proto(nd.n.ID, "members"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -386,7 +425,7 @@ func (nd *Node) walkBack(ctx context.Context, id peer.ID) (added int, err error)
 	defer nd.walking.Delete(id)
 	for back := uint64(1); ; back *= 2 {
 		n, _ := nd.log.Head()
-		st, serr := nd.h.NewStream(ctx, id, Proto(nd.n.ID, "members"))
+		st, serr := nd.h.NewStream(nd.streamCtx(ctx), id, Proto(nd.n.ID, "members"))
 		if serr != nil {
 			return added, serr
 		}
@@ -579,6 +618,13 @@ func (nd *Node) enforce() []peer.ID {
 		if nd.cutIfDenied(p, id) {
 			cut = append(cut, id)
 		}
+	}
+	// A reservation is checked once, at the grant: a member whose role became client since
+	// keeps it, and its circuits, until its connection closes.
+	for _, id := range nd.acl.revoked(p, time.Now(), func(id peer.ID) bool { return nd.h.Network().Connectedness(id) != network.Connected }) {
+		_ = nd.h.Network().ClosePeer(id)
+		nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: relay reservation ended, no longer allowed")
+		cut = append(cut, id)
 	}
 	return cut
 }
@@ -898,6 +944,9 @@ func (nd *Node) Close() error {
 	err := nd.sub.Close()
 	if nd.dht != nil {
 		err = errors.Join(err, nd.dht.Close())
+	}
+	if nd.relay != nil {
+		err = errors.Join(err, nd.relay.Close())
 	}
 	err = errors.Join(err, nd.h.Close())
 	<-nd.done

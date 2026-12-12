@@ -14,6 +14,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
@@ -74,8 +75,72 @@ type NAT struct {
 	AutoNAT *bool `yaml:"autonat"`
 	// HolePunching connects two nodes behind NAT directly. Default on.
 	HolePunching *bool `yaml:"hole_punching"`
-	// RelayService relays for other members. Set it on bootstrap nodes. Default off.
-	RelayService bool `yaml:"relay_service"`
+	// RelayService relays for other members. true starts the hop once AutoNAT says the node
+	// is public; always starts it at once (a firewalled VM AutoNAT cannot confirm). Set it
+	// on bootstrap nodes. Default off.
+	RelayService RelayService `yaml:"relay_service"`
+	// RelayClient uses the network's own relays (live members with the relay role). A server
+	// that is not publicly reachable keeps a reservation on them, so members can dial it
+	// through a circuit; a client (a phone) holds none but may dial through one. Both may
+	// carry the membership sync over a relayed connection. Needs autonat. Default off.
+	RelayClient bool `yaml:"relay_client"`
+	// RelayLimits sizes the hop for member sessions. Default off.
+	RelayLimits RelayLimits `yaml:"relay_limits"`
+}
+
+// RelayService says when a node starts the circuit v2 relay hop.
+type RelayService uint8
+
+// The relay hop modes.
+const (
+	RelayOff    RelayService = iota // never
+	RelayOn                         // when AutoNAT reports the node public (go-libp2p's rule)
+	RelayAlways                     // at start, whatever AutoNAT says
+)
+
+// UnmarshalYAML reads false, true or always.
+func (r *RelayService) UnmarshalYAML(n *yaml.Node) error {
+	var v string
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	switch v {
+	case "false", "":
+		*r = RelayOff
+	case "true":
+		*r = RelayOn
+	case "always":
+		*r = RelayAlways
+	default:
+		return fmt.Errorf("p2p.nat.relay_service: %q is not false, true or always", v)
+	}
+	return nil
+}
+
+// MarshalYAML writes what UnmarshalYAML reads.
+func (r RelayService) MarshalYAML() (any, error) {
+	return [...]string{"false", "true", "always"}[min(r, RelayAlways)], nil
+}
+
+// RelayLimits sizes a relay for member sessions (RFC 0051 section 3). With member_session
+// off nothing here applies: the hop keeps go-libp2p's defaults and lets any connected
+// member reserve and connect. With it on, only live members may reserve (and not a client)
+// or open a circuit, the zero fields below take the member-session values, and a relayed
+// connection may carry the membership sync (network.WithAllowLimitedConn).
+type RelayLimits struct {
+	MemberSession bool `yaml:"member_session"`
+	// Reservations is the most reservations held at once. Default 32.
+	Reservations int `yaml:"reservations"`
+	// ReservationTTL is how long a reservation lasts before it is renewed. Default 1h.
+	ReservationTTL time.Duration `yaml:"reservation_ttl"`
+	// CircuitsPerPeer is the most circuits a peer holds, as source or destination. Default 4.
+	CircuitsPerPeer int `yaml:"circuits_per_peer"`
+	// Duration is how long a circuit lives. Default 10m.
+	Duration time.Duration `yaml:"duration"`
+	// Bytes is how much one circuit carries each way. Default 64 MiB.
+	Bytes int64 `yaml:"bytes"`
+	// BufferSize is the copy buffer of each circuit direction. Default 2048.
+	BufferSize int `yaml:"buffer_size"`
 }
 
 // Limits bound the connections a node keeps.
@@ -327,8 +392,23 @@ func (s Settings) Validate() error {
 	if s.Mode != ModeServer && s.Mode != ModeClient {
 		bad("mode", "%q is not server or client", s.Mode)
 	}
-	if s.Mode == ModeClient && s.NAT.RelayService {
+	if s.Mode == ModeClient && s.NAT.RelayService != RelayOff {
 		bad("nat.relay_service", "a client does not relay; set mode: server")
+	}
+	if s.NAT.RelayService == RelayAlways && !s.NAT.RelayLimits.MemberSession {
+		bad("nat.relay_service", "always needs nat.relay_limits.member_session: true; without it any pinned peer may reserve")
+	}
+	if s.NAT.RelayClient && s.NAT.AutoNAT != nil && !*s.NAT.AutoNAT {
+		bad("nat.relay_client", "needs nat.autonat: true")
+	}
+	if l := s.NAT.RelayLimits; !l.MemberSession {
+		if l != (RelayLimits{}) {
+			bad("nat.relay_limits", "set only with member_session: true")
+		}
+	} else if min(l.Reservations, l.CircuitsPerPeer, l.BufferSize) < 0 || min(l.ReservationTTL, l.Duration) < 0 || l.Bytes < 0 {
+		bad("nat.relay_limits", "no value is negative")
+	} else if s.NAT.RelayService == RelayOff {
+		bad("nat.relay_limits", "member_session sizes the relay hop; set nat.relay_service")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

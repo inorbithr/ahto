@@ -43,7 +43,9 @@ func newDHT(h host.Host, s Settings, n Network, g *gater, bootstrap func() []pee
 		dht.DisableProviders(),
 		dht.DisableValues(),
 		dht.BootstrapPeersFunc(bootstrap),
-		dht.RoutingTableFilter(func(_ any, id peer.ID) bool { return g.allowed(id) }),
+		// A peer reached only through a relayed connection stays out of the routing table: the
+		// DHT's streams would wait on it for a direct connection that may never come.
+		dht.RoutingTableFilter(func(_ any, id peer.ID) bool { return g.allowed(id) && !onlyRelayed(h, id) }),
 		dht.QueryFilter(func(_ any, ai peer.AddrInfo) bool { return g.allowed(ai.ID) }),
 	)
 }
@@ -278,3 +280,9 @@ func (nd *Node) awaitRouting(ctx context.Context) bool {
 }
 
 var _ routing.PeerRouting = (*dht.IpfsDHT)(nil)
+
+// onlyRelayed reports whether every connection to id is a relayed (limited) one.
+func onlyRelayed(h host.Host, id peer.ID) bool {
+	conns := h.Network().ConnsToPeer(id)
+	return len(conns) > 0 && !slices.ContainsFunc(conns, func(c network.Conn) bool { return !c.Stat().Limited })
+}

@@ -1,0 +1,284 @@
+package p2p
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
+	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
+	relayv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
+	ma "github.com/multiformats/go-multiaddr"
+	"github.com/rs/zerolog"
+)
+
+// Member-session relay values (RFC 0051 section 3): a phone session reads code answers, which
+// go-libp2p's 2 minutes and 128 KiB per direction would cut, and a network is tens of members,
+// not the 128 reservations of the default. A setting overrides each.
+const (
+	relayReservations    = 32
+	relayReservationTTL  = time.Hour
+	relayCircuitsPerPeer = 4
+	relayCircuitTime     = 10 * time.Minute
+	relayCircuitBytes    = 64 << 20
+	relayBuffer          = 2048 // go-libp2p's own; a larger one is a measured choice
+	// relayWanted is how many relays a node keeps a reservation on, so one lost relay does
+	// not drop it.
+	relayWanted = 2
+)
+
+// RelayStats is what the relay hop holds now: reservations and circuits open, and the bytes
+// it has forwarded (both directions, all circuits).
+type RelayStats struct{ Reservations, Circuits, Bytes int64 }
+
+// relayStats counts for go-libp2p's MetricsTracer; one atomic add per call, no allocation. The
+// per-chunk call is BytesTransferred.
+type relayStats struct{ reservations, circuits, bytes atomic.Int64 }
+
+func (*relayStats) RelayStatus(bool)                      {}
+func (c *relayStats) ConnectionOpened()                   { c.circuits.Add(1) }
+func (c *relayStats) ConnectionClosed(time.Duration)      { c.circuits.Add(-1) }
+func (*relayStats) ConnectionRequestHandled(pbv2.Status)  {}
+func (*relayStats) ReservationRequestHandled(pbv2.Status) {}
+func (c *relayStats) BytesTransferred(n int)              { c.bytes.Add(int64(n)) }
+func (c *relayStats) ReservationClosed(n int)             { c.reservations.Add(-int64(n)) }
+func (c *relayStats) ReservationAllowed(renewal bool) {
+	if !renewal {
+		c.reservations.Add(1)
+	}
+}
+
+// RelayStats reports the hop's counters; zero when this node runs no hop.
+func (nd *Node) RelayStats() RelayStats {
+	return RelayStats{nd.rstats.reservations.Load(), nd.rstats.circuits.Load(), nd.rstats.bytes.Load()}
+}
+
+// relayOptions are the hop's options. With member_session off there is only the counter:
+// go-libp2p's defaults and no access check, as before.
+func relayOptions(l RelayLimits, acl *relayACL, st *relayStats) []relayv2.Option {
+	opts := []relayv2.Option{relayv2.WithMetricsTracer(st)}
+	if !l.MemberSession {
+		return opts
+	}
+	rc := relayv2.DefaultResources()
+	rc.MaxReservations = or(l.Reservations, relayReservations)
+	rc.ReservationTTL = or(l.ReservationTTL, relayReservationTTL)
+	rc.MaxCircuits = or(l.CircuitsPerPeer, relayCircuitsPerPeer)
+	rc.BufferSize = or(l.BufferSize, relayBuffer)
+	rc.Limit = &relayv2.RelayLimit{Duration: or(l.Duration, relayCircuitTime), Data: or(l.Bytes, relayCircuitBytes)}
+	// go-libp2p allows one reservation per peer, which bounds a member (one node each). Members
+	// can share a NAT address, so the address rules must not cut below the reservation cap.
+	rc.MaxReservationsPerIP, rc.MaxReservationsPerASN = rc.MaxReservations, rc.MaxReservations
+	return append(opts, relayv2.WithResources(rc), relayv2.WithACL(acl))
+}
+
+func or[T comparable](v, def T) T {
+	var zero T
+	if v == zero {
+		return def
+	}
+	return v
+}
+
+// relayACL lets only live members use the hop: a reservation for a member that is not a
+// client, a circuit from a member to a member. The policy is read on every call, so a revoke
+// applies to the next request; go-libp2p calls it once per reservation and once per circuit.
+// It also keeps the peers it let reserve, so enforce can cut one whose role has since changed:
+// go-libp2p checks the ACL only at the reservation and at the circuit.
+type relayACL struct {
+	g    *gater
+	lg   zerolog.Logger
+	mu   sync.Mutex
+	held map[peer.ID]struct{}
+}
+
+func (a *relayACL) AllowReserve(p peer.ID, _ ma.Multiaddr) bool {
+	ok := a.g.policy.Load().allowReserve(p, time.Now())
+	if !ok {
+		a.lg.Info().Str("peer", p.String()).Msg("p2p: relay reservation refused")
+		return false
+	}
+	a.mu.Lock()
+	if a.held == nil {
+		a.held = map[peer.ID]struct{}{}
+	}
+	a.held[p] = struct{}{}
+	a.mu.Unlock()
+	return true
+}
+
+func (a *relayACL) AllowConnect(src peer.ID, _ ma.Multiaddr, dest peer.ID) bool {
+	ok := a.g.policy.Load().allowCircuit(src, dest, time.Now())
+	if !ok {
+		a.lg.Info().Str("peer", src.String()).Str("dest", dest.String()).Msg("p2p: relay circuit refused")
+	}
+	return ok
+}
+
+// revoked returns the peers that hold a reservation and no longer pass allowReserve, and
+// forgets them and every peer for which gone is true (no longer connected). Closing a holder's
+// connection ends its reservation and the circuits to it; a circuit source that lost
+// membership is cut by Allowed, which is the same live-member test.
+func (a *relayACL) revoked(p *Policy, now time.Time, gone func(peer.ID) bool) (out []peer.ID) {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id := range a.held {
+		switch {
+		case gone(id):
+			delete(a.held, id)
+		case !p.allowReserve(id, now):
+			delete(a.held, id)
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// roles is what the membership logs say about id: its roles as bits of Roles, whether the
+// admission is live, and whether a log names it at all. The v2 log decides first, as in
+// Allowed. It allocates nothing.
+func (p *Policy) roles(id peer.ID, now time.Time) (bits uint8, live, named bool) {
+	if p.v2 != nil {
+		if bits, live, named = p.v2.roles(id, now); named {
+			return bits, live, named
+		}
+	}
+	if p.log != nil {
+		return p.log.roles(id, now)
+	}
+	return 0, false, false
+}
+
+// allowReserve is true for a live member the log names that is not a client. A pinned
+// bootstrap peer with no entry gets none: the log is the only authority on a role.
+func (p *Policy) allowReserve(id peer.ID, now time.Time) bool {
+	if id == p.self {
+		return false
+	}
+	if _, off := p.disabled[id]; off {
+		return false
+	}
+	bits, live, named := p.roles(id, now)
+	return named && live && bits&roleBit(RoleClient) == 0
+}
+
+// allowCircuit is true when src and dest are both live members the log names: a phone (a
+// client) may dial, and the node it dials holds a reservation, so it is a member too.
+func (p *Policy) allowCircuit(src, dest peer.ID, now time.Time) bool {
+	return p.liveMember(src, now) && p.liveMember(dest, now)
+}
+
+func (p *Policy) liveMember(id peer.ID, now time.Time) bool {
+	if _, off := p.disabled[id]; off {
+		return false
+	}
+	_, live, named := p.roles(id, now)
+	return named && live
+}
+
+// relays are the peers a relay client may reserve on: the live members the log gives the
+// relay role, else (a network with no log) the pinned bootstrap peers. Never this node. The v2
+// log decides first, as in roles: a peer it names but not as live (revoked, expired) is
+// dropped even when the v1 log still lists it, and so is a disabled peer.
+func (p *Policy) relays() []peer.ID {
+	var out []peer.ID
+	switch {
+	case p.v2 != nil || p.log != nil:
+		now := time.Now()
+		if p.v2 != nil {
+			out = p.v2.Snapshot().relays()
+		}
+		if p.log != nil {
+			for _, m := range p.log.Members() {
+				if m.Has(RoleRelay) && m.Live(now) && !slices.Contains(out, m.ID) && !p.v2Names(m.ID, now) {
+					out = append(out, m.ID)
+				}
+			}
+		}
+	default:
+		for id := range p.bootstrap {
+			out = append(out, id)
+		}
+	}
+	out = slices.DeleteFunc(out, func(id peer.ID) bool { _, off := p.disabled[id]; return off })
+	return slicesDeleteSelf(out, p.self)
+}
+
+// v2Names is true when the v2 log names id, live or not: its answer then stands over v1's.
+func (p *Policy) v2Names(id peer.ID, now time.Time) bool {
+	if p.v2 == nil {
+		return false
+	}
+	_, _, named := p.v2.roles(id, now)
+	return named
+}
+
+func slicesDeleteSelf(ids []peer.ID, self peer.ID) []peer.ID {
+	out := ids[:0]
+	for _, id := range ids {
+		if id != self {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// relayPeers is autorelay's peer source: the network's own relays, read from the current
+// log, with the addresses the peerstore and the bootstrap list hold. Nothing outside the
+// network is ever a candidate. A revoked relay is gone from the next call.
+func (nd *Node) relayPeers(_ context.Context, num int) <-chan peer.AddrInfo {
+	ch := make(chan peer.AddrInfo, max(num, 1))
+	defer close(ch)
+	hp := nd.hp.Load()
+	if hp == nil {
+		return ch // the host is not made yet
+	}
+	boot := nd.bootstrapInfos((*hp).ID())
+	for _, id := range nd.g.policy.Load().relays() {
+		if len(ch) == cap(ch) {
+			break
+		}
+		ai := peer.AddrInfo{ID: id, Addrs: (*hp).Peerstore().Addrs(id)}
+		for _, b := range boot {
+			if b.ID == id {
+				ai.Addrs = append(ai.Addrs, b.Addrs...)
+			}
+		}
+		ch <- ai
+	}
+	return ch
+}
+
+// relayClientOption is the AutoRelay option: reservations on the network's own relays while
+// AutoNAT says this node is not public.
+func (nd *Node) relayClientOption() libp2p.Option {
+	return libp2p.EnableAutoRelayWithPeerSource(nd.relayPeers,
+		autorelay.WithNumRelays(relayWanted),
+		// Take the first relay that answers: a network has few, and the default waits for four
+		// candidates or three minutes.
+		autorelay.WithMinCandidates(1),
+		autorelay.WithBackoff(time.Minute),
+		autorelay.WithMinInterval(10*time.Second),
+	)
+}
+
+// streamCtx lets a stream opened with ctx cross a relayed connection, which carries limits:
+// go-libp2p refuses one otherwise (network.ErrLimitedConn). A node with no relay setting
+// opens its streams exactly as before.
+func (nd *Node) streamCtx(ctx context.Context) context.Context {
+	if nd.relayed {
+		return network.WithAllowLimitedConn(ctx, "ahto membership sync")
+	}
+	return ctx
+}
+
+// newRelay starts the hop; a variable so a test can force its failure.
+var newRelay = relayv2.New
