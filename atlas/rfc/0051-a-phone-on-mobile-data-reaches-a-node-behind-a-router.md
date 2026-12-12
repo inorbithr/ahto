@@ -846,6 +846,8 @@ compares: a request the admin admits without comparing is not defended. The code
 screens, and an admin who admits without comparing gains nothing from it. It does not defend
 a compromised phone or admin node.
 
+2026-12-12: the compare code is built as a pure function, `src/p2p/paircode` (commit and its check, the transcript hash, the six digits with the rejection loop, the peer id tail hint); 6d wires it into the `join` stream.
+
 **(4) Revoke, leave, ttl, typed errors.**
 
 - `RevokeInvite(network, invite_id)`: new, because no call exists. It adds the id to a set the
