@@ -605,6 +605,9 @@ async function historyStream(
   return got;
 }
 
+/** A protobuf timestamp in epoch ms, undefined when unset. */
+export const ms = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : undefined);
+
 /** When a history row landed on the line the history follows (its commit time), in ms: a history is in this order,
  *  newest first, while the author time can be months older (a reviewed change that waited). The author time on a
  *  gateway that does not send the commit time yet; 0 with neither. */

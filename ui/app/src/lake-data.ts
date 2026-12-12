@@ -16,6 +16,7 @@ import {
 } from "./source.ts";
 import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
+import type { QuestionContext } from "./search.ts";
 import { fillMonths, wholeMonths, type FileStat, type Month } from "./workbench-data.ts";
 import { readError } from "./api.ts";
 
@@ -703,5 +704,16 @@ export function repoLineOf(r: Repository): RepoLine {
             : "The lake holds no snapshot of it yet: its first sync has not finished.",
           unread: true,
         }),
+  };
+}
+
+/** The questions' context and the repository Query opens at, from the lake: the repository changed last, the
+ *  year of its last change and its busiest file. */
+export function lakeContext(lake: RepoLake[]): { at: string; ctx: QuestionContext } {
+  const last = latestOf(lake, 1)[0];
+  const hot = hotSpotsOf(lake, 1)[0];
+  return {
+    at: last?.repo ?? lake[0]?.repo ?? "",
+    ctx: { year: new Date(last?.time || Date.now()).getUTCFullYear(), hot: hot ? { repo: hot.repo, path: hot.path } : undefined },
   };
 }

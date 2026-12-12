@@ -60,3 +60,27 @@ test("one cut repository is exact (its total is its people); whole lists are mer
   assert.equal(peopleText({ n: 300, exact: true }), "300 people");
   assert.deepEqual(peopleCount([repo("a", 3, 3, 3), repo("a", 3, 3, 3)]), { n: 3, exact: true }, "the same emails in two repositories are three people");
 });
+
+// Home's first screen (study 0073, follow-up 2026-12-12: Home light). Read from the sources, as
+// test/lake-read-on-demand.test.ts does: a static import of one of these files drags its chunk (and the chunks
+// that file imports) in front of the first paint and the lake read, on a phone's connection each is a round trip.
+import { readFileSync } from "node:fs";
+const view = (f: string) => readFileSync(new URL(`../src/views/${f}`, import.meta.url), "utf8");
+const statics = (src: string) => [...src.matchAll(/^import\s[^;]*?from "([^"]+)";/gms)].map((m) => m[1]);
+
+test("Home's first screen does not statically import search, the advisories, the tasks or the agent picker", () => {
+  const later = ["./search.tsx", "./security-advisories.tsx", "../tasks.ts", "./agent-picker.tsx", "./home-panels-more.tsx"];
+  for (const f of ["home.tsx", "home-board.tsx", "home-panels.tsx"])
+    assert.deepEqual(statics(view(f)).filter((i) => later.includes(i)), [], f);
+});
+
+test("those boxes load when shown: the ask bar, the advisory, task, agent and feed boxes, and the width menu", () => {
+  const panels = view("home-panels.tsx");
+  for (const box of ["Ask", "KSources", "PAdvisories", "PKev", "PSources", "PTasks", "PRuns", "PAgents"])
+    assert.match(panels, new RegExp(`const ${box} = later\\(\\(\\) => import\\("\\./(search|home-panels-more)\\.tsx"\\)`), box);
+  assert.match(view("home-board.tsx"), /const ListPopover = lazy\(\(\) => import\("\.\/agent-picker\.tsx"\)/);
+  // The boxes' own file holds what they need, and the pages that share the helpers import them from the small files.
+  const more = view("home-panels-more.tsx");
+  for (const i of ["./security-advisories.tsx", "../tasks.ts", "./agent-picker.tsx"]) assert.ok(statics(more).includes(i), i);
+  assert.ok(!statics(view("agent-picker.tsx")).includes("./security-advisories.tsx"), "the picker no longer pulls the advisories' page for cached/abortable");
+});

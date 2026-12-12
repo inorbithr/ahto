@@ -823,3 +823,28 @@ export function useStream<S>(
   const fresh = state.key === key;
   return { data: fresh ? state.data : null, done: fresh && state.done, error: fresh ? state.error : null, reload: () => setNudge((n) => n + 1) };
 }
+
+/** One read shared by every part of the page that asks the same thing within a minute (the Overview asks
+ *  for the same searches as its tiles); a failed read is forgotten so the next ask tries again. */
+const CACHE = new Map<string, { at: number; p: Promise<unknown> }>();
+export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = CACHE.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.p as Promise<T>;
+  const p = load();
+  CACHE.set(key, { at: Date.now(), p });
+  p.catch(() => {
+    if (CACHE.get(key)?.p === p) CACHE.delete(key);
+  });
+  while (CACHE.size > 120) CACHE.delete(CACHE.keys().next().value as string);
+  return p;
+}
+
+/** `p`, but rejected with an AbortError as soon as `signal` stops (the shared read goes on for the others). */
+export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  return new Promise<T>((ok, fail) => {
+    const stop = () => fail(new DOMException("The operation was aborted.", "AbortError"));
+    signal.addEventListener("abort", stop, { once: true });
+    p.then(ok, fail).finally(() => signal.removeEventListener("abort", stop));
+  });
+}

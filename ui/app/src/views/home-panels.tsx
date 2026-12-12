@@ -5,28 +5,24 @@
 // The boards (which boxes each tab shows, in what order and how wide) are at the end; views/home-board.tsx lays
 // them out and lets a person rearrange them.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { BookOpen, Plus, Settings2 } from "lucide-react";
-import type { ComponentType, ReactNode } from "react";
-import { MANAGE_AGENTS, providerOf, stateOf } from "../agents.ts";
-import { RPC, useLoad, readError, couldNot, READ_FAILED } from "../api.ts";
-import { Fill, HBars, Kpi, LEVEL_TEXT_CLASS, Trend } from "../charts.tsx";
+import { BookOpen, Plus } from "lucide-react";
+import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
+import { RPC, useLoad, readError, couldNot, READ_FAILED, abortable, cached } from "../api.ts";
+import { Fill, Kpi, LEVEL_TEXT_CLASS, Trend } from "../charts.tsx";
 import { formatCode, overviewOf, withQuery } from "../code-route.ts";
-import { crashAt, debugOff, debuggerAt, listCrashes, listRuns, runPageAt, runStateText } from "../debug.ts";
+import { crashAt, debugOff, debuggerAt, listCrashes } from "../debug.ts";
 import { agoText, bytesText, dayText, num, plural } from "../format.ts";
 import { addedMs, isBuiltin, listFunctions } from "../functions.ts";
 import type { Board, View } from "../home-layout.ts";
-import { activeCount, hostOf, hotSpotsOf, lakeMonths, latestOf, peopleCount, peopleOf, peopleText, totalsOf, type RepoLake } from "../lake-data.ts";
+import { activeCount, hostOf, lakeContext, hotSpotsOf, lakeMonths, latestOf, peopleCount, peopleOf, peopleText, totalsOf, type RepoLake } from "../lake-data.ts";
 import { go as goTo, plainClick } from "../nav.ts";
-import { ReadOnly, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
+import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
-import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
+import { Avatar, Panel, PersonName } from "../parts.tsx";
 import { homeRepos, usePins } from "../pins.ts";
 import {
   feedNotice,
   feedsState,
-  feedsTile,
-  feedsTileText,
-  feedFailed,
   gradeLetter,
   LEVELS,
   OLDER_SERVER_TEXT,
@@ -46,11 +42,7 @@ import {
 import { findingsAddress, getPosture, listFindings, postureAddress, type FindingQuery } from "../source.ts";
 import type { GetPostureResponse, ListFindingsResponse } from "../gen/ahto/security/v1/security_pb.ts";
 import { intervalText, untilText } from "../sync.ts";
-import { closed, listTree, STATES, stateKey } from "../tasks.ts";
-import { AgentMark, useAgentAvailability } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
-import { LakeSearch, lakeContext } from "./search.tsx";
-import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
 import { FeedsBanner, StatusMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { shortName } from "./workbench.tsx";
 
@@ -103,7 +95,7 @@ type RepoPosture = { repo: string; p: Awaited<ReturnType<typeof getPosture>> | n
 const HOME_GRADED = (repo: string): FindingQuery => ({ repo, kinds: GRADED_KINDS, pageSize: 1 });
 
 /** The posture of each repository (the first twelve), read as the Security page reads it. */
-function usePostures(repos: RepoLake[]) {
+export function usePostures(repos: RepoLake[]) {
   const list = repos.slice(0, HOW_MANY_POSTURES).map((r) => r.repo);
   const key = `home:postures:${list.join(",")}`;
   return useLoad(
@@ -147,26 +139,18 @@ function postureSum(all: RepoPosture[] | null) {
 }
 
 /** Whether this gateway serves the Debugger to this browser; unknown counts as off. */
-function useDebugOn() {
+export function useDebugOn() {
   const info = useNotifications().gateway.data?.info;
   return !!info && !debugOff(info);
 }
 
-/** The agent runs are the Debugger's: read only where it is on (not before GetInfo, not on a public server). */
-const useRuns = (on: boolean) => useLoad((s) => (on ? abortable(cached("home:runs", () => listRuns({ page_size: 20 })), s) : Promise.resolve(null)), `home:runs:${on}`);
 
 function useCrashes(on: boolean) {
   return useLoad((s) => (on ? abortable(cached("home:crashes", () => listCrashes({ page_size: 20 })), s) : Promise.resolve(null)), `home:crashes:${on}`);
 }
 
-/** The tasks, read once GetInfo says the server is not public (a public server refuses them). */
-const useTasks = (on: boolean) => useLoad((s) => (on ? abortable(cached("home:tasks", () => listTree("", 2)), s) : Promise.resolve(null)), `home:tasks:${on}`);
 const useFunctions = () => useLoad((s) => abortable(cached("home:functions", () => listFunctions()), s), "home:functions");
 
-function useFeeds() {
-  const sources = useSources();
-  return { feeds: sources.data ? sources.data.sources.map((s) => ({ name: s.name, status: s.status, error: s.error, fetched: ms(s.fetched), records: Number(s.records) })) : null, error: sources.error };
-}
 
 /** The sync state of each repository: syncing now, failed last time, or fine; and the next sync due. */
 function useSyncState(repos: RepoLake[]) {
@@ -178,20 +162,20 @@ function useSyncState(repos: RepoLake[]) {
   return { rows, syncing, failed, next: Number.isFinite(next) ? next : null };
 }
 
-const go = (hash: string) => () => {
+export const go = (hash: string) => () => {
   location.hash = hash;
 };
 const securityAt = (repos: RepoLake[]) => lensAt("security", repos[0].repo);
-const advisoriesAt = (repos: RepoLake[]) => withQuery(securityAt(repos), { tab: "advisories" });
-const tsMs = (t: string | null) => (t ? Date.parse(t) : 0);
+export const advisoriesAt = (repos: RepoLake[]) => withQuery(securityAt(repos), { tab: "advisories" });
+export const tsMs = (t: string | null) => (t ? Date.parse(t) : 0);
 
 /** A quiet line in a box that has nothing to show, or whose service is off here. */
-const Quiet = ({ children, className }: { children: ReactNode; className?: string }) => (
+export const Quiet = ({ children, className }: { children: ReactNode; className?: string }) => (
   <p className={cn("text-muted-foreground px-1 py-4 text-center text-[12.5px] text-pretty", className)}>{children}</p>
 );
 
 /** A panel heading's link. */
-const More = ({ href, children }: { href: string; children: ReactNode }) => (
+export const More = ({ href, children }: { href: string; children: ReactNode }) => (
   <a href={href} className="hit hover:text-foreground shrink-0 whitespace-nowrap">
     {children}
   </a>
@@ -309,12 +293,6 @@ const feedPosture = (all: readonly RepoPosture[] | null | undefined) => {
   return (state && feedNotice(state) && all?.find((x) => x.p?.feeds === state)?.p) || null;
 };
 
-/** The gateway's feeds check for the lake's advisory feeds, read from the postures the other tiles read (cached,
- *  so no new request): the tile and panel show its level and answer as they are. */
-function useFeedsTile(repos: RepoLake[]) {
-  const all = usePostures(repos);
-  return feedsTile(all.data ? all.data.map((x) => x.p) : null);
-}
 
 function KStatus({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
@@ -342,21 +320,6 @@ function KStatus({ repos }: { repos: RepoLake[] }) {
   );
 }
 
-function KSources({ repos }: { repos: RepoLake[] }) {
-  const { feeds, error } = useFeeds();
-  const tile = useFeedsTile(repos);
-  const check = tile.kind === "check" ? tile.check : null;
-  const ok = feeds?.filter((f) => f.status !== "failed").length ?? 0;
-  return (
-    <Kpi
-      label="Advisory feeds"
-      value={feeds ? `${ok}/${feeds.length}` : error ? "—" : "…"}
-      level={check?.level}
-      sub={feedsTileText(tile, !!error && !feeds)}
-      onOpen={go(advisoriesAt(repos))}
-    />
-  );
-}
 
 // ── Panels ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -447,109 +410,7 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
   );
 }
 
-function PRuns() {
-  const now = useNow();
-  const debug = useDebugOn();
-  const known = !!useNotifications().gateway.data?.info;
-  const r = useRuns(debug);
-  const runs = r.data?.runs ?? [];
-  return (
-    <Panel title="Agent runs" description={runs.length ? `the latest ${runs.length}` : undefined} aside={debug ? <More href={debuggerAt("runs")}>Debugger</More> : null} pad>
-      {known && !debug ? (
-        <Quiet>The Debugger is off on this gateway, so its agent runs are not shown here.</Quiet>
-      ) : r.error ? (
-        <Quiet>Could not read the agent runs. Reload the page to try again.</Quiet>
-      ) : !r.data ? (
-        <Quiet>Reading the runs…</Quiet>
-      ) : !runs.length ? (
-        <Quiet>No agent has run yet. Ask one from the bar at the top; each answer is a run you can open here.</Quiet>
-      ) : (
-        <ul className="divide-y">
-          {runs.slice(0, 8).map((run) => {
-            const [label, tone] = runStateText(run.state);
-            const at = tsMs(run.ended_at) || tsMs(run.started_at) || tsMs(run.created_at);
-            const row = (
-              <>
-                <AgentMark name={run.agent} size={20} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[12.5px] font-medium">{run.agent}</span>
-                  <span className="text-muted-foreground truncate text-[11.5px]">
-                    <span className="font-mono">{run.id.slice(0, 8)}</span>
-                    {run.error ? ` · ${run.error}` : ""}
-                  </span>
-                </span>
-                <Pill tone={tone}>{label}</Pill>
-                <span className="text-muted-foreground w-16 shrink-0 text-right text-[11.5px]">{at ? agoText(at, now) : ""}</span>
-              </>
-            );
-            return (
-              <li key={run.id}>
-                {debug ? (
-                  <a href={runPageAt(run.id)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-2">
-                    {row}
-                  </a>
-                ) : (
-                  <div className="flex items-center gap-2.5 py-2">{row}</div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-}
 
-function PAgents() {
-  const { list, ready: readyAgents } = useAgentAvailability();
-  const pub = usePublic();
-  const agents = list.data?.agents ?? [];
-  const ready = readyAgents.length;
-  return (
-    <Panel
-      title="Agents"
-      description={agents.length ? `${ready} of ${agents.length} ready` : undefined}
-      aside={
-        <a href={MANAGE_AGENTS} className="hit hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Settings › Agents turns agents on, keys and tests them">
-          <Settings2 className="size-3.5" /> Manage
-        </a>
-      }
-      pad
-    >
-      {pub ? (
-        <Quiet>Agents are off on this public server.</Quiet>
-      ) : list.error ? (
-        <Quiet>Could not read the agents. Reload the page to try again.</Quiet>
-      ) : !list.data ? (
-        <Quiet>Reading the agents…</Quiet>
-      ) : !agents.length ? (
-        <Quiet>No agents in ahto's config file.</Quiet>
-      ) : (
-        <ul className="grid gap-x-6 @xl:grid-cols-2">
-          {agents.map((a) => {
-            const s = stateOf(a);
-            return (
-              <li key={a.name} className="flex items-center gap-2.5 py-1.5">
-                <AgentMark name={a.name} size={26} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[12.5px] font-medium">
-                    {a.name}
-                    {a.name === list.data?.default_agent ? <span className="text-muted-foreground font-normal"> · default</span> : null}
-                  </span>
-                  <span className="text-muted-foreground truncate text-[11.5px]">{providerOf(a.name)}</span>
-                </span>
-                <span className="text-muted-foreground flex max-w-[45%] min-w-0 items-center gap-1.5 text-[11.5px]" title={s.text}>
-                  <Dot tone={s.ready ? "ok" : "idle"} />
-                  <span className="truncate">{s.ready ? "Ready" : s.text}</span>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-}
 
 function PRepos({ repos }: { repos: RepoLake[] }) {
   const canAdd = useAllowed(RPC.addRepository);
@@ -684,86 +545,9 @@ function PPeople({ repos }: { repos: RepoLake[] }) {
   );
 }
 
-function PAdvisories({ repos }: { repos: RepoLake[] }) {
-  const r = useAdvisories({ pageSize: 6, order: "epss" });
-  const shown = r.data ?? r.last;
-  return (
-    <Panel title="Most likely to be exploited" description="by EPSS, every ecosystem" aside={<More href={advisoriesAt(repos)}>Advisories</More>}>
-      {r.error && !shown ? <Quiet>Could not read the advisory feeds. Reload the page to try again.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No advisories synced yet." : "Reading the advisories…"} />}
-    </Panel>
-  );
-}
 
-function PKev({ repos }: { repos: RepoLake[] }) {
-  const r = useAdvisories({ kevOnly: true, pageSize: 6, order: "published" });
-  const shown = r.data ?? r.last;
-  return (
-    <Panel title="Known exploited, newest" aside={<More href={withQuery(advisoriesAt(repos), { kev: "1" })}>All</More>}>
-      {r.error && !shown ? <Quiet>Could not read the advisory feeds. Reload the page to try again.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No known-exploited advisories synced yet." : "Reading the advisories…"} />}
-    </Panel>
-  );
-}
 
-function PSources({ repos }: { repos: RepoLake[] }) {
-  const now = useNow(60_000);
-  const { feeds, error } = useFeeds();
-  const tile = useFeedsTile(repos);
-  return (
-    <Panel title="Advisory feeds" description={tile.kind === "check" || tile.kind === "older" ? feedsTileText(tile, false) : undefined} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
-      {error && !feeds ? (
-        <Quiet>Could not read the feeds. Reload the page to try again.</Quiet>
-      ) : !feeds ? (
-        <Quiet>Reading the feeds…</Quiet>
-      ) : !feeds.length ? (
-        <Quiet>No feed synced yet. Security syncs OSV, KEV and EPSS when you ask it to.</Quiet>
-      ) : (
-        <ul className="divide-y">
-          {feeds.map((f) => (
-            <li key={f.name} className="flex items-center gap-2.5 py-1.5 text-[12.5px]">
-              <Dot tone={feedFailed(f) ? "bad" : "ok"} title={f.status} />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{f.name}</span>
-              <span className="text-muted-foreground shrink-0 font-mono text-[11.5px]">{num(f.records)}</span>
-              <span className="text-muted-foreground w-20 shrink-0 text-right text-[11.5px]">{f.fetched ? agoText(f.fetched, now) : "never"}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
 
-function PTasks() {
-  const pub = usePublic();
-  const r = useTasks(pub === false);
-  const tasks = r.data ?? [];
-  const open = tasks.filter((t) => !closed(t.state)).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  return (
-    <Panel title="Tasks" description={r.data ? `${num(open.length)} open of ${num(tasks.length)}` : undefined} aside={<More href="#/tasks">Tasks</More>} pad>
-      {pub ? (
-        <Quiet>Tasks are off on this public server.</Quiet>
-      ) : r.error ? (
-        <Quiet>Could not read the tasks. Reload the page to try again.</Quiet>
-      ) : !r.data ? (
-        <Quiet>Reading the tasks…</Quiet>
-      ) : !tasks.length ? (
-        <Quiet>No tasks yet.</Quiet>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <HBars rows={STATES.map((s) => ({ key: s.k, label: s.name, value: tasks.filter((t) => stateKey(t.state) === s.k).length }))} />
-          <ul className="flex flex-col gap-1">
-            {open.slice(0, 3).map((t) => (
-              <li key={t.id}>
-                <a href={`#/tasks/${encodeURIComponent(t.id)}`} className="hover:text-foreground text-muted-foreground block truncate text-[12px]">
-                  {t.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </Panel>
-  );
-}
 
 function PFunctions() {
   const r = useFunctions();
@@ -862,9 +646,26 @@ function PSync({ repos }: { repos: RepoLake[] }) {
   );
 }
 
-function Ask({ repos }: { repos: RepoLake[] }) {
-  return <LakeSearch lake={repos} />;
+/** A box whose code loads when it is first shown (study 0073, follow-up 2026-12-12: Home light): the ask bar's
+ *  search code and the advisory and task panels are in their own files, so Home's first screen does not wait for
+ *  them. Until the file arrives the box is an empty card of about its height. `lazy` keeps the one import. */
+type Props = { repos: RepoLake[] };
+function later(load: () => Promise<{ default: ComponentType<Props> }>): Body {
+  const Box = lazy(load);
+  return (p) => (
+    <Suspense fallback={<div aria-hidden className={cn(CARD, "min-h-32")} />}>
+      <Box {...p} />
+    </Suspense>
+  );
 }
+const Ask = later(() => import("./search.tsx").then((m) => ({ default: ({ repos }) => <m.LakeSearch lake={repos} /> })));
+const PRuns = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.PRuns })));
+const PAgents = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.PAgents })));
+const KSources = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.KSources })));
+const PAdvisories = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.PAdvisories })));
+const PKev = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.PKev })));
+const PSources = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.PSources })));
+const PTasks = later(() => import("./home-panels-more.tsx").then((m) => ({ default: m.PTasks })));
 
 // ── The boxes and the boards ────────────────────────────────────────────────────────────────────────────
 
