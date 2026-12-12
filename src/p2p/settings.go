@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 	"go.yaml.in/yaml/v4"
@@ -86,6 +87,55 @@ type NAT struct {
 	RelayClient bool `yaml:"relay_client"`
 	// RelayLimits sizes the hop for member sessions. Default off.
 	RelayLimits RelayLimits `yaml:"relay_limits"`
+	// Reachability decides whether the node waits for AutoNAT to say if it is public:
+	// auto (default) does; private says it is behind NAT at once, so a relay client reserves
+	// on a relay without waiting for AutoNAT; public says it is reachable, so no reservation.
+	Reachability Reachability `yaml:"reachability"`
+}
+
+// Reachability is what a node assumes about being dialed from outside.
+type Reachability uint8
+
+// The reachability modes.
+const (
+	ReachAuto    Reachability = iota // AutoNAT decides (go-libp2p's default)
+	ReachPrivate                     // behind NAT, whatever AutoNAT says
+	ReachPublic                      // dialable, whatever AutoNAT says
+)
+
+var reachNames = [...]string{"auto", "private", "public"}
+
+// UnmarshalYAML reads auto, private or public.
+func (r *Reachability) UnmarshalYAML(n *yaml.Node) error {
+	var v string
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	if v == "" {
+		v = "auto"
+	}
+	i := slices.Index(reachNames[:], v)
+	if i < 0 {
+		return fmt.Errorf("p2p.nat.reachability: %q is not auto, private or public", v)
+	}
+	*r = Reachability(i)
+	return nil
+}
+
+// MarshalYAML writes what UnmarshalYAML reads.
+func (r Reachability) MarshalYAML() (any, error) {
+	return reachNames[min(r, ReachPublic)], nil
+}
+
+// option is the libp2p option for the mode; auto adds none.
+func (r Reachability) option() []libp2p.Option {
+	switch r {
+	case ReachPrivate:
+		return []libp2p.Option{libp2p.ForceReachabilityPrivate()}
+	case ReachPublic:
+		return []libp2p.Option{libp2p.ForceReachabilityPublic()}
+	}
+	return nil
 }
 
 // RelayService says when a node starts the circuit v2 relay hop.

@@ -1194,3 +1194,13 @@ Pending the owner's answers at the top. Nothing is built.
   fixes: a per-destination cap in the ACL, a shorter duration, a second relay.
 - 2026-12-12: question 4 for the gateway and phone streams over a relay is answered by the design in
   RFC 0052 (the phone link protocol is allowed on limited connections between members).
+- 2026-12-12: step 1 follow-up, `p2p.nat.reachability: auto|private|public` (default auto, unchanged).
+  Gap: AutoRelay reserves only after AutoNAT reports Private (`relayClientOption`, go-libp2p
+  AutoRelay), and a Mac whose only peer is the relay may stay at Unknown, so the phone has nothing
+  to dial. `private` passes `libp2p.ForceReachabilityPrivate`, `public` passes
+  `ForceReachabilityPublic`, at node start only. `relay_service: always` is left on its own start
+  path: it starts the hop with no reachability check, so the setting does not change it (with
+  `relay_service: true`, `public` makes libp2p start the hop at once). Cost of a wrong value:
+  `public` behind NAT, no reservation and unreachable; `private` on a reachable node, relayed
+  where direct works (the detour and relay load of section 3; no measured relayed-versus-direct
+  numbers exist yet, only the expectation above).
