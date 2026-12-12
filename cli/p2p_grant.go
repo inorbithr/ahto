@@ -23,6 +23,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/invite"
 	ucli "github.com/urfave/cli/v3"
 )
 
@@ -286,8 +287,8 @@ func checkGrantLog(g pskGrant, l *p2p.Log, now time.Time) error {
 // grantTTL is how long a grant opens: the invite's by default, and no longer.
 func grantTTL(cmd *ucli.Command) (time.Duration, error) {
 	ttl := cmd.Duration("grant-ttl")
-	if ttl <= 0 || ttl > inviteMaxTTL {
-		return 0, fmt.Errorf("p2p: --grant-ttl %s: give more than 0 and at most %s", ttl, inviteMaxTTL)
+	if ttl <= 0 || ttl > invite.MaxTTL {
+		return 0, fmt.Errorf("p2p: --grant-ttl %s: give more than 0 and at most %s", ttl, invite.MaxTTL)
 	}
 	return ttl, nil
 }
@@ -350,8 +351,8 @@ func grantHook(cmd *ucli.Command) signHook {
 // stores the grant text in *out.
 func grantHookFor(pubText string, ttl time.Duration, out *string) signHook {
 	return func(ca crypto.PrivKey, s p2p.Settings, n p2p.Network, id peer.ID) (func(added p2p.Entry, hash string) (string, error), error) {
-		if ttl <= 0 || ttl > inviteMaxTTL {
-			return nil, fmt.Errorf("p2p: the grant ttl %s: give more than 0 and at most %s", ttl, inviteMaxTTL)
+		if ttl <= 0 || ttl > invite.MaxTTL {
+			return nil, fmt.Errorf("p2p: the grant ttl %s: give more than 0 and at most %s", ttl, invite.MaxTTL)
 		}
 		if _, err := base64.RawURLEncoding.DecodeString(pubText); err != nil {
 			return nil, fmt.Errorf("p2p: the grant key does not read: %w", err)

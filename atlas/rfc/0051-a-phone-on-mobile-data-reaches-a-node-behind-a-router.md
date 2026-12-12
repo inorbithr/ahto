@@ -1194,6 +1194,15 @@ Pending the owner's answers at the top. Nothing is built.
   fixes: a per-destination cap in the ACL, a shorter duration, a second relay.
 - 2026-12-12: question 4 for the gateway and phone streams over a relay is answered by the design in
   RFC 0052 (the phone link protocol is allowed on limited connections between members).
+- 2026-12-12: step 2 built. The package is `src/p2p/invite`: `Invite`, `Invite.Signed`, `Invite.Encode`,
+  `Open` (decode, version, CA signature, expiry, fingerprint; returns the one-entry log),
+  `WriteGenesis`, `NodeKey`, and the constants `Version`, `Domain`, `TTL`, `MaxTTL`. It moved out
+  of `cli/p2p_invite.go` (`nodeInvite`, `signed`, `inviteDomain`, `openInvite`, the TTL constants
+  and the genesis and key part of `joinNetwork`); the CLI and the P2PService call it and keep the
+  settings and CA-key parts. Same format, same domain, same error text. A golden invite made by
+  the pre-move code opens here and re-encodes to the same bytes. Its imports are the standard
+  library, `src/p2p` and the libp2p peer and crypto types `src/p2p` already uses; no `cli`, no
+  DuckDB, `CGO_ENABLED=0` builds it. The phone side drops its copy and imports this package.
 - 2026-12-12: step 1 follow-up, `p2p.nat.reachability: auto|private|public` (default auto, unchanged).
   Gap: AutoRelay reserves only after AutoNAT reports Private (`relayClientOption`, go-libp2p
   AutoRelay), and a Mac whose only peer is the relay may stay at Unknown, so the phone has nothing

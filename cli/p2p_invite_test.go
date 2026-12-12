@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/invite"
 )
 
 // ahtoAt runs `ahto p2p <args>` with the config at cfgPath and returns what it printed.
@@ -284,54 +285,6 @@ func TestP2PJoinRefusesWhereItCannotSave(t *testing.T) {
 	}
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {
 		t.Errorf("a refused join wrote the saved file: %v", err)
-	}
-}
-
-// openInvite takes only an invite the CA signed, before it expires, for the fingerprint
-// given.
-func TestOpenInvite(t *testing.T) {
-	f := newInviteFixture(t)
-	now := time.Now()
-	inv, l, err := openInvite(f.invite, f.fingerprint, now)
-	if err != nil || inv.Network != "acme" || l.Len() != 1 || len(inv.Bootstrap) != 1 || inv.Bootstrap[0] != f.boot {
-		t.Fatalf("open: %+v %v", inv, err)
-	}
-
-	// edit decodes the invite, changes it and encodes it again, keeping the signature.
-	edit := func(change func(*nodeInvite)) string {
-		b, err := base64.RawURLEncoding.DecodeString(f.invite)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var v nodeInvite
-		if err := json.Unmarshal(b, &v); err != nil {
-			t.Fatal(err)
-		}
-		change(&v)
-		if b, err = json.Marshal(v); err != nil {
-			t.Fatal(err)
-		}
-		return base64.RawURLEncoding.EncodeToString(b)
-	}
-	for name, c := range map[string]struct {
-		text, fingerprint string
-		at                time.Time
-		want              string
-	}{
-		"wrong fingerprint": {f.invite, "sha256:0000", now, "fingerprint"},
-		"expired":           {f.invite, f.fingerprint, inv.Expires, "expired"},
-		"other bootstrap": {edit(func(v *nodeInvite) {
-			v.Bootstrap = []string{"/ip4/203.0.113.9/tcp/4001/p2p/" + strings.Split(f.boot, "/p2p/")[1]}
-		}), f.fingerprint, now, "signature"},
-		"later expiry":  {edit(func(v *nodeInvite) { v.Expires = v.Expires.Add(time.Hour) }), f.fingerprint, now, "signature"},
-		"other network": {edit(func(v *nodeInvite) { v.Network = "beta" }), f.fingerprint, now, "signature"},
-		"no signature":  {edit(func(v *nodeInvite) { v.Sig = nil }), f.fingerprint, now, "signature"},
-		"version":       {edit(func(v *nodeInvite) { v.V = 2 }), f.fingerprint, now, "version"},
-		"not base64":    {"%%%", f.fingerprint, now, "does not read"},
-	} {
-		if _, _, err := openInvite(c.text, c.fingerprint, c.at); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want %q", name, err, c.want)
-		}
 	}
 }
 
@@ -773,23 +726,6 @@ func TestP2PGrantAfterRevokeAndExpiry(t *testing.T) {
 }
 
 // An invite from the sealed-psk format is refused with the new flow named, before anything is saved.
-func TestP2PJoinRefusesTheOldPSKInvite(t *testing.T) {
-	f, _ := newPSKFixture(t)
-	invite, fp := inviteFrom(t, f.adminCfg)
-	b, _ := base64.RawURLEncoding.DecodeString(invite)
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	m["psk"] = map[string]any{"sealed": "AAAA"}
-	b, _ = json.Marshal(m)
-	old := base64.RawURLEncoding.EncodeToString(b)
-	_, _, err := openInvite(old, fp, time.Now())
-	if err == nil || !strings.Contains(err.Error(), "admit --grant") || !strings.Contains(err.Error(), "join --grant") {
-		t.Errorf("an old psk invite: %v", err)
-	}
-}
-
 // A psk network takes tcp bootstrap addresses only; a quic one is refused at invite time.
 func TestP2PPSKInviteRefusesQUICBootstrap(t *testing.T) {
 	f, _ := newPSKFixture(t)
@@ -811,7 +747,7 @@ func TestSignatureDomainsDistinct(t *testing.T) {
 		"sign-in":     identity.SignContext,
 		"possession":  identity.PossessionContext,
 		"node stats":  nodestats.Domain,
-		"invite":      inviteDomain,
+		"invite":      invite.Domain,
 		"grant":       grantDomain,
 		"grant seal":  grantSealDomain,
 		"members v1":  "ahto/members/v1\n",
