@@ -107,6 +107,46 @@ service P2PService {
       body: "*"
     };
   }
+  // Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses
+  // an admit under that id. The id goes into a set kept in memory and in a small file of ids
+  // beside the log, written before the call answers; it is dropped at the invite's expiry
+  // (`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite
+  // lives). An id that is well formed and unknown is recorded and answers OK: the node stores
+  // no invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite
+  // entry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a
+  // well-formed invite id; NOT_FOUND for a network this node does not run;
+  // RESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file
+  // cannot be written.
+  rpc RevokeInvite(RevokeInviteRequest) returns (RevokeInviteResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true, idempotent: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/invites/{invite_id}:revoke"
+      body: "*"
+    };
+  }
+  // Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves
+  // the settings without the network, stops the network's node through the reload, then
+  // deletes the key, log and psk files named by the saved settings (never by the request),
+  // each only when it is a regular file, not a link, under the node's data directory. A
+  // repeat call after a crash removes what is left. It does not tell the admin: the admin
+  // revokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the
+  // network. A node that holds the network's CA key is refused unless `force` is set and
+  // `confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made
+  // again. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong
+  // confirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,
+  // reason path_refused, for a file that is a link, a directory or outside the data
+  // directory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node
+  // could not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a
+  // network the settings and the data directory do not hold.
+  rpc LeaveNetwork(LeaveNetworkRequest) returns (LeaveNetworkResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}:leave"
+      body: "*"
+    };
+  }
   // Lists every network this node runs, in config order, with this node's peer ID, the
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
@@ -142,6 +182,30 @@ service P2PService {
     option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/peers/watch"};
+  }
+  // Lists the join requests waiting on this node (RFC 0051 section 7): a device that holds a
+  // live invite and announced itself over the join protocol, with its peer ID, the name it
+  // chose (untrusted text), its device kind, the invite id and the six-digit compare code the
+  // admin checks against the device's own screen. A request admits nothing: AdmitMember does,
+  // and clears the request. The list is in memory only (a restart empties it), at most 16 per
+  // network, and an entry goes with its invite, 10 minutes after it arrived at the latest, or
+  // when the invite is revoked or the peer is admitted or revoked. Only a node that holds the
+  // network's CA key serves the join protocol; on another node the list is empty. Errors:
+  // INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this node does not run.
+  rpc ListJoinRequests(ListJoinRequestsRequest) returns (ListJoinRequestsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/p2p/networks/{network}/join-requests"};
+  }
+  // Streams the join requests of one network: first the list ListJoinRequests gives, then the
+  // whole list again each time a request arrives, is admitted, revoked or expires. It is
+  // event driven, not polled. It never ends by itself; it ends when the caller goes away, or
+  // with UNAVAILABLE, reason node_restarted, when the network's node is replaced. Over REST
+  // it is a server-sent event stream. Errors: as ListJoinRequests.
+  rpc WatchJoinRequests(WatchJoinRequestsRequest) returns (stream WatchJoinRequestsResponse) {
+    option (ahto.options.v1.long_lived) = true;
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {get: "/v1/p2p/networks/{network}/join-requests/watch"};
   }
   // Lists the members the network's membership log names, revoked and expired ones too,
   // by name then peer ID, with whether each is connected now. A member that is offline
@@ -452,6 +516,10 @@ message AdmitMemberRequest {
   string grant_key = 7;
   // How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
   int64 grant_ttl_seconds = 8;
+  // The phone's answer key the admin saw in the join request (RFC 0052), X9.63 uncompressed,
+  // base64url. Optional. AdmitMember refuses with reason signing_key_changed when the pending
+  // request of peer_id now holds another key, or none.
+  string signing_key = 9;
 }
 
 // AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
@@ -519,4 +587,103 @@ message FinishJoinResponse {
   string psk_file = 2;
   // Always true: the gateway starts the network at its next restart.
   bool restart_required = 3;
+}
+
+// RevokeInviteRequest is the input of RevokeInvite.
+message RevokeInviteRequest {
+  // The network id.
+  string network = 1;
+  // The invite id JoinNetwork returned (InviteId).
+  string invite_id = 2;
+  // The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
+  // or later than 168 hours from now, it is 168 hours from now.
+  google.protobuf.Timestamp expires = 3;
+}
+
+// RevokeInviteResponse is the output of RevokeInvite.
+message RevokeInviteResponse {
+  // The join requests waiting under the invite that the revoke dropped.
+  uint32 pending_dropped = 1;
+  // When the node forgets the revoked id.
+  google.protobuf.Timestamp until = 2;
+}
+
+// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
+message LeaveNetworkRequest {
+  // The network id.
+  string network = 1;
+  // This node's peer ID in the network (GetSelf, ListNetworks): a mistyped call must not
+  // delete another network.
+  string confirm_peer_id = 2;
+  // Leave although this node holds the network's CA key. Needs confirm_ca_fingerprint.
+  bool force = 3;
+  // The network's fingerprint (the log's, `ahto p2p status`), for force.
+  string confirm_ca_fingerprint = 4;
+}
+
+// LeaveNetworkResponse is the output of LeaveNetwork.
+message LeaveNetworkResponse {
+  // The network id.
+  string network = 1;
+  // The files deleted.
+  uint32 files_removed = 2;
+  // True when the node could not be stopped without a restart; the files are then kept.
+  bool restart_required = 3;
+}
+
+// DeviceKind is what a joining device says it is.
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_PHONE = 1;
+  DEVICE_KIND_TABLET = 2;
+  DEVICE_KIND_LAPTOP = 3;
+  DEVICE_KIND_SERVER = 4;
+}
+
+// JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
+// invite_id, compare_code and the times is chosen by the device: show name as untrusted text.
+message JoinRequest {
+  // The device's peer ID, from its authenticated connection. AdmitMember takes it.
+  string peer_id = 1;
+  // The name the device chose: at most 64 bytes, NFC, no control or format characters. Untrusted.
+  string name = 2;
+  // What the device says it is.
+  DeviceKind device_kind = 3;
+  // The id of the invite the device holds. AdmitMember takes it as invite_id.
+  string invite_id = 4;
+  // Six digits, bound to every other field. The admin compares them with the device's screen.
+  string compare_code = 5;
+  // When the request arrived.
+  google.protobuf.Timestamp received = 6;
+  // When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
+  google.protobuf.Timestamp expires = 7;
+  // The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
+  // a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
+  string signing_key = 8;
+  // The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
+  string key_id = 9;
+}
+
+// ListJoinRequestsRequest is the input of ListJoinRequests.
+message ListJoinRequestsRequest {
+  // The network id.
+  string network = 1;
+}
+
+// ListJoinRequestsResponse is the output of ListJoinRequests.
+message ListJoinRequestsResponse {
+  // The waiting requests, oldest first.
+  repeated JoinRequest requests = 1;
+}
+
+// WatchJoinRequestsRequest is the input of WatchJoinRequests.
+message WatchJoinRequestsRequest {
+  // The network id.
+  string network = 1;
+}
+
+// WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
+message WatchJoinRequestsResponse {
+  // The waiting requests, oldest first. A client replaces what it has.
+  repeated JoinRequest requests = 1;
 }

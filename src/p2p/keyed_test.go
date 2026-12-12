@@ -50,26 +50,26 @@ func TestConnRate(t *testing.T) {
 	r := newConnRate(10) // burst 2 seconds = 20 connections
 	a, b := ma.StringCast("/ip4/192.0.2.1/tcp/4001"), ma.StringCast("/ip6/2001:db8::1/udp/4001/quic-v1")
 	n := 0
-	for r.allow(a) {
+	for r.allowAddr(a) {
 		n++
 	}
 	if n < 19 || n > 21 {
 		t.Errorf("burst of %d, want 20", n)
 	}
-	if !r.allow(b) {
+	if !r.allowAddr(b) {
 		t.Error("another IP shares the first one's budget")
 	}
-	if !r.allow(ma.StringCast("/p2p-circuit")) || !r.allow(nil) {
+	if !r.allowAddr(ma.StringCast("/p2p-circuit")) || !r.allowAddr(nil) {
 		t.Error("an address with no IP is limited")
 	}
 	time.Sleep(250 * time.Millisecond) // two or three intervals
-	if !r.allow(a) {
+	if !r.allowAddr(a) {
 		t.Error("the budget does not refill")
 	}
 	if newConnRate(0) != nil {
 		t.Error("rate 0 makes a limiter")
 	}
-	if got := testing.AllocsPerRun(1000, func() { r.allow(a) }); got != 0 {
+	if got := testing.AllocsPerRun(1000, func() { r.allowAddr(a) }); got != 0 {
 		t.Errorf("allow allocates %v", got)
 	}
 	if (&gater{}).InterceptAccept(fakeConn{a}) != true {
@@ -78,23 +78,23 @@ func TestConnRate(t *testing.T) {
 }
 
 func TestConnRatePrefix(t *testing.T) {
-	spend := func(r *connRate, s string) {
+	spend := func(r *cellLimit, s string) {
 		a := ma.StringCast(s)
-		for r.allow(a) {
+		for r.allowAddr(a) {
 		}
 	}
 	r := newConnRate(10)
 	spend(r, "/ip6/2001:db8:1:2::1/tcp/4001")
-	if r.allow(ma.StringCast("/ip6/2001:db8:1:2:ffff:ffff:ffff:ffff/tcp/4001")) {
+	if r.allowAddr(ma.StringCast("/ip6/2001:db8:1:2:ffff:ffff:ffff:ffff/tcp/4001")) {
 		t.Error("two addresses in one /64 do not share a budget")
 	}
-	if r.allow(ma.StringCast("/ip6/2001:db8:1:2:aaaa::7/udp/4001/quic-v1")) {
+	if r.allowAddr(ma.StringCast("/ip6/2001:db8:1:2:aaaa::7/udp/4001/quic-v1")) {
 		t.Error("an address in the /64 over QUIC escapes the budget")
 	}
 	// Different /64s: slots are hashed, so check several; at most a rare slot collision refuses.
 	allowed := 0
 	for i := range 20 {
-		if r.allow(ma.StringCast(fmt.Sprintf("/ip6/2001:db8:1:%x::1/tcp/4001", 0x100+i))) {
+		if r.allowAddr(ma.StringCast(fmt.Sprintf("/ip6/2001:db8:1:%x::1/tcp/4001", 0x100+i))) {
 			allowed++
 		}
 	}
@@ -106,7 +106,7 @@ func TestConnRatePrefix(t *testing.T) {
 	spend(r, "/ip4/192.0.2.1/tcp/4001")
 	allowed = 0
 	for i := 2; i < 22; i++ {
-		if r.allow(ma.StringCast(fmt.Sprintf("/ip4/192.0.2.%d/tcp/4001", i))) {
+		if r.allowAddr(ma.StringCast(fmt.Sprintf("/ip4/192.0.2.%d/tcp/4001", i))) {
 			allowed++
 		}
 	}
@@ -117,7 +117,7 @@ func TestConnRatePrefix(t *testing.T) {
 	spend(r, "/ip6/::ffff:192.0.2.1/tcp/4001")
 	allowed = 0
 	for i := 2; i < 22; i++ {
-		if r.allow(ma.StringCast(fmt.Sprintf("/ip6/::ffff:192.0.2.%d/tcp/4001", i))) {
+		if r.allowAddr(ma.StringCast(fmt.Sprintf("/ip6/::ffff:192.0.2.%d/tcp/4001", i))) {
 			allowed++
 		}
 	}
@@ -125,7 +125,7 @@ func TestConnRatePrefix(t *testing.T) {
 		t.Errorf("only %d of 20 other mapped addresses allowed", allowed)
 	}
 	v6 := ma.StringCast("/ip6/2001:db8::1/tcp/4001")
-	if got := testing.AllocsPerRun(1000, func() { r.allow(v6) }); got != 0 {
+	if got := testing.AllocsPerRun(1000, func() { r.allowAddr(v6) }); got != 0 {
 		t.Errorf("allow on IPv6 allocates %v", got)
 	}
 }

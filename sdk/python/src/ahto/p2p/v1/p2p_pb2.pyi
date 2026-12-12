@@ -5,12 +5,26 @@ from ahto.options.v1 import options_pb2 as _options_pb2_1
 from google.api import annotations_pb2 as _annotations_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from collections.abc import Iterable as _Iterable, Mapping as _Mapping
 from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class DeviceKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    DEVICE_KIND_UNSPECIFIED: _ClassVar[DeviceKind]
+    DEVICE_KIND_PHONE: _ClassVar[DeviceKind]
+    DEVICE_KIND_TABLET: _ClassVar[DeviceKind]
+    DEVICE_KIND_LAPTOP: _ClassVar[DeviceKind]
+    DEVICE_KIND_SERVER: _ClassVar[DeviceKind]
+DEVICE_KIND_UNSPECIFIED: DeviceKind
+DEVICE_KIND_PHONE: DeviceKind
+DEVICE_KIND_TABLET: DeviceKind
+DEVICE_KIND_LAPTOP: DeviceKind
+DEVICE_KIND_SERVER: DeviceKind
 
 class ListNetworksRequest(_message.Message):
     __slots__ = ()
@@ -263,7 +277,7 @@ class CreateNetworkResponse(_message.Message):
     def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
 
 class AdmitMemberRequest(_message.Message):
-    __slots__ = ("network", "peer_id", "name", "roles", "invite_id", "expires", "grant_key", "grant_ttl_seconds")
+    __slots__ = ("network", "peer_id", "name", "roles", "invite_id", "expires", "grant_key", "grant_ttl_seconds", "signing_key")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -272,6 +286,7 @@ class AdmitMemberRequest(_message.Message):
     EXPIRES_FIELD_NUMBER: _ClassVar[int]
     GRANT_KEY_FIELD_NUMBER: _ClassVar[int]
     GRANT_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    SIGNING_KEY_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     name: str
@@ -280,7 +295,8 @@ class AdmitMemberRequest(_message.Message):
     expires: _timestamp_pb2.Timestamp
     grant_key: str
     grant_ttl_seconds: int
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., grant_key: _Optional[str] = ..., grant_ttl_seconds: _Optional[int] = ...) -> None: ...
+    signing_key: str
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., grant_key: _Optional[str] = ..., grant_ttl_seconds: _Optional[int] = ..., signing_key: _Optional[str] = ...) -> None: ...
 
 class AdmitMemberResponse(_message.Message):
     __slots__ = ("network", "peer_id", "entry_index", "roles", "expires", "log_entries", "grant", "grant_expires")
@@ -347,3 +363,89 @@ class FinishJoinResponse(_message.Message):
     psk_file: str
     restart_required: bool
     def __init__(self, network: _Optional[str] = ..., psk_file: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+
+class RevokeInviteRequest(_message.Message):
+    __slots__ = ("network", "invite_id", "expires")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    INVITE_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    invite_id: str
+    expires: _timestamp_pb2.Timestamp
+    def __init__(self, network: _Optional[str] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class RevokeInviteResponse(_message.Message):
+    __slots__ = ("pending_dropped", "until")
+    PENDING_DROPPED_FIELD_NUMBER: _ClassVar[int]
+    UNTIL_FIELD_NUMBER: _ClassVar[int]
+    pending_dropped: int
+    until: _timestamp_pb2.Timestamp
+    def __init__(self, pending_dropped: _Optional[int] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class LeaveNetworkRequest(_message.Message):
+    __slots__ = ("network", "confirm_peer_id", "force", "confirm_ca_fingerprint")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    FORCE_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_CA_FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    confirm_peer_id: str
+    force: bool
+    confirm_ca_fingerprint: str
+    def __init__(self, network: _Optional[str] = ..., confirm_peer_id: _Optional[str] = ..., force: _Optional[bool] = ..., confirm_ca_fingerprint: _Optional[str] = ...) -> None: ...
+
+class LeaveNetworkResponse(_message.Message):
+    __slots__ = ("network", "files_removed", "restart_required")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    FILES_REMOVED_FIELD_NUMBER: _ClassVar[int]
+    RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    files_removed: int
+    restart_required: bool
+    def __init__(self, network: _Optional[str] = ..., files_removed: _Optional[int] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+
+class JoinRequest(_message.Message):
+    __slots__ = ("peer_id", "name", "device_kind", "invite_id", "compare_code", "received", "expires", "signing_key", "key_id")
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_KIND_FIELD_NUMBER: _ClassVar[int]
+    INVITE_ID_FIELD_NUMBER: _ClassVar[int]
+    COMPARE_CODE_FIELD_NUMBER: _ClassVar[int]
+    RECEIVED_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    SIGNING_KEY_FIELD_NUMBER: _ClassVar[int]
+    KEY_ID_FIELD_NUMBER: _ClassVar[int]
+    peer_id: str
+    name: str
+    device_kind: DeviceKind
+    invite_id: str
+    compare_code: str
+    received: _timestamp_pb2.Timestamp
+    expires: _timestamp_pb2.Timestamp
+    signing_key: str
+    key_id: str
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., device_kind: _Optional[_Union[DeviceKind, str]] = ..., invite_id: _Optional[str] = ..., compare_code: _Optional[str] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., signing_key: _Optional[str] = ..., key_id: _Optional[str] = ...) -> None: ...
+
+class ListJoinRequestsRequest(_message.Message):
+    __slots__ = ("network",)
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    def __init__(self, network: _Optional[str] = ...) -> None: ...
+
+class ListJoinRequestsResponse(_message.Message):
+    __slots__ = ("requests",)
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    requests: _containers.RepeatedCompositeFieldContainer[JoinRequest]
+    def __init__(self, requests: _Optional[_Iterable[_Union[JoinRequest, _Mapping]]] = ...) -> None: ...
+
+class WatchJoinRequestsRequest(_message.Message):
+    __slots__ = ("network",)
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    def __init__(self, network: _Optional[str] = ...) -> None: ...
+
+class WatchJoinRequestsResponse(_message.Message):
+    __slots__ = ("requests",)
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    requests: _containers.RepeatedCompositeFieldContainer[JoinRequest]
+    def __init__(self, requests: _Optional[_Iterable[_Union[JoinRequest, _Mapping]]] = ...) -> None: ...
