@@ -4120,3 +4120,221 @@ next item. Not done: the invite link QR, and the code being hidden from the prin
 Built (2026-12-08, issue #1265): the invite link QR, as `ahto ui --phone`; see RFC 0047,
 "Phone sign-in". Phone sign-in moves from planned to built on the server and CLI side; the
 page that accepts the link is a UI follow-up.
+
+## 2026-12-12: names and emails for people, kept beside the log (proposed)
+
+Status of this section: proposed, 2026-12-12. The rest of the RFC keeps its status. Design only:
+no code, no spec text. It answers the names policy this RFC left open ("Names wait for a store
+that can forget them", the decision under "Names policy") and the terminal app's change request
+C4. Study 0092 holds the reading. Grants stay in RFC 0047.
+
+### N1. The privacy problem, first
+
+The membership log is signed and replicated to every node, and every node keeps it. Each entry
+is hash-chained to the one before and signed, so nothing in it can be edited, deleted or
+taken back without breaking verification on every node. Anything written into it is permanent,
+on every node and in every backup of every node.
+
+A person's name and email are personal data. GDPR Article 17 gives a person the right to have
+them erased, and Article 16 the right to have them corrected. Neither is possible for a value
+that was written into the log. Writing even a hash does not help: a name or an email is
+guessable, so the hash is the data. Writing the value encrypted (and later deleting the key,
+"crypto-shredding") is rejected below.
+
+Rule: the log never holds a person's name, email, or any field that says who a person is. The
+only thing in the log about a person is their opaque id, their keys and their grants. Personal
+data sits beside the log, in a store that can forget.
+
+### N2. What exists (origin/main b19b6b04, 2026-12-12)
+
+- `KindPerson` has `F0` person id and `F1` name (`src/p2p/logv2.go:44`). Founding writes the id
+  (or the label `owner`) as the name, and a join writes none (RFC 0014, "ListPersons and
+  GetPerson"). So the log holds no human name today. The build checks this with one scan of a
+  real log before it relies on it, and refuses to start a write path if it finds one.
+- `AcceptInvite` checks `display_name` (64 bytes, no control characters) and drops it
+  (`src/identity/invites.go:183`, `:224`).
+- `Person.display_name` is in the API and is "empty where names are not shared"
+  (`identity.proto:612-614`); the names policy is "not served yet" (`:1018-1020`).
+- A per-node file store for sessions exists (`src/identity/store.go`), and an index of persons
+  is rebuilt from the log (`src/identity/persons.go`). The directory below follows the first
+  and reads the second.
+- The audit log holds person ids, never names (`AuditEvent`, `identity.proto:1251-1287`).
+
+### N3. Where the data lives: a person directory
+
+A per-node store, one record per person id, outside the log and outside Raft.
+
+| Field | Content | Limit |
+|---|---|---|
+| `person_id` | the opaque id the log already holds | as the log |
+| `display_name` | the name shown | 64 bytes, the existing text check |
+| `email` | optional | 254 bytes, one address, syntax checked only |
+| `version` | a counter that only grows | |
+| `author`, `sig` | who wrote it and their signature | |
+| `erased` | true for a tombstone | |
+
+No other field in v1 (minimisation, Article 5(1)(c)): no phone, no photo, no job title. The
+store is a file or table in the node's data folder with the permissions of the sessions store
+(owner only). Whether it is encrypted at rest is an open question (Q6).
+
+A record is signed by its author's credential key, over the node's network id, the person id,
+the version and the fields. A node accepts a record only if the signature verifies against a
+credential the log shows live for that author, who must be the person themselves or hold
+`network.admin`, and only if its version is higher than the one held. So replication needs no
+trust in the peer that forwards it, and a record cannot be forged or rolled back by a node.
+
+### N4. Who writes
+
+- The person, for their own record: any live session, `SetMyProfile` (name, email). Changing
+  the email needs the fresh proof of RFC 0050 C2, because an email may later be used to
+  recover access; the name does not.
+- An admin, for any person: `SetPersonProfile` with `person_id`, for a typo or at invite
+  time. `network.admin`, audited (`profile.set`, ids only, never the values). A person's own
+  later write wins by version.
+- Nobody else. An agent or workload has no record.
+- At invite time the invited person's name, if the inviter typed one, is held in the invite
+  until `AcceptInvite`, then written once as the person's first record. It is not written into
+  the `KindInvite` entry.
+
+### N5. Who reads
+
+The network has a names policy, a setting with three values: `off`, `members`, `admins`.
+Default `members`. It holds no personal data, so it may be a log entry (a new field of
+`KindPolicy`, with a reader bump); an alternative is a per-node setting, which the nodes
+could disagree on (Q3).
+
+| Field | The person | Another member | An admin |
+|---|---|---|---|
+| `display_name` | yes | per policy: `members` yes, `admins` and `off` no | yes unless `off` |
+| `email` | yes | never | yes |
+| `version`, `author` | yes | no | yes |
+
+`off` means the node stores and serves no names; the terminal app shows ids. Reads are
+`GetPerson` and `ListPersons`, already served: `display_name` is filled from the directory and
+the new `email` field is empty unless the caller may read it. A name is never put in a
+journal, an audit line, an error text, a log line or a metric.
+
+### N6. How it replicates
+
+By the existing p2p channel between admitted nodes, as a pull of records newer than a
+version vector (person id to version), not as log entries. Each node holds the records its
+policy allows:
+
+- names: every node, when the policy is `members`; authority voters only when `admins`;
+  none when `off`;
+- emails: authority voters only. A non-voter never receives one, so an admin call that reads
+  an email has to land on a voter (it already needs the lease for remote calls).
+
+A node operator can read what the node stores; that is the existing trust boundary (the
+operator holds the whole log). The directory does not widen it for email, and for names
+only as far as the policy says. Writes are rate limited per person (ten a day) and a record is
+at most 512 bytes, so the store cannot become a log of its own.
+
+### N7. Removal, end to end
+
+1. The person calls `EraseMyProfile` (a live session) or, if they can no longer sign in, asks
+   an admin, who calls `ErasePersonProfile` with their id. An admin may erase for a revoked
+   person: the person is the data subject, the operator the controller.
+2. The call writes a tombstone: the same record with the fields empty, `erased` true, the
+   version incremented, signed by the author.
+3. Each node that applies it replaces the record's bytes in place and compacts the store at
+   once (rewrite or vacuum, within a minute), so the old name and email are no longer in the
+   file. A tombstone holds the person id, the version, the time and the signature, nothing
+   personal.
+4. A tombstone replicates like any record. A node that was offline gets it on its next sync,
+   and refuses every older record for that id from then on, so a stale copy cannot bring the
+   data back.
+5. The session store: erasing keeps the person's membership. If the person also wants to leave
+   the network, an admin revokes them (`KindRevokePerson`, RFC 0047), which ends their sessions;
+   the two requests are separate.
+
+What stays: in the log, the person id, the credential keys, the grants and revokes, and the
+timestamps (the security record that must not be rewritten: who held access when). In the
+audit journals, the same id. Nothing that says who the person is. The terminal app can still
+show "person 7f3a91c2" in an old audit line. Whether an id with no mapping left is no longer
+personal data is a legal question, not claimed here (Q8).
+
+### N8. GDPR mapping
+
+This is a design mapping, not legal advice; a legal review comes before the build merges (Q8).
+
+| Article | Right or duty | How |
+|---|---|---|
+| 5(1)(c) | minimisation | name and an optional email only; nothing else |
+| 5(1)(e) | storage limitation | a tombstone keeps no personal field; erase on request, and at revoke when the admin chooses |
+| 15 | access | `GetPerson` for oneself returns the record; `ExportMyProfile` returns it as JSON |
+| 16 | rectification | the person edits their own record; the new version wins everywhere |
+| 17 | erasure | N7: erase the record on every node; only the opaque id stays |
+| 19 | tell recipients | the tombstone is the notice to every node that holds the record |
+| 20 | portability | the same JSON export |
+| 25 | by design | the log cannot hold the data: no entry kind has a field for it |
+| 32 | security | owner-only file, signed records, voters-only email, no value in a log line |
+
+### N9. Backups
+
+A backup of a node holds the record as it was. Erasure cannot reach a backup that is
+offline. So:
+
+- the log, which holds only ids, may be backed up and kept as long as the network needs;
+- the directory is backed up apart from the log, and its backups are kept for a stated number
+  of days (Q7) and then deleted;
+- a node restored from a backup must pull the version vector and tombstones from a peer
+  before it serves a name or an email; records older than a tombstone are dropped at that
+  moment, so a restore never puts erased data back in front of a user;
+- the owner is told in the docs that data in an old backup is held until the backup expires,
+  and that a request received after a backup was taken is applied again on restore.
+
+### N10. What the terminal app shows when a name is missing
+
+A name can be missing because the policy is `off`, the person never set one, or they erased it.
+The app shows the person's short id (the first eight characters) in the place of the name,
+in the muted style it uses for ids, with the note "name not shared". It does not show an empty
+row, "Unknown" or "Deleted user", and it never blocks an action: invite, revoke, grant and
+group changes work from the id. Email absent shows "no email" to an admin and nothing to
+anyone else. A name that contains bidi format characters is isolated, as RFC 0014 already
+requires.
+
+### N11. Alternatives rejected
+
+- **A name in `KindPerson` or a new log field.** Permanent and replicated: it breaks Article 17
+  by construction.
+- **A hash of the name in the log.** A name is guessable, so a hash is still the data, and
+  nothing is gained.
+- **The name encrypted in the log, the key deleted on request (crypto-shredding).** The
+  ciphertext stays on every node for ever and breaks if the algorithm does; it needs a key
+  store with its own replication, backup and access rules, and whether regulators accept it is
+  not settled. The directory is smaller than that machinery.
+- **No names at all.** What RFC 0014 decided until now. It leaves the terminal app showing
+  hashes to the people who run it, which is why this section exists.
+
+### N12. Spec impact and migration
+
+A protocol change changes its spec (AGENTS.md, RFC 0036). The directory is not the
+membership log, so `MembershipLog.tla` and `LogV2.tla` change only for the names-policy field
+of `KindPolicy`, if they model it (checked at build). A new small spec, `PersonDirectory.tla`
+in `atlas/specs/`, models records with versions, tombstones and the pull between two or three
+nodes. Invariants: a tombstone is never replaced by an older or equal version; after an erase
+has reached a node, that node holds no field of the person; a record is accepted only with a
+signature of the person or a live admin; a restore that has synced holds no erased data; and
+the log's entries carry no personal field (the kinds are enumerated). Not written now.
+
+Migration: an existing network has no name or email in its log (N2), so there is nothing to
+purge, and nothing is lost. The directory starts empty; people and admins fill it. Nodes below
+the new reader version ignore the directory and the policy field and show ids, which is the
+behaviour today. The names policy field, if kept in the log, needs a `KindMinReader` bump with
+the same fail-closed rule as grants.
+
+### N13. Open owner questions
+
+- Q1. Are emails needed at all in v1? Recommended: optional, admin and self read only; or
+  leave them out until something uses them.
+- Q2. Default names policy: `members` (recommended), `admins`, or `off`.
+- Q3. The names policy as a log entry (recommended, all nodes agree) or a per-node setting.
+- Q4. May an admin edit a person's name (recommended yes, audited, the person's own write
+  wins), or only the person?
+- Q5. Emails on authority voters only (recommended), or on every node.
+- Q6. Encrypt the directory at rest in v1, or leave it to disk encryption.
+- Q7. Backup retention for the directory: how many days (recommended 30).
+- Q8. A legal review of the claim that an id with no mapping is not personal data, and of
+  the mapping in N8, before the build merges.
+- Q9. Does erase also revoke the person, or are they two actions (recommended: two).
