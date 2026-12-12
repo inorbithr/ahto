@@ -51,9 +51,11 @@ class PhoneLinkServiceServicer:
         snapshot set the table becomes exactly upserts; otherwise upserts are added or replaced
         and resolved_ids are removed. paired_peers is the whole list of phones the app has
         pinned (peer ids only): a phone that is not on it is served nothing, an empty list
-        serves nobody. A row is at most 1 KiB and the table at most 256 items. Errors:
+        serves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB
+        is refused alone: the rest of the update is applied, the row is named in refused (reason
+        too_large) and an older row with its id is removed. Errors:
         INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;
-        RESOURCE_EXHAUSTED for a row over 1 KiB or a table over 256 items; NOT_FOUND for a
+        RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
         network this node does not run; FAILED_PRECONDITION for a seq that is not newer.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)

@@ -735,7 +735,7 @@
     "name": "PublishItems",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/items",
-    "description": "Replaces or updates the item table and tells every connected paired phone. With\nsnapshot set the table becomes exactly upserts; otherwise upserts are added or replaced\nand resolved_ids are removed. paired_peers is the whole list of phones the app has\npinned (peer ids only): a phone that is not on it is served nothing, an empty list\nserves nobody. A row is at most 1 KiB and the table at most 256 items. Errors:\nINVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;\nRESOURCE_EXHAUSTED for a row over 1 KiB or a table over 256 items; NOT_FOUND for a\nnetwork this node does not run; FAILED_PRECONDITION for a seq that is not newer."
+    "description": "Replaces or updates the item table and tells every connected paired phone. With\nsnapshot set the table becomes exactly upserts; otherwise upserts are added or replaced\nand resolved_ids are removed. paired_peers is the whole list of phones the app has\npinned (peer ids only): a phone that is not on it is served nothing, an empty list\nserves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB\nis refused alone: the rest of the update is applied, the row is named in refused (reason\ntoo_large) and an older row with its id is removed. Errors:\nINVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;\nRESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a\nnetwork this node does not run; FAILED_PRECONDITION for a seq that is not newer."
   },
   {
     "tag": "p2p",
