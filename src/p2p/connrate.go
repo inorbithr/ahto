@@ -8,9 +8,6 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 )
 
-// defaultConnRate is the default for Limits.MaxConnRate: new connections per second per IP.
-const defaultConnRate = 20
-
 const connRateSlots = 4096 // a power of two
 
 // connRate is a per-IP rate limit for new inbound connections that allocates nothing and

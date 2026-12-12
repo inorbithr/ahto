@@ -196,6 +196,7 @@ func BenchmarkGaterAccept(b *testing.B) {
 		g    *gater
 	}{
 		{"norate", &gater{}},
+		{"default_off", &gater{rate: newConnRate(Settings{}.Limits.MaxConnRate)}},
 		{"rate_allow", &gater{rate: newConnRate(1 << 30)}},
 		{"rate_refuse", &gater{rate: newConnRate(1)}},
 	} {

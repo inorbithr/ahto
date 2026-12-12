@@ -150,7 +150,8 @@ type Limits struct {
 	// MaxConnsPerIP is the most connections from one IP address. Default 8.
 	MaxConnsPerIP int `yaml:"max_conns_per_ip"`
 	// MaxConnRate is the most new connections per second from one IP address, with a burst
-	// of twice that. The gater counts them before the security handshake (TCP). Default 20.
+	// of twice that. The gater counts them before the security handshake (TCP). Default 0: off,
+	// no limit. A positive value turns the limiter on.
 	MaxConnRate int `yaml:"max_conn_rate"`
 }
 
@@ -272,9 +273,6 @@ func (s *Settings) SetDefaults() {
 	}
 	if s.Limits.MaxConnsPerIP == 0 {
 		s.Limits.MaxConnsPerIP = 8
-	}
-	if s.Limits.MaxConnRate == 0 {
-		s.Limits.MaxConnRate = defaultConnRate
 	}
 	for i := range s.Networks {
 		n := &s.Networks[i]
@@ -436,8 +434,8 @@ func (s Settings) Validate() error {
 	if s.Limits.MaxPeers < 1 || s.Limits.MaxConnsPerIP < 1 {
 		bad("limits", "max_peers and max_conns_per_ip must be at least 1")
 	}
-	if s.Limits.MaxConnRate < 1 {
-		bad("limits.max_conn_rate", "must be at least 1 new connection per second per IP")
+	if s.Limits.MaxConnRate < 0 {
+		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
 	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")
