@@ -2,7 +2,7 @@
 // screen shows, a few more each side, are drawn; spacers of the rows' height stand for the rest, so the scroll bar
 // and the scroll position are those of the whole list. The file page draws its lines this way (views/code-file.tsx);
 // the Debugger's probe list does too. The arithmetic is file-windows.ts's `bandOf` and `rowRuns`.
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { bandOf, rowRuns } from "./file-windows.ts";
 
 /** A list of this many rows or fewer is drawn whole: a window saves nothing there, and the page stays as it was. */
@@ -130,3 +130,60 @@ export function drawnRuns(n: number, band: { from: number; to: number }, lit: nu
 export const ariaRowCount = (n: number) => (n > FLAT ? n + 1 : undefined);
 /** aria-rowindex of body row `i` (0 is the first), counting the header row as row 1. */
 export const ariaRowIndex = (i: number, n: number) => (n > FLAT ? i + 2 : undefined);
+
+/**
+ * The state of a table of `n` rows drawn as a window (the probe list, the hit list): the band, the runs to draw, the
+ * lit row (the one tab stop, a roving tabindex) and the keys that move it over all `n` rows. `row` is a row's height
+ * in px until the drawn rows are measured; `shownAt` is the open or picked row (0 is the first, -1 for none), kept
+ * drawn. Put `body` on the <tbody>, rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
+ */
+export function useRowList(o: { n: number; row: number; shownAt: number; above?: (first: number, body: HTMLElement | null) => number }) {
+  const { n, shownAt } = o;
+  const windowed = n > FLAT;
+  const body = useRef<HTMLTableSectionElement>(null);
+  const [px, setPx] = useState(o.row);
+  const [active, setActive] = useState(0);
+  const lit = Math.max(0, Math.min(active, n - 1));
+  const band = useBand({
+    box: body,
+    target: body,
+    row: px,
+    enabled: windowed,
+    band: OVER,
+    step: OVER_STEP,
+    above: o.above && ((first) => o.above!(first, body.current)),
+  });
+  const runs = drawnRuns(n, band, lit, shownAt);
+  // A key moved the lit row: focus it once drawn. A click or a poll does not move focus.
+  const focusing = useRef(false);
+  useEffect(() => {
+    if (!focusing.current) return;
+    focusing.current = false;
+    body.current?.querySelector<HTMLElement>(`tr[data-i="${lit}"]`)?.focus();
+  }, [lit]);
+  // The drawn rows' mean height stands for the rest, so the spacers and the scroll bar follow the real rows.
+  useEffect(() => {
+    if (!windowed || !body.current) return;
+    const trs = body.current.querySelectorAll<HTMLElement>("tr[data-i]");
+    if (!trs.length) return;
+    let sum = 0;
+    trs.forEach((t) => (sum += t.getBoundingClientRect().height));
+    const mean = sum / trs.length;
+    if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);
+  });
+  /** A row's key handler: Enter and Space call `activate`, the movement keys light another row. */
+  const keys = (e: KeyboardEvent<HTMLTableRowElement>, i: number, activate: () => void) => {
+    if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      activate();
+      return;
+    }
+    const to = rowKey(e.key, i, n, pageOf(window.innerHeight, px));
+    if (to === null) return;
+    e.preventDefault();
+    focusing.current = true;
+    setActive(to);
+  };
+  return { body, windowed, px, lit, setActive, runs, keys };
+}

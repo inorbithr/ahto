@@ -367,11 +367,38 @@ export function probeText(p: Probe): string {
   ].join("\n");
 }
 
-/** The probes whose row text has `typed` in it, any case; all of them when nothing is typed. Run on the whole list,
- *  before the list is drawn as a window, so every match can be reached. */
-export function probesMatching(ps: Probe[], typed: string): Probe[] {
+/** The rows whose text (`text` of the row and its place in the list) has `typed` in it, any case; all of them when
+ *  nothing is typed. Run on the whole list, before it is drawn as a window, so every match can be reached. The one
+ *  matcher of the probe list and the hit list. */
+export function rowsMatching<T>(rows: T[], typed: string, text: (r: T, i: number) => string): T[] {
   const t = typed.trim().toLowerCase();
-  return t ? ps.filter((p) => probeText(p).toLowerCase().includes(t)) : ps;
+  return t ? rows.filter((r, i) => text(r, i).toLowerCase().includes(t)) : rows;
+}
+
+/** The probes whose row text has `typed` in it (`rowsMatching`). */
+export const probesMatching = (ps: Probe[], typed: string): Probe[] => rowsMatching(ps, typed, probeText);
+
+/** The text a hit's row shows, one field a line: its number (`i` is 0 for the first hit), time, trace, then the
+ *  values of the columns shown (`cols`, name and value) or the log line, then the watches shown (`watches`, the
+ *  expression and its answer). */
+export function hitText(h: LogRecord, i: number, snapshot: boolean, cols: string[], watches: [string, string][]): string {
+  const vars = new Map(probeVars(h));
+  return [
+    String(i + 1),
+    h.time,
+    h.trace_id,
+    ...(snapshot ? cols.filter((k) => vars.has(k)).map((k) => `${k} ${vars.get(k)}`) : [h.body]),
+    ...watches.map(([e, a]) => `${e} ${a}`),
+  ].join("\n");
+}
+
+/** The hits (each with its place, 0 for the first) whose row text has `typed` in it. */
+export function hitsMatching(hits: LogRecord[], typed: string, text: (h: LogRecord, i: number) => string): { h: LogRecord; i: number }[] {
+  return rowsMatching(
+    hits.map((h, i) => ({ h, i })),
+    typed,
+    (r) => text(r.h, r.i),
+  );
 }
 
 /** The captured values of a probe hit: its `var.` attributes as [name, value], in the order sent. */
