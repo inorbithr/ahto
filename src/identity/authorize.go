@@ -178,6 +178,8 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, relied(roles, need))
 	case roles&RoleAdmin != 0:
 		return allow(g.Person, "network.admin")
+	case need == optionsv1.Need_NEED_NETWORK_READ && roles&RoleNetworkRead != 0:
+		return allow(g.Person, protocol.NeedName(need))
 	case need == optionsv1.Need_NEED_READ && roles&RoleMember != 0, need == optionsv1.Need_NEED_SESSION && roles != 0:
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
@@ -282,6 +284,9 @@ func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
 	}
 	need := protocol.Needs(rpc)
 	bit, write := needBit(need)
+	if rb, ok := readBit(need); ok {
+		bit, write = rb, true
+	}
 	if !write && !adminNeed(need) {
 		return false
 	}

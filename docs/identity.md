@@ -163,9 +163,12 @@ logs read the same and `admin` and `member` keep their meaning:
 |---|---|
 | `network.admin` | everything; the role `admin` |
 | `read` | every read, and its own sessions and credentials; the role `member` |
+| `network.read` | the four P2P listing calls: `ListNetworks`, `GetSelf`, `ListPeers`, `ListMembers` (see below) |
 | `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
 | `source.write` | adding and syncing repositories, sync schedules, adding a function, the advisory and version syncs (see below) |
 | `runs.dispatch` | starting agent runs and calling a wasm function; reading the runs it started (see below) |
+
+`network.read` is a read grant of its own, not part of `read`: `GetSelf` and `ListPeers` show peer and listen addresses, which say where a node is. It meets only those four calls (or `network.admin`); every P2P call that changes anything, `WatchPeers`, and `GetMemberAt` stay admin only. `--agent-role network` gives `read` and `network.read`. A node older than this one reads the bit as no grant and not admin, so the credential holds only `read` there.
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.

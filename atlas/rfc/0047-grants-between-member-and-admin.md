@@ -1206,3 +1206,29 @@ not pinned to the resolved id as AddTask's is. Decided: for a scoped caller `sco
 nothing (PermissionDenied) when the mask names `repository_id` with an empty one, so only a
 network-wide writer may clear; a non-empty one is pinned to the resolved id by the same helper as
 AddTask's (`pinRepository`). Tests: `TestScopedUpdateTaskRepositoryID`.
+
+## 2026-12-12: `network.read` for the four P2P listing calls
+
+Asked: let a credential list a node's networks, self, peers and members without
+`network.admin`, with every call that changes anything staying admin only (owner decision,
+recorded on the approvals service).
+
+Found: `ListNetworks`, `GetSelf`, `ListPeers` and `ListMembers` declared `NEED_ADMIN`, and
+`read` could not be widened to them because `GetSelf` and `ListPeers` show peer and listen
+addresses (location data). `needBit` handled only write rows, so a read row with its own bit
+had no way to be met.
+
+Decided: a grant `network.read` (bit `1<<5`, `NEED_NETWORK_READ = 8`, not a write grant, not
+journaled), met by its bit or by `network.admin`; `read` does not carry it. The four calls
+declare it. `WatchPeers` stays `NEED_ADMIN`: its frames carry the same peer list as
+`ListPeers`, but a stream outlives a grant and `Reauthorize` would have to recheck it on
+revoke, so it is left for a later change. `GetMemberAt` and every write stay admin only.
+`ParseAgentGrants` still refuses `network.admin`; a preset `network` is `read` plus
+`network.read`. A node without the bit reads it as no grant and not admin (the log keeps role
+sets unmasked and `grantNames` skips unknown bits), so an older node gives that credential
+`read` only. An unknown or unserved need stays admin only (`adminNeed`).
+
+Built: `src/internal/grants`, `src/identity` (`readBit`, the `Authorize` case, `Hide`), the
+options and p2p protos with the regenerated SDKs, `docs/identity.md`, `docs/mcp.md`,
+`docs/grants.md`, the `--grants` help. Tests: `TestNetworkReadGrant`, `TestEveryRpcAuthorize`,
+`TestParseAgentGrants`.

@@ -30,6 +30,9 @@ enum Need {
   NEED_RUNS_DISPATCH = 6;
   // The grant network.admin.
   NEED_ADMIN = 7;
+  // The grant network.read: the listing calls of P2PService (networks, self, peers, members),
+  // which show peer and listen addresses, so read does not carry them. Met by it or by network.admin.
+  NEED_NETWORK_READ = 8;
 }
 
 extend google.protobuf.MethodOptions {
