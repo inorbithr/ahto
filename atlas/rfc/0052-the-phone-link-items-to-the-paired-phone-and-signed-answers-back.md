@@ -359,7 +359,7 @@ All in package `ahto.p2p.v1`. The service is in a new file `proto/ahto/p2p/v1/ph
 the join and admit names are added to `p2p.proto`.
 
 **`PhoneLinkService`** (loopback only when identity is off; with identity on, the caller must be a
-network admin, as the writing p2p methods; every method has a REST mapping under `/v1/phone/`; the
+network admin or hold the grant `phone.link` (RFC 0047, 2026-12-12), as the writing p2p methods otherwise; every method has a REST mapping under `/v1/phone/`; the
 terminal app is always the client):
 
 | Kind | Name | Request fields | Response fields |
@@ -577,6 +577,16 @@ append as `p2p.*`. The MCP tools come from the same `protocol.rpcs` policy (`pro
 `deny` only narrow it further), so no second rule is needed. Proof: `TestPhoneLinkAccessWithoutSignIn`
 in `cli/settings_test.go` fails on main (public and remote cases list no denied phone rpc and a
 loopback call reaches the service) and passes with the fix; a loopback-only gateway still serves it.
+
+### Who may call it with sign-in on: the `phone.link` grant (decided 2026-12-12, issue #1580)
+
+Found: all five methods needed `network.admin`, which an agent credential cannot hold, so a
+terminal app on the owner's Mac could publish nothing unless it signed in as the owner.
+Decided (owner, 2026-12-12): a narrow grant `phone.link` (RFC 0047) that meets exactly the five
+`PhoneLinkService` methods, or `network.admin`; nothing in `P2PService` (CreateInvite,
+AdmitMember and the rest stay admin only). The preset `phone` is `read` plus `phone.link`; an agent
+credential may hold it. Pairing a phone through the local gateway is a separate design (issue
+#1580, part B). Study 0083.
 
 ## Decision
 

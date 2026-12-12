@@ -52,6 +52,10 @@ const (
 	// The grant network.read: the listing calls of P2PService (networks, self, peers, members),
 	// which show peer and listen addresses, so read does not carry them. Met by it or by network.admin.
 	Need_NEED_NETWORK_READ Need = 8
+	// The grant phone.link: the five calls of PhoneLinkService (publish items, watch the link,
+	// publish a detail, resolve an answer, list phones) and nothing in P2PService. Met by it or
+	// by network.admin; unlike network.admin an agent credential may hold it.
+	Need_NEED_PHONE_LINK Need = 9
 )
 
 // Enum value maps for Need.
@@ -66,6 +70,7 @@ var (
 		6: "NEED_RUNS_DISPATCH",
 		7: "NEED_ADMIN",
 		8: "NEED_NETWORK_READ",
+		9: "NEED_PHONE_LINK",
 	}
 	Need_value = map[string]int32{
 		"NEED_UNSPECIFIED":   0,
@@ -77,6 +82,7 @@ var (
 		"NEED_RUNS_DISPATCH": 6,
 		"NEED_ADMIN":         7,
 		"NEED_NETWORK_READ":  8,
+		"NEED_PHONE_LINK":    9,
 	}
 )
 
@@ -147,7 +153,7 @@ var File_ahto_options_v1_options_proto protoreflect.FileDescriptor
 
 const file_ahto_options_v1_options_proto_rawDesc = "" +
 	"\n" +
-	"\x1dahto/options/v1/options.proto\x12\x0fahto.options.v1\x1a google/protobuf/descriptor.proto*\xba\x01\n" +
+	"\x1dahto/options/v1/options.proto\x12\x0fahto.options.v1\x1a google/protobuf/descriptor.proto*\xcf\x01\n" +
 	"\x04Need\x12\x14\n" +
 	"\x10NEED_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vNEED_PUBLIC\x10\x01\x12\x10\n" +
@@ -158,7 +164,8 @@ const file_ahto_options_v1_options_proto_rawDesc = "" +
 	"\x12NEED_RUNS_DISPATCH\x10\x06\x12\x0e\n" +
 	"\n" +
 	"NEED_ADMIN\x10\a\x12\x15\n" +
-	"\x11NEED_NETWORK_READ\x10\b:M\n" +
+	"\x11NEED_NETWORK_READ\x10\b\x12\x13\n" +
+	"\x0fNEED_PHONE_LINK\x10\t:M\n" +
 	"\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e2\x15.ahto.options.v1.NeedR\x05needs:?\n" +
 	"\n" +
 	"long_lived\x12\x1e.google.protobuf.MethodOptions\x18\xba\x8e\x03 \x01(\bR\tlongLivedB<Z:github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1b\x06proto3"

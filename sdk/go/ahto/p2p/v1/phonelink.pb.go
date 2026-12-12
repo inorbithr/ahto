@@ -2464,12 +2464,12 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x15PHONE_SIGNER_P256_RAW\x10\x01\x12\x19\n" +
 	"\x15PHONE_SIGNER_WEBAUTHN\x10\x022\xd1\x05\n" +
 	"\x10PhoneLinkService\x12\x86\x01\n" +
-	"\fPublishItems\x12 .ahto.p2p.v1.PublishItemsRequest\x1a!.ahto.p2p.v1.PublishItemsResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/phone/networks/{network}/items\x12\x8b\x01\n" +
-	"\tWatchLink\x12\x1d.ahto.p2p.v1.WatchLinkRequest\x1a\x1e.ahto.p2p.v1.WatchLinkResponse\"=\xc2\xf3\x18\x02\b\x00\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02)\x12'/v1/phone/networks/{network}/link/watch0\x01\x12\x8b\x01\n" +
-	"\rPublishDetail\x12!.ahto.p2p.v1.PublishDetailRequest\x1a\".ahto.p2p.v1.PublishDetailResponse\"3\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02):\x01*\"$/v1/phone/networks/{network}/details\x12\x93\x01\n" +
-	"\rResolveAnswer\x12!.ahto.p2p.v1.ResolveAnswerRequest\x1a\".ahto.p2p.v1.ResolveAnswerResponse\";\xc8\xf3\x18\a\x82\xd3\xe4\x93\x021:\x01*\",/v1/phone/networks/{network}/answers:resolve\x12\x81\x01\n" +
+	"\fPublishItems\x12 .ahto.p2p.v1.PublishItemsRequest\x1a!.ahto.p2p.v1.PublishItemsResponse\"1\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/phone/networks/{network}/items\x12\x8b\x01\n" +
+	"\tWatchLink\x12\x1d.ahto.p2p.v1.WatchLinkRequest\x1a\x1e.ahto.p2p.v1.WatchLinkResponse\"=\xc2\xf3\x18\x02\b\x00\xc8\xf3\x18\t\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02)\x12'/v1/phone/networks/{network}/link/watch0\x01\x12\x8b\x01\n" +
+	"\rPublishDetail\x12!.ahto.p2p.v1.PublishDetailRequest\x1a\".ahto.p2p.v1.PublishDetailResponse\"3\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02):\x01*\"$/v1/phone/networks/{network}/details\x12\x93\x01\n" +
+	"\rResolveAnswer\x12!.ahto.p2p.v1.ResolveAnswerRequest\x1a\".ahto.p2p.v1.ResolveAnswerResponse\";\xc8\xf3\x18\t\x82\xd3\xe4\x93\x021:\x01*\",/v1/phone/networks/{network}/answers:resolve\x12\x81\x01\n" +
 	"\n" +
-	"ListPhones\x12\x1e.ahto.p2p.v1.ListPhonesRequest\x1a\x1f.ahto.p2p.v1.ListPhonesResponse\"2\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02%\x12#/v1/phone/networks/{network}/phones\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
+	"ListPhones\x12\x1e.ahto.p2p.v1.ListPhonesRequest\x1a\x1f.ahto.p2p.v1.ListPhonesResponse\"2\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02%\x12#/v1/phone/networks/{network}/phones\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
 
 var (
 	file_ahto_p2p_v1_phonelink_proto_rawDescOnce sync.Once

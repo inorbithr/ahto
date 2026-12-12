@@ -560,7 +560,7 @@ func TestPhoneLinkService(t *testing.T) {
 	}
 }
 
-// Every method needs an admin, and so is a write (a loopback caller with the write token
+// Every method needs the grant phone.link (or an admin), and so is a write (a loopback caller with the write token
 // while identity is off) unless it is marked free of side effects: the rule of P2PService.
 func TestPhoneLinkIdentityRules(t *testing.T) {
 	sd := p2pv1.File_ahto_p2p_v1_phonelink_proto.Services().ByName("PhoneLinkService")
@@ -568,8 +568,8 @@ func TestPhoneLinkIdentityRules(t *testing.T) {
 	for i := 0; i < sd.Methods().Len(); i++ {
 		m := sd.Methods().Get(i)
 		o := m.Options().(*descriptorpb.MethodOptions)
-		if proto.GetExtension(o, optionsv1.E_Needs).(optionsv1.Need) != optionsv1.Need_NEED_ADMIN {
-			t.Errorf("%s does not need an admin", m.Name())
+		if proto.GetExtension(o, optionsv1.E_Needs).(optionsv1.Need) != optionsv1.Need_NEED_PHONE_LINK {
+			t.Errorf("%s does not need phone.link", m.Name())
 		}
 		if free := o.GetIdempotencyLevel() == descriptorpb.MethodOptions_NO_SIDE_EFFECTS; free != reads[string(m.Name())] {
 			t.Errorf("%s: no side effects = %v", m.Name(), free)
@@ -892,7 +892,7 @@ func TestPhoneLinkNonAdminRefused(t *testing.T) {
 	var asked atomic.Int32
 	auth := func(_ *protocol.Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
 		asked.Add(1)
-		if protocol.Needs(rpc) == optionsv1.Need_NEED_ADMIN {
+		if n := protocol.Needs(rpc); n == optionsv1.Need_NEED_ADMIN || n == optionsv1.Need_NEED_PHONE_LINK {
 			return "", status.Error(codes.PermissionDenied, "not an admin")
 		}
 		return "member", nil
