@@ -401,6 +401,8 @@ func TestPhoneStreamNoLeak(t *testing.T) {
 		s := r.mustDial(t, 0)
 		mustRecv(t, s)
 		_ = s.Close()
+		// The hub drops the closed stream on its own goroutine: the next dial waits for it, or it races the per-peer stream cap.
+		testwait.Eventually(t, "stream detached", func() bool { return len(r.hub.Phones()) == 0 })
 	}
 	testwait.Eventually(t, "phones detached", func() bool { return len(r.hub.Phones()) == 0 })
 	testwait.Eventually(t, "goroutines back to baseline", func() bool { return settledGoroutines() <= base+2 })
