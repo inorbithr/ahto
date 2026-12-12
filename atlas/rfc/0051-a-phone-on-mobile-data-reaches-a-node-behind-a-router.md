@@ -626,7 +626,8 @@ setting off.
    a link or a scan before it can start. Off: unchanged defaults.
    2026-12-12: 4a built (the `relay_client` validation on a keyed network, `limits.max_conn_rate`
    in the gater's `InterceptAccept`, off by default (0; a positive value per second per IP turns it on), the stranger handshake-cost and soak tests); the grant-key
-   import (2a) is held.
+   import (2a) is held. 2026-12-12: the limiter counts an IPv6 source by its /64 (the first 8
+   bytes), IPv4 and IPv4-mapped IPv6 per address, so one host holding a /64 has one budget.
 5. **Terraform, ansible and the relay as a service** (gaps 6 and 7): the permanent P2P port with
    UDP in the Hetzner module and the ansible role (section 4), the relay run as a real service on
    the bootstrap node (the setting from step 1 turned on in the demo's config, with the alert of

@@ -3,6 +3,7 @@ package p2p
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"runtime"
 	"strings"
@@ -73,6 +74,59 @@ func TestConnRate(t *testing.T) {
 	}
 	if (&gater{}).InterceptAccept(fakeConn{a}) != true {
 		t.Error("a gater without a rate refuses")
+	}
+}
+
+func TestConnRatePrefix(t *testing.T) {
+	spend := func(r *connRate, s string) {
+		a := ma.StringCast(s)
+		for r.allow(a) {
+		}
+	}
+	r := newConnRate(10)
+	spend(r, "/ip6/2001:db8:1:2::1/tcp/4001")
+	if r.allow(ma.StringCast("/ip6/2001:db8:1:2:ffff:ffff:ffff:ffff/tcp/4001")) {
+		t.Error("two addresses in one /64 do not share a budget")
+	}
+	if r.allow(ma.StringCast("/ip6/2001:db8:1:2:aaaa::7/udp/4001/quic-v1")) {
+		t.Error("an address in the /64 over QUIC escapes the budget")
+	}
+	// Different /64s: slots are hashed, so check several; at most a rare slot collision refuses.
+	allowed := 0
+	for i := range 20 {
+		if r.allow(ma.StringCast(fmt.Sprintf("/ip6/2001:db8:1:%x::1/tcp/4001", 0x100+i))) {
+			allowed++
+		}
+	}
+	if allowed < 18 {
+		t.Errorf("only %d of 20 other /64s allowed", allowed)
+	}
+	// IPv4 is per address, and so is IPv4-mapped IPv6.
+	r = newConnRate(10)
+	spend(r, "/ip4/192.0.2.1/tcp/4001")
+	allowed = 0
+	for i := 2; i < 22; i++ {
+		if r.allow(ma.StringCast(fmt.Sprintf("/ip4/192.0.2.%d/tcp/4001", i))) {
+			allowed++
+		}
+	}
+	if allowed < 18 {
+		t.Errorf("only %d of 20 other IPv4 addresses allowed", allowed)
+	}
+	r = newConnRate(10)
+	spend(r, "/ip6/::ffff:192.0.2.1/tcp/4001")
+	allowed = 0
+	for i := 2; i < 22; i++ {
+		if r.allow(ma.StringCast(fmt.Sprintf("/ip6/::ffff:192.0.2.%d/tcp/4001", i))) {
+			allowed++
+		}
+	}
+	if allowed < 18 {
+		t.Errorf("only %d of 20 other mapped addresses allowed", allowed)
+	}
+	v6 := ma.StringCast("/ip6/2001:db8::1/tcp/4001")
+	if got := testing.AllocsPerRun(1000, func() { r.allow(v6) }); got != 0 {
+		t.Errorf("allow on IPv6 allocates %v", got)
 	}
 }
 
@@ -207,6 +261,14 @@ func BenchmarkGaterAccept(b *testing.B) {
 			}
 		})
 	}
+	b.Run("rate_allow_ipv6", func(b *testing.B) {
+		g := &gater{rate: newConnRate(1 << 30)}
+		var v6 network.ConnMultiaddrs = fakeConn{ma.StringCast("/ip6/2001:db8:1:2::1/tcp/4001")}
+		b.ReportAllocs()
+		for b.Loop() {
+			g.InterceptAccept(v6)
+		}
+	})
 	b.Run("rate_allow_parallel", func(b *testing.B) {
 		g := &gater{rate: newConnRate(1 << 30)}
 		b.ReportAllocs()

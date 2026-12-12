@@ -200,7 +200,8 @@ type Limits struct {
 	// MaxConnsPerIP is the most connections from one IP address. Default 8.
 	MaxConnsPerIP int `yaml:"max_conns_per_ip"`
 	// MaxConnRate is the most new connections per second from one IP address, with a burst
-	// of twice that. The gater counts them before the security handshake (TCP). Default 0: off,
+	// of twice that. The gater counts them before the security handshake (TCP). IPv6 is
+	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
 	// no limit. A positive value turns the limiter on.
 	MaxConnRate int `yaml:"max_conn_rate"`
 }
