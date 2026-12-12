@@ -8,6 +8,7 @@ public: false
 summary: "First, a same-relay run (step 1): a relay client hook, an unconditional relay hop setting and relay limits with limited-connection streams, so a phone admitted out of band reaches a Mac behind a router. Nodes behind a router get a relay client (AutoRelay) whose relay candidates are the members the network's log names with the relay role; a relay serves only live members and with limits sized for a member session. QUIC stays on for networks without a pre-shared key and the gater is the membership gate; a network with a key stays TCP and is not mobile-friendly. The Hetzner module and the ansible role get an optional P2P port, off by default. iOS background behaviour is measured, not assumed. No code until the owner approves."
 ---
 
+2026-12-12: the compare code is built as a pure function, `src/p2p/paircode` (commit and its check, the transcript hash, the six digits with the rejection loop, the peer id tail hint); 6d wires it into the `join` stream.
 # A phone on mobile data reaches a node behind a router
 
 PRD 0013. Extends RFC 0008 (the network, the log, the gater; ADR 0008, one binary). Status:
