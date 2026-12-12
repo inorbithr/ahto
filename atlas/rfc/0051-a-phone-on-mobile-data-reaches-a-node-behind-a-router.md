@@ -81,6 +81,12 @@ gaps and a reordered step list (step 1 is the first same-relay run) are below th
 22. Is the importable invite package (step 2) allowed to take a public name under `src/p2p`
     that the phone side imports, which makes its API a stability promise? Recommendation: yes;
     one copy is worth the promise, and the API is the names step 2 lists.
+23. A permanent relay on the demo network (section 4b): ahto's own demo node in the relay role,
+    the hop started unconditionally (`relay_service: always`), member-session limits, members
+    only, run by the existing service unit, the P2P port opened through `p2p_port`, the invite's
+    `bootstrap` field naming it? Recommendation: yes, but turn the always-on hop on only after
+    step 3 (the ACL) ships; before it, any live member can reserve and the worst case is the
+    cap (16 GiB upload per 10 minutes, about 96 GiB an hour), so do not enable it before then.
 
 ## Asked (owner, 2026-12-12)
 
@@ -409,6 +415,92 @@ On a Docker host the port must be published to the machine, not to the container
 with the host-networking mode the local container uses today it is the container host's network,
 which on a desktop VM is not the Mac's. Whether that holds for the owner's setup is to be
 measured in the first run (step 1), not assumed here.
+
+#### 4b. A permanent relay on the demo network
+
+Owner question 23 (below). The proposal, in one place; nothing here is built or applied.
+
+Recommendation: yes, but only in this order: step 3 (the ACL) ships first, then the demo turns
+the hop on. Until step 3 ships, do not enable the always-on hop on the demo.
+
+What "permanent" means, setting by setting:
+
+- Who relays: ahto's own demo node in the `relay` role (open question 5), not a separate lab
+  relay; one thing to run, and the role is already in the log.
+- The hop: `p2p.nat.relay_service: always` (step 1b, section 1a), started at boot with no
+  AutoNAT result; the demo's config sets it, the default stays off.
+- Limits: the member-session values of section 3 (`p2p.nat.relay_limits`: 32 reservations, 1 per
+  peer, 4 circuits per peer, 10 minutes and 64 MiB each way per circuit, reservation 1 hour).
+- Who may reserve: members only. The gater already refuses non-members; the ACL of step 3 adds
+  live member, not `client`, role `relay` enforced at last.
+- Run as a service that restarts: the unit the deploy already installs,
+  `deploy/ansible/roles/ahto/templates/ahto.service.j2:13-14` (`ExecStart=... serve`,
+  `Restart=always`, `RestartSec=2`); the relay is a part of `serve`, so no second unit and
+  nothing new to start on boot.
+- The port: UDP and TCP on the P2P port through the optional `p2p_port` variable of the Hetzner
+  module (section 4; default null, nothing opens), and `ahto_p2p_port` in the ansible role.
+- How invites name the relay: through the invite's `Bootstrap` field (`cli/p2p_invite.go:53`,
+  JSON `bootstrap`): the demo node's `/p2p/<id>` multiaddr, so a joiner dials it, and the relay
+  client's candidates are those bootstrap peers plus the log's `relay` members (step 1a). No new
+  invite field is needed; `createInvite` already refuses an empty list (`:164`) and checks the
+  address is TCP-dialable (`:158`).
+
+Cost, from the proposed limits (section 3); none of these is a measurement:
+
+| Quantity | Value |
+| --- | --- |
+| One circuit, at the cap | 64 MiB each way in and 64 MiB each way out of the relay: 128 MiB of upload and 128 MiB of download on the relay, within 10 minutes |
+| Rate that reaches the cap | about 0.9 Mbit/s each way (section "Per option"), so about 1.8 Mbit/s of relay upload per saturated circuit |
+| One member (4 circuits) | up to 512 MiB of upload per 10 minutes |
+| Whole relay, every slot saturated | 32 members x 4 circuits = 128 circuits: 16 GiB upload and 16 GiB download per 10 minute window, about 96 GiB each way per hour, and about 230 Mbit/s of upload at the instant; the server's link, not the limits, is the real ceiling then |
+| A normal demo day | a few phones and Macs: each session moves a few MiB, so the cost is far below the cap; the cap is the worst case the operator reads before turning the hop on |
+
+The operator compares the per-hour worst case with the plan's included traffic before step 5.
+
+Who can reserve and what a stranger can do:
+
+- Before the ACL step: any live member of the network can reserve and pass bytes (the gater is
+  the only gate, as for `relay_service` today), a bootstrap peer with no log entry is `Allowed`
+  (`gater.go:109-128`), and a member without the `relay` role is not refused. The reservation cap
+  (32) and the circuit limits still bound the cost; the set of who is not. That is why the
+  recommendation is not to enable the always-on hop on the demo until the ACL ships.
+- After the ACL step: only a live member that is not a `client` can reserve, and the 33rd is
+  refused.
+- A stranger (no log entry): the transport accepts the connection (`InterceptAccept` returns true,
+  `gater.go:169`) and the gater refuses it when the handshake completes (`InterceptSecured`,
+  `:170`), so a stranger costs one handshake per attempt and gets no stream, no reservation and no
+  circuit. What it can still do: send handshake traffic, and the usual AutoNAT and identify
+  exchanges are not reachable to it, because those are streams on a connection the gater
+  has closed. The resource manager's connection and handshake limits are what bound a flood of
+  attempts; the connection-rate limit of step 4 is the added control, and the "Security read
+  S10" note stands: the P2P port is a public door by design, and membership is the gater, not the
+  firewall.
+
+What the deploy script must do and check (step 5):
+
+1. Open the P2P port (UDP and TCP) only when the variable is set; with `p2p_port` null the rules
+   do not exist and the script says so.
+2. After the roll, verify the hop is up through a loopback-only status call (the node's `self`
+   endpoint, `GET /v1/p2p/networks/<id>/self`, extended in step 1 to report that the relay hop is
+   running and its reservation count), never through the public address.
+3. Fail loudly if the setting is `always` and the status says the hop is down, or if the port
+   is set and the status shows no listen address on it.
+4. Never print the host or its address: the check names the network id and the result only.
+5. Leave the setting off, and the port closed, on every other deploy.
+
+Monitors: (for the later code PR) hop up (the status call above, per network), reservation count
+against the 32 cap, bytes relayed per hour (against the worst case above), refused non-member
+attempts (the gater's refusal count, rate), and circuits cut by the byte or time limit.
+
+Performance: a relayed byte crosses the relay twice, in and out, through a 2048-byte pooled
+buffer with no splice and no zero copy (`relay/relay.go:510-515`, `:536-539`, `:560`; "Where bytes
+are copied"). The added latency of one relay hop is the detour, not the copy: expected added
+round trip = RTT(client to relay) + RTT(relay to node) - RTT(client to node direct), which for a
+relay in the same region as the Mac on a mobile link is expected to be tens of milliseconds
+(an expectation, not a result), while the relay's own forwarding adds about a buffer copy per
+2048 bytes, microseconds. It is measured by the test of "Per option" (relayed instead of
+direct): a 1-byte ping stream, direct versus through the circuit from the same phone, p50 and p99,
+and `BenchmarkReachViaRelay` and `BenchmarkRelayCircuit` in step 1.
 
 ### 5. iOS background execution and reconnect: stated unknowns
 
@@ -989,3 +1081,5 @@ Pending the owner's answers at the top. Nothing is built.
   reordered the steps so step 1 is the first same-relay run (relay client hook, unconditional
   relay hop, limits and limited-connection streams); the importable invite package is step 2;
   questions 19 to 22 added. go-libp2p v0.52.0 defaults re-read in the module cache.
+- 2026-12-12: section 4b added, a permanent relay on the demo network (cost, abuse surface, deploy
+  checks, monitors, performance); open question 23.
