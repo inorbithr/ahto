@@ -508,6 +508,13 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 // the commands. ctx is the serve context, which holds the settings and the saved file.
 func p2pOps(ctx context.Context) p2p.Ops {
 	return p2p.Ops{
+		Saved: func(context.Context) (p2p.Settings, error) {
+			cfg, ok, err := reloadSettings(ctx)
+			if !ok {
+				return p2p.Settings{}, errors.New("p2p: this command cannot reload its config")
+			}
+			return cfg.P2P, err
+		},
 		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
 			res, err := createNetwork(ctx, r.GetNetwork(), r.GetListen())
 			if err != nil {

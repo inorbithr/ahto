@@ -1231,3 +1231,8 @@ Pending the owner's answers at the top. Nothing is built.
   beside it, 217), `cli/p2p_guardian.go` 355, `cli/ui.go` 259, `cli/settings.go` 800, `cli/p2p.go` 221
   and `cli/mcpheaders.go` 276. The CA key readers (`cli/identity.go` 131, `cli/p2p_members.go` 385, 497)
   are separate and the phone has no CA key.
+- 2026-12-12: step 6a built (section 7, "No restart", the part before `Reload`). `Network` and
+  `ListNetworks` carry the existing `restart_required` field. `ListNetworks` re-reads the saved
+  settings and also lists a network they hold that no node runs, with `restart_required` true, its
+  peer id read from the key file by `LoadKey` and counts of 0; a running network answers false.
+  Settings that do not load add nothing. No `Reload` (step 6b).
