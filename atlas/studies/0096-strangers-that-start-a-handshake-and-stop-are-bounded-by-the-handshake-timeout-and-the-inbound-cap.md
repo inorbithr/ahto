@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 91
+number: 96
 title: Strangers that start a handshake and stop are bounded by the handshake timeout and the inbound cap, not by the per-IP cap or the rate limit
 status: built
 date: 2026-12-12

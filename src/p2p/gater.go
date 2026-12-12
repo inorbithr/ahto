@@ -235,7 +235,7 @@ func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.Co
 // peer the log allows costs one atomic load more.
 func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
 	if c.Stat().Direction == network.DirInbound && g.lane != nil && g.allowed(c.RemotePeer()) {
-		g.lane.learn(c.RemoteMultiaddr())
+		g.lane.learn(c.RemoteMultiaddr(), c.RemotePeer())
 		return true, 0
 	}
 	if g.pair == nil || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {

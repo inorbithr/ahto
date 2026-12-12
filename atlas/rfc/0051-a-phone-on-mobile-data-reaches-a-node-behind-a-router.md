@@ -1259,8 +1259,18 @@ Studied in study 0095 (PRD 0013, ADR 0008), measured on one Mac with the opt-in
 - Not built, and why: a new per-source limit (it exists), our own Retry (go-libp2p's rate-based one
   is on), a higher inbound ceiling (measured: 1024 slots filled by the same 1000-stranger rounds,
   RSS 174 MiB, members still refused).
-- Residual risk: first-time members and roaming phones, and any attacker with many addresses. The
-  relay's own bandwidth and circuit limits are unchanged. Not measured on a remote host.
+- Residual risk, stated plainly: a public relay with the lane still cannot withstand (1) a flood
+  from many sources against a first-time member, a phone on a new network, or a relay that has just
+  restarted (the lane is empty until members connect again); (2) strangers on a carrier-NAT address
+  that once hosted a member, who share that member's lane; (3) spoofed packets from known member
+  addresses (QUIC Retry makes a source prove its address once it has used half its cap, but that
+  was read, not exercised); (4) a rogue member that rotates IPv6 /64s to push other members'
+  addresses out of a full table (least recently seen goes first; an active member refreshes its
+  own); (5) any increase in capacity: the lane only reserves part of what exists. The relay's own
+  bandwidth and circuit limits are unchanged. Not measured on a remote host.
+- Follow-up for the restart window: seed the lane from the saved member-addresses file at start.
+- The lane is a setting (`limits.member_lane_sources`, default 1024, -1 off) and its pool is sized
+  by us (`limits.max_peers` inbound connections, 128 handshakes), not by go-libp2p's defaults.
 
 ## Decision
 
@@ -1268,6 +1278,7 @@ Pending the owner's answers at the top. Nothing is built.
 
 ## Status log
 
+- 2026-12-12: security read of the lane applied: least-recently-seen eviction, revoke removes an address, own pool sizes, a setting, residual risk listed.
 - 2026-12-12: "Step 5 prerequisite" added: QUIC strangers are limited per source by go-libp2p; the
   member lane keeps members connecting from known addresses when the pool is full (study 0095).
 - 2026-12-12: proposed. Facts checked against origin/main and go-libp2p v0.52.0 (tag of

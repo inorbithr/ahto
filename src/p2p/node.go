@@ -178,7 +178,11 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	g := &gater{pair: pair, rate: newConnRate(s.Limits.MaxConnRate)}
 	g.policy.Store(NewPolicy(id, n, l))
 
-	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
+	lc := rcmgr.DefaultLimits.AutoScale()
+	if s.Limits.MemberLaneSources > 0 {
+		lc = laneLimits(s.Limits.MaxPeers).Build(lc)
+	}
+	limits := rcmgr.NewFixedLimiter(lc)
 	rm, err := rcmgr.NewResourceManager(limits, rcmgr.WithLimitPerSubnet(
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 32, ConnCount: s.Limits.MaxConnsPerIP}},
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 56, ConnCount: s.Limits.MaxConnsPerIP}},
@@ -186,7 +190,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	if err != nil {
 		return nil, fmt.Errorf("p2p: resource manager: %w", err)
 	}
-	g.lane = newMemberLane(rcmgr.GetAllowlist(rm))
+	g.lane = newMemberLane(rcmgr.GetAllowlist(rm), s.Limits.MemberLaneSources)
 	low := max(1, s.Limits.MaxPeers*3/4)
 	cm, err := connmgr.NewConnManager(low, s.Limits.MaxPeers, connmgr.WithGracePeriod(time.Minute))
 	if err != nil {
@@ -644,6 +648,9 @@ func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
 	nd.pruneRouting()
+	if nd.g.lane != nil {
+		nd.g.lane.prune(p.Allowed)
+	}
 	nd.settleJoinRequests(p)
 	for _, id := range nd.h.Network().Peers() {
 		if nd.cutIfDenied(p, id) {

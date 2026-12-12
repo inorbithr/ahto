@@ -2,16 +2,41 @@ package p2p
 
 import (
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
-	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
 	rcmgr "github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	ma "github.com/multiformats/go-multiaddr"
 )
 
-// maxLaneSources bounds the source addresses a node remembers as members'.
-const maxLaneSources = 1024
+// defaultLaneSources is how many source addresses a node remembers as members' unless
+// limits.member_lane_sources says otherwise.
+const defaultLaneSources = 1024
+
+// laneLimits sizes the allowlist pool the lane uses, in place of go-libp2p's defaults (which
+// scale with the machine's memory and FDs and so differ between hosts). Inbound system slots
+// equal maxPeers: every member the node keeps may be in the lane at once, and the node trims at
+// maxPeers anyway. Transient (handshake) slots are 128 inbound, 64 outbound: a handshake ends in
+// about 4 s, so 128 is 32 lane handshakes a second sustained, above the burst of a whole
+// network reconnecting at once. A flood from 1024 lane sources at 8 connections each could ask
+// for 8192; it is cut at these numbers, the lane's own budget, and the general pool is not
+// touched. Memory and FD keep go-libp2p's values.
+func laneLimits(maxPeers int) rcmgr.PartialLimitConfig {
+	return rcmgr.PartialLimitConfig{
+		AllowlistedSystem: rcmgr.ResourceLimits{
+			ConnsInbound:  rcmgr.LimitVal(maxPeers),
+			ConnsOutbound: rcmgr.LimitVal(maxPeers),
+			Conns:         rcmgr.LimitVal(2 * maxPeers),
+		},
+		AllowlistedTransient: rcmgr.ResourceLimits{
+			ConnsInbound:  128,
+			ConnsOutbound: 64,
+			Conns:         192,
+		},
+	}
+}
 
 // memberLane gives members their own share of the node's inbound connection slots, chosen by
 // source address, the one thing known before a handshake (the peer ID is learned in it).
@@ -20,27 +45,41 @@ const maxLaneSources = 1024
 // handshake times out (about 4 s over QUIC); enough source addresses, each under the per-address
 // cap, fill the pool, and a member's new connection is refused with them. go-libp2p keeps a second
 // pool for allowlisted addresses and tries it when the first is full. The lane adds the source
-// address of every live member's connection to that allowlist, so a member who connected from an
-// address before is let in from it while the general pool is full. A member from an address the
-// node has not seen (a phone that changed network) has no lane; it waits for the pool.
+// address of every current member's inbound connection to that allowlist, so a member who
+// connected from an address before is let in from it while the general pool is full. A member
+// from an address the node has not seen (a phone that changed network) has no lane; it waits for
+// the pool. An address stays after its member disconnects (that is when it is needed) and goes
+// when every member recorded for it is no longer allowed (prune), or when the table is full and
+// it was seen least recently.
 //
 // The address is learned only from a connection whose handshake proved the peer, so a stranger
 // cannot add one. A stranger who later holds the same address (a shared NAT) shares the lane,
-// which has its own limits and the same per-address cap. The table is bounded: the oldest
-// address goes when it is full.
+// which has its own limits (laneLimits) and the same per-address cap.
 type memberLane struct {
-	al *rcmgr.Allowlist
-	mu sync.Mutex
-	at map[netip.Prefix]time.Time
+	al  *rcmgr.Allowlist
+	max int
+	mu  sync.Mutex
+	at  map[netip.Prefix]*laneEntry
+	now uint64 // a counter, not a clock: it orders sightings
 }
 
-func newMemberLane(al *rcmgr.Allowlist) *memberLane {
-	return &memberLane{al: al, at: map[netip.Prefix]time.Time{}}
+// laneEntry is one source address: when a member was last seen on it and which members.
+type laneEntry struct {
+	seen  uint64
+	peers []peer.ID
 }
 
-// learn records the source of a live member's connection. An address already known costs one
-// lock and a map read.
-func (l *memberLane) learn(remote ma.Multiaddr) {
+// newMemberLane is nil when max is below 1: the lane is off.
+func newMemberLane(al *rcmgr.Allowlist, max int) *memberLane {
+	if max < 1 {
+		return nil
+	}
+	return &memberLane{al: al, max: max, at: map[netip.Prefix]*laneEntry{}}
+}
+
+// learn records the source of a current member's connection. An address already known costs one
+// lock, a map read and a scan of the few members on it; it also marks the address as seen now.
+func (l *memberLane) learn(remote ma.Multiaddr, id peer.ID) {
 	var buf [16]byte
 	key := ipKey(remote, &buf)
 	if key == nil || isCircuit(remote) { // a relayed connection's address is the relay's, not the member's
@@ -60,24 +99,43 @@ func (l *memberLane) learn(remote ma.Multiaddr) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.at[p]; ok {
+	l.now++
+	if e, ok := l.at[p]; ok {
+		e.seen = l.now
+		if !slices.Contains(e.peers, id) {
+			e.peers = append(e.peers, id)
+		}
 		return
 	}
-	if len(l.at) >= maxLaneSources {
-		var old netip.Prefix
-		var oldT time.Time
-		for q, t := range l.at {
-			if oldT.IsZero() || t.Before(oldT) {
-				old, oldT = q, t
-			}
-		}
-		l.forget(old)
-	}
+	// Add first: a failed add leaves the table as it was; only then make room.
 	m, err := ma.NewMultiaddr(laneAddr(p))
 	if err != nil || l.al.Add(m) != nil {
 		return
 	}
-	l.at[p] = time.Now()
+	l.at[p] = &laneEntry{seen: l.now, peers: []peer.ID{id}}
+	if len(l.at) > l.max {
+		var old netip.Prefix
+		var oldSeen uint64
+		for q, e := range l.at {
+			if q != p && (oldSeen == 0 || e.seen < oldSeen) {
+				old, oldSeen = q, e.seen
+			}
+		}
+		l.forget(old)
+	}
+}
+
+// prune drops every address none of whose recorded members allowed still allows: a revoked
+// member's address leaves the lane (a shared one stays while another member is on it).
+func (l *memberLane) prune(allowed func(peer.ID) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for p, e := range l.at {
+		e.peers = slices.DeleteFunc(e.peers, func(id peer.ID) bool { return !allowed(id) })
+		if len(e.peers) == 0 {
+			l.forget(p)
+		}
+	}
 }
 
 func (l *memberLane) forget(p netip.Prefix) {

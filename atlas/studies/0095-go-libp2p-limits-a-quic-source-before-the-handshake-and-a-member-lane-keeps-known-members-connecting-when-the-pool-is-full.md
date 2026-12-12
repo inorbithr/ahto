@@ -8,7 +8,7 @@ summary: "The reading that no per-source limit covers QUIC came from strangers t
 
 # What was asked
 
-Study 0091 (PR #1601) reported that the per-IP cap and `limits.max_conn_rate` do nothing for QUIC
+Study 0096 (PR #1601) reported that the per-IP cap and `limits.max_conn_rate` do nothing for QUIC
 strangers, and the owner is about to open UDP 4100 on the demo host (RFC 0051 step 5). Measure
 whether a member is refused while strangers hold the inbound slots, design a per-source limit applied
 before the TLS handshake with QUIC address validation, and prove it. PRD 0013, RFC 0051, ADR 0008.
@@ -26,7 +26,7 @@ no `-race`, Go 1.27.5, 2026-12-12.
   (`conn_rate_limiter.go:26-34`). `quicreuse` also asks for Retry past 1000 unverified sources a
   second (`connmgr.go:120-135`). `limits.max_conn_rate` is a separate gater limit that runs only for
   TCP.
-- **Why 0091 read it the other way.** `TestStrangerChild` bound its QUIC socket to 127.0.0.1 whatever
+- **Why 0096 read it the other way.** `TestStrangerChild` bound its QUIC socket to 127.0.0.1 whatever
   address it dialed, so its "LAN" rows changed only the destination, and loopback is not limited.
   The soak now binds to `AHTO_STRANGER_HOST`.
 
@@ -65,22 +65,57 @@ tell a member from a stranger. The one pre-handshake preference go-libp2p offers
 
 - **Member lane** (`src/p2p/memberlane.go`, `gater.go`, `node.go`): `InterceptUpgraded` adds the
   source address of every live member's inbound connection to the resource manager's allowlist
-  (IPv4 per address, IPv6 per /64, not loopback, not a relayed address; at most 1024 addresses, the
-  oldest goes first). No setting: it only ever adds a second pool for addresses already proven.
+  (IPv4 per address, IPv6 per /64, not loopback, not a relayed address; at most 1024 addresses).
+  Changed after an independent security read (2026-12-12): the address seen least recently goes
+  first (a repeat sighting refreshes it, by a counter, no clock read); the new address is added
+  before an old one is evicted; the node's enforce pass drops an address when no member recorded
+  on it is allowed any more (revoke, ReloadLog, Follow); the allowlist pool is sized by us
+  (`laneLimits`: `max_peers` inbound, 128 handshakes at once, instead of go-libp2p's memory-scaled
+  defaults, because 1024 sources at 8 connections each could ask for 8192); and it is a setting,
+  `limits.member_lane_sources` (default 1024, -1 off), on by default because it only adds a pool
+  for addresses a handshake proved and costs 27 ns and no allocation on a known address.
 - **Rejected: a higher inbound ceiling.** 1024 slots with the same 1000-stranger rounds filled to 1024
   (1022 handshakes, heap +44 MiB, RSS 174 MiB) and members were still refused; it only raises the cost.
 - **Rejected: our own Retry or per-source table in `quicreuse`.** Replacing go-libp2p's QUIC
   connection manager would drop its resource manager hook; the limits it has are enough per source.
 
-| Strangers fill the general pool; members from a known address | Before | After |
-| --- | --- | --- |
-| QUIC dial | 0/2 | 2/2, 2 ms |
-| TCP fallback | 0/2 | 2/2, 2 ms |
-| reserve | 0/2 | 2/2, 2 ms |
-| circuit | 0/2 | 1/2 (circuit note above), 4 ms |
+Re-run 2026-12-12 with n = 40 per case (the first run had 2). Members dial from the LAN address
+(so go-libp2p's per-source limits count them and the lane learns it), strangers come from loopback
+in rounds of 1000 (the stand-in for many sources) for the whole loaded phase. A source may open 16
+connections in a burst and then one every 5 s, so each try waits 6 s after the last (an earlier
+3.3 s pace failed 5 of 40 with no strangers, the rate limit and not the load). "Before" is the same
+code with `limits.member_lane_sources: -1`; both ran at once on the one Mac. Success of 40:
 
-Two runs after gave the same counts. n is small because a member address may open only 16 new
-connections in a burst.
+| Member does | No strangers | Strangers fill the pool, lane off | Strangers fill the pool, lane on |
+| --- | --- | --- | --- |
+| QUIC dial | 40 | 22 | 40 (p50 2 ms, p95 6 ms) |
+| TCP fallback | 40 | 11 | 40 (p50 2 ms, p95 10 ms) |
+| relay client reserves | 40 | 20 | 40 (p50 2 ms, p95 4 ms) |
+| phone member dials a circuit | 23 (lane off), 31 (lane on) | 12 | 28 |
+
+The lane-off loaded counts are above zero because the strangers need a few seconds to fill the pool
+(the first tries of each case run before it is full); with the pool full, every try failed (0 of 40
+in the earlier run). The circuit case has a baseline of 23 and 31 of 40 with NO strangers at all, so it
+is not a load number and the lane's effect on it cannot be read; it is filed as issue #1607 (it
+is the phone's path). Peak inbound 132 and 133, half-open 128, goroutines +3 and +5, heap 16.2 and
+13.9 MiB, RSS 73 MiB in both.
+
+## Benchmarks (`src/p2p/memberlane_test.go`, Apple M-series, count 3)
+
+| Hot path | ns/op | B/op | allocs/op |
+| --- | --- | --- | --- |
+| `InterceptUpgraded`, member, lane off (the main path plus one nil check) | 7.1 | 0 | 0 |
+| `InterceptUpgraded`, member, lane on, known address | 26.9 | 0 | 0 |
+| `memberLane.learn`, known address | 22.5 | 0 | 0 |
+| go-libp2p `Allowlist.Allowed`, 1024 entries, hit | 2150 | 8 | 1 |
+| go-libp2p `Allowlist.Allowed`, 1024 entries, miss | 2900 | 8 | 1 |
+
+`Allowlist.Allowed` is go-libp2p's own read, a linear scan, run once per new inbound connection
+when the node's pools are full (and by `OpenConnection` for every connection with an allowlist
+present); 2 to 3 microseconds a connection at 1024 entries, well under a handshake. The lane adds
+one lock, one map read and no allocation to a member's connection (27 ns). The sighting counter
+replaces a clock read. `-race` runs of `Stranger|Gater|Limit|Pairing|Join|Relay|MemberLane` x3 and
+the whole package pass.
 
 Profiles (`AHTO_STRANGER_PROF`, loaded phase, strangers filling the pool), CPU top: `syscall.rawsyscalln`
 30 % before, 26 % after; `pthread_cond_wait`/`signal`, `kevent`: the socket and scheduler, not TLS;
@@ -90,15 +125,19 @@ Goroutines returned to baseline in every case.
 
 # What was built
 
-`memberlane.go` and its test (`TestMemberLane`: IPv4, IPv6 /64, loopback, circuit, repeat, bound
-and eviction); the soak: `TestStrangerChild` binds to its source address and can repeat rounds,
+`memberlane.go` and its tests (`TestMemberLane*`: IPv4, IPv6 /64, loopback, circuit, repeat, bound,
+least-recently-seen eviction, eviction under churn, revoke, restart and off, an exhausted allowlist
+pool with a shared-NAT stranger); the soak: `TestStrangerChild` binds to its source address and can repeat rounds,
 `TestStrangerMembers` measures members with and without strangers and writes CPU and heap profiles;
 docs in `docs/p2p.md` and `docs/networking.md`; the RFC 0051 "Step 5 prerequisite" section.
 
 # What stays unproven
 
 - Many real source addresses: loopback stands in for them; one Mac, no remote host, no packet loss.
-- A first-time member, or a phone that changed network, has no lane and waits for the pool.
+- What a public relay still cannot withstand: a many-source flood against a first-time member, a
+  phone on a new network, or a freshly restarted relay (the lane is empty until members connect;
+  follow-up: seed it from the saved member-addresses file); strangers on a carrier-NAT address that
+  once hosted a member (they share its lane); spoofing of known member addresses; a rogue member
+  rotating IPv6 /64s to evict others (least recently seen goes first); and no added capacity.
 - Spoofed-source packets were not sent; Retry is read from the source, not exercised.
-- A stranger behind the same NAT as a member shares the lane.
 - No `-race` run of the load tests (the race run covers the lane's unit test and the existing suites).

@@ -208,7 +208,7 @@ Everything is under `p2p` and is off until `enabled: true`. `ahto config` prints
 | `nat.port_map`, `nat.autonat`, `nat.hole_punching` | `true` | ask the router for a port, ask peers whether an address is reachable, connect through NAT |
 | `nat.relay_service` | `false` | relay for other members: `true` once AutoNAT says public, `always` at once; set it on a bootstrap node |
 | `nat.relay_client`, `nat.relay_limits.*` | off | reserve on and dial through the network's relays; size the relay for member sessions ([docs/p2p.md](p2p.md)) |
-| `limits.max_peers`, `limits.max_conns_per_ip` | `200`, `8` | how many connections the node keeps, and how many one source address may hold (QUIC counts them before the handshake; loopback is not limited). A source address a live member connected from also gets its own share of the inbound slots, see [docs/p2p.md](p2p.md) |
+| `limits.max_peers`, `limits.max_conns_per_ip` | `200`, `8` | how many connections the node keeps, and how many one source address may hold, and `limits.member_lane_sources` (`1024`, -1 off) how many member source addresses keep their own share (QUIC counts them before the handshake; loopback is not limited). A source address a current member connected from also gets its own share of the inbound slots, see [docs/p2p.md](p2p.md) |
 | `networks[].id` | | the network's name; its protocols start with `/ahto/<id>` |
 | `networks[].ca` | | the CA's public key; with it the network is a members network |
 | `networks[].admission` | `list`, or `members` with a `ca` | who is let in |

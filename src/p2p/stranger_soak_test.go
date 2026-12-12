@@ -174,7 +174,7 @@ func cpuSeconds() float64 {
 // of this test, so the numbers are the gateway's alone. It runs only with AHTO_STRANGER_SOAK=1
 // (about two minutes); AHTO_STRANGER_N sets how many strangers per case (default 500).
 // AHTO_STRANGER_HOST=<ip> listens on, dials and (QUIC) sends from that address instead of 127.0.0.1
-// (go-libp2p does not apply its per-IP limit to loopback). Study 0091 holds the numbers.
+// (go-libp2p does not apply its per-IP limit to loopback). Study 0096 holds the numbers.
 func TestStrangerLoad(t *testing.T) {
 	if os.Getenv("AHTO_STRANGER_SOAK") == "" {
 		t.Skip("set AHTO_STRANGER_SOAK=1")
@@ -365,6 +365,9 @@ func TestStrangerMembers(t *testing.T) {
 		if v, err := strconv.Atoi(os.Getenv("AHTO_STRANGER_PERIP")); err == nil && v > 0 {
 			s.Limits.MaxConnsPerIP = v // a stand-in for many source addresses: one source can fill the inbound slots
 		}
+		if os.Getenv("AHTO_STRANGER_LANE") == "off" {
+			s.Limits.MemberLaneSources = -1 // the "before": no member lane
+		}
 		s.Listen = []string{"/ip4/127.0.0.1/tcp/0", "/ip4/" + lan + "/tcp/0", "/ip4/127.0.0.1/udp/0/quic-v1", "/ip4/" + lan + "/udp/0/quic-v1"}
 	})
 	testwait.Eventually(t, "nat holds a reservation on the relay", m.reserved)
@@ -441,9 +444,14 @@ func TestStrangerMembers(t *testing.T) {
 			}
 		}},
 	}
+	pace, _ := time.ParseDuration(os.Getenv("AHTO_STRANGER_PACE")) // for members that dial from the LAN address
 	run := func(label string) {
 		for _, c := range cases {
-			ok, lat, lerr := trial(c.memberCase, tries, 8*time.Second, c.between)
+			between := c.between
+			if pace > 0 { // go-libp2p lets one source open 16 connections in a burst, then 1 every 5 s: pace to stay under it
+				between = func() { c.between(); time.Sleep(pace) }
+			}
+			ok, lat, lerr := trial(c.memberCase, tries, 8*time.Second, between)
 			t.Logf("MEMBER %-6s %-52s success %d/%d p50 %v p95 %v max %v", label, c.name, ok, tries, quant(lat, .5), quant(lat, .95), quant(lat, 1))
 			if lerr != nil {
 				t.Logf("  last error: %.2000v", lerr)

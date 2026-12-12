@@ -389,10 +389,14 @@ Three limits bound that, in the order they act:
    cannot spend another host's share. Loopback is not
    limited. `limits.max_conn_rate` is a separate limit that runs only for TCP.
 2. **A lane for members, by source address.** The peer ID is learned in the handshake, so nothing
-   before it says who is a member. The node therefore remembers the source address of every live
-   member's inbound connection (up to 1024 addresses, the oldest goes first; IPv4 per address,
-   IPv6 per /64; never a relayed or loopback address) and lets that address use go-libp2p's second
-   pool of slots when the first is full. A member who connected from an address before is let in
+   before it says who is a member. The node therefore remembers the source address of every current
+   member's inbound connection (`limits.member_lane_sources`, default 1024, -1 turns the lane off;
+   the address seen least recently goes first when the table is full; IPv4 per address, IPv6 per
+   /64; never a relayed or loopback address) and lets that address use go-libp2p's second pool of
+   slots when the first is full. The second pool has its own fixed size (`limits.max_peers` inbound
+   connections, 128 handshakes at once), not go-libp2p's memory-scaled default. An address stays
+   after its member disconnects, which is when it is needed, and goes when the log no longer
+   allows every member seen on it; a restart empties the lane until members connect again. A member who connected from an address before is let in
    from it while strangers from many addresses fill the general pool. A member on an address the node
    has not seen, such as a phone that changed network, waits for the general pool. A stranger on
    the same address (a shared NAT) shares the lane, under the same per-address cap.
@@ -401,7 +405,10 @@ Three limits bound that, in the order they act:
 
 What none of them does: tell a member from a stranger on an address the node has not seen. A load
 spread over enough addresses to fill the general pool (16 at the default cap) refuses a first-time
-member until the strangers time out. Measured numbers: study 0095.
+member, a phone on a new network and any member in the first seconds after a restart until the
+strangers time out. A stranger on an address that once hosted a member (a carrier NAT) shares that
+lane, and a member who rotates its IPv6 /64 can push others' addresses out of a full table. The
+lane adds no capacity. Measured numbers: study 0095.
 
 ### Relay settings
 
