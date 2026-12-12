@@ -2971,14 +2971,14 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"FinishJoin\x12\x1e.ahto.p2p.v1.FinishJoinRequest\x1a\x1f.ahto.p2p.v1.FinishJoinResponse\"1\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/p2p/networks:finish-join\x12\xa1\x01\n" +
 	"\fRevokeInvite\x12 .ahto.p2p.v1.RevokeInviteRequest\x1a!.ahto.p2p.v1.RevokeInviteResponse\"L\xc2\xf3\x18\x04\x10\x01\x18\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02::\x01*\"5/v1/p2p/networks/{network}/invites/{invite_id}:revoke\x12\x8a\x01\n" +
 	"\fLeaveNetwork\x12 .ahto.p2p.v1.LeaveNetworkRequest\x1a!.ahto.p2p.v1.LeaveNetworkResponse\"5\xc2\xf3\x18\x02\x10\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02%:\x01*\" /v1/p2p/networks/{network}:leave\x12t\n" +
-	"\fListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1f\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x90\x02\x01\x12t\n" +
-	"\aGetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\".\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x90\x02\x01\x12{\n" +
-	"\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"/\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x90\x02\x01\x12\x87\x01\n" +
+	"\fListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1f\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x90\x02\x01\x12t\n" +
+	"\aGetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\".\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x90\x02\x01\x12{\n" +
+	"\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"/\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x90\x02\x01\x12\x87\x01\n" +
 	"\n" +
 	"WatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\"6\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x98\x01\n" +
 	"\x10ListJoinRequests\x12$.ahto.p2p.v1.ListJoinRequestsRequest\x1a%.ahto.p2p.v1.ListJoinRequestsResponse\"7\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02*\x12(/v1/p2p/networks/{network}/join-requests\x90\x02\x01\x12\xa4\x01\n" +
 	"\x11WatchJoinRequests\x12%.ahto.p2p.v1.WatchJoinRequestsRequest\x1a&.ahto.p2p.v1.WatchJoinRequestsResponse\">\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x020\x12./v1/p2p/networks/{network}/join-requests/watch0\x01\x12\x83\x01\n" +
-	"\vListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x90\x02\x01\x12\x90\x01\n" +
+	"\vListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"1\xc8\xf3\x18\b\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x90\x02\x01\x12\x90\x01\n" +
 	"\vGetMemberAt\x12\x1f.ahto.p2p.v1.GetMemberAtRequest\x1a .ahto.p2p.v1.GetMemberAtResponse\">\xc8\xf3\x18\a\x82\xd3\xe4\x93\x021\x12//v1/p2p/networks/{network}/members/{peer_id}/at\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
 
 var (
