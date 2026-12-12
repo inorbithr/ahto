@@ -57,7 +57,7 @@ func TestServerDrainEndsWatchers(t *testing.T) {
 			t.Errorf("a stream on the retired node ended with %v", err)
 		}
 	}
-	if _, _, ok := srv.watching(a); ok {
+	if _, ok := srv.watching(a); ok {
 		t.Error("a stream registered on a node that is no longer in the list")
 	}
 	if _, err := srv.node("acme"); status.Code(err) != codes.NotFound {
@@ -110,9 +110,96 @@ func BenchmarkServerNode(b *testing.B) {
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			if _, err := srv.node("delta"); err != nil {
+			nd, err := srv.node("delta")
+			if err != nil {
 				b.Fatal(err)
 			}
+			nd.leave()
 		}
 	})
+}
+
+// A unary call that found its node before Reload retired it finishes against an open node:
+// Drain waits for it, and only then may the node be closed.
+func TestDrainWaitsForCallInFlight(t *testing.T) {
+	a := &Node{n: Network{ID: "acme"}}
+	srv := NewServer([]*Node{a}, nil)
+	nd, err := srv.node("acme") // the call holds the old list's node
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Swap(nil)
+	drained := make(chan struct{})
+	go func() { srv.Drain(a, DrainTimeout); close(drained) }()
+	select {
+	case <-drained:
+		t.Fatal("Drain returned while a call was still using the node")
+	case <-time.After(50 * time.Millisecond):
+	}
+	nd.leave() // the call returns
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		t.Fatal("Drain did not return after the call did")
+	}
+	if a.inflight.held() {
+		t.Error("the node is still held after every call returned")
+	}
+	if _, err := srv.node("acme"); status.Code(err) != codes.NotFound {
+		t.Errorf("the retired node was found: %v", err)
+	}
+}
+
+// A call that never returns holds Reload back no longer than DrainTimeout.
+func TestDrainGivesUpOnHungCall(t *testing.T) {
+	a := &Node{n: Network{ID: "acme"}}
+	srv := NewServer([]*Node{a}, nil)
+	if _, err := srv.node("acme"); err != nil { // never leaves
+		t.Fatal(err)
+	}
+	srv.Swap(nil)
+	start := time.Now()
+	srv.Drain(a, 200*time.Millisecond)
+	if d := time.Since(start); d < 150*time.Millisecond || d > time.Second {
+		t.Errorf("Drain took %v, want about 200ms", d)
+	}
+}
+
+// Calls racing Swap and Drain: a call that got a node holds it until it returns, so a node
+// is never retired while held (run with -race).
+func TestNodeHeldNeverRetired(t *testing.T) {
+	a, b := &Node{n: Network{ID: "acme"}}, &Node{n: Network{ID: "beta"}}
+	srv := NewServer([]*Node{a, b}, nil)
+	var closed atomic.Bool
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if nd, err := srv.node("beta"); err == nil {
+					if closed.Load() {
+						t.Error("a call holds a closed node")
+					}
+					nd.leave()
+				}
+			}
+		}()
+	}
+	for range 300 {
+		srv.Swap([]*Node{a})
+		srv.Drain(b, DrainTimeout)
+		closed.Store(true)
+		time.Sleep(50 * time.Microsecond) // the node is "closed" here
+		closed.Store(false)
+		srv.Swap([]*Node{a, b})
+	}
+	close(stop)
+	wg.Wait()
 }

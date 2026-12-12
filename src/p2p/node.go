@@ -49,17 +49,21 @@ type Node struct {
 	s Settings
 	// lg is the process logger when the node was made. Its goroutines log through it, never
 	// through the global, which a later logger.Setup replaces.
-	lg      zerolog.Logger
-	n       Network
-	h       host.Host
-	dht     *dht.IpfsDHT // the private DHT, nil when settings turn it off
-	g       *gater
-	sub     event.Subscription
-	done    chan struct{}
-	mu      sync.Mutex
-	walking sync.Map // peer.ID of each walkBack in flight: one per peer
-	reach   network.Reachability
-	boot    map[peer.ID]bool // bootstrap peers and whether the last dial answered
+	lg   zerolog.Logger
+	n    Network
+	h    host.Host
+	dht  *dht.IpfsDHT // the private DHT, nil when settings turn it off
+	g    *gater
+	sub  event.Subscription
+	done chan struct{}
+	// inflight counts the calls and streams that hold the node (Server.node), in stripes
+	// so that parallel requests do not share a cache line; Server.Drain waits for the sum
+	// to reach zero before the node is closed.
+	inflight inflight
+	mu       sync.Mutex
+	walking  sync.Map // peer.ID of each walkBack in flight: one per peer
+	reach    network.Reachability
+	boot     map[peer.ID]bool // bootstrap peers and whether the last dial answered
 
 	log    *Log          // the membership log, nil unless the network admits members
 	v2     *LogV2        // the v2 membership log the gater follows, nil before Follow; under mu

@@ -2,8 +2,10 @@ package p2p
 
 import (
 	"context"
+	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -21,11 +23,42 @@ const (
 	ReasonNodeRestarted = "node_restarted"
 )
 
-// DrainTimeout is how long Drain waits for the streams on a node it retires.
+// inflight is the holds on a node: stripes, one cache line each, so requests on many cores
+// do not contend on one counter. A hold adds to a random stripe and leaves the same one, so
+// every stripe is never negative and the sum is zero only when nothing is held.
+type inflight [256]struct {
+	n atomic.Int64
+	_ [120]byte
+}
+
+// held is a node a call holds: use it as the *Node and defer leave.
+type held struct {
+	*Node
+	i uint32
+}
+
+func (h held) leave() { h.inflight[h.i].n.Add(-1) }
+
+func (f *inflight) add() uint32 {
+	i := rand.Uint32() % uint32(len(f)) //nolint:gosec // a stripe pick, not a secret; per-thread generator: no lock, no allocation
+	f[i].n.Add(1)
+	return i
+}
+
+func (f *inflight) held() bool {
+	for i := range f {
+		if f[i].n.Load() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// DrainTimeout is how long Drain waits for the calls and streams on a node it retires.
 const DrainTimeout = 5 * time.Second
 
 // reloader is what a reload shares: one mutex for Reload and the settings save of the
-// calls that start a network, and the open streams per node.
+// calls that start a network, and the stream signal per node.
 type reloader struct {
 	mu sync.Mutex // Reload, and read-change-write-Reload of a saving call
 	fn func(context.Context) error
@@ -34,10 +67,10 @@ type reloader struct {
 	watched map[*Node]*watchers
 }
 
-// watchers are the streams open on one node.
+// watchers are the streams open on one node; they end when gone closes. Drain counts them
+// with the calls in flight (Node.inflight), not here.
 type watchers struct {
 	gone chan struct{} // closed when the node is retired
-	wg   sync.WaitGroup
 }
 
 // WithReload sets the function that makes the running nodes match the saved settings, and
@@ -54,7 +87,8 @@ func (s *Server) Nodes() []*Node {
 }
 
 // Swap makes next the running nodes, in one step. The caller closes a node it took out
-// with Drain then Close: a reader that loaded the old slice may still hold it.
+// with Drain then Close: a call that found the node before the swap holds it (s.node) and
+// Drain waits for it to return.
 func (s *Server) Swap(next []*Node) { s.nodes.Store(&next) }
 
 // Reload runs the reload function under the mutex; its failure is FAILED_PRECONDITION
@@ -96,11 +130,11 @@ func (s *Server) Reconfigure(ctx context.Context, change func() (id string, err 
 // watching registers a stream on nd. ok is false when nd is no longer a running node
 // (it was swapped out): the stream must end with node_restarted. gone closes when Drain
 // retires nd.
-func (s *Server) watching(nd *Node) (gone <-chan struct{}, release func(), ok bool) {
+func (s *Server) watching(nd *Node) (gone <-chan struct{}, ok bool) {
 	s.rl.wmu.Lock()
 	defer s.rl.wmu.Unlock()
 	if !slices.Contains(s.Nodes(), nd) {
-		return nil, nil, false
+		return nil, false
 	}
 	if s.rl.watched == nil {
 		s.rl.watched = map[*Node]*watchers{}
@@ -110,28 +144,32 @@ func (s *Server) watching(nd *Node) (gone <-chan struct{}, release func(), ok bo
 		w = &watchers{gone: make(chan struct{})}
 		s.rl.watched[nd] = w
 	}
-	w.wg.Add(1)
-	return w.gone, w.wg.Done, true
+	return w.gone, true
 }
 
-// Drain ends the streams on nd, which Swap took out, and waits up to max for them to
-// return. Then nd may be closed.
+// Drain ends the streams on nd, which Swap took out, and waits up to max for every call
+// and stream that holds it (s.node) to return. Then nd may be closed.
 func (s *Server) Drain(nd *Node, max time.Duration) {
 	s.rl.wmu.Lock()
 	w := s.rl.watched[nd]
 	delete(s.rl.watched, nd)
 	s.rl.wmu.Unlock()
-	if w == nil {
+	if w != nil {
+		close(w.gone)
+	}
+	if !nd.inflight.held() {
 		return
 	}
-	close(w.gone)
-	done := make(chan struct{})
-	go func() { w.wg.Wait(); close(done) }()
 	t := time.NewTimer(max)
 	defer t.Stop()
-	select {
-	case <-done:
-	case <-t.C:
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for nd.inflight.held() {
+		select {
+		case <-t.C:
+			return
+		case <-poll.C:
+		}
 	}
 }
 

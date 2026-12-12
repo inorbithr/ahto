@@ -162,6 +162,7 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 	}
 	// The running node takes the new entry in at once, as it does on SIGHUP.
 	if nd, err := s.node(req.GetNetwork()); err == nil {
+		defer nd.leave()
 		if _, err := nd.ReloadLog(); err != nil {
 			return nil, status.Errorf(codes.Internal, "admitted, but the node could not read its log: %v", err)
 		}
@@ -181,7 +182,8 @@ func (s *Server) PublishLog(ctx context.Context, req *p2pv1.PublishLogRequest) (
 	// running node and falls back to the bootstrap peers).
 	if len(req.GetTo()) == 0 {
 		if nd, err := s.node(req.GetNetwork()); err == nil {
-			req = &p2pv1.PublishLogRequest{Network: req.GetNetwork(), To: peerTargets(nd)}
+			req = &p2pv1.PublishLogRequest{Network: req.GetNetwork(), To: peerTargets(nd.Node)}
+			nd.leave()
 		}
 	}
 	res, err := s.ops.Publish(ctx, req)
@@ -253,7 +255,12 @@ func (s *Server) ListNetworks(ctx context.Context, _ *p2pv1.ListNetworksRequest)
 	nodes := s.Nodes()
 	out := make([]*p2pv1.Network, 0, len(nodes))
 	for _, nd := range nodes {
-		st := nd.Self()
+		h, ok := s.hold(nd)
+		if !ok { // swapped out since the list was read
+			continue
+		}
+		st := h.Self()
+		h.leave()
 		shares := s.shares.List(st.Network)
 		ps := make([]*p2pv1.Share, len(shares))
 		for i, sh := range shares {
@@ -324,6 +331,7 @@ func (s *Server) Fingerprint(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer nd.leave()
 	fp := nd.Self().Fingerprint
 	if fp == "" {
 		return "", status.Error(codes.FailedPrecondition, "the network has no membership log")
@@ -337,6 +345,7 @@ func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.G
 	if err != nil {
 		return nil, err
 	}
+	defer nd.leave()
 	st := nd.Self()
 	boot := make([]*p2pv1.Bootstrap, 0, len(st.Bootstrap))
 	for id, up := range st.Bootstrap {
@@ -363,7 +372,8 @@ func (s *Server) ListPeers(_ context.Context, req *p2pv1.ListPeersRequest) (*p2p
 	if err != nil {
 		return nil, err
 	}
-	return &p2pv1.ListPeersResponse{Peers: peerList(nd)}, nil
+	defer nd.leave()
+	return &p2pv1.ListPeersResponse{Peers: peerList(nd.Node)}, nil
 }
 
 // peerList is the peers nd is connected to, as the service reports them.
@@ -390,11 +400,11 @@ func (s *Server) WatchPeers(req *p2pv1.WatchPeersRequest, stream grpc.ServerStre
 	if err != nil {
 		return err
 	}
-	gone, release, ok := s.watching(nd)
+	defer nd.leave()
+	gone, ok := s.watching(nd.Node)
 	if !ok {
 		return nodeRestarted()
 	}
-	defer release()
 	ctx := stream.Context()
 	every := s.WatchEvery
 	if every <= 0 {
@@ -404,7 +414,7 @@ func (s *Server) WatchPeers(req *p2pv1.WatchPeersRequest, stream grpc.ServerStre
 	defer tick.Stop()
 	var last *p2pv1.WatchPeersResponse
 	for {
-		msg := &p2pv1.WatchPeersResponse{Peers: peerList(nd)}
+		msg := &p2pv1.WatchPeersResponse{Peers: peerList(nd.Node)}
 		if last == nil || !samePeers(last, msg) {
 			if err := stream.Send(msg); err != nil {
 				return err
@@ -438,6 +448,7 @@ func (s *Server) ListMembers(_ context.Context, req *p2pv1.ListMembersRequest) (
 	if err != nil {
 		return nil, err
 	}
+	defer nd.leave()
 	out := []*p2pv1.Member{}
 	if l := nd.Log(); l != nil {
 		up := map[string]bool{}
@@ -466,6 +477,7 @@ func (s *Server) GetMemberAt(_ context.Context, req *p2pv1.GetMemberAtRequest) (
 	if err != nil {
 		return nil, err
 	}
+	defer nd.leave()
 	id, err := peer.Decode(req.GetPeerId())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
@@ -503,17 +515,46 @@ func (s *Server) GetMemberAt(_ context.Context, req *p2pv1.GetMemberAtRequest) (
 }
 
 // node is the node of network id: INVALID_ARGUMENT for an empty id, NOT_FOUND for one this
-// process does not run.
-func (s *Server) node(id string) (*Node, error) {
+// process does not run. The node is held: the caller defers h.leave(), and Drain waits for
+// it before a retired node is closed. One atomic load of the list, one add to a stripe of
+// the node's counter, and a second load that proves no Swap ran in between (else the add
+// is undone and the lookup repeats), so Drain, which starts after its Swap, cannot miss the
+// call. No lock, no allocation.
+func (s *Server) node(id string) (held, error) {
 	if id == "" {
-		return nil, status.Error(codes.InvalidArgument, "network is required")
+		return held{}, status.Error(codes.InvalidArgument, "network is required")
 	}
-	for _, nd := range s.Nodes() {
-		if nd.n.ID == id {
-			return nd, nil
+	for {
+		p := s.nodes.Load()
+		var found *Node
+		if p != nil {
+			for _, nd := range *p {
+				if nd.n.ID == id {
+					found = nd
+					break
+				}
+			}
 		}
+		if found == nil {
+			return held{}, status.Errorf(codes.NotFound, "this node is not in network %q", id)
+		}
+		i := found.inflight.add()
+		if s.nodes.Load() == p {
+			return held{found, i}, nil
+		}
+		held{found, i}.leave() // a Swap ran: look again
 	}
-	return nil, status.Errorf(codes.NotFound, "this node is not in network %q", id)
+}
+
+// hold takes the hold on nd, a node from Nodes(), and reports false when nd is no longer
+// running (then nothing is held).
+func (s *Server) hold(nd *Node) (held, bool) {
+	h := held{nd, nd.inflight.add()}
+	if slices.Contains(s.Nodes(), nd) {
+		return h, true
+	}
+	h.leave()
+	return held{}, false
 }
 
 func addrStrings(as []ma.Multiaddr) []string {
