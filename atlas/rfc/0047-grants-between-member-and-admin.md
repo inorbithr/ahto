@@ -1207,6 +1207,27 @@ nothing (PermissionDenied) when the mask names `repository_id` with an empty one
 network-wide writer may clear; a non-empty one is pinned to the resolved id by the same helper as
 AddTask's (`pinRepository`). Tests: `TestScopedUpdateTaskRepositoryID`.
 
+## 2026-12-12: `phone.link` for the PhoneLinkService calls (issue #1580)
+
+Asked: let the terminal app on the owner's machine carry the phone link under sign-in without
+being the owner (owner decision on #1580, 2026-12-12: a narrow grant and a preset; pairing
+through a local-owner helper is a separate part).
+
+Decided: a grant `phone.link` (bit `1<<6`, `NEED_PHONE_LINK = 9`), a write grant row: met by its
+bit or `network.admin`, an allowed state change journaled, rechecked on a long-lived `WatchLink`
+stream like the other write grants, hidden from `tools/list` for a caller without it. It is
+network-wide, as `network.read` is (no per-network scope: the grant bits are per person, not per
+network). Preset `phone` = `read` + `phone.link`. `ParseAgentGrants` refuses only
+`network.admin`, so an agent credential may hold it. Nothing in `P2PService` declares it.
+
+| Grant | Meets |
+| --- | --- |
+| `phone.link` | `PublishItems`, `WatchLink`, `PublishDetail`, `ResolveAnswer`, `ListPhones` (RFC 0052) |
+
+Built: `src/internal/grants` row and bit, `src/identity` (`RolePhoneLink`, preset), the options
+and phonelink protos with regenerated SDKs, `docs/identity.md`, `docs/mcp.md`, `docs/grants.md`,
+the `--grants` help. Tests: `TestPhoneLinkGrant`, `TestEveryRpcAuthorize`, `TestParseAgentGrants`.
+
 ## 2026-12-12: `network.read` for the four P2P listing calls
 
 Asked: let a credential list a node's networks, self, peers and members without

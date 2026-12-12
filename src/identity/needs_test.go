@@ -35,6 +35,8 @@ func TestEveryRpcAuthorize(t *testing.T) {
 		{"read and runs", nil, RoleMember | RoleRunsDispatch},
 		{"network read", nil, RoleMember | RoleNetworkRead},
 		{"network read only", nil, RoleNetworkRead},
+		{"phone link", nil, RoleMember | RolePhoneLink},
+		{"phone link only", nil, RolePhoneLink},
 		{"admin", nil, RoleAdmin},
 	}
 	for i := range people {
@@ -63,6 +65,8 @@ func TestEveryRpcAuthorize(t *testing.T) {
 				want = p.roles&RoleTasksWrite != 0 || want
 			case optionsv1.Need_NEED_SOURCE_WRITE:
 				want = p.roles&RoleSourceWrite != 0 || want
+			case optionsv1.Need_NEED_PHONE_LINK:
+				want = p.roles&RolePhoneLink != 0 || want
 			case optionsv1.Need_NEED_NETWORK_READ:
 				want = p.roles&RoleNetworkRead != 0 || want
 			case optionsv1.Need_NEED_RUNS_DISPATCH:
