@@ -1242,4 +1242,7 @@ through a local-owner helper. The helper is designed in RFC 0052, "The local-own
 pairing calls": the app asks on the local socket, the owner approves in a signed-in session, the
 gateway runs the calls under a short lease that can never admit, raise a role or read a key. No
 grant is added for it: the lease is not a credential in the log. Status: proposed, nothing built.
+Revised the same day after an independent security review: the owner types the phone's digits to
+admit, approval needs an exact own-origin check and a single-use token, and a cross-origin write
+read of the current code is recorded there (study 0083).
 

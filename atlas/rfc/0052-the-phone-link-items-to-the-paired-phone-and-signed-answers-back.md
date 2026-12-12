@@ -581,7 +581,8 @@ loopback call reaches the service) and passes with the fix; a loopback-only gate
 ## The local-owner helper for the pairing calls (issue #1580, 2026-12-12)
 
 Status: proposed. Design only; no code until the owner answers the questions below and an
-independent security read of this section passes. Part A of the owner's decision (a narrow
+independent security read of this section passes (the first read, 2026-12-12, held it; this text
+answers it, see study 0083). Part A of the owner's decision (a narrow
 `phone.link` grant for the five `PhoneLinkService` methods) is a separate, smaller change;
 RFC 0047 holds the grant model and cross-refers here (its section of 2026-12-12).
 
@@ -631,8 +632,11 @@ Anything the same OS user can read is readable by every process of that user: th
 the node key (`owner`), the agent credentials, a session file. So no file and no loopback
 socket proves "the owner" against a malicious local process or an agent that was handed the
 user's rights. The only things such a process cannot do are things that need a human act on a
-surface it cannot drive: a Touch ID or passkey prompt, or a click in the owner's signed-in
-browser session. The design therefore does not try to authenticate the app. It lets a local
+surface it cannot drive: a Touch ID or passkey prompt, a screen only the owner sees (the phone's
+digits), or a click in the owner's signed-in browser session (which another page on the same
+host can forge today, see "What exists today for a cross-origin write"). Other macOS users on
+the same Mac reach loopback too; the lease and the token are tied to the app's bearer hash and to
+the owner's session, not to the user name, so they do not widen that. The design therefore does not try to authenticate the app. It lets a local
 caller ask, and the owner approve, with the approval bounded and visible.
 
 ### The options, weighed
@@ -647,40 +651,158 @@ caller ask, and the owner approve, with the approval bounded and visible.
 | One-time code the owner confirms in the UI | a human with the owner's session saw this exact request and typed or clicked | file a request (a prompt the owner declines); it cannot approve | recommended base |
 | Passkey or Touch ID confirmation per admit | a human present at the Mac, per irreversible act | nothing without the finger; at worst a misleading prompt | recommended for admit |
 
-### Recommendation: the app asks, the owner approves, the gateway acts
+### Recommendation: the app asks, the owner approves and types, the gateway acts
 
-The terminal app never receives an admin credential. It holds a pairing lease the owner
-approved. One new surface, in `src/identity` beside the one-time code, serves it.
+Revised 2026-12-12 after an independent security review (below). The terminal app never
+receives an admin credential. It holds a pairing lease the owner approved. One new surface, in
+`src/identity` beside the one-time code, serves it. Its rules, in the order the review fixed them:
 
-1. **Ask.** The app calls `RequestPairing{network}` on the loopback gateway. It is allowed only
-   when `Caller.LocalSocket()` (as `CreateOneTimeCode`, `authorize.go:97-99`), carries the app's
-   own secret hash (fresh 256 bits it keeps in memory), and the setting is on. The gateway keeps
-   one pending request, with a client label (the User-Agent, shown as untrusted text), the
-   network, and a 10 minute life (the QR life of `ui --phone`, `phoneInviteTTL`). A second
-   request while one is pending is refused (`already_pending`), so a hostile process cannot
-   flood the owner.
-2. **Approve.** The owner's signed-in UI session (a person holding `network.admin`) sees "The
-   terminal app wants to pair a phone to network X for 10 minutes" and approves with
-   `ApprovePairing` (declared `NEED_ADMIN`, so default-deny as every rpc). No agent credential
-   can call it. The CLI with the node key is deliberately not an approval path: the key is a
-   file the same user, and any agent, can read. A UI session that has gone idle needs the
-   existing reauth first (`errReauth`, `authorize.go:32,127`). Approval mints the lease.
-3. **The lease** is bound to the app's secret hash, one network, 10 minutes, memory only (a
-   restart or sign-out of the approver ends it), and covers exactly four calls, the request
-   fields pinned by the gateway after the check (`pin`, `authorize.go:549`):
-   `CreateInvite` (network pinned, ttl capped at the lease life, at most 3 invites, the invite
-   id remembered as the lease's own), `ListJoinRequests` and `WatchJoinRequests` (network
-   pinned, only requests whose invite id the lease made), `RevokeInvite` (only an invite id the
-   lease made).
-4. **Admit is a separate human act, per admit.** The lease does not carry `AdmitMember`. The app
-   calls `RequestAdmit{peer_id, invite_id, signing_key}`; the gateway finds the pending join
-   request itself (`service.go:222`, which refuses a changed key `:229`) and shows the owner
-   its name, device kind and compare code, the six digits the owner compares with the phone's
-   screen (RFC 0051 section 7). The owner confirms in the UI; with a passkey it is a Touch ID
-   assertion (RFC 0050 step 5, "Passkey assertion check", not built; until it is, a live
-   session plus the explicit click, with the limit stated in the questions). On confirm the
-   gateway itself runs `AdmitMember` with the role fixed, the invite and key it read from the
-   request, and `expires` as set by the owner; the app learns only ok. One confirm, one admit.
+1. **Ask, and show who asks.** The app calls `RequestPairing{network}` on the loopback gateway.
+   It is allowed only when `Caller.LocalSocket()` (as `CreateOneTimeCode`,
+   `authorize.go:97-99`), the setting is on, and the call carries the hash of a bearer the app
+   made (fresh 256 bits it keeps in memory; the bearer is the secret, only its hash is kept in
+   memory and never journaled). The answer carries a **device-flow code**: a short code (eight characters, no
+   look-alikes, from the gateway's random source) that the app prints **in its own window**. The
+   approve screen shows the same code and the owner approves only the request whose code matches
+   what the app shows. The User-Agent is no longer the proof of who asks: any process of the same
+   user can set it, so the screen shows it as untrusted text beside the code, never instead of it.
+   One request may be pending (`already_pending` otherwise), life 10 minutes (`phoneInviteTTL`).
+   **A deny starts a cooldown** (60 seconds, doubling to 10 minutes after repeated denies, reset
+   by an approve or by sign-out): a process that is denied cannot re-ask in a loop, and a rogue
+   request filed first can be told apart by its code and denied without costing the real app more
+   than the cooldown. The pending request holds one slot, but the owner sees the code first: the
+   real app's request is the one whose code is on the owner's own screen. Rogue request filed
+   first, real app gets `already_pending`: the app says so in its own window, the owner denies
+   the one whose code the app does not show, and the app asks again after the cooldown. The lease
+   holder holds the invite and the fingerprint, so who got the lease matters; this is the step
+   that decides it.
+2. **Approve, with an exact origin and a single-use token.** `ApprovePairing` is declared
+   `NEED_ADMIN` (default-deny as every rpc), so no agent credential can call it, and the CLI
+   with the node key is deliberately not an approval path. A session cookie is not enough on its
+   own (finding below: today a page on any other localhost port can send a write with the
+   cookie). So `ApprovePairing` and the admit confirm (step 4) both need:
+   - **an exact own-origin check** done in the gateway: the `Origin` header must be present and
+     equal the scheme, host and port of this request (`OwnOrigin`, `config.go:415`, as the
+     WebSocket upgrade already requires at `http.go:90`), and a request with `Sec-Fetch-Site`
+     other than `same-origin` is refused. `LoopbackOrigin` (`config.go:407`) is not enough: it
+     accepts any loopback port;
+   - **a single-use server-side token** the UI fetches in a read the page's own origin can see
+     (`GetApprovalToken`, answer readable only by the own origin, no CORS headers). The token
+     names the stored request (pending request id and its code, or the admit's request id), lives
+     60 seconds, is spent on first use whether it succeeds or not, and a journal line names the request id, never the token.
+   - **the server executes what it stored for the token**, never what the POST body says: the
+     body carries the token and, for an admit, the typed digits; the network, the role, the
+     peer, the invite id, the key id and the lease's limits all come from the stored request.
+   A UI session that has gone idle needs the existing reauth first (`errReauth`,
+   `authorize.go:32,127`). Approval mints the lease.
+3. **The lease** is bound to the hash of the app's bearer, one network, 10 minutes, memory only,
+   and covers exactly four calls. Enforcement is in the gateway after the check, so a request
+   field the app sends is overwritten or refused, never trusted:
+   - `CreateInvite`: `network` pinned (`pin`, `authorize.go:549`), `ttl_seconds` capped at the
+     lease's remaining life, and **`bootstrap` pinned to empty** (`p2p.proto:424`: empty is the
+     network's own; a lease holder must not name a peer the invite would point the phone at),
+     at most 3 invites, the invite id remembered as the lease's own. `pin` rewrites request
+     fields only (`authorize.go:549-555`: string fields, not lists), so `bootstrap` is cleared
+     by a small new helper beside it, with the same test.
+   - `ListJoinRequests` and `WatchJoinRequests`: `pin` cannot filter an answer, so the helper
+     adds **response filtering**: only rows whose invite id the lease made (`joinservice.go:27,40`
+     return every row today), and **`compare_code` blanked in every row** (see step 4). The
+     filter sits where the answer leaves the gateway, in the same place for the unary and the
+     stream, and a stream that cannot be filtered is refused.
+   - `RevokeInvite`: only an invite id the lease made.
+   The lease check, the admit confirm and `pair.off` run under the **same reload mutex** as
+   `RevokeInvite` (`service.go:268`), so a Reload cannot interleave with a lease check or an
+   admit; a lease lookup in `Authorize` itself is **lock-free** (`Authorize` must not lock or
+   allocate: an atomic pointer to an immutable lease table, swapped whole on approve, expire and
+   off). Ending the lease on **sign-out has no hook today** (`SignOut`, `sessions.go:87`, ends
+   the session and tells nobody): the code PR adds one hook there, and until it is built the
+   lease ends at its 10 minutes or at `pair.off` only, which the code PR states and tests.
+   **What survives:** leases are memory only, so a restart ends them; a signed invite does not
+   end with a restart (the revoked set is a file beside the log, but an unrevoked invite is
+   valid until its own expiry). On start the gateway therefore revokes every invite it recorded
+   as a lease's own (the ids are kept in the same file as revokes), so an unscanned QR does not
+   outlive the lease it was made under. After the lease has expired `RequestAdmit` is refused
+   (`lease_expired`): the join request may still sit in the table, but an admit needs a lease
+   to start it, so the app asks again and the owner approves again.
+4. **Admit is a separate human act, per admit, and the owner types the digits.** The lease does
+   not carry `AdmitMember`. Session plus a click is not enough: the lease holder has the invite,
+   so it can be the joiner itself, under any name (`name` is untrusted, `p2p.proto:645`), and a
+   click would admit it. What the owner can see and the app cannot is the phone's screen. So:
+   - The app calls `RequestAdmit{peer_id, invite_id, signing_key}`. The gateway **refuses when
+     no pending join request exists** for that peer and invite. (Today `AdmitMember` accepts an
+     admit that matches no request, as a human act, `service.go:217,235`. That stays for a
+     person with `network.admin`; the helper path never reaches it.)
+   - The confirm screen shows: network name and id, peer id, `key_id`, device kind, the name as
+     escaped untrusted text, the fixed role, the invite's expiry, the lease's device-flow code,
+     and the request's age. It shows **no compare code**, and `ListJoinRequests` withholds it
+     from the app (step 3), so the app cannot read it and have the owner "confirm" what it knows.
+   - The owner **types the six digits shown on the phone** into the screen. The gateway compares
+     them in constant time with the code it holds. A wrong entry counts against three tries for
+     that request, then the request is dropped and the lease ends.
+   - **The confirm is bound** to the peer id, the invite id, the `key_id` and the code, all
+     stored with the request when the screen is drawn, and **re-checked at execute time**: a
+     same-peer re-send replaces the request in the table (`pairing.go:296-310`: "the same peer
+     sending again replaces its own earlier request"), so a request that changed between the
+     screen and the confirm (other name, key or code, or gone) makes the confirm fail with
+     `request_changed` and the owner starts again.
+   - Execution goes through `Server.AdmitMember` (`service.go:205`), never `ops.Admit`
+     directly: that is the only place that checks the revoked set, the changed signing key and
+     the one-admit-per-request rule (`service.go:215-253`) and reloads the running node. The
+     role is fixed, the invite and key come from the stored request, `expires` is the owner's
+     (RFC 0050 step 5 will add a passkey assertion; until it is built the typed digits, an
+     exact origin and a live session are the proof, and the limit is stated: a human who
+     controls the owner's signed-in browser and the phone's screen). The app learns only ok.
+     One confirm, one admit.
+   - **`grant_key` and `grant_ttl_seconds`** (`p2p.proto:475,516,518`) belong to `AdmitMember`
+     for a pre-shared-key network. The helper never takes them from the app: a network with a
+     pre-shared key is refused by `RequestAdmit` in the first version (`unsupported`), a
+     network without one has nothing to seal, and `grant_ttl_seconds` is the owner's field on
+     the confirm screen if it is ever enabled.
+
+### Rejected alternative: session plus an explicit click
+
+The earlier draft let the owner confirm an admit with a click in a signed-in session. Rejected
+by the 2026-12-12 review: a click proves a signed-in browser saw the request, not that the
+request is the owner's phone. The lease holder holds the invite and its fingerprint and can
+join its own device with any name, so the click admits an attacker whose request looks right;
+a forged click from another localhost page (finding below) does the same with no human at all.
+Typing the digits only the phone shows closes both. The cost is one more step for the owner;
+the owner is asked to choose (question 2), and this section stays proposed until it does.
+
+### What exists today for a cross-origin write (CORS, read 2026-12-12 on origin/main 3d4a71a6)
+
+Checked because the review did not. Read, not run live.
+
+- **No CORS anywhere.** `Access-Control` and `OPTIONS` appear in no file of `src/protocol`
+  (grep, 2026-12-12). No response sets `Access-Control-Allow-*`, and nothing answers a
+  preflight: an `OPTIONS` falls to the router (`http.go:255-265`) and gets 404 or 405 with no
+  allow headers. So a page on another origin cannot read any HTTP answer, and a request that
+  needs a preflight (`PUT`, `PATCH`, `DELETE`, a JSON content type, or a custom header such as
+  the session header) is not sent.
+- **A "simple" request needs no preflight, and is sent.** A cross-origin `POST` whose content
+  type is `text/plain` (or a form type) goes out without a preflight and with cookies. The
+  gateway does not ask for a JSON content type: the REST path reads the body whatever it is
+  (`http.go:277`) and binds it as JSON (`transcode/bind.go:78-94`); JSON-RPC and MCP take any
+  body that is valid JSON (`jsonrpc.go:70-80`). So `fetch(url, {method: "POST", body: json,
+  credentials: "include", mode: "no-cors"})` from a page works as a write.
+- **The cookie goes with it.** The session cookie is `SameSite=Strict` (`principal.go:177`), but
+  "site" ignores the port: a page at `http://localhost:3000` is same-site with the gateway at
+  `http://localhost:8080`, so the browser sends the cookie. (`127.0.0.1` against `localhost` is
+  cross-site and is held back; the same host name on another port is not.)
+- **The guard lets it through.** `LoopbackOrigin` accepts any loopback origin
+  (`config.go:407`; use at `http.go:86`), the socket peer and Host are loopback, so the request
+  is `SocketLocal`. `OwnOrigin` is applied to WebSocket upgrades only (`http.go:90`). No
+  session-authenticated call checks `Origin` (`identity` reads it only for passkeys:
+  `service.go:275,349`, `webauthn.go:226`).
+- **Result:** the answer cannot be read, the write happens. That is a hole in the current code,
+  not only in the future helper: while an owner is signed in on a loopback gateway, any page the
+  owner's browser has open on another localhost port (a dev server, a local tool, a page that
+  asks the browser to call a localhost address) can send a state-changing call, including
+  `AdmitMember`, as the owner. It needs a loopback gateway with sign-in on, a signed-in
+  browser, a hostile page on a loopback port, and the caller knowing the request shape. It is
+  filed as its own issue and fix (the same exact-own-origin rule on every session-authenticated
+  write and a required JSON content type), not left to the helper; the helper's rules in step 2
+  are the part of it this design owns.
 
 ### What the helper can never do
 
@@ -699,7 +821,12 @@ Enforced in the gateway, not in the app, each with a test in the code PR:
   may revoke its own invites only (recommended).
 - Never change settings, never turn itself on, never extend or renew its own lease, never
   approve its own request (`ApprovePairing` is admin).
-- Never admit without a fresh owner confirm for that exact peer, invite and key.
+- Never admit without a fresh owner confirm for that exact peer, invite, key id and code, with the
+  six digits typed by the owner, re-checked at execute time (step 4), and never through
+  `ops.Admit` directly: only `Server.AdmitMember`.
+- Never read the compare code (withheld from `ListJoinRequests` and `WatchJoinRequests`), and
+  never see an invite that is not its own.
+- Never name a bootstrap peer in an invite, and never take `grant_key` or `grant_ttl_seconds`.
 - Never reach an rpc outside the list; every other call on a lease is `PermissionDenied` and
   journaled as `call.denied`.
 
@@ -715,13 +842,24 @@ fingerprint, the app's secret or its hash, the join name, the compare code, a si
 anything the app sends to the phone (items, answers, terminal content: those never pass this
 helper). Reads (`ListJoinRequests`) are journaled as `pair.call` with a count, never the rows.
 Refusals (wrong secret, expired lease, an rpc outside the list, a second pending request) are
-journaled, rate limited by the journal's own limit (`journalRate`).
+journaled, but **capped per lease**: at most 20 refusal lines per lease (and per pending request
+before there is a lease), then one `pair.refusals_capped` line with the count and nothing more
+until the lease ends; a request that arrives from the app side with no lease is counted in memory
+and journaled at most once a minute. The reason: the journal writes at most `journalRate` = 100
+events a second and past it only counts (`journal.go:28-30,154-157`, an `audit.suppressed` line
+after), so an app flooding refusals could push the owner's own `pair.approve` and `pair.admit`
+lines into the suppressed count. **Owner-side events are exempt from suppression**: `pair.approve`,
+`pair.deny`, `pair.admit` and `pair.off` are written even past the rate (the code PR adds a
+class to `journal.note`, `journal.go:140`, that skips the `dropped++` branch, bounded because
+only a signed-in owner session can raise them and each costs a confirm), and the test floods
+refusals past 100 a second and then asserts the approve and admit lines are in the chain.
 
 ### Switched off
 
-Setting `p2p.phone.pairing_helper` (env `AHTO_P2P_PHONE_PAIRING_HELPER`), a child of
+Setting `p2p.pairing_helper` (env `AHTO_P2P_PAIRING_HELPER`; the earlier name
+`p2p.phone.pairing_helper` said phone, but the helper also covers a Mac that joins), beside
 `p2p.phone` (`src/p2p/settings.go:62`), default off: the RFC rule is that every step ships off, and
-it turns on only when `p2p.phone.enabled` is on too. Off means `RequestPairing` answers
+it turns on only when `p2p.enabled` is on too. Off means `RequestPairing` answers
 `Unimplemented` and nothing is stored. Turned off on a running gateway (a Reload): every pending
 request and lease ends at once, and every invite the helper made is revoked by the gateway
 itself (`RevokeInvite`'s file, written before the call answers), so an unscanned QR is dead.
@@ -737,13 +875,16 @@ independent: two optional request fields (`name`, `device_kind`) and the gateway
 `Announce` when the joined network's node starts (the network starts at the next restart,
 `p2p.proto` `JoinNetwork` comment, so the announce waits for it). The helper does not depend on
 it: for a phone the join already carries all three. Until it is built, `RequestAdmit` for a
-Mac shows peer id and invite id only, and the confirm says so.
+Mac is refused (`unsupported`): there is no phone screen and no compare code to type, so the
+strict flow has nothing to check. A Mac is admitted by a person with `network.admin`, as today.
 
 ### Open questions for the owner
 
 1. Approve in the web UI only (recommended), or also a Touch ID prompt in a small native helper?
-2. Is a live signed-in session plus an explicit click enough for admit until RFC 0050 step 5
-   (passkey assertion) exists, or hold admit until it does? (recommended: enough, stated)
+2. Admit by the strict flow, the owner typing the six digits shown on the phone (recommended,
+   this design), or by a click in a signed-in session (rejected by the review: the lease holder
+   can be its own joiner and a click admits it; a forged click from another localhost page does
+   the same)?
 3. Role the phone is admitted as: `client` (recommended, least) or `member`?
 4. May the helper revoke the invites it made (recommended), or none?
 5. Default off until reviewed and live-proved (recommended), then on with `p2p.phone.enabled`?
@@ -822,3 +963,4 @@ Pending the owner's answers at the top. Nothing is built.
   in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
   phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.
 - 2026-12-12: design of the local-owner helper for the pairing calls added (issue #1580, proposed; study 0083). Design only.
+- 2026-12-12: revised after the independent security review (HOLD): device-flow code and deny cooldown, exact own-origin check and single-use token for approve and admit, typed six digits for admit through `Server.AdmitMember`, refusal cap and journal exemption for owner events, the other review items, and a CORS read of the current code (a simple cross-origin POST with the session cookie from another localhost port is accepted today).
