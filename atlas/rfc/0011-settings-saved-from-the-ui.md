@@ -295,7 +295,33 @@ Built: that, a unit test for it, and the probe test now asserts 2 s. `-race -cou
   name only, never an address, and answers no header value. No change to `SettingsService`.
 - 2026-12-09: the MCP Test and the agent run answer at the context bound; the SDK's 5 s cancel wait runs detached (note above, #1363).
 - 2026-12-09: `mcpCall` answers at its bound too; `openTools` and `mcpCall` share `safego.Bounded` (#1376).
+- 2026-12-12: `.env.example` rewritten and tested (docs/env-example).
 
 ## Update 2026-12-09: UpdateSettings needs a known caller (#1372)
 
 With sign-in off, `protocol.allow_remote` on and no write token, the write gate is off, so UpdateSettings let an anonymous remote caller save settings. It now calls the same caller check as RestartGateway (`writeCaller`, `Options.Caller`): an admin with sign-in on; with sign-in off the gateway's loopback metadata or the write token. Forged `ahto-loopback`, `ahto-person` and `ahto-surface` from a remote caller do not pass. Details and proof: ADR 0069.
+
+## Update 2026-12-12: .env.example is every variable ahto reads, and a test keeps it so
+
+Asked: the root `.env.example` named only the compose passwords and ports (last touched 2026-11-23),
+while ahto reads far more.
+
+Found (read from `cli/envexample_test.go`'s scan and `config.Fields[Settings]`, 2026-12-12):
+every setting of `Settings` is also a variable (`src/config/source.go` `Env`: `AHTO_` plus the
+key, "." and "-" as "_"), which is 237 names in the gateway, lake, p2p, agent, decide, task, debug,
+run and self-review sections; Go code reads 20 more through literals and `EnvPrefix + "NAME"`
+(`cli/bundle.go`, `cli/queryservice.go`, `cli/cas.go`, `cli/cli.go`, `src/light/cli.go`); scripts,
+compose, the Helm chart, workflows, mise and `ui/app/vite.config.ts` read about 50 more.
+One thing has two names: the write token is `protocol.write_token` (`AHTO_PROTOCOL_WRITE_TOKEN`) and
+`AHTO_WRITE_TOKEN` (`cli/settings.go` `resolveWriteTokenKept`, `src/bench/history/run.go`, the dev
+scripts and vite). Other pairs that name one thing twice are listed in the pull request.
+
+Decided: one file, grouped, every variable commented out with its default except the five compose
+lines (`scripts/compose-env.sh` copies the file and fills the `*_PASSWORD=` lines); a credential
+has an empty value and sits in one group. The five other built-in agents list no lines of their own:
+they have the same keys as the Claude block. No code was renamed.
+
+Built: `.env.example`, and `TestEnvExampleMatchesCode` in `cli/envexample_test.go`: a name Go code
+holds (a setting, a literal, or a prefix plus a literal) that the file lacks fails, and so does a
+name in the file that no Go code, script, chart, workflow, mise task or the UI build reads. Names ahto sets
+itself are listed with the reason in `envExampleInternal`.

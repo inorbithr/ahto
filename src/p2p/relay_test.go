@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +217,7 @@ func TestRelayLimitsEnforced(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := func() network.Stream {
-		s, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context()), m.nat.ID(), echoProto)
+		s, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context(), "members"), m.nat.ID(), echoProto)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,7 +253,7 @@ func TestRelayCleansUpOnRevoke(t *testing.T) {
 	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
 		t.Fatal(err)
 	}
-	s, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context()), m.nat.ID(), echoProto)
+	s, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context(), "members"), m.nat.ID(), echoProto)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +297,7 @@ func TestRelayOffByDefault(t *testing.T) {
 		t.Fatal("a default node runs a relay or marks its streams")
 	}
 	ctx := t.Context()
-	if n.streamCtx(ctx) != ctx {
+	if n.streamCtx(ctx, "members") != ctx {
 		t.Fatal("a default node changes its stream context")
 	}
 	if slicesContains(n.h.Mux().Protocols(), "/libp2p/circuit/relay/0.2.0/hop") {
@@ -407,7 +411,7 @@ func TestRelaySoak(t *testing.T) {
 			failed++
 			return
 		}
-		s, err := m.mem.h.NewStream(m.mem.streamCtx(ctx), m.nat.ID(), echoProto)
+		s, err := m.mem.h.NewStream(m.mem.streamCtx(ctx, "members"), m.nat.ID(), echoProto)
 		if err != nil {
 			failed++
 			return
@@ -577,7 +581,7 @@ func TestRelayEnforceEndsReservationOnRoleChange(t *testing.T) {
 	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context()), m.nat.ID(), echoProto); err != nil {
+	if _, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context(), "members"), m.nat.ID(), echoProto); err != nil {
 		t.Fatal(err)
 	}
 	testwait.Eventually(t, "a circuit is open", func() bool { return m.relay.RelayStats().Circuits == 1 })
@@ -806,5 +810,93 @@ func TestReachabilityParse(t *testing.T) {
 	}
 	if len(ReachAuto.option()) != 0 {
 		t.Error("auto adds a libp2p option")
+	}
+}
+
+// The phone protocol is on the limited-connection list: a stream of it opens over a circuit
+// and the handler on the other end sees the path as limited. A protocol off the list is
+// refused with ErrLimitedConn even through streamCtx, and the members test above is the
+// other listed protocol (RFC 0052 step 1).
+func TestRelayPhoneProtocolCrossesCircuit(t *testing.T) {
+	m := newRelayMesh(t, nil)
+	phone := Proto("acme", "phone")
+	saw := make(chan bool, 1)
+	m.nat.h.SetStreamHandler(phone, func(s network.Stream) {
+		defer func() { _ = s.Close() }()
+		saw <- limitedPath(s)
+		_, _ = io.Copy(s, s)
+	})
+	testwait.Eventually(t, "nat holds a reservation", m.reserved)
+	if err := m.mem.h.Connect(t.Context(), m.circuit(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := m.mem.h.NewStream(m.mem.streamCtx(t.Context(), "phone"), m.nat.ID(), phone)
+	if err != nil {
+		t.Fatalf("the phone protocol did not cross a circuit: %v", err)
+	}
+	_ = s.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := s.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 2)
+	if _, err := io.ReadFull(s, buf); err != nil || string(buf) != "hi" {
+		t.Fatalf("echo over the circuit: %q %v", buf, err)
+	}
+	_ = s.Close()
+	if !<-saw {
+		t.Fatal("the handler did not see a limited path")
+	}
+
+	// The host would wait for a direct path; the connection itself answers at once.
+	conns := m.mem.h.Network().ConnsToPeer(m.nat.ID())
+	if len(conns) == 0 {
+		t.Fatal("no connection to nat")
+	}
+	for _, c := range conns {
+		if _, err := c.NewStream(m.mem.streamCtx(t.Context(), "fetch")); !errors.Is(err, network.ErrLimitedConn) {
+			t.Fatalf("an unlisted protocol over a circuit: %v, want ErrLimitedConn", err)
+		}
+	}
+}
+
+// No signing domain in the tree is a prefix of another: a signature under one cannot be
+// replayed as a signature over a message under another. The domains are read from the source
+// (every string constant named Domain...) plus the phone link's, which RFC 0052 names.
+func TestSigningDomainsArePrefixFree(t *testing.T) {
+	re := regexp.MustCompile(`(?m)^\s*(?:const\s+)?\w*[Dd]omain\w*\s*(?:string)?\s*=\s*"([^"]+)"`)
+	doms := map[string]string{
+		"ahto-phone-answer-v1": "RFC 0052 answer", "ahto-phone-pair-v1": "RFC 0052 pair",
+	}
+	err := filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, m := range re.FindAllSubmatch(b, -1) {
+			v, uerr := strconv.Unquote(`"` + string(m[1]) + `"`)
+			if uerr == nil && v != "ahto" && strings.ContainsAny(v, "-/.") && !strings.Contains(p, "/query/") {
+				doms[v] = p
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ahto/p2p-pair/v1\n", "ahto/p2p-invite/v1\n", "ahto-ceremony-cred"} {
+		if _, ok := doms[want]; !ok {
+			t.Fatalf("the scan missed %q", want)
+		}
+	}
+	for a, pa := range doms {
+		for b, pb := range doms {
+			if a != b && strings.HasPrefix(b, a) {
+				t.Errorf("signing domain %q (%s) is a prefix of %q (%s)", a, pa, b, pb)
+			}
+		}
 	}
 }

@@ -60,7 +60,7 @@ func pct(d []time.Duration, p float64) time.Duration {
 
 // push sends total bytes to the sink on a stream opened by from and waits for its answer.
 func push(ctx context.Context, from, to *Node, total int) error {
-	s, err := from.h.NewStream(from.streamCtx(ctx), to.ID(), sinkProto)
+	s, err := from.h.NewStream(from.streamCtx(ctx, "members"), to.ID(), sinkProto)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func TestRelayPerf(t *testing.T) {
 	}
 	ctx := t.Context()
 	open := func(from *Node, p protocol.ID) network.Stream {
-		s, err := from.h.NewStream(from.streamCtx(ctx), m.nat.ID(), p)
+		s, err := from.h.NewStream(from.streamCtx(ctx, "members"), m.nat.ID(), p)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -417,7 +417,7 @@ func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err erro
 	if nd.log == nil {
 		return 0, 0, errors.New("p2p: this network has no membership log")
 	}
-	st, err := nd.h.NewStream(nd.streamCtx(ctx), id, Proto(nd.n.ID, "members"))
+	st, err := nd.h.NewStream(nd.streamCtx(ctx, "members"), id, Proto(nd.n.ID, "members"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -447,7 +447,7 @@ func (nd *Node) walkBack(ctx context.Context, id peer.ID) (added int, err error)
 	defer nd.walking.Delete(id)
 	for back := uint64(1); ; back *= 2 {
 		n, _ := nd.log.Head()
-		st, serr := nd.h.NewStream(nd.streamCtx(ctx), id, Proto(nd.n.ID, "members"))
+		st, serr := nd.h.NewStream(nd.streamCtx(ctx, "members"), id, Proto(nd.n.ID, "members"))
 		if serr != nil {
 			return added, serr
 		}

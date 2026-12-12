@@ -577,6 +577,13 @@ Pending the owner's answers at the top. Nothing is built.
   merged), the terminal app's design document and core stand-in (read only), RFC 0050 step 5 and
   RFC 0049 on main.
 - 2026-12-12: security read by a fresh reader: findings and fixes in the table above; owner questions 11 to 13 added.
+- 2026-12-12: step 1 built (PR on `feat/phonelink-relay-allowance`): `streamCtx(ctx, proto)` over
+  the one list `{members, phone}` (`limitedProtocols`, `src/p2p/relay.go`), `limitedPath(stream)` for
+  the handler-side `Conn().Stat().Limited` check; the join protocol is not on the list. Tests:
+  phone crosses a circuit and the handler sees `Limited`, an unlisted protocol gets
+  `ErrLimitedConn`, the members test is unchanged, no signing domain is a prefix of another.
+  Owner question 14 (new): may pairing (the join protocol) also cross a relay, so a phone on
+  mobile data can pair? Not allowed by this step; today pairing needs a direct path.
 - 2026-12-12: step 2 built (the hub and the loopback service), off by default (`p2p.phone.enabled`).
   `proto/ahto/p2p/v1/phonelink.proto`, `src/p2p/phonelink.go`. Differences from the text above, all
   forced by the code: (a) buf lint wants enum values prefixed by the enum name, so the enums are

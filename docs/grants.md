@@ -93,11 +93,11 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.P2PService.CreateNetwork` | network.admin | write |
 | `ahto.p2p.v1.P2PService.FinishJoin` | network.admin | write |
 | `ahto.p2p.v1.P2PService.GetMemberAt` | network.admin | read |
-| `ahto.p2p.v1.P2PService.GetSelf` | network.admin | read |
+| `ahto.p2p.v1.P2PService.GetSelf` | network.read | read |
 | `ahto.p2p.v1.P2PService.JoinNetwork` | network.admin | write |
-| `ahto.p2p.v1.P2PService.ListMembers` | network.admin | read |
-| `ahto.p2p.v1.P2PService.ListNetworks` | network.admin | read |
-| `ahto.p2p.v1.P2PService.ListPeers` | network.admin | read |
+| `ahto.p2p.v1.P2PService.ListMembers` | network.read | read |
+| `ahto.p2p.v1.P2PService.ListNetworks` | network.read | read |
+| `ahto.p2p.v1.P2PService.ListPeers` | network.read | read |
 | `ahto.p2p.v1.P2PService.PublishLog` | network.admin | write |
 | `ahto.p2p.v1.P2PService.WatchPeers` | network.admin | read, stream |
 | `ahto.p2p.v1.PhoneLinkService.ListPhones` | network.admin | read |
