@@ -48,7 +48,7 @@ why the store is ahto's.
    transaction, no orphan files.
 7. **Refuse a part the secret scanner flags, or store it?** Recommend refuse (a part is never
    rewritten, its hash must stay exact), keep the event with that slot marked withheld, and
-   report which row lost it. The scanner is the existing `src/secscan` (`Scan(path, data)`).
+   report which row lost it (shape settled in the amendment 2026-12-12). The scanner is the existing `src/secscan` (`Scan(path, data)`).
 8. **May zero-copy ingest alias the request buffer?** Recommend yes: the protobuf alias-buffer
    unmarshal for this one rpc, with a test that no slice outlives the call.
 9. **Keyframe every 64th request** for the part-list delta. Recommend 64 until the read bench
@@ -182,9 +182,9 @@ admin ones runs as the owner and sees only the owner's sessions plus sessions sh
 | `HasInspectParts` | `POST /v1/inspect/parts:has` | session | `repeated bytes digests` (max 1,024) | `repeated bytes missing` (the caller's own parts only) |
 | `PutInspectBatch` | `POST /v1/inspect/batch` | session | `repeated InspectSession sessions`, `repeated InspectEvent events`, `repeated InspectPart parts` | `accepted_events`, `duplicate_events`, `stored_parts`, `duplicate_parts`, `repeated InspectRejection rejected` |
 | `ListInspectSessions` | `GET /v1/inspect/sessions` | session | `page_size`, `page_token`, `client`, `since`, `scope` (`mine` default, `shared_with_me`) | `sessions` (with `owner`, `visibility`, `mine`), `next_page_token`, `total_size` |
-| `ListInspectEvents` | `GET /v1/inspect/sessions/{session_id}/events` | session | `session_id`, `owner` (empty = mine), `after_position`, `page_size`, `page_token`, `kinds` | `events` (parts as delta), `next_page_token` |
-| `GetInspectEvent` | `GET /v1/inspect/sessions/{session_id}/events/{position}` | session | `session_id`, `owner`, `position` | `event` with the resolved full `digests` |
-| `GetInspectPart` | `GET /v1/inspect/sessions/{session_id}/parts/{digest_hex}` | session | `session_id`, `owner`, `digest_hex`, `encoding` (`identity`, `zstd`) | `bytes data`, `raw_size` |
+| `ListInspectEvents` | `GET /v1/inspect/sessions/{session_id}/events` | session | `session_id`, `owner` (empty = mine), `after_position`, `page_size`, `page_token`, `kinds` | `events` (parts as delta; a withheld slot is an empty entry named in `withheld_slots`), `next_page_token` |
+| `GetInspectEvent` | `GET /v1/inspect/sessions/{session_id}/events/{position}` | session | `session_id`, `owner`, `position` | `event` with the resolved full `digests` (empty entry at each withheld slot, plus `withheld_slots` and `withheld_reasons`) |
+| `GetInspectPart` | `GET /v1/inspect/sessions/{session_id}/parts/{digest_hex}` | session | `session_id`, `owner`, `digest_hex`, `encoding` (`identity`, `zstd`) | `bytes data`, `raw_size`; a withheld digest answers `FAILED_PRECONDITION`, ErrorInfo reason `part_withheld` |
 | `ShareInspectSession` | `POST /v1/inspect/sessions/{session_id}:share` | session, owner only | `session_id`, `audience` (`MEMBERS` = everyone on this ahto, or `LISTED`), `repeated string members` | `visibility`, `shared_at` |
 | `UnshareInspectSession` | `POST /v1/inspect/sessions/{session_id}:unshare` | session, owner only | `session_id`, `repeated string members` (empty = all) | `visibility` |
 | `ForgetInspectSession` | `DELETE /v1/inspect/sessions/{session_id}` | session, owner only | `session_id`, `purge` | `events_removed`, `parts_removed`, `bytes_freed` |
@@ -196,7 +196,7 @@ and the visibility are never fields the client sets: the owner is the signed-in 
 session is private. `InspectEvent`: `id`, `position`, `session_id`, `at`, `kind` (the client's
 ten kinds), `source`, `duration_ms`, `input_tokens`, `output_tokens`, `bytes`, `link_position`,
 `line`, `base_position`, `base_count`, `repeated bytes new_digests`, `repeated uint32
-new_slots`. `InspectPart`: `digest` (32 B, the client's claim), `bytes data`. `InspectRejection`:
+new_slots`, `repeated uint32 withheld_slots`, `repeated string withheld_reasons` (amendment 2026-12-12). `InspectPart`: `digest` (32 B, the client's claim), `bytes data`. `InspectRejection`:
 `event_id` or `digest`, `reason` (`secret_found`, `digest_mismatch`, `part_too_large`,
 `batch_full`, `unknown_session`, `bad_reference`). `InspectSharedSession` (admin view, metadata
 only): `owner`, `session_id`, `visibility`, `shared_at`, `events`, `bytes`; no title, no line.
@@ -212,7 +212,7 @@ batch sent twice, in any split, leaves the same store (ADR 0078). Sharing and un
 idempotent by value.
 
 Limits (memory stays flat): a batch is at most 8 MiB on the wire, 512 events, 256 parts; a part
-at most 4 MiB raw (a part larger than the batch cap could never arrive; the client splits);
+at most 4 MiB raw (`max_part_bytes`; a part larger than the batch cap could never arrive; the client splits it into independent parts, see the amendment 2026-12-12);
 `title` at most 256 B and `client` at most 64 B, both masked like `line`; `line` at most 256 B (cut after masking); one writer goroutine; the queue is fair per owner (one batch waiting per owner, 4 in all), so
 one member cannot fill it and starve the rest; at most 4 request bodies are read at once, which
 fixes the 8 MiB buffers in the memory figure; at most 4 part reads decompress at once. A full queue answers `RESOURCE_EXHAUSTED` with `retry_after_ms`; ahto buffers
@@ -419,3 +419,62 @@ rule; the alias-buffer behaviour through the REST route; DuckDB's `COPY FROM DAT
 GB; the real compression ratio on real bodies; that `Invoke` can hand the person to the handler
 with no extra allocation; that the REST call log never records the path. A migration number
 below 00020 may be taken by an open PR; rechecked at step 1.
+
+## Amendment 2026-12-12: split parts and the withheld slot
+
+Settled with the Inspector client's author and the supervisor on 2026-12-12, after the client
+read this RFC. Two wire gaps closed, two answers recorded. Nothing is built; PRD 0014 and
+ADR 0078 are unchanged. The names table above carries the changed rows.
+
+### 1. Split parts: no new fields
+
+A part larger than `max_part_bytes` (4 MiB raw) is sent by the client as independent parts, each
+at most `max_part_bytes`, each with its own sha256 digest, listed in order in
+`InspectEvent.digests`. For ahto there is no such thing as a split part: every piece is an
+ordinary part. Dedupe, `HasInspectParts`, the per-part scan and the per-part
+`part_too_large` check all work per piece. There is no whole-part hash and no piece-count or
+piece fields on the wire; ahto does not reassemble, and a reader concatenates the pieces in
+the order of `digests`. The client first built `piece`/`pieces` fields with a whole-part hash and
+has changed to this. Why: a whole-part hash would be a second digest ahto cannot verify without
+reading every piece again (a re-hash of verified data), and the pieces would need their own
+dedupe rules.
+
+### 2. The withheld slot
+
+When the secret scanner (`src/secscan`) flags a part (question 7), the part is refused and
+never stored, and the event is stored anyway:
+
+- `InspectEvent.digests` holds an EMPTY `bytes` entry at that position.
+- A new `repeated uint32 withheld_slots` names those positions (indexes into the full
+  `digests` list). `withheld_slots` is the SINGLE source of truth: an empty digest alone never
+  means withheld, and a reader trusts only this field.
+- An optional reason per slot goes in a parallel `repeated string withheld_reasons`: empty, or
+  the same length as `withheld_slots` and in the same order. Today the only value is
+  `secret_found`. Chosen over `repeated WithheldSlot {uint32 slot; string reason}` because the
+  slot list stays one packed `uint32` field exactly as the client already reads it, it matches
+  the existing `new_digests`/`new_slots` pairing in this message, and a reason is optional so a
+  reader that ignores it loses nothing. The cost is the same-length rule, checked at ingest.
+- `ListInspectEvents` and `GetInspectEvent` return the event with the empty entry and the
+  withheld fields. In the list delta (`new_digests`/`new_slots`) the empty entry is a new
+  slot like any other; `withheld_slots` always counts positions in the full list.
+- `GetInspectPart` for a withheld digest answers `FAILED_PRECONDITION` with `ErrorInfo` reason
+  `part_withheld`. A withheld part has no stored digest of its own, so the client reaches this
+  answer only by asking for a slot it already knows is withheld; ahto never answers
+  `NOT_FOUND` for it, and the answer is the same for the owner and a sharee.
+- A withheld part does NOT count toward the event's size fields (`bytes` and the session and
+  owner totals): they count stored bytes only.
+- Client behaviour, recorded: it shows a quiet "withheld by ahto" row and does not retry (a
+  retry would be flagged again).
+
+### 3. Two clarifications from answering the client
+
+- There is no `store_full` capability field. A full store refuses writes with
+  `RESOURCE_EXHAUSTED`, `ErrorInfo` reason `store_full` (question 3); a full queue answers
+  `RESOURCE_EXHAUSTED` with `retry_after_ms`.
+- Over REST ahto maps `RESOURCE_EXHAUSTED` to HTTP 429 (`src/protocol/problem.go:84`, read
+  2026-12-12), so a client reads the reason, not the status. The client had guessed 507.
+
+### Not proven (amendment)
+
+No code, test or bench. The same-length rule, the empty-entry reads and the `part_withheld`
+answer need tests at step 1 (ingest) and step 2 (reads); the REST mapping was read, not run.
