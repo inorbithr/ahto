@@ -100,6 +100,71 @@ FROM base AS release
 ARG TARGETARCH
 COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
 
+# Target claude-release and claude-source: the same image plus the claude program, so
+# `agents.enabled` runs on a gateway in a container (atlas/studies/0065). Not the default
+# image: it is about 300 MB larger, and the program is the vendor's, not ours.
+#   docker buildx build -f deploy/docker/Dockerfile --target claude-release --build-arg AHTO_VERSION=v0.1.8 .
+# The program is the vendor's musl build (linux-<arch>-musl of claude-code-releases), a static
+# download pinned by version and by the SHA-256 of its manifest.json, checked here with
+# sha256sum -c. Bump all three together from
+# https://downloads.claude.ai/claude-code-releases/<version>/manifest.json.
+# Only bash is added: the CLI needs bash or zsh, and Alpine has neither.
+FROM base AS claude-dl
+ARG TARGETARCH
+ARG CLAUDE_VERSION=2.1.341
+ARG CLAUDE_SHA256_AMD64=bd00dbb28f91edc146c12fd09b42ec88b6349acabd66c84af3716574504ddc34
+ARG CLAUDE_SHA256_ARM64=56adde4a2258329a7bc9693e44075277d64236a6c5becf6202adc5cd51728494
+USER root
+RUN set -eu; \
+	case "$TARGETARCH" in amd64) a=x64; sum=$CLAUDE_SHA256_AMD64;; arm64) a=arm64; sum=$CLAUDE_SHA256_ARM64;; *) echo "no claude build for $TARGETARCH" >&2; exit 1;; esac; \
+	wget -q -O /claude "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-${a}-musl/claude"; \
+	echo "${sum}  /claude" | sha256sum -c -; \
+	chmod 0755 /claude
+
+# The agent user: the claude program runs as it, never as ahto (agents.run_as, RFC 0016).
+# ahto owns the node key, the write token and the sessions in /data; this user cannot read
+# them, and its home, /data/agent, on the same volume, holds the sign-in. The image makes the
+# home here, as root, owned by agent, 0700 (a new volume copies it); the gateway never makes,
+# chmods or chowns it, and refuses a run when it is a link, a file or not agent's. A volume
+# made by another image needs it made once as root (docs/agents.md). The gateway needs
+# CAP_SETUID and CAP_SETGID to start the program as this user, and CAP_CHOWN for the run's own
+# folder and MCP file: the file capabilities set below, which a container started with
+# --cap-drop or --security-opt no-new-privileges takes away, and no run then starts.
+# /etc/claude-code/managed-settings.json is root-owned: the version stays the pinned one.
+FROM base AS claude-agent
+USER root
+RUN apk add --no-cache bash \
+	&& addgroup -S -g 10002 agent \
+	&& adduser -S -u 10002 -G agent -h /data/agent -s /sbin/nologin agent \
+	&& install -d -o agent -g agent -m 0700 /data/agent \
+	&& install -d /etc/claude-code \
+	&& printf '{"env":{"DISABLE_UPDATES":"1","DISABLE_AUTOUPDATER":"1"}}\n' > /etc/claude-code/managed-settings.json
+COPY --from=claude-dl /claude /usr/local/bin/claude
+ENV AHTO_AGENTS_RUN_AS=agent
+
+# The ahto binary carries the capabilities, set in a stage of its own so the binary is not
+# copied into a second layer (BuildKit keeps the file capability through COPY --from).
+FROM base AS claude-cap-release
+ARG TARGETARCH
+USER root
+RUN apk add --no-cache libcap-setcap
+COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
+RUN setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
+
+FROM base AS claude-cap-source
+USER root
+RUN apk add --no-cache libcap-setcap
+COPY --from=build /src/dist/ahto /usr/local/bin/ahto
+RUN setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
+
+FROM claude-agent AS claude-release
+COPY --from=claude-cap-release /usr/local/bin/ahto /usr/local/bin/ahto
+USER ahto
+
+FROM claude-agent AS claude-source
+COPY --from=claude-cap-source /usr/local/bin/ahto /usr/local/bin/ahto
+USER ahto
+
 # Target source, the default and the last stage: the binary built above.
 FROM base AS source
 COPY --from=build /src/dist/ahto /usr/local/bin/ahto

@@ -74,6 +74,11 @@ func (r *Registry) Reload(s Settings) {
 		agents[n] = r.api(n, KindCustom, cfg, s.Claude.Binary, mcp, all && cfg.Enabled)
 		order = append(order, n)
 	}
+	for _, a := range agents {
+		if c, ok := a.(interface{ setRunAs(string) }); ok {
+			c.setRunAs(s.RunAs)
+		}
+	}
 	r.mu.Lock()
 	r.agents, r.order, r.fallback, r.dispatch, r.mcp = agents, order, s.Default, s.Dispatch, s.MCP.Servers
 	r.detachPerson, r.detachGateway = s.MaxDetachedPerPerson, s.MaxDetached
