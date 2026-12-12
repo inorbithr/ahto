@@ -1203,3 +1203,12 @@ Pending the owner's answers at the top. Nothing is built.
   the pre-move code opens here and re-encodes to the same bytes. Its imports are the standard
   library, `src/p2p` and the libp2p peer and crypto types `src/p2p` already uses; no `cli`, no
   DuckDB, `CGO_ENABLED=0` builds it. The phone side drops its copy and imports this package.
+- 2026-12-12: the phone's node key can stay in memory. `p2p.NewWithKey(s, n, key crypto.PrivKey, extra...)`
+  starts a node from an Ed25519 key the caller holds; it does not read, make, check or write the key
+  file, and refuses another key type with "p2p: the node key is not ed25519". `New` loads the file as
+  before and calls it. Start-up only, no hot path. Other readers of the key file, not changed:
+  `invite.NodeKey` (src/p2p/invite/invite.go:134, makes the file on join), `cli/p2p_invite.go` 130, 307,
+  329, 496, `cli/p2p_members.go` 298, 583, 818, `cli/p2p_grant.go` 393 (+ the `.x25519` grant key
+  beside it, 217), `cli/p2p_guardian.go` 355, `cli/ui.go` 259, `cli/settings.go` 800, `cli/p2p.go` 221
+  and `cli/mcpheaders.go` 276. The CA key readers (`cli/identity.go` 131, `cli/p2p_members.go` 385, 497)
+  are separate and the phone has no CA key.
