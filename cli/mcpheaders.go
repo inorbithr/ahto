@@ -174,10 +174,15 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 		b, _ := readIfAny(cache)
 		var c cachedSession
 		if json.Unmarshal(b, &c) == nil && c.Addr == addr && c.Session != "" {
-			switch _, err := identityv1.NewIdentityServiceClient(cc).GetSession(
-				metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, c.Session), &identityv1.GetSessionRequest{}); status.Code(err) {
+			resp, err := identityv1.NewIdentityServiceClient(cc).GetSession(
+				metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, c.Session), &identityv1.GetSessionRequest{})
+			switch status.Code(err) {
 			case codes.OK:
-				return c.Session, nil
+				// GetSession answers for an idle session too (it is one of the two calls an idle
+				// session may make), so an answer is not proof the next call passes.
+				if !sessionIdle(resp.GetSession(), time.Now()) {
+					return c.Session, nil
+				}
 			case codes.FailedPrecondition, codes.Unimplemented:
 				return "", nil // identity went off
 			case codes.Unavailable:
@@ -195,6 +200,15 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 		return "", fmt.Errorf("could not keep the session: %w", err)
 	}
 	return s, nil
+}
+
+// sessionIdle says whether the gateway reports s as past its idle limit: it needs a
+// reauthentication, or its idle expiry is set and passed. Every other call then fails.
+func sessionIdle(s *identityv1.Session, now time.Time) bool {
+	if s.GetNeedsReauth() {
+		return true
+	}
+	return s.GetIdleExpiresAt() != nil && s.GetIdleExpiresAt().AsTime().Before(now)
 }
 
 // memberSession signs in with the agent credential at keyPath: a device key of its own,
