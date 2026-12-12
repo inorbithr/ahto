@@ -704,6 +704,11 @@ func TestPhoneStreamOpenCapOverCircuit(t *testing.T) {
 	for range phoneMaxPerPeer {
 		r.openBare(t, r.kid, r.mac)
 	}
+	testwait.Eventually(t, "the hub counts the relayed streams", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return r.hub.opening[r.kid.ID().String()] == phoneMaxPerPeer
+	})
 	streamEnded(t, r.openBare(t, r.kid, r.mac))
 }
 
