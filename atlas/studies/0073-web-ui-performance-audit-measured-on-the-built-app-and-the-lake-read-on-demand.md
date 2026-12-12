@@ -216,3 +216,32 @@ Docs LCP is the median of runs under 10 s: a late LCP candidate (32 to 88 s) app
 Reading it. FCP falls from about 4.75 s to about 1.39 s on every app route. Every route but Home has an LCP equal to or 340 to 700 ms better than main. Home regresses: 4752 to 5448 ms (+696). TBT reads 62 to 74 where it was 0 only because FCP now comes before the long tasks; the whole-load long-task time is the same or lower (for example Home 128 to 122 ms in 1 task, Settings 228 to 116 ms), so no work was added.
 
 Home's chunk statically pulls seven more chunks (search, agents, tasks, security advisories, home layout and two icon chunks) and on this 200 KB/s link their bytes and request count set the time. Tried and not kept: (a) a `modulepreload` of Home's chunk and its imports took Home LCP to about 5.0 s but FCP from 1.38 to 2.03 s, because the preloads share the link with the entry; (b) grouping those chunks into one with the build's chunk groups (`rolldownOptions.output.advancedChunks`) made the entry import a 750 KB chunk, since shared dependencies were pulled in, and was reverted unmeasured. None of the seven chunks is Home-only (agents, home layout, search, tasks and the security advisories are also used by Settings, Tasks, Security and the search dialog), so a config-only grouping cannot help. Open: Home's first screen needs fewer chunks, together with the authors count; target Home LCP at or below main's on the same setup.
+
+## Follow-up 2026-12-12: a lighter Home (PR 3)
+
+PR 2 fixed first paint everywhere but left Home's LCP behind main's. This follow-up makes Home ask for less and load its lower boxes after the first screen, and measures all three builds side by side.
+
+Result, stated plainly: Home LCP is 4752 ms on main, about 5450 ms on PR 2 and 4364 ms with PR 3. The regression is fixed, and Home is now 388 ms faster than main. Home's FCP stays at 1384 ms (main 4752).
+
+What changed on Home: the lake read asks for one page of authors and the totals instead of every author (commit "ask for a page of authors and the totals"); the boxes below the first screen (`home-panels-more.tsx`) and the width menu load when needed, so Home's chunk no longer pulls search, agents, tasks and the advisories code before first paint (its static imports are now the grip, the home layout and the security charts). The shared helpers `cached` and `abortable` moved to `api.ts`, `ms` to `source.ts` and `lakeContext` to `lake-data.ts`, so no page imports another page for them.
+
+What got worse, against main: Home API 209 to 261 KB and 64 to 75 API requests (all requests 68 to 95). Against PR 2: render commits 88 to 102. These are the lower boxes loading their own reads after the first screen instead of never being part of the first load. Home API is still below PR 2 (322 KB). The authors count still comes from reading authors; a gateway-side count is a follow-up.
+
+Method: the built app (`pnpm build`, served as static files in front of the gateway), viewport 390x844, 4x CPU throttle, Fast 3G (about 200 KB/s), median of 3 runs, a capped local gateway with 3 to 4 small repositories; never the public demo. Columns are main / PR 2 / PR 3 unless a column says PR 2 / PR 3.
+
+| Route | FCP ms | LCP ms | TBT ms | Long-task ms | API KB | API requests | All requests | JS KB | Heap MB (PR 2 / PR 3) | Commits (PR 2 / PR 3) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| home | 4752 / 1404 / 1384 | 4752 / 5492 / 4364 | 0 / 126 / 85 | 128 / 326 / 135 | 209 / 322 / 261 | 64 / 68 / 75 | 68 / 84 / 95 | 411 / 333 / 337 | 7.36 / 7.36 | 88 / 102 |
+| lake | 4724 / 1384 / 1384 | 5000 / 4296 / 4292 | 0 / 67 / 66 | 143 / 117 / 116 | 96 / 108 / 108 | 37 / 37 / 37 | 41 / 41 / 41 | 411 / 275 / 275 | 5.26 / 5.33 | 23 / 23 |
+| tree | 4756 / 1396 / 1376 | 5344 / 4652 / 4604 | 0 / 73 / 61 | 128 / 123 / 111 | 93 / 104 / 104 | 36 / 36 / 36 | 40 / 40 / 40 | 411 / 275 / 275 | 4.95 / 4.95 | 17 / 17 |
+| blob | 4748 / 1400 / 1388 | 5368 / 4668 / 4652 | 0 / 77 / 90 | 205 / 177 / 190 | 93 / 104 / 104 | 36 / 36 / 36 | 40 / 40 / 40 | 411 / 275 / 275 | 4.92 / 4.92 | 17 / 17 |
+| functions | 4760 / 1396 / 1384 | 4760 / 4408 / 4420 | 0 / 73 / 79 | 141 / 123 / 129 | 169 / 179 / 179 | 72 / 72 / 72 | 76 / 81 / 81 | 411 / 311 / 311 | 5.66 / 5.71 | 78 / 78 |
+| history | 4736 / 1392 / 1384 | 5332 / 4656 / 4608 | 0 / 68 / 61 | 134 / 118 / 111 | 93 / 104 / 104 | 36 / 36 / 36 | 40 / 40 / 40 | 411 / 275 / 275 | 4.80 / 4.87 | 16 / 16 |
+| docs | 4740 / 1400 / 1388 | 32056 / 4044 / 4020 | 0 / 70 / 70 | 143 / 120 / 120 | 743 / 754 / 754 | 37 / 37 / 37 | 47 / 52 / 52 | 660 / 545 / 545 | 7.86 / 7.92 | 23 / 23 |
+| docsapi | 1464 / 1456 / 1468 | 1464 / 1456 / 1468 | 133 / 96 / 133 | 233 / 196 / 233 | 743 / 754 / 754 | 37 / 37 / 37 | 44 / 49 / 49 | 557 / 442 / 443 | 8.12 / 8.19 | 22 / 22 |
+| settings | 4804 / 1396 / 1388 | 4804 / 4420 / 4416 | 0 / 78 / 73 | 228 / 128 / 123 | 154 / 165 / 165 | 37 / 37 / 37 | 43 / 48 / 48 | 505 / 398 / 399 | 6.37 / 6.42 | 20 / 20 |
+| debugger | 4736 / 1396 / 1388 | 4736 / 4320 / 4332 | 0 / 73 / 82 | 136 / 123 / 132 | 97 / 108 / 108 | 55 / 55 / 55 | 62 / 64 / 64 | 506 / 418 / 419 | 6.28 / 6.33 | 40 / 41 |
+
+Other routes are unchanged within noise (PR 2 and PR 3 differ by under 50 ms of LCP). Docs LCP on main (32056) is a late LCP candidate seen on main and not on the branches.
+
+Not measured: the public demo, a real phone, a larger lake. The numbers are for a lake of 3 to 4 small repositories, so Home's author and total reads are cheaper here than on a large lake.
