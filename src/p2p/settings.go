@@ -430,6 +430,53 @@ func (s Settings) file(f string) string {
 	return filepath.Join(s.Dir, f)
 }
 
+// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked) and its
+// cleaned absolute path.
+type NetworkFile struct{ Kind, Path string }
+
+// Files is the files network n keeps, by the names the settings give: the key, the log, the
+// pre-shared key (when it has one), the CA key and the revoked invite ids. Leaving a network
+// deletes only these, and keeps one another network names too (LeaveNetwork, SharedFiles).
+func (s Settings) Files(n Network) []NetworkFile {
+	var out []NetworkFile
+	for _, f := range []NetworkFile{
+		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
+		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
+	} {
+		if f.Path == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(f.Path); err == nil {
+			f.Path = abs
+		}
+		out = append(out, NetworkFile{f.Kind, filepath.Clean(f.Path)})
+	}
+	return out
+}
+
+// SharedFiles lists the files that two networks name, one text each ("networks[1].psk_file:
+// <path> is also the psk file of networks[0]"). It is a warning, not a Validate error: a
+// gateway that shared a psk_file or key_file before must keep starting. Leaving one of the
+// networks keeps the shared file.
+func (s Settings) SharedFiles() []string {
+	var out []string
+	owners := map[string]int{}
+	for i, n := range s.Networks {
+		for _, kp := range s.Files(n) {
+			if o, ok := owners[kp.Path]; !ok {
+				owners[kp.Path] = i
+			} else if o != i {
+				field := "key_file"
+				if kp.Kind == "psk" {
+					field = "psk_file"
+				}
+				out = append(out, fmt.Sprintf("networks[%d].%s: %s is also the %s file of networks[%d]", i, field, kp.Path, kp.Kind, o))
+			}
+		}
+	}
+	return out
+}
+
 // Network is the network named id, or the only one when id is empty.
 func (s Settings) Network(id string) (Network, error) {
 	if id == "" && len(s.Networks) == 1 {
