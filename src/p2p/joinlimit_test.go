@@ -188,7 +188,7 @@ func TestIPKey(t *testing.T) {
 
 // ---- the answer key (RFC 0052 step 4) ----
 
-func answerKey(t testing.TB) *ecdsa.PrivateKey {
+func newAnswerKey(t testing.TB) *ecdsa.PrivateKey {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -210,7 +210,7 @@ func pairWithKey(t *testing.T, r *pairRig, k *ecdsa.PrivateKey, id string) (Join
 // that covers it.
 func TestJoinSigningKeyListedAndInCode(t *testing.T) {
 	r := newPairRig(t)
-	k := answerKey(t)
+	k := newAnswerKey(t)
 	res, err := pairWithKey(t, r, k, iid(1))
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestJoinSigningKeyRefusals(t *testing.T) {
 	r := newPairRig(t)
 	id := iid(1)
 	text := r.live(t, id, time.Minute)
-	k, other := answerKey(t), answerKey(t)
+	k, other := newAnswerKey(t), newAnswerKey(t)
 	pub, proof, err := signingProof(k, "acme", []byte(r.joiner.h.ID()), id)
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +331,7 @@ func TestAdmitSigningKeyChanged(t *testing.T) {
 			return &p2pv1.AdmitMemberResponse{}, nil
 		},
 	})
-	a, b := answerKey(t), answerKey(t)
+	a, b := newAnswerKey(t), newAnswerKey(t)
 	id := iid(1)
 	if _, err := pairWithKey(t, r, a, id); err != nil {
 		t.Fatal(err)

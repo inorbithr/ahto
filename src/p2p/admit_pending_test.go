@@ -38,7 +38,7 @@ func newAdmitRig(t *testing.T) *admitRig {
 		},
 	})
 	a.srv.revoked = r.srv.revoked
-	k := answerKey(t)
+	k := newAnswerKey(t)
 	if _, err := pairWithKey(t, r, k, a.id); err != nil {
 		t.Fatal(err)
 	}
