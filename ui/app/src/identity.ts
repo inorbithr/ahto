@@ -70,7 +70,8 @@ export const listCredentials = (personId: string, signal?: AbortSignal) =>
 
 // ── Passkeys (WebAuthn) ─────────────────────────────────────────────────────
 // The gateway is the relying party: the challenge is the sign-in nonce, the relying party ID is the host the
-// page is on (`rp_id`, or the page's own host when the gateway gives none), and user verification is required.
+// page is on (`rp_id`: the gateway's answer must equal the page's host, else `ForeignOriginError` and no ceremony),
+// and user verification is required.
 // The user handle is the person's id as UTF-8 (src/identity/webauthn.go), so a passkey made here signs in as
 // that person and nobody else. Browsers refuse an IP address as the relying party: use `localhost`.
 
@@ -231,7 +232,9 @@ export class ForeignOriginError extends Error {
   }
 }
 const rpOf = (ch: Challenge) => {
-  if (!ch.rp_id) throw new ForeignOriginError();
+  // An empty rp_id is the gateway's refusal of this origin; one that is not this page's host would make the browser
+  // throw SecurityError (shown as "needs a host name"), so it is the same refusal, before any ceremony.
+  if (!ch.rp_id || (typeof location !== "undefined" && ch.rp_id !== location.hostname)) throw new ForeignOriginError();
   return ch.rp_id;
 };
 
@@ -265,6 +268,9 @@ export function inviteFromHash(hash: string): string | null {
   const m = /^#invite=([A-Za-z0-9_-]{43})$/.exec(hash.trim());
   return m ? m[1] : null;
 }
+/** Whether an address hash is an invite link (`#invite=...`, whatever follows): the gate takes and drops it, and the
+ *  router, the nav and `useHashQuery` skip it so a signed-in tab never routes to "invite=...". */
+export const isInviteHash = (hash: string) => hash.startsWith("#invite=");
 /** What a person types into the code field: spaces and dashes dropped, upper case, at most eight. */
 export const codeInput = (s: string) =>
   s

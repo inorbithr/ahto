@@ -12,6 +12,7 @@ import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
 import { cueName, cueSides } from "./scroll-cue.ts";
 import { unserved, userError } from "./api.ts";
+import { isInviteHash } from "./identity.ts";
 import { createPortal } from "react-dom";
 import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ElementType, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
@@ -900,7 +901,9 @@ const QUERY_EVENT = "ahto:query";
 export function useHashQuery() {
   const [hash, setHash] = useState(() => location.hash);
   useEffect(() => {
-    const on = () => setHash(location.hash);
+    const on = () => {
+    if (!isInviteHash(location.hash)) setHash(location.hash);
+  };
     addEventListener("hashchange", on);
     addEventListener(QUERY_EVENT, on);
     return () => {

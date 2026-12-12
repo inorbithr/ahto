@@ -540,6 +540,125 @@ test("an invite link: the token is read and stripped from the address, the page 
   }
 });
 
+test("the token is stripped on the initial load, through the real takeHash import, before anything renders", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, history: g.history, window: g.window, localStorage: g.localStorage, fetch: g.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const token = "Zq-_".repeat(10) + "Zq-";
+  const replaced: unknown[][] = [];
+  g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname: "/", search: "?a=1", hash: `#invite=${token}` };
+  g.history = { state: null, replaceState: (...a: unknown[]) => void replaced.push(a) };
+  const win = new EventTarget();
+  Object.assign(win, { PublicKeyCredential: class {} });
+  g.window = win;
+  g.localStorage = { getItem: () => null, setItem: () => undefined };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "x", credentials: {} } });
+  g.fetch = (async (u: unknown) => {
+    const path = String(u).replace(/^.*\/v1\//, "/");
+    const body = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+    return path === "/base/info" ? body({ public: false }) : body({ message: "sign in first" }, 401);
+  }) as typeof fetch;
+  // A fresh evaluation of the module: its top-level `takeHash()` is the initial load.
+  vite.moduleGraph.invalidateAll();
+  const [fresh, freshMini] = await Promise.all([vite.ssrLoadModule("/src/views/signin.tsx"), vite.ssrLoadModule("/test/fixtures/mini-react.ts")]) as [typeof gate, typeof mini];
+  let h: ReturnType<typeof mini.mount> | undefined;
+  try {
+    assert.equal(replaced.length, 1, "the address was rewritten once, at import");
+    assert.deepEqual(replaced[0].slice(1), ["", "/?a=1"], "to the path and query, with no hash left");
+    assert.ok(!JSON.stringify(replaced).includes(token), "the token is in no history entry");
+    h = freshMini.mount(fresh.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "app" });
+    await settle(20);
+    const held = h.out as { type: { name?: string }; props: { token?: string } };
+    assert.equal(held.type.name, "InvitePage", "the invite page is shown on the first render path");
+    assert.equal(held.props.token, token, "with the token held in memory");
+  } finally {
+    h?.unmount();
+    for (const k of ["location", "history", "window", "localStorage", "fetch"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});
+
+test("a browser without WebAuthn gets the clear line on the invite page and the button is off", async () => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  type El = { type: unknown; props: { children?: unknown; disabled?: boolean } };
+  const find = (n: unknown, pick: (e: El) => boolean, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => find(c, pick, out));
+    else if (n && typeof n === "object") {
+      const e = n as El;
+      if (pick(e)) out.push(e);
+      find(e.props.children, pick, out);
+    }
+    return out;
+  };
+  const textOf = (k: unknown): string => (Array.isArray(k) ? k.map(textOf).join("") : typeof k === "string" ? k : k && typeof k === "object" ? textOf((k as El).props.children) : "");
+  g.location = { hostname: "gw.example.com" };
+  try {
+    for (const [name, pk, nav] of [
+      ["no PublicKeyCredential", undefined, { credentials: {} }],
+      ["no navigator.credentials", class {}, {}],
+    ] as const) {
+      const win = new EventTarget();
+      Object.assign(win, pk ? { PublicKeyCredential: pk } : {});
+      g.window = win;
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: nav });
+      const ip = mount(gate.InvitePage as unknown as (p: { token: string; onIn: () => void; onOther: () => void }) => unknown, { token: "t", onIn: () => undefined, onOther: () => undefined });
+      assert.match(textOf(ip.out), /This browser or address cannot make a passkey\. Open the invite link in a browser with passkeys, at the gateway's https address/, name);
+      const create = find(ip.out, (e) => e.type === "button" && textOf(e.props.children) === "Create passkey");
+      assert.equal(create[0].props.disabled, true, `${name}: Create passkey is off`);
+      ip.unmount();
+    }
+  } finally {
+    for (const k of ["location", "window"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+    else delete g.navigator;
+  }
+});
+
+test("the router, the nav and the hash query ignore #invite= on hashchange, and follow any other hash", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
+  const loc = { pathname: "/", hash: "#/home" };
+  const win = new EventTarget();
+  g.location = loc;
+  g.window = win;
+  g.addEventListener = win.addEventListener.bind(win);
+  g.removeEventListener = win.removeEventListener.bind(win);
+  // The hooks and the runtime that runs them must come from one load of the module graph.
+  const [nav, parts, hookMini] = await Promise.all([vite.ssrLoadModule("/src/nav.ts"), vite.ssrLoadModule("/src/parts.tsx"), vite.ssrLoadModule("/test/fixtures/mini-react.ts")]) as [typeof import("../src/nav.ts"), typeof import("../src/parts.tsx"), typeof mini];
+  const hooks = hookMini.mount(() => ({ at: nav.useLocation(), q: parts.useHashQuery() }), undefined as never);
+  const change = async (hash: string) => {
+    loc.hash = hash;
+    win.dispatchEvent(new Event("hashchange"));
+    await settle(4);
+  };
+  try {
+    assert.equal(hooks.out.at.hash, "/home");
+    await change("#invite=" + "Zq-_".repeat(10) + "Zq-");
+    assert.equal(hooks.out.at.hash, "/home", "nav.useLocation does not route to invite=...");
+    assert.equal(hooks.out.q.hash, "#/home", "useHashQuery does not read it either");
+    await change("#/code");
+    assert.equal(hooks.out.at.hash, "/code", "a real hash change still routes");
+    assert.equal(hooks.out.q.hash, "#/code");
+  } finally {
+    hooks.unmount();
+    for (const k of ["location", "window", "addEventListener", "removeEventListener"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+  }
+  // app.tsx's useRoute is private and the module loads the whole app, so its guard is checked in the source.
+  const app = (await import("node:fs")).readFileSync(new URL("../src/app.tsx", import.meta.url), "utf8");
+  assert.match(app, /const on = \(\) => \{\s*if \(!isInviteHash\(location\.hash\)\) setRoute\(read\(\)\);/, "useRoute skips an invite hash");
+});
+
 test("a read the gateway never answers is timed out, tried again, and ends in ReadTimedOut; a write is not timed", async () => {
   const waits = fast();
   let calls = 0;
