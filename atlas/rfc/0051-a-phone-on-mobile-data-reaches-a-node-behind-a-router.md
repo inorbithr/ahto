@@ -14,6 +14,13 @@ PRD 0013. Extends RFC 0008 (the network, the log, the gater; ADR 0008, one binar
 proposed; no code until the owner approves. Revised 2026-12-12: the v1 phone flow, the eight
 gaps and a reordered step list (step 1 is the first same-relay run) are below the questions.
 
+**In plain words (fresh read 2026-12-12).** The owner's first pairing of a phone on mobile data
+cannot use the join-request stream: that stream is not served through a relay (Security read S1,
+question 16), and the phone is not a member yet, so a members-only relay refuses it. What does
+work in v1 is the out-of-band flow below: the phone makes its identity offline, the person carries
+its peer id to the Mac, the Mac admits it, and only then the phone dials. The cost is one human
+step and a short wait for the relay to hold the entry. Nothing here is built.
+
 ## Open questions for the owner
 
 1. Do we drop the pre-shared key (pnet) for any network that wants a phone to reach it, and keep
@@ -87,6 +94,16 @@ gaps and a reordered step list (step 1 is the first same-relay run) are below th
     `bootstrap` field naming it? Recommendation: yes, but turn the always-on hop on only after
     step 3 (the ACL) ships; before it, any live member can reserve and the worst case is the
     cap (16 GiB upload per 10 minutes, about 96 GiB an hour), so do not enable it before then.
+24. A leaked invite can keep the pairing door busy: an attacker with the link and fresh keys
+    refills the 3 pending slots every time they expire (10 minutes) and delays the real phone
+    until the admin revokes and issues a new invite. Accept for v1? Recommendation: yes; it
+    never changes membership, and the answer (RevokeInvite, a new invite) is one call. Do not
+    add a second typed secret until a real case shows up.
+25. The permanent relay shares the `serve` process and unit with the demo's gateway (section 4b),
+    so a relay flood or a crash restarts the gateway too. Put cgroup limits on that unit
+    (`MemoryMax`, `TasksMax`, `LimitNOFILE`), or run the relay as its own unit? Recommendation:
+    the same unit with the three limits now; split only if the step 5 measurements show
+    contention.
 
 ## Asked (owner, 2026-12-12)
 
@@ -99,7 +116,9 @@ the Terraform firewall, iOS background behaviour as stated unknowns, and the ste
 There is no pairing across a relay in v1 (Security read S1, question 16): a relay that lets a
 non-member through is an announce door for strangers. So a phone on mobile data is admitted
 first and dials second. The relay may refuse non-members and the flow still works, because the
-phone is a member by the time it dials.
+phone is a member by the time it dials. The peer id crosses by hand, so both screens show its
+last 8 characters and the admit screen shows the name the phone chose; the tail is a typo check,
+not a binding (a vanity key can match a tail), and a wrong id only admits a key nobody holds.
 
 1. (a) The phone runs Join offline. It checks the invite's signature and the fingerprint the
    person typed, pins the network, makes its own key and writes the genesis log. No network
@@ -111,7 +130,11 @@ phone is a member by the time it dials.
    reach the relay member before the phone dials (cost below).
 4. (d) Only then the phone starts and dials through the relay. It is already in the log, so a
    members-only relay lets it through (`gater.go:109-128,170`); it retries until the log has
-   arrived at the relay and the phone's own sync has brought the rest.
+   arrived at the relay and the phone's own sync has brought the rest. The phone's genesis log
+   does not name the admin's peer id, so the phone's own gater (`gater.go:109-128`) lets it
+   dial the admin through the circuit only after the sync from the relay (a pinned bootstrap
+   peer, the relay, is allowed without an entry) has brought the admit; the test of step 1 covers
+   that order.
 
 The join-request and compare-code stream of section 7 is a convenience for admins that are
 directly reachable (public address, port mapping, same Wi-Fi). It is not a requirement for the
@@ -129,8 +152,10 @@ What the admit costs before the phone can connect. Read 2026-12-12 on this branc
 - A relay the admin is not connected to: the admin node re-dials its members every
   `EnforceEvery`, 30 seconds (`node.go:44,557-566`, `goDialMembers`), a dial is bounded by
   `DialTimeout`, 15 seconds (`node.go:41`), and a connection the admin opens syncs once on
-  connect (`node.go:293-295`). Worst case before the relay holds the entry:
-  30 + 15 + 30 = 75 seconds. A relay that is also behind a router, or off, is not reached at all
+  connect (`node.go:293-295`). `changed` also calls `goDialMembers` at once (`node.go:454`), so the dial usually
+  starts at the admit and not at the next tick; the tick is the fallback. Worst case before the
+  relay holds the entry, if that dial fails: 30 + 15 + 30 = 75 seconds (an upper bound, not
+  a measurement). A relay that is also behind a router, or off, is not reached at all
   until it is back; then the same intervals apply.
 - A relay that did not get the entry in time closes the phone's connection at
   `InterceptSecured` (`gater.go:170-176`): the phone completes the transport handshake and is
@@ -465,7 +490,15 @@ Who can reserve and what a stranger can do:
   (32) and the circuit limits still bound the cost; the set of who is not. That is why the
   recommendation is not to enable the always-on hop on the demo until the ACL ships.
 - After the ACL step: only a live member that is not a `client` can reserve, and the 33rd is
-  refused.
+  refused. What stays: a member that is not hostile-proof. One admitted member can still open
+  the 4 circuits of a reserved peer as source and so block others from reaching it, and can
+  spend the worst case above; the cap bounds the cost, revoking the member ends it. The relay
+  also sees which member addresses connect to which and when (not the content, which is
+  end-to-end encrypted): a metadata exposure the docs say plainly.
+- The relay runs inside `serve`, so a handshake flood or a relay crash shares the process, the
+  memory and the file descriptors of the demo gateway (open question 25). The QUIC handshake
+  cost for a stranger and whether quic-go's address validation is on for our listener are not
+  checked here; step 4 reads both.
 - A stranger (no log entry): the transport accepts the connection (`InterceptAccept` returns true,
   `gater.go:169`) and the gater refuses it when the handshake completes (`InterceptSecured`,
   `:170`), so a stranger costs one handshake per attempt and gets no stream, no reservation and no
@@ -666,7 +699,9 @@ terminal. Nothing here is built. The terminal app builds against the names below
 
 - The joiner has run `JoinNetwork`; its node dials the invite's bootstrap addresses and opens
   the stream. The first message carries the whole invite (the bytes the joiner already has, no
-  re-encoding), a chosen name (at most 64 bytes, printable, shown as untrusted text), a device
+  re-encoding), a chosen name (at most 64 bytes, NFC text with no control or format characters, so no bidi
+  override can reorder what the admin reads; shown as untrusted text, and never written to a log,
+  metric or event, per the customer-data rule), a device
   kind and a commit (below). The admin checks the signature against its CA, the expiry and a
   revoked-invite set, with no stored list of invites (the signature is the proof of a live
   invite). The peer id is the authenticated libp2p id of the secured connection, not a field.
@@ -682,8 +717,10 @@ terminal. Nothing here is built. The terminal app builds against the names below
   (called for every inbound stream after negotiation, `basic_host.go:359` in v0.52.0, also for
   the built-in protocols) returns an error for a peer in the pairing set unless the protocol is
   `join` or identify; the host then resets the stream. The wrapper also gives pairing
-  connections a small scope. The connection
-  closes after the exchange, after 5 seconds without a first message, or after 30 seconds. A
+  connections a small scope. The change applies to inbound connections only; our own dials keep today's
+  rule. A pairing connection may open one `join` stream at a time (a second is reset) and the
+  handler reads at most 64 KiB, so a stranger cannot hold more than the 8 pairing connections of
+  "Abuse limits". The connection closes after the exchange, after 5 seconds without a first message, or after 30 seconds. A
   test opens every protocol the host registers from a pairing peer and expects a reset for all
   but `join` and identify. With no live invite the gater is unchanged
   (a node with no invite open behaves exactly as before, as PRD 0013 line 4 asks). This is
@@ -714,7 +751,15 @@ SIGHUP gives an operator the same result, and the response of each call is the r
 real start, not a second copy of it. The cost: the server's node list becomes an
 `atomic.Pointer` to an immutable slice (a copy-on-write on a join, which is rare), so every
 read path pays one atomic load and no lock (`service.go:222-244` and every `s.node(...)`).
-Reload runs under one mutex (SIGHUP and a `JoinNetwork` can arrive together), refuses a second
+Reload runs under one mutex, and the same mutex covers the settings save of `CreateNetwork`,
+`JoinNetwork` and `FinishJoin` (read, change, write, Reload), so two calls cannot overwrite each
+other's settings and a SIGHUP always reads a complete file (SIGHUP and a `JoinNetwork` can arrive
+together). A node whose key file changed is closed first and started second, never both at once:
+the new node binds the same listen addresses, and the second bind would fail while the old one
+holds them. For that restart the network is briefly down; its in-flight unary calls finish or
+end after 5 seconds, a `WatchPeers` or `WatchJoinRequests` stream ends with UNAVAILABLE reason
+`node_restarted` and the client watches again. A network that is only new, or only gets a peer
+list, drops nothing. Reload refuses a second
 network that would run the authority member (`cli/p2p.go:34` allows at most one), and closes
 a replaced or removed node only after its in-flight calls return or after 5 seconds, so a
 reader holding the old slice never uses a closed node. A Reload that fails leaves the old
@@ -746,10 +791,14 @@ so no new dependency), over length-prefixed (a 4-byte big-endian length each) fi
 in text). The first draft left out the name, the device kind and the commit: then the name the
 admin reads on the screen was not bound to the code, and a forwarder could pair a different
 name with the same exchange. They are in now, so every value the admin sees is covered. Both
-screens also show the last 8 characters of the joiner's peer id next to the code. Six digits without bias: read `x` as the first four bytes of `T`, big endian; if `x`
+screens also show the last 8 characters of the joiner's peer id next to the code, as a hint only:
+an attacker can grind a key whose tail matches, so the code, not the tail, is the check. Six digits without bias: read `x` as the first four bytes of `T`, big endian; if `x`
 is at or above 4 294 000 000 (the largest multiple of 1 000 000 under 2^32) take the next four
-bytes, up to the eighth; if all eight are rejected (probability under 10^-28) hash `T || counter`
-and continue. The code is `x mod 1 000 000`, left padded with zeros. A transcript hash over the
+bytes, up to the thirty-second byte of `T` (eight words); if all eight are rejected (each is
+rejected with probability 967 296 / 2^32, about 2.3 x 10^-4, so all eight about 10^-29) hash
+`T || counter` and continue. (The first draft stopped at the eighth byte, which is two words and
+a rejection probability of about 5 x 10^-8: not negligible over a network's life, and the
+fallback was then reached in practice. Fixed here.) The code is `x mod 1 000 000`, left padded with zeros. A transcript hash over the
 whole stream is also the digest the "transcript hash" asks for: the `T` above covers every value
 both sides contributed.
 
@@ -773,9 +822,14 @@ admin lists that node's peer id, and the session differs, so the codes differ). 
 `Nj` after seeing `Na` to grind a chosen code. Guessing: an attacker who must match a code he
 cannot see succeeds with probability 10^-6 per request; with the limits below (one request per
 peer per 10 seconds, at most 3 pending peers per invite, 16 requests listed) an attacker has
-at most 3 attempts until the admin dismisses or admits one, about 3 in a million, whatever the
-invite's lifetime; each attempt is a visible extra request, and a request that does not match
-the phone is dismissed, which is a human act, not a free retry. The numbers assume the admin
+at most 3 attempts at a time, about 3 in a million; each attempt is a visible extra request and a
+request that does not match the phone is dismissed, which frees a slot. So over N visible,
+dismissed attempts the chance that one matches is at most N x 10^-6, not a fixed 3 in a million
+(the first draft said "whatever the invite's lifetime", which a dismiss-and-retry loop breaks).
+Rule for the admin screen: after a request that does not match, revoke the invite and issue a
+new one before admitting anything under it. The attacker cannot see the phone's code, so a miss
+tells him nothing, and the nonces are fresh per session, so a recorded exchange cannot be replayed
+(its `Na` would differ and the joiner peer id is bound). The numbers assume the admin
 compares: a request the admin admits without comparing is not defended. The code is not a secret and not an authenticator: it is shown on both
 screens, and an admin who admits without comparing gains nothing from it. It does not defend
 a compromised phone or admin node.
@@ -788,13 +842,26 @@ a compromised phone or admin node.
   grow past the live invites), checked by the `join` handler and by `AdmitMember` on this node
   (see open question 18 for a delegated admin node), refuses an announce under it,
   drops its pending requests and, for a v2 log, may also append `KindRevokeInvite`
-  (`logv2.go:58`). `NEED_ADMIN`; NOT_FOUND `invite_unknown` for an id the node cannot place
-  (an id of an expired invite revokes nothing and answers OK).
+  (`logv2.go:58`). An invite id carries no expiry and the node stores no invites, so the
+  request names the id and the revoked entry lives until now plus the 168 hour maximum (the
+  longest any invite lives), or until the invite's own expiry when the caller passes the token
+  (`expires` field); the file is capped at 4096 ids and a further revoke is refused with
+  RESOURCE_EXHAUSTED. The first draft said the entry was dropped at the invite's expiry and
+  answered NOT_FOUND `invite_unknown` for an id the node cannot place: a stateless node cannot
+  do either, so `invite_unknown` is used only for an id that is not a well-formed invite id, and
+  revoking an unknown well-formed id is recorded and answers OK. `AdmitMember` checks the set only
+  when it is given an `invite_id`; an admit with none, or any text, is not stopped (S3): the
+  admit is a human act. `NEED_ADMIN`.
 - `LeaveNetwork(network)`: new, because none exists; `ahto p2p revoke` is the admin side.
   It stops the network's node through `Reload`, removes the network from the saved settings
   and deletes its key, log file and psk file. The paths come from the saved settings
   (`s.LogPath(n)`, `s.PSKPath(n)`), never from the request, and each is removed by exact path
-  after the node is closed (no glob, no directory delete). It asks for `confirm_peer_id` in the
+  after the node is closed (no glob, no directory delete), and only if `Lstat` says it is a
+  regular file (a symlink or a directory is refused, nothing is followed) and its cleaned path
+  lies under the node's data directory. The order is: close the node, write the settings without
+  the network (atomic rename), then delete the files; a crash between the last two leaves
+  files no settings refer to, which a repeat call removes, never settings that point at deleted
+  files. It asks for `confirm_peer_id` in the
   request so a mistyped call cannot delete another network. `NEED_ADMIN`; because an agent
   can call it through MCP, the MCP tool is marked destructive and needs the same confirm. It does not tell the admin: the
   admin revokes the member as today. A node that is the only holder of the CA key is refused
@@ -896,7 +963,7 @@ after `RevokeInvite` and a list of invites exist, never option C.
   connections at once and 64 KiB per message. Anyone else is closed at the first message.
 - Rate: one announce per peer id per 10 seconds; at most 3 pending peer ids per invite (an
   invite admits one node, `members.go:456-458`, so a third and later request under it is
-  almost certainly an attack; the oldest is kept and the rest answer `join_rate_limited`); at
+  almost certainly an attack; the oldest are kept and the rest answer `join_requests_full`; `join_rate_limited` is for the per-peer 10 second rule); at
   most 16 listed per network. The cap is on pending requests, not on all requests ever, and the
   admin can dismiss one (`DismissJoinRequest`, open question 17); a cap that only counts up
   would let a leaked link fill the 3 slots with the attacker's keys and lock the real phone
@@ -968,8 +1035,9 @@ security review before merge, the benches above attached.
 14. Is the six digit code enough, or eight? Recommendation: six; it defends a human-visible
     mismatch among at most 3 requests, not a guess in private, and six is what a person
     compares at a glance.
-15 to 18. Invite lifetime, pairing through a relay, dismissing requests, revocation on a
-    delegated node: stated in full in the list at the top of this document.
+15 to 18, 24. Invite lifetime, pairing through a relay, dismissing requests, revocation on a
+    delegated node, a leaked invite keeping the door busy: stated in full in the list at the top
+    of this document.
 
 ## Performance and how we measure it
 
@@ -1062,6 +1130,32 @@ text above where text can fix it; what is left is a question.
 
 Not changed and still an owner decision: questions 15 to 18. Not proven: nothing in this read ran
 code; each row is a reading of the cited lines on the dates above.
+
+## Fresh read 2026-12-12
+
+A second read by a reader who wrote none of it, aimed at section 7, the v1 phone flow and
+section 4b, against `src/p2p/gater.go`, `node.go`, `members.go`, `service.go` and go-libp2p
+v0.52.0 (`basic_host.go:359` is the inbound `SetProtocol`). Verdict: PASS for the v1 phone flow and
+for section 4b (with open question 25); HOLD for step C (pairing) until the fixes below are built
+as written. Nothing ran; each row is a reading of the cited lines.
+
+| # | Finding | Severity | Resolution |
+| --- | --- | --- | --- |
+| F1 | Rejection sampling read "up to the eighth byte": that is two 4-byte words, so the fallback is reached with probability about 5 x 10^-8, not 10^-28 | medium | Sampling runs over the 32 bytes of `T` (eight words), about 10^-29; text fixed in section 7(3) |
+| F2 | "About 3 in a million whatever the lifetime" is wrong with dismiss-and-retry: each dismissed visible attempt is a fresh 10^-6 | medium | Now at most N x 10^-6 over N attempts; admin rule: revoke after a non-matching request |
+| F3 | The peer id tail on both screens can be ground into a matching tail | low | Text says it is a hint, not a binding |
+| F4 | `RevokeInvite` said its entries drop at the invite's expiry and answered `invite_unknown` for an unplaced id; a stateless node knows neither | medium | Entry lives to now plus 168 hours (or the token's expiry), file capped at 4096; `invite_unknown` only for a malformed id; `AdmitMember` checks the set only when given an id |
+| F5 | `Reload` closing and starting the same network: two nodes on one listen address, settings read-modify-write races, dropped watch streams | medium | Close then start; one mutex also covers the settings save; watch streams end with `node_restarted`; fixed in 7(2) |
+| F6 | `LeaveNetwork` path safety: symlinks, directories and order of delete versus settings write | medium | `Lstat` regular file only, path under the data directory, settings written first, then files |
+| F7 | Pairing state: inbound only, one `join` stream per connection, 64 KiB read, not stated | medium | Added to 7(1) |
+| F8 | Name shown to the admin: "printable" allows bidi overrides; names must not reach logs | low | NFC, no control or format characters, never logged |
+| F9 | Cap error reasons disagreed (`join_rate_limited` for the per-invite cap vs `join_requests_full`) | low | Per-invite cap answers `join_requests_full` |
+| F10 | A leaked invite plus fresh keys can refill 3 pending slots each 10 minutes; per-peer rate is no help since keys are free | medium | Accepted with revoke as the answer; open question 24 |
+| F11 | S1: the first pairing of a phone on mobile data is impossible through the join stream; the document said so only in the body | high (clarity) | Plain statement at the top; v1 out-of-band flow confirmed to avoid S1 (the phone is a member before it dials) |
+| F12 | v1 flow: `changed` dials members at once (`node.go:454`), so 75 s is an upper bound; the phone's genesis log does not name the admin, so it dials the admin only after the relay sync | low | Text states both; step 1 tests the order |
+| F13 | Propagation intervals (30 s, 15 s, 30 s) and the cap arithmetic (16 GiB per 10 minutes, 96 GiB an hour, about 229 Mbit/s) recomputed and right | none | No change |
+| F14 | Section 4b: a hostile member can fill a reserved peer's 4 circuit slots as source and cost up to the cap; relay metadata (who connects to whom) is visible; the relay shares process and unit with the gateway; QUIC address validation not checked | medium | Stated in 4b; open question 25 (cgroup limits); step 4 reads quic-go validation |
+| F15 | Stranger before admit: `InterceptAccept` true, `InterceptSecured` refuses, so no stream, reservation or identify; with a live invite only `join` and identify survive the resource-manager `SetProtocol` check | none | Confirmed for today's code (`gater.go:169-176`); the pairing state remains unbuilt and its test covers every registered protocol |
 
 ## Decision
 
