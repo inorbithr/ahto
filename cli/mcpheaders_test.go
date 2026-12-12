@@ -18,6 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
@@ -700,5 +702,57 @@ func TestSandboxMCPBase(t *testing.T) {
 		if got != "" {
 			t.Errorf("%s: base %q, want none", name, got)
 		}
+	}
+}
+
+// getSessionConn answers GetSession with sess (or err), as a gateway would.
+type getSessionConn struct {
+	grpc.ClientConnInterface
+	sess *identityv1.Session
+	err  error
+}
+
+func (c getSessionConn) Invoke(_ context.Context, _ string, _, reply any, _ ...grpc.CallOption) error {
+	if c.err != nil {
+		return c.err
+	}
+	proto.Merge(reply.(proto.Message), &identityv1.GetSessionResponse{Session: c.sess})
+	return nil
+}
+
+// GetSession answers OK for a session idle past its limit, so liveSession reads the answer:
+// an idle one is replaced by a new sign-in, a live one is kept, identity off is "".
+func TestLiveSessionIdle(t *testing.T) {
+	addr := "127.0.0.1:8080"
+	kept := strings.Repeat("ab", 32)
+	fresh := strings.Repeat("cd", 32)
+	past, future := timestamppb.New(time.Now().Add(-time.Hour)), timestamppb.New(time.Now().Add(time.Hour))
+	for _, tc := range []struct {
+		name string
+		conn getSessionConn
+		want string
+	}{
+		{"idle past its limit", getSessionConn{sess: &identityv1.Session{IdleExpiresAt: past}}, fresh},
+		{"needs reauth", getSessionConn{sess: &identityv1.Session{NeedsReauth: true, IdleExpiresAt: future}}, fresh},
+		{"live", getSessionConn{sess: &identityv1.Session{IdleExpiresAt: future}}, kept},
+		{"no idle limit", getSessionConn{sess: &identityv1.Session{}}, kept},
+		{"identity off", getSessionConn{err: status.Error(codes.FailedPrecondition, "off")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := filepath.Join(t.TempDir(), "mcp-session")
+			if err := os.WriteFile(cache, []byte(`{"addr":"`+addr+`","session":"`+kept+`"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := liveSession(t.Context(), tc.conn, addr, cache, func(context.Context) (string, error) { return fresh, nil })
+			if err != nil || got != tc.want {
+				t.Fatalf("liveSession = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+	unavailable := getSessionConn{err: status.Error(codes.Unavailable, "down")}
+	cache := filepath.Join(t.TempDir(), "mcp-session")
+	_ = os.WriteFile(cache, []byte(`{"addr":"`+addr+`","session":"`+kept+`"}`), 0o600)
+	if _, err := liveSession(t.Context(), unavailable, addr, cache, func(context.Context) (string, error) { return fresh, nil }); err == nil {
+		t.Fatal("an unavailable gateway must be an error")
 	}
 }
