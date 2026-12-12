@@ -621,7 +621,6 @@ Pending the owner's answers at the top. Nothing is built.
   `Limited` as relayed and applies the same bounds, the helper opens with the limited-connection
   allowance, but whether a host serves a stream on a circuit without the allowance on the listening
   side, and the relay RTT bench, are step 1's. Same Wi-Fi needs nothing from step 1.
-||||||| 3d8cde61
 - 2026-12-12: step 2 hardened after a second security read of PR 1560 (code read at head cf798f7d):
   (1) the answer scan reads the whole answer and refuses a repeated item or answer id as
   `bad_frame` (protobuf keeps the last value, the scan kept the first); (2) `WatchLink` is marked
