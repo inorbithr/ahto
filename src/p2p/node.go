@@ -139,8 +139,8 @@ func New(s Settings, n Network, extra ...libp2p.Option) (*Node, error) {
 // node holds it only inside the libp2p host and never logs it. It is how a phone keeps the
 // key wrapped by the platform's secure hardware and in memory only (RFC 0051).
 func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Option) (*Node, error) {
-	if key == nil || key.Type() != crypto.Ed25519 {
-		return nil, errors.New("p2p: the node key is not ed25519")
+	if _, err := Ed25519(key); err != nil { // the one key-type check (key.go)
+		return nil, err
 	}
 	id, err := peer.IDFromPrivateKey(key)
 	if err != nil {
