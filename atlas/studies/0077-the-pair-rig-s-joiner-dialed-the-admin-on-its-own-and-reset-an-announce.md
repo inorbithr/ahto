@@ -46,3 +46,9 @@ The CI failure itself was not reproduced; the stray dial and the replace are sho
 interleaving that makes CI fail is inferred. `TestServerDrainEndsWatchers` failed once in a full
 package run in the same session (`NotFound` instead of `Unavailable`), passed 30 of 30 alone, and
 does not use the rig: a separate flake.
+
+# Where it landed
+
+The test fix reached main with the phone link hub (PR #1560, which carried it); this study is
+the record of the cause. The product side of the same finding, a second connection from the same
+peer resetting a join in flight, is issue #1572.
