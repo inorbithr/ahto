@@ -192,7 +192,7 @@ func TestSettings(t *testing.T) {
 	var s Settings
 	s.Networks = []Network{{ID: "acme"}}
 	s.SetDefaults()
-	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService ||
+	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService != RelayOff ||
 		s.Limits.MaxPeers != 200 || s.Limits.MaxConnsPerIP != 8 || s.Networks[0].Admission != AdmitList ||
 		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" || s.AuthorityDir(s.Networks[0]) != "/data/ahto/p2p/acme.authority" {
 		t.Errorf("defaults %+v", s)
@@ -213,7 +213,7 @@ func TestSettings(t *testing.T) {
 		field  string
 	}{
 		{func(s *Settings) { s.Mode = "peer" }, "p2p.mode"},
-		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = true }, "p2p.nat.relay_service"},
+		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = RelayOn }, "p2p.nat.relay_service"},
 		{func(s *Settings) { s.Listen = []string{"0.0.0.0:4100"} }, "p2p.listen[0]"},
 		{func(s *Settings) { s.Networks[0].ID = "Acme Corp" }, "p2p.networks[0].id"},
 		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks[1].id"},

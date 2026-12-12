@@ -1177,3 +1177,29 @@ Pending the owner's answers at the top. Nothing is built.
   questions 19 to 22 added. go-libp2p v0.52.0 defaults re-read in the module cache.
 - 2026-12-12: section 4b added, a permanent relay on the demo network (cost, abuse surface, deploy
   checks, monitors, performance); open question 23.
+- 2026-12-12: step 1 built (relay client hook, `relay_service: always`, member-session relay limits
+  with a members-only ACL and limited-connection streams, all off by default; keys
+  `p2p.nat.relay_client`, `p2p.nat.relay_service`, `p2p.nat.relay_limits.*`). Findings: a client-mode
+  node has no circuit transport unless `libp2p.EnableRelay()` is added (`NoListenAddrs` turns it
+  off); a node reached only through a relay is kept out of the DHT routing table, because the
+  DHT's streams otherwise wait on a direct connection (go-libp2p swarm `waitForDirectConn`). Step 3's
+  ACL is included here; the gateway streams do not exist yet, so only the membership sync sets
+  `WithAllowLimitedConn`. Proof is in the PR.
+- 2026-12-12: security read of step 1 followed up. Fixed: the ACL is now also applied to a held
+  reservation at each enforce (a member changed to `client` loses it and its circuits);
+  relay candidates follow the v2 log over v1 and skip disabled peers; `relay_service: always`
+  needs `member_session`. Open, not fixed (L1): go-libp2p caps circuits per peer at 4 as source
+  and as destination, so a live member can hold 4 circuits to one victim for the circuit
+  duration (10 minutes) and starve other members' access to it through this relay. Candidate
+  fixes: a per-destination cap in the ACL, a shorter duration, a second relay.
+- 2026-12-12: question 4 for the gateway and phone streams over a relay is answered by the design in
+  RFC 0052 (the phone link protocol is allowed on limited connections between members).
+- 2026-12-12: step 2 built. The package is `src/p2p/invite`: `Invite`, `Invite.Signed`, `Invite.Encode`,
+  `Open` (decode, version, CA signature, expiry, fingerprint; returns the one-entry log),
+  `WriteGenesis`, `NodeKey`, and the constants `Version`, `Domain`, `TTL`, `MaxTTL`. It moved out
+  of `cli/p2p_invite.go` (`nodeInvite`, `signed`, `inviteDomain`, `openInvite`, the TTL constants
+  and the genesis and key part of `joinNetwork`); the CLI and the P2PService call it and keep the
+  settings and CA-key parts. Same format, same domain, same error text. A golden invite made by
+  the pre-move code opens here and re-encodes to the same bytes. Its imports are the standard
+  library, `src/p2p` and the libp2p peer and crypto types `src/p2p` already uses; no `cli`, no
+  DuckDB, `CGO_ENABLED=0` builds it. The phone side drops its copy and imports this package.
