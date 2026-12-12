@@ -156,6 +156,8 @@ Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notif
 
 Fix 4 (2026-12-12): built in PR 5, see "Follow-up 2026-12-12: one shared read for gateway info (PR 5)". Gateway info, services and health are one shared read each, and the status poll reads only health.
 
+Parse once (2026-12-12): built in PR 7, see "Follow-up 2026-12-12: parse the JSON once (PR 7)". ListAuthors is read from the JSON as sent, with no schema copy.
+
 Heap over round trips (2026-12-12): measured in PR 6, see "Follow-up 2026-12-12: heap over 20 round trips (PR 6)". Not a leak; `kept` in `source.ts`, the one store with no cap, now holds at most 1000 answers (issue 1584).
 
 ## Follow-up 2026-12-12: lake read on demand
@@ -355,3 +357,29 @@ Retainers: the growth is V8's compiled code (Code and InstructionStream, held by
 Decision: not a leak. The heap levels off (0.015 MB per trip from trip 10), and what grows is compiled code and the measuring tool's buffer, not retained page data. The caches: `lakeCache` is one slot; `cached` and the gateway reads are capped (`max` 120, 60 s TTL; 3 keys); `refs` holds one entry per repository and ref. Only `kept` in `source.ts` (immutable answers and file texts by address) had no cap, so a long session kept everything it opened. It now holds at most 1000 (`KEPT_MAX`, the oldest makes room; an evicted answer is read again). The round trip reads the same addresses each time, so this does not change the numbers above. `test/source.test.ts` covers the cap.
 
 Not proven: a session that opens thousands of different files (the cap is proven by a unit test, not by a long run); the public demo; a real phone.
+
+## Follow-up 2026-12-12: parse the JSON once (PR 7)
+
+The "Parse the protobuf JSON once" row. `listAuthors` answers were parsed twice: `JSON.parse`, then `parse` with the schema, which walks the whole answer again and makes a message per author, and only then turned into the page's own rows (`peopleFrom`). Now `listAuthors` keeps the answer as the gateway sent it (`plain` in `source.ts`), and `peopleFrom` reads the protobuf JSON directly: int64 as a string, timestamps as RFC 3339 (`jsonTimestampMs` in `api.ts`, which gives the same milliseconds the message's `timestampMs` gave), and an unset field absent. Every other answer is still read with `parse`. `test/authors-plain.test.ts` checks that the new reading gives the same people as the schema copy on a tricky answer (int64, a timestamp with a fraction and one with an offset, an unset field, and a field this UI does not know).
+
+Result, stated plainly: on the tiny lake, Home and Functions do not change (their author lists are a few rows; every column is within run-to-run noise). The gain shows on large answers.
+
+Micro-benchmark (node, the parse path alone, median of 5; old is JSON.parse, the schema copy and the people rows; new is JSON.parse and the people rows; both give identical people):
+
+| Authors | Answer | Old ms | New ms | Old alloc MB | New alloc MB |
+|---|---|---|---|---|---|
+| 1,000 | 0.2 MB | 1.95 | 1.06 | 3.92 | 2.11 |
+| 10,000 | 2.1 MB | 20.23 | 9.78 | 38.92 | 21.11 |
+| 100,000 | 21.8 MB | 227.79 | 128.01 | 387.05 | 209.72 |
+
+In the browser (the built app, 390x844, 4x CPU, Fast 3G, median of 5 runs, a capped local gateway; never the public demo). `overview10k` is a repository overview whose three authors reads are answered with 10,000 synthetic authors (6.3 MB of API answers), to stand in for a large repository on a lake of small ones:
+
+| Route | TBT ms | Longest task ms | Script ms | Load alloc MB | Heap after GC MB |
+|---|---|---|---|---|---|
+| home | 106 / 109 | 151 / 148 | 687 / 694 | 4.58 / 4.55 | 7.28 / 7.27 |
+| functions | 95 / 89 | 141 / 137 | 305 / 305 | 3.60 / 3.60 | 5.67 / 5.69 |
+| overview10k | 408 / 240 | 171 / 147 | 536 / 561 | 18.61 / 14.82 | 21.06 / 17.13 |
+
+Columns are main / PR 7. Script ms is CDP `Performance.getMetrics` ScriptDuration over the load; load alloc is the sampling heap profiler's total for the load; heap after GC is `Runtime.getHeapUsage` after `HeapProfiler.collectGarbage`. On `overview10k`, TBT falls by 168 ms and the heap after load by 3.9 MB. Script time does not fall (536 to 561 ms, within the spread of 453 to 637 across runs): the parse is a small part of that page's script, and its saving shows as shorter tasks rather than less total script.
+
+Not measured: a real large repository (the 10,000 authors are synthetic), the public demo, a real phone.
