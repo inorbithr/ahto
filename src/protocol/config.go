@@ -17,6 +17,7 @@
 package protocol
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -412,8 +413,26 @@ func LoopbackOrigin(origin string) bool {
 // OwnOrigin reports whether an Origin names the host and port the request was sent to. A WebSocket
 // upgrade is not bound by CORS: the browser lets a page on any loopback port open one and read it, so
 // the guard asks for the page to come from the gateway itself. A write that carries the session cookie
-// asks the same (sessionWriteRefused); the scheme is not compared, as a proxy may end TLS.
+// asks the same (sessionWriteRefused); the scheme is not compared, as a proxy may end TLS. A port the
+// scheme implies (80 for http, 443 for https) is the same with or without it, so an Origin without a
+// port matches a Host with the default port and the other way round; the host name is compared in
+// lower case and an IPv6 host in brackets is one host.
 func OwnOrigin(origin, host string) bool {
 	u, err := url.Parse(origin)
-	return err == nil && u.Host != "" && u.Host == host
+	if err != nil || u.Host == "" || host == "" {
+		return false
+	}
+	if u.Host == host {
+		return true
+	}
+	def := "80"
+	if u.Scheme == "https" {
+		def = "443"
+	}
+	op := cmp.Or(u.Port(), def)
+	h, hp, err := net.SplitHostPort(host)
+	if err != nil { // no port: the default of the Origin's scheme
+		h, hp = strings.Trim(host, "[]"), def
+	}
+	return strings.EqualFold(u.Hostname(), h) && op == hp
 }
