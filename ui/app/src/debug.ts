@@ -352,6 +352,28 @@ export function probeOrder(ps: Probe[]): Probe[] {
   return [...ps].sort((a, b) => rank(a.state) - rank(b.state) || (Date.parse(b.create_time ?? "") || 0) - (Date.parse(a.create_time ?? "") || 0));
 }
 
+/** The text a probe's row shows, one field a line: its state (as shown and as sent), file:line, service, build,
+ *  message and the people on it. What a person would press Ctrl-F for. */
+export function probeText(p: Probe): string {
+  return [
+    probeStateText(p.state)[0],
+    p.state,
+    placeText(p.code?.path || p.file, p.code?.line || p.line),
+    p.service,
+    p.version,
+    p.message,
+    personText(p.requested_by),
+    personText(p.approved_by),
+  ].join("\n");
+}
+
+/** The probes whose row text has `typed` in it, any case; all of them when nothing is typed. Run on the whole list,
+ *  before the list is drawn as a window, so every match can be reached. */
+export function probesMatching(ps: Probe[], typed: string): Probe[] {
+  const t = typed.trim().toLowerCase();
+  return t ? ps.filter((p) => probeText(p).toLowerCase().includes(t)) : ps;
+}
+
 /** The captured values of a probe hit: its `var.` attributes as [name, value], in the order sent. */
 export const probeVars = (r: Pick<LogRecord, "attributes">): [string, string][] =>
   r.attributes.filter((a) => a.key.startsWith("var.")).map((a) => [a.key.slice(4), a.value]);

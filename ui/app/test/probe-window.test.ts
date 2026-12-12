@@ -3,6 +3,7 @@
 // the table's arithmetic lives in row-window.ts and is tested here; the browser run is in the pull request.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { probesMatching, type Probe } from "../src/debug.ts";
 import { bandOf } from "../src/file-windows.ts";
 import { ariaRowCount, ariaRowIndex, drawnRuns, FLAT, OVER, OVER_STEP, pageOf, rowKey } from "../src/row-window.ts";
 
@@ -49,4 +50,33 @@ test("the keys reach every row: Page Down steps to row 500, End jumps there, the
   assert.equal(rowKey("End", 0, 0, page), null);
   // The lit row is always drawn, so the row a key lands on can take focus.
   assert.ok(drawnRuns(500, first, 499, -1).some(([a, z]) => a <= 500 && 500 <= z));
+});
+
+// The filter box over the list (probesMatching in src/debug.ts): the whole list is filtered before it is windowed.
+const probe = (o: Partial<Probe>): Probe => ({ id: "p", service: "api", version: "abc1234", file: "src/a.go", line: 7, kind: "snapshot", message: "", state: "live", requested_by: "", approved_by: "", create_time: null, approve_time: null, end_time: null, expire_time: null, ...o }) as Probe;
+const many = Array.from({ length: 500 }, (_, i) => probe({ id: `p${i}`, file: `pkg/f${i}.go`, line: i + 1, service: i === 479 ? "billing" : "api", state: i % 2 ? "done" : "live" }));
+
+test("the filter matches file:line, service, state (as shown and as sent) and message, in any case", () => {
+  assert.deepEqual(probesMatching(many, "PKG/F479.GO:480").map((p) => p.id), ["p479"]);
+  assert.deepEqual(probesMatching(many, "Billing").map((p) => p.id), ["p479"]);
+  assert.equal(probesMatching(many, "done").length, 250);
+  assert.equal(probesMatching(many, "Live").length, 250);
+  assert.deepEqual(probesMatching([probe({ id: "m", kind: "logpoint", message: "Cart Total" })], "cart total").length, 1);
+});
+
+test("an empty or blank query is every probe, and the count is the match count", () => {
+  assert.equal(probesMatching(many, "").length, 500);
+  assert.equal(probesMatching(many, "   ").length, 500);
+  assert.equal(probesMatching(many, "f48").length, 11); // f48 and f480 to f489
+  assert.equal(probesMatching(many, "nothing like this").length, 0);
+});
+
+test("a match far down the list is in the filtered rows, so it is drawn", () => {
+  const rows = probesMatching(many, "billing");
+  assert.equal(rows.length, 1);
+  assert.deepEqual(drawnRuns(rows.length, first, 0, -1), [[1, 1]]);
+});
+
+test("a field cannot be matched across its edge", () => {
+  assert.equal(probesMatching([probe({ service: "ab", version: "cd" })], "abcd").length, 0);
 });

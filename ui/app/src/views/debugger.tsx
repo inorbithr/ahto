@@ -70,6 +70,7 @@ import {
   type RecordStep,
   probeOpen,
   probeOrder,
+  probesMatching,
   probeStateText,
   probeVars,
   probePageAt,
@@ -1259,12 +1260,36 @@ function Probes(p: ListProps) {
     (x) => x.id,
   );
   const open = p.params.get("probe") ?? "";
-  const rows = probeOrder(m.rows);
+  const all = useMemo(() => probeOrder(m.rows), [m.rows]);
+  // The box filters all the probes the list holds, before they are windowed. The browser's find in page sees only the
+  // drawn rows; this is the way to search every one.
+  const [typed, setTyped] = useState("");
+  const rows = useMemo(() => probesMatching(all, typed), [all, typed]);
   const L = PROBE_LIMITS;
   return (
     <>
       <Filters {...p}>
         <Seg label="Which probes" value={state} options={PROBE_VIEWS} onChange={(v) => p.set({ state: v || null, probe: null })} />
+        <label className="relative min-w-56 flex-1">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2" />
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && typed) {
+                e.preventDefault();
+                setTyped("");
+              }
+            }}
+            placeholder="Filter probes by file, service, state or message"
+            aria-label="Filter probes"
+            spellCheck={false}
+            className={cn(FIELD_LG, "pl-8")}
+          />
+          <span aria-live="polite" className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2 text-[12px] tabular-nums">
+            {typed.trim() ? `${rows.length} of ${all.length}` : ""}
+          </span>
+        </label>
       </Filters>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
         A probe records a line&apos;s values the first {L.hits} times it runs in a running build, without pausing it. It does nothing
@@ -1277,7 +1302,7 @@ function Probes(p: ListProps) {
           <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
-        ) : !rows.length ? (
+        ) : !all.length ? (
           <Note>
             {f.service || f.state ? (
               "No probe matches."
@@ -1288,6 +1313,8 @@ function Probes(p: ListProps) {
               </>
             )}
           </Note>
+        ) : !rows.length ? (
+          <Note>No probe has &ldquo;{typed.trim()}&rdquo; in its row. Escape clears the box.</Note>
         ) : (
           <ProbeTable rows={rows} open={open} now={now} pick={(id) => p.set({ probe: id })} reload={r.reload} />
         )}

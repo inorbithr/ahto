@@ -594,4 +594,5 @@ Chunk 1 is done when all of these hold:
 - 2026-12-12: the probe list draws a window of its rows once it holds more than 60 (study 0073, "a windowed probe
   list", issue #1603). Up, Down, Page Up, Page Down, Home and End move through all rows with one tab stop, and a
   windowed table says its row count (`aria-rowcount`) and each row's place (`aria-rowindex`). The browser's find in
-  page sees only the drawn rows; the Which probes and Service filters narrow the list.
+  page sees only the drawn rows; a "Filter probes" box over the whole loaded list (file:line, service, state,
+  message, people; Escape clears it; it says "12 of 500") is the way to search all of them.
