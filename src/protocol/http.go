@@ -127,9 +127,8 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		if caller.Loopback && g.settings.AllowRemote && (g.writeToken == "" || !g.writeTokenOK(caller.WriteToken)) {
 			caller.Loopback = false
 		}
-		if sessionWriteRefused(r, caller) {
-			writeProblem(w, FromError(ReasonStatus(codes.PermissionDenied, ReasonForeignOrigin,
-				"a write that carries the session cookie must come from the gateway's own origin", nil)))
+		if sessionWriteRefused(r, caller) || (strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && cookieOriginRefused(r, caller)) {
+			writeProblem(w, errForeignOrigin())
 			return
 		}
 		ctx := WithCaller(withVisit(r.Context(), v), caller)
@@ -143,13 +142,27 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 // the JSON-RPC and MCP posts included) that is authenticated by the cookie alone names its own origin:
 // Origin equals the Host it was sent to (or X-Forwarded-Host behind a proxy, which a page cannot set
 // without a preflight), or, with no Origin, Sec-Fetch-Site is same-origin or none. A request with
-// neither header is a program with a cookie jar. A session in the header, a bearer key and a write
-// token are not attached by a browser, so they pass.
+// neither header is a program with a cookie jar. A session in the header (it wins over a cookie sent with it) and a write
+// token are not attached by a browser, so they pass. A WebSocket upgrade is a GET that holds the same
+// open connection for writes, so the guard asks the same of one (cookieOriginRefused).
 func sessionWriteRefused(r *http.Request, c *Caller) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
+	return cookieOriginRefused(r, c)
+}
+
+// errForeignOrigin is the refusal of the origin rule.
+func errForeignOrigin() Problem {
+	return FromError(ReasonStatus(codes.PermissionDenied, ReasonForeignOrigin,
+		"a request that carries the session cookie must come from the gateway's own origin", nil))
+}
+
+// cookieOriginRefused is the origin rule alone, with no method: r is authenticated by the session
+// cookie (no session header, which wins over the cookie and is not attached by a browser) and names
+// an origin that is neither its Host nor its X-Forwarded-Host.
+func cookieOriginRefused(r *http.Request, c *Caller) bool {
 	if !c.HasSession || r.Header.Get(SessionHeader) != "" {
 		return false
 	}
@@ -289,6 +302,12 @@ func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 				best, bestB, bestVars, bestLit = rpc, b, vars, b.Template.Literals()
 			}
 		}
+	}
+	// A read-only route is exempt from the origin rule. A route its proto declares a write (read_only
+	// false, or a POST first binding) is held to it whatever the verb it was sent with.
+	if best != nil && !ReadOnly(best) && cookieOriginRefused(r, CallerOf(r.Context())) {
+		writeProblem(w, errForeignOrigin())
+		return
 	}
 	if best != nil {
 		g.serve(w, r, best, bestB, bestVars)
