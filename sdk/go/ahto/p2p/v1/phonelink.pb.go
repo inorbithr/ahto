@@ -732,7 +732,10 @@ type AnswerReceived struct {
 	// When the gateway read it.
 	Received *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=received,proto3" json:"received,omitempty"`
 	// True when it came over a relayed connection.
-	Relayed       bool `protobuf:"varint,4,opt,name=relayed,proto3" json:"relayed,omitempty"`
+	Relayed bool `protobuf:"varint,4,opt,name=relayed,proto3" json:"relayed,omitempty"`
+	// The answer's id, as the gateway scanned it from the frame: pass it to ResolveAnswer for an
+	// answer the app cannot decode.
+	AnswerId      string `protobuf:"bytes,5,opt,name=answer_id,json=answerId,proto3" json:"answer_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -793,6 +796,13 @@ func (x *AnswerReceived) GetRelayed() bool {
 		return x.Relayed
 	}
 	return false
+}
+
+func (x *AnswerReceived) GetAnswerId() string {
+	if x != nil {
+		return x.AnswerId
+	}
+	return ""
 }
 
 // PhonePeerChanged says a phone connected or went away.
@@ -2333,12 +2343,13 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12\x1b\n" +
-	"\tfrom_peer\x18\x03 \x01(\tR\bfromPeer\"\xa2\x01\n" +
+	"\tfrom_peer\x18\x03 \x01(\tR\bfromPeer\"\xbf\x01\n" +
 	"\x0eAnswerReceived\x12\x1b\n" +
 	"\tfrom_peer\x18\x01 \x01(\tR\bfromPeer\x12!\n" +
 	"\fanswer_frame\x18\x02 \x01(\fR\vanswerFrame\x126\n" +
 	"\breceived\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\breceived\x12\x18\n" +
-	"\arelayed\x18\x04 \x01(\bR\arelayed\"\x88\x01\n" +
+	"\arelayed\x18\x04 \x01(\bR\arelayed\x12\x1b\n" +
+	"\tanswer_id\x18\x05 \x01(\tR\banswerId\"\x88\x01\n" +
 	"\x10PhonePeerChanged\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12-\n" +

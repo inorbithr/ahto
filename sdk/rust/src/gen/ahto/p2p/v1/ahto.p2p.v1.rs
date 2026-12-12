@@ -740,6 +740,10 @@ pub struct AnswerReceived {
     /// True when it came over a relayed connection.
     #[prost(bool, tag="4")]
     pub relayed: bool,
+    /// The answer's id, as the gateway scanned it from the frame: pass it to ResolveAnswer for an
+    /// answer the app cannot decode.
+    #[prost(string, tag="5")]
+    pub answer_id: ::prost::alloc::string::String,
 }
 /// PhonePeerChanged says a phone connected or went away.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

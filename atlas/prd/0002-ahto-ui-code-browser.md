@@ -6050,6 +6050,14 @@ After pages loaded on demand, Home's LCP was about 5450 ms against main's 4752 (
 
 The web UI reads the gateway's info, services and health through one shared read each (study 0073, fix 4, issue 1569). Callers at the same moment share one request, answers are reused for a short time, a failed read is never kept, and a failed health check forgets the rest. The status poll reads only health. Every route makes 20 fewer API requests on load, and an idle tab makes 16.5 requests a minute instead of 33.
 
+#### Follow-up 2026-12-12: heap over 20 round trips
+
+The web UI's heap after a forced GC over 20 Home, Functions, Home round trips (three series, a visible tab) went from 6.45 to 8.10 MB, 6.63 to 8.02 and 6.47 to 8.03, about 0.1 MB per trip for the first five trips and 0.015 MB from trip 10. A snapshot diff shows compiled code and the measuring tool's buffer growing, not page data: not a leak (study 0073, issue 1584). The source cache `kept` now holds at most 1000 answers.
+
+#### Follow-up 2026-12-12: answers parsed once
+
+The web UI reads a long list the page only turns into its own rows, ListAuthors, from the JSON as the gateway sent it, with no schema copy (study 0073, finding 12, issue 1589). `parse` walked the whole answer again and made a message per row, about four times the cost of `JSON.parse`; the people lists and the Search and Overview lenses now read the answer directly (`peopleFrom` in `lake-data.ts`, `jsonTimestampMs` in `api.ts`) and give the same people: int64 as a string, timestamps with a fraction or an offset, an unset field and a field this UI does not know. Every other answer is still read with `parse`. `test/authors-plain.test.ts` compares the new reading with the schema copy on a tricky answer.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.

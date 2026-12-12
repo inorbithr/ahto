@@ -9,7 +9,7 @@ import (
 // ErrorDomain is the domain of every google.rpc.ErrorInfo the gateway sends.
 const ErrorDomain = "ahto"
 
-// The reasons of the four refusals that arrive as permission_denied. A caller tells them
+// The reasons of the refusals that arrive as permission_denied. A caller tells them
 // apart by details[0].reason (an ErrorInfo), never by the message.
 const (
 	// ReasonFolderOnRemote: a folder add while the gateway accepts remote clients.
@@ -17,6 +17,12 @@ const (
 	// ReasonRemoteWrite: a write without the write token on a gateway that accepts remote
 	// callers (protocol.allow_remote) with sign-in off, whatever its listen address (ADR 0071).
 	ReasonRemoteWrite = "remote_write"
+	// ReasonPhoneLinkDisabled: a PhoneLinkService call on a gateway with p2p.phone.enabled off
+	// (not_found; RFC 0052).
+	ReasonPhoneLinkDisabled = "phone_link_disabled"
+	// ReasonForeignOrigin: a write that carries the session cookie from a page that is not the
+	// gateway's own origin.
+	ReasonForeignOrigin = "foreign_origin"
 	// ReasonTooManyStreams: the person holds the most open streams (protocol.limits.streams).
 	ReasonTooManyStreams = "too_many_streams"
 	// ReasonWriteToken: a write that lacks the write token of a loopback gateway with

@@ -116,6 +116,19 @@ export function queryFault(details: unknown): QueryFault | undefined {
  *  error. */
 export const parse = <D extends DescMessage>(schema: D, json: JsonValue) => fromJson(schema, json, { ignoreUnknownFields: true });
 
+const RFC3339 = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|([+-][0-9][0-9]:[0-9][0-9]))$/;
+
+/** A protobuf JSON Timestamp (RFC 3339) as epoch ms, the number `timestampMs` gives for the message `parse` makes of
+ *  it: whole seconds from the date, the fraction rounded to a millisecond. A string that is no timestamp throws, as
+ *  `parse` does. For answers read with no schema copy (`plain` in source.ts). */
+export function jsonTimestampMs(json: string): number {
+  const m = RFC3339.exec(json);
+  const ms = m && Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[8] ?? "Z"}`);
+  if (ms === null || Number.isNaN(ms) || ms < -62135596800000 || ms > 253402300799000) throw new Error(`invalid RFC 3339 timestamp: ${json}`);
+  const nanos = m![7] ? Number("1" + m![7].padEnd(9, "0")) - 1e9 : 0;
+  return ms + Math.round(nanos / 1e6);
+}
+
 /** The gateway answers this for a route or rpc it does not serve yet (an rpc of a backend that has not rolled
  *  out): "no route matches" over HTTP (src/protocol/http.go), "no rpc has the name" over /ws
  *  (src/protocol/ws.go). Only then does the UI read it another way. */
