@@ -196,14 +196,23 @@ Same method as the follow-up above (built app, 390x844, 4x CPU, Fast-3G-like net
 
 Reading it. FCP falls from about 4.75 s to 1.39 s on every app route; Docs API was already pre-rendered (1.44 s) and stays. JS on the wire falls 78 to 136 KB per route. Not better: LCP on Home (4776 to 5352) and Functions, Settings and Debugger (flat to +170) because the page's own code now loads after the shell paints, one round trip later; requests rise by 5 on Home and Docs (the page chunks). TBT reads 55 to 66 where it was 0: FCP now comes before the long tasks, and TBT counts only tasks after FCP, so it is the same work counted from an earlier point, not new work. Heap and commits are flat within noise (Settings and Debugger +4 commits for the Suspense step).
 
-Second pass (commit "start the current page's code with the entry"): `app.tsx` keeps each page's `import()` in one table (`LOAD`), `lazy()` reuses it, and the current route's import starts at module evaluation, so the page's chunk downloads while the entry runs and React renders. Same method, median of 3, FCP and LCP in ms (after = lazy routes, after-2 = with the early import).
+Second pass (commit "start the current page's code with the entry"): `app.tsx` keeps each page's `import()` in one table (`LOAD`), `lazy()` reuses it, and the current route's import starts at module evaluation, so the page's chunk downloads while the entry runs and React renders. Final numbers, a fresh run of both builds on all ten routes (median of 3, same method; main is the PR 1 base; entry chunk of the branch: raw 941,201, gzip 302,190, brotli 251,998). Long tasks are counted over the whole load from navigation start (`PerformanceObserver`, `longtask`, `buffered: true`); TBT counts only those after FCP.
 
-| Route | FCP before | after | after-2 | LCP before | after | after-2 | TBT after-2 |
-|---|---|---|---|---|---|---|---|
-| home | 4776 | 1388 | 1384 | 4776 | 5352 | 5456 | 72 |
-| functions | 4732 | 1388 | 1392 | 4732 | 4772 | 4416 | 72 |
-| settings | 4772 | 1388 | 1396 | 4772 | 4780 | 4404 | 68 |
-| debugger | 4728 | 1396 | 1392 | 4728 | 4904 | 4324 | 62 |
-| lake | 4728 | 1388 | 1384 | 5004 | 4296 | 4292 | 56 |
+| Route | FCP main | branch | LCP main | branch | TBT main | branch | Long-task ms main | branch | Long tasks main | branch |
+|---|---|---|---|---|---|---|---|---|---|---|
+| home | 4752 | 1396 | 4752 | 5448 | 0 | 72 | 128 | 122 | 1 | 1 |
+| lake | 4724 | 1392 | 5000 | 4296 | 0 | 65 | 143 | 115 | 1 | 1 |
+| tree | 4756 | 1392 | 5344 | 4640 | 0 | 64 | 128 | 114 | 1 | 1 |
+| blob | 4748 | 1396 | 5368 | 4660 | 0 | 74 | 205 | 174 | 2 | 2 |
+| functions | 4760 | 1392 | 4760 | 4412 | 0 | 73 | 141 | 123 | 1 | 1 |
+| history | 4736 | 1396 | 5332 | 4644 | 0 | 66 | 134 | 116 | 1 | 1 |
+| docs | 4740 | 1392 | 4736 | 4020 | 0 | 62 | 143 | 112 | 1 | 1 |
+| docsapi | 1464 | 1448 | 1464 | 1448 | 133 | 98 | 233 | 198 | 2 | 2 |
+| settings | 4804 | 1388 | 4804 | 4404 | 0 | 66 | 228 | 116 | 2 | 1 |
+| debugger | 4736 | 1388 | 4736 | 4324 | 0 | 62 | 136 | 112 | 1 | 1 |
 
-Functions, Settings and Debugger LCP now beat the old build by 300 to 400 ms; FCP did not move. Home LCP did not improve (5456, within noise of 5352) and stays 680 ms above the old build: Home's chunk pulls seven more chunks (search, agents, tasks, security advisories and others), and on this 200 KB/s link they, not the request order, set the time. Tried and not kept: a `modulepreload` of Home's chunk and its imports in `index.html` took Home LCP to 5012 but FCP from 1384 to 2032, because the preloads share the link with the entry. Left open: split what Home imports so its first screen needs fewer chunks.
+Docs LCP is the median of runs under 10 s: a late LCP candidate (32 to 88 s) appeared in 3 of 6 runs on main and 1 of 3 on the branch.
+
+Reading it. FCP falls from about 4.75 s to about 1.39 s on every app route. Every route but Home has an LCP equal to or 340 to 700 ms better than main. Home regresses: 4752 to 5448 ms (+696). TBT reads 62 to 74 where it was 0 only because FCP now comes before the long tasks; the whole-load long-task time is the same or lower (for example Home 128 to 122 ms in 1 task, Settings 228 to 116 ms), so no work was added.
+
+Home's chunk statically pulls seven more chunks (search, agents, tasks, security advisories, home layout and two icon chunks) and on this 200 KB/s link their bytes and request count set the time. Tried and not kept: (a) a `modulepreload` of Home's chunk and its imports took Home LCP to about 5.0 s but FCP from 1.38 to 2.03 s, because the preloads share the link with the entry; (b) grouping those chunks into one with the build's chunk groups (`rolldownOptions.output.advancedChunks`) made the entry import a 750 KB chunk, since shared dependencies were pulled in, and was reverted unmeasured. None of the seven chunks is Home-only (agents, home layout, search, tasks and the security advisories are also used by Settings, Tasks, Security and the search dialog), so a config-only grouping cannot help. Open: Home's first screen needs fewer chunks, together with the authors count; target Home LCP at or below main's on the same setup.
