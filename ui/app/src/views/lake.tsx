@@ -83,6 +83,8 @@ import {
   LakeLoad,
   loadRepoLake,
   mapLimit,
+  peopleText,
+  peopleTotalOf,
   REPOS_AT_ONCE,
   repoDone,
   STEPS,
@@ -1747,7 +1749,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
               ],
               [
                 "Changes",
-                `${commitsIn(r.months).toLocaleString("en")}${r.people ? ` by ${plural(people.length, "person", "people")}` : ""}`,
+                `${commitsIn(r.months).toLocaleString("en")}${r.people ? ` by ${plural(peopleTotalOf(r) ?? 0, "person", "people")}` : ""}`,
               ],
               [
                 "Files",
@@ -1971,7 +1973,7 @@ export function RepoCard({
           {r.people ? (
             <Faces
               names={people.slice(0, 4).map((p) => p.name)}
-              total={people.length}
+              total={peopleTotalOf(r) ?? 0}
             />
           ) : null}
           <span className="shrink-0 whitespace-nowrap">
@@ -2265,10 +2267,8 @@ function LakeStatus() {
         <>
           <span>{plural(t.repos, "repository", "repositories")}</span>
           <span className="max-md:hidden">{plural(t.changes, "change")}</span>
-          {t.people !== null ? (
-            <span className="max-md:hidden">
-              {plural(t.people, "person", "people")}
-            </span>
+          {t.people ? (
+            <span className="max-md:hidden">{peopleText(t.people)}</span>
           ) : null}
           <span className="max-lg:hidden">{plural(t.files, "file")}</span>
           <span className="max-lg:hidden">{bytesText(t.size)}</span>

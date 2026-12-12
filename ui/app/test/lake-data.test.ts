@@ -55,7 +55,7 @@ test("totalsOf adds the repositories up, counting each person once by email", ()
   assert.deepEqual(t, {
     repos: 2,
     changes: 10,
-    people: 2,
+    people: { n: 2, exact: true },
     files: 4,
     size: 1050,
     first: at("2023-06-10T00:00:00Z"),

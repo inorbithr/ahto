@@ -45,9 +45,10 @@ import {
   type FindingQuery,
   type GetPostureResponse,
   type RepoAt,
+  ms,
 } from "../source.ts";
 import { blobHref, num } from "./lenses.tsx";
-import { Ids, KevMark, SEV_OPTIONS, advisoryHref, ms, useRead, useSearchText } from "./security-advisories.tsx";
+import { Ids, KevMark, SEV_OPTIONS, advisoryHref, useRead, useSearchText } from "./security-advisories.tsx";
 import { useMore } from "../paging.ts";
 import { HBars, LEVEL_COLOR, ShareRow, TipRow, type HBar } from "../charts.tsx";
 import { Epss, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
