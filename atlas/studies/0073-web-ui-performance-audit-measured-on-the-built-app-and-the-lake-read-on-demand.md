@@ -154,6 +154,8 @@ Decided 2026-12-12: fix 1 first, because it is the smallest change and removes t
 
 Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
 
+Fix 4 (2026-12-12): built in PR 5, see "Follow-up 2026-12-12: one shared read for gateway info (PR 5)". Gateway info, services and health are one shared read each, and the status poll reads only health.
+
 ## Follow-up 2026-12-12: lake read on demand
 
 Same method as section 2 (mobile profile, medians of runs), served from the built `dist` of origin/main (before) and of the PR 1 branch (after), against the same gateway and repositories.
@@ -285,3 +287,28 @@ Five round trips Home, Functions, Home (heap in MB after a garbage collection at
 Total React commits after five round trips: main 877 and 878, branch 799 and 787, so about 9 to 10 percent fewer. The heap grows by about 0.1 MB per round trip on main and on the branch alike, and had not levelled off after five. This change neither adds to that growth nor fixes it. Five round trips on a 3-repository lake cannot prove memory stays bounded; a longer run, and a heap snapshot comparison to find what is kept, are open.
 
 Not measured: the public demo, a real phone, a large lake (where more answers arrive per frame and the gain should be larger).
+
+## Follow-up 2026-12-12: one shared read for gateway info (PR 5)
+
+Fix 4. Before this change, every caller of `getInfo`, `getServices` and `getHealth` made its own request, and the status poll asked for all three every 10 seconds. Now each of the three is one shared read in `api.ts`: callers that ask while a read is in flight get that read, and a settled answer is reused for a while (health 5 s, so every 10 s poll still reaches the network; info 10 min, since it is fixed for the life of the gateway process; services 5 min). A failed read is never kept. When health fails, the gateway may be restarting, so the kept info and services are forgotten and the next poll reads all three again; sign-in and sign-out forget them too (`forgetGateway`). The two caches that did the same job, `cached` in `api.ts` and `sharedRead` in `source.ts`, are now one function: `cached` is `sharedRead` with a 60 s time to live and 120 entries.
+
+Result, stated plainly: every route makes 20 fewer API requests on load (Home 75 to 55, the tree 36 to 16) and moves about 90 KB less (Home 260 to 170 KB, the tree 103 to 13 KB). An idle Home tab makes 16.5 API requests a minute instead of 33.0; the info and services reads (6 a minute each) are gone, and health stays at 6 a minute. FCP, LCP, JS and render commits do not change.
+
+What got worse: TBT is higher on every route, by 2 to 40 ms (Home 68 to 89, Functions 71 to 101, Docs API 96 to 136), and the longest task rises by the same amounts. Nothing in this change runs more script on load, and fewer answers are parsed, so this is most likely run-to-run noise on a 4x throttled CPU with 3 runs; it is not proven either way. Heap is 0.05 to 0.07 MB higher on most routes (the kept answers), which is within noise.
+
+Method: the built app served as static files in front of a capped local gateway with a tiny lake (never the public demo); 390x844, 4x CPU throttle, Fast 3G; median of 3 runs per route; heap after a forced GC. The idle rate counts API requests over 120 s on Home after load. Columns are main / PR 5.
+
+| Route | FCP | LCP | TBT ms | Long-task ms | API KB | API req | JS KB | Heap MB | Commits |
+|---|---|---|---|---|---|---|---|---|---|
+| home | 1396 / 1384 | 4364 / 4388 | 68 / 89 | 118 / 141 | 260 / 170 | 75 / 55 | 338 / 338 | 7.29 / 7.36 | 101 / 101 |
+| lake | 1396 / 1388 | 4312 / 4304 | 62 / 69 | 112 / 119 | 107 / 17 | 37 / 17 | 276 / 276 | 5.27 / 5.34 | 23 / 23 |
+| tree | 1400 / 1384 | 4652 / 4608 | 63 / 65 | 113 / 115 | 103 / 13 | 36 / 16 | 276 / 276 | 4.95 / 4.95 | 17 / 16 |
+| blob | 1392 / 1384 | 4668 / 4624 | 74 / 80 | 174 / 180 | 103 / 13 | 36 / 16 | 276 / 276 | 4.93 / 4.93 | 17 / 16 |
+| functions | 1400 / 1392 | 4436 / 4452 | 71 / 101 | 121 / 201 | 179 / 88 | 72 / 52 | 312 / 312 | 5.66 / 5.72 | 78 / 77 |
+| history | 1392 / 1396 | 4656 / 4644 | 65 / 86 | 115 / 136 | 103 / 13 | 36 / 16 | 276 / 276 | 4.81 / 4.88 | 16 / 16 |
+| docs | 1392 / 1384 | 4052 / 4060 | 61 / 74 | 111 / 124 | 765 / 674 | 37 / 17 | 547 / 547 | 7.89 / 7.96 | 23 / 23 |
+| docsapi | 1464 / 1464 | 1464 / 1464 | 96 / 136 | 196 / 236 | 765 / 674 | 37 / 17 | 445 / 444 | 8.12 / 8.18 | 22 / 22 |
+| settings | 1396 / 1388 | 4428 / 4436 | 75 / 79 | 125 / 129 | 167 / 77 | 37 / 17 | 400 / 400 | 6.39 / 6.44 | 20 / 20 |
+| debugger | 1392 / 1396 | 4328 / 4352 | 69 / 84 | 119 / 134 | 107 / 17 | 55 / 34 | 420 / 420 | 6.28 / 6.35 | 41 / 41 |
+
+Not measured: the public demo, a real phone, a gateway that restarts while a tab is open (covered by `test/gateway-read.test.ts` and `test/outage.test.ts`, not by a run).
