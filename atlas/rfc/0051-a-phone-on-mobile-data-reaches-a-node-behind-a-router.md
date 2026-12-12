@@ -1,0 +1,318 @@
+---
+kind: rfc
+number: 51
+title: A phone on mobile data reaches a node behind a router
+status: proposed
+date: 2026-12-12
+public: false
+summary: "Nodes behind a router get a relay client (AutoRelay) whose relay candidates are the members the network's log names with the relay role; a relay serves only live members and with limits sized for a member session. QUIC stays on for networks without a pre-shared key and the gater is the membership gate; a network with a key stays TCP and is not mobile-friendly. The Hetzner module and the ansible role get an optional P2P port, off by default. iOS background behaviour is measured, not assumed. No code until the owner approves."
+---
+
+# A phone on mobile data reaches a node behind a router
+
+PRD 0013. Extends RFC 0008 (the network, the log, the gater; ADR 0008, one binary). Status:
+proposed; no code until the owner approves.
+
+## Open questions for the owner
+
+1. Do we drop the pre-shared key (pnet) for any network that wants a phone to reach it, and keep
+   QUIC on? Recommendation: yes; a network with `psk_file` stays TCP only and the docs say it is
+   not meant for phones. We do not patch QUIC to carry a key.
+2. Who may be a relay: only members with the `relay` role in the log, and only nodes that are
+   publicly reachable? Recommendation: yes; the bootstrap nodes get the role by default in the
+   demo runbook, a laptop and a phone never do.
+3. Limits per relayed circuit: 10 minutes and 64 MiB each way, one reservation per member, 32
+   reservations, reservation lifetime 1 hour? Recommendation: start with these, make them
+   settings, and replace them with the measured numbers from step 6.
+4. May a relayed circuit carry more than the hole-punch handshake (it must, for a phone that
+   cannot be punched through)? Recommendation: yes, but only the member-sync and gateway
+   streams, never the bulk repository and lake fetches (RFC 0013), which wait for a direct link.
+5. Is the first deployment the demo organization's bootstrap node (RFC 0008, `docs/p2p.md`), or a
+   second small public node that does nothing else? Recommendation: the bootstrap node; one
+   thing to run, and it already has the role.
+6. Which program is the phone side: an ahto library inside the app, or the app talking to a node
+   it can reach over a thin link? Recommendation: decide after the step 6 measurements; this RFC
+   needs the first only for the measurement build.
+7. Does the operator of a public relay accept the cost (bytes out) and the abuse surface of
+   section 4 on the demo's server? Recommendation: yes with the default limits and the alert
+   described there.
+8. Turn the relay client on by default later, for server-mode nodes behind NAT? Recommendation:
+   not in this RFC; ask after step 3 has run for a month on the demo.
+
+## Asked (owner, 2026-12-12)
+
+"RFC now; build after the owner approves it", titled along the lines of "a phone on mobile data
+reaches a node behind a router". Cover a relay client, QUIC on private networks, relay limits,
+the Terraform firewall, iOS background behaviour as stated unknowns, and the steps.
+
+## What exists (read 2026-12-12 on origin/main)
+
+In RFC 0008, the plan already says "static relays: the network's own bootstrap nodes, never
+public relays" (`atlas/rfc/0008-p2p-networks-per-organization.md:325`) and defines the `relay`
+role (`:156`, and in the log at `:176`). Neither was built. This RFC does not replace RFC 0008;
+it builds the unbuilt half of that line.
+
+In the code (`src/p2p/node.go`):
+
+- TCP is always a transport (`node.go:156`). QUIC is added only when there is no key:
+  `if psk != nil { libp2p.PrivateNetwork(psk) } else { libp2p.Transport(quic.NewTransport) }`
+  (`node.go:168-173`, comment at `:169`).
+- NAT options are `NATPortMap` (`:194-196`), `EnableAutoNATv2` (`:197-199`),
+  `EnableHolePunching` (`:200-202`) and `EnableRelayService` (`:203-205`), each behind
+  `s.NAT.*` (`settings.go:75-78`). There is no `EnableAutoRelay...` call and no static relay
+  anywhere in `src/p2p` (searched 2026-12-12). So a node never asks a relay for a slot: it
+  cannot be reached through one, and its circuit address is never announced.
+- A client-mode node has `libp2p.NoListenAddrs` (`node.go:174-175`) and may not relay
+  (`settings.go:330-332`). A server-mode default listen adds QUIC unless a network has a key
+  (`settings.go:185-190`).
+- Membership is enforced in the connection gater: `InterceptPeerDial`, `InterceptAddrDial` and
+  `InterceptSecured` call `Policy.Allowed` (`gater.go:157-171`, `:109-128`); `InterceptAccept`
+  lets every raw connection through (`gater.go:169`), so a stranger is stopped only after the
+  security handshake has proven its peer ID.
+- The roles `member`, `bootstrap`, `relay`, `client` exist (`members.go:38-44`), but nothing
+  outside tests reads `RoleRelay` or `RoleClient` (searched 2026-12-12). Today any live member
+  that reaches a public relay could use it.
+- `docs/p2p.md:330-362` ("A demo organization") says the laptop reaches "the other members
+  through the demo node's relay or a punched hole" (`:362`). The relay half is not true
+  yet: with no relay client nobody holds a reservation. That text must change in step 5.
+- Firewalls open TCP only: the Hetzner provider takes `ports`
+  (`deploy/terraform/providers/hetzner/variables.tf:33`, description "TCP ports"), the module
+  default is `[22, 80, 443]` (`deploy/terraform/modules/server/variables.tf:18-21`), and the
+  rule resource hard-codes `protocol = "tcp"` per port (`providers/hetzner/main.tf:28,33`).
+  P2P's default port 4100 is on UDP (QUIC) and TCP, and `docs/p2p.md:356` tells the operator
+  to open it, which this module cannot do. Hetzner is the only provider
+  (`deploy/terraform/providers/`, one folder). The same gap is on the host: the ansible role
+  opens OpenSSH, 80/tcp and 443/tcp in ufw and nothing else
+  (`deploy/ansible/roles/ahto/tasks/main.yml:48-58`).
+
+Existing documents (checked 2026-12-12): RFC 0008 (network, relay role, relay_service,
+static relays line), `docs/p2p.md` and `docs/networking.md` (how a node is reached; no mobile
+text, searched for "mobile" and "phone"), Study 0029 (the network panel in the UI), Study 0007
+(the demo server). None covers a relay client, relay limits, the firewall's UDP gap or a phone.
+This RFC is not a duplicate; it is the follow-up RFC 0008 promised. Duplicates found while
+reading: two RFCs numbered 0025 and two ADRs numbered 0036 in `atlas/`, and RFC 0008 still
+says "go-libp2p v0.37" in its body (`:45`) and "v0.52" in its summary (`:8`).
+
+## What we found in go-libp2p (version in `go.mod:21`, read 2026-12-12)
+
+`go list -m github.com/libp2p/go-libp2p` gives v0.52.0, tagged 2026-11-14 (module cache
+`.info`). I read the module source in the module cache for that version, not pkg.go.dev, and not
+from memory.
+
+- QUIC and a key: `quic.NewTransport` returns the error "QUIC doesn't support private networks
+  yet" when it is given a key (`p2p/transport/quic/transport.go:74-77`). WebTransport does the
+  same (`p2p/transport/webtransport/transport.go:98`). The key is applied by the upgrader to TCP
+  connections before the security handshake (`p2p/net/upgrader/upgrader.go:160-170`).
+- AutoRelay: `libp2p.EnableAutoRelayWithStaticRelays(static, opts...)` and
+  `EnableAutoRelayWithPeerSource(source, opts...)` (`options.go:322-345`; the plain
+  `EnableAutoRelay` is deprecated, `:313`). It "performs automatic address rewriting to
+  advertise relay addresses when it detects that the node is publicly unreachable" (`:324-325`).
+  Options: `WithNumRelays`, `WithMaxCandidates`, `WithMinCandidates`, `WithBootDelay`,
+  `WithBackoff`, `WithMaxCandidateAge`, `WithMinInterval`, `WithPeerSource`,
+  `WithStaticRelays` (`p2p/host/autorelay/options.go:64-228`). A static list is a peer source
+  that may not be combined with another (`options.go:64-70`), so a list that follows the
+  membership log is a peer source, not a static list.
+- Relay service: `EnableRelayService` runs a circuit v2 relay "if we detect that we're publicly
+  reachable" (`options.go:292-293`). Defaults in `relay.DefaultResources`
+  (`p2p/protocol/circuitv2/relay/resources.go`): reservation lifetime 1 hour, 128 reservations,
+  16 circuits per peer, 1 reservation per peer, 8 per IP, 32 per ASN, and a per-circuit limit of
+  2 minutes and 128 KiB each way (`DefaultLimit`). Options: `WithResources`, `WithLimit`,
+  `WithACL`, `WithReservationAddressFilter`, `WithInfiniteLimits` (`relay/options.go`).
+- Access control: `relay.ACLFilter` has `AllowReserve(peer, addr)` and `AllowConnect(src,
+  srcAddr, dest)` (`relay/acl.go:10-16`), called in `handleReserve` (`relay/relay.go:196`) and
+  when a circuit is opened (`:296`).
+- A circuit with a limit is a "limited" connection. A stream over it is refused unless the
+  caller's context carries `network.WithAllowLimitedConn` (`core/network/context.go:97-101`;
+  `p2p/host/basic/basic_host.go:550-553`); hole punching sets it itself
+  (`p2p/protocol/holepunch/holepuncher.go:188`). So ahto code that opens a stream to a phone that
+  is only reachable over a relay must set it, or the stream fails.
+
+## Design
+
+### 1. Relay client
+
+A server-mode node that AutoNAT reports as private gets a reservation on one to two relays, so a
+phone (or any member) can dial `<relay addr>/p2p/<relay id>/p2p-circuit/p2p/<node id>`.
+
+- Setting `p2p.nat.relay_client`, off by default (`auto`, `off`; later `auto` may become the
+  default, open question 8). Needs `autonat: true`; config validation refuses it otherwise.
+- Candidates are a peer source, not a fixed list: the live members of the network whose log
+  entry carries the `relay` role (and have at least one dialable address in the peer store), plus
+  the pinned bootstrap peers that carry it. This is RFC 0008's "the network's own bootstrap
+  nodes, never public relays", made dynamic so a revoked relay drops out on the next log read. No
+  address outside the network's log is ever a candidate.
+- `WithNumRelays(2)` so a lost relay does not drop the node, `WithMinInterval` and
+  `WithBackoff` so an unreachable relay is not hammered, and the reservation connection is
+  protected from the connection manager (autorelay does that itself, `relay_finder.go:632`).
+- The phone dials the node's circuit address, learned from a member that has it (the private DHT
+  or the relay), and DCUtR (hole punching, already on) upgrades to a direct link when it can.
+- A phone is a `client`: it dials out, never relays and never gets a reservation (reservations
+  are for nodes that listen). Whether a `NoListenAddrs` client can hole-punch at all is an
+  unknown (section 5, test T3); the fallback is the relayed circuit.
+
+What a relay learns (it cannot read content; the circuit is secured end to end between the two
+members, TLS or Noise over the relayed stream, because the relay only forwards bytes): the peer
+ID and public IP of each side, which member talks to which, when, for how long and how many
+bytes, and which members hold reservations (the reservation list is the list of nodes behind
+NAT). It also learns that the phone's address is a carrier address. A relay is a member the
+operator chose, so this is metadata the operator already has from the log; the docs say so.
+What a member learns: which relay a node uses (the node's announced circuit address, visible
+to every member that asks the DHT), and, after a hole punch, the other side's observed public
+address. A non-member learns nothing: it never completes the gater (below).
+
+How membership gates a reservation: a reservation request is a stream on a connection, and a
+connection of a non-member is closed at `InterceptSecured` before any stream opens
+(`gater.go:170-172`). That already holds for every network on a node because the node makes one
+libp2p host per network. On top, step 1 adds the relay ACL, so the rule is stated where the
+relay is, not only implied by the gater: `AllowReserve` is true only for a live member that is
+not `client` and not disabled; `AllowConnect` is true only when `src` is a live member and `dest`
+holds a reservation (which makes `dest` a member too).
+
+### 2. QUIC on private networks
+
+Facts: with a key the node is TCP only (`node.go:168-173`, `settings.go:185-190`); go-libp2p
+v0.52.0 refuses a key on QUIC (`transport.go:74-77`) and has no hook to add one. A key is
+checked before the security handshake and costs a stranger a connection that never speaks.
+
+| Option | What it gives | Security cost |
+| --- | --- | --- |
+| A. No key on a mobile-reachable network; QUIC and TCP on; membership at the gater | QUIC (one UDP port, 1-RTT start, connection migration when the phone moves from Wi-Fi to mobile data, better hole punching) | A stranger can complete a QUIC/TLS handshake before the gater refuses it (`InterceptAccept` cannot see a peer ID yet, `gater.go:169`; the check is `InterceptSecured`). Cost: CPU and a slot per stranger, and the port answers as a libp2p node to a scanner. The key's "second lock" is gone. Mitigated by the resource manager's per-IP limits (`node.go:142-145`), a handshake and connection rate limit, and the log's short expiry. No content or member list is exposed: every stream needs a live member peer ID. |
+| B. Keep the key, stay TCP, use the relay | A second shared secret in front of every connection (stops scanning and strangers before the handshake) | No QUIC: no connection migration (a phone that changes network must redial and redo TLS and the relay hop), TCP hole punching (simultaneous open) works less often than UDP, mobile carriers filter more, and the relay carries more traffic when the punch fails (cost, section 3). The key has no revocation: removing a member does not rotate it (RFC 0008, `:139-140`). |
+| C. Patch or fork QUIC to carry a key | Both | A private fork of the transport to maintain, an unreviewed crypto-adjacent change, and no upstream support. Not recommended. |
+
+Recommendation: A for a network that wants phones; B stays for TCP-only sites that already use
+a key, with the docs saying "not meant for phones". The default is already A (the key is
+optional, RFC 0008 `:139-140`), so nothing changes for existing networks. To make A safe: a
+security read in step 2 that checks the handshake cost of a stranger with the resource limits on,
+a connection-rate limit before `InterceptSecured`, and an `InterceptAccept` that applies the
+per-IP limit and the existing `private_only` address rule. The relay node's own port is the
+exposed one, so it gets the same limits.
+
+### 3. Relay limits, abuse and cost
+
+- Reservations for members only: step 1 (ACL above), no setting turns it off.
+- Proposed limits for a member session on a relay (all settings under `p2p.nat.relay_limits`,
+  all start values to be replaced by step 6 measurements): reservation lifetime 1 hour (library
+  default); 32 reservations (a network of tens of members, not the 128 default); 1 per peer;
+  4 concurrent circuits per peer (default 16); a circuit lasts at most 10 minutes and carries at
+  most 64 MiB each way (default 2 minutes and 128 KiB, which is enough only for the
+  hole-punch handshake, and would cut a session reading code answers). A phone session that
+  needs longer redials.
+- Streams the relayed circuit may carry (open question 4): the hole-punch handshake, member
+  sync, and the gateway's own streams; the bulk fetch (RFC 0013) waits for a direct link. The
+  code sets `WithAllowLimitedConn` only on those.
+- Abuse: a member (or a stolen member key) can fill reservations and pass bytes until the limits
+  bite; the ACL and the log bound who, the limits bound how much, and revoking the member in the
+  log closes its circuits (RFC 0008, `:250-251`). The log line for every refused reservation and
+  every cut circuit, with the peer's name and no address, is the alert source; a monitor on
+  "reservations at the cap" is part of step 1.
+- Cost: worst case is 32 reservations times 4 circuits times 64 MiB times two directions
+  through the relay's upload; the operator reads the cap as bytes per hour before turning the
+  service on, and `relay_service` stays off by default (`settings.go:77`).
+- A relay must be publicly reachable; libp2p turns the service on only when AutoNAT says so
+  (`options.go:292-293`), and a `client` may not enable it (`settings.go:330-332`).
+
+### 4. Terraform and the host firewall
+
+- `deploy/terraform/modules/server/variables.tf`: a variable `p2p_port` (number or null,
+  default null: nothing changes). When set, the module exposes `udp_ports = [p2p_port]` and
+  `tcp_ports = ports + [p2p_port]` as outputs, next to `ports` (`outputs.tf:6-9`), and
+  validates it as 1 to 65535.
+- `providers/hetzner/main.tf`: the rule resource takes the protocol from the list it loops over
+  (today `protocol = "tcp"` at `:33` and one loop over `module.server.ports` at `:28`), so the
+  UDP rule is added with the TCP rule for the same port. This is also the queued firewall fix:
+  the module can express more than TCP, and a P2P node can then be opened with one variable.
+- `allowed_cidrs` (default the whole internet, `variables.tf:45-49`) already applies to every
+  rule; the README says to narrow it for a private server, and P2P rules inherit it.
+- `deploy/ansible/roles/ahto/tasks/main.yml:48-58` adds the same two ufw rules when a variable
+  `ahto_p2p_port` is set, so the cloud firewall and the host firewall cannot disagree. Hetzner is
+  the only provider today; the README's "Add a provider" rule (`README.md:51`, open exactly the
+  ports in `module.server.ports`) is extended to the UDP list so a new provider cannot repeat
+  the gap.
+- The example (`examples/hetzner`) shows `p2p_port` commented out. Nothing in this RFC runs
+  `terraform plan` or `apply`; the PR that builds it proves `terraform validate` and `fmt` only
+  (the owner's rule: no apply without an approval).
+
+### 5. iOS background execution and reconnect: stated unknowns
+
+I do not state any iOS behaviour here. What the system lets a backgrounded app do with open
+sockets, how long a connection survives, and what a network change does is Apple's to say and
+changes with versions; each item below is unknown until measured on a device.
+
+Unknowns:
+
+- U1: how long an open relayed or direct connection survives after the app goes to the
+  background, with and without a background task, on the oldest and the newest iOS we support.
+- U2: whether a connection survives the screen locking, a Wi-Fi to mobile-data change, and a
+  carrier's address change; and how long a QUIC connection with migration versus a TCP
+  connection takes to be usable again.
+- U3: the time from the app coming to the foreground to the first answer from the node (cold:
+  dial the relay, hold the circuit; warm: reuse a link).
+- U4: what the relay reservation of the node costs on the node's own battery and data when the
+  node is a laptop (reservation refresh each lifetime).
+- U5: whether a carrier blocks UDP (so QUIC fails) or rewrites TCP, and how often; and whether a
+  `NoListenAddrs` client can be hole-punched at all.
+- U6: whether the OS keeps the app alive for a push-woken reconnect; the repository has no push
+  channel (RFC 0050 open question 13 says the same).
+
+Test plan (a measurement build, step 6; results go into a Study with date, device, iOS version
+and carrier, never a number from memory):
+
+- T1 (U1): connect over the relay, background the app, then every 5 seconds for 5 minutes send a
+  ping stream from the node; record the time the ping first fails, with a background task and
+  without. Repeat locked and unlocked.
+- T2 (U2): foreground app on Wi-Fi; switch to mobile data; record the time to the next answer;
+  repeat with QUIC and with TCP forced (the setting from step 2), and with Wi-Fi off in
+  Control Centre versus walking out of range.
+- T3 (U3, U5): from a cold start, time to the relay hop, to the node's first answer, and
+  whether DCUtR upgraded to a direct link (the node's log line); with the client in
+  `NoListenAddrs` mode and with a listener.
+- T4 (U4): a node behind a router for 24 hours with `relay_client: auto`; record bytes through
+  its reservation and the battery figures the laptop reports.
+- T5 (U5): from three carriers and one hotel network, whether a UDP 4100 dial succeeds.
+- T6 (relay cost): replay the largest answer ahto returns in a phone session over a relay with
+  the proposed limits and record how often the 64 MiB or 10 minute cut fires.
+
+The relay node counts bytes and cuts in its log; the phone build writes one JSON line per
+attempt. Nothing is proven by this RFC.
+
+### 6. Steps, one PR each
+
+Each has tests, a security read in the PR text, and ships with the new setting off.
+
+1. Relay hardening: `p2p.nat.relay_limits`, the ACL (live member, not `client`, role `relay`
+   enforced at last), the cap alert line. Tests: three in-process hosts (a relay, a member, a
+   stranger with no log entry): the stranger gets no reservation and no circuit; a `client`
+   gets no reservation; the 33rd member is refused; a circuit over the byte or time limit is
+   cut. Security read: what the relay logs, that no address is logged. Off: `relay_service`.
+2. QUIC option for the phone: no code for the key. A validation that refuses `relay_client` or
+   `mobile` on a network with a key and says why; a connection-rate limit in the gater path; the
+   security read of option A with a handshake-cost test against the resource limits. Off:
+   unchanged defaults.
+3. Relay client: `p2p.nat.relay_client` with `WithPeerSource` fed from the log's relay members;
+   the circuit address shows in `GET /v1/p2p/networks/<id>/self`. Tests: in-process, a node with
+   forced private reachability gets a reservation on the one relay member and not on a
+   non-relay member; a member reaches it through the circuit; a revoked relay is dropped. Off:
+   `relay_client: off`.
+4. Streams over a limited circuit: `WithAllowLimitedConn` on the member-sync and gateway
+   streams only, with a test that the bulk fetch is refused over a circuit and accepted direct.
+   Off: follows step 3.
+5. Terraform and ansible P2P port, the docs fix in `docs/p2p.md` (the relay sentence, the
+   "Open UDP and TCP" line now has a variable), and the README rule for new providers. Tests:
+   `terraform validate` and `fmt`, an ansible lint, and a plan-free review; the security read is
+   about `allowed_cidrs` defaults. Off: `p2p_port` null.
+6. The iOS measurement build and Study: the six tests above, results written with device and
+   date, and the limits of step 1 replaced by the measured numbers.
+7. (Later, own RFC) a default for `relay_client`, and the phone app's link.
+
+What stays off by default everywhere: `relay_service`, `relay_client`, `p2p_port`, any
+mobile setting.
+
+## Decision
+
+Pending the owner's answers at the top. Nothing is built.
+
+## Status log
+
+- 2026-12-12: proposed. Facts checked against origin/main and go-libp2p v0.52.0 (tag of
+  2026-11-14) on 2026-12-12.
