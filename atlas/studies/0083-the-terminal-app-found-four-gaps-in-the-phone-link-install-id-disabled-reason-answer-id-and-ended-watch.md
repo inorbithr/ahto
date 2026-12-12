@@ -19,7 +19,8 @@ d26358c4, hit four gaps.
    hello built in `AttachResume` had no `install_id`, so a phone could not learn `aud` and every
    answer would be refused `wrong_audience` by the app. This blocks every phone answer.
 2. With `p2p.phone.enabled` off the service was not registered, so a call got the generic
-   not_found, no reason a program could test.
+   not_found, no reason a program could test. Registering it on every gateway changed the default
+   catalog (docs counts, MCP tool groups), so it is registered only with p2p on and the link off.
 3. `AnswerReceived` held the answer frame only; the id was scanned by the hub and thrown away.
 4. `Watch`'s exit refused the answers in flight but left the table, so phones kept items nobody
    could answer.
