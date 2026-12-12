@@ -126,11 +126,37 @@ How long a session lasts depends on the network's session profile, part of its p
   key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
   way it ends 24 hours after sign-in.
 
-A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key and prints the
-session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
+A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key, so by default
+the session carries the owner's rights, and prints the session as a header for the agent's MCP
+connection (`ahto setup` wires it for Claude Code, see
 [the gateway](mcp.md#when-the-gateway-has-sign-in-on)); the other agents go through
-`ahto mcp-proxy`. By default the session is a member's, from an agent credential of its own
-(`--member`); `--agent-role tasks` adds `tasks.write` and `--agent-role source` adds `source.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
+`ahto mcp-proxy`. `--member` (or `--grants member`) signs in with an agent credential of its own
+instead, a member who only reads; `--grants tasks` adds `tasks.write` and `--grants source` adds
+`source.write`. `ahto setup` is the one that defaults to a member: its `--agent-role` is `member`
+unless you pass another, and `--agent-role owner` is the node's key.
+
+### Add a device key to the owner
+
+`ahto identity add-key` adds a key made in another app, such as the terminal app, as a credential of
+this node's owner, so that app signs in as the owner with its own key (RFC 0047). It runs where the
+gateway and its key are: on this machine, or `docker exec ahto ahto identity add-key ...`. Two steps:
+
+```
+ahto identity add-key --begin
+# fingerprint: <network fingerprint>   nonce: <64 hex>   expires: <time>
+# the app signs SHA-256("ahto-poc" || fingerprint bytes || nonce || key id) with the new key, and
+# shows the key's fingerprint and a code (10 hex characters, xxxxx-xxxxx)
+ahto identity add-key --finish --key <key id hex> --signature <hex> --nonce <hex> --code <code>
+```
+
+The key id is the key type byte (`01` Ed25519, `02` P-256 as the 65-byte uncompressed point, `03`
+ML-DSA-65) then the raw public key. A P-256 signature is `r || s`, 64 bytes. `--finish` prints the
+key's fingerprint and the code it computes; it adds the key only when `--code`, read from the app's
+screen, is that code, so the owner sees it is the same key and the same challenge. It signs in as the
+owner over loopback with the node key, as `ahto ui` does, so it needs the node key file readable by
+the OS user and a gateway on this machine. The nonce lives five minutes and works once. A key that is
+already a credential, of anyone, is refused, and so is a signature that does not prove the key. The
+add is in the audit log as `credential.add` (key id and person, nothing secret).
 
 ## Bring someone in
 

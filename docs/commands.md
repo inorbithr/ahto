@@ -3,7 +3,7 @@
 Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 `ahto <command> --help` shows the options of each.
 
-Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
+Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `identity add-key`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
 
 ## Start here
 
@@ -52,6 +52,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `mcp-headers` | print the headers an MCP client needs as JSON: with identity on, a session signed in with this node's key, or with `--member` the member-only agent credential, or with `--grants` one holding the preset or list of grants named (kept and reused); else the write token. Claude Code's `headersHelper` runs it ([gateway](mcp.md#when-the-gateway-has-sign-in-on)) |
 | `mcp-proxy` | an MCP server on stdio that forwards to the gateway's `/mcp` with those headers, for agents that cannot run a command for headers (Codex, Cursor, VS Code, Gemini CLI, Grok Build). `ahto setup` writes it |
 | `debug-token` | print a short-lived token, signed with this node's key, for the debug [remote intake](debugger.md#sending-telemetry-from-another-host-or-pod) (`--ttl`, at most 1h) |
+| `identity add-key` | add a device key made in another app as a credential of this node's owner, in two steps (`--begin`, then `--finish` with the key, its signature and the code the app shows) ([identity](identity.md#add-a-device-key-to-the-owner)) |
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
 | `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
