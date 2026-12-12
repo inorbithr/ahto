@@ -1,0 +1,114 @@
+package p2p
+
+import (
+	"fmt"
+	"testing"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+// BenchmarkPhoneAnswerForward is a phone's answer frame in and the app's AnswerReceived
+// queued out (RFC 0052): a scan for the item and answer ids, the table lookups, one event.
+// Every 64 frames (the hub's cap on answers waiting) the timer stops and the app's side is
+// cleared, so the loop measures the hub and not the app.
+func BenchmarkPhoneAnswerForward(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	var items []*p2pv1.PhoneItem
+	for i := 0; i < 16; i++ {
+		items = append(items, item(fmt.Sprint("item-", i)))
+	}
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, Upserts: items, PairedPeers: []string{"phone"}}); err != nil {
+		b.Fatal(err)
+	}
+	w := &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
+	h.watch = w
+	c, err := h.Attach("phone", "phone", "ios", false)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for len(c.out) > 0 {
+		<-c.out
+	}
+	for len(w.ch) > 0 {
+		<-w.ch
+	}
+	frames := make([][]byte, phoneMaxPending)
+	for i := range frames {
+		frames[i], _ = proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: &p2pv1.PhoneAnswer{
+			ItemId: fmt.Sprint("item-", i%16), AnswerId: fmt.Sprintf("%064x", i),
+			Signed: make([]byte, 400), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}}})
+	}
+	b.SetBytes(int64(len(frames[0])))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i%len(frames) == 0 && i > 0 {
+			b.StopTimer()
+			clear(h.pending)
+			clear(h.perItem)
+			for len(w.ch) > 0 {
+				<-w.ch
+			}
+			b.StartTimer()
+		}
+		h.HandleFrame(c, frames[i%len(frames)])
+	}
+}
+
+// BenchmarkPhoneItemsFanout is one item update to 1, 4 and 16 phones: one encode, the same
+// slice queued to every phone, so the allocations do not grow with the phones.
+func BenchmarkPhoneItemsFanout(b *testing.B) {
+	for _, n := range []int{1, 4, 16} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			h := NewPhoneHub("acme", "gw")
+			var peers []string
+			for i := 0; i < n; i++ {
+				peers = append(peers, fmt.Sprint("phone-", i))
+			}
+			req := &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("item-1")}, PairedPeers: peers}
+			if _, err := h.Publish(req); err != nil {
+				b.Fatal(err)
+			}
+			var conns []*PhoneConn
+			for _, p := range peers {
+				c, err := h.Attach(p, p, "ios", false)
+				if err != nil {
+					b.Fatal(err)
+				}
+				for len(c.out) > 0 {
+					<-c.out
+				}
+				conns = append(conns, c)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := h.Publish(req); err != nil {
+					b.Fatal(err)
+				}
+				for _, c := range conns { // the phone stream's side: take the frame
+					<-c.out
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkVerifyPhoneAnswer is the terminal app's check of one answer: P-256 over the
+// domain digest, low s. The gateway never runs it.
+func BenchmarkVerifyPhoneAnswer(b *testing.B) {
+	key, pub := phoneKey(b)
+	signed := make([]byte, 400)
+	sig, err := SignDomain(key, PhoneAnswerDomain, signed)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !VerifyPhoneAnswer(pub, signed, sig) {
+			b.Fatal("does not verify")
+		}
+	}
+}

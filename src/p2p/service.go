@@ -37,10 +37,18 @@ type Server struct {
 	nodes  atomic.Pointer[[]*Node]
 	shares *Shares
 	ops    Ops
+	phone  *PhoneLink
 	rl     reloader
 	// revoked is the revoked invite ids, set by WithOps when Ops.RevokedPath is.
 	revoked *Revoked
 }
+
+// WithPhone sets the phone link the gateway serves beside this service (p2p.phone.enabled)
+// and returns the server.
+func (s *Server) WithPhone(p *PhoneLink) *Server { s.phone = p; return s }
+
+// Phone is the phone link, nil when p2p.phone.enabled is off.
+func (s *Server) Phone() *PhoneLink { return s.phone }
 
 // Ops is what CreateNetwork, CreateInvite, JoinNetwork, AdmitMember, PublishLog and FinishJoin do. The command line owns the code (the CA key,
 // the saved settings file), so the gateway is given it here, and the command and the

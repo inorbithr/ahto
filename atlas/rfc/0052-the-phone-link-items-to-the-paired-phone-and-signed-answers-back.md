@@ -584,3 +584,27 @@ Pending the owner's answers at the top. Nothing is built.
   `ErrLimitedConn`, the members test is unchanged, no signing domain is a prefix of another.
   Owner question 14 (new): may pairing (the join protocol) also cross a relay, so a phone on
   mobile data can pair? Not allowed by this step; today pairing needs a direct path.
+- 2026-12-12: step 2 built (the hub and the loopback service), off by default (`p2p.phone.enabled`).
+  `proto/ahto/p2p/v1/phonelink.proto`, `src/p2p/phonelink.go`. Differences from the text above, all
+  forced by the code: (a) buf lint wants enum values prefixed by the enum name, so the enums are
+  `PhoneAnswerStatus` (`PHONE_ANSWER_STATUS_ACCEPTED`/`REFUSED`), `PhoneState` and `PhoneSigner`
+  (`PHONE_SIGNER_P256_RAW`); (b) `ResolveAnswerRequest` carries `from_peer` (the (peer, answer id)
+  key of the result table needs it, and `AnswerReceived.from_peer` gives it); (c) the hub gives a
+  detail request its own id so two phones cannot collide, and `ListPhones` and the connected and
+  disconnected `PhonePeerChanged` events are in this step because the conn table is (revoke audit
+  rows stay in step 5); (d) no detail cache yet (the app is asked each time; the 64 KiB bound holds);
+  (e) one mutex covers the hub's maps instead of an owner goroutine: nothing under it waits, and the
+  answer path is 2 allocations (213 ns/op measured); (f) answer verification is
+  `VerifyPhoneAnswer` (low `s` plus `VerifyDomain`), called by the app and the tests, never by the
+  hub. Per-peer rate limits, 2 streams per peer and `resume_seq` belong to the stream handler (step 3).
+- 2026-12-12: step 2 hardened after a second security read of PR 1560 (code read at head cf798f7d):
+  (1) the answer scan reads the whole answer and refuses a repeated item or answer id as
+  `bad_frame` (protobuf keeps the last value, the scan kept the first); (2) `WatchLink` is marked
+  `read_only: false`, so with sign-in off it is a write and needs the write token (it takes the link
+  from the real app and hands the caller the phones' answers); (3) when the watcher ends or is taken
+  over, every answer and detail request still in flight is refused to its phone at once (nothing is
+  stored, a retry reaches the next app); lows: the result ring is a fixed circle (no copy) that never
+  evicts a newer result of the same key, the echoed answer id is capped, a snapshot never lowers the
+  hub's seq and a seq over 2^62 is refused. Unchanged and stated: items have no TTL (item text lives
+  in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
+  phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.

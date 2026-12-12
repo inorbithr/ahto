@@ -616,5 +616,540 @@ impl DeviceKind {
         }
     }
 }
+/// PublishItemsRequest is the input of PublishItems.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishItemsRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The app's sequence number. Zero lets the gateway number the update. Otherwise it must
+    /// be newer than the last one unless snapshot is set.
+    #[prost(uint64, tag="2")]
+    pub seq: u64,
+    /// True replaces the whole table with upserts.
+    #[prost(bool, tag="3")]
+    pub snapshot: bool,
+    /// Items to add or replace.
+    #[prost(message, repeated, tag="4")]
+    pub upserts: ::prost::alloc::vec::Vec<PhoneItem>,
+    /// Items to remove, by id.
+    #[prost(string, repeated, tag="5")]
+    pub resolved_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The peer ids of the phones the app has pinned: the only phones served.
+    #[prost(string, repeated, tag="6")]
+    pub paired_peers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// PublishItemsResponse is the output of PublishItems.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishItemsResponse {
+    /// The sequence number the update has now.
+    #[prost(uint64, tag="1")]
+    pub accepted_seq: u64,
+    /// How many connected phones the update was handed to.
+    #[prost(uint32, tag="2")]
+    pub phones_reached: u32,
+}
+/// WatchLinkRequest is the input of WatchLink.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchLinkRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The app's install id.
+    #[prost(string, tag="2")]
+    pub install_id: ::prost::alloc::string::String,
+    /// The app's version.
+    #[prost(string, tag="3")]
+    pub version: ::prost::alloc::string::String,
+}
+/// WatchLinkResponse is one thing for the app to act on.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchLinkResponse {
+    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4")]
+    pub event: ::core::option::Option<watch_link_response::Event>,
+}
+/// Nested message and enum types in `WatchLinkResponse`.
+pub mod watch_link_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Event {
+        /// First message: who this gateway is.
+        #[prost(message, tag="1")]
+        Hello(super::WatchLinkHello),
+        /// A phone opened an item and wants its detail.
+        #[prost(message, tag="2")]
+        DetailRequested(super::DetailRequested),
+        /// A phone sent an answer.
+        #[prost(message, tag="3")]
+        AnswerReceived(super::AnswerReceived),
+        /// A phone connected or went away.
+        #[prost(message, tag="4")]
+        PeerChanged(super::PhonePeerChanged),
+    }
+}
+/// WatchLinkHello opens a WatchLink stream.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchLinkHello {
+    /// This gateway's peer id in the network.
+    #[prost(string, tag="1")]
+    pub gateway_peer_id: ::prost::alloc::string::String,
+    /// The network id.
+    #[prost(string, tag="2")]
+    pub network: ::prost::alloc::string::String,
+    /// The gateway's clock.
+    #[prost(message, optional, tag="3")]
+    pub node_time: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// DetailRequested says a phone wants the detail of an open item.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DetailRequested {
+    /// Answer it with PublishDetail under this id.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The item.
+    #[prost(string, tag="2")]
+    pub item_id: ::prost::alloc::string::String,
+    /// The phone, taken from the authenticated stream.
+    #[prost(string, tag="3")]
+    pub from_peer: ::prost::alloc::string::String,
+}
+/// AnswerReceived is a phone's answer, untouched.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AnswerReceived {
+    /// The phone, taken from the authenticated stream and never from the message.
+    #[prost(string, tag="1")]
+    pub from_peer: ::prost::alloc::string::String,
+    /// A PhoneAnswer exactly as the phone sent it: the gateway has not decoded or re-encoded it.
+    #[prost(bytes="vec", tag="2")]
+    pub answer_frame: ::prost::alloc::vec::Vec<u8>,
+    /// When the gateway read it.
+    #[prost(message, optional, tag="3")]
+    pub received: ::core::option::Option<::prost_types::Timestamp>,
+    /// True when it came over a relayed connection.
+    #[prost(bool, tag="4")]
+    pub relayed: bool,
+}
+/// PhonePeerChanged says a phone connected or went away.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhonePeerChanged {
+    /// The phone's peer id.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// Its name.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// What happened.
+    #[prost(enumeration="PhoneState", tag="3")]
+    pub state: i32,
+    /// True when the connection is relayed.
+    #[prost(bool, tag="4")]
+    pub relayed: bool,
+}
+/// PublishDetailRequest is the input of PublishDetail.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishDetailRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The id DetailRequested gave.
+    #[prost(string, tag="2")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The item.
+    #[prost(string, tag="3")]
+    pub item_id: ::prost::alloc::string::String,
+    #[prost(oneof="publish_detail_request::Result", tags="4, 5")]
+    pub result: ::core::option::Option<publish_detail_request::Result>,
+}
+/// Nested message and enum types in `PublishDetailRequest`.
+pub mod publish_detail_request {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Result {
+        /// The detail, at most 64 KiB.
+        #[prost(message, tag="4")]
+        Detail(super::PhoneDetail),
+        /// Why the item cannot be shown (snake case).
+        #[prost(string, tag="5")]
+        Refused(::prost::alloc::string::String),
+    }
+}
+/// PublishDetailResponse is the output of PublishDetail.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishDetailResponse {
+}
+/// ResolveAnswerRequest is the input of ResolveAnswer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolveAnswerRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The answer's id (its op).
+    #[prost(string, tag="2")]
+    pub answer_id: ::prost::alloc::string::String,
+    /// The phone the answer came from (AnswerReceived.from_peer).
+    #[prost(string, tag="3")]
+    pub from_peer: ::prost::alloc::string::String,
+    /// What the app did.
+    #[prost(enumeration="PhoneAnswerStatus", tag="4")]
+    pub status: i32,
+    /// Why, in snake case: bad_signature, unknown_device, device_revoked, replay, expired,
+    /// clock, hash_changed, already_closed, not_allowed_remotely, too_large, busy, off.
+    #[prost(string, tag="5")]
+    pub reason: ::prost::alloc::string::String,
+}
+/// ResolveAnswerResponse is the output of ResolveAnswer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolveAnswerResponse {
+}
+/// ListPhonesRequest is the input of ListPhones.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListPhonesRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+}
+/// ListPhonesResponse is the phones connected now.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListPhonesResponse {
+    /// By peer id.
+    #[prost(message, repeated, tag="1")]
+    pub phones: ::prost::alloc::vec::Vec<PhonePeer>,
+}
+/// PhonePeer is one phone on the link.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhonePeer {
+    /// Its peer id.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// Its name.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// What kind of device it is.
+    #[prost(string, tag="3")]
+    pub device_kind: ::prost::alloc::string::String,
+    /// True while its stream is open.
+    #[prost(bool, tag="4")]
+    pub connected: bool,
+    /// True when the connection is relayed.
+    #[prost(bool, tag="5")]
+    pub relayed: bool,
+    /// The last measured round trip in milliseconds; 0 before one.
+    #[prost(uint32, tag="6")]
+    pub rtt_ms: u32,
+    /// The last frame from it.
+    #[prost(message, optional, tag="7")]
+    pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// PhoneItem is one row of the list: a thing that waits for the person. It never carries
+/// content, only kind, names, counts, times and one masked line of at most 160 characters.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhoneItem {
+    /// The item id, at most 128 bytes; new for each permission prompt.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The app's kind, opaque here: handoff, held_call, workflow_ask, model_request, notice,
+    /// permission_prompt.
+    #[prost(string, tag="2")]
+    pub kind: ::prost::alloc::string::String,
+    /// now or look.
+    #[prost(string, tag="3")]
+    pub level: ::prost::alloc::string::String,
+    /// The project.
+    #[prost(string, tag="4")]
+    pub project: ::prost::alloc::string::String,
+    /// The tab.
+    #[prost(string, tag="5")]
+    pub tab: ::prost::alloc::string::String,
+    /// The title.
+    #[prost(string, tag="6")]
+    pub title: ::prost::alloc::string::String,
+    /// One masked line.
+    #[prost(string, tag="7")]
+    pub line: ::prost::alloc::string::String,
+    /// Since when it waits.
+    #[prost(message, optional, tag="8")]
+    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    /// How many it stands for.
+    #[prost(uint32, tag="9")]
+    pub count: u32,
+    /// When it stops waiting.
+    #[prost(message, optional, tag="10")]
+    pub deadline: ::core::option::Option<::prost_types::Timestamp>,
+    /// What happens at the deadline: deny, ask_on_mac, or empty.
+    #[prost(string, tag="11")]
+    pub deadline_action: ::prost::alloc::string::String,
+    /// The answers the phone may give.
+    #[prost(message, repeated, tag="12")]
+    pub answers: ::prost::alloc::vec::Vec<PhoneAnswerOption>,
+    /// True when PhoneDetail can be fetched.
+    #[prost(bool, tag="13")]
+    pub has_detail: bool,
+    /// The machine it waits on.
+    #[prost(string, tag="14")]
+    pub machine: ::prost::alloc::string::String,
+    /// The agent it belongs to.
+    #[prost(string, tag="15")]
+    pub agent: ::prost::alloc::string::String,
+}
+/// PhoneAnswerOption is an answer a row allows.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAnswerOption {
+    /// The code, for example allow_once, deny, approve.
+    #[prost(string, tag="1")]
+    pub code: ::prost::alloc::string::String,
+    /// The label the phone draws.
+    #[prost(string, tag="2")]
+    pub label: ::prost::alloc::string::String,
+}
+/// PhoneDetail is what the phone draws when the person opens an item.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneDetail {
+    /// The item.
+    #[prost(string, tag="1")]
+    pub item_id: ::prost::alloc::string::String,
+    /// SHA-256 (hex) of canonical.
+    #[prost(string, tag="2")]
+    pub hash: ::prost::alloc::string::String,
+    /// The exact rendering the phone draws and the hash covers, at most 64 KiB.
+    #[prost(bytes="vec", tag="3")]
+    pub canonical: ::prost::alloc::vec::Vec<u8>,
+    /// When the detail stops being valid, Unix milliseconds.
+    #[prost(int64, tag="4")]
+    pub expires_at: i64,
+}
+/// PhoneAnswer is the phone's signed answer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAnswer {
+    /// The item.
+    #[prost(string, tag="1")]
+    pub item_id: ::prost::alloc::string::String,
+    /// The answer's id: the op inside signed.
+    #[prost(string, tag="2")]
+    pub answer_id: ::prost::alloc::string::String,
+    /// The signed message: canonical JSON, exactly as the phone signed it.
+    #[prost(bytes="vec", tag="3")]
+    pub signed: ::prost::alloc::vec::Vec<u8>,
+    /// The signature, 64 bytes r || s, low s.
+    #[prost(bytes="vec", tag="4")]
+    pub signature: ::prost::alloc::vec::Vec<u8>,
+    /// How it was signed.
+    #[prost(enumeration="PhoneSigner", tag="5")]
+    pub signer: i32,
+    /// The edited text for an edit_approve, at most 64 KiB.
+    #[prost(bytes="vec", tag="6")]
+    pub edit: ::prost::alloc::vec::Vec<u8>,
+}
+/// ItemsUpdate is an item update as the phone gets it.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ItemsUpdate {
+    /// The sequence number.
+    #[prost(uint64, tag="1")]
+    pub seq: u64,
+    /// True replaces the whole list.
+    #[prost(bool, tag="2")]
+    pub snapshot: bool,
+    /// Items to add or replace.
+    #[prost(message, repeated, tag="3")]
+    pub upserts: ::prost::alloc::vec::Vec<PhoneItem>,
+    /// Items to remove.
+    #[prost(string, repeated, tag="4")]
+    pub resolved_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// PhoneHello is the first frame in each direction on the phone stream.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneHello {
+    /// The protocol version.
+    #[prost(uint32, tag="1")]
+    pub version: u32,
+    /// The app's install id.
+    #[prost(string, tag="2")]
+    pub install_id: ::prost::alloc::string::String,
+    /// The network id.
+    #[prost(string, tag="3")]
+    pub network: ::prost::alloc::string::String,
+    /// The gateway's peer id.
+    #[prost(string, tag="4")]
+    pub node_peer_id: ::prost::alloc::string::String,
+    /// The gateway's clock.
+    #[prost(message, optional, tag="5")]
+    pub node_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The last item seq the phone has.
+    #[prost(uint64, tag="6")]
+    pub resume_seq: u64,
+}
+/// PhoneAnswerResult is what happened to an answer, for the phone.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAnswerResult {
+    /// The answer.
+    #[prost(string, tag="1")]
+    pub answer_id: ::prost::alloc::string::String,
+    /// What happened.
+    #[prost(enumeration="PhoneAnswerStatus", tag="2")]
+    pub status: i32,
+    /// Why, in snake case.
+    #[prost(string, tag="3")]
+    pub reason: ::prost::alloc::string::String,
+}
+/// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhoneFrame {
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7")]
+    pub body: ::core::option::Option<phone_frame::Body>,
+}
+/// Nested message and enum types in `PhoneFrame`.
+pub mod phone_frame {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Body {
+        /// Each side's first frame.
+        #[prost(message, tag="1")]
+        Hello(super::PhoneHello),
+        /// Item updates, gateway to phone.
+        #[prost(message, tag="2")]
+        Items(super::ItemsUpdate),
+        /// The phone asks for a detail.
+        #[prost(message, tag="3")]
+        DetailGet(super::PhoneDetailGet),
+        /// The detail, gateway to phone.
+        #[prost(message, tag="4")]
+        Detail(super::PhoneDetailReply),
+        /// The phone's signed answer.
+        #[prost(message, tag="5")]
+        Answer(super::PhoneAnswer),
+        /// What happened to an answer.
+        #[prost(message, tag="6")]
+        Result(super::PhoneAnswerResult),
+        /// Keeps the stream awake.
+        #[prost(message, tag="7")]
+        Ping(super::PhonePing),
+    }
+}
+/// PhoneDetailGet asks for the detail of an item.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneDetailGet {
+    /// Echoed in the reply.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The item.
+    #[prost(string, tag="2")]
+    pub item_id: ::prost::alloc::string::String,
+}
+/// PhoneDetailReply is a detail for a request, or why there is none.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneDetailReply {
+    /// The request.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The detail; unset when refused.
+    #[prost(message, optional, tag="2")]
+    pub detail: ::core::option::Option<PhoneDetail>,
+    /// Why there is none, in snake case.
+    #[prost(string, tag="3")]
+    pub refused: ::prost::alloc::string::String,
+}
+/// PhonePing keeps the stream awake.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhonePing {
+}
+/// PhoneState is what happened to a phone's connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhoneState {
+    /// Not set.
+    Unspecified = 0,
+    /// It connected.
+    Connected = 1,
+    /// It went away.
+    Disconnected = 2,
+    /// Its membership was revoked.
+    Revoked = 3,
+}
+impl PhoneState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PHONE_STATE_UNSPECIFIED",
+            Self::Connected => "PHONE_STATE_CONNECTED",
+            Self::Disconnected => "PHONE_STATE_DISCONNECTED",
+            Self::Revoked => "PHONE_STATE_REVOKED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHONE_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHONE_STATE_CONNECTED" => Some(Self::Connected),
+            "PHONE_STATE_DISCONNECTED" => Some(Self::Disconnected),
+            "PHONE_STATE_REVOKED" => Some(Self::Revoked),
+            _ => None,
+        }
+    }
+}
+/// PhoneAnswerStatus is what the app did with an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhoneAnswerStatus {
+    /// Not set.
+    Unspecified = 0,
+    /// The app verified it and acted.
+    Accepted = 1,
+    /// The app or the gateway refused it.
+    Refused = 2,
+}
+impl PhoneAnswerStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PHONE_ANSWER_STATUS_UNSPECIFIED",
+            Self::Accepted => "PHONE_ANSWER_STATUS_ACCEPTED",
+            Self::Refused => "PHONE_ANSWER_STATUS_REFUSED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHONE_ANSWER_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHONE_ANSWER_STATUS_ACCEPTED" => Some(Self::Accepted),
+            "PHONE_ANSWER_STATUS_REFUSED" => Some(Self::Refused),
+            _ => None,
+        }
+    }
+}
+/// PhoneSigner is how an answer was signed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhoneSigner {
+    /// Not set.
+    Unspecified = 0,
+    /// A P-256 key, raw r || s.
+    P256Raw = 1,
+    /// A passkey assertion (later).
+    Webauthn = 2,
+}
+impl PhoneSigner {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PHONE_SIGNER_UNSPECIFIED",
+            Self::P256Raw => "PHONE_SIGNER_P256_RAW",
+            Self::Webauthn => "PHONE_SIGNER_WEBAUTHN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHONE_SIGNER_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHONE_SIGNER_P256_RAW" => Some(Self::P256Raw),
+            "PHONE_SIGNER_WEBAUTHN" => Some(Self::Webauthn),
+            _ => None,
+        }
+    }
+}
 include!("ahto.p2p.v1.tonic.rs");
 // @@protoc_insertion_point(module)

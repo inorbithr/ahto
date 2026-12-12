@@ -717,6 +717,42 @@
     "stream": true
   },
   {
+    "tag": "p2p",
+    "name": "ListPhones",
+    "method": "GET",
+    "path": "/v1/phone/networks/{network}/phones",
+    "description": "Lists the phones connected to the phone link now. No side effects."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishDetail",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/details",
+    "description": "Answers a detail request: sends the detail (at most 64 KiB) to the phone that asked, or\ntells it the item cannot be shown. Errors: INVALID_ARGUMENT for an unknown request id or\nneither detail nor refused; RESOURCE_EXHAUSTED for a detail over 64 KiB."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishItems",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/items",
+    "description": "Replaces or updates the item table and tells every connected paired phone. With\nsnapshot set the table becomes exactly upserts; otherwise upserts are added or replaced\nand resolved_ids are removed. paired_peers is the whole list of phones the app has\npinned (peer ids only): a phone that is not on it is served nothing, an empty list\nserves nobody. A row is at most 1 KiB and the table at most 256 items. Errors:\nINVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;\nRESOURCE_EXHAUSTED for a row over 1 KiB or a table over 256 items; NOT_FOUND for a\nnetwork this node does not run; FAILED_PRECONDITION for a seq that is not newer."
+  },
+  {
+    "tag": "p2p",
+    "name": "ResolveAnswer",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/answers:resolve",
+    "description": "Tells the phone what the app did with an answer it verified, and keeps the result so a\nphone that sends the same answer again gets it without the app hearing of it twice. The\nresult is information for the phone only: the app's own state is the truth. Errors:\nINVALID_ARGUMENT for an unknown answer or a status that is not set."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchLink",
+    "method": "GET",
+    "path": "/v1/phone/networks/{network}/link/watch",
+    "description": "Streams what the app must act on: first a hello, then each detail a phone asks for and\neach signed answer a phone sends, as received. One app watches at a time: a second\ncall takes over and ends the first with ABORTED. It never ends by itself. Over REST it\nis a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run. It is a write for the gateway's rules (it takes\nthe link from the real app and hands the caller the phones' answers), so with sign-in\noff it needs the write token.",
+    "stream": true
+  },
+  {
     "tag": "security",
     "name": "GetAdvisory",
     "method": "GET",
