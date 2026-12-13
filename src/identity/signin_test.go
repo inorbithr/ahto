@@ -3,10 +3,15 @@ package identity
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +20,8 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -223,10 +230,90 @@ func TestSignInNoGenesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
+	// /readyz reads NotReady: no genesis is not ready, a founded network and identity off are (issue #1583).
+	if !strings.Contains(svc.NotReady(), "genesis") {
+		t.Errorf("a member with no genesis is ready: %q", svc.NotReady())
+	}
+	if r := newFixture(t).svc.NotReady(); r != "" {
+		t.Errorf("a founded network is not ready: %q", r)
+	}
+	if off, err := New(t.TempDir(), nil, nil); err != nil || off.NotReady() != "" {
+		t.Errorf("identity off is not ready: %v %v", off, err)
+	}
 	_, err = svc.CreateSignInChallenge(t.Context(), &identityv1.CreateSignInChallengeRequest{})
 	code(t, err, codes.NotFound)
 	if !strings.Contains(err.Error(), "ahto p2p ca init") {
 		t.Errorf("the answer does not name p2p ca init: %v", err)
+	}
+}
+
+// /readyz through the real handler, with the hook the gateway installs: 503 naming the missing
+// genesis until the network is founded, then 200; identity off stays 200 (issue #1583).
+func TestReadyzWaitsForGenesis(t *testing.T) {
+	get := func(url string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/readyz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	serve := func(svc *Service) string {
+		t.Helper()
+		g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
+			Version: "test", Environment: "development",
+			Local: []protocol.Local{svc.Local()},
+			NotReady: func() (string, string) {
+				if r := svc.NotReady(); r != "" {
+					return "identity", r
+				}
+				return "", ""
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(g.Router())
+		t.Cleanup(func() { srv.Close(); g.Close() })
+		return srv.URL
+	}
+
+	l := p2p.NewLogV2("acme", nil)
+	svc, err := New(t.TempDir(), l, &testLease{serving: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	url := serve(svc)
+	if code, body := get(url); code != http.StatusServiceUnavailable || !strings.Contains(body, "the authority has no genesis yet") {
+		t.Errorf("readyz before the genesis: %d %s", code, body)
+	}
+	_, ca, _ := ed25519.GenerateKey(rand.Reader)
+	admin, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gpub := p2ptest.Guardians(4)
+	if err := authority.Found(l, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := get(url); code != http.StatusOK {
+		t.Errorf("readyz once the genesis exists: %d %s", code, body)
+	}
+
+	off, err := New(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = off.Close() })
+	if code, body := get(serve(off)); code != http.StatusOK {
+		t.Errorf("readyz with identity off: %d %s", code, body)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -1042,5 +1043,91 @@ func TestP2PServiceCreateNetworkCodesAndLock(t *testing.T) {
 	writeConfig(t, saved, "protocol: [not, a, map\n")
 	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "later"}); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("an unreadable saved file: %v", err)
+	}
+}
+
+// A second network made with no listen gets free ports of its own, and a psk network joined
+// next to it gets TCP-only addresses: both used to be refused by the settings check
+// ("each network sets its own listen", "a psk works over TCP only"; issue #1583).
+func TestP2PServiceSecondNetworkPicksListen(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	ctx := t.Context()
+
+	for _, id := range []string{"home", "work"} {
+		if _, err := node.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id}); err != nil {
+			t.Fatalf("CreateNetwork %s: %v", id, err)
+		}
+	}
+	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || !inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	if _, err := node.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
+		t.Fatalf("JoinNetwork of a psk network: %v", err)
+	}
+	b, _ := os.ReadFile(saved)
+	var doc struct {
+		P2P p2p.Settings `yaml:"p2p"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]string{}
+	for _, n := range doc.P2P.Networks {
+		switch n.ID {
+		case "home":
+			if len(n.Listen) != 0 {
+				t.Errorf("the first network keeps the default listen: %v", n.Listen)
+			}
+		case "work", "acme":
+			if len(n.Listen) == 0 {
+				t.Errorf("%s has no listen of its own:\n%s", n.ID, b)
+			}
+			for _, a := range n.Listen {
+				if n.ID == "acme" && strings.Contains(a, "quic") {
+					t.Errorf("a psk network listens on %s", a)
+				}
+				if other, ok := ports[a]; ok {
+					t.Errorf("%s and %s both listen on %s", n.ID, other, a)
+				}
+				ports[a] = n.ID
+			}
+		}
+	}
+	if len(doc.P2P.Networks) != 3 {
+		t.Errorf("networks: %+v", doc.P2P.Networks)
+	}
+}
+
+// A psk network joined on a node whose p2p.listen holds the QUIC listener is saved with TCP-only
+// listen addresses, not refused with "a psk works over TCP only" (issue #1583).
+func TestP2PServicePSKJoinWithQUICListener(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n  listen: [/ip4/0.0.0.0/udp/4311/quic-v1, /ip4/0.0.0.0/tcp/4311]\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	inv, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || !inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
+		t.Fatalf("JoinNetwork: %v", err)
+	}
+	b, _ := os.ReadFile(saved)
+	if !strings.Contains(string(b), "/ip4/0.0.0.0/tcp/4311") || strings.Contains(string(b), "quic") {
+		t.Errorf("the psk network is not saved with TCP-only listen:\n%s", b)
 	}
 }

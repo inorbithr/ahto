@@ -93,9 +93,9 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
 | `GET /v1/p2p/networks/{network}/members` | `ListMembers`: every member the membership log names, revoked and expired ones too, by name then peer ID: peer ID, name, roles, expiry, `revoked`, `live` and whether it is `connected` now. A member that is offline is listed. Empty for a network that does not admit by log |
 | `GET /v1/p2p/networks/{network}/members/{peer_id}/at?at=<time>` | whether the peer was a live member of the network at that time, as the membership log stood then: found, live, revoked, name and expiry. A later revoke does not show. It is how `ahto node stats verify` checks a stats document's key |
-| `POST /v1/p2p/networks` | `CreateNetwork`: body `{network, listen}`. Makes a Personal network (admitted by a list of peers, no CA) the way `ahto p2p init --save` does: writes this node's key for it and adds it to the saved settings. A name already in use is refused. Returns `network`, `peer_id`, `settings` (the file written) and `restart_required: true`. The MCP tool is `p2p_create_network` |
+| `POST /v1/p2p/networks` | `CreateNetwork`: body `{network, listen}`. Makes a Personal network (admitted by a list of peers, no CA) the way `ahto p2p init --save` does: writes this node's key for it and adds it to the saved settings. A name already in use is refused. When another saved network already listens on `p2p.listen`, a body with no `listen` gets a free TCP and QUIC port of its own, written to the saved file. Returns `network`, `peer_id`, `settings` (the file written) and `restart_required: true`. The MCP tool is `p2p_create_network` |
 | `POST /v1/p2p/networks/{network}/invites` | `CreateInvite`: body `{ttl_seconds, bootstrap}` (`ttl_seconds` 0 takes the default, 24 hours, 1 hour for a network with a psk, at most 168 hours). Returns `network`, `invite`, `fingerprint`, `expires` and `needs_psk`, true for a psk network (the joiner then sends back a grant key). The CA key is read from the node's own key file; REST takes no `--ca-key`. Send the fingerprint to the invitee apart from the invite |
-| `POST /v1/p2p/networks:join` | `JoinNetwork`: body `{invite, fingerprint, listen}`. Checks the signature, expiry and fingerprint, then writes the saved settings, the log's genesis entry and the node key. Returns `network`, `fingerprint`, `peer_id` (give it to the admin to admit), `grant_key` (for a psk network: the admin's `admit --grant` takes it), `invite_id`, `settings` (the file written) and `restart_required: true`: a running gateway holds only the networks it started with, so a network already in the saved settings is refused. The MCP tools are `p2p_create_invite` and `p2p_join_network` |
+| `POST /v1/p2p/networks:join` | `JoinNetwork`: body `{invite, fingerprint, listen}`. On a psk network with no `listen`, the saved network gets TCP-only listen addresses (a psk works over TCP only). Checks the signature, expiry and fingerprint, then writes the saved settings, the log's genesis entry and the node key. Returns `network`, `fingerprint`, `peer_id` (give it to the admin to admit), `grant_key` (for a psk network: the admin's `admit --grant` takes it), `invite_id`, `settings` (the file written) and `restart_required: true`: a running gateway holds only the networks it started with, so a network already in the saved settings is refused. The MCP tools are `p2p_create_invite` and `p2p_join_network` |
 | `POST /v1/p2p/networks/{network}/join:announce` | `AnnounceJoin` (admin): body `{invite, name, device_kind}`, after `JoinNetwork` has saved the network and the gateway runs it (`restart_required` false). Sends this node's join request to the admin the invite names, through the same join protocol a phone uses, and returns `compare_code` (six digits) and `admin_peer_id`. The admin sees the request in `ListJoinRequests` and `WatchJoinRequests` with the same `compare_code`, the name and the `device_kind` (a desktop client sends `DEVICE_KIND_COMPUTER`). It admits nothing. Typed refusals (ErrorInfo reason): `invite_unknown`, `invite_expired`, `invite_revoked`, `join_name_refused` (INVALID_ARGUMENT); `already_member` (ALREADY_EXISTS); `network_not_running` with metadata `restart_required` (FAILED_PRECONDITION: JoinNetwork saved the network and the reload failed, so restart the gateway and call again); `admin_unreachable` (UNAVAILABLE); `join_rate_limited`, `join_requests_full` (RESOURCE_EXHAUSTED). The MCP tool is `p2p_announce_join` |
 | `GET /v1/p2p/networks/{network}/join-status` | `GetJoinStatus` (admin): where this node's last join request stands: `state` `JOIN_STATE_PENDING`, `ADMITTED` (this node's log names it live), `DECLINED` (the admin's log revoked it) or `EXPIRED` (the admin no longer lists it and the invite is over); unspecified when none was sent. With the `compare_code`, `admin_peer_id`, `announced` and `checked`. While pending it asks the admin on a fresh pairing connection at most once per 10 seconds and answers the last result in between; it needs the invite to be live on the admin, so a declined answer reaches only a joiner that asks before the invite ends |
 
@@ -336,6 +336,7 @@ that learns only those cannot dial it, and a loopback address it learns is its o
   such as a test or a laptop with no other address, may still dial loopback ports.)
 - **Finding out.** `ahto p2p status` prints a line when this node advertises only private
   addresses, and one per member it knows no dialable address for. In the API, `GetSelf` has
+  `is_member` (this node is a live member of the log) and `holds_ca_key` (it founds the network and serves join), also on each `ListNetworks` entry, so a client tells a founder from a node waiting to be admitted; it has
   `private_only` and `ListMembers` has `no_dialable_address` on each member. The log says
   `p2p: member not reached ... no dialable address known` once instead of a list of dials. The
   member that is outside the cluster can still reach the pod when the pod dials it (the link is
@@ -382,6 +383,41 @@ from behind NAT. Only the demo's operator deploys this; the steps are:
    reservation and a member behind a router is reached only by a punched hole or not at all.
    `GET /v1/p2p/networks/demo/self` on the laptop shows its reachability and whether the
    bootstrap peer is connected.
+
+### Strangers and the inbound slots
+
+A client that starts a connection and stops holds one of the node's inbound slots (128 on a small
+host, scaled with memory) until its handshake times out: about 4 seconds over QUIC, 15 over TCP.
+Three limits bound that, in the order they act:
+
+1. **Per source address, before the handshake.** go-libp2p opens a connection scope when a QUIC
+   packet arrives, before any TLS work. `limits.max_conns_per_ip` (default 8; one address for IPv4,
+   a /56 for IPv6) caps a source, and a built-in rate limit of its own (a burst of 16, then one new
+   connection every 5 seconds) refuses more. A source that has already
+   opened half the cap (4) is asked to prove its address first (QUIC Retry), so a spoofed address
+   cannot spend another host's share. Loopback is not
+   limited. `limits.max_conn_rate` is a separate limit that runs only for TCP.
+2. **A lane for members, by source address.** The peer ID is learned in the handshake, so nothing
+   before it says who is a member. The node therefore remembers the source address of every current
+   member's inbound connection (`limits.member_lane_sources`, default 1024 (0 means the default), only -1 turns the lane off; one member keeps at most 6 addresses, its own oldest going first;
+   the address seen least recently goes first when the table is full; IPv4 per address, IPv6 per
+   /64; never a relayed or loopback address) and lets that address use go-libp2p's second pool of
+   slots when the first is full. The second pool has its own fixed size (`limits.max_peers` inbound
+   connections, 128 handshakes at once), not go-libp2p's memory-scaled default. An address stays
+   after its member disconnects, which is when it is needed, and goes when the log no longer
+   allows every member seen on it; a restart empties the lane until members connect again. A member who connected from an address before is let in
+   from it while strangers from many addresses fill the general pool. A member on an address the node
+   has not seen, such as a phone that changed network, waits for the general pool. A stranger on
+   the same address (a shared NAT) shares the lane, under the same per-address cap.
+3. **The handshake timeout** ends every stranger's handshake; the node returns to its baseline
+   goroutine count a few seconds after they stop.
+
+What none of them does: tell a member from a stranger on an address the node has not seen. A load
+spread over enough addresses to fill the general pool (16 at the default cap) refuses a first-time
+member, a phone on a new network and any member in the first seconds after a restart until the
+strangers time out. A stranger on an address that once hosted a member (a carrier NAT) shares that
+lane, and a packet with the spoofed source address of a known member can use that member's share of the lane. A member that rotates its IPv6 /64 loses only its own oldest addresses. The
+lane adds no capacity. Measured numbers: study 0095.
 
 ### Relay settings
 

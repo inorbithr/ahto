@@ -120,6 +120,8 @@ type Status struct {
 	Admission    string // list or members: the network's effective admission
 	CA           string // the CA public key, "" for a network without one
 	Members      int    // live members in the log: admitted, not revoked, not expired
+	Member       bool   // this node is a live member in the log (a founder no entry names is not)
+	HoldsCA      bool   // this node keeps the CA key file
 }
 
 // PeerInfo is one connected peer.
@@ -181,13 +183,21 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	g := &gater{pair: pair, rate: newConnRate(s.Limits.MaxConnRate)}
 	g.policy.Store(NewPolicy(id, n, l))
 
-	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
+	lc := rcmgr.DefaultLimits.AutoScale()
+	if s.Limits.MemberLaneSources > 0 {
+		lc = laneLimits(s.Limits.MaxPeers).Build(lc)
+	}
+	limits := rcmgr.NewFixedLimiter(lc)
 	rm, err := rcmgr.NewResourceManager(limits, rcmgr.WithLimitPerSubnet(
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 32, ConnCount: s.Limits.MaxConnsPerIP}},
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 56, ConnCount: s.Limits.MaxConnsPerIP}},
 	))
 	if err != nil {
 		return nil, fmt.Errorf("p2p: resource manager: %w", err)
+	}
+	g.lane = newMemberLane(rcmgr.GetAllowlist(rm), s.Limits.MemberLaneSources)
+	if g.lane != nil {
+		g.lane.allowed = g.allowed
 	}
 	low := max(1, s.Limits.MaxPeers*3/4)
 	cm, err := connmgr.NewConnManager(low, s.Limits.MaxPeers, connmgr.WithGracePeriod(time.Minute))
@@ -666,6 +676,9 @@ func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
 	nd.pruneRouting()
+	if nd.g.lane != nil {
+		nd.g.lane.prune(p.Allowed)
+	}
 	nd.settleJoinRequests(p)
 	for _, id := range nd.h.Network().Peers() {
 		if nd.cutIfDenied(p, id) {
@@ -916,6 +929,8 @@ func (nd *Node) Self() Status {
 		Admission:    nd.n.Admit(),
 		CA:           nd.ca(),
 		Members:      nd.log.live(time.Now()),
+		Member:       nd.log.liveMember(nd.h.ID(), time.Now()),
+		HoldsCA:      nd.admin,
 	}
 }
 

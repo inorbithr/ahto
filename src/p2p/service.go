@@ -400,6 +400,8 @@ func (s *Server) ListNetworks(ctx context.Context, _ *p2pv1.ListNetworksRequest)
 			Members:      uint32(st.Members), //nolint:gosec // a member count fits
 			Connected:    uint32(st.Peers),   //nolint:gosec // a peer count fits
 			Shares:       ps,
+			IsMember:     st.Member,
+			HoldsCaKey:   st.HoldsCA,
 		})
 	}
 	return &p2pv1.ListNetworksResponse{Networks: s.appendStopped(ctx, out)}, nil
@@ -430,6 +432,7 @@ func (s *Server) appendStopped(ctx context.Context, out []*p2pv1.Network) []*p2p
 			PeerId:          peerID,
 			Mode:            saved.Mode,
 			RestartRequired: true,
+			HoldsCaKey:      holdsCA(saved, n),
 		})
 	}
 	return out
@@ -486,6 +489,8 @@ func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.G
 		Bootstrap:    boot,
 		LogEntries:   st.LogLen,
 		PrivateOnly:  st.PrivateOnly,
+		IsMember:     st.Member,
+		HoldsCaKey:   st.HoldsCA,
 	}, nil
 }
 

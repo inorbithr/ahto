@@ -300,6 +300,10 @@ message Network {
   // restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
   // for a running network.
   bool restart_required = 11;
+  // Whether this node is a live member in the log (GetSelfResponse.is_member). False for a network no node runs.
+  bool is_member = 12;
+  // Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
+  bool holds_ca_key = 13;
 }
 
 // Share is one entry of a network's share list.
@@ -339,6 +343,11 @@ message GetSelfResponse {
   // Whether every address in addrs is private, loopback or link-local, so a peer outside
   // this node's network cannot dial it. Set announce to an address they can reach.
   bool private_only = 10;
+  // Whether this node is a live member in the network's membership log: admitted, not
+  // revoked, not expired. False for a founder that no entry names, and for a node waiting to be admitted.
+  bool is_member = 11;
+  // Whether this node holds the network's CA key, so it founds the network and serves join.
+  bool holds_ca_key = 12;
 }
 
 // Bootstrap is one bootstrap peer of a network.

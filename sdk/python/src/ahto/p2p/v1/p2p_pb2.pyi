@@ -52,7 +52,7 @@ class ListNetworksResponse(_message.Message):
     def __init__(self, networks: _Optional[_Iterable[_Union[Network, _Mapping]]] = ...) -> None: ...
 
 class Network(_message.Message):
-    __slots__ = ("id", "admission", "ca", "fingerprint", "peer_id", "mode", "reachability", "members", "connected", "shares", "restart_required")
+    __slots__ = ("id", "admission", "ca", "fingerprint", "peer_id", "mode", "reachability", "members", "connected", "shares", "restart_required", "is_member", "holds_ca_key")
     ID_FIELD_NUMBER: _ClassVar[int]
     ADMISSION_FIELD_NUMBER: _ClassVar[int]
     CA_FIELD_NUMBER: _ClassVar[int]
@@ -64,6 +64,8 @@ class Network(_message.Message):
     CONNECTED_FIELD_NUMBER: _ClassVar[int]
     SHARES_FIELD_NUMBER: _ClassVar[int]
     RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    IS_MEMBER_FIELD_NUMBER: _ClassVar[int]
+    HOLDS_CA_KEY_FIELD_NUMBER: _ClassVar[int]
     id: str
     admission: str
     ca: str
@@ -75,7 +77,9 @@ class Network(_message.Message):
     connected: int
     shares: _containers.RepeatedCompositeFieldContainer[Share]
     restart_required: bool
-    def __init__(self, id: _Optional[str] = ..., admission: _Optional[str] = ..., ca: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., reachability: _Optional[str] = ..., members: _Optional[int] = ..., connected: _Optional[int] = ..., shares: _Optional[_Iterable[_Union[Share, _Mapping]]] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+    is_member: bool
+    holds_ca_key: bool
+    def __init__(self, id: _Optional[str] = ..., admission: _Optional[str] = ..., ca: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., reachability: _Optional[str] = ..., members: _Optional[int] = ..., connected: _Optional[int] = ..., shares: _Optional[_Iterable[_Union[Share, _Mapping]]] = ..., restart_required: _Optional[bool] = ..., is_member: _Optional[bool] = ..., holds_ca_key: _Optional[bool] = ...) -> None: ...
 
 class Share(_message.Message):
     __slots__ = ("repo", "access")
@@ -92,7 +96,7 @@ class GetSelfRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ...) -> None: ...
 
 class GetSelfResponse(_message.Message):
-    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only")
+    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only", "is_member", "holds_ca_key")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     MODE_FIELD_NUMBER: _ClassVar[int]
@@ -103,6 +107,8 @@ class GetSelfResponse(_message.Message):
     BOOTSTRAP_FIELD_NUMBER: _ClassVar[int]
     LOG_ENTRIES_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_ONLY_FIELD_NUMBER: _ClassVar[int]
+    IS_MEMBER_FIELD_NUMBER: _ClassVar[int]
+    HOLDS_CA_KEY_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     mode: str
@@ -113,7 +119,9 @@ class GetSelfResponse(_message.Message):
     bootstrap: _containers.RepeatedCompositeFieldContainer[Bootstrap]
     log_entries: int
     private_only: bool
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ...) -> None: ...
+    is_member: bool
+    holds_ca_key: bool
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ..., is_member: _Optional[bool] = ..., holds_ca_key: _Optional[bool] = ...) -> None: ...
 
 class Bootstrap(_message.Message):
     __slots__ = ("peer_id", "connected")
