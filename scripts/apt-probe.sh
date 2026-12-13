@@ -17,7 +17,9 @@
 # --compare (AHTO_APT_COMPARE) names a second base. Then, as well as the checks above on --base, the
 # probe fetches dists/stable/InRelease, dists/stable/Release and ahto.gpg from both names and fails
 # unless each file is the same bytes from both (RFC 0055 step (b): one bucket behind two names). A
-# file the first name lacks (Release is optional) must be missing from the second too.
+# file the first name lacks (Release is optional) must be missing from the second too. Same bytes
+# are not enough: no file may be empty, InRelease must be PGP signed, Release must start with a Debian
+# field, and ahto.gpg must be the pinned key.
 # The key must be a PUBLIC key, mode 0644, in directories every user can traverse
 # (/etc/ahto and /etc/ahto/apt mode 0755), because ahto-apt-probe.service runs as a
 # DynamicUser with no group of its own.
@@ -47,17 +49,18 @@ command -v gpgv >/dev/null 2>&1 || fail "gpgv is not installed"
 tmp=$(mktemp -d) || fail "no temp dir"
 trap 'rm -rf "$tmp"' EXIT
 chmod 700 "$tmp"
-# fetch <url> <file>: GET without following a redirect. A 3xx fails with the reason, because the
-# lake is served for good under every name (RFC 0055); curl -f alone passes a 3xx.
-fetch() {
-	local code
-	code=$(curl -sS --max-time 30 --retry 2 -o "$2" -w '%{http_code}' "$1" 2>"$tmp/err") \
+# get <url> <file>: GET without following a redirect; sets $code. A curl error or a 3xx fails with
+# the reason, because the lake is served for good under every name (RFC 0055); curl -f alone passes a 3xx.
+code=
+get() {
+	code=$(probe_curl "$1" -sS --max-time 30 --retry 2 -o "$2" -w '%{http_code}' 2>"$tmp/err") \
 		|| fail "fetch of $1 failed: $(tr '\n' ' ' <"$tmp/err")"
-	case $code in
-	2??) ;;
-	3??) fail "fetch of $1 got a redirect (HTTP $code): the apt paths are served for good under every name, never redirected, so this is a bug in the host config" ;;
-	*) fail "fetch of $1 failed: HTTP $code" ;;
-	esac
+	[[ $code == 3?? ]] && fail "fetch of $1 got a redirect (HTTP $code): the apt paths are served for good under every name, never redirected, so this is a bug in the host config"
+	return 0
+}
+fetch() {
+	get "$1" "$2"
+	[[ $code == 2?? ]] || fail "fetch of $1 failed: HTTP $code"
 }
 url="${base%/}/dists/stable/InRelease"
 fetch "$url" "$tmp/InRelease"
@@ -93,19 +96,28 @@ age=$(((now - de) / 86400))
 ((age <= max_days)) || fail "Release is $age days old (Date $d), limit is $max_days"
 
 if [[ -n $compare ]]; then
-	cbase=$(probe_url "$compare" /apt)
+	cbase=$(probe_url "$compare" /apt) || exit 1
 	mkdir "$tmp/a" "$tmp/b"
+	cp "$tmp/InRelease" "$tmp/a/InRelease" # side a's InRelease is the one verified above
+	# dearm <file>: the key as a binary keyring, whether served armored or not.
+	dearm() {
+		if head -c 40 "$1" | grep -q 'BEGIN PGP'; then gpg --homedir "$tmp" --batch --dearmor <"$1" 2>/dev/null; else cat "$1"; fi
+	}
 	for f in dists/stable/InRelease dists/stable/Release ahto.gpg; do
 		n=$(basename "$f")
 		# Release is optional: a 404 on both names is the same answer; a file on one name only differs.
-		ra=$(curl -sS --max-time 30 --retry 2 -o "$tmp/a/$n" -w '%{http_code}' "${base%/}/$f" 2>"$tmp/err") || fail "fetch of ${base%/}/$f failed: $(tr '\n' ' ' <"$tmp/err")"
-		rb=$(curl -sS --max-time 30 --retry 2 -o "$tmp/b/$n" -w '%{http_code}' "${cbase%/}/$f" 2>"$tmp/err") || fail "fetch of ${cbase%/}/$f failed: $(tr '\n' ' ' <"$tmp/err")"
-		for r in "$ra:${base%/}/$f" "$rb:${cbase%/}/$f"; do
-			[[ ${r%%:*} == 3?? ]] && fail "fetch of ${r#*:} got a redirect (HTTP ${r%%:*}): the apt paths are served for good under every name, never redirected, so this is a bug in the host config"
-		done
+		if [[ $n == InRelease ]]; then ra=200; else get "${base%/}/$f" "$tmp/a/$n"; ra=$code; fi
+		get "${cbase%/}/$f" "$tmp/b/$n"; rb=$code
 		[[ $ra == "$rb" ]] || fail "$f differs: HTTP $ra from ${base%/}, HTTP $rb from ${cbase%/}"
 		[[ $ra == 2?? ]] || { [[ $n == Release && $ra == 404 ]] && continue; fail "fetch of ${base%/}/$f failed: HTTP $ra"; }
 		cmp -s "$tmp/a/$n" "$tmp/b/$n" || fail "$f differs between ${base%/} and ${cbase%/} (not the same bytes)"
+		# Same bytes are no proof when both names serve an empty file or an error page: check the shape.
+		[[ -s $tmp/a/$n ]] || fail "$f is empty on both ${base%/} and ${cbase%/}"
+		case $n in
+		InRelease) [[ $(head -1 "$tmp/a/$n" | tr -d '\r') == '-----BEGIN PGP SIGNED MESSAGE-----' ]] || fail "$f is not a signed Release (no PGP signed header)" ;;
+		Release) head -1 "$tmp/a/$n" | grep -qE '^[A-Za-z][A-Za-z0-9-]*: ' || fail "$f is not a Release file (no Debian field on the first line)" ;;
+		ahto.gpg) [[ $(dearm "$tmp/a/$n" | cmp - "$tmp/key.gpg" 2>&1) == "" ]] || fail "$f is not the pinned key" ;;
+		esac
 	done
 	echo "apt-probe: same bytes from ${base%/} and ${cbase%/} (InRelease, Release, ahto.gpg)"
 fi

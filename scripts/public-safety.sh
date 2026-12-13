@@ -16,7 +16,7 @@
 #
 # Usage: scripts/public-safety.sh [site...]   (default: https://demo.ahto.dev https://ahto.dev)
 # A site is a URL or a bare host name (https is assumed). Without arguments, $AHTO_PUBLIC_SAFETY_SITES
-# (space separated) names them, so the same check runs against the old and the new names (RFC 0055).
+# (white space separated) names them (blank: exit 2, nothing checked), so the same check runs against the old and the new names (RFC 0055).
 # AHTO names the ahto binary (default: ahto on PATH). Exit 0 clean, 1 on a HIT, 2 when it
 # cannot check.
 set -euo pipefail
@@ -34,11 +34,16 @@ if ! "$AHTO" security scan --help >/dev/null 2>&1; then
 	exit 2
 fi
 if (($# == 0)); then
-	# shellcheck disable=SC2086 # the variable is a space separated list
-	set -- ${AHTO_PUBLIC_SAFETY_SITES:-https://demo.ahto.dev https://ahto.dev}
+	# read -ra splits on white space without globbing against the current directory
+	read -ra sites_in <<<"${AHTO_PUBLIC_SAFETY_SITES-https://demo.ahto.dev https://ahto.dev}"
+	set -- ${sites_in[@]+"${sites_in[@]}"}
+fi
+if (($# == 0)); then
+	echo "public-safety: no sites to check (AHTO_PUBLIC_SAFETY_SITES is blank and no site was given)" >&2
+	exit 2
 fi
 sites=()
-for s in "$@"; do sites+=("$(probe_url "$s")"); done
+for s in "$@"; do sites+=("$(probe_url "$s")") || exit 2; done
 set -- "${sites[@]}"
 
 work=$(mktemp -d)
@@ -48,7 +53,7 @@ trap 'rm -rf "$work"' EXIT
 fetch() {
 	local site=$1 dir=$2 i=0 u a
 	mkdir -p "$dir"
-	get() { curl -fs --max-time 20 -o "$dir/$2" "$site$1" || rm -f "$dir/$2"; } # a site may lack any but the page
+	get() { probe_curl "$site$1" -fs --max-time 20 -o "$dir/$2" || rm -f "$dir/$2"; } # a site may lack any but the page
 	get / index.html
 	get /sitemap.xml sitemap.xml
 	get /robots.txt robots.txt
@@ -58,11 +63,14 @@ fetch() {
 	get /api/v1/settings settings.json
 	[[ -s $dir/index.html ]] || { echo "public-safety: $site: no page" >&2; return 1; }
 	while read -r u; do
+		# a sitemap is the site's own text: only a plain https URL (or loopback http) is fetched
+		[[ $u == *://* ]] || continue
+		u=$(probe_url "$u" 2>/dev/null) || continue
 		i=$((i + 1))
-		curl -fsS --max-time 20 -o "$dir/page-$i.html" "$u" || rm -f "$dir/page-$i.html"
+		probe_curl "$u" -fsS --max-time 20 -o "$dir/page-$i.html" || rm -f "$dir/page-$i.html"
 	done < <(grep -o '<loc>[^<]*</loc>' "$dir/sitemap.xml" 2>/dev/null | sed 's/<[^>]*>//g')
 	while read -r a; do
-		curl -fsS --max-time 20 -o "$dir/$(basename "$a")" "$site$a" || true
+		probe_curl "$site$a" -fsS --max-time 20 -o "$dir/$(basename "$a")" || true
 	done < <(grep -oE '/assets/[^"]+\.(js|css)' "$dir/index.html" | sort -u)
 	echo "== $site: $(find "$dir" -type f | wc -l | tr -d ' ') files ($i sitemap pages)"
 }
@@ -86,8 +94,10 @@ PY
 }
 
 status=0
+n=0
 for site in "$@"; do
-	dir=$work/${site#*://}
+	n=$((n + 1))
+	dir=$work/site-$n
 	fetch "$site" "$dir" || { status=2; continue; }
 	settings_check "$dir/settings.json" || { ((status == 2)) || status=1; }
 	set +e
