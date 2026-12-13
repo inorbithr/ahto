@@ -139,3 +139,19 @@ func TestCheckUpdateRelease(t *testing.T) {
 		}
 	}
 }
+
+// A stable build is offered nothing when the listing names an edge tag as the newest.
+func TestCheckUpdateEdgeNotOffered(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0-edge.1","published_at":"2026-11-30T12:00:00Z","assets":[]}`))
+	}))
+	defer srv.Close()
+	s := &Service{Version: "v0.1.1", UpdateAPI: srv.URL}
+	out, err := s.CheckUpdate(t.Context(), &basev1.CheckUpdateRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.GetUpdateAvailable() || out.GetLatest() != "" {
+		t.Errorf("an edge tag was offered: %v", out)
+	}
+}

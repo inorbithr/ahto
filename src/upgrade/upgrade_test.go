@@ -37,10 +37,36 @@ func TestIsReleaseNewer(t *testing.T) {
 		{"v0.2.0", "v0.1.9", false},
 		{"v0.1.1-3-gabc1234", "v0.1.2", false},
 		{"dev", "v0.1.2", false},
+		{"v0.1.2", "v0.1.3-edge.1", false},
+		{"v0.1.2-edge.1", "v0.1.3-edge.2", false},
+		{"v0.1.2-edge.1", "v0.1.2", true},
+		{"v0.1.2-edge.1", "v0.1.3", true},
 	} {
 		if Newer(c.cur, c.latest) != c.want {
 			t.Errorf("Newer(%s, %s) = %v", c.cur, c.latest, !c.want)
 		}
+	}
+}
+
+func TestIsStable(t *testing.T) {
+	for v, want := range map[string]bool{
+		"v0.1.2": true, "v10.20.30": true,
+		"v0.1.2-edge.3": false, "v0.1.2-3-gb937550": false, "v0.1.2-dirty": false, "dev": false, "": false,
+	} {
+		if IsStable(v) != want {
+			t.Errorf("IsStable(%q) = %v", v, !want)
+		}
+	}
+}
+
+// A listing whose newest release is an edge tag offers nothing: Latest refuses it.
+func TestLatestRefusesEdge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v0.1.3-edge.1","published_at":"2026-11-30T12:00:00Z","assets":[]}`))
+	}))
+	defer srv.Close()
+	if rel, err := (Client{API: srv.URL}).Latest(t.Context()); err == nil {
+		t.Errorf("Latest = %+v, want an error", rel)
 	}
 }
 
