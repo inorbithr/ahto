@@ -555,3 +555,56 @@ Authors count (fix 5, a correction): see the fix table; it was built in PR 3 wit
 Tests: `ui/app` `node --test test/*.test.ts`: 849 tests, 849 pass, 0 fail (848 before, plus one for the 16 ms timer fallback). `test/frame.test.ts` covers: a burst applies once with the last value on the next frame; `flush` applies at once and leaves nothing for the frame; `cancel` drops it; a leave after an enter wins; the timer fallback. `tsc --noEmit` and `pnpm build` are clean. The City wiring is proven by the commit counts above and the identical screenshots.
 
 Not measured: a real mouse or touch device (the faster rates are sent from the page), a real phone, a repository above 1,200 files, the public demo.
+
+## Follow-up 2026-12-13: the query editor parses once per frame (PR 14)
+
+Found (M12, django, 390x844, 4x CPU, Fast 3G): typing in the query editor cost about a second of script and 81 React commits per burst, because `typed` ran `parseSql` and `setDesign` on every keystroke, and each one re-rendered the whole Query page.
+
+Changed: the editor's own text still updates at once (it is CodeMirror's document). The page hears of the text through the `perFrame`/`useFrame` helper from `frame.ts`, so the parse and the re-render happen at most once per frame, and the latest text wins. Run, the Run button and leaving the editor flush at once, so they always read the current text. `frame.ts` also lets go of the last value after it is applied or cancelled (City's hover frame held one detached SVG element until the next push).
+
+Measured on the built app, the same profile, median of 5 runs, one loop with base and branch interleaved (25 runs each):
+
+| scenario | script ms base / branch | task ms | commits | heap MB |
+|--|--|--|--|--|
+| query/type (30 ms per key) | 1052 / 527 | 2212 / 1697 | 81 / 20 | 32.1 / 25.2 |
+| query/burst (no delay between keys) | 1025 / 337 | 2130 / 1111 | 80 / 5 | 29.8 / 24.3 |
+| query/run | 526 / 306 | 1396 / 1158 | 36 / 13 | 21.0 / 23.6 |
+| home/scroll (no-change check) | 83 / 77 | 284 / 266 | 14 / 14 | 10.3 / 9.3 |
+| city/pan (no-change check) | 377 / 370 | 1092 / 1079 | 58 / 58 | 23.9 / 22.2 |
+
+Total blocking time and the longest task were 0 on both sides for the query scenarios.
+
+In plain words: at 4x CPU a frame takes longer than 30 ms, so even a steady typist has several keys share one frame, and the page parses once for them. Script time and commits roughly halve for typing and drop by two thirds or more for a burst.
+
+What got worse: the heap after query/run is 2.6 MB higher (23.6 against 21.0 MB). Between a key and the builder catching up there is up to one frame in which the builder and the answer show the text before it. Not measured: a fast phone with no CPU throttle, where a frame is 16 ms and fewer keys share one.
+
+A bug found and fixed before any push: in a burst, the editor's value-sync effect set the document back to the lagging `sql` prop, which scrambled the text. It now reads the latest text (`text.current`). Screenshots after a fixed query, base against branch, are visually identical.
+
+Void: an earlier reading ("no gain when typing", 81 commits on both sides) came from a build that still had that bug and from runs where two measure loops overlapped. A timer clock (a 100 ms trailing timer) was tried in code but not measured, so it is not shipped.
+
+## Follow-up 2026-12-13: people with a limit (PR 13), not built
+
+Asked: pass a limit to `usePeople` where only the top N and the totals are shown, so the 586 KB of authors on go stop gating the board (M12). Found: there is no such place. Every caller shows a count of merged people, and `mergePeople` runs in the browser over the whole list.
+
+Callers of `usePeople` (lenses.tsx at fc775583) and what each needs:
+
+| Caller | Shows | Needs |
+|--|--|--|
+| Overview KPI (`ppl`) | the number of people, and the table's "N people" | the merged count, every person |
+| Overview delta (`pCur`, `pPrev`) | only the two merged counts, as a change | the merged count for two windows |
+| Overview People table | the first PEOPLE_ROWS rows | the merged top rows and the merged count |
+| OverviewSide (inspector, shown beside the City) | six people, and "N in all" | the merged count, so every person |
+| People (`max` 8, the City's file panel uses 4) | the top `max` and "and N more" | the merged count |
+
+Measured with the answer of each repository (the server's `total` against the people left after `mergePeople`, and the first six commit counts of the full list against the first six of a call with `limit` 6):
+
+| repo | rows = total | merged | top 6 full | top 6 with limit |
+|--|--|--|--|--|
+| flask | 872 | 835 | 977, 827, 133, 88, 62, 60 | 975, 827, 133, 88, 62, 60 |
+| redis | 999 | 927 | 5831, 564, 496, 359, 210, 207 | 5831, 557, 496, 359, 206, 184 |
+| django | 3,498 | 3,209 | 3453, 2776, 1872, 1730, 1702, 1699 | 3446, 2776, 1872, 1730, 1702, 1698 |
+| go | 3,016 | 2,825 | 7529, 4663, 2993, 2881, 2422, 2166 | 7527, 4612, 2993, 2881, 2403, 2065 |
+
+In plain words: a limit would show go as 3,016 people where the page shows 2,825 now, and some top commit counts would be lower, because a person who committed under two names or addresses is two rows on the server and one after the merge, and the second row falls outside the limit. That changes what a person sees, so the change was not made. `readPeople` (Home) already lives with this: it shows the server's total and unmerged rows, and merges across repositories only.
+
+What would make it safe: the server merging (one person per email and name, the same rule as `mergePeople`) and answering the merged total, so the top N and the count are right in one small call; PR 1625 (`active` beside `total`) is the neighbouring change on the same call. Until then the Overview and its inspector keep the full list. Nothing was built or measured here; no code changed.

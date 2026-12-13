@@ -1,6 +1,8 @@
 // The frame coalescer in src/frame.ts. Written for ahto on 2026-12-13.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { perFrame } from "../src/frame.ts";
 
 function clock() {
@@ -65,6 +67,34 @@ test("perFrame: a null is a value, so a leave after an enter wins", () => {
   f.push(null);
   c.tick();
   assert.deepEqual(got, [null]);
+});
+
+// Collect garbage on demand: the flag is switched on at run time, so the test needs no command-line option.
+async function collect() {
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc") as () => void;
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    gc();
+  }
+}
+
+test("perFrame: once applied or cancelled, the frame does not keep the value alive (a detached element would stay)", async () => {
+  const c = clock();
+  const f = perFrame((v: { el: object }) => void v, c);
+  // Each value is made in a function of its own, so no local of this test keeps it alive.
+  const push = (): WeakRef<object> => {
+    const el = {};
+    f.push({ el });
+    return new WeakRef(el);
+  };
+  const applied = push();
+  c.tick();
+  const dropped = push();
+  f.cancel();
+  await collect();
+  assert.equal(applied.deref(), undefined, "applied value is released");
+  assert.equal(dropped.deref(), undefined, "cancelled value is released");
 });
 
 test("without requestAnimationFrame the default clock is a timer, and cancel stops it", async () => {
