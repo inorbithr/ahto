@@ -47,6 +47,25 @@ cd "$(dirname "$0")/.."
 . scripts/assets.txt
 version="$(scripts/version.sh)"
 ldflags="-s -w -X main.version=${version}"
+# What the binary says about itself (src/buildinfo, RFC 0054): who built it, from which commit, and
+# the channel. Only a CI build is a stable or edge build; a build on a machine is "source" whatever
+# tag it sits on. The commit is stamped here because -buildvcs=false leaves Go's own out.
+bi=github.com/inorbithr/ahto/src/buildinfo
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+	origin=ci
+	case "$version" in
+	v[0-9]*.[0-9]*.[0-9]*-edge.[0-9]*) channel=edge ;;
+	v[0-9]*.[0-9]*.[0-9]*-*) channel=source ;;
+	v[0-9]*.[0-9]*.[0-9]*) channel=stable ;;
+	*) channel=source ;;
+	esac
+else
+	origin=local channel=source
+fi
+ldflags="${ldflags} -X ${bi}.origin=${origin} -X ${bi}.channel=${channel}"
+if commit="$(git rev-parse HEAD 2>/dev/null)" && [ -n "$commit" ]; then
+	ldflags="${ldflags} -X ${bi}.commit=${commit}"
+fi
 # The publisher key `ahto bundle fetch` trusts with no argument (atlas/rfc/0044). Release
 # builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half); it is empty otherwise.
 if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then

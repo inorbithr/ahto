@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"runtime/debug"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
@@ -149,12 +149,8 @@ func runningCommit(version string) string {
 	if m := commitPattern.FindStringSubmatch(strings.TrimSuffix(version, "-dirty")); m != nil {
 		return m[1]
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, kv := range bi.Settings {
-			if kv.Key == "vcs.revision" && len(kv.Value) >= 12 {
-				return kv.Value[:12]
-			}
-		}
+	if c, _ := buildinfo.VCS(); len(c) >= 12 {
+		return c[:12]
 	}
 	return ""
 }

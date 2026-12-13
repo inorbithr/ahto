@@ -81,7 +81,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 |---|---|
 | `doctor` | check Git, the lake, DuckDB and the Firecracker sandbox (KVM, CPU flag, cgroup v2, the files and ids a sandbox host uses; a warning unless `agents.dispatch` is set, and "not available" off Linux); with the `AHTO_PUBLISH_R2_API_TOKEN`, `_R2_ACCOUNT_ID` and `_S3_BUCKET` settings set, also that the publish bucket aborts incomplete multipart uploads ([development](development.md#expire-incomplete-multipart-uploads)) |
 | `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared; `--nightly` is the scheduled form, a no-op until `self_review.nightly` is true |
-| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
+| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema, then the channel, how it was installed, the build, the signer, the API level and the capabilities ([below](#ahto-version)) |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
 | `upgrade` (`update`) | replace this binary with the newest release archive, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given; per install method: [upgrading](getting-started.md#upgrading) |
 
@@ -110,3 +110,29 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `--progress` | `auto` (live spinner and bar on a terminal; plain lines when stderr is a pipe, `NO_COLOR` is set or `TERM=dumb`), `plain`, or `json` (one `{"event":"progress","v":1,...}` line per event, and a `phase_end` per phase, on stderr) |
 | `--idempotency-key <key>` | the `Idempotency-Key` every write to a gateway carries (`AHTO_IDEMPOTENCY_KEY`; 1 to 255 printable ASCII, refused before any call otherwise). Without it each write call makes its own random key, so a retry of that call is applied once. Set it from a script to send a command again after a restart and have it applied once; a command that makes several writes derives each write's key from yours and the write's position (the first sends it as given). See [idempotency keys](gateway.md#idempotency-keys) |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |
+
+## ahto version
+
+`ahto version -o json` is an array of `{"name", "version"}` entries. The first seven (`ahto`, `go`, `git`,
+`duckdb`, `lake schema`, `platform`, `cgo`) are unchanged; RFC 0054 appends these after them, so a reader that
+looks entries up by name, or reads a prefix, is not affected. None needs a network call, a config file or a
+command: they are stamped by `scripts/build.sh` or read from the binary's own path.
+
+| name | value |
+| --- | --- |
+| `channel` | `stable` or `edge` for a release built in CI; `source` for every other build (`go build`, `mise run build`, `go run`) |
+| `installed-by` | `homebrew` or `apt` (the path, as `ahto upgrade` decides it), `container`, `source` (not a release), `script` (`~/.local/bin/ahto`, where `scripts/get.sh` puts it) or `manual` |
+| `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit |
+| `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
+| `api-level` | one integer, `1` today; raised when behavior Term or another client can see changes, never for a new field or capability |
+| `capabilities` | the optional things this build does, comma separated and sorted, for example `upgrade,version-fields`; later changes append their own |
+
+`GetInfo` carries the same values (`channel`, `installed_by`, `build_origin`, `signer`, `api_level`,
+`capabilities`; `commit` now also holds the stamped commit of a release build), so a running gateway answers
+the same question over its API. Both read `src/buildinfo`.
+
+**The range a client reads.** A client such as Ahto Term names the lowest and the highest `api-level` it was
+written for. Below the lowest it refuses the binary and says to update ahto. Above the highest it still runs and
+uses only the capabilities it knows: it ignores a name it does not know, and enables nothing a missing name would
+need. Within one level fields are only added, never removed or renamed. A gateway older than the fields answers
+`api_level` 0 and no capabilities, which is below any range.
