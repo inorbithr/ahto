@@ -732,7 +732,10 @@ type AnswerReceived struct {
 	// When the gateway read it.
 	Received *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=received,proto3" json:"received,omitempty"`
 	// True when it came over a relayed connection.
-	Relayed       bool `protobuf:"varint,4,opt,name=relayed,proto3" json:"relayed,omitempty"`
+	Relayed bool `protobuf:"varint,4,opt,name=relayed,proto3" json:"relayed,omitempty"`
+	// The answer's id, as the gateway scanned it from the frame: pass it to ResolveAnswer for an
+	// answer the app cannot decode.
+	AnswerId      string `protobuf:"bytes,5,opt,name=answer_id,json=answerId,proto3" json:"answer_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -793,6 +796,13 @@ func (x *AnswerReceived) GetRelayed() bool {
 		return x.Relayed
 	}
 	return false
+}
+
+func (x *AnswerReceived) GetAnswerId() string {
+	if x != nil {
+		return x.AnswerId
+	}
+	return ""
 }
 
 // PhonePeerChanged says a phone connected or went away.
@@ -2333,12 +2343,13 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12\x1b\n" +
-	"\tfrom_peer\x18\x03 \x01(\tR\bfromPeer\"\xa2\x01\n" +
+	"\tfrom_peer\x18\x03 \x01(\tR\bfromPeer\"\xbf\x01\n" +
 	"\x0eAnswerReceived\x12\x1b\n" +
 	"\tfrom_peer\x18\x01 \x01(\tR\bfromPeer\x12!\n" +
 	"\fanswer_frame\x18\x02 \x01(\fR\vanswerFrame\x126\n" +
 	"\breceived\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\breceived\x12\x18\n" +
-	"\arelayed\x18\x04 \x01(\bR\arelayed\"\x88\x01\n" +
+	"\arelayed\x18\x04 \x01(\bR\arelayed\x12\x1b\n" +
+	"\tanswer_id\x18\x05 \x01(\tR\banswerId\"\x88\x01\n" +
 	"\x10PhonePeerChanged\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12-\n" +
@@ -2464,12 +2475,12 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x15PHONE_SIGNER_P256_RAW\x10\x01\x12\x19\n" +
 	"\x15PHONE_SIGNER_WEBAUTHN\x10\x022\xd1\x05\n" +
 	"\x10PhoneLinkService\x12\x86\x01\n" +
-	"\fPublishItems\x12 .ahto.p2p.v1.PublishItemsRequest\x1a!.ahto.p2p.v1.PublishItemsResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/phone/networks/{network}/items\x12\x8b\x01\n" +
-	"\tWatchLink\x12\x1d.ahto.p2p.v1.WatchLinkRequest\x1a\x1e.ahto.p2p.v1.WatchLinkResponse\"=\xc2\xf3\x18\x02\b\x00\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02)\x12'/v1/phone/networks/{network}/link/watch0\x01\x12\x8b\x01\n" +
-	"\rPublishDetail\x12!.ahto.p2p.v1.PublishDetailRequest\x1a\".ahto.p2p.v1.PublishDetailResponse\"3\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02):\x01*\"$/v1/phone/networks/{network}/details\x12\x93\x01\n" +
-	"\rResolveAnswer\x12!.ahto.p2p.v1.ResolveAnswerRequest\x1a\".ahto.p2p.v1.ResolveAnswerResponse\";\xc8\xf3\x18\a\x82\xd3\xe4\x93\x021:\x01*\",/v1/phone/networks/{network}/answers:resolve\x12\x81\x01\n" +
+	"\fPublishItems\x12 .ahto.p2p.v1.PublishItemsRequest\x1a!.ahto.p2p.v1.PublishItemsResponse\"1\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/phone/networks/{network}/items\x12\x8b\x01\n" +
+	"\tWatchLink\x12\x1d.ahto.p2p.v1.WatchLinkRequest\x1a\x1e.ahto.p2p.v1.WatchLinkResponse\"=\xc2\xf3\x18\x02\b\x00\xc8\xf3\x18\t\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02)\x12'/v1/phone/networks/{network}/link/watch0\x01\x12\x8b\x01\n" +
+	"\rPublishDetail\x12!.ahto.p2p.v1.PublishDetailRequest\x1a\".ahto.p2p.v1.PublishDetailResponse\"3\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02):\x01*\"$/v1/phone/networks/{network}/details\x12\x93\x01\n" +
+	"\rResolveAnswer\x12!.ahto.p2p.v1.ResolveAnswerRequest\x1a\".ahto.p2p.v1.ResolveAnswerResponse\";\xc8\xf3\x18\t\x82\xd3\xe4\x93\x021:\x01*\",/v1/phone/networks/{network}/answers:resolve\x12\x81\x01\n" +
 	"\n" +
-	"ListPhones\x12\x1e.ahto.p2p.v1.ListPhonesRequest\x1a\x1f.ahto.p2p.v1.ListPhonesResponse\"2\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02%\x12#/v1/phone/networks/{network}/phones\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
+	"ListPhones\x12\x1e.ahto.p2p.v1.ListPhonesRequest\x1a\x1f.ahto.p2p.v1.ListPhonesResponse\"2\xc8\xf3\x18\t\x82\xd3\xe4\x93\x02%\x12#/v1/phone/networks/{network}/phones\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
 
 var (
 	file_ahto_p2p_v1_phonelink_proto_rawDescOnce sync.Once

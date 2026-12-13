@@ -46,7 +46,8 @@ import {
 import { langTone, languageOf, outlineOf } from "../workbench-data.ts";
 import { linesText, useRepos, useSourceLoad } from "./code.tsx";
 import { RightPanel, Sec } from "./workbench.tsx";
-import { bandOf, rowRuns, WINDOW, Windows, windowOf, windowsIn } from "../file-windows.ts";
+import { rowRuns, WINDOW, Windows, windowOf, windowsIn } from "../file-windows.ts";
+import { useBand } from "../row-window.ts";
 
 /** Above this the text is not fetched whole: it is read a window at a time. */
 const READ_MAX = 4 << 20;
@@ -685,12 +686,6 @@ const LEAD = 200;
 /** Coloured chunks kept per file. */
 const CHUNKS = 12;
 
-/** The nearest box above `el` that scrolls. */
-function scrollerOf(el: HTMLElement | null): HTMLElement | null {
-  for (let e = el?.parentElement; e; e = e.parentElement) if (/(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e;
-  return null;
-}
-
 /** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. `text` is the whole
  *  file, or null for one too large to read whole, whose windows of WINDOW lines are read as they come near the
  *  screen. Lines are coloured a chunk of WINDOW at a time, only where they are drawn, so opening a generated
@@ -766,30 +761,7 @@ function Code(p: {
   // The rows drawn of a long file: the screen's and BAND more each side, moved by the scroll.
   const flat = total <= FLAT;
   const wrap = cp.wrap && flat;
-  const [band, setBand] = useState(() => bandOf(lines?.from ?? 1, (lines?.from ?? 1) + 60, Infinity));
-  useEffect(() => {
-    if (flat) return;
-    const sc = scrollerOf(box.current);
-    if (!sc) return;
-    let raf = 0;
-    const measure = () => {
-      raf = 0;
-      if (!pre.current) return;
-      const top = pre.current.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
-      const first = Math.floor((sc.scrollTop - top) / ROW) + 1;
-      const n = bandOf(first, first + Math.ceil(sc.clientHeight / ROW), Infinity);
-      setBand((o) => (o.from === n.from && o.to === n.to ? o : n));
-    };
-    const moved = () => (raf ||= requestAnimationFrame(measure));
-    sc.addEventListener("scroll", moved, { passive: true });
-    addEventListener("resize", moved);
-    measure();
-    return () => {
-      cancelAnimationFrame(raf);
-      sc.removeEventListener("scroll", moved);
-      removeEventListener("resize", moved);
-    };
-  }, [flat, ROW]);
+  const band = useBand({ box, target: pre, row: ROW, enabled: !flat, first: lines?.from });
   const runs = flat
     ? rowRuns([[1, total]], total)
     : rowRuns([[band.from, band.to], ...(lines ? ([[lines.from, lines.from], [lines.to, lines.to]] as [number, number][]) : [])], total);

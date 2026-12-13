@@ -11,14 +11,15 @@ import {
   listAuthors,
   listHistory,
   unserved,
-  type ListAuthorsResponse,
+  type AuthorsAnswer,
   type Repository,
 } from "./source.ts";
+import { perFrame } from "./frame.ts";
 import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
 import type { QuestionContext } from "./search.ts";
 import { fillMonths, wholeMonths, type FileStat, type Month } from "./workbench-data.ts";
-import { readError } from "./api.ts";
+import { jsonTimestampMs, readError } from "./api.ts";
 
 /** A forge account the engine matched to an author (GitHub or GitLab), when it found one. */
 export type Profile = { forge: string; login: string; url: string; bot?: boolean };
@@ -118,16 +119,21 @@ export function listedLake(rs: readonly { repo: string; branch: string }[]): Rep
   return rs.map((r) => ({ repo: r.repo, branch: r.branch, format: "", commit: "", months: [], people: null, filesTotal: 0, bytes: 0, lines: 0, folders: 0, top: [], latest: [] }));
 }
 
-/** ListAuthors' answer as people. */
-export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
-  r.authors.map((o) => ({
-    name: o.name,
-    email: o.email,
-    commits: Number(o.commits),
-    first: o.firstTime ? plausibleMs(timestampMs(o.firstTime)) : undefined,
-    last: o.lastTime ? plausibleMs(timestampMs(o.lastTime)) : undefined,
-    profile: o.profile?.login ? { forge: o.profile.forge, login: o.profile.login, url: o.profile.url, bot: o.profile.bot } : undefined,
-  }));
+/** ListAuthors' answer as people, read from the JSON as it came (`AuthorsAnswer`). */
+export const peopleFrom = (r: AuthorsAnswer): Person[] =>
+  (r.authors ?? []).map((o) => {
+    const t = o.firstTime ? jsonTimestampMs(o.firstTime) : undefined;
+    const u = o.lastTime ? jsonTimestampMs(o.lastTime) : undefined;
+    const p = o.profile;
+    return {
+      name: o.name ?? "",
+      email: o.email ?? "",
+      commits: Number(o.commits ?? 0),
+      first: plausibleMs(t),
+      last: plausibleMs(u),
+      profile: p?.login ? { forge: p.forge ?? "", login: p.login, url: p.url ?? "", bot: p.bot ?? false } : undefined,
+    };
+  });
 
 /** A repository's people as two small calls: the top PEOPLE_SHOWN with the total, and the total of those active
  *  (one author asked for, only `total` read). Null when the lake does not serve ListAuthors. The window starts
@@ -180,7 +186,7 @@ export async function loadRepoLake(
         now,
       ),
       people: authors ? peopleFrom(authors.page) : null,
-      ...(authors ? { peopleTotal: Number(authors.page.total), peopleActive: Number(authors.active.total) } : {}),
+      ...(authors ? { peopleTotal: Number(authors.page.total ?? 0), peopleActive: Number(authors.active.total ?? 0) } : {}),
       filesTotal: Number(files.files),
       bytes: Number(files.bytes),
       lines: Number(files.lines),
@@ -274,20 +280,14 @@ export class LakeLoad {
     () => void this.subs.delete(f)
   );
   snapshot = () => this.view;
-  private pending = false;
+  private tell = perFrame<void>(() => {
+    for (const f of this.subs) f();
+  });
   /** The snapshot changes at once; subscribers hear of it at most once per animation frame (a timer where there
    *  is none), so a burst of reads is one render and the last change is always the one delivered. */
   private set(change: (v: LakeLoadView) => LakeLoadView) {
     this.view = change(this.view);
-    if (this.pending) return;
-    this.pending = true;
-    const flush = () => {
-      this.pending = false;
-      for (const f of this.subs) f();
-    };
-    if (typeof requestAnimationFrame === "function")
-      requestAnimationFrame(flush);
-    else setTimeout(flush, 16);
+    this.tell.push();
   }
   private repo(name: string, change: (r: RepoLoad) => RepoLoad) {
     this.set((v) => ({

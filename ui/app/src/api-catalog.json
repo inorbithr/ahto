@@ -595,7 +595,7 @@
     "name": "VerifySignIn",
     "method": "POST",
     "path": "/v1/identity/signin",
-    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection.",
+    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code redeems only from a caller on this\nmachine's own socket (a loopback address, no forwarding header), with allow_remote set\nor not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.",
     "secret": true
   },
   {
@@ -604,6 +604,14 @@
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/members",
     "description": "Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed\nwith the CA key on this node: it adds the entry (or changes the member), and for a\nnetwork with a pre-shared key, given the joiner's grant_key, seals the key to that node\nand returns it as `grant`. The running node reads the new entry at once; PublishLog\nsends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for\na bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,\nno log or no psk here; INTERNAL for a failure reading or writing local files.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "AnnounceJoin",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/join:announce",
+    "description": "Sends a join request from this node, the joiner, to the admin the invite names, the way a\nphone does: it runs the join protocol (Node.Announce) with the invite, a name and a\ndevice kind, and answers the six digits the joiner and the admin compare. The admin sees\nthe request in ListJoinRequests and WatchJoinRequests with the same compare_code and\ndevice_kind. It admits nothing: the admin's AdmitMember does. Call JoinNetwork first; the\nnetwork must be running on this node. GetJoinStatus then tells whether the admin admitted\nor declined. The invite is not stored or logged. Errors: INVALID_ARGUMENT for an empty\nnetwork, invite or name, a name or device kind that is not valid, or reason invite_unknown,\ninvite_expired or invite_revoked; ALREADY_EXISTS, reason already_member, for a node the log\nnames already; FAILED_PRECONDITION, reason network_not_running with metadata\nrestart_required, for a network JoinNetwork saved and the gateway has not started (restart\nit, then call again); UNAVAILABLE, reason admin_unreachable, when no admin in the invite\nanswered; RESOURCE_EXHAUSTED, reason join_rate_limited or join_requests_full, when the admin\nrefuses more.",
     "secret": true
   },
   {
@@ -628,6 +636,13 @@
     "path": "/v1/p2p/networks:finish-join",
     "description": "Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`\ndoes: opens the grant the admin's AdmitMember made for this node, checks it against\nthis node's membership log and writes the key file. The grant is not stored or logged.\nThe network starts, or restarts, at the next restart of the gateway. Errors:\nINVALID_ARGUMENT for a grant that does not read, open or match this node's log, an\nexpired one, or for a network this node has not joined.",
     "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "GetJoinStatus",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/join-status",
+    "description": "Tells a joining node where its join request stands: pending, admitted (this node's log\nnames it), declined (the admin's log revoked it) or expired (the admin no longer lists it\nand the invite ended). While pending it asks the admin, at most once per 10 seconds; the\nanswer in between is the last one, with `checked`. Errors: INVALID_ARGUMENT for an empty\nnetwork; NOT_FOUND for a network this node does not run."
   },
   {
     "tag": "p2p",

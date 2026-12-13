@@ -158,17 +158,20 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	return p.bootstrap[id]
 }
 
-// decided reports whether a membership log names id, live or revoked: its join request, if
-// any, is settled.
-func (p *Policy) decided(id peer.ID) bool {
+// standing is what the membership logs say of id: named, and live when it still may connect.
+func (p *Policy) standing(id peer.ID) (live, named bool) {
 	now := time.Now()
 	for _, v := range p.views() {
-		if _, _, named := v.admits(id, now); named {
-			return true
+		if _, live, named := v.admits(id, now); named {
+			return live, true
 		}
 	}
-	return false
+	return false, false
 }
+
+// decided reports whether a membership log names id, live or revoked: its join request, if
+// any, is settled.
+func (p *Policy) decided(id peer.ID) bool { _, named := p.standing(id); return named }
 
 // Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {
@@ -200,6 +203,8 @@ type gater struct {
 	pair *pairing
 	// rate, when set, caps new inbound connections per source IP (see newConnRate).
 	rate *cellLimit
+	// lane, when set, learns the source address of every allowed peer's inbound connection (see memberLane).
+	lane *memberLane
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -232,6 +237,10 @@ func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.Co
 // connection, or is refused when no invite is live any more or MaxPairingConns are held. A
 // peer the log allows costs one atomic load more.
 func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
+	if c.Stat().Direction == network.DirInbound && g.lane != nil && g.allowed(c.RemotePeer()) {
+		g.lane.learn(c.RemoteMultiaddr(), c.RemotePeer())
+		return true, 0
+	}
 	if g.pair == nil || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
 		return true, 0
 	}

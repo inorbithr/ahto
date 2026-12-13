@@ -4121,6 +4121,10 @@ Built (2026-12-08, issue #1265): the invite link QR, as `ahto ui --phone`; see R
 "Phone sign-in". Phone sign-in moves from planned to built on the server and CLI side; the
 page that accepts the link is a UI follow-up.
 
+Built (2026-12-08, issue #1280): the page that accepts the invite link. The web UI reads
+`#invite=<token>`, strips it from the address, and shows one "Create passkey" that joins with
+`AcceptInvite` and signs the person in; see PRD 0002, chunk 109. Not run live yet.
+
 ## 2026-12-12: names and emails for people, kept beside the log (proposed)
 
 Status of this section: proposed, 2026-12-12. The rest of the RFC keeps its status. Design only:

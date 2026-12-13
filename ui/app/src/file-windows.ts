@@ -23,11 +23,12 @@ export function windowsIn(from: number, to: number, total: number): number[] {
 export const BAND = 200;
 export const STEP = 100;
 
-/** The lines to draw while lines `first` to `last` are on the screen: BAND more each side, on STEP lines. */
-export function bandOf(first: number, last: number, total: number): { from: number; to: number } {
+/** The lines to draw while lines `first` to `last` are on the screen: `band` more each side (BAND), on `step`
+ *  lines (STEP). A short list of tall rows asks for a smaller band and step (row-window.ts). */
+export function bandOf(first: number, last: number, total: number, band = BAND, step = STEP): { from: number; to: number } {
   return {
-    from: Math.max(1, Math.floor((first - BAND - 1) / STEP) * STEP + 1),
-    to: Math.min(total, Math.ceil((last + BAND) / STEP) * STEP),
+    from: Math.max(1, Math.floor((first - band - 1) / step) * step + 1),
+    to: Math.min(total, Math.ceil((last + band) / step) * step),
   };
 }
 

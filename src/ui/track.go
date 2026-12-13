@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/tick"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 // redrawEvery is how often the live line moves, so the spinner turns and the time runs
@@ -168,9 +169,12 @@ func (t *Tracker) draw() {
 	segs := []seg{{Text, "  "}, {Accent, t.r.spinner(t.frame)}, {Text, " "}, {Accent, fmt.Sprintf("%-8s", t.phase)},
 		{Muted, fmt.Sprintf(" %7s  ", Duration(t.r.now().Sub(t.since)))}}
 	t.frame++
-	if e.Total > 0 {
+	switch {
+	case e.Total > 0 && e.Unit == UnitBytes:
+		segs = append(segs, seg{Accent, t.r.bar(e.Done, e.Total, 20)}, seg{Text, " " + Transfer(e.Done, e.Total, t.r.now().Sub(t.since))}, seg{Muted, "  " + e.Detail})
+	case e.Total > 0:
 		segs = append(segs, seg{Accent, t.r.bar(e.Done, e.Total, 20)}, seg{Text, fmt.Sprintf(" %3d%%  %d/%d  ", e.Done*100/e.Total, e.Done, e.Total)}, seg{Muted, e.Detail})
-	} else {
+	default:
 		segs = append(segs, seg{Text, counts(e)})
 	}
 	t.r.Status(t.r.render(segs))
@@ -180,10 +184,40 @@ func (t *Tracker) draw() {
 func counts(e Event) string {
 	var c string
 	switch {
+	case e.Unit == UnitBytes && e.Total > 0:
+		c = perf.ByteSize(uint64(max(e.Done, 0))) + "/" + perf.ByteSize(uint64(e.Total)) + fmt.Sprintf(" %d%%", percent(e.Done, e.Total))
+	case e.Unit == UnitBytes && e.Done > 0:
+		c = perf.ByteSize(uint64(e.Done))
 	case e.Total > 0:
 		c = fmt.Sprintf("%d/%d %d%%", e.Done, e.Total, e.Done*100/e.Total)
 	case e.Done > 0:
 		c = fmt.Sprint(e.Done)
 	}
 	return strings.TrimSpace(c + "  " + e.Detail)
+}
+
+// UnitBytes is Event.Unit for a transfer: Done and Total are bytes.
+const UnitBytes = "bytes"
+
+// Transfer is a byte count as a person reads it: " 15%  12.4 MiB/82.0 MiB  9.1 MiB/s  eta 8s".
+// The rate and the eta are left out until there is a second of data and a total.
+func Transfer(done, total int64, took time.Duration) string {
+	done = max(done, 0)
+	s := fmt.Sprintf("%3d%%  %s/%s", percent(done, total), perf.ByteSize(uint64(done)), perf.ByteSize(uint64(max(total, 0))))
+	if took >= time.Second && done > 0 {
+		rate := float64(done) / took.Seconds()
+		s += "  " + perf.ByteSize(uint64(rate)) + "/s"
+		if total > done {
+			s += "  eta " + Duration(time.Duration(float64(total-done)/rate*float64(time.Second)))
+		}
+	}
+	return s
+}
+
+// percent is done of total as a whole number from 0 to 100; 0 for an unknown total.
+func percent(done, total int64) int {
+	if total <= 0 {
+		return 0
+	}
+	return int(min(max(done, 0), total) * 100 / total)
 }

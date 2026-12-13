@@ -8,6 +8,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -142,7 +143,8 @@ type upgradedConn struct {
 	dir network.Direction
 }
 
-func (c upgradedConn) RemotePeer() peer.ID { return c.id }
+func (c upgradedConn) RemotePeer() peer.ID           { return c.id }
+func (c upgradedConn) RemoteMultiaddr() ma.Multiaddr { return ma.StringCast("/ip4/203.0.113.9/tcp/1") }
 func (c upgradedConn) Stat() network.ConnStats {
 	return network.ConnStats{Stats: network.Stats{Direction: c.dir}}
 }

@@ -138,6 +138,9 @@ func proveChallenge(ch *identityv1.CreateSignInChallengeResponse, k crypto.Signe
 type StatusError struct {
 	Status  int
 	Message string
+	// Code is the gateway's problem code in snake case, for example "failed_precondition"; ""
+	// when the answer was not a problem.
+	Code string
 }
 
 func (e *StatusError) Error() string { return e.Message }
@@ -175,9 +178,9 @@ func CallJSON(ctx context.Context, method, url, session string, in, out proto.Me
 	if res.StatusCode != http.StatusOK {
 		var p protocol.Problem
 		if json.Unmarshal(body, &p) != nil || p.Message == "" {
-			return "", &StatusError{res.StatusCode, fmt.Sprintf("identity: %s: %s", req.URL.Path, res.Status)}
+			return "", &StatusError{Status: res.StatusCode, Message: fmt.Sprintf("identity: %s: %s", req.URL.Path, res.Status)}
 		}
-		return "", &StatusError{res.StatusCode, "identity: " + p.Message}
+		return "", &StatusError{Status: res.StatusCode, Message: "identity: " + p.Message, Code: p.Code}
 	}
 	for _, c := range res.Cookies() {
 		if c.Name == protocol.SessionCookie {
