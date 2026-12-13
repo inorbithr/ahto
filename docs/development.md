@@ -5,7 +5,7 @@ This page says how to build and test ahto, how to run its web app, and where eac
 ```sh
 mise tasks              # list every task
 mise run build          # dist/ahto, one binary
-mise run install:global # dist/ahto, then ~/.local/bin/ahto (mise install runs it too)
+mise run install:global # dist/ahto, then ~/.local/bin/ahto; never over a release or a Homebrew ahto without --force (mise install only builds)
 mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs

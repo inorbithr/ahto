@@ -2,9 +2,9 @@
 # check and release it. https://mise.jdx.dev
 #
 #   mise install     install the tools below (versions and checksums come from mise.lock),
-#                    then build dist/ahto and install it as ~/.local/bin/ahto (the
-#                    postinstall hook; AHTO_BIN_DIR picks another directory; skipped
-#                    when CI is set)
+#                    then build dist/ahto in this clone (the postinstall hook; skipped when
+#                    CI is set). It installs nothing on PATH: `mise run install:global` does,
+#                    and never over a release or a package-managed ahto without --force
 #   mise tasks       list the tasks
 #   mise run check   everything a change must pass before it is merged
 #
@@ -16,7 +16,8 @@ min_version = "2026.9.0"
 lockfile = true
 
 # `mise install` is all a fresh clone needs: after the tools it builds dist/ahto, the one
-# binary, and installs it as ~/.local/bin/ahto (scripts/install.sh, atlas/adr/0008).
+# binary, and stops there (scripts/install.sh, atlas/adr/0008). Putting a build on PATH is
+# `mise run install:global`; a clone must not replace the ahto a person runs (#1642).
 # CI and the CI image set CI and build through their checks.
 [hooks]
 postinstall = "[ -n \"${CI:-}\" ] || scripts/install.sh"
@@ -71,8 +72,8 @@ echo "ahto_light: static build ok, no duckdb module"
 """
 
 [tasks."install:global"]
-description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); mise install does this too"
-run = "scripts/install.sh"
+description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); leaves a release or package-managed ahto alone unless --force"
+run = "scripts/install.sh --global"
 
 [tasks.run]
 description = "Run ahto from source: mise run run -- --env staging config"
@@ -389,6 +390,10 @@ run = "scripts/health-probe-test.sh"
 [tasks."dev:limits:test"]
 description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
 run = "scripts/dev-limits-test.sh"
+
+[tasks."install:test"]
+description = "Prove scripts/install.sh: the hook installs nothing, leaves a release or a package-managed ahto alone, replaces an earlier dev build, and --force replaces a release"
+run = "scripts/install-test.sh"
 
 [tasks."scratch:run:test"]
 description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"

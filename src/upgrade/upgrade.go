@@ -335,6 +335,9 @@ func Executable() (string, error) {
 	return resolve(exe), nil
 }
 
+// Resolve is exe with its symlinks resolved.
+func Resolve(exe string) string { return resolve(exe) }
+
 func resolve(exe string) string {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		return real
