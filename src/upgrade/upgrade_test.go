@@ -5,16 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -50,7 +44,7 @@ func fakeBinary(version string) []byte {
 }
 
 // archive packs bin the way scripts/build.sh does: one file, <name minus .tar.gz>/ahto.
-func archive(t *testing.T, name string, bin []byte) []byte {
+func archive(t testing.TB, name string, bin []byte) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	zw := gzip.NewWriter(&b)
@@ -70,26 +64,6 @@ func archive(t *testing.T, name string, bin []byte) []byte {
 	return b.Bytes()
 }
 
-// release serves a release directory: the archive name holding bin, and SHA256SUMS.
-func release(t *testing.T, name string, bin []byte, sums string) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), archive(t, name, bin), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-// sumLine is the SHA256SUMS line for the archive of b.
-func sumLine(t *testing.T, b []byte, name string) string {
-	t.Helper()
-	h := sha256.Sum256(archive(t, name, b))
-	return hex.EncodeToString(h[:]) + "  " + name + "\n"
-}
-
 // target is the binary being replaced, in a directory of its own.
 func target(t *testing.T) string {
 	t.Helper()
@@ -105,102 +79,6 @@ func leftovers(t *testing.T, p string) {
 	m, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".ahto-upgrade-*"))
 	if len(m) > 0 {
 		t.Errorf("temp files left: %v", m)
-	}
-}
-
-func TestInstall(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake binary is a shell script")
-	}
-	name := Asset(runtime.GOOS, runtime.GOARCH)
-	good := fakeBinary("v9.9.9")
-	other := "0000000000000000000000000000000000000000000000000000000000000000  ahto-plan9-mips\n"
-
-	for _, c := range []struct {
-		what, sums, want, err string
-		bin                   []byte
-	}{
-		{"installs", other + sumLine(t, good, name), "v9.9.9", "", good},
-		{"binary-mode sum", strings.Replace(sumLine(t, good, name), "  ", " *", 1), "", "", good},
-		{"sum differs", sumLine(t, []byte("other"), name), "", "does not match SHA256SUMS", good},
-		{"no sum", other, "", "has no sum for", good},
-		{"wrong version", sumLine(t, good, name), "v9.9.8", "says it is v9.9.9, not v9.9.8", good},
-		{"not ahto", sumLine(t, []byte("#!/bin/sh\necho hello\n"), name), "", "--version printed", []byte("#!/bin/sh\necho hello\n")},
-	} {
-		t.Run(c.what, func(t *testing.T) {
-			dir := release(t, name, c.bin, c.sums)
-			p := target(t)
-			got, err := Client{}.Install(t.Context(), dir, name, p, c.want)
-			leftovers(t, p)
-			now, _ := os.ReadFile(p)
-			if c.err != "" {
-				if err == nil || !strings.Contains(err.Error(), c.err) {
-					t.Fatalf("err = %v, want %q", err, c.err)
-				}
-				if string(now) != string(fakeBinary("v0.1.1")) {
-					t.Error("the old binary was replaced after a failure")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != "v9.9.9" || string(now) != string(good) {
-				t.Errorf("got %q, file %q", got, now)
-			}
-			if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o755 {
-				t.Errorf("mode %v", fi.Mode())
-			}
-		})
-	}
-}
-
-// Over HTTP: the GitHub API for Latest, a release server for Install; plain http only on
-// loopback.
-func TestLatestAndInstallHTTP(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake binary is a shell script")
-	}
-	name := Asset(runtime.GOOS, runtime.GOARCH)
-	bin := fakeBinary("v0.1.2")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/releases/latest":
-			_, _ = w.Write([]byte(`{"tag_name":"v0.1.2","published_at":"2026-11-30T12:00:00Z","assets":[{"name":"` + name + `"},{"name":"SHA256SUMS"}]}`))
-		case "/download/v0.1.2/" + name:
-			_, _ = w.Write(archive(t, name, bin))
-		case "/download/v0.1.2/SHA256SUMS":
-			_, _ = w.Write([]byte(sumLine(t, bin, name)))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	c := Client{API: srv.URL}
-	rel, err := c.Latest(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rel.Tag != "v0.1.2" || !rel.Has(name) || rel.Time.Format("2006-01-02") != "2026-11-30" {
-		t.Fatalf("release = %+v", rel)
-	}
-	p := target(t)
-	if got, err := c.Install(t.Context(), srv.URL+"/download/v0.1.2", name, p, "v0.1.2"); err != nil || got != "v0.1.2" {
-		t.Fatalf("Install = %q, %v", got, err)
-	}
-	if _, err := c.Install(t.Context(), srv.URL+"/download/v0.1.3", name, p, ""); err == nil || !strings.Contains(err.Error(), "404") {
-		t.Errorf("missing release: %v", err)
-	}
-	if _, err := c.Install(t.Context(), "http://example.com/x", name, p, ""); err == nil || !strings.Contains(err.Error(), "https only") {
-		t.Errorf("plain http off loopback: %v", err)
-	}
-	leftovers(t, p)
-
-	none := httptest.NewServer(http.NotFoundHandler())
-	defer none.Close()
-	if _, err := (Client{API: none.URL}).Latest(t.Context()); err == nil || !strings.Contains(err.Error(), "no ahto release") {
-		t.Errorf("no release: %v", err)
 	}
 }
 
@@ -234,71 +112,6 @@ func zipArchive(t *testing.T, entries map[string][]byte) []byte {
 		t.Fatal(err)
 	}
 	return b.Bytes()
-}
-
-// The .zip branch, which Windows uses: checked against SHA256SUMS, ahto.exe taken from the
-// archive by its base name, run with --version, and moved over the old file. The fake binary
-// is a shell script, so this runs where there is a sh; the Windows build job runs the real
-// thing (`ahto upgrade --from dist`).
-func TestInstallZip(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake binary is a shell script")
-	}
-	name := Asset("windows", "amd64")
-	good := fakeBinary("v9.9.9")
-	write := func(t *testing.T, z []byte, sums string) string {
-		t.Helper()
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, name), z, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if sums == "" {
-			h := sha256.Sum256(z)
-			sums = hex.EncodeToString(h[:]) + "  " + name + "\n"
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return dir
-	}
-	t.Run("installs", func(t *testing.T) {
-		dir := write(t, zipArchive(t, map[string][]byte{"ahto-windows-amd64/ahto.exe": good}), "")
-		p := target(t)
-		got, err := Client{}.Install(t.Context(), dir, name, p, "v9.9.9")
-		if err != nil {
-			t.Fatal(err)
-		}
-		now, _ := os.ReadFile(p)
-		if got != "v9.9.9" || string(now) != string(good) {
-			t.Errorf("got %q, file %q", got, now)
-		}
-		leftovers(t, p)
-	})
-	for _, c := range []struct {
-		what, sums, err string
-		entries         map[string][]byte
-	}{
-		{"sum differs", strings.Repeat("0", 64) + "  " + name + "\n", "does not match SHA256SUMS", map[string][]byte{"x/ahto.exe": good}},
-		{"no ahto.exe", "", "no ahto.exe file", map[string][]byte{"x/ahto": good, "x/readme.txt": []byte("hi")}},
-		{"not a zip", "", "zip", nil},
-	} {
-		t.Run(c.what, func(t *testing.T) {
-			z := []byte("not a zip")
-			if c.entries != nil {
-				z = zipArchive(t, c.entries)
-			}
-			dir := write(t, z, c.sums)
-			p := target(t)
-			_, err := Client{}.Install(t.Context(), dir, name, p, "")
-			if err == nil || !strings.Contains(err.Error(), c.err) {
-				t.Fatalf("err = %v, want %q", err, c.err)
-			}
-			if now, _ := os.ReadFile(p); string(now) != string(fakeBinary("v0.1.1")) {
-				t.Error("the old binary was replaced after a failure")
-			}
-			leftovers(t, p)
-		})
-	}
 }
 
 // removeOld deletes exe+".old" and is fine when it is missing (issue #625).

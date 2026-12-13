@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -13,7 +15,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/inorbithr/ahto/src/bundle"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
 
@@ -53,7 +57,25 @@ func TestRunUpgrade(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(hex.EncodeToString(h[:])+"  "+name+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c := upgrade.Client{API: srv.URL}
+	// The release is signed with a throwaway key made here, which the client trusts.
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := upgrade.BuildStatement(dir, "v0.1.2", upgrade.ChannelStable, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := bundle.Sign(priv, upgrade.DomainRelease, st.Marshal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, b := range map[string][]byte{upgrade.StatementFile: st.Marshal(), upgrade.SignatureFile: sig} {
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := upgrade.Client{API: srv.URL, Trust: upgrade.Trust{Keys: []ed25519.PublicKey{pub}}}
 	exe := filepath.Join(t.TempDir(), "ahto")
 	old := []byte("old")
 	dpkg := t.TempDir() // no ahto.list: no package manager owns exe
@@ -78,14 +100,15 @@ func TestRunUpgrade(t *testing.T) {
 		{what: "upgrades", current: "v0.1.1", from: dir, upgraded: true},
 		{what: "source forced", current: "v0.1.1-3-gabc1234", from: dir, force: true, upgraded: true},
 		{what: "--version without v", current: "v0.1.1", want: "0.1.2", from: dir, upgraded: true},
-		{what: "--version mismatch", current: "v0.1.1", want: "v0.1.3", from: dir, err: "not v0.1.3"},
+		{what: "--version mismatch", current: "v0.1.1", want: "v0.1.3", from: dir, err: "not the v0.1.3"},
+		{what: "downgrade refused", current: "v0.2.0", from: dir, err: "older than the running v0.2.0"},
 	} {
 		t.Run(k.what, func(t *testing.T) {
 			reset()
 			// --from points the download at the directory; without --version the newest
 			// release comes from the fake API.
 			want, from := k.want, k.from
-			r, err := runUpgrade(t.Context(), c, dpkg, k.current, exe, runtime.GOOS, runtime.GOARCH, want, from, k.check, k.force)
+			r, err := runUpgrade(t.Context(), c, dpkg, k.current, exe, runtime.GOOS, runtime.GOARCH, upgradeOpts{Want: want, From: from, Check: k.check, Force: k.force})
 			if k.err != "" {
 				if err == nil || !strings.Contains(err.Error(), k.err) {
 					t.Fatalf("err = %v, want %q", err, k.err)
@@ -109,6 +132,67 @@ func TestRunUpgrade(t *testing.T) {
 	}
 }
 
+// The flags: --allow-downgrade installs the older signed release, --verify-only changes
+// nothing, and --rollback puts the kept binary back.
+func TestRunUpgradeFlags(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binary is a shell script")
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := upgrade.Asset(runtime.GOOS, runtime.GOARCH)
+	mk := func(tag string) string {
+		bin := []byte("#!/bin/sh\necho ahto version " + tag + "\n")
+		var arc bytes.Buffer
+		zw := gzip.NewWriter(&arc)
+		tw := tar.NewWriter(zw)
+		_ = tw.WriteHeader(&tar.Header{Name: upgrade.Entry(name), Mode: 0o755, Size: int64(len(bin))})
+		_, _ = tw.Write(bin)
+		_ = tw.Close()
+		_ = zw.Close()
+		h := sha256.Sum256(arc.Bytes())
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, name), arc.Bytes(), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(hex.EncodeToString(h[:])+"  "+name+"\n"), 0o644)
+		st, err := upgrade.BuildStatement(dir, tag, upgrade.ChannelStable, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, _ := bundle.Sign(priv, upgrade.DomainRelease, st.Marshal())
+		_ = os.WriteFile(filepath.Join(dir, upgrade.StatementFile), st.Marshal(), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, upgrade.SignatureFile), sig, 0o644)
+		return dir
+	}
+	c := upgrade.Client{Trust: upgrade.Trust{Keys: []ed25519.PublicKey{pub}}}
+	exe := filepath.Join(t.TempDir(), "ahto")
+	_ = os.WriteFile(exe, []byte("old"), 0o755)
+	dpkg := t.TempDir()
+	run := func(current string, o upgradeOpts) (upgradeResult, error) {
+		return runUpgrade(t.Context(), c, dpkg, current, exe, runtime.GOOS, runtime.GOARCH, o)
+	}
+	old := mk("v0.1.0")
+	if r, err := run("v0.2.0", upgradeOpts{From: old, VerifyOnly: true}); err != nil || r.Upgraded || !strings.Contains(r.Note, "nothing was installed") {
+		t.Fatalf("verify-only: %+v, %v", r, err)
+	}
+	if now, _ := os.ReadFile(exe); string(now) != "old" {
+		t.Fatal("verify-only changed the file")
+	}
+	if r, err := run("v0.2.0", upgradeOpts{From: old, AllowDowngrade: true}); err != nil || !r.Upgraded || r.Version != "v0.1.0" {
+		t.Fatalf("allow-downgrade: %+v, %v", r, err)
+	}
+	if _, err := run("v0.1.0", upgradeOpts{Rollback: true}); err == nil || !strings.Contains(err.Error(), "no kept signed statement") {
+		t.Fatalf("rollback with nothing kept signed: %v", err)
+	}
+	if _, err := run("v0.1.0", upgradeOpts{From: mk("v0.1.5")}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := run("v0.1.5", upgradeOpts{Rollback: true}); err != nil || r.Version != "v0.1.0" || !strings.Contains(r.Note, "rolled back from v0.1.5 to v0.1.0") {
+		t.Fatalf("rollback: %+v, %v", r, err)
+	}
+}
+
 // A binary a package manager owns is not replaced, except with --force.
 func TestRunUpgradePackageManaged(t *testing.T) {
 	cellar := filepath.Join(t.TempDir(), "Cellar", "ahto", "0.1.1", "bin", "ahto")
@@ -127,7 +211,7 @@ func TestRunUpgradePackageManaged(t *testing.T) {
 	} {
 		t.Run(k.what, func(t *testing.T) {
 			// The refusal comes before any download, so no server is needed.
-			r, err := runUpgrade(t.Context(), upgrade.Client{}, dpkg, "v0.1.1", k.exe, runtime.GOOS, runtime.GOARCH, "v0.1.2", "file:///none", k.isCheck, false)
+			r, err := runUpgrade(t.Context(), upgrade.Client{}, dpkg, "v0.1.1", k.exe, runtime.GOOS, runtime.GOARCH, upgradeOpts{Want: "v0.1.2", From: "file:///none", Check: k.isCheck})
 			if k.isCheck {
 				if err != nil || !strings.Contains(r.Note, k.hint) {
 					t.Fatalf("note = %q, err = %v, want %q", r.Note, err, k.hint)

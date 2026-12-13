@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,6 +122,24 @@ func (r Release) Has(name string) bool {
 type Client struct {
 	HTTP *http.Client
 	API  string
+	// Trust judges a release's signed statement; Install and Verify refuse without a key.
+	Trust Trust
+	// Current is the running version, for the downgrade rule; Channel is the requested channel
+	// ("" is stable); Newest says the newest release was asked for (the age window applies);
+	// AllowDowngrade lets an older signed release in.
+	Current        string
+	Channel        string
+	Newest         bool
+	AllowDowngrade bool
+	// Report receives one plain line per check that passed; nil says nothing. It is the one
+	// place the upgrade's progress is printed from.
+	Report func(string)
+}
+
+func (c Client) say(line string) {
+	if c.Report != nil {
+		c.Report(line)
+	}
 }
 
 func (c Client) http() *http.Client {
@@ -160,22 +179,36 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 }
 
 // Install puts the binary of the archive name from `from` (a release URL or a directory, as
-// get.sh --from) in place of target:
-//  1. read the release's SHA256SUMS; a release without a sum for name is refused
-//  2. download name into a new file beside target, hashing it on the way
-//  3. refuse it when the sum differs
-//  4. unpack its ahto into a new file beside target
-//  5. run it with --version; when want is set, it must say ahto version <want>
-//  6. move it over target
+// get.sh --from) in place of target (RFC 0054, section 2):
+//  1. read RELEASE.txt, its signature and SHA256SUMS; check the signature (prefix, key,
+//     revoked list), then tag, channel and issued-at, then the hash of SHA256SUMS
+//  2. refuse a release older than the running one unless AllowDowngrade is set
+//  3. download name beside target, hashing it on the way, and refuse it when its sum differs
+//  4. unpack its ahto into a new file beside target and hash it against the statement's
+//     binary-sha256 for this platform, before anything runs it
+//  5. run it with --version; it must say ahto version <the release's tag>
+//  6. hash it again just before the move, keep the old binary as target.previous with the
+//     statement it was installed under, and move the new one over target
 //
-// Nothing replaces target until all of that passed. It returns the version the new binary
-// reports.
+// Nothing replaces target until all of that passed. want, when set, is the release asked
+// for. It returns the version the new binary reports.
 func (c Client) Install(ctx context.Context, from, name, target, want string) (string, error) {
-	sums, err := c.read(ctx, from, "SHA256SUMS", maxSums)
+	rel, err := c.statement(ctx, from, want)
 	if err != nil {
 		return "", err
 	}
-	sum, err := sumFor(sums, name)
+	s := rel.Statement
+	if want == "" {
+		want = s.Tag
+	}
+	if cur := c.Current; IsRelease(cur) && semver.Compare(s.Tag, cur) < 0 && !c.AllowDowngrade {
+		return "", fmt.Errorf("%s is older than the running %s: an upgrade never goes back; to install it on purpose run `ahto upgrade --version %s --allow-downgrade`", s.Tag, cur, s.Tag)
+	}
+	wantBin, ok := s.Binaries[PlatformKey(name)]
+	if !ok {
+		return "", fmt.Errorf("the signed statement of %s has no binary for %s", s.Tag, PlatformKey(name))
+	}
+	sum, err := sumFor(rel.Sums, name)
 	if err != nil {
 		if strings.HasSuffix(name, ArchiveExt) {
 			// Releases up to v0.1.5 have only the raw ahto-<os>-<arch>; this client reads archives.
@@ -200,6 +233,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
 	}
+	c.say("checked " + name + " against SHA256SUMS")
 	tmp, err := unpack(arc.Name(), dir, binaryName(name))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w; nothing was replaced", name, err)
@@ -213,18 +247,233 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the new ahto must be executable, as get.sh installs it
 		return "", err
 	}
+	if err := sameHash(tmp, wantBin, "the unpacked binary"); err != nil {
+		return "", err
+	}
+	c.say("checked the unpacked binary against the signed statement")
 	got, err := version(ctx, tmp)
 	if err != nil {
 		return "", fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
 	}
-	if want != "" && got != want {
+	if got != want {
 		return "", fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
+	}
+	if err := sameHash(tmp, wantBin, "the unpacked binary just before it replaces the old one"); err != nil {
+		return "", err
+	}
+	if err := keepPrevious(target); err != nil {
+		return "", fmt.Errorf("could not keep the old binary as %s: %w; nothing was replaced", target+PreviousSuffix, err)
 	}
 	if err := replace(tmp, target); err != nil {
 		return "", err
 	}
 	done = true
+	// A failure to record the statement only costs the next --rollback its proof; the new
+	// binary is already in place and was fully checked.
+	if err := writeStatement(target, rel.Raw, rel.Sig); err != nil {
+		c.say("could not keep the signed statement beside the binary: " + err.Error())
+	}
 	return got, nil
+}
+
+func sameHash(path, want, what string) error {
+	got, err := hashFile(path)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("%s does not match the signed statement (got %s, want %s); nothing was replaced", what, got, want)
+	}
+	return nil
+}
+
+// verified is a release's files after Trust.Check passed.
+type verified struct {
+	Statement Statement
+	Raw, Sig  []byte
+	Sums      []byte
+	Signer    string
+}
+
+// statement reads RELEASE.txt, its signature and SHA256SUMS of a release and checks them.
+func (c Client) statement(ctx context.Context, from, want string) (verified, error) {
+	raw, err := c.read(ctx, from, StatementFile, maxStatement)
+	if err != nil {
+		if errors.Is(err, errMissing) {
+			return verified{}, fmt.Errorf("%w: %s is not published for it (releases up to v0.2.4 are not signed, and a release that is not signed is not installed: install it with scripts/get.sh, or wait for the first signed release)", ErrNoStatement, StatementFile)
+		}
+		return verified{}, err
+	}
+	sig, err := c.read(ctx, from, SignatureFile, maxStatement)
+	if err != nil {
+		return verified{}, err
+	}
+	sums, err := c.read(ctx, from, SumsFile, maxSums)
+	if err != nil {
+		return verified{}, err
+	}
+	s, id, err := c.Trust.Check(raw, sig, sums, Want{Tag: want, Channel: c.Channel, Newest: c.Newest, AllowDowngrade: c.AllowDowngrade})
+	if err != nil {
+		return verified{}, err
+	}
+	c.say(fmt.Sprintf("checked the signature of %s: %s, %s channel, key %s", StatementFile, s.Tag, s.Channel, id))
+	return verified{Statement: s, Raw: raw, Sig: sig, Sums: sums, Signer: id}, nil
+}
+
+// Verify checks the files of a release without installing anything (`ahto upgrade
+// --verify-only`): the statement, then each archive in names against SHA256SUMS and against
+// the statement's binary hash. With no names, the archives of a directory that are present.
+func (c Client) Verify(ctx context.Context, from, want string, names []string) (Statement, error) {
+	rel, err := c.statement(ctx, from, want)
+	if err != nil {
+		return Statement{}, err
+	}
+	if len(names) == 0 {
+		for p := range rel.Statement.Binaries {
+			for _, ext := range []string{ArchiveExt, WindowsArchiveExt} {
+				n := assetPrefix + "-" + p + ext
+				if _, err := sumFor(rel.Sums, n); err == nil && !isURL(from) {
+					if _, err := os.Stat(filepath.Join(from, n)); err == nil {
+						names = append(names, n)
+					}
+				}
+			}
+		}
+		slices.Sort(names)
+	}
+	dir, err := os.MkdirTemp("", "ahto-verify-*")
+	if err != nil {
+		return Statement{}, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for _, name := range names {
+		sum, err := sumFor(rel.Sums, name)
+		if err != nil {
+			return Statement{}, err
+		}
+		wantBin, ok := rel.Statement.Binaries[PlatformKey(name)]
+		if !ok {
+			return Statement{}, fmt.Errorf("the signed statement has no binary for %s", PlatformKey(name))
+		}
+		f, err := os.CreateTemp(dir, "arc-*")
+		if err != nil {
+			return Statement{}, err
+		}
+		err = c.copy(ctx, from, name, f)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return Statement{}, err
+		}
+		got, err := binarySum(f.Name(), sum, name)
+		if err != nil {
+			return Statement{}, err
+		}
+		if got != wantBin {
+			return Statement{}, fmt.Errorf("the binary in %s does not match the signed statement", name)
+		}
+		c.say("verified " + name)
+	}
+	return rel.Statement, nil
+}
+
+// PreviousSuffix names the copy of the binary an upgrade replaced; ReleaseSuffix and
+// SigSuffix name the statement and signature a binary was installed under.
+const (
+	PreviousSuffix = ".previous"
+	ReleaseSuffix  = ".release"
+	SigSuffix      = ".release.sig"
+)
+
+// keepPrevious makes target.previous the current target (a hard link, or a copy where the
+// file system has none) and moves the statement files the current binary was installed under
+// beside it. One generation is kept. A target that does not exist keeps nothing.
+func keepPrevious(target string) error {
+	if _, err := os.Lstat(target); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	prev := target + PreviousSuffix
+	_ = os.Remove(prev)
+	if err := os.Link(target, prev); err != nil {
+		if err := copyFile(target, prev); err != nil {
+			return err
+		}
+	}
+	_ = os.Remove(prev + ReleaseSuffix)
+	_ = os.Remove(prev + SigSuffix)
+	for _, sfx := range []string{ReleaseSuffix, SigSuffix} {
+		if err := os.Rename(target+sfx, prev+sfx); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755) //nolint:gosec // the kept copy of an executable
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// writeStatement records the statement a binary was installed under, beside it.
+func writeStatement(target string, raw, sig []byte) error {
+	if err := os.WriteFile(target+ReleaseSuffix, raw, 0o644); err != nil { //nolint:gosec // public statement
+		return err
+	}
+	return os.WriteFile(target+SigSuffix, sig, 0o644) //nolint:gosec // public signature
+}
+
+// Rollback puts target.previous back as target, once it checks out: the kept statement's
+// signature (and the revoked list), then the hash of the kept binary against its
+// binary-sha256. It does not trust the name target.previous. A rollback is an explicit
+// downgrade, so the downgrade rule does not apply, the signature does. It returns the tag
+// the restored binary was installed as.
+func (t Trust) Rollback(target, goos, goarch string) (string, error) {
+	prev := target + PreviousSuffix
+	if _, err := os.Stat(prev); err != nil {
+		return "", fmt.Errorf("there is no %s to go back to", prev)
+	}
+	raw, err1 := os.ReadFile(prev + ReleaseSuffix)
+	sig, err2 := os.ReadFile(prev + SigSuffix)
+	if err1 != nil || err2 != nil {
+		return "", fmt.Errorf("%s has no kept signed statement (it was installed before releases were signed): reinstall with `ahto upgrade --version vX.Y.Z --allow-downgrade`", prev)
+	}
+	if _, err := t.Signer(raw, sig); err != nil {
+		return "", fmt.Errorf("the kept statement of %s is refused: %w", prev, err)
+	}
+	s, err := ParseStatement(raw)
+	if err != nil {
+		return "", fmt.Errorf("the kept statement of %s: %w", prev, err)
+	}
+	want, ok := s.Binaries[goos+"-"+goarch]
+	if !ok {
+		return "", fmt.Errorf("the kept statement has no binary for %s-%s", goos, goarch)
+	}
+	if err := sameHash(prev, want, prev); err != nil {
+		return "", fmt.Errorf("%w (the file was changed after it was kept)", err)
+	}
+	if err := replace(prev, target); err != nil {
+		return "", err
+	}
+	// The restored binary now owns the statement it was installed under; nothing is kept behind it.
+	_ = os.Rename(prev+ReleaseSuffix, target+ReleaseSuffix)
+	_ = os.Rename(prev+SigSuffix, target+SigSuffix)
+	return s.Tag, nil
 }
 
 // unpack writes the file named bin (ahto, or ahto.exe) of the archive, a .tar.gz or a .zip,
@@ -234,7 +483,7 @@ func unpack(archive, dir, bin string) (string, error) {
 	if bin == "ahto.exe" {
 		return unpackZip(archive, dir, bin)
 	}
-	in, err := os.Open(archive)
+	in, err := os.Open(archive) //nolint:gosec // the archive this upgrade just downloaded, or a release directory file
 	if err != nil {
 		return "", err
 	}
@@ -301,7 +550,7 @@ func writeTemp(dir, bin string, r io.Reader, name string) (string, error) {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(f.Name())
+		_ = os.Remove(f.Name()) //nolint:gosec // the temp file made just above
 		return "", err
 	}
 	return f.Name(), nil
@@ -375,7 +624,7 @@ func replace(tmp, target string) error {
 func version(ctx context.Context, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	// ahto-scan: reviewed bin is the release binary the person asked ahto upgrade for, run only after its SHA256 matched SHA256SUMS; the argument is the constant --version (study 0063)
+	// ahto-scan: reviewed bin is the release binary the person asked ahto upgrade for, run only after its SHA256 matched the signed statement (RFC 0054); the argument is the constant --version (study 0063)
 	out, err := exec.CommandContext(ctx, bin, "--version").Output()
 	if err != nil {
 		return "", err
@@ -420,6 +669,9 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 	u, err := url.Parse(from)
 	if err != nil || u.Scheme == "" || len(u.Scheme) == 1 { // C:\ is a path, not a URL
 		f, err := os.Open(filepath.Join(from, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s: %w", name, errMissing)
+		}
 		if err != nil {
 			return err
 		}
@@ -439,10 +691,22 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 		return fmt.Errorf("downloading %s: %w", name, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("downloading %s: %s: %w", name, resp.Status, errMissing)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("downloading %s: %s", name, resp.Status)
 	}
 	return limited(w, resp.Body, limit, name)
+}
+
+// errMissing marks a file the release does not have (HTTP 404, or no such file in a directory).
+var errMissing = errors.New("not found")
+
+// isURL says whether from is a release URL, not a directory (C:\ is a path).
+func isURL(from string) bool {
+	u, err := url.Parse(strings.TrimSuffix(from, "/"))
+	return err == nil && u.Scheme != "" && len(u.Scheme) > 1
 }
 
 func limited(w io.Writer, r io.Reader, limit int64, name string) error {
