@@ -70,8 +70,8 @@ func runWith(args []string, fn func(context.Context) error) (code int) {
 		}
 	}()
 	ctx, stop := cli.SignalContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop() // also after a panic, so the signal watch never outlives the run
 	err := fn(ctx)
-	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ahto:", err)
 	}
