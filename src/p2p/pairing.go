@@ -204,13 +204,11 @@ func (p *pairing) register(c network.Conn) bool {
 	p.mu.Lock()
 	id := c.RemotePeer()
 	old := p.peers[id] // the same peer dialing again: the new connection replaces an idle old one
-	if old != nil && !old.conn.IsClosed() && (old.joining.Load() || p.now().Sub(old.since) < PairingMinHold) {
+	if old != nil && (old.joining.Load() || p.now().Sub(old.since) < PairingMinHold) {
 		// A join is in flight on the old connection, or it is younger than PairingMinHold (the
 		// joiner's dial can end with two connections, QUIC and TCP, and its stream may be about to
 		// open on the first): keep it and refuse the newcomer (the gater closes only that one).
-		// Replacing it would reset the joiner's stream. A closed old connection holds nothing (the
-		// joiner dropped it, for instance the loser of its own two-transport dial), so it never
-		// blocks a newcomer, however young. The clock is read only for a second
+		// Replacing it would reset the joiner's stream. The clock is read only for a second
 		// connection of one peer.
 		p.mu.Unlock()
 		return false

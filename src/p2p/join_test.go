@@ -383,9 +383,9 @@ func TestPairingSecondConnectionKeepsYoungFirst(t *testing.T) {
 }
 
 // A joiner whose dial ended with two connections drops one; the admin may have kept that one and
-// refused the other. The kept connection is closed, so it must not block the joiner's next dial:
-// the announce right after succeeds (before the fix it was refused for PairingMinHold: the
-// "connection failed" flake of TestPairingSoak).
+// refused the other. The kept connection is closed but holds the slot for PairingMinHold, so the joiner's
+// dial is refused: Announce dials once more after that and succeeds (before the fix it failed with
+// "connection failed": the flake of TestPairingSoak).
 func TestPairingClosedYoungConnectionDoesNotBlockRedial(t *testing.T) {
 	r := newPairRig(t)
 	id := iid(11)
@@ -398,9 +398,6 @@ func TestPairingClosedYoungConnectionDoesNotBlockRedial(t *testing.T) {
 	testwait.Eventually(t, "the admin sees the connection closed", func() bool { return !connected(r.admin, r.joiner.ID()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if err := r.joiner.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1, r.key); err != nil {
 		t.Fatalf("the announce after a dropped young connection failed: %v", err)
 	}

@@ -105,10 +105,9 @@ join that failed, not a goroutine count, so it is not the handshake timeout of t
   re-dial is refused too.
 - Ruled out: the previous attempt's entry (the soak's `settle` waits for the table to be empty),
   #1602, #1615 and #1641 (none touches this path).
-- Fix: `register` no longer lets a closed old connection block a newcomer (`old.conn.IsClosed()`),
-  and the joiner's `openJoin` dials again (at most 3 tries, 100 ms apart) when `NewStream` fails
-  with no connection left to the admin. `TestPairingClosedYoungConnectionDoesNotBlockRedial`
+- Fix: the joiner's `openJoin` dials once more after `PairingMinHold` plus 100 ms when `NewStream`
+  fails with no connection left to the admin (the admin then gives the dead slot to the newcomer). `TestPairingClosedYoungConnectionDoesNotBlockRedial`
   fails on main (`connection failed`) and passes with the fix.
-- After the fix: 6 processes x 20 soak runs (`-race`, GOMAXPROCS=2) passed 120 of 120.
+- After the fix (the closed-connection replacement below was dropped: it made TestJoinStatusDoesNotHoldLockDuringQuery panic, which only passed on main because the refusal hid a second query): 6 processes x 8 runs of the soak, TestPairingRefusesRevokedAndExpiredInvites and TestJoinStatusDoesNotHoldLockDuringQuery (`-race`, GOMAXPROCS=2) passed 48 of 48; the main binary under the same load failed the soak 14 times in 48 and the revoked-invite test twice, and hung once in the JoinStatus test.
 - Stays unproven: two live connections with no join yet are still handled by refusing the
-  newcomer (the retry covers the joiner); keeping both under one slot is a follow-up.
+  newcomer (the retry covers the joiner, at the cost of about 1.1 s on that race); keeping both under one slot, or removing a pairing entry when its connection closes, is a follow-up. Under load main also failed `TestPairingRefusesRevokedAndExpiredInvites` (0x1007) the same way.
