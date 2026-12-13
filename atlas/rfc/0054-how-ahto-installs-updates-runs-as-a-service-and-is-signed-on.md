@@ -55,9 +55,8 @@ Read on 2026-12-13 at main fa766fde (release v0.2.4).
 | Keys | `AHTO_PUBLISH_KEY` (ed25519) signs crawl-bundle manifests, its public half `AHTO_BUNDLE_KEY` is compiled into builds; `AHTO_APT_KEY` (gpg) signs the APT `Release` | CREDENTIALS.md:40-44; scripts/build.sh:53-63; RFC 0044 "Signing" |
 | Homebrew | Formula `ahto` in the tap, opened as a pull request by `scripts/tap.sh`; no `service do` block, no cask | scripts/formula.sh, scripts/tap.sh |
 
-The Team ID `L4THFYF78N` appears in ahto-mobile's release scripts (lib.sh:81); no Developer ID
-Application identity exists on the maintainer's Mac today (2026-12-13), so notarization cannot be
-run from there.
+Developer ID signing and notarization need the maintainer's Developer ID Application certificate in
+the protected `release` environment; that is the decision in #1632, and nothing here assumes it.
 
 ## Documents this RFC amends
 
@@ -106,7 +105,7 @@ designated requirement. Proposed, not decided:
 anchor apple generic
   and certificate 1[field.1.2.840.113635.100.6.2.6]
   and certificate leaf[field.1.2.840.113635.100.6.1.13]
-  and certificate leaf[subject.OU] = "L4THFYF78N"
+  and certificate leaf[subject.OU] = "<TEAM_ID>"
   and identifier "hr.inorbit.ahto"
 ```
 
