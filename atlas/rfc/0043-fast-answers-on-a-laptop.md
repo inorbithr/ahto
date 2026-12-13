@@ -501,3 +501,7 @@ the limit says.
 
 Built: `src/source/searchindex_test.go` only. Run 20 times on the Mac and once with the
 package's tests.
+
+## Rust rows kept across a restart, kept files pruned (2026-12-13, #1429, #1430)
+
+Asked: the Rust rows of the head load were derived again on every start (190.7 ms of a 376.7 ms head load on the ahto repository). Found: this RFC's "answers kept on disk across restarts" had no code behind it on main; the commit graph snapshot of #1431 was closed unmerged, and the Rust rows are the first kept derived state. Decided: one kept-file layout (`src/query/keptfile.go`) with the repository, snapshot, lake schema and format version in a CRC-checked header, and the head tree id in the Rust body; a stale or damaged file is rebuilt, never used. `PruneKept` removes the files of repositories the lake no longer holds after the Rust warm-up. Built and measured on the Mac: Rust step 190.7 ms first start, 7.5 ms with the kept file (80.5 ms when the file is deleted and the cache is warm); reading 20,000 rows 699 microseconds, 11 allocations. Study 0103 has the sources and the table.
