@@ -191,6 +191,9 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		return nil, fmt.Errorf("p2p: resource manager: %w", err)
 	}
 	g.lane = newMemberLane(rcmgr.GetAllowlist(rm), s.Limits.MemberLaneSources)
+	if g.lane != nil {
+		g.lane.allowed = g.allowed
+	}
 	low := max(1, s.Limits.MaxPeers*3/4)
 	cm, err := connmgr.NewConnManager(low, s.Limits.MaxPeers, connmgr.WithGracePeriod(time.Minute))
 	if err != nil {

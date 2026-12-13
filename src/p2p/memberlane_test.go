@@ -37,6 +37,9 @@ func lanePeer(t *testing.T) peer.ID {
 	return id
 }
 
+// laneID is a distinct member for index i; the lane never parses an ID, so a string will do.
+func laneID(i int) peer.ID { return peer.ID(fmt.Sprintf("member-%d", i)) }
+
 // A live member's source address is allowlisted (IPv4 per address, IPv6 per /64, a v4-mapped
 // IPv6 address as IPv4), a neighbour's is not, and the table never holds more than its bound.
 func TestMemberLane(t *testing.T) {
@@ -69,8 +72,8 @@ func TestMemberLane(t *testing.T) {
 	if l.size() != 3 {
 		t.Errorf("lane holds %d sources after a loopback one, want 3", l.size())
 	}
-	for i := range 2 * defaultLaneSources {
-		l.learn(ma.StringCast(fmt.Sprintf("/ip4/10.%d.%d.1/udp/1/quic-v1", i>>8, i&255)), self)
+	for i := range 2 * defaultLaneSources { // one member per address: the per-member cap is not the bound here
+		l.learn(ma.StringCast(fmt.Sprintf("/ip4/10.%d.%d.1/udp/1/quic-v1", i>>8, i&255)), laneID(i))
 	}
 	if l.size() != defaultLaneSources {
 		t.Errorf("lane holds %d sources, want the bound %d", l.size(), defaultLaneSources)
@@ -103,10 +106,10 @@ func TestMemberLaneEvictsLeastRecentlySeen(t *testing.T) {
 
 // Under churn (many one-time sources) an active member's address stays while it keeps being seen.
 func TestMemberLaneEvictionUnderChurn(t *testing.T) {
-	l, active, other := laneRMn(t, 16), lanePeer(t), lanePeer(t)
+	l, active := laneRMn(t, 16), lanePeer(t)
 	for i := range 500 {
 		l.learn(ma.StringCast("/ip4/192.0.2.200/udp/1/quic-v1"), active)
-		l.learn(ma.StringCast(fmt.Sprintf("/ip4/10.1.%d.%d/udp/1/quic-v1", i>>8, i&255)), other)
+		l.learn(ma.StringCast(fmt.Sprintf("/ip4/10.1.%d.%d/udp/1/quic-v1", i>>8, i&255)), laneID(i))
 	}
 	if !laneAllowed(l, "192.0.2.200") {
 		t.Error("an active member's address was evicted by churn")
@@ -218,10 +221,8 @@ func BenchmarkAllowlistAllowed1024(b *testing.B) {
 	rm, _ := rcmgr.NewResourceManager(rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale()))
 	b.Cleanup(func() { _ = rm.Close() })
 	l := newMemberLane(rcmgr.GetAllowlist(rm), defaultLaneSources)
-	k, _, _ := crypto.GenerateEd25519Key(rand.Reader)
-	id, _ := peer.IDFromPrivateKey(k)
 	for i := range defaultLaneSources {
-		l.learn(ma.StringCast(fmt.Sprintf("/ip4/10.%d.%d.1/udp/1/quic-v1", i>>8, i&255)), id)
+		l.learn(ma.StringCast(fmt.Sprintf("/ip4/10.%d.%d.1/udp/1/quic-v1", i>>8, i&255)), laneID(i))
 	}
 	hit := ma.StringCast("/ip4/10.2.100.1/udp/9/quic-v1")
 	miss := ma.StringCast("/ip4/198.51.100.1/udp/9/quic-v1")
@@ -275,4 +276,90 @@ func (c *benchConn) RemotePeer() peer.ID           { return c.id }
 func (c *benchConn) RemoteMultiaddr() ma.Multiaddr { return c.addr }
 func (c *benchConn) Stat() network.ConnStats {
 	return network.ConnStats{Stats: network.Stats{Direction: network.DirInbound}}
+}
+
+// One member rotating through many addresses keeps at most laneAddrsPerMember of them, its own
+// oldest going first, and another member's entry in a full table survives.
+func TestMemberLanePerMemberCap(t *testing.T) {
+	l, rotator, other := laneRMn(t, 16), lanePeer(t), lanePeer(t)
+	l.learn(ma.StringCast("/ip4/192.0.2.99/udp/1/quic-v1"), other)
+	for i := range 500 {
+		l.learn(ma.StringCast(fmt.Sprintf("/ip6/2001:db8:%x::1/udp/1/quic-v1", i+1)), rotator)
+	}
+	if !laneAllowed(l, "192.0.2.99") {
+		t.Error("another member's address was pushed out by one member's rotation")
+	}
+	if got := l.size(); got != laneAddrsPerMember+1 {
+		t.Errorf("size %d, want %d (the rotator's cap plus the other member)", got, laneAddrsPerMember+1)
+	}
+	if !l.al.Allowed(ma.StringCast("/ip6/2001:db8:1f4::1/udp/1/quic-v1")) { // i+1 = 500
+		t.Error("the rotator's newest address is not in the lane")
+	}
+	if l.al.Allowed(ma.StringCast("/ip6/2001:db8:1::1/udp/1/quic-v1")) {
+		t.Error("the rotator's oldest address is still in the lane")
+	}
+}
+
+// A learn whose caller checked the policy before a prune cannot put a revoked member back: the
+// lane asks again under its lock.
+func TestMemberLaneLearnAfterRevoke(t *testing.T) {
+	l, a := laneRM(t), lanePeer(t)
+	revoked := false
+	l.allowed = func(peer.ID) bool { return !revoked }
+	l.learn(ma.StringCast("/ip4/192.0.2.1/udp/1/quic-v1"), a)
+	revoked = true
+	l.prune(func(peer.ID) bool { return false })
+	l.learn(ma.StringCast("/ip4/192.0.2.2/udp/1/quic-v1"), a) // the stale caller, after the prune
+	l.learn(ma.StringCast("/ip4/192.0.2.1/udp/1/quic-v1"), a)
+	if l.size() != 0 || laneAllowed(l, "192.0.2.1") || laneAllowed(l, "192.0.2.2") {
+		t.Errorf("a revoked member's address came back: size %d", l.size())
+	}
+}
+
+// enforce prunes the lane: a node whose log no longer allows a member drops that member's address.
+func TestMemberLaneEnforcePrunes(t *testing.T) {
+	m := lanePeer(t)
+	n := Network{ID: "acme", KeyFile: "acme.key", Peers: []Peer{{ID: m.String()}}}
+	s := testSettings(t, ModeServer)
+	keyFor(t, s)
+	nd := start(t, s, n)
+	if nd.g.lane == nil {
+		t.Fatal("the node has no lane by default")
+	}
+	nd.g.lane.learn(ma.StringCast("/ip4/192.0.2.1/udp/1/quic-v1"), m)
+	if nd.enforce(); !laneAllowed(nd.g.lane, "192.0.2.1") {
+		t.Fatal("enforce dropped a current member's address")
+	}
+	nd.g.policy.Store(NewPolicy(nd.ID(), Network{ID: "acme"}, nil)) // the member is revoked
+	nd.enforce()
+	if laneAllowed(nd.g.lane, "192.0.2.1") || nd.g.lane.size() != 0 {
+		t.Error("enforce left a revoked member's address in the lane")
+	}
+	nd.g.lane.learn(ma.StringCast("/ip4/192.0.2.2/udp/1/quic-v1"), m) // a late learn, through the node's own check
+	if nd.g.lane.size() != 0 {
+		t.Error("a revoked member was learned after enforce")
+	}
+}
+
+// The new-address path at a full table: an add, the per-member scan and one eviction (the scan
+// of 1024 entries), each op a new source from a new member. A lane has no counterpart on main.
+func BenchmarkMemberLaneLearnNewEvict1024(b *testing.B) {
+	rm, _ := rcmgr.NewResourceManager(rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale()))
+	b.Cleanup(func() { _ = rm.Close() })
+	l := newMemberLane(rcmgr.GetAllowlist(rm), defaultLaneSources)
+	addrs := make([]ma.Multiaddr, 1<<16)
+	ids := make([]peer.ID, len(addrs))
+	for i := range addrs {
+		addrs[i] = ma.StringCast(fmt.Sprintf("/ip4/10.%d.%d.%d/udp/1/quic-v1", i>>16, (i>>8)&255, i&255))
+		ids[i] = laneID(i)
+	}
+	for i := range defaultLaneSources {
+		l.learn(addrs[i], ids[i])
+	}
+	b.ReportAllocs()
+	i := defaultLaneSources
+	for b.Loop() {
+		l.learn(addrs[i%len(addrs)], ids[i%len(addrs)])
+		i++
+	}
 }

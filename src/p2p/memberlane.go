@@ -15,6 +15,11 @@ import (
 // limits.member_lane_sources says otherwise.
 const defaultLaneSources = 1024
 
+// laneAddrsPerMember is how many source addresses one member may hold in the lane. A member
+// that learns more (a phone rotating IPv6 /64s) loses its own least recently seen address first,
+// so it cannot push other members out of a full table.
+const laneAddrsPerMember = 6
+
 // laneLimits sizes the allowlist pool the lane uses, in place of go-libp2p's defaults (which
 // scale with the machine's memory and FDs and so differ between hosts). Inbound system slots
 // equal maxPeers: every member the node keeps may be in the lane at once, and the node trims at
@@ -58,6 +63,9 @@ func laneLimits(maxPeers int) rcmgr.PartialLimitConfig {
 type memberLane struct {
 	al  *rcmgr.Allowlist
 	max int
+	// allowed, when set, is asked under mu before an address or a member is added, so a prune
+	// that ran between the caller's check and the lock is not undone. Nil allows everyone.
+	allowed func(peer.ID) bool
 	mu  sync.Mutex
 	at  map[netip.Prefix]*laneEntry
 	now uint64 // a counter, not a clock: it orders sightings
@@ -69,7 +77,8 @@ type laneEntry struct {
 	peers []peer.ID
 }
 
-// newMemberLane is nil when max is below 1: the lane is off.
+// newMemberLane is nil when max is below 1. Settings maps 0 to defaultLaneSources and only -1
+// turns the lane off, so the lane exists for every size that reaches here but -1.
 func newMemberLane(al *rcmgr.Allowlist, max int) *memberLane {
 	if max < 1 {
 		return nil
@@ -100,11 +109,20 @@ func (l *memberLane) learn(remote ma.Multiaddr, id peer.ID) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.now++
-	if e, ok := l.at[p]; ok {
+	e, ok := l.at[p]
+	if ok {
 		e.seen = l.now
-		if !slices.Contains(e.peers, id) {
-			e.peers = append(e.peers, id)
+		if slices.Contains(e.peers, id) {
+			return
 		}
+	}
+	// A new member or a new address: a prune may have run since the caller checked the policy.
+	if l.allowed != nil && !l.allowed(id) {
+		return
+	}
+	if ok {
+		e.peers = append(e.peers, id)
+		l.capMember(id, p)
 		return
 	}
 	// Add first: a failed add leaves the table as it was; only then make room.
@@ -113,6 +131,7 @@ func (l *memberLane) learn(remote ma.Multiaddr, id peer.ID) {
 		return
 	}
 	l.at[p] = &laneEntry{seen: l.now, peers: []peer.ID{id}}
+	l.capMember(id, p)
 	if len(l.at) > l.max {
 		var old netip.Prefix
 		var oldSeen uint64
@@ -121,6 +140,32 @@ func (l *memberLane) learn(remote ma.Multiaddr, id peer.ID) {
 				old, oldSeen = q, e.seen
 			}
 		}
+		l.forget(old)
+	}
+}
+
+// capMember keeps id on at most laneAddrsPerMember addresses: past that it leaves the address it
+// was seen on least recently (never keep, the one just learned), and an address left with no
+// member goes. Runs only when an address or member is new, with mu held.
+func (l *memberLane) capMember(id peer.ID, keep netip.Prefix) {
+	var n int
+	var old netip.Prefix
+	var oldSeen uint64
+	for q, e := range l.at {
+		if !slices.Contains(e.peers, id) {
+			continue
+		}
+		n++
+		if q != keep && (oldSeen == 0 || e.seen < oldSeen) {
+			old, oldSeen = q, e.seen
+		}
+	}
+	if n <= laneAddrsPerMember || oldSeen == 0 {
+		return
+	}
+	e := l.at[old]
+	e.peers = slices.DeleteFunc(e.peers, func(x peer.ID) bool { return x == id })
+	if len(e.peers) == 0 {
 		l.forget(old)
 	}
 }

@@ -111,8 +111,7 @@ is the phone's path). Peak inbound 132 and 133, half-open 128, goroutines +3 and
 | go-libp2p `Allowlist.Allowed`, 1024 entries, miss | 2900 | 8 | 1 |
 
 `Allowlist.Allowed` is go-libp2p's own read, a linear scan, run once per new inbound connection
-when the node's pools are full (and by `OpenConnection` for every connection with an allowlist
-present); 2 to 3 microseconds a connection at 1024 entries, well under a handshake. The lane adds
+only when the general pool's open fails (the pools are full), not for every connection; 2 to 3 microseconds a connection at 1024 entries, well under a handshake. The lane adds
 one lock, one map read and no allocation to a member's connection (27 ns). The sighting counter
 replaces a clock read. `-race` runs of `Stranger|Gater|Limit|Pairing|Join|Relay|MemberLane` x3 and
 the whole package pass.
@@ -138,6 +137,31 @@ docs in `docs/p2p.md` and `docs/networking.md`; the RFC 0051 "Step 5 prerequisit
   phone on a new network, or a freshly restarted relay (the lane is empty until members connect;
   follow-up: seed it from the saved member-addresses file); strangers on a carrier-NAT address that
   once hosted a member (they share its lane); spoofing of known member addresses; a rogue member
-  rotating IPv6 /64s to evict others (least recently seen goes first); and no added capacity.
+  rotating IPv6 /64s (capped per member since the review fixes below); and no added capacity.
 - Spoofed-source packets were not sent; Retry is read from the source, not exercised.
 - No `-race` run of the load tests (the race run covers the lane's unit test and the existing suites).
+
+# Review fixes (2026-12-13)
+
+A review of the pull request passed it with notes. All were made in one push:
+
+- **Per-member cap.** One member could rotate through IPv6 /64s and fill the 1024-entry table,
+  pushing every other member out. A member now keeps at most 6 addresses (`laneAddrsPerMember`);
+  the seventh drops that member's own least recently seen address first (`capMember`).
+  `TestMemberLanePerMemberCap`: 500 rotated /64s leave 6, and another member's entry stays.
+- **learn and prune.** `learn` checked the policy in the gater before taking the lane lock, so a
+  member revoked in between could be re-added after `prune` and stay until the next enforce
+  (up to 30 s). The lane now asks the policy again under its lock when an address or member is
+  new (`memberLane.allowed`, set from the gater). `TestMemberLaneLearnAfterRevoke`.
+- **enforce reaches the lane.** `TestMemberLaneEnforcePrunes` starts a node, learns a member's
+  address, revokes the member in the policy, runs `enforce` and checks the address is gone and a
+  late learn is refused.
+- **Setting.** `limits.member_lane_sources`: 0 means the default 1024 and only -1 turns the lane
+  off; the docs, `.env.example` and the `newMemberLane` comment say so.
+- **Docs.** "What the node cannot withstand" in `docs/p2p.md` now names spoofing of a known
+  member's address.
+- **Benchmark.** `BenchmarkMemberLaneLearnNewEvict1024` (a new address from a new member at a full
+  table, one eviction; Apple M-series, count 3): about 24 microseconds, 1087 B and 50 allocations
+  per op, nearly all in go-libp2p's allowlist `Add` and `Remove`, which copy the list. It runs once
+  per new member address, not per connection. Main has no lane, so no comparable path exists. The
+  known-address benchmarks are unchanged (`learn` 22 ns, the hook 27 ns, 0 allocations).
