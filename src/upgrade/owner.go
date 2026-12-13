@@ -40,3 +40,21 @@ func PackageManaged(exe, dpkgInfo string) (cmd string, ok bool) {
 	}
 	return "", false
 }
+
+// NotOurs says why a dev build must not replace the ahto at exe, whose version string is
+// version: a package manager owns it, it is a release (stable or edge), or the version cannot
+// be read (a binary that will not run, a wrapper script): when it cannot tell what the file
+// is, it does not replace it. scripts/install.sh asks it through `ahto install-check`. Only
+// a readable build from source, which is ours, may be replaced.
+func NotOurs(exe, version, dpkgInfo string) (why string, ok bool) {
+	if cmd, managed := PackageManaged(exe, dpkgInfo); managed {
+		return "a package manager owns it (update it with `" + cmd + "`)", true
+	}
+	if IsRelease(version) {
+		return "it is release " + version, true
+	}
+	if version == Unknown || version == "" {
+		return "cannot tell what it is: `--version` gave no answer", true
+	}
+	return "", false
+}
