@@ -1,6 +1,10 @@
 package identity
 
 import (
+	"bytes"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -13,7 +17,9 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const origin = "https://app.example"
@@ -287,4 +293,135 @@ func TestSignInRefusalReasons(t *testing.T) {
 	f.clock = f.clock.Add(nonceLife)
 	_, _, err = f.answer(c, dev, nonce, fp, origin)
 	check("expired", err, codes.Unauthenticated, ReasonChallengeExpired)
+}
+
+// The full refusal of an unknown key, a revoked key and a wrong signature is the same bytes:
+// gRPC code, message and every detail. Any difference would tell a holder of a challenge which
+// keys are enrolled (RFC 0047, 2026-12-13).
+func TestSignInRefusalIsIdentical(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	_, gone, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	goneKey, _ := p2p.KeyV2(gone)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("p2"), []byte("p2")}})
+	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p2"), goneKey, nil, nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(RoleMember), F: [][]byte{[]byte("p2"), nil}})
+	if _, ok := f.log.Snapshot().Credential(goneKey); !ok {
+		t.Fatal("the credential is not live before its revoke")
+	}
+	h := sha256.Sum256(cred)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{goneKey, h[:]}})
+	if _, ok := f.log.Snapshot().Credential(goneKey); ok {
+		t.Fatal("the credential is still live after its revoke")
+	}
+
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, unknown := f.answer(c, stranger, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+	_, _, revoked := f.answer(c, gone, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+	devKey, _ := p2p.KeyV2(dev)
+	_, wrong := f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{
+		Key: &identityv1.KeySignature{CredentialId: hexKey(devKey), Signature: make([]byte, 64)}}})
+
+	want := status.Convert(wrong).Proto()
+	for name, err := range map[string]error{"unknown key": unknown, "revoked key": revoked} {
+		got := status.Convert(err).Proto()
+		if got.GetCode() != want.GetCode() || got.GetMessage() != want.GetMessage() || len(got.GetDetails()) != len(want.GetDetails()) {
+			t.Fatalf("%s: %v, want %v", name, got, want)
+		}
+		for i := range got.GetDetails() {
+			a, errA := proto.Marshal(got.GetDetails()[i])
+			b, errB := proto.Marshal(want.GetDetails()[i])
+			if errA != nil || errB != nil || !bytes.Equal(a, b) {
+				t.Errorf("%s: detail %d differs: %x vs %x", name, i, a, b)
+			}
+		}
+		if protocol.Reason(err) != ReasonCredentialOrSignature {
+			t.Errorf("%s: reason %q", name, protocol.Reason(err))
+		}
+	}
+}
+
+// A refused sign-in does not spend its challenge: after each refusal below the same challenge
+// still signs in once with the right signature, and then no more. The check of a signature comes
+// before the record of a spent nonce, so a refusal records nothing.
+func TestSignInRefusalLeavesChallengeUnspent(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce, fp := ch.GetNonce(), ch.GetNetworkFingerprint()
+	key, _ := p2p.KeyV2(dev)
+	raw := func(id string, sig []byte) error {
+		_, err := f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{
+			Key: &identityv1.KeySignature{CredentialId: id, Signature: sig}}})
+		return err
+	}
+	_, _, err = f.answer(c, stranger, nonce, fp, origin)
+	if protocol.Reason(err) != ReasonCredentialOrSignature {
+		t.Fatalf("unknown key: %v", err)
+	}
+	if protocol.Reason(raw(hexKey(key), make([]byte, 64))) != ReasonCredentialOrSignature {
+		t.Fatal("wrong signature was not refused")
+	}
+	if protocol.Reason(raw(hexKey(key), make([]byte, 71))) != ReasonBadSignatureEncoding {
+		t.Fatal("DER-sized signature was not refused")
+	}
+	if protocol.Reason(raw("zz", make([]byte, 64))) != ReasonBadCredentialID {
+		t.Fatal("bad credential id was not refused")
+	}
+	f.svc.mu.Lock()
+	n := len(f.svc.used)
+	f.svc.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d challenges recorded after refusals, want 0", n)
+	}
+	if _, _, err = f.answer(c, dev, nonce, fp, origin); err != nil {
+		t.Fatalf("the challenge was spent by a refusal: %v", err)
+	}
+	_, _, err = f.answer(c, dev, nonce, fp, origin)
+	if protocol.Reason(err) != ReasonChallengeUsed {
+		t.Fatalf("second use: %v", err)
+	}
+}
+
+// BenchmarkVerifyKey is the success path of a device-key check: challenge, hex decode, signature
+// length, credential lookup and verify. It spends nothing, so it repeats on one challenge.
+func BenchmarkVerifyKey(b *testing.B) {
+	f := newFixture(b)
+	dev := f.person(b, "p1", RoleMember, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	key, _ := p2p.KeyV2(dev)
+	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), origin, f.svc.Self))
+	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		b.Fatal(err)
+	}
+	in := metadata.NewIncomingContext(b.Context(), metadata.Pairs(protocol.MDOrigin, origin))
+	proof := &identityv1.KeySignature{CredentialId: hexKey(key), Signature: sig}
+	now := f.svc.now()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := f.svc.verify(in, ch.GetNonce(), proof, now); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

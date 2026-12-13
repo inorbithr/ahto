@@ -40,3 +40,17 @@ enrollment. Table and reasoning in RFC 0047, section 2026-12-12 (issue #1606).
 Nothing was run against a live gateway or the terminal app. The wrong-text cases cannot be told
 apart by design. The timing difference between an unknown key (no verify) and a wrong signature
 (a verify) already existed and is not changed here.
+
+# Review fixes (2026-12-13)
+
+- Added `TestSignInRefusalIsIdentical`: unknown key, revoked key (a real revoke entry) and wrong
+  signature give the same code, message and detail bytes.
+- Added `TestSignInRefusalLeavesChallengeUnspent`: refusals record nothing (`used` stays empty) and
+  the same challenge then signs in once. The code deliberately spends only after a verified
+  sign-in (`src/identity/service.go`, `spend` after `verify`).
+- Added `BenchmarkVerifyKey` (src/identity/signin_test.go). Success path: 2 added integer compares,
+  0 added allocations; 19 allocs/op and 1216 B/op on main and on the branch. ns/op is within noise
+  (about 30 to 40 microseconds, one machine, 5 runs each).
+- Remaining timing gap: an unknown key returns at the lookup miss, before any signature verify, so
+  it is faster than a wrong signature for an enrolled key by about one verify. Not closed here;
+  issue #1624.

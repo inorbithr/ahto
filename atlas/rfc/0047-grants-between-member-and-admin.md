@@ -1342,3 +1342,22 @@ refusals, and the journal note (it keeps the code and message as before).
 Built: `src/identity/service.go` (the reasons), `p2p.KnownSigLen`. Tests: `TestSignInRefusalReasons`
 (every reason, an unknown key and a wrong signature alike, an unknown key with a DER-sized signature
 alike to an enrolled one).
+
+### Review fixes (2026-12-13): refusals are byte-equal, a refusal spends nothing, one timing gap remains
+
+- An unknown key, a revoked key and a wrong signature are refused with the same gRPC code, message
+  and details, byte for byte: `TestSignInRefusalIsIdentical` compares the marshalled status of all
+  three (the revoked key is a real `KindRevokeCredential` entry).
+- A refusal does not spend the challenge. The signature check runs before `spend`, so only a
+  verified sign-in records the nonce. This is deliberate: a holder of the challenge can retry after
+  a typo, and an attacker who sends a wrong signature cannot burn a challenge that belongs to
+  someone else's open sign-in (the nonce travels to the browser, so it is not secret from every
+  caller). `TestSignInRefusalLeavesChallengeUnspent` refuses four ways and then signs in once with
+  the right signature, and a second use answers `challenge_used`.
+- Remaining gap: an unknown key returns at the lookup miss, a wrong signature for an enrolled key
+  returns after the signature verify. The answers are equal but the time is not, by about one
+  verify (30 microseconds order, `BenchmarkVerifyKey`). A caller with a valid challenge could
+  measure it over many tries to ask whether a key is enrolled. It existed before this change and is
+  not closed here; tracked in issue #1624.
+- Cost of the change on the success path: two integer compares (`p2p.KnownSigLen`), 0 added
+  allocations; `BenchmarkVerifyKey` is 19 allocs/op and 1216 B/op on main and on the branch.
