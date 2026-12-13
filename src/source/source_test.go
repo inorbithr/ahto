@@ -1027,6 +1027,15 @@ func TestKeptOnlyArgumentFree(t *testing.T) {
 			t.Errorf("%s added %d kept answers, want 0", name, got)
 		}
 	}
+	// A limit or an active_since over the whole history of the head reads the argument-free
+	// answer (a page's totals cost no walk), so that one is kept first and the calls add nothing.
+	if _, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id}); err != nil {
+		t.Fatal(err)
+	}
+	call("ListAuthors active_since", func() error {
+		_, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id, Limit: 2, ActiveSince: timestamppb.Now()})
+		return err
+	})
 	call("ListAuthors limit", func() error {
 		_, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id, Limit: 1})
 		return err
@@ -1053,7 +1062,6 @@ func TestKeptOnlyArgumentFree(t *testing.T) {
 	})
 	before := kept()
 	for name, fn := range map[string]func() error{
-		"ListAuthors": func() error { _, err := f.srv.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: id}); return err },
 		"ListHistory": func() error { _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: id}); return err },
 		"GetFileSummary": func() error {
 			_, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: id, Top: defaultTop})
@@ -1064,8 +1072,8 @@ func TestKeptOnlyArgumentFree(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if got := kept() - before; got != 3 {
-		t.Errorf("the argument-free calls added %d kept answers, want 3", got)
+	if got := kept() - before; got != 2 {
+		t.Errorf("the argument-free calls added %d kept answers, want 2 (ListAuthors was kept above)", got)
 	}
 }
 

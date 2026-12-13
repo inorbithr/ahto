@@ -1600,6 +1600,10 @@ message ListAuthorsRequest {
   google.protobuf.Timestamp until = 5;
   // The most authors to answer, the most commits first; every author when 0.
   int32 limit = 6;
+  // When set, the answer's active counts the authors with a commit at or after this moment,
+  // in the same read as total: a page that shows both numbers asks once, and with limit 1
+  // sends one author.
+  google.protobuf.Timestamp active_since = 7;
 }
 
 // ListAuthorsResponse is the output of ListAuthors.
@@ -1609,6 +1613,9 @@ message ListAuthorsResponse {
   repeated Owner authors = 1;
   // How many authors there are in all, limit or not.
   int64 total = 2;
+  // How many of the total have a commit at or after active_since, in the same walk (the
+  // commits of the path, since and until apply). 0 when active_since is unset.
+  int64 active = 3;
 }
 
 // GetUpkeepRequest is the input of GetUpkeep.

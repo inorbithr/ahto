@@ -1648,6 +1648,11 @@ pub struct ListAuthorsRequest {
     /// The most authors to answer, the most commits first; every author when 0.
     #[prost(int32, tag="6")]
     pub limit: i32,
+    /// When set, the answer's active counts the authors with a commit at or after this moment,
+    /// in the same read as total: a page that shows both numbers asks once, and with limit 1
+    /// sends one author.
+    #[prost(message, optional, tag="7")]
+    pub active_since: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// ListAuthorsResponse is the output of ListAuthors.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1659,6 +1664,10 @@ pub struct ListAuthorsResponse {
     /// How many authors there are in all, limit or not.
     #[prost(int64, tag="2")]
     pub total: i64,
+    /// How many of the total have a commit at or after active_since, in the same walk (the
+    /// commits of the path, since and until apply). 0 when active_since is unset.
+    #[prost(int64, tag="3")]
+    pub active: i64,
 }
 /// GetUpkeepRequest is the input of GetUpkeep.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

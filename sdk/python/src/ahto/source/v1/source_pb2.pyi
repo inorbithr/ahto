@@ -1176,28 +1176,32 @@ class StreamFileStatsResponse(_message.Message):
     def __init__(self, files: _Optional[_Iterable[_Union[FileStat, _Mapping]]] = ..., sent: _Optional[int] = ..., total: _Optional[int] = ..., done: _Optional[bool] = ...) -> None: ...
 
 class ListAuthorsRequest(_message.Message):
-    __slots__ = ("repo", "commit", "path", "since", "until", "limit")
+    __slots__ = ("repo", "commit", "path", "since", "until", "limit", "active_since")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
     UNTIL_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_SINCE_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     path: str
     since: _timestamp_pb2.Timestamp
     until: _timestamp_pb2.Timestamp
     limit: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., limit: _Optional[int] = ...) -> None: ...
+    active_since: _timestamp_pb2.Timestamp
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., limit: _Optional[int] = ..., active_since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class ListAuthorsResponse(_message.Message):
-    __slots__ = ("authors", "total")
+    __slots__ = ("authors", "total", "active")
     AUTHORS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_FIELD_NUMBER: _ClassVar[int]
     authors: _containers.RepeatedCompositeFieldContainer[Owner]
     total: int
-    def __init__(self, authors: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., total: _Optional[int] = ...) -> None: ...
+    active: int
+    def __init__(self, authors: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., total: _Optional[int] = ..., active: _Optional[int] = ...) -> None: ...
 
 class GetUpkeepRequest(_message.Message):
     __slots__ = ("repo", "commit", "path", "as_of")

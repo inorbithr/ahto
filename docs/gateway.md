@@ -256,7 +256,7 @@ until one appears.
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `exclude` (a part no path may hold, any case; empty drops none), `limit` (default 50, at most 1,000) | yes |
 | `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`hour`, `day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
-| `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |
+| `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository), `since`, `until`, `limit` (the most authors to answer; 0 is every author), `active_since` (RFC 3339; `active` in the answer counts the authors with a commit at or after it) | yes |
 | `GetUpkeep` | `GET /v1/source/upkeep` | `repo`, `commit`, `path`, `as_of` (RFC 3339; empty is now) | no |
 | `GetBlame` | `GET /v1/source/blame` | `repo`, `commit`, `path` (a file) | yes |
 | `RunQuery` | `POST /v1/source/query` | `sql` (one `SELECT` or `WITH`), `limit` (rows, default 1,000, at most 100,000), `timeout` (default 10 s, at most 60 s) | no |
@@ -392,6 +392,10 @@ The developer workbench boards of the web app read five more rpcs:
   committed), `MAILMAP`, `SIGNED_OFF_BY`, `EMAIL`, `COMMITTER` or `UNKNOWN`.
   MCP answers leave out `COMMIT` to stay small; an absent `name_source` there means
   `COMMIT`.
+  `total` counts every author, `limit` or not, and with `active_since` `active` counts those
+  with a change at or after it, in the same call: a page that shows both numbers asks for
+  `limit=8&active_since=...` and lists eight authors, not all of them. For the whole history
+  of the default branch's head the call reads the kept list and walks no commits.
   `authors` in `ListFileStats` and `GetTree` counts a person once when the repository's
   `.mailmap` joins several emails.
 - `GetUpkeep` says whether `path` is still kept up, from the same authors: the last
