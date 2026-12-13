@@ -1463,3 +1463,204 @@ contract. Passkey step-up for dangerous writes is a separate change (RFC 0050, 2
 
 1. May `CreateDeviceKeyRequest` be called from a non-loopback socket when `allow_remote` is on? Recommended: yes, with the limits above, as `CreateSignInChallenge` already is.
 2. Should the owner be able to approve from a phone session (a passkey session)? Recommended: yes, the rule is the same.
+
+## 2026-12-12: departments, groups of people that hold grants (proposed)
+
+Status of this section: proposed, 2026-12-12. The rest of the RFC stays accepted. Design only:
+no code, no spec text yet. Asked by the terminal app (its change request C5, "departments"),
+which wants Engineering, Finance or a Guest group to be a set of people with a set of grants,
+so the owner stops granting person by person. Study 0091 holds the reading behind it.
+
+### Reading (origin/main b19b6b04, 2026-12-12)
+
+- No group exists. The entry kinds run 1 to 26 (`src/p2p/logv2.go:41-66`); none names a group.
+- A grant is `KindGrant`: `F0` principal, `F1` resource glob, `arg` role bits, `expires`
+  optional. The snapshot keeps, per principal, the union of its network-wide bits (`roles`) and a
+  scoped list by glob (`src/p2p/snapshot.go:419-429`, `:46-57`). `Authorize` reads
+  `g.Roles` and `g.Scoped` from that snapshot and takes no lock and allocates nothing on an
+  allowed call (`src/identity/authorize.go:41-47`, `:134-158`).
+- There is no deny anywhere: a grant adds bits, `KindUngrant` takes one grant back by hash,
+  and `Grants.tla` is built on that monotone rule.
+- `Person` carries `grants` and `state`; `ListPersons` and `GetPerson` read an index kept
+  beside the log (`src/identity/persons.go`; `identity.proto` `Person`, `Grant`).
+- A grant with an expiry already writes `KindMinReader` 7; reader 8 is `timeReader`
+  (`logv2.go:138`, `:154`). A node below the log's minimum reader authorizes nothing.
+
+### G1. What a department is
+
+A group is a named set of people. It holds grants exactly as a person does (the same role
+bits, globs and expiry from P1 and P2 above); a person in the group holds them as well as
+their own. A group is not a principal that signs in, has no credential, and cannot be admitted
+as a node. Groups are flat: a group holds people, never another group (no cycles, no depth to
+bound). A person may be in several groups. A group name is company data, not personal data
+(a department, not a human), so it may sit in the log; see the names RFC for why people's
+names may not.
+
+### G2. Log entries
+
+Two new kinds, and two existing ones reused.
+
+| Entry | Fields | Meaning |
+|---|---|---|
+| `KindGroup` (27, new) | `F0` group id (16 random bytes, hex), `F1` name; `arg` 1 create, 2 rename, 3 delete | Create, rename or end a group. `F1` is checked by the one text check (`Text`, 64 bytes, no control characters); names are unique, compared case-folded. A deleted id is never reused. |
+| `KindGroupMember` (28, new) | `F0` group id, `F1` person id; `arg` 1 add, 0 remove | Add or remove one person. Adding an existing member, or a person that is not live, is refused by apply. |
+| `KindGrant` (5, reused) | `F0` a group id instead of a person or workload id | A grant to a group: bits, glob and expiry as today. Apply refuses `network.admin` for a group, and refuses a group that is not live. |
+| `KindUngrant` (6, reused) | `F0` group id, `F1` grant hash | Takes the group's grant back, as today. |
+
+Why reuse the grant kinds: the grant list, the glob matching, the expiry and the journal
+already exist and are specified; a group grant is the same entry with another kind of
+principal, so apply tells them apart by looking `F0` up in the group table. A person id and a
+group id live in different spaces (16 random bytes against a key hash), and apply refuses an
+entry whose `F0` is neither.
+
+Reader version: the first `KindGroup` needs `KindMinReader` 9 (the next free number after
+`timeReader` 8), written by the gateway in the same call, as the first expiring grant does for 7.
+Both new kinds are critical: never `FlagNonCritical`, because a node that skips them would
+authorize without a group's grants (more access is not the risk; less is, and fail closed is the
+rule: it would still authorize nothing once fenced by the minimum reader).
+
+### G3. Who may write
+
+Every group write is an admin write: the call needs `network.admin` and the entry is signed by
+the CA or a delegated admin key, as `GrantRole` is today. No group admin in v1 (open question
+Q2): the terminal app proposed `group.admin`, a grant whose resource is a group id, so a
+department lead adds people. It is a second delegation path beside the CA's, with its own
+escalation checks, so it waits for its own decision.
+
+Step-up under RFC 0050 C2 (a fresh proof of possession from the caller's credential, within
+five minutes, where the write raises power): required for a write that gives, and not for one
+that takes away.
+
+| Call | Step-up |
+|---|---|
+| Grant to a group (`GrantRole` naming a group id) | yes |
+| Add a member to a group that holds any grant beyond `read` | yes |
+| Create, rename a group; add a member to a group that holds only `read` or nothing | no |
+| Remove a member, revoke a group grant (`RevokeRole`), delete a group | no (each only reduces access) |
+
+The step-up helper is the one RFC 0050 C2 adds; this RFC adds no second freshness rule. If C2 is
+not built when this is, group grants and member adds to a granting group are admin-only with
+the cached session, and the table above is a build item behind C2.
+
+### G4. How `Authorize` evaluates person and group grants
+
+Union, no deny, and the reasons:
+
+1. Every rule in force is monotone: a grant adds bits and nothing subtracts. `Grants.tla`'s
+   invariants (a credential holds what the log gives it, no more; revoke ends it) rest on that.
+   A deny needs an order (deny over allow, most specific first) and then a new invariant and
+   explanations for "why was this refused" across two principal kinds.
+2. Revoking a person already stops everything, and removing someone from a group stops what
+   the group gave. A person who must lose one thing is removed from the group that gives it.
+3. The hot path stays one read of precomputed bits. With deny, a call would need the group
+   table at call time or a second pass.
+
+The effective roles of a person are the union of: their own network-wide roles; the
+network-wide roles of every live group they are a live member of; and, for the scoped list,
+every scope of those groups merged by glob. Expiry is judged per grant at call time, as now
+(`rolesAt`); a group's expiring grant sets `timed` on every member's principal.
+
+Cost sits at apply, not at call: the snapshot is built once per entry, copy on write. A
+member add or remove rebuilds that one person's union; a group grant or ungrant rebuilds the
+union of every member (at most the member limit, G5). `Authorize` still reads `g.Roles` and
+`g.Scoped` and takes no lock and no allocation on an allowed call. The refusal text names the
+missing grant, and the call log records the grant relied on; for a grant that came from a
+group it records `group:<id>` after the grant name so an admin can see why a call passed. A
+group member's refusal does not leak the group list.
+
+### G5. Limits
+
+Fixed at apply, so every node refuses the same entry (a limit read from settings would make
+nodes disagree).
+
+| Limit | Value | Why |
+|---|---|---|
+| groups per network | 256 live | a department list, not a directory; keeps the snapshot copy small |
+| members per group | 1,024 | bounds the rebuild of one group grant |
+| groups per person | 32 | bounds a person's union |
+| grants per group | 32 | as the grants per person today |
+| name | 64 bytes of valid UTF-8, no control characters | the existing display-name check |
+
+A bigger company needs a new RFC (nested groups or an external directory), not a bigger number.
+
+### G6. Revoke latency
+
+A removal is a log entry: it commits through the authority group (Raft), replicates to every
+node, and a node applies it before its next call reads the snapshot. So the latency of
+"removed from a group" is that of "revoke a person" today: the commit plus replication to the
+node that serves the call, and no session cache sits in between (a session does not hold roles;
+`authorize` reads the snapshot on each call, and `Reauthorize` re-reads it for a stream that is
+open). A node cut off from the authority keeps the old union until it hears the entry, and
+follows the network's outage policy (`fail_closed`, the default, stops serving remote calls
+once the lease is gone). The build PR measures commit to first refusal on a three-node network
+and reports it; this RFC states no number because none was measured.
+
+### G7. What `ListPersons` and `GetPerson` return
+
+- `Person.grants` stays the person's own grants, unchanged, so no client breaks.
+- New `Person.group_ids` (repeated string): the live groups the person is in.
+- New `Person.effective_grants` (repeated `Grant`): the own and the group grants that apply
+  now, each with a new `Grant.via_group_id` (empty for the person's own). The terminal app
+  shows "Reads everything (from Engineering)" from it, so it never merges grants itself.
+- New `ListPersonsRequest.group_id`: only the people in that group (admin).
+- Groups: `CreateGroup`, `ListGroups`, `GetGroup`, `RenameGroup`, `DeleteGroup`,
+  `AddGroupMember`, `RemoveGroupMember`, each a rpc with its `need` option (RFC 0047 P3) and a
+  generated MCP tool and route. Writes need `network.admin`. `ListGroups` and `GetGroup`: an
+  admin sees all; a member sees only the groups they are in (the session need and the own-person
+  check). Group grants are read with `GetGroup`; they are written with `GrantRole` and
+  `RevokeRole` (same call, a group id in `principal_id`), so the grant list stays one table.
+- Audit lines: `group.create`, `group.rename`, `group.delete`, `group.member.add`,
+  `group.member.remove`, and `role.grant` or `role.revoke` with the group id as target; ids
+  only. A person's name is never in them (see the names RFC).
+
+### G8. TLA+ impact
+
+A protocol change changes its spec in the same PR (AGENTS.md, RFC 0036). Which spec: `Grants.tla`,
+the one that models `KindGrant`, `KindUngrant`, `KindJoin`, `KindRevokePerson`, the last-admin
+rule and `Authorize` (`atlas/specs/Grants.tla`, nine configs). Not written now. What changes:
+
+- state: `groups` (id to live), `member` (group to set of persons), `ggrants` (group grants as
+  the person's grants are modelled: id, bits, glob, expiry);
+- actions: `CreateGroup`, `DeleteGroup`, `AddMember`, `RemoveMember`, `GrantToGroup`,
+  `UngrantFromGroup`; `RevokePerson` also drops the person from every group;
+- `Authorize` reads the union of person and group bits, with expiry;
+- invariants: `NoGroupAdmin` (a group never holds the admin bit); `Effective = own union
+  live groups' grants` (nothing else adds bits); `RemovalEnds` (after `RemoveMember`, `DeleteGroup`
+  or `UngrantFromGroup` commits, the bits that came only through it are gone on every node that
+  applied it); `LastAdminUnchanged` (a group never counts toward the last-admin rule); an old
+  reader below the minimum authorizes nothing (as `Grants.oldnode.cfg`);
+- configs: `Grants.groups.cfg` (the run that must pass), `Grants.groupremove.cfg`,
+  `Grants.groupadmin.cfg` (a forged group admin grant, which must fail the check, like
+  `Grants.forged.cfg`).
+
+`LogV2.tla` is checked at build: if it lists the entry kinds, it gets the two new ones; if it
+says "admissions, revokes and the last-admin rule are left out", it needs nothing. The CI
+step is `mise run spec:check` (opt-in, needs Java; `docs/specs.md`).
+
+### G9. Migration for existing networks
+
+Nothing changes for a network that creates no group: its log is unchanged, old nodes keep
+authorizing, and no entry is rewritten. Person grants are not converted to groups; an admin
+does that by creating a group, adding the people, granting, and ungranting the person
+grants. The first `CreateGroup` writes `KindMinReader` 9; every node older than that then
+authorizes nothing (fail closed) until upgraded, exactly as with grant expiry at 7. The
+gateway refuses the write, with the node names, when it knows a node still reports a lower
+reader version, and the admin may force it. A log read by an old tool still verifies: the new
+kinds follow the shared layout, so a reader steps over what it cannot read, and the minimum
+reader fences authorization.
+
+### G10. Open owner questions
+
+Each is recommended; none is decided.
+
+- Q1. Union with no deny (recommended), or deny wins?
+- Q2. A group admin (a lead who adds people to their own department) in v1, or admin only
+  (recommended)?
+- Q3. Delete a group that still has members: allowed, grants stop at once (recommended; it
+  only reduces access), or refused until empty, as the terminal app proposed?
+- Q4. The limits in G5 (256, 1,024, 32, 32).
+- Q5. May a group give `network.read`? Recommended yes (it is a read grant); `network.admin`
+  never.
+- Q6. An invite that puts the accepter in a group (`CreateInviteRequest.group_id`) with this
+  RFC, or as a follow-up (recommended: follow-up; the invite entry carries role bits only).
+- Q7. Is a "Guest" a group with a scoped read grant? Recommended yes; no separate role.
