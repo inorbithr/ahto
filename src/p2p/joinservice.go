@@ -3,12 +3,17 @@ package p2p
 import (
 	"bytes"
 	"context"
+	"errors"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // joinRequestList is rs as the service reports them.
@@ -97,4 +102,121 @@ func sameRequests(a, b []JoinRequest) bool {
 		}
 	}
 	return true
+}
+
+// AnnounceJoin sends this node's join request to the admin its invite names (Node.Announce, the
+// one join path the phone library uses too) and answers the compare code. Its request is never
+// logged here.
+func (s *Server) AnnounceJoin(ctx context.Context, req *p2pv1.AnnounceJoinRequest) (*p2pv1.AnnounceJoinResponse, error) {
+	if s.ops.OpenInvite == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot join networks")
+	}
+	if req.GetInvite() == "" || req.GetName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "invite and name are required")
+	}
+	kind := req.GetDeviceKind()
+	if kind <= p2pv1.DeviceKind_DEVICE_KIND_UNSPECIFIED || int(kind) >= len(DeviceKinds) {
+		return nil, status.Error(codes.InvalidArgument, "device_kind is required")
+	}
+	if !ValidJoinName(req.GetName()) {
+		return nil, protocol.ReasonStatus(codes.InvalidArgument, ReasonJoinNameRefused, "the name is not valid: at most 64 bytes of NFC text with no control character", nil)
+	}
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, s.notRunning(ctx, req.GetNetwork(), err)
+	}
+	defer nd.leave()
+	if live, named := nd.g.policy.Load().standing(nd.h.ID()); named && live {
+		return nil, protocol.ReasonStatus(codes.AlreadyExists, ReasonAlreadyMember, "this node is a member of the network already", nil)
+	}
+	info, err := s.ops.OpenInvite(req.GetInvite(), nd.fingerprint(), time.Now())
+	if err != nil || info.Network != req.GetNetwork() || !ValidInviteID(info.ID) {
+		reason := ReasonInviteUnknown
+		if err != nil && !info.Expires.IsZero() && !time.Now().Before(info.Expires) {
+			reason = ReasonInviteExpired
+		}
+		return nil, protocol.ReasonStatus(codes.InvalidArgument, reason, "the invite does not open: "+reason, nil)
+	}
+	var last error
+	for _, a := range info.Bootstrap {
+		ai, err := peer.AddrInfoFromString(a)
+		if err != nil {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, PairingLife)
+		err = nd.h.Connect(cctx, *ai)
+		var res JoinResult
+		if err == nil {
+			res, err = nd.announce(cctx, ai.ID, req.GetInvite(), info.ID, req.GetName(), uint8(kind), nil, info.Expires) //nolint:gosec // kind is below len(DeviceKinds)
+		}
+		cancel()
+		var ref joinRefusal
+		switch {
+		case err == nil:
+			return &p2pv1.AnnounceJoinResponse{CompareCode: res.Code, AdminPeerId: res.Admin.String()}, nil
+		case errors.As(err, &ref):
+			return nil, joinReasonStatus(string(ref))
+		case ctx.Err() != nil:
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		last = err
+	}
+	msg := "no admin in the invite answered"
+	if last != nil {
+		msg += ": " + last.Error()
+	}
+	return nil, protocol.ReasonStatus(codes.Unavailable, ReasonAdminUnreachable, msg, nil)
+}
+
+// notRunning is err for a network this node does not run: a network the saved settings hold
+// is one JoinNetwork saved and the gateway has not started, so the caller restarts it.
+func (s *Server) notRunning(ctx context.Context, network string, err error) error {
+	if s.ops.Saved != nil {
+		if saved, e := s.ops.Saved(ctx); e == nil {
+			for _, n := range saved.Networks {
+				if n.ID == network {
+					return protocol.ReasonStatus(codes.FailedPrecondition, ReasonNetworkNotRunning,
+						"the network is saved but not started: restart the gateway, then announce again", map[string]string{"restart_required": "true"})
+				}
+			}
+		}
+	}
+	return err
+}
+
+// joinReasonStatus is an admin's refusal as a typed status: the codes follow JoinNetwork's
+// (a bad invite is INVALID_ARGUMENT) and the admin's limits are RESOURCE_EXHAUSTED. A reason
+// this build does not know is reported as join_refused, never repeated.
+func joinReasonStatus(reason string) error {
+	code := codes.InvalidArgument
+	switch reason {
+	case ReasonJoinRateLimited, ReasonJoinRequestsFull:
+		code = codes.ResourceExhausted
+	case ReasonPairingClosed:
+		code = codes.FailedPrecondition
+	case ReasonInviteExpired, ReasonInviteUnknown, ReasonInviteRevoked, ReasonCommitMismatch, ReasonJoinNameRefused,
+		ReasonJoinFrameRefused, ReasonSigningKeyInvalid, ReasonSigningProofInvalid:
+	default:
+		reason = "join_refused"
+	}
+	return protocol.ReasonStatus(code, reason, "the admin refused the join: "+reason, nil)
+}
+
+// GetJoinStatus is where this node's join request stands (Node.JoinStatus).
+func (s *Server) GetJoinStatus(ctx context.Context, req *p2pv1.GetJoinStatusRequest) (*p2pv1.GetJoinStatusResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	defer nd.leave()
+	st, code, admin, announced, checked := nd.JoinStatus(ctx)
+	out := &p2pv1.GetJoinStatusResponse{State: p2pv1.JoinState(st), CompareCode: code}
+	if st != JoinNone {
+		out.AdminPeerId = admin.String()
+		out.Announced = timestamppb.New(announced)
+		if !checked.IsZero() {
+			out.Checked = timestamppb.New(checked)
+		}
+	}
+	return out, nil
 }

@@ -647,5 +647,5 @@ func admitMember(ctx context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.Admit
 // returned with an error too, so the caller can tell an expired invite from a bad one.
 func openInviteInfo(text, fingerprint string, now time.Time) (p2p.InviteInfo, error) {
 	inv, _, err := invite.Open(text, fingerprint, now)
-	return p2p.InviteInfo{ID: inv.ID, Network: inv.Network, Expires: inv.Expires}, err
+	return p2p.InviteInfo{ID: inv.ID, Network: inv.Network, Expires: inv.Expires, Bootstrap: inv.Bootstrap}, err
 }

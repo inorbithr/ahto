@@ -162,6 +162,54 @@ pub mod p2p_service_client {
                 .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "JoinNetwork"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn announce_join(
+            &mut self,
+            request: impl tonic::IntoRequest<super::AnnounceJoinRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::AnnounceJoinResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/AnnounceJoin",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "AnnounceJoin"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_join_status(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetJoinStatusRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetJoinStatusResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/GetJoinStatus",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "GetJoinStatus"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn admit_member(
             &mut self,
             request: impl tonic::IntoRequest<super::AdmitMemberRequest>,
@@ -510,6 +558,20 @@ pub mod p2p_service_server {
             tonic::Response<super::JoinNetworkResponse>,
             tonic::Status,
         >;
+        async fn announce_join(
+            &self,
+            request: tonic::Request<super::AnnounceJoinRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::AnnounceJoinResponse>,
+            tonic::Status,
+        >;
+        async fn get_join_status(
+            &self,
+            request: tonic::Request<super::GetJoinStatusRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetJoinStatusResponse>,
+            tonic::Status,
+        >;
         async fn admit_member(
             &self,
             request: tonic::Request<super::AdmitMemberRequest>,
@@ -807,6 +869,96 @@ pub mod p2p_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = JoinNetworkSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/AnnounceJoin" => {
+                    #[allow(non_camel_case_types)]
+                    struct AnnounceJoinSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::AnnounceJoinRequest>
+                    for AnnounceJoinSvc<T> {
+                        type Response = super::AnnounceJoinResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::AnnounceJoinRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::announce_join(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = AnnounceJoinSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/GetJoinStatus" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetJoinStatusSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::GetJoinStatusRequest>
+                    for GetJoinStatusSvc<T> {
+                        type Response = super::GetJoinStatusResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetJoinStatusRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::get_join_status(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetJoinStatusSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

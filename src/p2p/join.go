@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -41,6 +42,8 @@ const MaxNameLen = 64
 type InviteInfo struct {
 	ID, Network string
 	Expires     time.Time
+	// Bootstrap are the multiaddrs ending in /p2p/<id> the invite names: where its admin is.
+	Bootstrap []string
 }
 
 // InviteOpener checks an invite's text: its format, the CA signature, the expiry at now and
@@ -155,6 +158,9 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 		return joinRefusal(ReasonJoinNameRefused)
 	}
 	kind, rest, err := NextFrame(rest, 1)
+	if err == nil && len(kind) == 1 && kind[0] == joinQueryKind {
+		return nd.answerJoinQuery(w, from)
+	}
 	if err != nil || len(kind) != 1 || int(kind[0]) >= len(DeviceKinds) {
 		return joinRefusal(ReasonJoinFrameRefused)
 	}
@@ -222,6 +228,53 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 	return writeStatus(w, 0, nil)
 }
 
+// joinQueryKind in the kind frame makes the first message a status query, not an announce: the
+// joiner asks where its request stands. The rest of the message is ignored.
+const joinQueryKind = 0xff
+
+// JoinState is where a joiner's request stands, as the joiner and the admin both name it.
+type JoinState uint8
+
+// The states of a join request. JoinNone is a node that sent none.
+const (
+	JoinNone JoinState = iota
+	JoinPending
+	JoinAdmitted
+	JoinDeclined
+	JoinExpired
+)
+
+// answerJoinQuery is the admin's answer to a status query: the joiner's request is listed
+// (pending), its log entry is live (admitted) or revoked (declined), or it is neither (expired).
+func (nd *Node) answerJoinQuery(w network.Stream, from peer.ID) error {
+	st := JoinExpired
+	if live, named := nd.g.policy.Load().standing(from); named {
+		st = JoinDeclined
+		if live {
+			st = JoinAdmitted
+		}
+	} else if _, ok := nd.pair.pending(from.String(), ""); ok {
+		st = JoinPending
+	}
+	return writeStatus(w, 0, []byte{byte(st)})
+}
+
+// joinRecord is what a joiner keeps of its last announce.
+type joinRecord struct {
+	admin     peer.AddrInfo
+	code      string
+	announced time.Time
+	expires   time.Time // when the admin forgets the request: the invite's end or JoinRequestLife
+	state     JoinState
+	checked   time.Time
+}
+
+// joinStatus is a joiner's record of its request.
+type joinStatus struct {
+	mu  sync.Mutex
+	rec *joinRecord
+}
+
 // checkInvite opens the invite against this node's CA and log and refuses an expired, revoked
 // or unknown one. The error is a joinRefusal.
 func (nd *Node) checkInvite(text string) (InviteInfo, error) {
@@ -262,6 +315,12 @@ type JoinResult struct {
 // inviteID is the id of the invite (the joiner opened it already). A refusal is an error whose text is the admin's reason. The caller has a connection to admin
 // or an address to dial it by (nd.Host()).
 func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, name string, kind uint8, answerKey crypto.Signer) (JoinResult, error) {
+	return nd.announce(ctx, admin, invite, inviteID, name, kind, answerKey, time.Time{})
+}
+
+// announce is Announce for a caller that knows when the invite ends (zero: it does not), so
+// JoinStatus stops asking then.
+func (nd *Node) announce(ctx context.Context, admin peer.ID, invite, inviteID, name string, kind uint8, answerKey crypto.Signer, inviteEnd time.Time) (JoinResult, error) {
 	if !ValidJoinName(name) || int(kind) >= len(DeviceKinds) {
 		return JoinResult{}, errors.New("p2p join: the name or device kind is not valid")
 	}
@@ -308,7 +367,82 @@ func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 		Network: nd.n.ID, InviteID: inviteID, JoinerPeerID: []byte(nd.h.ID()), AdminPeerID: []byte(admin),
 		Name: name, DeviceKind: DeviceKinds[kind], Commit: commit[:], Nj: nj, Na: na, SigningKey: skey,
 	}
-	return JoinResult{Code: paircode.Code(tr.Hash()), Admin: admin}, nil
+	res := JoinResult{Code: paircode.Code(tr.Hash()), Admin: admin}
+	nd.noteAnnounce(res, inviteEnd)
+	return res, nil
+}
+
+// noteAnnounce keeps the request for JoinStatus.
+func (nd *Node) noteAnnounce(res JoinResult, inviteEnd time.Time) {
+	now := nd.pair.lim.now()
+	exp := now.Add(JoinRequestLife)
+	if !inviteEnd.IsZero() && inviteEnd.Before(exp) {
+		exp = inviteEnd
+	}
+	nd.join.mu.Lock()
+	nd.join.rec = &joinRecord{admin: nd.h.Peerstore().PeerInfo(res.Admin), code: res.Code, announced: now, expires: exp, state: JoinPending}
+	nd.join.mu.Unlock()
+}
+
+// JoinStatus is where this node's last join request stands, with its compare code, admin and
+// times; JoinNone when it sent none. A request that is pending asks the admin on a fresh
+// pairing connection, at most once per JoinPeerInterval (the admin's own limit); between, and
+// when the admin cannot be reached, the answer is the last one. This node's own log naming it
+// settles it as admitted without asking.
+func (nd *Node) JoinStatus(ctx context.Context) (st JoinState, code string, admin peer.ID, announced, checked time.Time) {
+	nd.join.mu.Lock()
+	defer nd.join.mu.Unlock()
+	r := nd.join.rec
+	if r == nil {
+		return JoinNone, "", "", time.Time{}, time.Time{}
+	}
+	now := nd.pair.lim.now()
+	if r.state == JoinPending {
+		switch live, named := nd.g.policy.Load().standing(nd.h.ID()); {
+		case named && live:
+			r.state = JoinAdmitted
+		case now.Sub(r.checked) >= JoinPeerInterval && now.Before(r.expires):
+			r.checked = now
+			if s, err := nd.queryJoin(ctx, r.admin); err == nil {
+				r.state = s
+			}
+		}
+		if r.state == JoinPending && !now.Before(r.expires) {
+			r.state = JoinExpired
+		}
+	}
+	return r.state, r.code, r.admin.ID, r.announced, r.checked
+}
+
+// queryJoin asks the admin where this node's request stands. The admin serves one join stream
+// per pairing connection, so the connection the announce used is closed first.
+func (nd *Node) queryJoin(ctx context.Context, admin peer.AddrInfo) (JoinState, error) {
+	ctx, cancel := context.WithTimeout(ctx, PairingLife)
+	defer cancel()
+	_ = nd.h.Network().ClosePeer(admin.ID)
+	if err := nd.h.Connect(ctx, admin); err != nil {
+		return 0, err
+	}
+	st, err := nd.h.NewStream(ctx, admin.ID, nd.pair.join)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = st.Close() }()
+	_ = st.SetDeadline(time.Now().Add(PairingLife))
+	first := AppendFrame(nil, nil)
+	first = AppendFrame(first, nil)
+	first = AppendFrame(first, []byte{joinQueryKind})
+	if err := writeAll(st, AppendFrame(nil, first)); err != nil {
+		return 0, err
+	}
+	b, err := readAnswer(st, 1)
+	if err != nil {
+		return 0, err
+	}
+	if b[0] < byte(JoinPending) || b[0] > byte(JoinExpired) {
+		return 0, errors.New("p2p join: the status is not known")
+	}
+	return JoinState(b[0]), nil
 }
 
 // readAnswer reads one answer frame: status 0 with want bytes, or status 1 with a reason.

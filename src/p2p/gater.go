@@ -158,17 +158,20 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	return p.bootstrap[id]
 }
 
-// decided reports whether a membership log names id, live or revoked: its join request, if
-// any, is settled.
-func (p *Policy) decided(id peer.ID) bool {
+// standing is what the membership logs say of id: named, and live when it still may connect.
+func (p *Policy) standing(id peer.ID) (live, named bool) {
 	now := time.Now()
 	for _, v := range p.views() {
-		if _, _, named := v.admits(id, now); named {
-			return true
+		if _, live, named := v.admits(id, now); named {
+			return live, true
 		}
 	}
-	return false
+	return false, false
 }
+
+// decided reports whether a membership log names id, live or revoked: its join request, if
+// any, is settled.
+func (p *Policy) decided(id peer.ID) bool { _, named := p.standing(id); return named }
 
 // Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {

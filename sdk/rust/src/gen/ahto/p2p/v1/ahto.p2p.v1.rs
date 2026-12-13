@@ -552,6 +552,58 @@ pub struct JoinRequest {
     #[prost(string, tag="9")]
     pub key_id: ::prost::alloc::string::String,
 }
+/// AnnounceJoinRequest is the input of AnnounceJoin. It holds secrets.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AnnounceJoinRequest {
+    /// The network id, as JoinNetwork returned it.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The invite JoinNetwork took.
+    #[prost(string, tag="2")]
+    pub invite: ::prost::alloc::string::String,
+    /// The name the admin sees: at most 64 bytes of NFC text with no control character.
+    #[prost(string, tag="3")]
+    pub name: ::prost::alloc::string::String,
+    /// What this device is. Required; a desktop client sends DEVICE_KIND_COMPUTER.
+    #[prost(enumeration="DeviceKind", tag="4")]
+    pub device_kind: i32,
+}
+/// AnnounceJoinResponse is the output of AnnounceJoin.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AnnounceJoinResponse {
+    /// The six digits to compare with the admin's request.
+    #[prost(string, tag="1")]
+    pub compare_code: ::prost::alloc::string::String,
+    /// The peer ID of the admin that took the request.
+    #[prost(string, tag="2")]
+    pub admin_peer_id: ::prost::alloc::string::String,
+}
+/// GetJoinStatusRequest is the input of GetJoinStatus.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetJoinStatusRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+}
+/// GetJoinStatusResponse is the output of GetJoinStatus.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetJoinStatusResponse {
+    /// Unspecified when this node has sent no request.
+    #[prost(enumeration="JoinState", tag="1")]
+    pub state: i32,
+    /// The six digits of the last request.
+    #[prost(string, tag="2")]
+    pub compare_code: ::prost::alloc::string::String,
+    /// The admin the request went to.
+    #[prost(string, tag="3")]
+    pub admin_peer_id: ::prost::alloc::string::String,
+    /// When the request was sent.
+    #[prost(message, optional, tag="4")]
+    pub announced: ::core::option::Option<::prost_types::Timestamp>,
+    /// When the admin was last asked, unset when it was not.
+    #[prost(message, optional, tag="5")]
+    pub checked: ::core::option::Option<::prost_types::Timestamp>,
+}
 /// ListJoinRequestsRequest is the input of ListJoinRequests.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListJoinRequestsRequest {
@@ -589,6 +641,8 @@ pub enum DeviceKind {
     Tablet = 2,
     Laptop = 3,
     Server = 4,
+    /// A computer whose kind is not told further: a desktop client joining by AnnounceJoin.
+    Computer = 5,
 }
 impl DeviceKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -602,6 +656,7 @@ impl DeviceKind {
             Self::Tablet => "DEVICE_KIND_TABLET",
             Self::Laptop => "DEVICE_KIND_LAPTOP",
             Self::Server => "DEVICE_KIND_SERVER",
+            Self::Computer => "DEVICE_KIND_COMPUTER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -612,6 +667,47 @@ impl DeviceKind {
             "DEVICE_KIND_TABLET" => Some(Self::Tablet),
             "DEVICE_KIND_LAPTOP" => Some(Self::Laptop),
             "DEVICE_KIND_SERVER" => Some(Self::Server),
+            "DEVICE_KIND_COMPUTER" => Some(Self::Computer),
+            _ => None,
+        }
+    }
+}
+/// JoinState is where a join request stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum JoinState {
+    Unspecified = 0,
+    /// Announced, and the admin lists it, or could not be asked now.
+    Pending = 1,
+    /// This node's log names it as a live member.
+    Admitted = 2,
+    /// The admin's log names it revoked: the admin turned it down.
+    Declined = 3,
+    /// The admin no longer lists it and the invite is over.
+    Expired = 4,
+}
+impl JoinState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "JOIN_STATE_UNSPECIFIED",
+            Self::Pending => "JOIN_STATE_PENDING",
+            Self::Admitted => "JOIN_STATE_ADMITTED",
+            Self::Declined => "JOIN_STATE_DECLINED",
+            Self::Expired => "JOIN_STATE_EXPIRED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "JOIN_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "JOIN_STATE_PENDING" => Some(Self::Pending),
+            "JOIN_STATE_ADMITTED" => Some(Self::Admitted),
+            "JOIN_STATE_DECLINED" => Some(Self::Declined),
+            "JOIN_STATE_EXPIRED" => Some(Self::Expired),
             _ => None,
         }
     }
