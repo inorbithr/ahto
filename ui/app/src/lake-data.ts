@@ -135,6 +135,17 @@ export const peopleFrom = (r: AuthorsAnswer): Person[] =>
     };
   });
 
+/** ListAuthors' answer as merged people, worked out once per answer. The answer itself is kept by its address
+ *  (source.ts `plain`), so the Overview's three windows, its inspector and the search each ask for the same object
+ *  and share the merge: with thousands of authors it is the costly part of reading them (study 0073, PR 12). The
+ *  result is shared: read it, do not change it. */
+const merged = new WeakMap<AuthorsAnswer, Person[]>();
+export function mergedAuthors(a: AuthorsAnswer): Person[] {
+  let p = merged.get(a);
+  if (!p) merged.set(a, (p = mergePeople(peopleFrom(a))));
+  return p;
+}
+
 /** A repository's people as two small calls: the top PEOPLE_SHOWN with the total, and the total of those active
  *  (one author asked for, only `total` read). Null when the lake does not serve ListAuthors. The window starts
  *  at a day's start so a second visit the same day is the same address, and kept. */
