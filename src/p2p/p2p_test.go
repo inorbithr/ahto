@@ -220,7 +220,7 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks[1].id"},
 		// Several networks (RFC 0034): each listens on its own addresses, announces its own,
 		// and at most one runs the authority member.
-		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[0].listen"},
+		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[1].listen"}, // one network may use p2p.listen; the second sets its own (issue #1583)
 		{func(s *Settings) {
 			s.Networks[0].Listen = []string{"/ip4/0.0.0.0/tcp/4101"}
 			s.Networks = append(s.Networks, Network{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4101"}})
