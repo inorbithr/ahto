@@ -276,10 +276,8 @@ var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<b
 // bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
-	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
-	if publisherKey != "" {
-		all = append(all, publisherKey)
-	}
+	all = append(all, keyList(os.Getenv(envBundleKeys))...)
+	all = append(all, compiledKeys()...)
 	var keys []ed25519.PublicKey
 	for _, k := range all {
 		pub, err := p2p.ParseCA(k)
@@ -288,9 +286,19 @@ func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 		}
 		keys = append(keys, pub)
 	}
-	if len(keys) == 0 {
+	// One key signs bundles and releases, so one revoked list covers both (RFC 0054).
+	revoked, err := compiledRevoked()
+	if err != nil {
+		return nil, fmt.Errorf("this build's revoked list is unreadable: %w", err)
+	}
+	left := bundle.Unrevoked(keys, revoked)
+	if len(left) == 0 {
+		if len(keys) > 0 {
+			return nil, errors.New("every publisher key given is on this build's revoked list; get a build with the new key (CREDENTIALS.md, section: If the publisher key leaks)")
+		}
 		return nil, errNoBundleKey
 	}
+	keys = left
 	return keys, nil
 }
 
