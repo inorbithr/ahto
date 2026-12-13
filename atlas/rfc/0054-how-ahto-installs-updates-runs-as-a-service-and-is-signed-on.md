@@ -170,11 +170,11 @@ without an entitlement is **not proven** (see "What is not verified").
 2. Download `RELEASE.txt`, `RELEASE.txt.sig` and `SHA256SUMS`; **verify the signature first**
    (prefix, key, revoked list), then the statement's tag, channel and issued-at (section 1),
    then the sums hash, then the archive's sum, **all before anything on disk is replaced**.
-3. Unpack to a temporary file in the target's directory; run it with `--version`; confirm the
-   version it prints is the wanted one (as today).
-4. Just before the rename, hash the unpacked file again and compare it with the statement's
-   `binary-sha256` for this platform (a file swapped in the temporary directory after step 3
-   fails here). Keep the previous binary as `ahto.previous` beside it (one generation) **with
+3. Unpack to a temporary file in the target's directory and, before running anything, hash it and
+   compare it with the statement's `binary-sha256` for this platform. Only then run it with
+   `--version` and confirm the version it prints is the wanted one (as today).
+4. Just before the rename, hash the unpacked file a second time against the same
+   `binary-sha256` (a file swapped in the temporary directory after step 3 fails here). Keep the previous binary as `ahto.previous` beside it (one generation) **with
    the statement and signature it was installed under** (`ahto.previous.release` and
    `ahto.previous.release.sig`), then rename the new file over the target. A failure at any
    step leaves the running binary untouched.
@@ -486,6 +486,9 @@ cannot verify itself.
 
    The credentials stay one consistent family named `AHTO_`. The Developer ID certificate and
    App Store Connect key (#1632) keep their own names and are not part of this choice.
+   Recommended (the reviewer's recommendation): a separate release key, because the job that signs
+   bundles also holds the storage token, so one leak there would otherwise also sign binaries. The
+   single `AHTO_` family is kept by its name, and the maintainer creates and places the key.
 2. **Channel names and where `edge` comes from** (`stable` and `edge` are proposed; a rolling tag
    versus per-release prereleases). Recommended: per-release prereleases `vX.Y.Z-edge.N`; each has its
    own signed statement and tag, and a rolling tag would defeat the tag check.
@@ -493,8 +496,8 @@ cannot verify itself.
    typed confirmation on a terminal. Recommended: `--allow-downgrade`, no typed confirmation (the
    message names both versions, and a script must be able to use it).
 4. **Whether `ahto service` is on by default** after install (proposed: no; Term asks, the
-   installer only offers it) and the **default port** (8080 is ahto's default; the maintainer's
-   container uses another; proposed: 8080 unless taken, then refuse and ask). Recommended as proposed.
+   installer only offers it) and the **default port** (8080 is ahto's default; proposed: 8080 unless taken,
+   then refuse and ask). Recommended as proposed.
 5. **Which architectures Term carries** (arm64 only, about 51 MB, or both, about 56 MB more). Recommended: arm64 only; Intel Macs fetch online.
 6. **Bundled copy versus newest online:** install the verified copy Term carries, or fetch the
    newest on the person's channel when online and use the carried copy as a fallback. Recommended: install the carried copy when offline or when none
