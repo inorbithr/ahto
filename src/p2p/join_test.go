@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -106,6 +107,30 @@ func newPairRig(t *testing.T) *pairRig {
 	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca, sj: sj, jn: jn}
 	admin.pair.lim.now = func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) }
 	return r
+}
+
+// connReport says what both peers hold toward each other (transport, direction, age, open) and
+// the admin's pairing table, so a failed attempt names its cause: a refusal at the admin's gater
+// shows as the joiner's connection gone while the table holds another one.
+func (r *pairRig) connReport() string {
+	var b strings.Builder
+	list := func(name string, h host.Host, to peer.ID) {
+		cs := h.Network().ConnsToPeer(to)
+		fmt.Fprintf(&b, "%s holds %d connections:", name, len(cs))
+		for _, c := range cs {
+			fmt.Fprintf(&b, " [%s %s age %s closed=%v]", c.RemoteMultiaddr(), c.Stat().Direction, time.Since(c.Stat().Opened).Round(time.Millisecond), c.IsClosed())
+		}
+		b.WriteByte('\n')
+	}
+	list("joiner", r.joiner.h, r.admin.ID())
+	list("admin", r.admin.h, r.joiner.ID())
+	if pc := r.admin.pair.lookup(r.joiner.ID()); pc != nil {
+		fmt.Fprintf(&b, "admin pairing entry: conn %s held %s joining=%v closed=%v; table size %d, live invites %d\n",
+			pc.conn.ID(), r.admin.pair.now().Sub(pc.since).Round(time.Millisecond), pc.joining.Load(), pc.conn.IsClosed(), r.admin.pair.conns.Load(), r.admin.pair.live.Load())
+	} else {
+		fmt.Fprintf(&b, "admin pairing entry: none; table size %d, live invites %d\n", r.admin.pair.conns.Load(), r.admin.pair.live.Load())
+	}
+	return b.String()
 }
 
 func (r *pairRig) live(t *testing.T, id string, ttl time.Duration) string {
@@ -354,6 +379,30 @@ func TestPairingSecondConnectionKeepsYoungFirst(t *testing.T) {
 	defer cancel()
 	if _, err := r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1, r.key); err != nil {
 		t.Fatalf("the announce on the first connection failed: %v", err)
+	}
+}
+
+// A joiner whose dial ended with two connections drops one; the admin may have kept that one and
+// refused the other. The kept connection is closed, so it must not block the joiner's next dial:
+// the announce right after succeeds (before the fix it was refused for PairingMinHold: the
+// "connection failed" flake of TestPairingSoak).
+func TestPairingClosedYoungConnectionDoesNotBlockRedial(t *testing.T) {
+	r := newPairRig(t)
+	id := iid(11)
+	text := r.live(t, id, time.Minute)
+	r.connect(t)
+	if r.admin.pair.lookup(r.joiner.ID()) == nil {
+		t.Fatal("no pairing connection")
+	}
+	_ = r.joiner.h.Network().ClosePeer(r.admin.ID())
+	testwait.Eventually(t, "the admin sees the connection closed", func() bool { return !connected(r.admin, r.joiner.ID()) })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := r.joiner.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1, r.key); err != nil {
+		t.Fatalf("the announce after a dropped young connection failed: %v", err)
 	}
 }
 
@@ -653,7 +702,7 @@ func TestPairingSoak(t *testing.T) {
 		id := iid(i)
 		text := r.live(t, id, time.Minute)
 		if _, err := r.announce(t, text, id); err != nil {
-			t.Fatalf("attempt %d: %v", i, err)
+			t.Fatalf("attempt %d: %v\n%s", i, err, r.connReport())
 		}
 		r.admin.pair.revokeInvite(id)
 	}

@@ -322,6 +322,25 @@ func (nd *Node) Announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 	return nd.announce(ctx, admin, invite, inviteID, name, kind, answerKey, time.Time{})
 }
 
+// openJoin opens the join stream to admin. A dial can end with two connections (QUIC and TCP):
+// the admin keeps one pairing connection per peer and may keep the one this side dropped, so the
+// connection that Connect returned is closed before the stream opens and the host answers
+// "connection failed". The dial is then made again, at most three times in all (the admin replaces
+// a closed connection at once); a stream that fails with a connection up is final.
+func (nd *Node) openJoin(ctx context.Context, admin peer.ID) (st network.Stream, err error) {
+	for try := range 3 {
+		if st, err = nd.h.NewStream(ctx, admin, nd.pair.join); err == nil || len(nd.h.Network().ConnsToPeer(admin)) > 0 {
+			return st, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Duration(try+1) * 100 * time.Millisecond):
+		}
+	}
+	return st, err
+}
+
 // announce is Announce for a caller that knows when the invite ends (zero: it does not), so
 // JoinStatus stops asking then.
 func (nd *Node) announce(ctx context.Context, admin peer.ID, invite, inviteID, name string, kind uint8, answerKey crypto.Signer, inviteEnd time.Time) (JoinResult, error) {
@@ -342,7 +361,7 @@ func (nd *Node) announce(ctx context.Context, admin peer.ID, invite, inviteID, n
 			return JoinResult{}, err
 		}
 	}
-	st, err := nd.h.NewStream(ctx, admin, nd.pair.join)
+	st, err := nd.openJoin(ctx, admin)
 	if err != nil {
 		return JoinResult{}, err
 	}
