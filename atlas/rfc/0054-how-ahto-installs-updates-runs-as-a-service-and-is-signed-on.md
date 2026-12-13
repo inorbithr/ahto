@@ -2,10 +2,10 @@
 kind: rfc
 number: 54
 title: How ahto installs, updates, runs as a service and is signed on macOS
-status: proposed
+status: accepted
 date: 2026-12-13
 public: true
-summary: "ahto gets one install, one signed release, one update path and one per-user background service on macOS, so a terminal app such as Ahto Term can bring ahto in without owning it: a signed release statement (tag, channel, issued-at, file hashes) the binary checks before it replaces itself, with a key-revocation path, `ahto upgrade` with stable and edge channels and no silent downgrade, `ahto version -o json` with fields appended, `ahto service install|start|stop|status|uninstall` as a LaunchAgent that never replaces an existing Docker, Homebrew or manual install, an installer that can write the PATH and completions on request, and an offline copy another product can carry and verify. Four checksum routines and two installers fold into one each. Which key signs releases, the channel names and the default port are open for the maintainer. Docs only; no code in this PR."
+summary: "ahto gets one install, one signed release, one update path and one per-user background service on macOS, so a terminal app such as Ahto Term can bring ahto in without owning it: a signed release statement (tag, channel, issued-at, file hashes) the binary checks before it replaces itself, with a key-revocation path, `ahto upgrade` with stable and edge channels and no silent downgrade, `ahto version -o json` with fields appended, `ahto service install|start|stop|status|uninstall` as a LaunchAgent that never replaces an existing Docker, Homebrew or manual install, an installer that can write the PATH and completions on request, and an offline copy another product can carry and verify. Four checksum routines and two installers fold into one each. The maintainer decided on 2026-12-13: releases are signed with the existing AHTO_PUBLISH_KEY under the domain prefix ahto/release/v1, and the other six choices as recommended. Docs only; no code in this PR."
 ---
 
 # How ahto installs, updates, runs as a service and is signed on macOS
@@ -472,7 +472,25 @@ attack and costs a flag on the day a release is bad. Keeping the shell installer
 leaves a small duplicate of the verification, held equal by a test, because the first binary
 cannot verify itself.
 
-## Open decisions for the maintainer
+## Decided (2026-12-13)
+
+The maintainer approved this RFC on 2026-12-13 with these answers to the open decisions below:
+
+1. **Key:** release files are signed with the existing `AHTO_PUBLISH_KEY`, not a separate key. That
+   is safe only with domain separation, so the release statement is signed under the prefix
+   `ahto/release/v1`, distinct from `ahto/crawl-bundle/v1` and `ahto/p2p-invite/v1`, with the
+   wrong-prefix tests in PR 1. The blast radius in the table below is accepted: a leak of this key
+   could sign both crawl bundles and releases, so the leaked-key path (revoked list, a new binary by
+   another route, the build attestation and later the Developer ID as independent checks) applies to
+   both uses. No agent creates, replaces or rotates the key.
+2. **Channels:** `stable` and `edge`, with edge as per-release prereleases `vX.Y.Z-edge.N`.
+3. **Downgrade escape:** `--allow-downgrade`, no typed confirmation.
+4. **Service:** off by default (the installer and Term offer it); port 8080 unless taken, then refuse and ask.
+5. **Architectures Term carries:** arm64 only; Intel Macs fetch online.
+6. **First install from Term:** the verified copy Term carries.
+7. **Names:** codesign identifier `hr.inorbit.ahto`, LaunchAgent label `dev.ahto.gateway`.
+
+## Open decisions for the maintainer (as asked)
 
 1. **Which key signs release files.** Not decided; nothing in this RFC creates a key.
 
