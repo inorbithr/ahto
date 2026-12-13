@@ -72,7 +72,7 @@ echo "ahto_light: static build ok, no duckdb module"
 """
 
 [tasks."install:global"]
-description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); leaves a release or package-managed ahto alone unless --force"
+description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR only picks another directory); leaves a release or package-managed ahto alone unless --force"
 run = "scripts/install.sh --global"
 
 [tasks.run]
@@ -392,7 +392,7 @@ description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limit
 run = "scripts/dev-limits-test.sh"
 
 [tasks."install:test"]
-description = "Prove scripts/install.sh: the hook installs nothing, leaves a release or a package-managed ahto alone, replaces an earlier dev build, and --force replaces a release"
+description = "Prove scripts/install.sh: the hook installs nothing (AHTO_BIN_DIR alone neither), leaves a release or a package-managed ahto alone, replaces an earlier dev build, and --force replaces a release"
 run = "scripts/install-test.sh"
 
 [tasks."scratch:run:test"]

@@ -34,6 +34,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/retry"
 )
@@ -50,9 +51,10 @@ const (
 	maxBinary = 1 << 30
 )
 
-// releaseTag is a release version, such as v0.1.2. `git describe` versions of source
-// builds (v0.1.2-3-gb937550, -dirty) are valid semver too, so semver alone cannot tell.
-var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+// releaseTag is a release version, such as v0.1.2, or an edge prerelease, v0.1.2-edge.3
+// (RFC 0054). `git describe` versions of source builds (v0.1.2-3-gb937550, -dirty) are valid
+// semver too, so semver alone cannot tell.
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-edge\.\d+)?$`)
 
 // IsRelease says whether version names a release, not a build from source.
 func IsRelease(version string) bool { return releaseTag.MatchString(version) }
@@ -338,12 +340,7 @@ func Executable() (string, error) {
 // Resolve is exe with its symlinks resolved.
 func Resolve(exe string) string { return resolve(exe) }
 
-func resolve(exe string) string {
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		return real
-	}
-	return exe
-}
+func resolve(exe string) string { return datadir.Real(exe) }
 
 func removeOld(exe string) {
 	if err := os.Remove(exe + OldSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {

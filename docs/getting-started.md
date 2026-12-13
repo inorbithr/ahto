@@ -92,7 +92,7 @@ missing or too old.
 
 The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside, and copies
 it to `~/.local/bin/ahto` so `ahto` runs from any directory. Set `AHTO_BIN_DIR` to install
-it somewhere else; it never uses sudo, and it says so when the directory is not on your
+it somewhere else (it only picks the directory; it never switches installing on); it never uses sudo, and it says so when the directory is not on your
 `PATH`. `mise run install:global` builds and installs it again after a change; `mise run
 build` only writes `dist/ahto`.
 

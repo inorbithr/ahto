@@ -6,11 +6,15 @@
 #   scripts/install.sh                          dist/ahto only, nothing outside this clone
 #   scripts/install.sh --global                 also install it as ~/.local/bin/ahto
 #   AHTO_INSTALL=1 scripts/install.sh           the same, from the environment
-#   AHTO_BIN_DIR=<dir> scripts/install.sh       also install it into <dir> (a choice, like --global)
+#   AHTO_BIN_DIR=<dir> scripts/install.sh --global   into <dir>. AHTO_BIN_DIR alone only picks the
+#                                               directory (scripts/get.sh reads it too, so a profile
+#                                               may export it): it never switches installing on
 #   mise run install:global                     the task for --global
 #
-# It never replaces an ahto it did not install: a release, or a copy a package manager owns
-# (Homebrew, apt), is left as it is, with a line that says why. --force, or AHTO_INSTALL_FORCE=1,
+# It never replaces an ahto it did not install: a release (stable or edge), a copy a package
+# manager owns (Homebrew, apt), a directory, or a file whose version it cannot read is left as
+# it is, with a line that says why, and the script exits 1 (an explicit install that installed
+# nothing is not a success). --force, or AHTO_INSTALL_FORCE=1,
 # replaces it anyway. The test is `ahto install-check`, the one `ahto upgrade` uses.
 #
 # The install step is scripts/get.sh --binary, the same one a release install uses: no sudo,
@@ -20,7 +24,6 @@ set -eu
 cd "$(dirname "$0")/.."
 
 install=${AHTO_INSTALL:-}
-[ -n "${AHTO_BIN_DIR:-}" ] && install=1
 force=${AHTO_INSTALL_FORCE:-}
 for a in "$@"; do
 	case "$a" in
@@ -39,6 +42,10 @@ fi
 target="${AHTO_BIN_DIR:-$HOME/.local/bin}/ahto"
 if [ -z "$force" ] && ! dist/ahto install-check "$target"; then
 	echo "install with --force (or AHTO_INSTALL_FORCE=1) to replace it with this build" >&2
-	exit 0
+	exit 1
+fi
+if [ -d "$target" ]; then
+	echo "$target is a directory; not replaced" >&2
+	exit 1
 fi
 exec sh scripts/get.sh --binary dist/ahto --no-doctor

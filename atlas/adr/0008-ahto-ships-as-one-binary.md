@@ -58,8 +58,9 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
 5. **`mise install` builds ahto; installing it is a separate step.** (Amended 2026-12-13,
    issue 1642, study 0103: the first version of this item installed on `mise install`, and a
    build from any clone then replaced the release ahto on PATH.) The hook only builds
-   `dist/ahto`. `scripts/install.sh --global` (`mise run install:global`), or `AHTO_BIN_DIR`
-   or `AHTO_INSTALL=1`, installs it, and never over a release or a package-managed ahto
+   `dist/ahto`. `scripts/install.sh --global` (`mise run install:global`) or `AHTO_INSTALL=1`
+   installs it (`AHTO_BIN_DIR` only picks the directory: get.sh documents it, so an exported
+   one must not switch installing on), and never over a release or a package-managed ahto
    unless `--force` / `AHTO_INSTALL_FORCE=1`. What follows is how the install step works.
    The original text: `mise install` installs ahto for the user. `scripts/install.sh` runs
    `scripts/build.sh`, then copies `dist/ahto` to `$AHTO_BIN_DIR/ahto`, default
