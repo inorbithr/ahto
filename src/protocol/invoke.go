@@ -51,6 +51,9 @@ type Stream struct {
 	holdKey string                // whose open-stream slot this call holds, "" for none
 }
 
+// noCancel is the cancel of a unary call that has no context of its own yet.
+func noCancel() {}
+
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
 // The caller reads the answers with Recv and must call Close. A unary call is bounded by
 // the backend's timeout; a stream lives until ctx ends. With Options.Authorize set, the
@@ -189,7 +192,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if rpc.Streaming() {
 		ctx, s.cancel = context.WithCancel(ctx)
 	} else {
-		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
+		s.cancel = noCancel // the call's limit is derived once, after the claim
 	}
 	var err error
 	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil && s.caller != nil {
@@ -218,10 +221,26 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		}
 	}
 	if err == nil {
-		s.claim, s.replay, err = g.claim(ctx, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
+		// The claim, and the Outcome call of a stale row, have a bound of their own
+		// (claimLimit), apart from the call's limit: a stuck record store ends the call and
+		// never holds a goroutine, and a slow one does not spend the call's time.
+		cctx, stop := ctx, context.CancelFunc(nil)
+		if v != nil && v.key != "" {
+			cctx, stop = context.WithTimeout(ctx, g.claimLimit)
+		}
+		s.claim, s.replay, err = g.claim(cctx, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
+		if stop != nil {
+			stop()
+		}
 		if s.replay != nil {
 			return s, nil
 		}
+	}
+	if err == nil && !rpc.Streaming() {
+		// The call's limit starts here, after the record of the key is written: a slow
+		// store spends the caller's time, never the backend's, and a call that never ran
+		// does not end as a deadline.
+		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
 	}
 	if err == nil && b.unary != nil && !rpc.Streaming() {
 		// A local service answers in this goroutine (atlas/rfc/0043, D4). Its error is
