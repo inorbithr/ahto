@@ -200,6 +200,8 @@ type gater struct {
 	pair *pairing
 	// rate, when set, caps new inbound connections per source IP (see newConnRate).
 	rate *cellLimit
+	// lane, when set, learns the source address of every allowed peer's inbound connection (see memberLane).
+	lane *memberLane
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -232,6 +234,10 @@ func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.Co
 // connection, or is refused when no invite is live any more or MaxPairingConns are held. A
 // peer the log allows costs one atomic load more.
 func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
+	if c.Stat().Direction == network.DirInbound && g.lane != nil && g.allowed(c.RemotePeer()) {
+		g.lane.learn(c.RemoteMultiaddr(), c.RemotePeer())
+		return true, 0
+	}
 	if g.pair == nil || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
 		return true, 0
 	}

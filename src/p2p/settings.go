@@ -216,6 +216,10 @@ type Limits struct {
 	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
 	// no limit. A positive value turns the limiter on.
 	MaxConnRate int `yaml:"max_conn_rate"`
+	// MemberLaneSources is how many source addresses of members the node keeps in the member
+	// lane, a share of the inbound slots strangers cannot fill (see memberLane). Default 1024;
+	// -1 turns the lane off.
+	MemberLaneSources int `yaml:"member_lane_sources"`
 }
 
 // Network is one closed network the node is in.
@@ -336,6 +340,9 @@ func (s *Settings) SetDefaults() {
 	}
 	if s.Limits.MaxConnsPerIP == 0 {
 		s.Limits.MaxConnsPerIP = 8
+	}
+	if s.Limits.MemberLaneSources == 0 {
+		s.Limits.MemberLaneSources = defaultLaneSources
 	}
 	for i := range s.Networks {
 		n := &s.Networks[i]
@@ -613,6 +620,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.MaxConnRate < 0 {
 		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
+	}
+	if s.Limits.MemberLaneSources < -1 {
+		bad("limits.member_lane_sources", "must be -1 (off) or the number of member source addresses to keep")
 	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")

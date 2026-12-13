@@ -685,8 +685,9 @@ setting off.
    - Risks: Cloudflare proxies HTTP only, so peers learn the origin address from the announce, and
      80 and 443 become reachable on it directly (check the origin certificate and any
      Cloudflare-only rule). A stranger can finish a QUIC/TLS handshake before the gater refuses it:
-     CPU per attempt, no stream; QUIC address validation and whether `max_conn_rate` covers QUIC
-     are not confirmed (the limiter counts before the security handshake, TCP, `settings.go:212-214`).
+     CPU per attempt, no stream. Measured 2026-12-12 (study 0095): go-libp2p already limits a QUIC
+     source address before the handshake (per-address cap, rate, QUIC Retry); `max_conn_rate` covers
+     TCP only; step 5 needs no new per-source limit, see "Step 5 prerequisite" below.
      The relay shares the `serve` process, so a flood or crash restarts the gateway (question 25;
      no `TasksMax` or `LimitNOFILE` yet, `MemoryMax` is shared). The demo makes no invites, so the
      pairing door stays shut.
@@ -1235,12 +1236,51 @@ as written. Nothing ran; each row is a reading of the cited lines.
 | F14 | Section 4b: a hostile member can fill a reserved peer's 4 circuit slots as source and cost up to the cap; relay metadata (who connects to whom) is visible; the relay shares process and unit with the gateway; QUIC address validation not checked | medium | Stated in 4b; open question 25 (cgroup limits); step 4 reads quic-go validation |
 | F15 | Stranger before admit: `InterceptAccept` true, `InterceptSecured` refuses, so no stream, reservation or identify; with a live invite only `join` and identify survive the resource-manager `SetProtocol` check | none | Confirmed for today's code (`gater.go:169-176`); the pairing state remains unbuilt and its test covers every registered protocol |
 
+## Step 5 prerequisite: strangers on the open UDP port (2026-12-12)
+
+Question: before UDP 4100 is opened on the demo host, does a QUIC stranger load refuse a member?
+Studied in study 0095 (PRD 0013, ADR 0008), measured on one Mac with the opt-in
+`TestStrangerLoad` and `TestStrangerMembers` (`AHTO_STRANGER_SOAK=1`).
+
+- go-libp2p v0.52.0 calls the resource manager's `OpenConnection` from quic-go's `ConnContext`,
+  before the handshake, so the per-address cap (`max_conns_per_ip`) and go-libp2p's own connection
+  rate limit apply to QUIC; `VerifySourceAddress` asks a source past half its cap for QUIC Retry (`conn_limiter.go:304-330`)
+  (`config/config.go:395-420`, `rcmgr.go:350-390`). Both skip loopback. One source address of 1000
+  strangers held 8 slots, not 128.
+- The earlier "per-IP cap does nothing for QUIC" reading came from the soak's strangers, which
+  always sent from 127.0.0.1; its LAN rows changed only the destination.
+- What is real: strangers on enough source addresses to fill the pool (stood in for by loopback,
+  which is not limited) hold all 128 slots, and then every member dial is refused (0 of 8 to 0 of 40).
+  The peer ID is only known after the handshake, so no check before it can tell a member.
+- Built: the member lane (`src/p2p/memberlane.go`), the one pre-handshake member preference
+  go-libp2p offers: a live member's inbound source address is added to its resource manager's
+  allowlist, which has its own pool. With it, members from a known address got 7 of 8 dials through
+  while the general pool was full.
+- Not built, and why: a new per-source limit (it exists), our own Retry (go-libp2p's rate-based one
+  is on), a higher inbound ceiling (measured: 1024 slots filled by the same 1000-stranger rounds,
+  RSS 174 MiB, members still refused).
+- Residual risk, stated plainly: a public relay with the lane still cannot withstand (1) a flood
+  from many sources against a first-time member, a phone on a new network, or a relay that has just
+  restarted (the lane is empty until members connect again); (2) strangers on a carrier-NAT address
+  that once hosted a member, who share that member's lane; (3) spoofed packets from known member
+  addresses (QUIC Retry makes a source prove its address once it has used half its cap, but that
+  was read, not exercised); (4) a rogue member that rotates IPv6 /64s to push other members'
+  addresses out of a full table (least recently seen goes first; an active member refreshes its
+  own); (5) any increase in capacity: the lane only reserves part of what exists. The relay's own
+  bandwidth and circuit limits are unchanged. Not measured on a remote host.
+- Follow-up for the restart window: seed the lane from the saved member-addresses file at start.
+- The lane is a setting (`limits.member_lane_sources`, default 1024, -1 off) and its pool is sized
+  by us (`limits.max_peers` inbound connections, 128 handshakes), not by go-libp2p's defaults.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
 
 ## Status log
 
+- 2026-12-12: security read of the lane applied: least-recently-seen eviction, revoke removes an address, own pool sizes, a setting, residual risk listed.
+- 2026-12-12: "Step 5 prerequisite" added: QUIC strangers are limited per source by go-libp2p; the
+  member lane keeps members connecting from known addresses when the pool is full (study 0095).
 - 2026-12-12: proposed. Facts checked against origin/main and go-libp2p v0.52.0 (tag of
   2026-11-14) on 2026-12-12.
 - 2026-12-12: "Invite lifetime" added to section 7 (open question 15) and an independent
