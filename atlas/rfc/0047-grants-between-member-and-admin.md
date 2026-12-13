@@ -1303,3 +1303,42 @@ now says the code redeems from this machine's own socket with or without `allow_
 Built: `cli/identity_addkey.go`, `src/identity/addkey.go`, `docs/identity.md`. Tests:
 `TestIdentityAddKey` (add, sign-in with the new key and its grants, journal, a bound key refused, a
 wrong proof refused, a wrong code refused, a gateway elsewhere refused), `TestAddKeyCode`.
+
+## 2026-12-12: a refused device-key sign-in says which check refused it (issue #1606)
+
+Asked: `VerifySignIn` answered an unknown key, a revoked key, a wrong text layout, a wrong
+audience or origin, a DER signature and a bad signature with one message and no ErrorInfo
+reason, so a client could not tell the person what to fix.
+
+Decided: each refusal gets an ErrorInfo reason through `protocol.ReasonStatus` (domain `ahto`,
+read from `details[0].reason`, never from the message). The messages stay as they were. Which
+distinctions are safe is judged by one test: does the reason depend on anything the caller does
+not already hold? A fault of the caller's own request (its challenge, its encoding) reveals
+nothing; a fact about the membership log would.
+
+| Reason | Code | Case | Exposed |
+| --- | --- | --- | --- |
+| `bad_credential_id` | invalid_argument | the credential id is not hex | yes: the caller's own text |
+| `bad_nonce` | invalid_argument | the nonce is not 32 bytes | yes |
+| `challenge_mismatch` | unauthenticated | the challenge is not for this network and origin | yes: the caller holds the challenge and its origin |
+| `challenge_expired` | unauthenticated | older than five minutes | yes |
+| `challenge_used` | unauthenticated | spent already | yes |
+| `bad_signature_encoding` | unauthenticated | length of no supported key type (a DER signature, an empty one) | yes, judged before the credential lookup, from the signature alone |
+| `credential_or_signature` | unauthenticated | the credential is not live, or the signature does not sign this challenge | one reason for both |
+
+Merged on purpose: an unknown or revoked credential and a wrong signature. Two reasons would let
+anyone holding a valid challenge ask "is this key enrolled?" for any key, an oracle on who is in
+the network. The wrong text layout, audience, origin and hash also land in
+`credential_or_signature`: telling them apart needs the credential's key, and it is the
+signature check itself. The client's own log of the exact text it signed is the remedy for those.
+
+`bad_signature_encoding` is not split by key type: the length is checked against the lengths of
+every supported type (`p2p.KnownSigLen`), so it holds for an enrolled and an unknown key alike. A
+64-byte signature for an ML-DSA key, or the reverse, is `credential_or_signature`.
+
+The passkey path shares the challenge reasons. Not changed: the one-time code, session and grant
+refusals, and the journal note (it keeps the code and message as before).
+
+Built: `src/identity/service.go` (the reasons), `p2p.KnownSigLen`. Tests: `TestSignInRefusalReasons`
+(every reason, an unknown key and a wrong signature alike, an unknown key with a DER-sized signature
+alike to an enrolled one).

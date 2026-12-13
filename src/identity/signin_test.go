@@ -11,6 +11,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -221,4 +222,69 @@ func TestSignInNoGenesis(t *testing.T) {
 	if !strings.Contains(err.Error(), "ahto p2p ca init") {
 		t.Errorf("the answer does not name p2p ca init: %v", err)
 	}
+}
+
+// Each refusal of a device-key sign-in carries its own ErrorInfo reason; an unknown credential
+// and a wrong signature share one, so a caller cannot probe which keys are enrolled (RFC 0047).
+func TestSignInRefusalReasons(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	fresh := func() ([]byte, string) {
+		ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch.GetNonce(), ch.GetNetworkFingerprint()
+	}
+	raw := func(nonce []byte, id string, sig []byte) error {
+		_, err := f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{
+			Key: &identityv1.KeySignature{CredentialId: id, Signature: sig}}})
+		return err
+	}
+	key, _ := p2p.KeyV2(dev)
+	check := func(name string, err error, want codes.Code, reason string) {
+		t.Helper()
+		code(t, err, want)
+		if got := protocol.Reason(err); got != reason {
+			t.Errorf("%s: reason %q, want %q (%v)", name, got, reason, err)
+		}
+	}
+
+	nonce, fp := fresh()
+	check("not hex", raw(nonce, "zz", make([]byte, 64)), codes.InvalidArgument, ReasonBadCredentialID)
+	check("short nonce", raw(nonce[:10], hexKey(key), make([]byte, 64)), codes.InvalidArgument, ReasonBadNonce)
+	check("DER-sized signature", raw(nonce, hexKey(key), make([]byte, 71)), codes.Unauthenticated, ReasonBadSignatureEncoding)
+	check("empty signature", raw(nonce, hexKey(key), nil), codes.Unauthenticated, ReasonBadSignatureEncoding)
+
+	// The encoding is judged before the credential is looked up: an enrolled key and an
+	// unknown one answer alike.
+	other, _ := p2p.KeyV2(stranger)
+	check("unknown key, DER-sized", raw(nonce, hexKey(other), make([]byte, 71)), codes.Unauthenticated, ReasonBadSignatureEncoding)
+
+	// A wrong signature, a key that is not enrolled and a wrong origin text share one reason.
+	_, _, err := f.answer(c, stranger, nonce, fp, origin)
+	check("unknown credential", err, codes.Unauthenticated, ReasonCredentialOrSignature)
+	check("wrong signature", raw(nonce, hexKey(key), make([]byte, 64)), codes.Unauthenticated, ReasonCredentialOrSignature)
+	_, _, err = f.answer(c, dev, nonce, fp, "https://evil.example")
+	check("wrong text", err, codes.Unauthenticated, ReasonCredentialOrSignature)
+
+	forged := append([]byte(nil), nonce...)
+	forged[20] ^= 1
+	_, _, err = f.answer(c, dev, forged, fp, origin)
+	check("forged challenge", err, codes.Unauthenticated, ReasonChallengeMismatch)
+	_, _, err = f.answer(ctx("https://evil.example", ""), dev, nonce, fp, "https://evil.example")
+	check("other origin", err, codes.Unauthenticated, ReasonChallengeMismatch)
+
+	if _, _, err = f.answer(c, dev, nonce, fp, origin); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = f.answer(c, dev, nonce, fp, origin)
+	check("used", err, codes.Unauthenticated, ReasonChallengeUsed)
+
+	nonce, fp = fresh()
+	f.clock = f.clock.Add(nonceLife)
+	_, _, err = f.answer(c, dev, nonce, fp, origin)
+	check("expired", err, codes.Unauthenticated, ReasonChallengeExpired)
 }
