@@ -609,12 +609,12 @@ Round 3 (supersedes the people decision above). Cause found with a CPU profile o
 
 Heap. The round 2 slow-scroll heap (13.5 against 22.3 MB) was not retained memory. `Performance.getMetrics` `JSHeapUsedSize` counts garbage not yet collected, and a windowed list allocates more short-lived row objects as it moves. After a forced GC (`HeapProfiler.collectGarbage`, now taken in `measure.mjs` as `heapGC`) the branch holds less than base: people slow 12.0 base against 10.1 branch, three runs before the final loop 12, 11.5, 12 against 10.1, 10, 10. No heap snapshot diff was needed to name an owner: nothing grows. Heap in the table below is the one after GC.
 
-One loop, five runs each, base and branch interleaved, 390x844, 4x CPU, Fast 3G for the load, django for people and commits, a faked 500-probe answer for the Debugger lists (as in PR 8 and PR 9). Median. Each cell is base / branch.
+One loop, five runs each, base and branch interleaved, 390x844, 4x CPU, Fast 3G for the load, django for people and commits, a faked 500-probe answer for the Debugger lists (as in PR 8 and PR 9). Median. Each cell is base / branch. The people rows describe the window variant that was dropped: what ships draws the people table whole, as main does (main already slices people to 300 rows), so its numbers are main's.
 
 | list, scenario | DOM nodes | script ms | task ms | React commits | heap MB after GC |
 |--|--|--|--|--|--|
-| people, fling | 5610 / 2578 | 96 / 152 | 858 / 926 | 3 / 12 | 11.8 / 10.0 |
-| people, slow | 5610 / 2645 | 92 / 103 | 803 / 730 | 3 / 9 | 12.0 / 10.1 |
+| people, fling (dropped window variant) | 5610 / 2578 | 96 / 152 | 858 / 926 | 3 / 12 | 11.8 / 10.0 |
+| people, slow (dropped window variant) | 5610 / 2645 | 92 / 103 | 803 / 730 | 3 / 9 | 12.0 / 10.1 |
 | commits, fling | 5174 / 1843 | 426 / 401 | 1283 / 1248 | 16 / 45 | 11.1 / 8.4 |
 | commits, slow | 5174 / 1994 | 447 / 318 | 1254 / 979 | 16 / 25 | 11.0 / 8.5 |
 | probe list (500), fling | 804 / 939 | 343 / 250 | 1343 / 1038 | 101 / 46 | 7.0 / 7.1 |
@@ -627,6 +627,15 @@ Decision. Kept only where it wins or ties on script, task and heap: the history 
 Screenshots at the top of the people, history, probe and hit lists, base against branch, are byte-identical (390x844).
 
 Not measured: a fast phone with no throttle, touch scrolling.
+
+Round 4 (review of the head 075e0b88). Changed, none of it on the scroll path, so no new measurement: the band, the cache and the draw are as measured in round 3.
+
+- Resize. `useBand`'s measure returned early while the viewport stayed inside the held band, and `useRowList`'s effect ran only when the band moved, so a narrower window (rows wrap, every height changes) never cleared the height cache. The resize handler now drops the held band, and the hook keeps the width in a state (once a frame) that is a dependency of the measuring effect. The cache and hold logic are pure functions now (`holdsBand`, `newHeights`, `syncHeights`, `noteHeight`, `meanHeight`), tested in `test/lists-window.test.ts`: held inside the band, drawn anew on leaving, cleared on a change of length or width.
+- Heights are kept by row key (`data-k`, the commit id in the history; the index elsewhere), and an entry noted again with a height more than 1 px different replaces the old one. A row is still read only when it first enters, so a late change (a font that loads, a wrap) is corrected at the next resize or length change, not at once.
+- History. The list has the filter box (past 60 commits: subject, author or id, over every loaded commit), rows carry `aria-setsize` and `aria-posinset` when rows are left out, and a row that takes focus stays drawn when the band moves away (the focused row is the lit row). The browser's find in page still sees only the drawn commits; the box is the way to search all.
+- The filter. It follows once a frame (`useTyped` in `row-list.tsx`: the box shows each key at once, the list of up to 3,209 rows refilters once per frame), and the one matcher (`rowsMatching`) compares by `nameKey`, as the people merge does: "jose" finds "José". The probe and hit lists use the same hook and matcher.
+- The proof table above: the people rows are the dropped variant; the shipped people table is main's.
+- Not done: a builder change in `query.tsx` that sets the text to what the page already holds while the editor holds other, not yet heard text writes the same `value`, so the editor's sync effect does not run. It needs a key frame between two builder changes; noted, not tested.
 
 ## Follow-up 2026-12-13: people with a limit (PR 13), not built
 

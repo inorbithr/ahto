@@ -761,8 +761,14 @@ export function CommitRow({
   meta,
   after,
   "data-i": dataI,
+  "data-k": dataK,
+  "aria-setsize": setSize,
+  "aria-posinset": posInSet,
 }: {
   "data-i"?: number;
+  "data-k"?: string;
+  "aria-setsize"?: number;
+  "aria-posinset"?: number;
   href: string;
   subject: ReactNode;
   author: string;
@@ -775,7 +781,7 @@ export function CommitRow({
   after?: ReactNode;
 }) {
   return (
-    <li className={cn("flex", className)} data-i={dataI}>
+    <li className={cn("flex", className)} data-i={dataI} data-k={dataK} aria-setsize={setSize} aria-posinset={posInSet}>
       <Avatar name={author} size={size} />
       <div className="min-w-0 flex-1">
         <a href={href} className={subjectClassName} title={title}>

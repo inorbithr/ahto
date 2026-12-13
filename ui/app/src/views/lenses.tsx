@@ -19,7 +19,7 @@ import {
 } from "react";
 import { useLoad } from "../api.ts";
 import { rowsMatching } from "../debug.ts";
-import { FilterBox } from "../row-list.tsx";
+import { FilterBox, useTyped } from "../row-list.tsx";
 import { FLAT } from "../row-window.ts";
 import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
@@ -993,8 +993,8 @@ function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Pe
  *  reached by typing; the first PEOPLE_ROWS of the matches are listed, all drawn (a window was measured on this list
  *  and lost on script time in a fling, atlas/studies/0073). */
 function PeopleRows({ at, people }: { at: string; people: Person[] }) {
-  const [typed, setTyped] = useState("");
-  const found = useMemo(() => rowsMatching(people, typed, (p) => `${p.name}\n${p.profile?.login ?? ""}`), [people, typed]);
+  const { typed, applied, set: setTyped } = useTyped();
+  const found = useMemo(() => rowsMatching(people, applied, (p) => `${p.name}\n${p.profile?.login ?? ""}`), [people, applied]);
   const rows = found.length > PEOPLE_ROWS ? found.slice(0, PEOPLE_ROWS) : found;
   const max = useMemo(() => Math.max(1, ...rows.map((p) => p.commits)), [rows]);
   const n = rows.length;
@@ -1002,7 +1002,7 @@ function PeopleRows({ at, people }: { at: string; people: Person[] }) {
     <>
       {people.length > FLAT ? (
         <div className="flex px-3.5 pb-3">
-          <FilterBox value={typed} set={setTyped} label="Filter people" placeholder="Filter people by name or account" count={typed.trim() ? `${found.length} of ${people.length}` : ""} />
+          <FilterBox value={typed} set={setTyped} label="Filter people" placeholder="Filter people by name or account" count={applied.trim() ? `${found.length} of ${people.length}` : ""} />
         </div>
       ) : null}
       {!n ? (

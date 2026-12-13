@@ -1,9 +1,27 @@
 // The parts a windowed list shares (row-window.ts is the arithmetic): the filter box over it and the blank row that
 // stands for the rows it leaves out. Held here so the probe and hit tables, the people table, the history and the
 // folder listing do not each carry a copy.
+import { useState } from "react";
 import { Search } from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
+import { useFrame } from "./frame.ts";
 import { FIELD_LG } from "./views/lake.tsx";
+
+/** What is typed in a list's filter box, and the text the list is filtered by. The box shows each key at once; the list
+ *  (up to thousands of rows to refilter) follows once a frame, the last text winning. */
+export function useTyped() {
+  const [typed, setTyped] = useState("");
+  const [applied, setApplied] = useState("");
+  const frame = useFrame<string>(setApplied);
+  return {
+    typed,
+    applied,
+    set: (v: string) => {
+      setTyped(v);
+      frame.push(v);
+    },
+  };
+}
 
 /** The box over a windowed table: it narrows the rows to those with the text in them (the table's whole list, before it
  *  is windowed), says how many are left in a live region, and Escape clears it. The browser's find in page sees only the
@@ -42,7 +60,6 @@ export function Gap({ rows, px, cols }: { rows: number; px: number; cols: number
     </tr>
   ) : null;
 }
-
 
 /** The rows a windowed <ol> or <ul> leaves out, as one blank item of their height. */
 export function ListGap({ rows, px }: { rows: number; px: number }) {

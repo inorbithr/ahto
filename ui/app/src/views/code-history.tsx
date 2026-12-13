@@ -37,8 +37,9 @@ import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen
 import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { ListGap } from "../row-list.tsx";
-import { useRowList } from "../row-window.ts";
+import { FilterBox, ListGap, useTyped } from "../row-list.tsx";
+import { rowsMatching } from "../debug.ts";
+import { FLAT, useRowList } from "../row-window.ts";
 import { Avatar, Card, CommitRow, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, ReadFailed, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
 import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type CommitSummary, type FileChange } from "../source.ts";
@@ -132,12 +133,25 @@ const historyItems = (commits: CommitSummary[]): HistoryItem[] => {
 const COMMIT_ROW_PX = 66;
 
 function HistoryList({ repo, commits, now, busyDays }: { repo: string; commits: CommitSummary[]; now: number; busyDays: Set<string> }) {
-  const items = useMemo(() => historyItems(commits), [commits]);
+  // Past FLAT commits a box narrows the list by subject, author or id, over every loaded commit (the browser's find in
+  // page sees only the drawn rows).
+  const { typed, applied, set: setTyped } = useTyped();
+  const found = useMemo(() => rowsMatching(commits, applied, (c) => `${c.subject}\n${c.author}\n${c.commit}`), [commits, applied]);
+  const items = useMemo(() => historyItems(found), [found]);
   const n = items.length;
-  const { body, px, runs } = useRowList<HTMLOListElement>({ n, row: COMMIT_ROW_PX, shownAt: -1 });
+  const { body, px, runs, windowed, focusIn } = useRowList<HTMLOListElement>({ n, row: COMMIT_ROW_PX, shownAt: -1 });
   let end = 0;
+  // Rows left out of the page say their place in the list, so a screen reader reads "37 of 1,200", not "37 of 60".
+  const place = (i: number) => (windowed ? { "aria-setsize": n, "aria-posinset": i + 1 } : {});
   return (
-    <ol ref={body} className="overflow-hidden rounded-lg border">
+    <>
+    {commits.length > FLAT ? (
+      <div className="mb-2 flex">
+        <FilterBox value={typed} set={setTyped} label="Filter commits" placeholder="Filter commits by subject, author or id" count={applied.trim() ? `${found.length} of ${commits.length}` : ""} />
+      </div>
+    ) : null}
+    {!found.length ? <Note>No commit has &ldquo;{applied.trim()}&rdquo; in its row. Escape clears the box.</Note> : null}
+    <ol ref={body} onFocus={focusIn} className="overflow-hidden rounded-lg border">
       {runs.flatMap(([a, z]) => {
         const gap = <ListGap key={`gap${a}`} rows={a - 1 - end} px={px} />;
         end = z;
@@ -147,7 +161,7 @@ function HistoryList({ repo, commits, now, busyDays }: { repo: string; commits: 
             const i = a - 1 + k;
             if ("head" in it)
               return (
-                <li key={`h${it.head}\u0000${i}`} data-i={i} className={cn("bg-muted/40 text-muted-foreground border-b", !it.first && "border-t")}>
+                <li key={`h${it.head}\u0000${i}`} data-i={i} {...place(i)} className={cn("bg-muted/40 text-muted-foreground border-b", !it.first && "border-t")}>
                   <h3 className="flex items-center gap-2 px-3 py-1.5 text-[12px] font-medium">
                     <GitCommitHorizontal className="size-3.5" aria-hidden />
                     {it.head}
@@ -163,6 +177,8 @@ function HistoryList({ repo, commits, now, busyDays }: { repo: string; commits: 
               <CommitRow
                 key={c.commit}
                 data-i={i}
+                data-k={c.commit}
+                {...place(i)}
                 href={href}
                 subject={c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
                 author={c.author || "?"}
@@ -200,6 +216,7 @@ function HistoryList({ repo, commits, now, busyDays }: { repo: string; commits: 
       })}
       <ListGap rows={n - end} px={px} />
     </ol>
+    </>
   );
 }
 

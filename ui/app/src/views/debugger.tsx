@@ -161,7 +161,7 @@ import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../so
 import { Back, CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
-import { FilterBox, Gap } from "../row-list.tsx";
+import { FilterBox, Gap, useTyped } from "../row-list.tsx";
 import { useRepos } from "./code.tsx";
 import { Code, COPY_SMALL, Preview, RunHere, Snippet } from "../off.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
@@ -1266,14 +1266,14 @@ function Probes(p: ListProps) {
   const all = useMemo(() => probeOrder(m.rows), [m.rows]);
   // The box filters all the probes the list holds, before they are windowed. The browser's find in page sees only the
   // drawn rows; this is the way to search every one.
-  const [typed, setTyped] = useState("");
-  const rows = useMemo(() => probesMatching(all, typed), [all, typed]);
+  const { typed, applied, set: setTyped } = useTyped();
+  const rows = useMemo(() => probesMatching(all, applied), [all, applied]);
   const L = PROBE_LIMITS;
   return (
     <>
       <Filters {...p}>
         <Seg label="Which probes" value={state} options={PROBE_VIEWS} onChange={(v) => p.set({ state: v || null, probe: null })} />
-        <FilterBox value={typed} set={setTyped} label="Filter probes" placeholder="Filter probes by file, service, state or message" count={typed.trim() ? `${rows.length} of ${all.length}` : ""} />
+        <FilterBox value={typed} set={setTyped} label="Filter probes" placeholder="Filter probes by file, service, state or message" count={applied.trim() ? `${rows.length} of ${all.length}` : ""} />
       </Filters>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
         A probe records a line&apos;s values the first {L.hits} times it runs in a running build, without pausing it. It does nothing
@@ -1298,7 +1298,7 @@ function Probes(p: ListProps) {
             )}
           </Note>
         ) : !rows.length ? (
-          <Note>No probe has &ldquo;{typed.trim()}&rdquo; in its row. Escape clears the box.</Note>
+          <Note>No probe has &ldquo;{applied.trim()}&rdquo; in its row. Escape clears the box.</Note>
         ) : (
           <ProbeTable rows={rows} open={open} now={now} pick={(id) => p.set({ probe: id })} reload={r.reload} />
         )}
@@ -2249,10 +2249,10 @@ function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; 
   const shown = snapshot ? watches.slice(0, 3) : [];
   // Each hit's watch answers, worked out once: the cells show them and the box matches them.
   const answers = useMemo(() => hits.map((h) => shown.map((e) => watchValue(e, probeVars(h)))), [hits, shown.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [typed, setTyped] = useState("");
+  const { typed, applied, set: setTyped } = useTyped();
   const rows = useMemo(
-    () => hitsMatching(hits, typed, (h, i) => hitText(h, i, snapshot, cols, shown.map((e, k) => [e, answers[i][k].text]))),
-    [hits, typed, snapshot, cols, answers], // eslint-disable-line react-hooks/exhaustive-deps
+    () => hitsMatching(hits, applied, (h, i) => hitText(h, i, snapshot, cols, shown.map((e, k) => [e, answers[i][k].text]))),
+    [hits, applied, snapshot, cols, answers], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const m = rows.length;
   const { body, windowed, px, lit, setActive, runs, keys } = useRowList({ n: m, row: HIT_ROW_PX, shownAt: rows.findIndex((r) => r.i + 1 === n) });
@@ -2262,11 +2262,11 @@ function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; 
     <>
       {hits.length > 1 ? (
         <div className="flex border-b px-4 py-2">
-          <FilterBox value={typed} set={setTyped} label="Filter hits" placeholder="Filter hits by number, time, trace or value" count={typed.trim() ? `${m} of ${hits.length}` : ""} />
+          <FilterBox value={typed} set={setTyped} label="Filter hits" placeholder="Filter hits by number, time, trace or value" count={applied.trim() ? `${m} of ${hits.length}` : ""} />
         </div>
       ) : null}
       {!m ? (
-        <Note>No hit has &ldquo;{typed.trim()}&rdquo; in its row. Escape clears the box.</Note>
+        <Note>No hit has &ldquo;{applied.trim()}&rdquo; in its row. Escape clears the box.</Note>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[12.5px]" aria-rowcount={ariaRowCount(m)}>
