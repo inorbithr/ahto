@@ -6528,6 +6528,8 @@ The web UI reads a long list the page only turns into its own rows, ListAuthors,
 - 2026-12-10: chunk 126 (issue 1419): the Security badge, the Overview verdict and Home read GetPosture's status, status_check and checks; the TypeScript rule is gone (see chunk 126, ADR 0073).
 - 2026-12-11: status bar at 390 px (issue 1507, part of 1478): the footer's snapshot, repository, ref and keyboard hint hide below `sm`, so the commit link is on screen and tappable (see the follow-up above).
 - 2026-12-11: one `Back` link in `parts.tsx` replaces three copies (see the follow-up above); no link changed its box at 390 or 1440 px.
+- 2026-12-12: the City view draws each building as a memoized component with its order, tones and dimming kept between frames (study 0073, finding 8, PR 10): at 1,200 buildings a pan, hover or zoom spends about a third of the script time (pan 1,114 to 359 ms, 390 px, 4x CPU, Fast 3G, median of 5); React commits and the pictures are unchanged.
+- 2026-12-13: the City view's pan and hover update once per animation frame, the latest value winning, with a release and a click applied at once (study 0073, PR 11, `ui/app/src/frame.ts`). The four hand-rolled frame loops (`LakeLoad.set`, `useStream` in `api.ts`, `row-window.ts`, `query.tsx`) now use the same `perFrame`, with a 16 ms timer where there is no `requestAnimationFrame`. At four pointer events per frame a pan's React commits fall 142 to 45 and its script time 869 to 335 ms, a hover run's 137 to 43 and 876 to 342 ms (390 px, 4x CPU, median of 5); at one event per frame nothing changes. A click first rendered the City twice (pick, then the waiting hover); it now flushes the hover, so select is 108 to 116 ms with equal commits. Pictures byte-identical; 849 tests pass.
 
 ### Chunk 127: join from an invite link with one passkey (2026-12-08, issue 1280)
 
@@ -6572,3 +6574,6 @@ expired invite shows its own line; a good invite hands the answer to the gate). 
 
 **Follow-ups:** the live proof of issue 1280 (a scratch gateway behind https and a phone-width screenshot); a display
 name at join if the log ever keeps one; the returning-user one-primary-action flow (RFC item 4).
+
+- 2026-12-13: the query editor parses once per frame, not on every keystroke (study 0073, PR 14): typing commits 81 to 20, script 1052 to 527 ms at 4x CPU; the text shows at once, run and blur flush.
+- 2026-12-13: asked to pass a limit to `usePeople` (study 0073, PR 13); not built. Every caller shows a merged count and the merge runs in the browser, so a limit would change the counts (go: 3,016 rows against 2,825 merged). Needs a server that merges and counts people first (study 0073 follow-up).

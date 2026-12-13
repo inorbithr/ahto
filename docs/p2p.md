@@ -306,6 +306,12 @@ ahto p2p publish --network acme
 An invite lets a node find the network, not enter it. Until the admit reaches the network's
 peers, they refuse the new node.
 
+## A revoked peer is told
+
+A node that cuts a revoked peer first sends it the CA-signed revoke entry on `/ahto/<network>/revoked/1.0.0`, over the connection the peer already has, waits at most 2 seconds and then closes (RFC 0051, "A revoked peer learns why"). In that window the peer is sent nothing else: the membership sync, the phone stream and the authority group's lease, co-sign and raft streams all refuse it, because the node's own policy no longer allows it.
+
+Rule for clients: the notice is a hint, not a verdict. An old CA-signed revoke still verifies on a phone that was admitted again but has not synced the re-admit yet, so a receiver must re-sync the membership log before it logs out or wipes anything, and must never delete or replace a key on the notice alone.
+
 ## Running a member in Kubernetes (or behind NAT)
 
 A pod knows only its pod address (a private one) and loopback. A member outside the cluster

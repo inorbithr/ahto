@@ -258,6 +258,10 @@ func sigLenOf(tag byte) int {
 	return 0
 }
 
+// KnownSigLen reports whether n is the signature length of some key type, whatever the key:
+// a shorter or longer signature (a DER one, say) is no signature at all.
+func KnownSigLen(n int) bool { return n == sigLenOf(KeyP256) || n == sigLenOf(KeyMLDSA65) }
+
 // validKey reports whether b is a type tag followed by a key of that type's size.
 func validKey(b []byte) bool { return len(b) > 0 && keyLen(b[0]) == len(b)-1 }
 
