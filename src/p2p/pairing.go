@@ -41,12 +41,17 @@ const (
 
 // The ErrorInfo reasons of the join protocol (RFC 0051 section 7), domain protocol.ErrorDomain.
 const (
-	ReasonInviteExpired     = "invite_expired"
-	ReasonJoinRequestsFull  = "join_requests_full"
-	ReasonCommitMismatch    = "commit_mismatch"
-	ReasonPairingClosed     = "pairing_closed"
-	ReasonJoinNameRefused   = "join_name_refused"
-	ReasonJoinFrameRefused  = "join_message_refused"
+	ReasonInviteExpired    = "invite_expired"
+	ReasonJoinRequestsFull = "join_requests_full"
+	ReasonCommitMismatch   = "commit_mismatch"
+	ReasonPairingClosed    = "pairing_closed"
+	ReasonJoinNameRefused  = "join_name_refused"
+	ReasonJoinFrameRefused = "join_message_refused"
+	// ReasonAlreadyMember, ReasonNetworkNotRunning and ReasonAdminUnreachable are the joiner's own
+	// refusals of AnnounceJoin: its log names it, its node is not started, no admin answered.
+	ReasonAlreadyMember     = "already_member"
+	ReasonNetworkNotRunning = "network_not_running"
+	ReasonAdminUnreachable  = "admin_unreachable"
 	errPairingRefusedString = "p2p: pairing peers may open join and identify only"
 )
 
@@ -57,7 +62,7 @@ var (
 )
 
 // DeviceKinds is the device kind names in the order of the proto enum, 0 unspecified.
-var DeviceKinds = [...]string{"DEVICE_KIND_UNSPECIFIED", "DEVICE_KIND_PHONE", "DEVICE_KIND_TABLET", "DEVICE_KIND_LAPTOP", "DEVICE_KIND_SERVER"}
+var DeviceKinds = [...]string{"DEVICE_KIND_UNSPECIFIED", "DEVICE_KIND_PHONE", "DEVICE_KIND_TABLET", "DEVICE_KIND_LAPTOP", "DEVICE_KIND_SERVER", "DEVICE_KIND_COMPUTER"}
 
 // JoinRequest is a device that announced itself and waits for the admin. It lives in memory
 // only.

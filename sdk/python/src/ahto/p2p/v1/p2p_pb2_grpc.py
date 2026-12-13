@@ -31,6 +31,16 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.FromString,
                 _registered_method=True)
+        self.AnnounceJoin = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/AnnounceJoin',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AnnounceJoinRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AnnounceJoinResponse.FromString,
+                _registered_method=True)
+        self.GetJoinStatus = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/GetJoinStatus',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.GetJoinStatusRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.GetJoinStatusResponse.FromString,
+                _registered_method=True)
         self.AdmitMember = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/AdmitMember',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberRequest.SerializeToString,
@@ -138,6 +148,37 @@ class P2PServiceServicer:
         for an invite that does not read, verify or match the fingerprint, an expired one;
         ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
         for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AnnounceJoin(self, request, context):
+        """Sends a join request from this node, the joiner, to the admin the invite names, the way a
+        phone does: it runs the join protocol (Node.Announce) with the invite, a name and a
+        device kind, and answers the six digits the joiner and the admin compare. The admin sees
+        the request in ListJoinRequests and WatchJoinRequests with the same compare_code and
+        device_kind. It admits nothing: the admin's AdmitMember does. Call JoinNetwork first; the
+        network must be running on this node. GetJoinStatus then tells whether the admin admitted
+        or declined. The invite is not stored or logged. Errors: INVALID_ARGUMENT for an empty
+        network, invite or name, a name or device kind that is not valid, or reason invite_unknown,
+        invite_expired or invite_revoked; ALREADY_EXISTS, reason already_member, for a node the log
+        names already; FAILED_PRECONDITION, reason network_not_running with metadata
+        restart_required, for a network JoinNetwork saved and the gateway has not started (restart
+        it, then call again); UNAVAILABLE, reason admin_unreachable, when no admin in the invite
+        answered; RESOURCE_EXHAUSTED, reason join_rate_limited or join_requests_full, when the admin
+        refuses more.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetJoinStatus(self, request, context):
+        """Tells a joining node where its join request stands: pending, admitted (this node's log
+        names it), declined (the admin's log revoked it) or expired (the admin no longer lists it
+        and the invite ended). While pending it asks the admin, at most once per 10 seconds; the
+        answer in between is the last one, with `checked`. Errors: INVALID_ARGUMENT for an empty
+        network; NOT_FOUND for a network this node does not run.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -321,6 +362,16 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.SerializeToString,
             ),
+            'AnnounceJoin': grpc.unary_unary_rpc_method_handler(
+                    servicer.AnnounceJoin,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AnnounceJoinRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AnnounceJoinResponse.SerializeToString,
+            ),
+            'GetJoinStatus': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetJoinStatus,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.GetJoinStatusRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.GetJoinStatusResponse.SerializeToString,
+            ),
             'AdmitMember': grpc.unary_unary_rpc_method_handler(
                     servicer.AdmitMember,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberRequest.FromString,
@@ -470,6 +521,60 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/JoinNetwork',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AnnounceJoin(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/AnnounceJoin',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.AnnounceJoinRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.AnnounceJoinResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetJoinStatus(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/GetJoinStatus',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.GetJoinStatusRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.GetJoinStatusResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -99,6 +99,8 @@ type Node struct {
 	pair    *pairing
 	open    InviteOpener // set by Server.Attach, with revoked
 	revoked *Revoked
+	// join is this node's last join request as a joiner (Announce), for JoinStatus.
+	join joinStatus
 }
 
 // Status is what a node knows about itself.

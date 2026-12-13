@@ -18,7 +18,7 @@ import (
 
 func noNAT() *bool { f := false; return &f }
 
-func settings(t *testing.T) p2p.Settings {
+func settings(t testing.TB) p2p.Settings {
 	t.Helper()
 	s := p2p.Settings{Enabled: true, Mode: p2p.ModeServer, Dir: t.TempDir(), NAT: p2p.NAT{PortMap: noNAT(), AutoNAT: noNAT(), HolePunching: noNAT()},
 		Listen: []string{"/ip4/127.0.0.1/tcp/0"}}
