@@ -267,7 +267,11 @@ that replaces.
 | 7 `ahto uninstall [--purge]` | Out of scope here | `service uninstall` is covered; a whole-product uninstall is its own PR; the layering argument does not apply (removal, not trust) |
 | 8 Rate limits, anomaly signals | Planned, follow-up RFC | self-built gateways stay allowed, so safety comes from layers, and per-key rate limits and anomaly signals are one of them. Led by: the security maintainers, in a follow-up RFC |
 | 9 Network policy fields | Out of scope | gateway work; the layering argument does not apply: these are policy fields of a network, not a check on whether Term trusts a gateway |
-| 10 The network's root key; quarantine, two-admin approval, rotation commands, signed read record | Planned, follow-up RFC (root key); the rest out of scope | the root key is a plain file on disk today; the same layering argument applies, so protect it, for example with the Keychain or Secure Enclave. Led by: the identity maintainers, in a follow-up RFC. Quarantine, two-admin approval, rotation commands and the signed read record stay gateway work |
+| 10 The network's root key | Planned, follow-up RFC | the root key is a plain file on disk today; the same layering argument applies, so protect it, for example with the Keychain or Secure Enclave. Led by: the identity maintainers, in a follow-up RFC |
+| 10 Quarantine a member | Planned, follow-up RFC | this is the recovery step: cut one key at once on every peer while an admin looks. Led by: the identity maintainers, in a follow-up RFC |
+| 10 A signed, replicated audit record | Planned, follow-up RFC | today each gateway can rewrite its own journal, so after an incident a changed gateway's account of what it did can't be trusted. Led by: the security maintainers, in a follow-up RFC |
+| 10 Key rotation commands | Planned, follow-up RFC | recovery isn't complete without them: a key that cannot be replaced cannot be recovered from. Led by: the identity maintainers, in a follow-up RFC |
+| 10 Two-admin approval | Out of scope | an optional policy, not a layer of R6; a network can be safe without it |
 | 11 Homebrew formula `service do` block agreeing with `ahto service` | PR 5 | the formula owns its plist; `ahto service` refuses when Homebrew owns the service (table above) |
 | 12 Schema safety on upgrade | Out of scope | its own design; the layering argument does not apply (data safety of an upgrade, not trust in a gateway) |
 | 13 Git version in `ahto doctor -o json` | Out of scope | a small separate change; the layering argument does not apply (a diagnostic field, not a check) |
@@ -275,22 +279,27 @@ that replaces.
 
 ### Layers of R6
 
-R6 is met by layers, so no single check has to be perfect. What each covers and what delivers it:
+R6 is met by layers, so no single check has to be perfect. The layers are grouped by phase:
+prevention stops a bad gateway or binary from being trusted, detection notices one that got
+through, recovery cuts it off and replaces what it held. What each covers and what delivers it:
 
-| Layer | Covers | Delivered by |
-| --- | --- | --- |
-| Signed release sums and safe upgrade | a tampered or downgraded binary is not installed by `ahto upgrade` | PR 1 |
-| Developer ID signature, hardened runtime, notarization | Term can pin the Team ID and verify the binary's code signature on disk | PR 2 |
-| Version fields and capabilities | Term knows which build answers and enables only what it allows | PR 3 |
-| Service ownership checks | `ahto service` never takes over or replaces a foreign install | PR 5 |
-| Unix socket with a peer audit token (ask 2) | Term verifies the code signature of the process it talks to, not a pid that can race | follow-up RFC, gateway maintainers |
-| Per-key rate limits and anomaly signals (ask 8) | an unofficial or misbehaving gateway or client is limited and noticed | follow-up RFC, security maintainers |
-| Protected network root key (ask 10) | the key a network trusts is not a plain file on disk | follow-up RFC, identity maintainers |
+| Phase | Layer | Covers | Delivered by |
+| --- | --- | --- | --- |
+| Prevention | Signed release sums and safe upgrade | a tampered or downgraded binary is not installed by `ahto upgrade` | PR 1 |
+| Prevention | Developer ID signature, hardened runtime, notarization | Term can pin the Team ID and verify the binary's code signature on disk | PR 2 |
+| Prevention | Version fields and capabilities | Term knows which build answers and enables only what it allows | PR 3 |
+| Prevention | Service ownership checks | `ahto service` never takes over or replaces a foreign install | PR 5 |
+| Prevention | Unix socket with a peer audit token (ask 2) | Term verifies the code signature of the process it talks to, not a pid that can race | follow-up RFC, gateway maintainers |
+| Prevention | Protected network root key (ask 10) | the key a network trusts is not a plain file on disk | follow-up RFC, identity maintainers |
+| Detection | Per-key rate limits and anomaly signals (ask 8) | an unofficial or misbehaving gateway or client is limited and noticed | follow-up RFC, security maintainers |
+| Detection | Signed, replicated audit record (ask 10) | after an incident, a gateway's account of what it did can be checked against copies it cannot rewrite | follow-up RFC, security maintainers |
+| Recovery | Quarantine a member (ask 10) | one key is cut at once on every peer while an admin looks | follow-up RFC, identity maintainers |
+| Recovery | Key rotation commands (ask 10) | a key that was held by a bad gateway is replaced | follow-up RFC, identity maintainers |
 
 The gap: PRs 1 to 6 cover the binary on disk. Until the Unix socket follow-up, nothing ties the
 code signature to the process that answers on a loopback port, so Term's check of a running
-gateway stays on the weak path (a lookup by pid). The last three layers are not designed
-here.
+gateway stays on the weak path (a lookup by pid). The detection and recovery layers, and the
+last two prevention layers, are not designed here.
 
 ## The later pull requests, in order
 
