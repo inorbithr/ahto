@@ -334,6 +334,7 @@ jobs:
           chmod +x "$bin"
           "$bin" release sign --dir dist --tag "$TAG"
           rm -f "$work/publisher.key" # the check below needs the public half only
+          unset AHTO_PUBLISH_KEY_FILE # it pointed at the file just removed
           # The binary that ships embeds the public key: it must accept what the secret just signed.
           scripts/verify-statement.sh "$bin" dist "$TAG"
           mkdir statement
@@ -404,10 +405,13 @@ jobs:
           # verify-statement.sh says so. This is the case the sign job's own check exists for.
           wrong="$(AHTO_PUBLISH_KEY_FILE="$work/other.key" "$bin" bundle key)"
           AHTO_BUNDLE_KEY="$wrong" AHTO_DIST="$work/wrong" mise exec -- scripts/build.sh
-          if scripts/verify-statement.sh "$work/wrong/ahto" dist "$AHTO_VERSION" 2>"$work/wrong.err"; then
-            echo "::error::a statement signed with another key was accepted"; exit 1
+          rc=0
+          scripts/verify-statement.sh "$work/wrong/ahto" dist "$AHTO_VERSION" 2>"$work/wrong.err" || rc=$?
+          # Exit 1 is the signature refusal (2 is "could not run"); the text has both halves:
+          # ahto's own refusal, and the script's verdict on the pair.
+          if [ "$rc" != 1 ] || ! grep -q 'is not from a key this ahto trusts' "$work/wrong.err" || ! grep -q 'not one pair' "$work/wrong.err"; then
+            echo "::error::the wrong pair was not refused as a wrong pair (exit $rc):"; cat "$work/wrong.err"; exit 1
           fi
-          grep -q 'not one pair' "$work/wrong.err" || { echo "::error::the wrong pair was refused without saying it is a wrong pair"; exit 1; }
 
   publish:
     name: publish
