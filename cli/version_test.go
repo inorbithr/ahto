@@ -81,8 +81,9 @@ func TestVersionJSONSourceBuildDefaults(t *testing.T) {
 	if !strings.HasSuffix(got["build"], " local") {
 		t.Errorf("build = %q, want a local build", got["build"])
 	}
-	if got["installed-by"] != "source" {
-		t.Errorf("installed-by = %q, want source for version test", got["installed-by"])
+	// A CI runner is a container, and the container wins over source.
+	if got["installed-by"] != "source" && got["installed-by"] != "container" {
+		t.Errorf("installed-by = %q, want source (or container) for version test", got["installed-by"])
 	}
 	if got["capabilities"] != strings.Join(buildinfo.Capabilities(), ",") || got["capabilities"] == "" {
 		t.Errorf("capabilities = %q", got["capabilities"])
