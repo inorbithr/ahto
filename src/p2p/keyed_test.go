@@ -7,6 +7,7 @@ import (
 	"net"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -150,17 +151,21 @@ func strangerNode(t *testing.T, rate int) (*Node, string) {
 	return nil, ""
 }
 
-// openStranger dials n raw TCP connections that never speak, holding the ones the node keeps.
-func openStranger(t *testing.T, addr string, n int) (held []net.Conn) {
+// openStranger dials n raw TCP connections that never speak, holding the ones the node keeps (a reset or refused dial holds nothing).
+func openStranger(t *testing.T, addr string, n int) (held []net.Conn, refused int) {
 	t.Helper()
 	for range n {
 		c, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", addr)
+		if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) {
+			refused++
+			continue // a full accept queue under load refuses the stranger before the node sees it: the same outcome as the node's own refusal
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		held = append(held, c)
 	}
-	return held
+	return held, refused
 }
 
 func inboundConns(nd *Node) (n int) {
@@ -176,7 +181,7 @@ func inboundConns(nd *Node) (n int) {
 // most are refused by the rate limit before any handshake work.
 func TestStrangerHandshakeCost(t *testing.T) {
 	nd, addr := strangerNode(t, 5) // burst 10
-	held := openStranger(t, addr, 200)
+	held, dialRefused := openStranger(t, addr, 200)
 	defer func() {
 		for _, c := range held {
 			_ = c.Close()
@@ -188,7 +193,7 @@ func TestStrangerHandshakeCost(t *testing.T) {
 	if got := inboundConns(nd); got > 12 {
 		t.Errorf("%d inbound connections held for one IP, burst 10", got)
 	}
-	refused := 0
+	refused := dialRefused
 	for _, c := range held {
 		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 		if _, err := c.Read(make([]byte, 1)); err != nil && !isTimeout(err) {
@@ -223,13 +228,15 @@ func TestStrangerSoak(t *testing.T) {
 		rounds = 5
 	}
 	for range 3 { // warm up pools and caches
-		for _, c := range openStranger(t, addr, 100) {
+		held, _ := openStranger(t, addr, 100)
+		for _, c := range held {
 			_ = c.Close()
 		}
 	}
 	g0, h0 := settle()
 	for range rounds {
-		for _, c := range openStranger(t, addr, 100) {
+		held, _ := openStranger(t, addr, 100)
+		for _, c := range held {
 			_ = c.Close()
 		}
 	}

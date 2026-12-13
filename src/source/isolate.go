@@ -917,7 +917,13 @@ func (p *workerProc) settle() {
 // stopped it.
 func (p *workerProc) noAnswer() error {
 	msg := exitMessage(p.cmd.ProcessState, p.waited, p.caps, p.tail.sawOutOfMemory())
-	p.s.logger.Warn().Str("cause", msg).Str("stderr", p.tail.String()).Msg("source: a query worker ended without an answer")
+	// The worker's own end: its exit code (-1 when a signal ended it) and the state text
+	// ("exit status 2", "signal: killed"), so a worker that exited with a code is named (issue 1334).
+	ev := p.s.logger.Warn().Str("cause", msg).Str("stderr", p.tail.String())
+	if ps := p.cmd.ProcessState; ps != nil {
+		ev = ev.Int("exit_code", ps.ExitCode()).Str("state", ps.String())
+	}
+	ev.Msg("source: a query worker ended without an answer")
 	return grpcstatus.Error(codes.ResourceExhausted, msg)
 }
 
@@ -1056,6 +1062,7 @@ func runWorker(in io.Reader, out io.Writer) error {
 			fo.watch = newCapWatch(req.Parent, func(reason string) {
 				fo.mustRetire.Store(true)
 				_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, reason))
+				exitNote(1, reason) // the parent logs this tail
 				os.Exit(1)
 			})
 		}

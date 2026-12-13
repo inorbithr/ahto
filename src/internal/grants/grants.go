@@ -9,7 +9,7 @@ import (
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 )
 
-// The bits of a grant's role set (p2p.RoleSet is a uint32). 6 to 15 are kept for ahto's later
+// The bits of a grant's role set (p2p.RoleSet is a uint32). 7 to 15 are kept for ahto's later
 // grants and 16 to 31 for a network's own method table.
 const (
 	Admin        uint32 = 1 << 0 // network.admin: may call everything; the log keeps one live admin
@@ -18,6 +18,7 @@ const (
 	SourceWrite  uint32 = 1 << 3 // source.write: adding and syncing repositories, functions, feeds
 	RunsDispatch uint32 = 1 << 4 // runs.dispatch: starting an agent run, and reading its own runs
 	NetworkRead  uint32 = 1 << 5 // network.read: the four listing calls of P2PService (networks, self, peers, members)
+	PhoneLink    uint32 = 1 << 6 // phone.link: the five calls of PhoneLinkService
 )
 
 // Row is one need. Bit is the grant's bit in the log, 0 for a need that is not a grant
@@ -36,6 +37,7 @@ var Table = []Row{
 	{"network.admin", Admin, optionsv1.Need_NEED_ADMIN, false},
 	{"read", Read, optionsv1.Need_NEED_READ, false},
 	{"network.read", NetworkRead, optionsv1.Need_NEED_NETWORK_READ, false},
+	{"phone.link", PhoneLink, optionsv1.Need_NEED_PHONE_LINK, true},
 	{"tasks.write", TasksWrite, optionsv1.Need_NEED_TASKS_WRITE, true},
 	{"source.write", SourceWrite, optionsv1.Need_NEED_SOURCE_WRITE, true},
 	{"runs.dispatch", RunsDispatch, optionsv1.Need_NEED_RUNS_DISPATCH, true},

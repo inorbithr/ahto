@@ -33,7 +33,7 @@ service PhoneLinkService {
   // RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
   // network this node does not run; FAILED_PRECONDITION for a seq that is not newer.
   rpc PublishItems(PublishItemsRequest) returns (PublishItemsResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
     option (google.api.http) = {
       post: "/v1/phone/networks/{network}/items"
       body: "*"
@@ -49,14 +49,14 @@ service PhoneLinkService {
   rpc WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse) {
     option (ahto.options.v1.long_lived) = true;
     option (ahto.base.v1.tool) = {read_only: false};
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
     option (google.api.http) = {get: "/v1/phone/networks/{network}/link/watch"};
   }
   // Answers a detail request: sends the detail (at most 64 KiB) to the phone that asked, or
   // tells it the item cannot be shown. Errors: INVALID_ARGUMENT for an unknown request id or
   // neither detail nor refused; RESOURCE_EXHAUSTED for a detail over 64 KiB.
   rpc PublishDetail(PublishDetailRequest) returns (PublishDetailResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
     option (google.api.http) = {
       post: "/v1/phone/networks/{network}/details"
       body: "*"
@@ -67,7 +67,7 @@ service PhoneLinkService {
   // result is information for the phone only: the app's own state is the truth. Errors:
   // INVALID_ARGUMENT for an unknown answer or a status that is not set.
   rpc ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
     option (google.api.http) = {
       post: "/v1/phone/networks/{network}/answers:resolve"
       body: "*"
@@ -75,7 +75,7 @@ service PhoneLinkService {
   }
   // Lists the phones connected to the phone link now. No side effects.
   rpc ListPhones(ListPhonesRequest) returns (ListPhonesResponse) {
-    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/phone/networks/{network}/phones"};
   }
@@ -170,6 +170,9 @@ message AnswerReceived {
   google.protobuf.Timestamp received = 3;
   // True when it came over a relayed connection.
   bool relayed = 4;
+  // The answer's id, as the gateway scanned it from the frame: pass it to ResolveAnswer for an
+  // answer the app cannot decode.
+  string answer_id = 5;
 }
 
 // PhonePeerChanged says a phone connected or went away.
