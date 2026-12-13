@@ -11,7 +11,7 @@ import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
-import { lakeContext, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
+import { lakeContext, mergedAuthors, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar, KeyHint, Seg, useDebounced, useHashQuery, useMedia } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
@@ -119,7 +119,7 @@ export function useSearch(text: string, scope: SearchScope) {
   const repoPeople = useLoad(
     () =>
       here?.commit
-        ? listAuthors(here.repo, here.commit).then((r) => mergePeople(peopleFrom(r)), (e: unknown) => (unserved(e) ? null : Promise.reject(e)))
+        ? listAuthors(here.repo, here.commit).then(mergedAuthors, (e: unknown) => (unserved(e) ? null : Promise.reject(e)))
         : Promise.resolve(null),
     `${here?.repo}\u0000${here?.commit}\u0000people`,
   );
