@@ -87,7 +87,7 @@ func TestUpgradeCheckPrintsLatest(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","published_at":"2026-12-01T12:00:00Z","assets":[{"name":"` + name + `"}]}`))
 	}))
 	defer srv.Close()
-	res, err := runUpgrade(t.Context(), upgrade.Client{API: srv.URL}, t.TempDir(), "v0.1.9", "/bin/ahto", runtime.GOOS, runtime.GOARCH, "", "", true, false)
+	res, err := runUpgrade(t.Context(), upgrade.Client{API: srv.URL}, t.TempDir(), "v0.1.9", "/bin/ahto", runtime.GOOS, runtime.GOARCH, upgradeOpts{Check: true})
 	if err != nil {
 		t.Fatal(err)
 	}

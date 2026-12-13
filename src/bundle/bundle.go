@@ -13,7 +13,6 @@ package bundle
 
 import (
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/sign"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
@@ -147,22 +147,20 @@ func Build(dir string, lm lake.Manifest, meta Meta) (Manifest, error) {
 // Encode is the bytes of the manifest as published and signed.
 func (m Manifest) Encode() ([]byte, error) { return json.MarshalIndent(m, "", " ") }
 
-// sigFile is the content of a .sig file.
-type sigFile struct {
-	V     int    `json:"v"`
-	Alg   string `json:"alg"`
-	KeyID string `json:"key_id"`
-	Sig   string `json:"sig"`
+// KeyID names a public key in a signature: the first 8 bytes of its sha256, hex.
+func KeyID(pub ed25519.PublicKey) string { return sign.KeyID(pub) }
+
+// ParseRevoked and Unrevoked are the one revoked-key list of src/internal/sign, for the cli.
+func ParseRevoked(list string) ([]string, error) { return sign.ParseRevoked(list) }
+
+// Unrevoked is keys without the ones on the revoked list.
+func Unrevoked(keys []ed25519.PublicKey, revoked []string) []ed25519.PublicKey {
+	return sign.Unrevoked(keys, revoked)
 }
 
-// KeyID names a public key in a signature: the first 8 bytes of its sha256, hex.
-func KeyID(pub ed25519.PublicKey) string { return digest.Hex(8, pub) }
-
-// Sign is the .sig file for body under a domain: ed25519 over domain then body.
+// Sign is the .sig file for body under a domain (src/internal/sign, the one signer).
 func Sign(priv ed25519.PrivateKey, domain string, body []byte) ([]byte, error) {
-	sig := ed25519.Sign(priv, append([]byte(domain), body...))
-	pub, _ := priv.Public().(ed25519.PublicKey)
-	return json.Marshal(sigFile{V: 1, Alg: "ed25519", KeyID: KeyID(pub), Sig: base64.StdEncoding.EncodeToString(sig)})
+	return sign.Sign(priv, domain, body)
 }
 
 // ErrBadSignature is returned by Verify for a signature that does not check against any key.
@@ -171,21 +169,14 @@ var ErrBadSignature = errors.New("bundle: the signature does not match the docum
 // Verify checks a .sig file for body against the trusted keys. A reader holds the keys; the
 // bucket does not.
 func Verify(trusted []ed25519.PublicKey, domain string, body, sig []byte) error {
-	var s sigFile
-	if err := json.Unmarshal(sig, &s); err != nil || s.V != 1 || s.Alg != "ed25519" {
+	switch err := sign.Verify(trusted, domain, body, sig); {
+	case err == nil:
+		return nil
+	case errors.Is(err, sign.ErrBad):
+		return ErrBadSignature
+	default:
 		return errors.New("bundle: unreadable signature file")
 	}
-	raw, err := base64.StdEncoding.DecodeString(s.Sig)
-	if err != nil {
-		return errors.New("bundle: unreadable signature file")
-	}
-	msg := append([]byte(domain), body...)
-	for _, k := range trusted {
-		if KeyID(k) == s.KeyID && ed25519.Verify(k, msg, raw) {
-			return nil
-		}
-	}
-	return ErrBadSignature
 }
 
 // Prefix cleans a bucket prefix: no leading or trailing slash, no dot segments.
@@ -222,11 +213,11 @@ func SignLatest(priv ed25519.PrivateKey, l Latest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var s sigFile
-	if err := json.Unmarshal(raw, &s); err != nil {
+	alg, id, b64, err := sign.Envelope(raw)
+	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(signedLatest{V: 1, Payload: payload, Alg: s.Alg, KeyID: s.KeyID, Sig: s.Sig})
+	return json.Marshal(signedLatest{V: 1, Payload: payload, Alg: alg, KeyID: id, Sig: b64})
 }
 
 // VerifyLatest checks latest.json against the trusted keys and returns the pointer.
@@ -235,7 +226,7 @@ func VerifyLatest(trusted []ed25519.PublicKey, data []byte) (Latest, error) {
 	if err := json.Unmarshal(data, &s); err != nil || s.V != 1 {
 		return Latest{}, errors.New("bundle: unreadable latest.json")
 	}
-	sig, _ := json.Marshal(sigFile{V: 1, Alg: s.Alg, KeyID: s.KeyID, Sig: s.Sig})
+	sig, _ := sign.FromEnvelope(s.Alg, s.KeyID, s.Sig)
 	if err := Verify(trusted, DomainLatest, s.Payload, sig); err != nil {
 		return Latest{}, err
 	}

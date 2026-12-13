@@ -116,10 +116,17 @@ Pre-release tags (`v0.2.2-rc.1`) do not reach apt: `stable` only ever serves a f
 | Docker | `version` of the image you run (below) | pull, then recreate the container (below) | run a tagged image, such as `:0.2.0` |
 | From source | `ahto version` | `git pull && mise run build` | `git checkout <tag>`, then `mise run build` |
 
-**One-line install.** `ahto upgrade` downloads the newest release for your system, checks it
-against the release's `SHA256SUMS`, runs it once and moves it over the old binary; it never uses
-sudo. `ahto upgrade --check` only looks. `--version v0.2.0` installs that release, newer or older,
-so it is also the way back one version. The one-line install script takes `--version` too.
+**One-line install.** `ahto upgrade` downloads the newest release for your system and checks the
+release's signed statement (`RELEASE.txt`, signed with the publisher key that is built into your
+ahto), then `SHA256SUMS`, the archive and the binary inside it, runs it once and moves it over the
+old binary; it never uses sudo. Releases up to v0.2.4 carry no statement, so `ahto upgrade` does
+not install them (it says so); the one-line install script does. `ahto upgrade --check` only looks.
+It keeps the old binary as `ahto.previous`: `ahto upgrade --rollback` puts it back after checking
+the statement it was installed under. A release older than your ahto is refused;
+`--version v0.2.0 --allow-downgrade` installs it on purpose. `ahto upgrade --verify-only --from
+<folder>` checks a copy of the release files and installs nothing. The one-line install script
+takes `--version` too, and does not check the signature (the first install is TLS and GitHub; run
+`gh attestation verify` or `ahto upgrade --verify-only` to check it by hand).
 
 **Homebrew** (tap `inorbithr/tap`). Update Homebrew's list of formulae first, or `brew upgrade`
 does not know the new release exists:
