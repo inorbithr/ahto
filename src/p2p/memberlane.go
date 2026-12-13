@@ -66,9 +66,9 @@ type memberLane struct {
 	// allowed, when set, is asked under mu before an address or a member is added, so a prune
 	// that ran between the caller's check and the lock is not undone. Nil allows everyone.
 	allowed func(peer.ID) bool
-	mu  sync.Mutex
-	at  map[netip.Prefix]*laneEntry
-	now uint64 // a counter, not a clock: it orders sightings
+	mu      sync.Mutex
+	at      map[netip.Prefix]*laneEntry
+	now     uint64 // a counter, not a clock: it orders sightings
 }
 
 // laneEntry is one source address: when a member was last seen on it and which members.
