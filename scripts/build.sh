@@ -67,11 +67,12 @@ if commit="$(git rev-parse HEAD 2>/dev/null)" && [ -n "$commit" ]; then
 	ldflags="${ldflags} -X ${bi}.commit=${commit}"
 fi
 # The publisher key `ahto bundle fetch` trusts with no argument (atlas/rfc/0044). Release
-# builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half); it is empty otherwise.
+# builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half; two keys separated by a comma
+# while one is being replaced); it is empty otherwise. The same key verifies release statements.
 if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
 	# ed25519: then base64 only: the value goes into -ldflags, so no space or flag may pass.
 	case "$AHTO_BUNDLE_KEY" in
-	*[!A-Za-z0-9+/=:]* | ed25519:) bad=1 ;;
+	*[!A-Za-z0-9+/=:,]* | ed25519:) bad=1 ;;
 	ed25519:?*) bad=0 ;;
 	*) bad=1 ;;
 	esac
@@ -80,6 +81,18 @@ if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
 		exit 1
 	fi
 	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.publisherKey=${AHTO_BUNDLE_KEY}"
+fi
+# The floor of `ahto upgrade` (RFC 0054): the commit time of this build, UTC. A release
+# statement issued before it is older than this binary and is refused as a replay. Empty
+# outside a git checkout (a deploy copy). A build that carries a key (AHTO_BUNDLE_KEY) must
+# have a floor, or it would accept any old signed release: it stops here instead.
+floor="$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd 2>/dev/null || true)"
+if [ -n "${AHTO_BUNDLE_KEY:-}" ] && [ -z "$floor" ]; then
+	echo "AHTO_BUNDLE_KEY is set but there is no git history to date this build by; ahto upgrade would have no replay floor. Build from a git checkout." >&2
+	exit 1
+fi
+if [ -n "$floor" ]; then
+	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.buildFloor=${floor}"
 fi
 
 host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"

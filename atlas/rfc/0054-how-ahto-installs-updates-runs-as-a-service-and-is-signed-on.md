@@ -556,4 +556,29 @@ Pending the maintainer's review. Nothing here is built.
 - 2026-12-13: revised after review: a signed statement with tag, channel and issued-at; one place
   for the first signature check; rollback verification; a revoked-key path; a release signature
   prefix; and the notes on service, PATH, version fields, folding scope and PR order.
+<<<<<<< HEAD
 - 2026-12-13: PR 3 built (draft): `src/buildinfo` is the one place a binary's build data is read; `ahto version -o json` appends `channel`, `installed-by`, `build`, `signer`, `api-level` and `capabilities` after the old seven entries, and `GetInfo` fields 25 to 30 carry them (`buf breaking` passes). The range rule is in `docs/commands.md#ahto-version`. `capabilities` lists only what exists today (`upgrade`, `version-fields`); `service`, `upgrade-channels` and `path-install` are appended by their own PRs. Folded: `base.VCS`, the commit read in `base/update.go` and the cgo read in `cli/version.go` now come from `src/buildinfo`. The service label does not appear yet (PR 5 uses `hr.inorbit.ahto.gateway`, RFC 0055).
+||||||| 2bbf3d51
+=======
+- 2026-12-13: PR 1 built (branch `feat/signed-release`): `ahto release sign` and a `sign` job in
+  `release.yml` (the `release` environment, the existing `AHTO_PUBLISH_KEY`, prefix
+  `ahto/release/v1`, one signer in `src/internal/sign` shared with the bundles); `ahto upgrade`
+  verifies prefix, key, revoked list, tag, channel, issued-at (floor = commit time of the build,
+  90-day window for the newest), sums hash, archive sum and the unpacked binary twice, keeps
+  `ahto.previous` with its statement, refuses a downgrade without `--allow-downgrade`, and adds
+  `--rollback`, `--verify-only`, `--verify-with <ahto>`; the leaked-key runbook is in
+  CREDENTIALS.md. Decided where the RFC was silent: a release without `RELEASE.txt` (v0.2.4 and
+  older) is refused with a message, `--force` does not bypass the signature; a build without a
+  compiled key cannot upgrade; `get.sh --verify-with` stays in PR 6. Benchmark in the PR body
+  (about +60 ms on a 50 MB archive, loopback). Not proven live: a real signed release.
+- 2026-12-13: PR 1 review round 2 (supervisor read of #1648). `ahto upgrade --rollback` is refused
+  beside `--verify-only`, `--check`, `--version`, `--from` and `--verify-with`; a build with a key
+  but no replay floor fails in `scripts/build.sh`, and a build that has none refuses a release
+  unless `--allow-downgrade` is given; the one revoked list (`src/internal/sign`, ids lower-cased
+  and checked as 16 hex characters) now applies to crawl bundles as well as releases, and the
+  leaked-key runbook says one thing (a leaked key is never trusted, even for one release; the
+  two-key overlap is for a planned change only); the old binary is kept before the last hash and
+  the move, and restored if the move fails; `sign.Verify` refuses a domain without a final
+  newline; the no-statement message no longer sends people to `get.sh`, which checks only the
+  checksum until PR 6; a throwaway-key rehearsal of the signing runs in `workflow_dispatch`.
+>>>>>>> origin/main
