@@ -3,7 +3,8 @@
 // the table's arithmetic lives in row-window.ts and is tested here; the browser run is in the pull request.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probesMatching, type Probe } from "../src/debug.ts";
+import { hitsMatching, hitText, probesMatching, rowsMatching, type LogRecord, type Probe } from "../src/debug.ts";
+
 import { bandOf } from "../src/file-windows.ts";
 import { ariaRowCount, ariaRowIndex, drawnRuns, FLAT, OVER, OVER_STEP, pageOf, rowKey } from "../src/row-window.ts";
 
@@ -79,4 +80,41 @@ test("a match far down the list is in the filtered rows, so it is drawn", () => 
 
 test("a field cannot be matched across its edge", () => {
   assert.equal(probesMatching([probe({ service: "ab", version: "cd" })], "abcd").length, 0);
+});
+
+// The hit list's box (hitsMatching, hitText in src/debug.ts): the same matcher, over the fields a hit row shows.
+const hit = (i: number, o: Partial<LogRecord> = {}): LogRecord =>
+  ({ time: `2026-12-12T10:${String(Math.floor(i / 60) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`, service: "svc", severity: "INFO", body: `got value ${i}`, trace_id: i % 2 ? "" : `ab${String(i).padStart(6, "0")}ffffffffffffffffffffffff`, span_id: "s", probe_id: "p0", attributes: [{ key: "var.name", value: `item-${i}` }, { key: "var.opts", value: `{"id":${i}}` }, { key: "attr.other", value: "hidden" }], ...o }) as LogRecord;
+const hits = Array.from({ length: 500 }, (_, i) => hit(i));
+const text = (snapshot: boolean) => (h: LogRecord, i: number) => hitText(h, i, snapshot, ["name"], snapshot ? [["len(name)", "6"]] : []);
+
+test("the hit filter matches the number, time, trace, shown values, log line and watch answers, in any case", () => {
+  assert.deepEqual(hitsMatching(hits, "ITEM-480", text(true)).map((r) => r.i), [480]);
+  assert.deepEqual(hitsMatching(hits, "T10:01:00", text(true)).map((r) => r.i), [60]);
+  assert.deepEqual(hitsMatching(hits, "ab000010", text(true)).map((r) => r.i), [10]);
+  assert.equal(hitsMatching(hits, "len(name) 6", text(true)).length, 500);
+  assert.deepEqual(hitsMatching(hits, "GOT VALUE 321", text(false)).map((r) => r.i), [321]);
+});
+
+test("a hit filter keeps each hit's place, so a row still picks its own number", () => {
+  const rows = hitsMatching(hits, "item-48", text(true));
+  assert.deepEqual(rows.map((r) => r.i + 1), [49, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490]);
+  assert.equal(rows[1].h, hits[480]);
+});
+
+test("a hit row text leaves out what the row does not show: other attributes and values past the shown columns", () => {
+  assert.equal(hitsMatching(hits, "hidden", text(true)).length, 0);
+  assert.equal(hitsMatching(hits, '"id":7', text(true)).length, 0); // opts is not a shown column
+  assert.equal(hitsMatching(hits, "got value", text(true)).length, 0); // a snapshot row shows no log line
+});
+
+test("a blank hit query is every hit, and a match far down is drawn", () => {
+  assert.equal(hitsMatching(hits, "  ", text(true)).length, 500);
+  const rows = hitsMatching(hits, "item-499", text(true));
+  assert.deepEqual(drawnRuns(rows.length, first, 0, -1), [[1, 1]]);
+});
+
+test("rowsMatching is the one matcher: probesMatching and hitsMatching are made of it", () => {
+  assert.deepEqual(rowsMatching(["Ab", "cd"], "B", (r) => r), ["Ab"]);
+  assert.deepEqual(rowsMatching(["Ab", "cd"], "", (r) => r), ["Ab", "cd"]);
 });
