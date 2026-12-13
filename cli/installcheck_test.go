@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,9 @@ func ahtoStub(t *testing.T, dir, version string) {
 }
 
 func TestCheckOnPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixtures are shell scripts named ahto, not ahto.exe")
+	}
 	root := t.TempDir()
 	ahtoStub(t, filepath.Join(root, "dev"), "v0.2.2-36-gabc1234-dirty")
 	ahtoStub(t, filepath.Join(root, "brew"), "v0.2.0")
