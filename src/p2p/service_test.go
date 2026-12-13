@@ -230,3 +230,39 @@ func TestServerListMembers(t *testing.T) {
 		t.Errorf("an empty network: %v", err)
 	}
 }
+
+// GetSelf and ListNetworks say whether this node is a live member of the log and whether it
+// holds the CA key, so a client tells a founder (holds the key, no entry names it) from a node
+// waiting to be admitted (neither) and from a member (issue #1583).
+func TestSelfSaysMemberAndCAKey(t *testing.T) {
+	r := newPairRig(t)
+	for name, c := range map[string]struct {
+		nd         *Node
+		ca, member bool
+	}{"founder": {r.admin, true, false}, "waiting": {r.joiner, false, false}} {
+		got, err := NewServer([]*Node{c.nd}, nil).GetSelf(t.Context(), &p2pv1.GetSelfRequest{Network: "acme"})
+		if err != nil || got.GetHoldsCaKey() != c.ca || got.GetIsMember() != c.member {
+			t.Errorf("%s: GetSelf holds_ca_key=%v is_member=%v, want %v %v (%v)", name, got.GetHoldsCaKey(), got.GetIsMember(), c.ca, c.member, err)
+		}
+		list, err := NewServer([]*Node{c.nd}, nil).ListNetworks(t.Context(), &p2pv1.ListNetworksRequest{})
+		if err != nil || len(list.GetNetworks()) != 1 || list.GetNetworks()[0].GetHoldsCaKey() != c.ca || list.GetNetworks()[0].GetIsMember() != c.member {
+			t.Errorf("%s: ListNetworks %v %v", name, list, err)
+		}
+	}
+	// The log decides membership: admitted is live, revoked is not.
+	key, _, l := testMeshCA(t)
+	id := randomID(t)
+	if l.liveMember(id, time.Now()) {
+		t.Error("a peer no entry names is a member")
+	}
+	admit(t, l, key, id, "m")
+	if !l.liveMember(id, time.Now()) {
+		t.Error("an admitted peer is not a member")
+	}
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if l.liveMember(id, time.Now()) || (*Log)(nil).liveMember(id, time.Now()) {
+		t.Error("a revoked peer or a missing log is a member")
+	}
+}

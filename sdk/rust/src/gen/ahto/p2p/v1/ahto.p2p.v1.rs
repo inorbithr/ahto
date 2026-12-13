@@ -52,6 +52,12 @@ pub struct Network {
     /// for a running network.
     #[prost(bool, tag="11")]
     pub restart_required: bool,
+    /// Whether this node is a live member in the log (GetSelfResponse.is_member). False for a network no node runs.
+    #[prost(bool, tag="12")]
+    pub is_member: bool,
+    /// Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
+    #[prost(bool, tag="13")]
+    pub holds_ca_key: bool,
 }
 /// Share is one entry of a network's share list.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -104,6 +110,13 @@ pub struct GetSelfResponse {
     /// this node's network cannot dial it. Set announce to an address they can reach.
     #[prost(bool, tag="10")]
     pub private_only: bool,
+    /// Whether this node is a live member in the network's membership log: admitted, not
+    /// revoked, not expired. False for a founder that no entry names, and for a node waiting to be admitted.
+    #[prost(bool, tag="11")]
+    pub is_member: bool,
+    /// Whether this node holds the network's CA key, so it founds the network and serves join.
+    #[prost(bool, tag="12")]
+    pub holds_ca_key: bool,
 }
 /// Bootstrap is one bootstrap peer of a network.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

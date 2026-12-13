@@ -117,6 +117,8 @@ type Status struct {
 	Admission    string // list or members: the network's effective admission
 	CA           string // the CA public key, "" for a network without one
 	Members      int    // live members in the log: admitted, not revoked, not expired
+	Member       bool   // this node is a live member in the log (a founder no entry names is not)
+	HoldsCA      bool   // this node keeps the CA key file
 }
 
 // PeerInfo is one connected peer.
@@ -890,6 +892,8 @@ func (nd *Node) Self() Status {
 		Admission:    nd.n.Admit(),
 		CA:           nd.ca(),
 		Members:      nd.log.live(time.Now()),
+		Member:       nd.log.liveMember(nd.h.ID(), time.Now()),
+		HoldsCA:      nd.admin,
 	}
 }
 

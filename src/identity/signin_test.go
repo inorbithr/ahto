@@ -216,6 +216,16 @@ func TestSignInNoGenesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
+	// /readyz reads NotReady: no genesis is not ready, a founded network and identity off are (issue #1583).
+	if !strings.Contains(svc.NotReady(), "genesis") {
+		t.Errorf("a member with no genesis is ready: %q", svc.NotReady())
+	}
+	if r := newFixture(t).svc.NotReady(); r != "" {
+		t.Errorf("a founded network is not ready: %q", r)
+	}
+	if off, err := New(t.TempDir(), nil, nil); err != nil || off.NotReady() != "" {
+		t.Errorf("identity off is not ready: %v %v", off, err)
+	}
 	_, err = svc.CreateSignInChallenge(t.Context(), &identityv1.CreateSignInChallengeRequest{})
 	code(t, err, codes.NotFound)
 	if !strings.Contains(err.Error(), "ahto p2p ca init") {

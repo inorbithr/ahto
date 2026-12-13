@@ -185,6 +185,16 @@ func (s *Service) Fingerprint() (string, error) {
 	return fp, nil
 }
 
+// NotReady says why owner sign-in cannot work yet, "" when it can: with identity on, a log
+// with no genesis entry has no fingerprint for a challenge to name (ErrNoGenesis). /readyz
+// reports it, so a client that waits for readiness finds sign-in working. Identity off is ready.
+func (s *Service) NotReady() string {
+	if !s.on() || s.log.Fingerprint() != "" {
+		return ""
+	}
+	return "the authority has no genesis yet"
+}
+
 // SignKeyChallenge is the key proof of a sign-in challenge: k signs
 // SHA-256(SignText(fingerprint, nonce, origin, audience)) through p2p.SignDomain, and the
 // credential id is k's log key in hex. `ahto ui` proves the node key this way for a

@@ -503,3 +503,25 @@ func TestNewWithKeyRefusesOtherTypes(t *testing.T) {
 		}
 	}
 }
+
+// FreeListen picks ports no network of the settings listens on, and one network may share
+// p2p.listen while a second must set its own (issue #1583).
+func TestFreeListenAndSharedListen(t *testing.T) {
+	s := Settings{Networks: []Network{{ID: "a"}, {ID: "b", Listen: []string{"/ip4/0.0.0.0/tcp/4301"}}}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Errorf("one network on p2p.listen and one on its own: %v", err)
+	}
+	s.Networks = append(s.Networks, Network{ID: "c"})
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "its own listen") {
+		t.Errorf("two networks on p2p.listen: %v", err)
+	}
+	both, err := s.FreeListen(false)
+	if err != nil || len(both) != 2 || !strings.Contains(both[0], "/udp/") || !strings.Contains(both[1], "/tcp/") {
+		t.Errorf("FreeListen: %v %v", both, err)
+	}
+	tcp, err := s.FreeListen(true)
+	if err != nil || len(tcp) != 1 || !strings.Contains(tcp[0], "/tcp/") || len(TCPOnly(both)) != 1 {
+		t.Errorf("FreeListen tcp only: %v %v", tcp, err)
+	}
+}

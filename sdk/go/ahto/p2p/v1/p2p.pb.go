@@ -205,8 +205,12 @@ type Network struct {
 	// restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
 	// for a running network.
 	RestartRequired bool `protobuf:"varint,11,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Whether this node is a live member in the log (GetSelfResponse.is_member). False for a network no node runs.
+	IsMember bool `protobuf:"varint,12,opt,name=is_member,json=isMember,proto3" json:"is_member,omitempty"`
+	// Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
+	HoldsCaKey    bool `protobuf:"varint,13,opt,name=holds_ca_key,json=holdsCaKey,proto3" json:"holds_ca_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Network) Reset() {
@@ -312,6 +316,20 @@ func (x *Network) GetShares() []*Share {
 func (x *Network) GetRestartRequired() bool {
 	if x != nil {
 		return x.RestartRequired
+	}
+	return false
+}
+
+func (x *Network) GetIsMember() bool {
+	if x != nil {
+		return x.IsMember
+	}
+	return false
+}
+
+func (x *Network) GetHoldsCaKey() bool {
+	if x != nil {
+		return x.HoldsCaKey
 	}
 	return false
 }
@@ -440,7 +458,12 @@ type GetSelfResponse struct {
 	LogEntries uint64 `protobuf:"varint,9,opt,name=log_entries,json=logEntries,proto3" json:"log_entries,omitempty"`
 	// Whether every address in addrs is private, loopback or link-local, so a peer outside
 	// this node's network cannot dial it. Set announce to an address they can reach.
-	PrivateOnly   bool `protobuf:"varint,10,opt,name=private_only,json=privateOnly,proto3" json:"private_only,omitempty"`
+	PrivateOnly bool `protobuf:"varint,10,opt,name=private_only,json=privateOnly,proto3" json:"private_only,omitempty"`
+	// Whether this node is a live member in the network's membership log: admitted, not
+	// revoked, not expired. False for a founder that no entry names, and for a node waiting to be admitted.
+	IsMember bool `protobuf:"varint,11,opt,name=is_member,json=isMember,proto3" json:"is_member,omitempty"`
+	// Whether this node holds the network's CA key, so it founds the network and serves join.
+	HoldsCaKey    bool `protobuf:"varint,12,opt,name=holds_ca_key,json=holdsCaKey,proto3" json:"holds_ca_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -541,6 +564,20 @@ func (x *GetSelfResponse) GetLogEntries() uint64 {
 func (x *GetSelfResponse) GetPrivateOnly() bool {
 	if x != nil {
 		return x.PrivateOnly
+	}
+	return false
+}
+
+func (x *GetSelfResponse) GetIsMember() bool {
+	if x != nil {
+		return x.IsMember
+	}
+	return false
+}
+
+func (x *GetSelfResponse) GetHoldsCaKey() bool {
+	if x != nil {
+		return x.HoldsCaKey
 	}
 	return false
 }
@@ -2770,7 +2807,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x15ahto/p2p/v1/p2p.proto\x12\vahto.p2p.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n" +
 	"\x13ListNetworksRequest\"H\n" +
 	"\x14ListNetworksResponse\x120\n" +
-	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\xc9\x02\n" +
+	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\x88\x03\n" +
 	"\aNetwork\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
 	"\tadmission\x18\x02 \x01(\tR\tadmission\x12\x0e\n" +
@@ -2783,12 +2820,15 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\tconnected\x18\t \x01(\rR\tconnected\x12*\n" +
 	"\x06shares\x18\n" +
 	" \x03(\v2\x12.ahto.p2p.v1.ShareR\x06shares\x12)\n" +
-	"\x10restart_required\x18\v \x01(\bR\x0frestartRequired\"3\n" +
+	"\x10restart_required\x18\v \x01(\bR\x0frestartRequired\x12\x1b\n" +
+	"\tis_member\x18\f \x01(\bR\bisMember\x12 \n" +
+	"\fholds_ca_key\x18\r \x01(\bR\n" +
+	"holdsCaKey\"3\n" +
 	"\x05Share\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06access\x18\x02 \x01(\tR\x06access\"*\n" +
 	"\x0eGetSelfRequest\x12\x18\n" +
-	"\anetwork\x18\x01 \x01(\tR\anetwork\"\xbe\x02\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\"\xfd\x02\n" +
 	"\x0fGetSelfResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
@@ -2801,7 +2841,10 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\vlog_entries\x18\t \x01(\x04R\n" +
 	"logEntries\x12!\n" +
 	"\fprivate_only\x18\n" +
-	" \x01(\bR\vprivateOnly\"B\n" +
+	" \x01(\bR\vprivateOnly\x12\x1b\n" +
+	"\tis_member\x18\v \x01(\bR\bisMember\x12 \n" +
+	"\fholds_ca_key\x18\f \x01(\bR\n" +
+	"holdsCaKey\"B\n" +
 	"\tBootstrap\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x1c\n" +
 	"\tconnected\x18\x02 \x01(\bR\tconnected\",\n" +
