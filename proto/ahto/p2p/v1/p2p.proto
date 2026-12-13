@@ -734,7 +734,9 @@ enum JoinState {
   JOIN_STATE_PENDING = 1;
   // This node's log names it as a live member.
   JOIN_STATE_ADMITTED = 2;
-  // The admin's log names it revoked: the admin turned it down.
+  // The admin's log names it revoked: the admin turned it down. The admin cannot tell a
+  // decline from an older revoke or expiry of the same peer, so a formerly revoked or
+  // expired member that announces again reads declined at once.
   JOIN_STATE_DECLINED = 3;
   // The admin no longer lists it and the invite is over.
   JOIN_STATE_EXPIRED = 4;

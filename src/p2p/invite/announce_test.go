@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -95,8 +96,14 @@ func newAnnounceFixture(t testing.TB) *announceFixture {
 // pairing gate the way CreateInvite does.
 func (f *announceFixture) invite(t testing.TB, ttl time.Duration, live bool) string {
 	t.Helper()
+	return f.inviteVia(t, ttl, live, nil)
+}
+
+// inviteVia is invite with dead bootstrap addresses ahead of the admin's real one.
+func (f *announceFixture) inviteVia(t testing.TB, ttl time.Duration, live bool, dead []string) string {
+	t.Helper()
 	inv := invite.Invite{V: invite.Version, ID: p2p.NewInviteID(), Network: "acme", Genesis: f.log.Since(0)[0],
-		Bootstrap: []string{f.admin.Host().Addrs()[0].String() + "/p2p/" + f.admin.ID().String()},
+		Bootstrap: append(dead, f.admin.Host().Addrs()[0].String()+"/p2p/"+f.admin.ID().String()),
 		Expires:   time.Now().UTC().Add(ttl).Truncate(time.Second)}
 	msg, _ := inv.Signed()
 	inv.Sig, _ = f.ckey.Sign(msg)
@@ -258,6 +265,46 @@ func TestAnnounceJoinNotRunningAndUnreachable(t *testing.T) {
 	_ = f.admin.Close()
 	_, err = f.announce(text)
 	wantReason(t, "admin gone", err, codes.Unavailable, p2p.ReasonAdminUnreachable)
+}
+
+// An invite lists at most four addresses to try: a real admin behind four dead ones is not
+// reached, so a hostile invite cannot make the call dial for minutes.
+func TestAnnounceJoinTriesFourAddresses(t *testing.T) {
+	f := newAnnounceFixture(t)
+	var dead []string
+	for range 4 {
+		k, _, err := crypto.GenerateEd25519Key(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := peer.IDFromPrivateKey(k)
+		dead = append(dead, "/ip4/127.0.0.1/tcp/1/p2p/"+id.String())
+	}
+	_, err := f.announce(f.inviteVia(t, time.Hour, true, dead))
+	wantReason(t, "admin fifth", err, codes.Unavailable, p2p.ReasonAdminUnreachable)
+	if _, err := f.announce(f.inviteVia(t, time.Hour, true, dead[:3])); err != nil {
+		t.Errorf("admin fourth: %v", err)
+	}
+}
+
+// A status poll has its own admin cell: it does not spend the announce of the same peer, so a
+// re-announce right after a status ask is not join_rate_limited.
+func TestStatusQueryDoesNotSpendAnnounce(t *testing.T) {
+	f := newAnnounceFixture(t)
+	text := f.invite(t, time.Hour, true)
+	if _, err := f.announce(text); err != nil {
+		t.Fatal(err)
+	}
+	f.skew.Add(int64(p2p.JoinPeerInterval + time.Second)) // the announce cell is free again
+	res, err := f.joinerSrv.GetJoinStatus(context.Background(), &p2pv1.GetJoinStatusRequest{Network: "acme"})
+	if err != nil || res.GetChecked() == nil {
+		t.Fatalf("status %v, %v: the admin was not asked", res, err)
+	}
+	_ = f.joiner.Host().Network().ClosePeer(f.admin.ID())
+	if _, err := f.joinerSrv.AnnounceJoin(context.Background(), &p2pv1.AnnounceJoinRequest{
+		Network: "acme", Invite: text, Name: "Ada's desktop", DeviceKind: p2pv1.DeviceKind_DEVICE_KIND_COMPUTER}); err != nil {
+		t.Errorf("announce right after a status ask: %v", err)
+	}
 }
 
 // BenchmarkAnnounceJoin is AnnounceJoin end to end on loopback: dial, the join exchange and the

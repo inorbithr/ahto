@@ -48,3 +48,14 @@ Numbers on loopback (Apple M-series, 14 cores, `-benchtime=200x`): `BenchmarkAnn
 - Against a real second gateway process and over a relay; only loopback was run.
 - An admin client with a Decline button: until one signs the revoke entry, declined is reached by `ahto p2p revoke <peer id>`.
 - A decline after the invite ended: the joiner reports expired.
+
+# Review fixes (2026-12-13)
+
+- A wire `JoinAdmitted` is refused in `queryJoin`: an admitted peer is no pairing peer, so the admin never answers it, and admitted comes only from the joiner's own log. Test `TestJoinStatusRefusesWireAdmitted` (a peer that answers admitted).
+- `JoinStatus` no longer holds `nd.join.mu` across the network query: it sets `checked`, copies the admin, unlocks, queries, locks again and stores the answer only if the record is still the same one. Test `TestJoinStatusDoesNotHoldLockDuringQuery`: a second status and a new announce return while a query waits for the admin.
+- `AnnounceJoin` tries at most four bootstrap addresses (`maxAnnounceAddrs`) under one `context.WithTimeout(ctx, PairingLife)`. Test `TestAnnounceJoinTriesFourAddresses`.
+- The status query has its own rate cell on the admin (`joinLimits.status`, one per peer per `JoinPeerInterval`), charged after the kind byte is read; an announce is charged only when it is one. Test `TestStatusQueryDoesNotSpendAnnounce` (fails against the single cell with join_rate_limited).
+- A formerly revoked or expired member that announces again reads declined at once; documented on `JOIN_STATE_DECLINED` in the proto (comparing revoke time with announce time was not done: the log entry's time is the CA's clock, the announce is the joiner's).
+- `queryJoin` no longer calls `ClosePeer` (which drops every stream to the admin): `closeIdleConns` closes only connections whose streams are all the finished join stream. Test `TestJoinStatusKeepsOtherStreamsToAdmin`.
+- `joinReasonStatus`: no other code or phone path maps a joiner's refusal reason to a gRPC code (`JoinNetwork` uses `Coded` on settings errors only), so there was nothing to fold it into.
+- Still open: the joiner record and the admin's request table are in memory, so a gateway restart loses the record (`GetJoinStatus` answers unspecified and the compare code is gone); tests not added: a code mismatch by a man in the middle, a wrong-network invite, status expired by time, a flood on the query branch, a restart; the public-mode refusal for the two rpcs and a real relay were not run. Exposure of AnnounceJoin as an MCP tool is left as it is.

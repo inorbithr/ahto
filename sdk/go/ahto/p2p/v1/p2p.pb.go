@@ -105,7 +105,9 @@ const (
 	JoinState_JOIN_STATE_PENDING JoinState = 1
 	// This node's log names it as a live member.
 	JoinState_JOIN_STATE_ADMITTED JoinState = 2
-	// The admin's log names it revoked: the admin turned it down.
+	// The admin's log names it revoked: the admin turned it down. The admin cannot tell a
+	// decline from an older revoke or expiry of the same peer, so a formerly revoked or
+	// expired member that announces again reads declined at once.
 	JoinState_JOIN_STATE_DECLINED JoinState = 3
 	// The admin no longer lists it and the invite is over.
 	JoinState_JOIN_STATE_EXPIRED JoinState = 4

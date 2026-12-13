@@ -694,7 +694,9 @@ pub enum JoinState {
     Pending = 1,
     /// This node's log names it as a live member.
     Admitted = 2,
-    /// The admin's log names it revoked: the admin turned it down.
+    /// The admin's log names it revoked: the admin turned it down. The admin cannot tell a
+    /// decline from an older revoke or expiry of the same peer, so a formerly revoked or
+    /// expired member that announces again reads declined at once.
     Declined = 3,
     /// The admin no longer lists it and the invite is over.
     Expired = 4,

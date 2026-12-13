@@ -104,6 +104,9 @@ func sameRequests(a, b []JoinRequest) bool {
 	return true
 }
 
+// maxAnnounceAddrs is the most bootstrap addresses of an invite AnnounceJoin tries.
+const maxAnnounceAddrs = 4
+
 // AnnounceJoin sends this node's join request to the admin its invite names (Node.Announce, the
 // one join path the phone library uses too) and answers the compare code. Its request is never
 // logged here.
@@ -137,19 +140,24 @@ func (s *Server) AnnounceJoin(ctx context.Context, req *p2pv1.AnnounceJoinReques
 		}
 		return nil, protocol.ReasonStatus(codes.InvalidArgument, reason, "the invite does not open: "+reason, nil)
 	}
+	// One deadline for the whole call and at most maxAnnounceAddrs addresses: an invite cannot
+	// make the call dial for minutes.
+	ctx, cancel := context.WithTimeout(ctx, PairingLife)
+	defer cancel()
 	var last error
-	for _, a := range info.Bootstrap {
+	for i, a := range info.Bootstrap {
+		if i >= maxAnnounceAddrs {
+			break
+		}
 		ai, err := peer.AddrInfoFromString(a)
 		if err != nil {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, PairingLife)
-		err = nd.h.Connect(cctx, *ai)
+		err = nd.h.Connect(ctx, *ai)
 		var res JoinResult
 		if err == nil {
-			res, err = nd.announce(cctx, ai.ID, req.GetInvite(), info.ID, req.GetName(), uint8(kind), nil, info.Expires) //nolint:gosec // kind is below len(DeviceKinds)
+			res, err = nd.announce(ctx, ai.ID, req.GetInvite(), info.ID, req.GetName(), uint8(kind), nil, info.Expires) //nolint:gosec // kind is below len(DeviceKinds)
 		}
-		cancel()
 		var ref joinRefusal
 		switch {
 		case err == nil:

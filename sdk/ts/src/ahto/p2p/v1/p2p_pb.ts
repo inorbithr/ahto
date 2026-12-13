@@ -1782,7 +1782,9 @@ export const JoinState = {
   ADMITTED: 2,
 
   /**
-   * The admin's log names it revoked: the admin turned it down.
+   * The admin's log names it revoked: the admin turned it down. The admin cannot tell a
+   * decline from an older revoke or expiry of the same peer, so a formerly revoked or
+   * expired member that announces again reads declined at once.
    *
    * @generated from enum value: JOIN_STATE_DECLINED = 3;
    */
