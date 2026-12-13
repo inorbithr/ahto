@@ -124,7 +124,7 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 		out.StartedAt = s.Started.UTC().Format(time.RFC3339)
 	}
 	out.Commit, out.BuildTime = buildinfo.VCS()
-	out.Channel, out.InstalledBy, out.BuildOrigin = buildinfo.Channel(), buildinfo.InstalledBy(buildinfo.Exe(), s.Version), buildinfo.Origin()
+	out.Channel, out.InstalledBy, out.BuildOrigin = buildinfo.Channel(s.Version), buildinfo.InstalledBy(s.Version), buildinfo.Origin()
 	out.Signer, out.ApiLevel, out.Capabilities = buildinfo.Signer(), buildinfo.APILevel, buildinfo.Capabilities()
 	if s.Surfaces != nil {
 		out.Surfaces = s.Surfaces()

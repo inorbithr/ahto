@@ -116,16 +116,19 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 `ahto version -o json` is an array of `{"name", "version"}` entries. The first seven (`ahto`, `go`, `git`,
 `duckdb`, `lake schema`, `platform`, `cgo`) are unchanged; RFC 0054 appends these after them, so a reader that
 looks entries up by name, or reads a prefix, is not affected. None needs a network call, a config file or a
-command: they are stamped by `scripts/build.sh` or read from the binary's own path.
+command: they are stamped by `scripts/build.sh`, read from the version string, or read from the binary's own path
+(once per process, so a polled `GetInfo` does not touch the disk). The text output (`ahto version`, no `-o json`)
+has the same rows, but its first column is one character wider (`installed-by` is the longest name), so only the
+JSON is byte for byte what it was; read the JSON.
 
 | name | value |
 | --- | --- |
-| `channel` | `stable` or `edge` for a release built in CI; `source` for every other build (`go build`, `mise run build`, `go run`) |
-| `installed-by` | `homebrew` or `apt` (the path, as `ahto upgrade` decides it), `container`, `source` (not a release), `script` (`~/.local/bin/ahto`, where `scripts/get.sh` puts it) or `manual` |
-| `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit |
+| `channel` | read from the version string with the detector `ahto upgrade` uses (`upgrade.IsRelease`): `stable` for `vX.Y.Z`, `edge` for `vX.Y.Z-edge.N`, `source` for everything else (a `git describe` string, `-dirty`, `-rc.N`, `dev`). It is information: update logic reads the version, and the two cannot disagree |
+| `installed-by` | `homebrew` or `apt` (the path, as `ahto upgrade` decides it); else `source` (not a release, in a container or not); else `container` (a release, with `/.dockerenv`, `/run/.containerenv` or `KUBERNETES_SERVICE_HOST` present); else `script` (`~/.local/bin/ahto`, or `ahto.exe` on Windows, where `scripts/get.sh` puts it); else `manual` |
+| `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit; `<commit>-dirty` when a tracked file was changed at build time |
 | `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
 | `api-level` | one integer, `1` today; raised when behavior Term or another client can see changes, never for a new field or capability |
-| `capabilities` | the optional things this build does, comma separated and sorted, for example `upgrade,version-fields`; later changes append their own |
+| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); later changes append their own. A name never changes meaning once published |
 
 `GetInfo` carries the same values (`channel`, `installed_by`, `build_origin`, `signer`, `api_level`,
 `capabilities`; `commit` now also holds the stamped commit of a release build), so a running gateway answers
@@ -136,3 +139,8 @@ written for. Below the lowest it refuses the binary and says to update ahto. Abo
 uses only the capabilities it knows: it ignores a name it does not know, and enables nothing a missing name would
 need. Within one level fields are only added, never removed or renamed. A gateway older than the fields answers
 `api_level` 0 and no capabilities, which is below any range.
+
+On the client side: `-o json` joins `capabilities` with commas, one string, while `GetInfo` carries a repeated
+string; split the first on `,`. If the version call itself fails (a binary so old it has no `-o json`, or none
+at all), treat the binary as `api-level` 0: below the range, so refuse it and say to update ahto. A binary that
+lists no `capabilities` entry is the same case.

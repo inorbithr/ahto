@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,17 +52,37 @@ func TestVersionJSONOldEntriesFirstNewAppended(t *testing.T) {
 			t.Errorf("entry %d is %s, want name %q first then version", i, els[i], name)
 		}
 	}
-	// The entries that do not depend on the machine are byte for byte what they were.
-	fixed := map[int]string{
-		0: `{"name":"ahto","version":"test"}`,
-		1: `{"name":"go","version":"` + runtime.Version() + `"}`,
-		4: `{"name":"lake schema","version":"` + strconv.Itoa(lake.SchemaVersion) + `"}`,
-		5: `{"name":"platform","version":"` + runtime.GOOS + "/" + runtime.GOARCH + `"}`,
-	}
-	for i, want := range fixed {
-		if string(els[i]) != want {
-			t.Errorf("entry %d = %s, want %s", i, els[i], want)
+	// All seven old entries, byte for byte, for a release-shaped build whose machine-dependent
+	// values are pinned: the version is "test", the go, platform and schema entries are known,
+	// and git, duckdb and cgo are read from the same functions the command uses.
+	got := map[string]string{}
+	for _, el := range els[:7] {
+		var c component
+		if err := json.Unmarshal(el, &c); err != nil {
+			t.Fatal(err)
 		}
+		got[c.Name] = string(el)
+	}
+	for name, want := range map[string]string{
+		"ahto":        `{"name":"ahto","version":"test"}`,
+		"go":          `{"name":"go","version":"` + runtime.Version() + `"}`,
+		"lake schema": `{"name":"lake schema","version":"` + strconv.Itoa(lake.SchemaVersion) + `"}`,
+		"platform":    `{"name":"platform","version":"` + runtime.GOOS + "/" + runtime.GOARCH + `"}`,
+		"cgo":         `{"name":"cgo","version":"` + buildinfo.CGO() + `"}`,
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %s, want %s", name, got[name], want)
+		}
+	}
+	if !strings.HasPrefix(got["git"], `{"name":"git","version":"`) || !strings.HasPrefix(got["duckdb"], `{"name":"duckdb","version":"`) {
+		t.Errorf("git %s duckdb %s", got["git"], got["duckdb"])
+	}
+}
+
+// The command has the upgrade command, so a full build says so.
+func TestFullBuildCapabilitiesHaveUpgrade(t *testing.T) {
+	if !slices.Contains(buildinfo.Capabilities(), "upgrade") || UpgradeCommand() == nil {
+		t.Errorf("capabilities %v", buildinfo.Capabilities())
 	}
 }
 
@@ -81,9 +102,9 @@ func TestVersionJSONSourceBuildDefaults(t *testing.T) {
 	if !strings.HasSuffix(got["build"], " local") {
 		t.Errorf("build = %q, want a local build", got["build"])
 	}
-	// A CI runner is a container, and the container wins over source.
-	if got["installed-by"] != "source" && got["installed-by"] != "container" {
-		t.Errorf("installed-by = %q, want source (or container) for version test", got["installed-by"])
+	// Version "test" is not a release: source, on a CI runner (a container) too.
+	if got["installed-by"] != "source" {
+		t.Errorf("installed-by = %q, want source for version test", got["installed-by"])
 	}
 	if got["capabilities"] != strings.Join(buildinfo.Capabilities(), ",") || got["capabilities"] == "" {
 		t.Errorf("capabilities = %q", got["capabilities"])

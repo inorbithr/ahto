@@ -84,5 +84,5 @@ func versions(ctx context.Context, ahto string, gs git.Settings) []component {
 	}
 	// RFC 0054: new entries go after the old ones, in the same shape, so a reader that looks
 	// an entry up by name, or reads the first seven, is unaffected.
-	return append(cs, buildinfo.Fields(buildinfo.Exe(), ahto)...)
+	return append(cs, buildinfo.Fields(ahto)...)
 }

@@ -10,6 +10,7 @@ import (
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/inproc"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestUnary(t *testing.T) {
@@ -185,5 +186,33 @@ func TestGetInfoVersionFieldsOverBufconn(t *testing.T) {
 	}
 	if info.GetApiLevel() != buildinfo.APILevel || !slices.Equal(info.GetCapabilities(), buildinfo.Capabilities()) {
 		t.Errorf("api level %d capabilities %v", info.GetApiLevel(), info.GetCapabilities())
+	}
+}
+
+// A gateway older than the fields answers none of them; the new reader sees level 0 and no
+// capabilities, which is below any range a client names.
+func TestGetInfoOldGatewayAnswer(t *testing.T) {
+	old, err := proto.Marshal(&basev1.GetInfoResponse{Version: "v0.2.4", Commit: "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got basev1.GetInfoResponse
+	if err := proto.Unmarshal(old, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.GetApiLevel() != 0 || len(got.GetCapabilities()) != 0 || got.GetChannel() != "" || got.GetInstalledBy() != "" {
+		t.Errorf("old answer read as %v", &got)
+	}
+}
+
+// The hot path of a poll: GetInfo against a running service.
+func BenchmarkGetInfo(b *testing.B) {
+	s := &Service{Version: "v0.3.0", Environment: "production", Listen: "127.0.0.1:8080"}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := s.GetInfo(ctx, &basev1.GetInfoRequest{}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
