@@ -345,7 +345,7 @@ func (r *Repo) rustAll(ctx context.Context, tree string, tm *rustTimes) ([][2]st
 	return all, true, nil
 }
 
-// rustFileVersion is the format of the kept Rust rows; raise it when the layout changes.
+// rustFileVersion is the format of the kept Rust rows; raise it when the layout or the derive SQL changes (the rows then differ with no snapshot moved).
 const rustFileVersion = 1
 
 // rustKind is the kept file of the Rust rows of a repository's head tree (keptfile.go): the
