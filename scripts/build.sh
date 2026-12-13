@@ -47,6 +47,17 @@ cd "$(dirname "$0")/.."
 . scripts/assets.txt
 version="$(scripts/version.sh)"
 ldflags="-s -w -X main.version=${version}"
+# What the binary says about itself (src/buildinfo, RFC 0054): who built it and from which commit.
+# The channel is not stamped: the binary reads it from its version string, as `ahto upgrade`
+# does. The commit is stamped here because -buildvcs=false leaves Go's own out; a changed
+# tracked file adds -dirty.
+bi=github.com/inorbithr/ahto/src/buildinfo
+if [ "${GITHUB_ACTIONS:-}" = true ]; then origin=ci; else origin=local; fi
+ldflags="${ldflags} -X ${bi}.origin=${origin}"
+if commit="$(git rev-parse HEAD 2>/dev/null)" && [ -n "$commit" ]; then
+	if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then commit="${commit}-dirty"; fi
+	ldflags="${ldflags} -X ${bi}.commit=${commit}"
+fi
 # The publisher key `ahto bundle fetch` trusts with no argument (atlas/rfc/0044). Release
 # builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half; two keys separated by a comma
 # while one is being replaced); it is empty otherwise. The same key verifies release statements.

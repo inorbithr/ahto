@@ -100,7 +100,7 @@ func TestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ahto         test", "git          2.56.1", "duckdb       v", "lake schema  1"} {
+	for _, want := range []string{"ahto          test", "git           2.56.1", "duckdb        v", "lake schema   1", "channel       source"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("version lacks %q:\n%s", want, out)
 		}

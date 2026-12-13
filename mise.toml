@@ -68,6 +68,10 @@ if go version -m "$out/ahto-light" | grep -i duckdb; then
 	echo "the ahto_light binary embeds a DuckDB module (see above)" >&2
 	exit 1
 fi
+if CGO_ENABLED=0 go list -deps -tags ahto_light ./entrypoint | grep 'inorbithr/ahto/cli$'; then
+	echo "the ahto_light build links package cli, which declares the upgrade capability the light build lacks" >&2
+	exit 1
+fi
 echo "ahto_light: static build ok, no duckdb module"
 """
 
