@@ -9,7 +9,7 @@
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Lock, Search, ShieldCheck, X } from "lucide-react";
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
 import { formatCode, isBase, shortRef, type Lines } from "../code-route.ts";
@@ -71,6 +71,8 @@ import {
   probeOpen,
   probeOrder,
   probesMatching,
+  hitText,
+  hitsMatching,
   probeStateText,
   probeVars,
   probePageAt,
@@ -154,7 +156,7 @@ import { bytesText, num, plural, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { ariaRowCount, ariaRowIndex, drawnRuns, FLAT, OVER, OVER_STEP, pageOf, rowKey, useBand } from "../row-window.ts";
+import { ariaRowCount, ariaRowIndex, useRowList } from "../row-window.ts";
 import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
 import { Back, CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
@@ -1270,26 +1272,7 @@ function Probes(p: ListProps) {
     <>
       <Filters {...p}>
         <Seg label="Which probes" value={state} options={PROBE_VIEWS} onChange={(v) => p.set({ state: v || null, probe: null })} />
-        <label className="relative min-w-56 flex-1">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2" />
-          <input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && typed) {
-                e.preventDefault();
-                setTyped("");
-              }
-            }}
-            placeholder="Filter probes by file, service, state or message"
-            aria-label="Filter probes"
-            spellCheck={false}
-            className={cn(FIELD_LG, "pl-8")}
-          />
-          <span aria-live="polite" className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2 text-[12px] tabular-nums">
-            {typed.trim() ? `${rows.length} of ${all.length}` : ""}
-          </span>
-        </label>
+        <FilterBox value={typed} set={setTyped} label="Filter probes" placeholder="Filter probes by file, service, state or message" count={typed.trim() ? `${rows.length} of ${all.length}` : ""} />
       </Filters>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
         A probe records a line&apos;s values the first {L.hits} times it runs in a running build, without pausing it. It does nothing
@@ -1324,6 +1307,46 @@ function Probes(p: ListProps) {
   );
 }
 
+/** The box over a windowed table: it narrows the rows to those with the text in them (the table's whole list, before it
+ *  is windowed), says how many are left in a live region, and Escape clears it. The browser's find in page sees only the
+ *  drawn rows; this is the way to search every one. */
+function FilterBox({ value, set, label, placeholder, count, className }: { value: string; set: (v: string) => void; label: string; placeholder: string; count: string; className?: string }) {
+  return (
+    <label className={cn("relative min-w-56 flex-1", className)}>
+      <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2" />
+      <input
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value) {
+            e.preventDefault();
+            set("");
+          }
+        }}
+        placeholder={placeholder}
+        aria-label={label}
+        spellCheck={false}
+        className={cn(FIELD_LG, "pl-8")}
+      />
+      <span aria-live="polite" className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2 text-[12px] tabular-nums">
+        {count}
+      </span>
+    </label>
+  );
+}
+
+/** The rows a windowed table leaves out, as one blank row of their height. */
+function Gap({ rows, px, cols }: { rows: number; px: number; cols: number }) {
+  return rows > 0 ? (
+    <tr aria-hidden="true" style={{ height: rows * px }}>
+      <td colSpan={cols} className="p-0" />
+    </tr>
+  ) : null;
+}
+
+/** A hit row is one line of 12.5 px text and its padding, until a drawn row is measured. */
+const HIT_ROW_PX = 37;
+
 /** Rows measured as this tall (px) until a drawn row is measured: the probe row's two lines of 12.5 px text and its padding. */
 const PROBE_ROW_PX = 53;
 
@@ -1334,58 +1357,14 @@ const PROBE_ROW_PX = 53;
 export function ProbeTable({ rows, open, now, pick, reload }: { rows: Probe[]; open: string; now: number; pick: (id: string | null) => void; reload: () => void }) {
   const L = PROBE_LIMITS;
   const n = rows.length;
-  const windowed = n > FLAT;
-  const body = useRef<HTMLTableSectionElement>(null);
-  const [px, setPx] = useState(PROBE_ROW_PX);
-  const [active, setActive] = useState(0);
-  const lit = Math.max(0, Math.min(active, n - 1));
   const shownAt = rows.findIndex((x) => x.id === open);
-  const band = useBand({
-    box: body,
-    target: body,
-    row: px,
-    enabled: windowed,
-    band: OVER,
-    step: OVER_STEP,
-    above: (first) => (shownAt >= 0 && shownAt + 1 < first ? (body.current?.querySelector<HTMLElement>("[data-detail]")?.offsetHeight ?? 0) : 0),
+  const { body, windowed, px, lit, setActive, runs, keys } = useRowList({
+    n,
+    row: PROBE_ROW_PX,
+    shownAt,
+    above: (first, tb) => (shownAt >= 0 && shownAt + 1 < first ? (tb?.querySelector<HTMLElement>("[data-detail]")?.offsetHeight ?? 0) : 0),
   });
-  const runs = drawnRuns(n, band, lit, shownAt);
-  // A key moved the lit row: focus it once drawn. A click or a poll does not move focus.
-  const focusing = useRef(false);
-  useEffect(() => {
-    if (!focusing.current) return;
-    focusing.current = false;
-    body.current?.querySelector<HTMLElement>(`tr[data-i="${lit}"]`)?.focus();
-  }, [lit]);
-  // The drawn rows' mean height stands for the rest, so the spacers and the scroll bar follow the real rows.
-  useEffect(() => {
-    if (!windowed || !body.current) return;
-    const trs = body.current.querySelectorAll<HTMLElement>("tr[data-i]");
-    if (!trs.length) return;
-    let sum = 0;
-    trs.forEach((t) => (sum += t.getBoundingClientRect().height));
-    const mean = sum / trs.length;
-    if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);
-  });
-  const keys = (e: KeyboardEvent<HTMLTableRowElement>, i: number, toggle: string | null) => {
-    if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      pick(toggle);
-      return;
-    }
-    const to = rowKey(e.key, i, n, pageOf(window.innerHeight, px));
-    if (to === null) return;
-    e.preventDefault();
-    focusing.current = true;
-    setActive(to);
-  };
-  const spacer = (key: string, rowsSkipped: number) =>
-    rowsSkipped > 0 ? (
-      <tr key={key} aria-hidden="true" style={{ height: rowsSkipped * px }}>
-        <td colSpan={7} className="p-0" />
-      </tr>
-    ) : null;
+  const spacer = (key: string, skipped: number) => <Gap key={key} rows={skipped} px={px} cols={7} />;
   let end = 0;
   return (
     <table className={TABLE} aria-rowcount={ariaRowCount(n)}>
@@ -1427,7 +1406,7 @@ export function ProbeTable({ rows, open, now, pick, reload }: { rows: Probe[]; o
                         setActive(i);
                         pick(shown ? null : x.id);
                       }}
-                      onKeyDown={(e) => keys(e, i, shown ? null : x.id)}
+                      onKeyDown={(e) => keys(e, i, () => pick(shown ? null : x.id))}
                     >
                       <td>
                         <Pill tone={tone}>{label}</Pill>
@@ -2294,7 +2273,9 @@ function ProbeSide({ p, hit, n, of, vars, now }: { p: Probe; hit: LogRecord | un
 }
 
 /** Every hit, oldest first, with the first values and the first watches (a snapshot) or the log line (a logpoint);
- *  a row picks it. A watch's column shows it across the hits. */
+ *  a row picks it. A watch's column shows it across the hits. More than FLAT hits are drawn as a window of rows, like
+ *  the probe list (row-window.ts): Up, Down, Page Up, Page Down, Home and End move the lit row (one tab stop), Enter
+ *  and Space pick it, and the box over the table searches every hit. */
 function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; n: number; snapshot: boolean; watches: string[]; now: number; go: (n: number) => void }) {
   const cols = useMemo(() => {
     const seen: string[] = [];
@@ -2302,63 +2283,103 @@ function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; 
     return seen.slice(0, 3);
   }, [hits]);
   const shown = snapshot ? watches.slice(0, 3) : [];
+  // Each hit's watch answers, worked out once: the cells show them and the box matches them.
+  const answers = useMemo(() => hits.map((h) => shown.map((e) => watchValue(e, probeVars(h)))), [hits, shown.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [typed, setTyped] = useState("");
+  const rows = useMemo(
+    () => hitsMatching(hits, typed, (h, i) => hitText(h, i, snapshot, cols, shown.map((e, k) => [e, answers[i][k].text]))),
+    [hits, typed, snapshot, cols, answers], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const m = rows.length;
+  const { body, windowed, px, lit, setActive, runs, keys } = useRowList({ n: m, row: HIT_ROW_PX, shownAt: rows.findIndex((r) => r.i + 1 === n) });
+  const span = 3 + (snapshot ? cols.length : 1) + shown.length;
+  let end = 0;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-[12.5px]">
-        <thead>
-          <tr className={HEAD}>
-            <th>#</th>
-            <th>Time</th>
-            <th>Trace</th>
-            {snapshot ? cols.map((k) => <th key={k} className="normal-case tracking-normal">{k}</th>) : <th>Log line</th>}
-            {shown.map((e) => (
-              <th key={`w:${e}`} className="max-w-[200px] truncate font-mono normal-case tracking-normal" title={`Watch: ${e}`}>
-                {e}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {hits.map((h, i) => {
-            const vars = new Map(probeVars(h));
-            return (
-              <tr key={`${h.time}|${i}`} className={ROW} aria-selected={i + 1 === n} onClick={() => go(i + 1)}>
-                <td className="font-mono tabular-nums">{i + 1}</td>
-                <td className="font-mono whitespace-nowrap">
-                  <When ts={h.time} now={now} clock />
-                </td>
-                <td onClick={(e) => e.stopPropagation()}>
-                  {h.trace_id ? (
-                    <a href={traceAt(h.trace_id, h.span_id || undefined)} className={cn(LINK, "font-mono")}>
-                      {h.trace_id.slice(0, 8)}
-                    </a>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </td>
-                {snapshot ? (
-                  cols.map((k) => (
-                    <td key={k} className="max-w-[220px] truncate font-mono" title={vars.get(k)}>
-                      {vars.has(k) ? valueShort(vars.get(k) ?? "", 40) : <span className="text-muted-foreground">—</span>}
-                    </td>
-                  ))
-                ) : (
-                  <td className="font-mono break-words whitespace-pre-wrap">{h.body}</td>
-                )}
-                {shown.map((e) => {
-                  const r = watchValue(e, [...vars]);
-                  return (
-                    <td key={`w:${e}`} className="max-w-[200px] truncate font-mono" title={r.text}>
-                      <WatchAnswer r={r} />
-                    </td>
-                  );
-                })}
+    <>
+      {hits.length > 1 ? (
+        <div className="flex border-b px-4 py-2">
+          <FilterBox value={typed} set={setTyped} label="Filter hits" placeholder="Filter hits by number, time, trace or value" count={typed.trim() ? `${m} of ${hits.length}` : ""} />
+        </div>
+      ) : null}
+      {!m ? (
+        <Note>No hit has &ldquo;{typed.trim()}&rdquo; in its row. Escape clears the box.</Note>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[12.5px]" aria-rowcount={ariaRowCount(m)}>
+            <thead>
+              <tr className={HEAD} aria-rowindex={windowed ? 1 : undefined}>
+                <th>#</th>
+                <th>Time</th>
+                <th>Trace</th>
+                {snapshot ? cols.map((k) => <th key={k} className="normal-case tracking-normal">{k}</th>) : <th>Log line</th>}
+                {shown.map((e) => (
+                  <th key={`w:${e}`} className="max-w-[200px] truncate font-mono normal-case tracking-normal" title={`Watch: ${e}`}>
+                    {e}
+                  </th>
+                ))}
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+            </thead>
+            <tbody ref={body}>
+              {runs.flatMap(([a, z]) => {
+                const gap = <Gap key={`gap${a}`} rows={a - 1 - end} px={px} cols={span} />;
+                end = z;
+                return [
+                  gap,
+                  ...rows.slice(a - 1, z).map(({ h, i: at }, k) => {
+                    const i = a - 1 + k;
+                    const vars = new Map(probeVars(h));
+                    return (
+                      <tr
+                        key={`${h.time}|${at}`}
+                        className={cn(ROW, windowed && "focus-visible:bg-accent/70 focus-visible:ring-ring outline-none focus-visible:ring-2 focus-visible:ring-inset")}
+                        data-i={i}
+                        tabIndex={windowed ? (i === lit ? 0 : -1) : undefined}
+                        aria-selected={at + 1 === n}
+                        aria-rowindex={ariaRowIndex(i, m)}
+                        onClick={() => {
+                          setActive(i);
+                          go(at + 1);
+                        }}
+                        onKeyDown={windowed ? (e) => keys(e, i, () => go(at + 1)) : undefined}
+                      >
+                        <td className="font-mono tabular-nums">{at + 1}</td>
+                        <td className="font-mono whitespace-nowrap">
+                          <When ts={h.time} now={now} clock />
+                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {h.trace_id ? (
+                            <a href={traceAt(h.trace_id, h.span_id || undefined)} className={cn(LINK, "font-mono")}>
+                              {h.trace_id.slice(0, 8)}
+                            </a>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        {snapshot ? (
+                          cols.map((c) => (
+                            <td key={c} className="max-w-[220px] truncate font-mono" title={vars.get(c)}>
+                              {vars.has(c) ? valueShort(vars.get(c) ?? "", 40) : <span className="text-muted-foreground">—</span>}
+                            </td>
+                          ))
+                        ) : (
+                          <td className="font-mono break-words whitespace-pre-wrap">{h.body}</td>
+                        )}
+                        {shown.map((e, c) => (
+                          <td key={`w:${e}`} className="max-w-[200px] truncate font-mono" title={answers[at][c].text}>
+                            <WatchAnswer r={answers[at][c]} />
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  }),
+                ];
+              })}
+              <Gap rows={m - end} px={px} cols={span} />
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }
 

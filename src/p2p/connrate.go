@@ -68,6 +68,10 @@ func (c *cellLimit) allow(s *atomic.Int64, now int64) bool {
 	}
 }
 
+// allowOne is allow on the only slot of a one-slot limiter: a per-stream limiter that has no
+// key to hash.
+func (c *cellLimit) allowOne(now int64) bool { return c.allow(&c.tat[0], now) }
+
 // spent reports whether the next charge of slot s would be refused, without charging it.
 func (c *cellLimit) spent(s *atomic.Int64, now int64) bool {
 	return max(s.Load(), now)+c.interval-now > c.burst

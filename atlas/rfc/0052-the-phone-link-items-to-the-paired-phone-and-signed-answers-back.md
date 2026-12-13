@@ -633,7 +633,7 @@ Pending the owner's answers at the top. Nothing is built.
   Differences: (a) the helper is `p2p.DialPhone` and `PhoneSession` inside `src/p2p`, not a separate
   package: it needs `Proto`, `ReadFrame` and `AppendFrame`, and a package that imports `p2p` cannot be
   imported by `p2p`'s own tests; the app binds it with a thin gomobile wrapper that owns the libp2p
-  host; (b) the per-stream limiter is a second GCRA beside `connRate` (that one is atomic slots by IP);
+  host; (b) the per-stream limiter was a second GCRA beside `connRate` (that one is atomic slots by IP); folded 2026-12-12 into `cellLimit` (a one-slot table, study 0079);
   (c) `PhoneLink` follows `Server.Swap`: hubs are kept per network across a restart, created for a new
   network and dropped for a gone one, and each node's handler is set at every Swap, which closes the
   gap step 2 left (a network added by a hot Reload had no hub until a restart); (d) a table over 128
@@ -653,6 +653,14 @@ Pending the owner's answers at the top. Nothing is built.
   hub's seq and a seq over 2^62 is refused. Unchanged and stated: items have no TTL (item text lives
   in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
   phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.
+- 2026-12-12: the lows of the step 3 security read (issue 1565, study 0079): a stream a paired phone
+  opens before its hello is counted per peer (2) and in all (16) by `PhoneHub.Open`; a member that is
+  not a paired phone gets no place (reset at once), and a paired phone at its cap ends its oldest
+  silent stream and takes the place (a redial is never held off by a half-open stream); the hub's gateway id is
+  refreshed at `Follow` when a node was rebuilt with another key; the per-frame admission is cached per
+  stream (the same policy and under 1 s; the admit and read check went from 8 allocations and about 800 ns to 0 allocations, about 130 to 290 ns; the whole read with its per-frame body slice is about 165 ns and 1 allocation); the
+  per-stream limiter is a one-slot `cellLimit`. Tests added for the open race on both caps, a peer
+  that never reads, a relayed stream and the gateway id. No TLA+ spec models the phone stream.
 
 ## Term review, 2026-12-12
 
@@ -690,3 +698,14 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
 | 3 | A gateway with the phone link off answered `not_found` with no reason, like a network the node is not in | The gateway serves `PhoneLinkService` with the link off too (`p2p.OffPhoneLink`): every method answers `not_found` with an `ErrorInfo` of reason `phone_link_disabled` (`protocol.ReasonPhoneLinkDisabled`, built with `protocol.ReasonStatus` like the other reasons). A network the node is not in stays a plain `not_found`. The service is served this way only when `p2p.enabled` is on and the link is off; with p2p off it is not served at all (as `P2PService` has no networks to speak of), so the default gateway's catalog and counts do not change. Its methods are still admin-only. |
 | 4 | `AnswerReceived` did not carry the answer id | `answer_id` (field 5) is the id the hub already scanned from the frame, so an app that cannot decode the frame can still call `ResolveAnswer`. It reuses the string the hub already built for its map key: no new allocation. |
 | 5 | When a watch ended the item table stayed and phones kept items nobody could answer | When the app's watch ends (not when another app takes over) the hub clears the table, bumps `seq` and hands every phone an empty snapshot (`ItemsUpdate{snapshot: true}` with no upserts). Smallest choice: the phone already handles a snapshot, so no new frame or field exists. It costs a flicker if the app restarts; the next app publishes its table again. No frame is sent when the table was already empty. |
+- 2026-12-12: what the 1 s admission cache lets a revoked member do (security read of step 3). The
+  cache is a yes for one stream, valid while the node's policy value is the same and for 1 s at most.
+  A revoke makes a new policy, so it ends the stream at the next read or write at once; the window is
+  a log change that does not make a new policy, or a member's own expiry. In that window, at most one
+  second, the revoked member's stream still receives item frames (the table and deltas), and its
+  answer frames still reach `HandleFrame`, which checks that the stream is attached to the hub
+  (`h.conns`), not the member's standing. That is accepted: an item frame holds what the phone was
+  paired to see, a second later; an answer is a signed approval the app verifies against its own
+  device list and signature, so a hub that forwards one from a just-revoked member gives it no power.
+  Tests: `TestPhoneAdmitRevokeWithinTTL` (the same policy: held until the TTL, then refused; a new
+  policy: refused at once) and `TestPhoneStreamRevokedMemberStops`.
