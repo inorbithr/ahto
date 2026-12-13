@@ -42,7 +42,7 @@ its key"), ADR 0008.
 # Decision
 
 Start the unary call's limit after the key is claimed, so it covers the backend call and
-not the record write. The write is still bounded by the request's own context. No sleep, no
+not the record write. The write is bounded by a limit of its own (see Review fixes). No sleep, no
 test change: the test already asserted the right thing. Considered and rejected: a longer
 limit in the test (hides the order, still flaky on a slower host) and giving the claim a
 separate context (same effect with more code).
@@ -60,3 +60,21 @@ separate context (same effect with more code).
 The CI failure the report named was not found in the logs, so it is not proven to be this
 failure; the symptom and the code path match the test's only timing-dependent input. Slower
 hosts than the one used here were not tried.
+
+# Review fixes (2026-12-13)
+
+- The claim and the Outcome call of a stale row had only the request context, so a caller
+  with no deadline and a stuck store held a goroutine and a connection. They now run under
+  `Gateway.claimLimit` (`DefaultTimeout`), apart from the call's limit, and only for a keyed
+  call. The unary call's context is now derived once, after the claim, from the caller's
+  context: the extra cancel closure and the second cancel context are gone (`noCancel` stands
+  for `Stream.cancel` until then).
+- Tests (`src/protocol/records_test.go`): `TestSlowRecordWriteDoesNotSpendCallLimit` blocks
+  the write on a channel for three times the call limit, then releases it; the service runs
+  once and the call succeeds. `TestStuckRecordWriteEndsAtItsBound` hangs the write and checks
+  it ends with its own deadline, the service never runs and the call fails.
+- `BenchmarkInvoke` (same file; unary call through `Gateway.Invoke`, unkeyed and keyed, 100000
+  iterations, `-benchmem`, noisy shared host, three runs each). Main: unkeyed 3.1 to 3.8 us/op,
+  4664 B/op, 80 allocs/op; keyed 6.1 to 6.5 us/op, 6382 B/op, 120 allocs/op. This branch:
+  unkeyed 3.3 to 3.9 us/op, 4664 B/op, 80 allocs/op (unchanged); keyed 6.8 to 9.3 us/op, 6654
+  B/op, 124 allocs/op (the claim's own bound, +4 allocs, +272 B, keyed calls only).
