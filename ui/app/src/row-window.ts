@@ -134,8 +134,8 @@ export const ariaRowCount = (n: number) => (n > FLAT ? n + 1 : undefined);
 export const ariaRowIndex = (i: number, n: number) => (n > FLAT ? i + 2 : undefined);
 
 /**
- * The state of a table or list of `n` rows drawn as a window (the probe list, the hit list, the people and the history; the folder
- * listing was measured and stays whole; `body` goes on the <tbody>, <ol> or <ul>, and the rows are its direct children): the band, the runs to draw, the
+ * The state of a table or list of `n` rows drawn as a window (the probe list, the hit list and the history; the people table and the folder
+ * listing were measured and stay whole; `body` goes on the <tbody>, <ol> or <ul>, and the rows are its direct children): the band, the runs to draw, the
  * lit row (the one tab stop, a roving tabindex) and the keys that move it over all `n` rows. `row` is a row's height
  * in px until the drawn rows are measured; `shownAt` is the open or picked row (0 is the first, -1 for none), kept
  * drawn. Rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
@@ -164,16 +164,32 @@ export function useRowList<E extends HTMLElement = HTMLTableSectionElement>(o: {
     focusing.current = false;
     body.current?.querySelector<HTMLElement>(`[data-i="${lit}"]`)?.focus();
   }, [lit]);
-  // The drawn rows' mean height stands for the rest, so the spacers and the scroll bar follow the real rows.
+  // The mean height of the rows seen stands for the rest, so the spacers and the scroll bar follow the real rows. A
+  // row's height is read once, when it first enters the band (a cache by row index, kept while the list and the
+  // width stay as they are): the effect runs when the band moves, not on every render, and reads no layout in the
+  // scroll handler. Reading every drawn row on every render cost a forced layout per scroll step (study 0073, round 3).
+  const heights = useRef({ n: -1, w: 0, at: new Map<string, number>(), sum: 0 });
   useEffect(() => {
     if (!windowed || !body.current) return;
-    const trs = body.current.querySelectorAll<HTMLElement>(":scope > [data-i]");
-    if (!trs.length) return;
-    let sum = 0;
-    trs.forEach((t) => (sum += t.getBoundingClientRect().height));
-    const mean = sum / trs.length;
+    const h = heights.current;
+    const w = window.innerWidth;
+    if (h.n !== n || h.w !== w) {
+      h.n = n;
+      h.w = w;
+      h.at.clear();
+      h.sum = 0;
+    }
+    body.current.querySelectorAll<HTMLElement>(":scope > [data-i]").forEach((t) => {
+      const i = t.dataset.i!;
+      if (h.at.has(i)) return;
+      const px = t.getBoundingClientRect().height;
+      h.at.set(i, px);
+      h.sum += px;
+    });
+    if (!h.at.size) return;
+    const mean = h.sum / h.at.size;
     if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);
-  });
+  }, [windowed, n, band.from, band.to]);
   /** A row's key handler: Enter and Space call `activate`, the movement keys light another row. */
   const keys = (e: KeyboardEvent<HTMLElement>, i: number, activate: () => void) => {
     if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;

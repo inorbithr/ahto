@@ -1,4 +1,4 @@
-// The people table, the history and the folder listing drawn as a window (src/row-window.ts), and the query editor's
+// The history list drawn as a window and the people table with its filter box (src/row-window.ts), and the query editor's
 // `latest` callback held still (atlas/studies/0073, section D). Node cannot load .tsx, so the arithmetic is tested
 // through row-window.ts and rows-matching, and the views are read as sources, as test/lazy-routes.test.ts does.
 import assert from "node:assert/strict";
@@ -12,8 +12,8 @@ const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url)
 const first = bandOf(1, 61, Infinity, OVER, OVER_STEP);
 const size = (runs: [number, number][]) => runs.reduce((t, [a, z]) => t + z - a + 1, 0);
 
-test("300 people, 1,500 history rows and a folder of 400 draw a window, a short one draws whole", () => {
-  for (const n of [300, 1500]) assert.ok(size(drawnRuns(n, first, 0, -1)) < 90, String(n));
+test("1,500 history rows draw a window, a short one draws whole", () => {
+  for (const n of [1500]) assert.ok(size(drawnRuns(n, first, 0, -1)) < 90, String(n));
   assert.deepEqual(drawnRuns(FLAT, first, 0, -1), [[1, FLAT]]);
 });
 
@@ -25,8 +25,8 @@ test("the people filter narrows the whole list by name or account, any case", ()
   assert.equal(rowsMatching(people, "person 49", text).length, 11);
 });
 
-test("the two windowed lists use the one window hook, the one blank row and no second copy of the filter box", () => {
-  assert.match(read("views/lenses.tsx"), /useRowList\(\{ n, row: PERSON_ROW_PX/);
+test("the windowed lists use the one window hook and the one blank row; the people table and the folder listing stay whole", () => {
+  assert.doesNotMatch(read("views/lenses.tsx"), /useRowList/);
   assert.match(read("views/code-history.tsx"), /useRowList<HTMLOListElement>\(\{ n, row: COMMIT_ROW_PX/);
   assert.doesNotMatch(read("views/code.tsx"), /useRowList/);
   for (const f of ["views/debugger.tsx", "views/lenses.tsx"]) assert.doesNotMatch(read(f), /function (FilterBox|Gap)\(/, f);
@@ -38,6 +38,12 @@ test("the query editor gets one `latest` function, not a new one each render", (
   assert.match(q, /const latest = useCallback\(\(\) => text\.current, \[\]\)/);
   assert.match(q, /latest=\{latest\}/);
   assert.doesNotMatch(q, /latest=\{\(\) =>/);
+});
+
+test("a row's height is read once, when it first enters the band, not on every render", () => {
+  const src = read("row-window.ts");
+  assert.match(src, /if \(h\.at\.has\(i\)\) return;/);
+  assert.match(src, /\[windowed, n, band\.from, band\.to\]/);
 });
 
 test("the band is held while the viewport is inside it", () => {

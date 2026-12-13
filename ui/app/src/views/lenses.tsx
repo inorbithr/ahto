@@ -19,8 +19,8 @@ import {
 } from "react";
 import { useLoad } from "../api.ts";
 import { rowsMatching } from "../debug.ts";
-import { FilterBox, Gap } from "../row-list.tsx";
-import { ariaRowCount, ariaRowIndex, FLAT, useRowList } from "../row-window.ts";
+import { FilterBox } from "../row-list.tsx";
+import { FLAT } from "../row-window.ts";
 import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
@@ -968,8 +968,6 @@ function CommitList({
 
 /** At most this many people are listed; the rest are counted. */
 const PEOPLE_ROWS = 300;
-/** A person's row is one line of 13 px text and its padding, until a drawn row is measured. */
-const PERSON_ROW_PX = 41;
 
 /** Everyone who committed here in the scope, from ListAuthors, most commits first: name, commits, first and last
  *  commit. Names only, never an email. On a lake without ListAuthors, the walk's people (`walk`). */
@@ -991,16 +989,15 @@ function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Pe
   );
 }
 
-/** The people table. Past FLAT rows it is drawn as a window (row-window.ts) with a box that narrows the whole list by
- *  name or account, so a person far down is reached by typing, and the first PEOPLE_ROWS of the matches are listed. */
+/** The people table. Past FLAT people it has a box that narrows the list by name or account, so a person far down is
+ *  reached by typing; the first PEOPLE_ROWS of the matches are listed, all drawn (a window was measured on this list
+ *  and lost on script time in a fling, atlas/studies/0073). */
 function PeopleRows({ at, people }: { at: string; people: Person[] }) {
   const [typed, setTyped] = useState("");
   const found = useMemo(() => rowsMatching(people, typed, (p) => `${p.name}\n${p.profile?.login ?? ""}`), [people, typed]);
   const rows = found.length > PEOPLE_ROWS ? found.slice(0, PEOPLE_ROWS) : found;
   const max = useMemo(() => Math.max(1, ...rows.map((p) => p.commits)), [rows]);
   const n = rows.length;
-  const { body, windowed, px, runs } = useRowList({ n, row: PERSON_ROW_PX, shownAt: -1 });
-  let end = 0;
   return (
     <>
       {people.length > FLAT ? (
@@ -1011,9 +1008,9 @@ function PeopleRows({ at, people }: { at: string; people: Person[] }) {
       {!n ? (
         <div className="px-3.5 pb-3"><Note>Nobody here matches.</Note></div>
       ) : (
-        <table className={cn(GRID.table, "table-fixed")} aria-rowcount={ariaRowCount(n)}>
+        <table className={cn(GRID.table, "table-fixed")}>
           <thead>
-            <tr aria-rowindex={windowed ? 1 : undefined}>
+            <tr>
               <th className={GRID.th}>Person</th>
               {/* On a phone the bar and the first day are left out so a name keeps room to be read and clicked;
                   the person's card still says both. */}
@@ -1022,38 +1019,27 @@ function PeopleRows({ at, people }: { at: string; people: Person[] }) {
               <th className={cn(GRID.th, "w-[100px] sm:w-[110px]")}>Last</th>
             </tr>
           </thead>
-          <tbody ref={body}>
-            {runs.flatMap(([a, z]) => {
-              const gap = <Gap key={`gap${a}`} rows={a - 1 - end} px={px} cols={3} />;
-              end = z;
-              return [
-                gap,
-                ...rows.slice(a - 1, z).map((p, k) => {
-                  const i = a - 1 + k;
-                  return (
-                    <tr key={`${p.name}\u0000${i}`} data-i={i} aria-rowindex={ariaRowIndex(i, n)}>
-                      <td className={GRID.td}>
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Avatar name={p.name || p.profile?.login || "?"} />
-                          <PersonName {...p} at={at} className="min-w-0" />
-                        </span>
-                      </td>
-                      <td className={cn(GRID.td, "px-2 sm:px-3")}>
-                        <div className="flex items-center gap-3">
-                          <div className="bg-muted hidden h-1.5 flex-1 overflow-hidden rounded-full sm:block">
-                            <div className="h-full rounded-full" style={{ width: `${(p.commits / max) * 100}%`, background: personTone(p.name) }} />
-                          </div>
-                          <span className="ml-auto w-12 text-right font-mono text-[12px] tabular-nums">{num(p.commits)}</span>
-                        </div>
-                      </td>
-                      <td className={cn(GRID.td, "text-muted-foreground hidden sm:table-cell")}>{p.first ? dayText(p.first) : "—"}</td>
-                      <td className={cn(GRID.td, "text-muted-foreground")}>{p.last ? dayText(p.last) : "—"}</td>
-                    </tr>
-                  );
-                }),
-              ];
-            })}
-            <Gap rows={n - end} px={px} cols={3} />
+          <tbody>
+            {rows.map((p, i) => (
+              <tr key={`${p.name}\u0000${i}`}>
+                <td className={GRID.td}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Avatar name={p.name || p.profile?.login || "?"} />
+                    <PersonName {...p} at={at} className="min-w-0" />
+                  </span>
+                </td>
+                <td className={cn(GRID.td, "px-2 sm:px-3")}>
+                  <div className="flex items-center gap-3">
+                    <div className="bg-muted hidden h-1.5 flex-1 overflow-hidden rounded-full sm:block">
+                      <div className="h-full rounded-full" style={{ width: `${(p.commits / max) * 100}%`, background: personTone(p.name) }} />
+                    </div>
+                    <span className="ml-auto w-12 text-right font-mono text-[12px] tabular-nums">{num(p.commits)}</span>
+                  </div>
+                </td>
+                <td className={cn(GRID.td, "text-muted-foreground hidden sm:table-cell")}>{p.first ? dayText(p.first) : "—"}</td>
+                <td className={cn(GRID.td, "text-muted-foreground")}>{p.last ? dayText(p.last) : "—"}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       )}

@@ -586,7 +586,7 @@ Void: an earlier reading ("no gain when typing", 81 commits on both sides) came 
 
 Asked: draw the long lists the way the probe and hit lists are (`useRowList`, `useBand`, `FilterBox` from `row-window.ts`): the people table, the history list and the folder listing. Found (django, 3,209 people, 390x844, 4x CPU, Fast 3G): each list at its end held 5,174 to 6,116 DOM nodes.
 
-Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The people table (past 60 people) and the history list use `useRowList`; the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
+Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The history list uses `useRowList` (the people table did in rounds 1 and 2; see round 3); the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
 
 Round 1 (band of 10 rows each side, step 5) cut the nodes but lost on CPU: in a fling of 600 px per step the band left its drawn rows on every step, so React committed 22 to 116 times against 2 to 17. Cause: the band was recomputed on every scroll frame and the overscan (10 rows, about 400 px) was less than one step. Fix in `useBand`: the band is held while the viewport stays inside it (no state change, no render), and when it leaves, the new band is a screen of rows each side (never under the old 10). Row keys are the commits' and people's own, so React reuses rows.
 
@@ -604,6 +604,27 @@ Round 2, one loop, base and branch interleaved, median of 5. Fling: 30 steps of 
 Decision. The folder listing loses on script and task in both scenarios (its rows cost 11 ms on base), so it is drawn whole again; the window code is removed from `views/code.tsx`. The history list wins the slow scroll clearly (script -24 percent, task -21 percent, nodes -62 percent, heap -4 MB) and costs +10 percent script and +9 percent task in the fling. The people table ties the slow scroll on script (112 against 103 ms, within run noise) and is 7 percent better on task, with 53 percent fewer nodes; in the fling it costs 68 ms more script and 107 ms more task. Both stay windowed because a person scrolls the slow way and the node count is the lasting gain; the fling cost remains and is stated in the PR.
 
 Found and fixed: a blank row with a span of 4 columns in the people table added a phantom column on a phone, which halved the Person column; the span is now 3.
+
+Round 3 (supersedes the people decision above). Cause found with a CPU profile of the people fling (sampling at 200 us, 4x CPU): on base the scroll costs 3 ms of script; on the round 2 branch it cost 100 ms, of which `getBoundingClientRect` was 55 ms self time. `useRowList`'s measuring effect read the height of every drawn row after every render, a forced layout per render. Fix in `useRowList`: a row's height is read once, when its row first enters the band (a cache by row index, cleared when the list's length or the window's width changes), and the effect runs when the band moves, not on every render; nothing reads layout in the scroll handler. After the fix `getBoundingClientRect` is 10 ms in the same profile; what remains is React and the browser's layout and style for the rows the scroll creates (layout 72 ms and style 32 ms against 0 on base, where all 300 rows were drawn at load).
+
+Heap. The round 2 slow-scroll heap (13.5 against 22.3 MB) was not retained memory. `Performance.getMetrics` `JSHeapUsedSize` counts garbage not yet collected, and a windowed list allocates more short-lived row objects as it moves. After a forced GC (`HeapProfiler.collectGarbage`, now taken in `measure.mjs` as `heapGC`) the branch holds less than base: people slow 12.0 base against 10.1 branch, three runs before the final loop 12, 11.5, 12 against 10.1, 10, 10. No heap snapshot diff was needed to name an owner: nothing grows. Heap in the table below is the one after GC.
+
+One loop, five runs each, base and branch interleaved, 390x844, 4x CPU, Fast 3G for the load, django for people and commits, a faked 500-probe answer for the Debugger lists (as in PR 8 and PR 9). Median. Each cell is base / branch.
+
+| list, scenario | DOM nodes | script ms | task ms | React commits | heap MB after GC |
+|--|--|--|--|--|--|
+| people, fling | 5610 / 2578 | 96 / 152 | 858 / 926 | 3 / 12 | 11.8 / 10.0 |
+| people, slow | 5610 / 2645 | 92 / 103 | 803 / 730 | 3 / 9 | 12.0 / 10.1 |
+| commits, fling | 5174 / 1843 | 426 / 401 | 1283 / 1248 | 16 / 45 | 11.1 / 8.4 |
+| commits, slow | 5174 / 1994 | 447 / 318 | 1254 / 979 | 16 / 25 | 11.0 / 8.5 |
+| probe list (500), fling | 804 / 939 | 343 / 250 | 1343 / 1038 | 101 / 46 | 7.0 / 7.1 |
+| probe list (500), slow | 804 / 939 | 235 / 173 | 963 / 744 | 68 / 34 | 7.1 / 7.1 |
+| hit list (500), fling | 586 / 657 | 115 / 77 | 364 / 266 | 35 / 15 | 5.8 / 5.9 |
+| hit list (500), slow | 665 / 841 | 83 / 19 | 245 / 90 | 31 / 3 | 5.8 / 5.8 |
+
+Decision. Kept only where it wins or ties on script, task and heap: the history list (wins everywhere, nodes -64 and -61 percent), and the probe and hit lists, which the shared `useBand` change also reaches: script and task fall (the held band halves the React commits), heap ties, and the drawn nodes rise by 17 percent (probes) and 11 to 26 percent (hits) because the band is now a screen of rows each side, not 10 rows. The people table loses the fling on script (152 against 96 ms) and task (926 against 858 ms) even with the fix: the window moves the cost of drawing 300 rows from load to the scroll, and a fling touches them all. Its window is dropped (all rows drawn, as on main) and the filter box stays: it is the feature, and it works over the whole list. `useRowList` stays for the history, probe and hit lists; no parameter was needed to keep the old tuning for the probe and hit lists, since they did not regress on time.
+
+Screenshots at the top of the people, history, probe and hit lists, base against branch, are byte-identical (390x844).
 
 Not measured: a fast phone with no throttle, touch scrolling.
 
