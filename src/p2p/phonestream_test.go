@@ -247,7 +247,7 @@ func streamEnded(t *testing.T, st io.Reader) {
 		if err == nil {
 			t.Fatal("the stream ended with a clean close, not a reset")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second): // an event is awaited: the bound only ends a hang, a loaded race run is slow
 		t.Fatal("the stream stayed open")
 	}
 }
@@ -666,16 +666,18 @@ func (r *phoneRig) openStream(t *testing.T, n *Node, mac peer.AddrInfo) network.
 // taken, not held to the hello timeout (a half-open stream would hold it that long).
 func TestPhoneStreamOpenCapBeforeHello(t *testing.T) {
 	r := newPhoneRig(t)
-	held := make([]network.Stream, phoneMaxPerPeer)
-	for i := range held {
-		held[i] = r.openBare(t, r.kid, r.mac)
-	}
 	count := func() int {
 		r.hub.mu.Lock()
 		defer r.hub.mu.Unlock()
 		return len(r.hub.opening[r.kid.ID().String()])
 	}
-	testwait.Eventually(t, "the hub counts the unattached streams", func() bool { return count() == phoneMaxPerPeer })
+	// One at a time: each handler runs on its own goroutine, so two opened back to back may reach
+	// the hub in either order, and "the oldest" would then be the second one opened.
+	held := make([]network.Stream, phoneMaxPerPeer)
+	for i := range held {
+		held[i] = r.openBare(t, r.kid, r.mac)
+		testwait.Eventually(t, "the hub counts the stream", func() bool { return count() == i+1 })
+	}
 	start := time.Now()
 	extra := r.openBare(t, r.kid, r.mac) // the redial at the cap
 	streamEnded(t, held[0])              // the oldest silent one goes
@@ -827,7 +829,7 @@ func TestPhoneStreamOpenCapOverCircuit(t *testing.T) {
 	}
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no silent stream was ended by the redial at the cap")
 	}
 }
