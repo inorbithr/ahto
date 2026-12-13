@@ -562,7 +562,7 @@ An ordinary security read of steps 2 to 5 (an independent reader on the diffs, a
 | 2 | approval kinds in `apply` | `KindAction`, `KindApprove`, `KindApprovalUsed`, `KindHolders`, reader 9, `VerifyVersion` 6, one `VerifyDomain` helper, the guardian checks folded onto it, spec | off |
 | 3 | the gate | `needs_cosign`, `TestCosignMarked`, authorize and gateway-local flow | dark switch |
 | 4 | enabling | first set, listen refusal, fence | dark |
-| 5 | native phone app | the app's signature over the approval challenge, one assertion check; no web approve path | dark |
+| 5 | native clients | the ahto mobile app (Face ID) and Term on the Mac (Touch ID) sign the approval challenge, one assertion check; no web approve path; the co-sign calls on every API (2026-12-14) | dark |
 | 6 | ordinary security read | the read, rehearsal, owner's go | ships dark until it passes |
 
 ## Phase 2 step 1: built (2026-12-12)
@@ -752,3 +752,30 @@ Approving a co-signed action from the web page (the UI a gateway serves) is not 
 3. **How the rule is enforced, and what is not claimed.** The server cannot tell a native client's `KindApprove` from another client's: both are a valid signature by a live holder key over the payload, and `apply` checks that, not which program produced it. So refusing approve entries by origin is **not** claimed and not possible. The rule rests on two things: the product ships no web approve path (no button, no page call, no UI code that signs), and the gateway refuses the approving calls when they are made with a web UI session, that is a cookie session issued by the gateway's own page. The calls covered are `SignQuorumRequest` when it carries an approval for an action request (the one signing call of the surface, which writes `KindApprove`), its REST form under `/v1/identity/approvals`, and the same call reached through any other surface (gRPC, JSON-RPC, GraphQL, WebSocket, MCP) with a cookie session. A native client calls with its own credential session or signs offline and submits the entry. A person who lifts a cookie out of the page and replays it is refused the same way, and one who signs with a key outside the page is the CLI or an offline key, which is allowed. What this does not stop: a gateway that is itself compromised can still write entries or ignore its own refusal on that node, but it cannot produce a holder's signature, and holders only sign in clients that show the true text.
 
 **Built later, not here.** The refusal of approving calls under a web UI session, with a test per call above (a cookie session is refused with `permission_denied`, a credential session and an offline entry pass), belongs to step 3 or step 5. This change is design only.
+
+## Decision, 2026-12-14: co-signing on the Mac and the phone, and through every API
+
+**Two native clients.** Co-signing is supported in Term on the Mac (Touch ID) and in the ahto mobile app (Face ID). The holder key stays in the device's secure chip (Secure Enclave) and is released only by Touch ID or Face ID after a person's click. A Mac reuses Term's Secure Enclave person key with domain separation, so there is one enrolment per device. This extends "Decision, 2026-12-13: no approval from the web page"; the web page still does not approve.
+
+**Every surface carries the calls.** MCP, REST and gRPC, and the other surfaces the gateway serves, carry every co-sign call. The names are proposed for the build step:
+
+| Call | Purpose |
+|---|---|
+| `RequestCoSign` | open a request for a marked action |
+| `ListCoSigns` | list requests (a filter `holder = me` shows those the caller can sign) |
+| `GetCoSign` | one request: canonical payload bytes (base64), `summary_hash`, `k`, `n`, holders, signatures (signer and time), requester, created and expires |
+| `WatchCoSigns` | a stream of changes, like `WatchJoinRequests` |
+| `CancelCoSign` | cancel; the requester or an admin |
+| `SubmitCoSignature` | submit a holder's signature; the gateway checks that the signer is a current holder, is not the requester, and that the bytes match the request. The gateway never signs |
+
+**Agents.** An agent may request, list and show. It never produces a holder signature: the key is released only by a person's Touch ID or Face ID.
+
+**Signed bytes and rendering.** The signed bytes start with a fixed domain prefix (for example `ahto-cosign-v1`), and each marked rpc has a typed, versioned schema. A client renders the text itself from the bytes it signs, as in step 5; the gateway's text is never what is signed.
+
+**One person counts once.** A person who holds both a Mac key and a phone key counts as one approval. The RFC already counts distinct persons: see "The request kind and the approval kind" and "The holder set and the threshold, as log state".
+
+**Open for the build step.**
+
+- The expiry length of a request.
+- A `DeclineCoSign` call (a holder says no, so the requester sees it sooner than at expiry).
+- Showing the requester's agent identity beside the person (recommended: yes).
