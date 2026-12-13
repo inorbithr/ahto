@@ -44,3 +44,44 @@ fails: it never returns within the bound. The heap check is unchanged.
 
 The test cannot say which client path leaves each half-open handshake; that is inside libp2p and
 quic-go and is bounded by their timeout. A leak below the 10 s bound would be missed.
+
+# 2026-12-13: a second failure of the same test, a different cause (main at 2bbf3d51)
+
+Main CI failed on `TestPairingSoak` again, at attempt 9 of the warm-up, 0.80 s into the test:
+`p2p join: stream reset: stream reset: connection closed: EOF` (CI run 49142219145). This is a
+join that failed, not a goroutine count, so it is not the handshake timeout of the first section.
+
+- Suspect checked: #1641 (AnnounceJoin, `closeIdleConns`, the status query). The soak calls
+  `Announce`, which never reaches `queryJoin` or `closeIdleConns`; `git diff` of #1641 over
+  `pairing.go`, `gater.go` and `node.go` changes nothing on the path an announce takes. #1641 did
+  not introduce it. #1615 (the connection rate limiter) and #1602 (member lane) touch no pairing code.
+- The error text names `connection closed: EOF`, with no QUIC application error code in it, which
+  is how a TCP (yamux) stream reports a connection closed under it. The rig's joiner dials the
+  admin with a QUIC and a TCP address, so a dial can end with two connections of one peer.
+- Cause, `src/p2p/pairing.go` `register` (since #1570, "idle pairing slots go to a newcomer"): a
+  second connection of the same peer replaced the first one whenever no join stream had opened on
+  it yet, and `finish(old)` closes the first connection. The joiner's `Announce` opens its stream
+  right after `Connect` returns, so a second connection that registers between the two resets the
+  stream. `TestPairingSecondConnectionReplacesIdle` pinned that replacement. A real joiner (a
+  phone with a QUIC and a TCP address) can lose a join the same way.
+- Reproduction: the new `TestPairingSecondConnectionKeepsYoungFirst` makes it deterministic: 5 of
+  5 runs fail on 2bbf3d51. The flake itself did not reproduce on this Mac: `-race -count=50` idle
+  (50 of 50 passed, 491 s), 15 runs `-short` beside the full package, and 70 runs `-short` in 14
+  processes at GOMAXPROCS=1 (all passed). A debug build counting a second connection in the soak
+  saw none, so the CI interleaving was not observed; the cause rests on the error text, the code
+  and the deterministic test.
+- Fix: `register` keeps the first connection and refuses the newcomer (the gater closes only the
+  newcomer) when the first has been held for less than `PairingMinHold` (1 s), as it already does
+  when a join is in flight. An idle connection held longer is still replaced, for a peer that
+  restarted and left a dead connection. The clock is read only when a peer has a second connection.
+- Stays unproven: that the CI failure was exactly this interleaving; a second connection that
+  arrives after 1 s on a slower machine still replaces an idle first one.
+- A second failure on another branch with main merged (run 49145085869, attempt 193,
+  `connection failed`) fits the same cause: a connection of the same peer closed by the other one's
+  registration while a dial or stream was starting. Checked and ruled out: #1615's rate limiter
+  keeps loopback free (`relayrate_test.go:31`, and the soak passes 300 loopback attempts, far over
+  its burst of 16); #1641 is not on the announce path (above); #1602 touches the member lane, not
+  the pairing table. The flake did not reproduce at any of the three merge commits on this Mac, so
+  no merge was bisected to a guilty one; the rule from #1570 is the one that is deterministic.
+- After the fix: `go test -race ./src/p2p/...` passes; the soak passed 70 of 70 `-short` runs in 14
+  processes at GOMAXPROCS=1 (main: 70 of 70, so the flake rate is below what this host shows).
