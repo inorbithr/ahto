@@ -2,7 +2,7 @@
 kind: rfc
 number: 55
 title: ahto moves to ahto.sh, and ahto.dev keeps answering
-status: proposed
+status: accepted
 date: 2026-12-13
 public: true
 summary: "The project is written as ahto.sh (with demo.ahto.sh, and term.ahto.sh later), ahto.dev is never shut down, and the move goes in six small steps, each with a check and a rollback: both names serve the same thing, new builds accept both, the words change, Term and the phone app follow, and only at the end do old pages redirect, while install.sh, the demo API, the invite link, /.well-known and all of lake.ahto.dev are served for good because a released binary or a saved line depends on them; the demo host also needs a proper Kubernetes chart, which today costs a measured 6.4 seconds of downtime on every upgrade in CI. Docs only; no code, host, DNS, certificate, key or token changes in this PR."
@@ -299,7 +299,26 @@ rollback window is "until the first write that matters"; say so to the owner bef
 - One replica with `Recreate` is the simplest correct chart for a single-writer lake, and it
   costs an outage per upgrade. Removing it costs storage or a design change.
 
-## Decisions for the owner, with a recommendation each
+## Decided (2026-12-13)
+
+The maintainer approved this RFC on 2026-12-13 with these answers:
+
+1. **Service label:** `hr.inorbit.ahto.gateway`, and `hr.inorbit.ahto.gateway.dev` for the
+   development gateway, built from the maintainer's own domain like the bundle ids, so it never
+   changes again (not `sh.ahto.gateway` as recommended). This amends RFC 0054's accepted label
+   `dev.ahto.gateway` (and `dev.ahto.gateway.dev`) before anything ships with it; RFC 0054 PR 5
+   uses the new label. `dev.ahto.speed` (a maintainer-only job) is not covered.
+2. **Second name for lake:** added now; `lake.ahto.sh` serves the same bucket and the same signed
+   files as `lake.ahto.dev`, never a redirect.
+3. **Certificates:** issued automatically, as Caddy does today.
+4. **Downtime on upgrade:** accepted for the first Kubernetes deployment.
+5. **Redirect step:** only after a build that prefers ahto.sh has been out 8 weeks; the
+   served-for-good rows are never redirected.
+
+Every host step, the domain, DNS and certificates stay the maintainer's and come as their own
+approvals; the Kubernetes move has its own.
+
+## Decisions for the owner, with a recommendation each (as asked)
 
 1. **The service label that replaces `dev.ahto.gateway`.** Recommended: `sh.ahto.gateway`
    (reverse of `ahto.sh`, same shape as before). Decide before RFC 0054 PR 5, which is the first to
@@ -372,10 +391,11 @@ the `ahto.dev/join` row.
 
 ## Decision
 
-Pending the maintainer's review. Nothing here is built.
+Accepted on 2026-12-13 with the answers under "Decided". Nothing here is built yet; each step comes as its own reviewed pull request or approval.
 
 ## Status log
 
+- 2026-12-13: accepted by the maintainer; decisions recorded under "Decided" (service label `hr.inorbit.ahto.gateway`, 2 to 5 as recommended).
 - 2026-12-13 (round 2): review of the first draft applied: the `/join` claim narrowed to the phone app, the invariant and the gate in step (e), the table inverted to served-for-good with stated exceptions (`/.well-known`, `llms.txt`, `openapi.json`, http and `www.`, HSTS), one canonical name at a time, the misses classified, the data move, keys, "what happens either way" on decisions 1 to 5, scope extended to the formula and package names.
 - 2026-12-13: opened as proposed. Sources: the repository at 58f1de81, three inventories (release and
   pipeline, the repository, Term) and the helm-kind runs of 2026-12-11.
