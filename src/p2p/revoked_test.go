@@ -3,6 +3,8 @@ package p2p
 import (
 	"encoding/json"
 	"io"
+	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,17 +209,9 @@ func TestRevokedWindowOpensNothingElse(t *testing.T) {
 	if _, err := r.dial(t, r.kid, 0); err == nil {
 		t.Fatal("a revoked peer opened the phone stream in the window")
 	}
-	for _, proto := range []string{"authority", "fetch", "lease"} {
-		st, err := r.kid.h.NewStream(t.Context(), r.relay.ID(), Proto("acme", proto))
-		if err == nil {
-			_ = st.SetDeadline(time.Now().Add(time.Second))
-			_, rerr := st.Read(make([]byte, 1))
-			_ = st.Reset()
-			if rerr == nil {
-				t.Fatalf("protocol %s answered the revoked peer", proto)
-			}
-		}
-	}
+	// The authority group's lease, co-sign and raft handlers are not registered in this rig: their
+	// refusal of a node the policy no longer allows is proven with the real handlers in
+	// authority.TestGateRefusesARevokedVoter.
 	// The window closes at the bound, not when the peer says so.
 	testwait.Eventually(t, "the window closed", func() bool {
 		return r.relay.h.Network().Connectedness(r.kid.ID()) != network.Connected
@@ -257,5 +251,87 @@ func TestRevokedPhoneLearnsOverTheRelay(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the revoked phone was not told over the relay")
+	}
+}
+
+// A sync cannot start inside the notice window: goSync checks it in the goroutine that starts
+// the sync, under the lock that marks the window. A window marked after goSync was called but
+// before its goroutine ran is seen; a check made in the caller would miss it.
+func TestRevokedWindowOpenedAfterGoSyncStopsTheSync(t *testing.T) {
+	r := newPhoneRig(t)
+	r.mustDial(t, 0)
+	var syncs atomic.Int32
+	r.kid.h.SetStreamHandler(Proto("acme", "members"), func(st network.Stream) { syncs.Add(1); _ = st.Reset() })
+
+	r.relay.mu.Lock() // the goroutine goSync starts cannot pass its check until the window is marked
+	r.relay.goSync(r.kid.ID())
+	r.relay.telling.Store(r.kid.ID(), struct{}{})
+	r.relay.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	if n := syncs.Load(); n != 0 {
+		t.Fatalf("a sync was started inside the notice window (%d)", n)
+	}
+	r.relay.telling.Delete(r.kid.ID())
+	r.relay.goSync(r.kid.ID())
+	testwait.Eventually(t, "a sync outside the window", func() bool { return syncs.Load() > 0 })
+}
+
+// Twenty phones revoked at once: half take the notice, half hold it until the bound. The
+// notices, their streams and goroutines are all gone about two seconds later.
+func TestRevokedManyPhonesLeaveNothingBehind(t *testing.T) {
+	const n = 20
+	m := newRelayMeshN(t, nil, n)
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	for i, c := range m.crowd {
+		if i%2 == 0 {
+			c.OnRevoked(func(Entry) {})
+			continue
+		}
+		c.h.SetStreamHandler(m.relay.revokedProto(), func(st network.Stream) { <-held; _ = st.Reset() })
+	}
+	testwait.Eventually(t, "every phone is connected", func() bool {
+		for _, c := range m.crowd {
+			if m.relay.h.Network().Connectedness(c.ID()) != network.Connected {
+				return false
+			}
+		}
+		return true
+	})
+	settle := func() int {
+		runtime.GC()
+		time.Sleep(200 * time.Millisecond)
+		return runtime.NumGoroutine()
+	}
+	base := settle()
+	for _, c := range m.crowd {
+		if _, err := m.relay.Log().Add(m.key, Entry{Action: ActRevoke, Peer: c.ID().String()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now()
+	m.relay.changed("")
+	testwait.Eventually(t, "every revoked phone is cut", func() bool {
+		for _, c := range m.crowd {
+			if m.relay.h.Network().Connectedness(c.ID()) == network.Connected {
+				return false
+			}
+		}
+		return true
+	})
+	testwait.Eventually(t, "no notice in flight", func() bool {
+		for _, c := range m.crowd {
+			if m.relay.tellingNow(c.ID()) {
+				return false
+			}
+		}
+		return true
+	})
+	took := time.Since(at)
+	var after int
+	testwait.Eventually(t, "goroutines back to the baseline", func() bool { after = settle(); return after <= base+3 })
+	t.Logf("%d phones revoked at once: all cut and told in %v, goroutines %d before, %d after", n, took, base, after)
+	if took > RevokedNoticeTimeout+3*time.Second {
+		t.Fatalf("took %v, bound %v", took, RevokedNoticeTimeout)
 	}
 }

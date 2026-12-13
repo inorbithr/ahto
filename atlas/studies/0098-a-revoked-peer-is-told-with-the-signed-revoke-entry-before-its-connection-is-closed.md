@@ -75,6 +75,28 @@ and 1 allocs/op, both.
 `src/p2p/revoked.go` (`tellRevoked`, `OnRevoked`, `Log.VerifyRevoked`, `Log.revokeEntry`), a call in
 `cutIfDenied`, `"revoked"` in `limitedProtocols`, the tests, and a dated section in RFC 0051.
 
+# Review fixes (2026-12-13)
+
+1. "Opens nothing else" was only partly proven: the authority, fetch and lease refusals in the window
+   test were vacuous (no such handlers in that rig), and the lease, co-sign and raft handlers gated on
+   `voter(remote)`, the certificate's key set, not on membership. `authority.Layer.Gate` now makes the
+   node's `Allowed` a second condition of `voter` (the one place all three ask), wired in
+   `cli/identity.go`. `TestGateRefusesARevokedVoter` registers the real lease and co-sign handlers and
+   the authority listener, shows each answers the peer while it is allowed and none does once it is not.
+   The vacuous loop is removed from the window test.
+2. Replay: an old revoke verifies on a phone re-admitted but not yet synced. Rule for clients, in
+   `docs/p2p.md` and RFC 0051: the notice is a hint; re-sync the log before logging out or wiping, and
+   never delete or replace a key on the notice alone.
+3. `goSync` checked the window in the caller, before the goroutine that starts the sync; a window
+   marked in between was missed. The check now runs inside the held func, under `nd.mu`, the lock
+   `tellRevoked` marks the window under. `TestRevokedWindowOpenedAfterGoSyncStopsTheSync` marks the
+   window after `goSync` returned and sees no sync start. A sync whose stream was already open when
+   the window began is not stopped.
+4. `TestRevokedManyPhonesLeaveNothingBehind`: 20 phones revoked at once, half take the notice, half
+   hold it to the bound: all cut and told in 2.02 s, no notice left in flight, goroutines 1045 before
+   and 875 after (Mac, -race).
+5. `servePhone` refuses a revoked peer at `src/p2p/phonestream.go:97`.
+
 # What stays unproven
 
 - A phone that was offline when it was revoked, or whose connection dropped before the cut, still

@@ -74,7 +74,10 @@ func (nd *Node) tellRevoked(id peer.ID) bool {
 	if !ok {
 		return false
 	}
-	if _, busy := nd.telling.LoadOrStore(id, struct{}{}); busy {
+	nd.mu.Lock()
+	_, busy := nd.telling.LoadOrStore(id, struct{}{})
+	nd.mu.Unlock()
+	if busy {
 		return true // one notice per peer; it closes the peer
 	}
 	if !nd.goHeld(func() {

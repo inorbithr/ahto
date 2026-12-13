@@ -399,16 +399,33 @@ func (nd *Node) goHeld(f func()) bool {
 
 // goSync syncs the membership log with id in the background.
 func (nd *Node) goSync(id peer.ID) {
-	if _, told := nd.telling.Load(id); told {
-		return // a revoked peer in its notice window is sent nothing else (RFC 0051)
-	}
 	nd.goHeld(func() {
+		// A revoked peer in its notice window is sent nothing else (RFC 0051). The check is
+		// here, under nd.mu that tellRevoked marks the window under, not before the goroutine
+		// is started: a window that opens between the two would be missed.
+		if nd.tellingNow(id) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(nd.ctx, SyncTimeout)
 		defer cancel()
 		if _, _, err := nd.Sync(ctx, id); err != nil && nd.ctx.Err() == nil {
 			nd.syncFailed(id, err)
 		}
 	})
+}
+
+// Allowed reports whether the node's policy lets id connect now: a live member of the log, or
+// a peer the list allows. Layers above the node (the authority group) gate their handlers on
+// it as well as on their own roles, so a peer the log revoked gets nothing while its
+// connection is still open (RFC 0051).
+func (nd *Node) Allowed(id peer.ID) bool { return nd.g.policy.Load().Allowed(id) }
+
+// tellingNow says whether a revoked notice to id is in flight.
+func (nd *Node) tellingNow(id peer.ID) bool {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	_, told := nd.telling.Load(id)
+	return told
 }
 
 func (nd *Node) syncFailed(id peer.ID, err error) {
