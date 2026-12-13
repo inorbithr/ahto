@@ -21,6 +21,7 @@ import { ApiError, getInfo, useLoad, type QueryFault } from "../api.ts";
 import { RULE_LOOK, TAG_COLORS, type RuleId, type RuleLook } from "../code-highlight.ts";
 import { RULE_TAGS } from "../code-highlight-parse.ts";
 import { sqlOf } from "../code-route.ts";
+import { perFrame } from "../frame.ts";
 import { CopyButton, EYEBROW, FIELD, GRID, Note, outlineButton, Panel, Pill, PICKED, Seg, useMedia } from "../parts.tsx";
 import {
   AGG_TEXT,
@@ -118,20 +119,17 @@ function useRun() {
     const t0 = performance.now();
     setRun((r) => ({ ...r, busy: true, live: false }));
     // The rows so far are drawn at most once a frame, however fast the messages come.
-    let part: QueryAnswer | null = null;
-    let frame = 0;
-    const draw = () => {
-      frame = 0;
-      if (part && !c.signal.aborted) setRun({ busy: true, live: true, sql, out: part, ms: performance.now() - t0 });
-    };
-    c.signal.addEventListener("abort", () => cancelAnimationFrame(frame), { once: true });
-    askQuery(sql, ROWS, (a) => ((part = a), frame || (frame = requestAnimationFrame(draw))), c.signal).then(
+    const frame = perFrame<QueryAnswer>((out) => {
+      if (!c.signal.aborted) setRun({ busy: true, live: true, sql, out, ms: performance.now() - t0 });
+    });
+    c.signal.addEventListener("abort", frame.cancel, { once: true });
+    askQuery(sql, ROWS, frame.push, c.signal).then(
       (out) => {
-        cancelAnimationFrame(frame);
+        frame.cancel();
         if (!c.signal.aborted) setRun({ busy: false, sql, out, ms: performance.now() - t0 });
       },
       (e: unknown) => {
-        cancelAnimationFrame(frame);
+        frame.cancel();
         if (!c.signal.aborted)
           setRun({ busy: false, sql, off: unserved(e), error: e instanceof Error ? e.message : "failed", fault: e instanceof ApiError ? e.query : undefined });
       },
