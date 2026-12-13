@@ -1024,7 +1024,7 @@ function PeopleRows({ at, people }: { at: string; people: Person[] }) {
           </thead>
           <tbody ref={body}>
             {runs.flatMap(([a, z]) => {
-              const gap = <Gap key={`gap${a}`} rows={a - 1 - end} px={px} cols={4} />;
+              const gap = <Gap key={`gap${a}`} rows={a - 1 - end} px={px} cols={3} />;
               end = z;
               return [
                 gap,
@@ -1053,7 +1053,7 @@ function PeopleRows({ at, people }: { at: string; people: Person[] }) {
                 }),
               ];
             })}
-            <Gap rows={n - end} px={px} cols={4} />
+            <Gap rows={n - end} px={px} cols={3} />
           </tbody>
         </table>
       )}

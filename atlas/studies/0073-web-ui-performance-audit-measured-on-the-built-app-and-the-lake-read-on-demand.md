@@ -582,6 +582,28 @@ A bug found and fixed before any push: in a burst, the editor's value-sync effec
 
 Void: an earlier reading ("no gain when typing", 81 commits on both sides) came from a build that still had that bug and from runs where two measure loops overlapped. A timer clock (a 100 ms trailing timer) was tried in code but not measured, so it is not shipped.
 
+## Follow-up 2026-12-13: the people, commits and tree lists windowed (PR D)
+
+Asked: draw the long lists the way the probe and hit lists are (`useRowList`, `useBand`, `FilterBox` from `row-window.ts`): the people table, the history list and the folder listing. Found (django, 3,209 people, 390x844, 4x CPU, Fast 3G): each list at its end held 5,174 to 6,116 DOM nodes.
+
+Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The people table (past 60 people), the history list and the folder listing use `useRowList`; the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
+
+Measured, one loop, base and branch interleaved, median of 5, scroll to the end of the list:
+
+| list | DOM nodes base / branch | script ms | task ms | React commits | heap MB |
+|--|--|--|--|--|--|
+| people | 5610 / 2122 | 94 / 182 | 788 / 951 | 2 / 22 | 17.4 / 18.7 |
+| tree (tests/) | 6116 / 3669 | 9 / 149 | 576 / 892 | 3 / 52 | 20.0 / 19.7 |
+| commits | 5174 / 1842 | 428 / 550 | 1266 / 1519 | 17 / 116 | 18.2 / 11.4 |
+
+Script at load was the same on both sides (people 263 / 293, tree 330 / 326, commits 291 / 287 ms), so the window does not slow the first paint. The long task of 51 to 58 ms seen on base for people and commits is gone on the branch.
+
+In plain words: the window cuts the drawn nodes by 40 to 65 percent and the heap only for the history list. It does not win on CPU in this scenario: the script drives 30 jumps of 600 px, each moves the band, and each move re-renders a window (22 to 116 commits against 2 to 17). Whether a real scroll costs less is not measured. The window wins on memory and layout size; it loses on script time in a fling, so the owner should weigh the two before it merges.
+
+Found and fixed: a blank row with a span of 4 columns in the people table added a phantom column on a phone (one column is hidden there), which halved the Person column; the span is now 3. A screenshot of the top of each list differs from base only by the new filter box. The timings above were taken just before this fix; it changes no script.
+
+Not measured: a fast phone with no throttle, a smaller band step, scrolling by touch.
+
 ## Follow-up 2026-12-13: people with a limit (PR 13), not built
 
 Asked: pass a limit to `usePeople` where only the top N and the totals are shown, so the 586 KB of authors on go stop gating the board (M12). Found: there is no such place. Every caller shows a count of merged people, and `mergePeople` runs in the browser over the whole list.

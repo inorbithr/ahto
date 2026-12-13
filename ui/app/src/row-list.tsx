@@ -33,7 +33,8 @@ export function FilterBox({ value, set, label, placeholder, count, className }: 
   );
 }
 
-/** The rows a windowed table leaves out, as one blank row of their height. */
+/** The rows a windowed table leaves out, as one blank row of their height. `cols` is the columns always shown:
+ *  a span wider than the table adds a column to a fixed layout, so one hidden on a phone is not counted. */
 export function Gap({ rows, px, cols }: { rows: number; px: number; cols: number }) {
   return rows > 0 ? (
     <tr aria-hidden="true" style={{ height: rows * px }}>
