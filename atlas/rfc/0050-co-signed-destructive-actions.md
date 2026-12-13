@@ -755,7 +755,7 @@ Approving a co-signed action from the web page (the UI a gateway serves) is not 
 
 ## Phase 2 step 2: built (2026-12-14)
 
-Built as the plan's step 2, in one PR (branch `feat/cosign-step2-log`), with no gate: nothing in the log or the gateway is blocked by an approval. Study 0107 has the findings and the numbers.
+Built as the plan's step 2, in one PR (branch `feat/cosign-step2-log`), with no gate: nothing in the log or the gateway is blocked by an approval. Study 0108 has the findings and the numbers.
 
 **Built.**
 - Three kinds in `src/p2p/logv2.go`, behind `cosignReader = 9` (`ReaderVersion` is now 9, `VerifyVersion` 6, `fieldCount` extended; never non-critical): `KindHolders` (27, F0 the SHA-256 hashes of the holders' tagged credential keys, `Arg` k, written by the CA alone), `KindAction` (28, F0 the requester's tagged credential key, F1 the 32-byte operation digest, expiry within 24 h) and `KindApprove` (29, F0 the action id, F1 the holder's key, F2 the holder's own signature).

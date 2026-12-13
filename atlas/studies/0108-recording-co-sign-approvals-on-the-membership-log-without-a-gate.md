@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 107
+number: 108
 title: Recording co-sign approvals on the membership log without a gate
 status: built
 date: 2026-12-14
