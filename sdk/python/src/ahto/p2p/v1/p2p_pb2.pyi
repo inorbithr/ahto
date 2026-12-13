@@ -20,11 +20,26 @@ class DeviceKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     DEVICE_KIND_TABLET: _ClassVar[DeviceKind]
     DEVICE_KIND_LAPTOP: _ClassVar[DeviceKind]
     DEVICE_KIND_SERVER: _ClassVar[DeviceKind]
+    DEVICE_KIND_COMPUTER: _ClassVar[DeviceKind]
+
+class JoinState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    JOIN_STATE_UNSPECIFIED: _ClassVar[JoinState]
+    JOIN_STATE_PENDING: _ClassVar[JoinState]
+    JOIN_STATE_ADMITTED: _ClassVar[JoinState]
+    JOIN_STATE_DECLINED: _ClassVar[JoinState]
+    JOIN_STATE_EXPIRED: _ClassVar[JoinState]
 DEVICE_KIND_UNSPECIFIED: DeviceKind
 DEVICE_KIND_PHONE: DeviceKind
 DEVICE_KIND_TABLET: DeviceKind
 DEVICE_KIND_LAPTOP: DeviceKind
 DEVICE_KIND_SERVER: DeviceKind
+DEVICE_KIND_COMPUTER: DeviceKind
+JOIN_STATE_UNSPECIFIED: JoinState
+JOIN_STATE_PENDING: JoinState
+JOIN_STATE_ADMITTED: JoinState
+JOIN_STATE_DECLINED: JoinState
+JOIN_STATE_EXPIRED: JoinState
 
 class ListNetworksRequest(_message.Message):
     __slots__ = ()
@@ -37,7 +52,7 @@ class ListNetworksResponse(_message.Message):
     def __init__(self, networks: _Optional[_Iterable[_Union[Network, _Mapping]]] = ...) -> None: ...
 
 class Network(_message.Message):
-    __slots__ = ("id", "admission", "ca", "fingerprint", "peer_id", "mode", "reachability", "members", "connected", "shares", "restart_required")
+    __slots__ = ("id", "admission", "ca", "fingerprint", "peer_id", "mode", "reachability", "members", "connected", "shares", "restart_required", "is_member", "holds_ca_key")
     ID_FIELD_NUMBER: _ClassVar[int]
     ADMISSION_FIELD_NUMBER: _ClassVar[int]
     CA_FIELD_NUMBER: _ClassVar[int]
@@ -49,6 +64,8 @@ class Network(_message.Message):
     CONNECTED_FIELD_NUMBER: _ClassVar[int]
     SHARES_FIELD_NUMBER: _ClassVar[int]
     RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    IS_MEMBER_FIELD_NUMBER: _ClassVar[int]
+    HOLDS_CA_KEY_FIELD_NUMBER: _ClassVar[int]
     id: str
     admission: str
     ca: str
@@ -60,7 +77,9 @@ class Network(_message.Message):
     connected: int
     shares: _containers.RepeatedCompositeFieldContainer[Share]
     restart_required: bool
-    def __init__(self, id: _Optional[str] = ..., admission: _Optional[str] = ..., ca: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., reachability: _Optional[str] = ..., members: _Optional[int] = ..., connected: _Optional[int] = ..., shares: _Optional[_Iterable[_Union[Share, _Mapping]]] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+    is_member: bool
+    holds_ca_key: bool
+    def __init__(self, id: _Optional[str] = ..., admission: _Optional[str] = ..., ca: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., reachability: _Optional[str] = ..., members: _Optional[int] = ..., connected: _Optional[int] = ..., shares: _Optional[_Iterable[_Union[Share, _Mapping]]] = ..., restart_required: _Optional[bool] = ..., is_member: _Optional[bool] = ..., holds_ca_key: _Optional[bool] = ...) -> None: ...
 
 class Share(_message.Message):
     __slots__ = ("repo", "access")
@@ -77,7 +96,7 @@ class GetSelfRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ...) -> None: ...
 
 class GetSelfResponse(_message.Message):
-    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only")
+    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only", "is_member", "holds_ca_key")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     MODE_FIELD_NUMBER: _ClassVar[int]
@@ -88,6 +107,8 @@ class GetSelfResponse(_message.Message):
     BOOTSTRAP_FIELD_NUMBER: _ClassVar[int]
     LOG_ENTRIES_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_ONLY_FIELD_NUMBER: _ClassVar[int]
+    IS_MEMBER_FIELD_NUMBER: _ClassVar[int]
+    HOLDS_CA_KEY_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     mode: str
@@ -98,7 +119,9 @@ class GetSelfResponse(_message.Message):
     bootstrap: _containers.RepeatedCompositeFieldContainer[Bootstrap]
     log_entries: int
     private_only: bool
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ...) -> None: ...
+    is_member: bool
+    holds_ca_key: bool
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ..., is_member: _Optional[bool] = ..., holds_ca_key: _Optional[bool] = ...) -> None: ...
 
 class Bootstrap(_message.Message):
     __slots__ = ("peer_id", "connected")
@@ -425,6 +448,46 @@ class JoinRequest(_message.Message):
     signing_key: str
     key_id: str
     def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., device_kind: _Optional[_Union[DeviceKind, str]] = ..., invite_id: _Optional[str] = ..., compare_code: _Optional[str] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., signing_key: _Optional[str] = ..., key_id: _Optional[str] = ...) -> None: ...
+
+class AnnounceJoinRequest(_message.Message):
+    __slots__ = ("network", "invite", "name", "device_kind")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    INVITE_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_KIND_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    invite: str
+    name: str
+    device_kind: DeviceKind
+    def __init__(self, network: _Optional[str] = ..., invite: _Optional[str] = ..., name: _Optional[str] = ..., device_kind: _Optional[_Union[DeviceKind, str]] = ...) -> None: ...
+
+class AnnounceJoinResponse(_message.Message):
+    __slots__ = ("compare_code", "admin_peer_id")
+    COMPARE_CODE_FIELD_NUMBER: _ClassVar[int]
+    ADMIN_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    compare_code: str
+    admin_peer_id: str
+    def __init__(self, compare_code: _Optional[str] = ..., admin_peer_id: _Optional[str] = ...) -> None: ...
+
+class GetJoinStatusRequest(_message.Message):
+    __slots__ = ("network",)
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    def __init__(self, network: _Optional[str] = ...) -> None: ...
+
+class GetJoinStatusResponse(_message.Message):
+    __slots__ = ("state", "compare_code", "admin_peer_id", "announced", "checked")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    COMPARE_CODE_FIELD_NUMBER: _ClassVar[int]
+    ADMIN_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    ANNOUNCED_FIELD_NUMBER: _ClassVar[int]
+    CHECKED_FIELD_NUMBER: _ClassVar[int]
+    state: JoinState
+    compare_code: str
+    admin_peer_id: str
+    announced: _timestamp_pb2.Timestamp
+    checked: _timestamp_pb2.Timestamp
+    def __init__(self, state: _Optional[_Union[JoinState, str]] = ..., compare_code: _Optional[str] = ..., admin_peer_id: _Optional[str] = ..., announced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., checked: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class ListJoinRequestsRequest(_message.Message):
     __slots__ = ("network",)

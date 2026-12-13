@@ -342,6 +342,48 @@ func TestAddCredentialFresh(t *testing.T) {
 	}
 }
 
+// A device key is added with a challenge that lives five minutes and works once: an expired
+// one and a replayed one are refused and bind nothing (`ahto identity add-key`, 2026-12-12).
+func TestAddDeviceKeyNonce(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "owner", RoleAdmin, "")
+	challenge := func(c context.Context) *identityv1.CreateSignInChallengeResponse {
+		ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch
+	}
+	oldCh := challenge(ctx(origin, ""))
+	f.clock = f.clock.Add(time.Minute)
+	c := ctx(origin, sessionID(t, f.session(t, admin))) // a session fresher than the challenge
+	add := func(ch *identityv1.CreateSignInChallengeResponse, k *ecdsa.PrivateKey) error {
+		pk, _ := p2p.KeyV2(k)
+		digest := sha256.Sum256(PossessionText(ch.GetNetworkFingerprint(), ch.GetNonce(), pk))
+		r, ss, _ := ecdsa.Sign(rand.Reader, k, digest[:])
+		sig := make([]byte, 64)
+		r.FillBytes(sig[:32])
+		ss.FillBytes(sig[32:])
+		_, err := f.client.AddCredential(c, &identityv1.AddCredentialRequest{Nonce: ch.GetNonce(), Credential: &identityv1.NewCredential{
+			Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{KeyType: identityv1.KeyType(pk[0]), PublicKey: pk[1:], Signature: sig}}}})
+		return err
+	}
+	k1, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	k2, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+
+	f.clock = f.clock.Add(4*time.Minute + 10*time.Second) // the session is 4m10s old, the challenge past its five minutes
+	err := add(oldCh, k1)
+	if status.Code(err) != codes.Unauthenticated || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("an expired nonce: %v", err)
+	}
+	fresh := challenge(c)
+	if err := add(fresh, k1); err != nil {
+		t.Fatalf("a fresh nonce: %v", err)
+	}
+	code(t, add(fresh, k2), codes.Unauthenticated) // a replay with another key and a good proof
+}
+
 // Each check of a registration refuses its own fault and binds nothing; RS256 is refused
 // by name, and an attestation statement other than none is accepted unverified.
 func TestPasskeyRegistrationRefused(t *testing.T) {

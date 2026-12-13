@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +224,148 @@ func TestDuration(t *testing.T) {
 		if got := counts(c.e); got != c.want {
 			t.Errorf("counts(%+v) = %q, want %q", c.e, got, c.want)
 		}
+	}
+}
+
+// The bar for 0, a part, the whole, and an unknown total; the transfer line with and without
+// a rate.
+func TestBarAndTransfer(t *testing.T) {
+	r := New(&bytes.Buffer{}, Options{Mode: Plain})
+	for _, c := range []struct {
+		done, total int64
+		want        string
+	}{
+		{0, 100, "░░░░░░░░░░"},
+		{50, 100, "█████░░░░░"},
+		{100, 100, "██████████"},
+		{500, 100, "██████████"},
+		{-5, 100, "░░░░░░░░░░"},
+		{5, 0, "░░░░░░░░░░"},
+	} {
+		if got := r.bar(c.done, c.total, 10); got != c.want {
+			t.Errorf("bar(%d,%d) = %q, want %q", c.done, c.total, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		done, total int64
+		took        time.Duration
+		want        string
+	}{
+		{0, 0, 0, "  0%  0 B/0 B"},
+		{10 << 20, 40 << 20, 500 * time.Millisecond, " 25%  10.0 MiB/40.0 MiB"},
+		{10 << 20, 40 << 20, 2 * time.Second, " 25%  10.0 MiB/40.0 MiB  5.0 MiB/s  eta 6.0s"},
+		{40 << 20, 40 << 20, 8 * time.Second, "100%  40.0 MiB/40.0 MiB  5.0 MiB/s"},
+	} {
+		if got := Transfer(c.done, c.total, c.took); got != c.want {
+			t.Errorf("Transfer(%d,%d,%v) = %q, want %q", c.done, c.total, c.took, got, c.want)
+		}
+	}
+}
+
+// A byte phase says its sizes in Plain (no escape code) and in Fancy draws a bar with them.
+func TestTrackerBytes(t *testing.T) {
+	feed := func(o Options) string {
+		var b bytes.Buffer
+		now := time.Unix(0, 0)
+		o.Now, o.Width = func() time.Time { return now }, 100
+		tr := New(&b, o).Track()
+		tr.Report(Event{Scope: "ahto", Phase: "download", Unit: UnitBytes})
+		now = now.Add(2 * time.Second)
+		tr.Report(Event{Scope: "ahto", Phase: "download", Unit: UnitBytes, Done: 10 << 20, Total: 40 << 20})
+		tr.Close()
+		return b.String()
+	}
+	if got, want := feed(Options{Mode: Plain}), "download\ndownload ok 2.0s 10.0 MiB/40.0 MiB 25%\n"; got != want {
+		t.Errorf("plain %q, want %q", got, want)
+	}
+	got := feed(Options{Mode: Fancy, Env: env("TERM", "xterm")})
+	for _, want := range []string{"█████░░░░░░░░░░░░░░░", " 25%  10.0 MiB/40.0 MiB  5.0 MiB/s  eta 6.0s", "10.0 MiB/40.0 MiB 25%\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("fancy lacks %q in %q", want, got)
+		}
+	}
+}
+
+func TestSummaryPlainIsText(t *testing.T) {
+	var b bytes.Buffer
+	New(&b, Options{Mode: Plain}).Summary("ok", "done")
+	if b.String() != "done\n" {
+		t.Errorf("%q", b.String())
+	}
+	b.Reset()
+	New(&b, Options{Mode: Fancy}).Summary("fail", "broke")
+	if !strings.Contains(b.String(), "✗\x1b[0m broke") {
+		t.Errorf("%q", b.String())
+	}
+}
+
+// A byte phase with no total (the server sent no length) draws no bar and no percent, in
+// Fancy and in Plain; a count past the total stays at 100%.
+func TestTrackerBytesNoTotalAndOver(t *testing.T) {
+	feed := func(o Options, e Event) string {
+		var b bytes.Buffer
+		now := time.Unix(0, 0)
+		o.Now, o.Width = func() time.Time { return now }, 100
+		tr := New(&b, o).Track()
+		tr.Report(Event{Scope: "ahto", Phase: "download", Unit: UnitBytes})
+		now = now.Add(2 * time.Second)
+		e.Scope, e.Phase, e.Unit = "ahto", "download", UnitBytes
+		tr.Report(e)
+		tr.Close()
+		return b.String()
+	}
+	fancy := Options{Mode: Fancy, Env: env("TERM", "xterm")}
+	got := feed(fancy, Event{Done: 5 << 20})
+	if !strings.Contains(got, "5.0 MiB\n") || strings.Contains(got, "%") || strings.Contains(got, "█") {
+		t.Errorf("fancy, no total: %q", got)
+	}
+	if got := feed(Options{Mode: Plain}, Event{Done: 5 << 20}); got != "download\ndownload ok 2.0s 5.0 MiB\n" {
+		t.Errorf("plain, no total: %q", got)
+	}
+	if got := feed(Options{Mode: Plain}, Event{Done: 12 << 20, Total: 10 << 20}); !strings.Contains(got, "100%") || strings.Contains(got, "120%") {
+		t.Errorf("over the total: %q", got)
+	}
+}
+
+// Clean drops what could move the cursor or reorder text and keeps a line on one line.
+func TestClean(t *testing.T) {
+	for in, want := range map[string]string{
+		"v0.1.9":                "v0.1.9",
+		"v0.1\x1b[2J":           "v0.1[2J",
+		"a\tb\nc":               "a b c",
+		"a\x00b\x07c\u202ed":    "abcd",
+		"bad\xffbyte":           "badbyte",
+		"/home/ünï/ahto":        "/home/ünï/ahto",
+		"title\x1b]0;x\x07done": "title]0;xdone",
+	} {
+		if got := Clean(in); got != want {
+			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A terminal takes escape codes only when it is one and the platform lets them switch on
+// (a Windows console without virtual terminal processing stays Plain).
+func TestTakesEscapes(t *testing.T) {
+	f := os.Stdout
+	yes, no := func(*os.File) bool { return true }, func(*os.File) bool { return false }
+	for _, k := range []struct {
+		what   string
+		f      *os.File
+		enable func(*os.File) bool
+		want   bool
+	}{
+		{"terminal, enabled", f, yes, true},
+		{"terminal, console refuses", f, no, false},
+		{"not a terminal", nil, yes, false},
+	} {
+		if got := takesEscapes(k.f, k.enable); got != k.want {
+			t.Errorf("%s: %v, want %v", k.what, got, k.want)
+		}
+	}
+	called := false
+	takesEscapes(nil, func(*os.File) bool { called = true; return true })
+	if called {
+		t.Error("a pipe is asked to switch on escape codes")
 	}
 }

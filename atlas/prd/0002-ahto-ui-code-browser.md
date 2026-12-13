@@ -6054,6 +6054,10 @@ The web UI reads the gateway's info, services and health through one shared read
 
 The web UI's heap after a forced GC over 20 Home, Functions, Home round trips (three series, a visible tab) went from 6.45 to 8.10 MB, 6.63 to 8.02 and 6.47 to 8.03, about 0.1 MB per trip for the first five trips and 0.015 MB from trip 10. A snapshot diff shows compiled code and the measuring tool's buffer growing, not page data: not a leak (study 0073, issue 1584). The source cache `kept` now holds at most 1000 answers.
 
+#### Follow-up 2026-12-12: answers parsed once
+
+The web UI reads a long list the page only turns into its own rows, ListAuthors, from the JSON as the gateway sent it, with no schema copy (study 0073, finding 12, issue 1589). `parse` walked the whole answer again and made a message per row, about four times the cost of `JSON.parse`; the people lists and the Search and Overview lenses now read the answer directly (`peopleFrom` in `lake-data.ts`, `jsonTimestampMs` in `api.ts`) and give the same people: int64 as a string, timestamps with a fraction or an offset, an unset field and a field this UI does not know. Every other answer is still read with `parse`. `test/authors-plain.test.ts` compares the new reading with the schema copy on a tricky answer.
+
 ### Chunk 122: a failed read shows a short message and Try again, not the gateway's raw text (issue 1414, 2026-12-09)
 
 **Asked:** issue 1414: the explorer printed the gateway's whole DuckDB out-of-memory paragraph (settings and a documentation URL) when a folder read failed, to every demo visitor. The gateway side is issue 1410.
@@ -6524,3 +6528,54 @@ The web UI's heap after a forced GC over 20 Home, Functions, Home round trips (t
 - 2026-12-10: chunk 126 (issue 1419): the Security badge, the Overview verdict and Home read GetPosture's status, status_check and checks; the TypeScript rule is gone (see chunk 126, ADR 0073).
 - 2026-12-11: status bar at 390 px (issue 1507, part of 1478): the footer's snapshot, repository, ref and keyboard hint hide below `sm`, so the commit link is on screen and tappable (see the follow-up above).
 - 2026-12-11: one `Back` link in `parts.tsx` replaces three copies (see the follow-up above); no link changed its box at 390 or 1440 px.
+- 2026-12-12: the City view draws each building as a memoized component with its order, tones and dimming kept between frames (study 0073, finding 8, PR 10): at 1,200 buildings a pan, hover or zoom spends about a third of the script time (pan 1,114 to 359 ms, 390 px, 4x CPU, Fast 3G, median of 5); React commits and the pictures are unchanged.
+- 2026-12-13: the City view's pan and hover update once per animation frame, the latest value winning, with a release and a click applied at once (study 0073, PR 11, `ui/app/src/frame.ts`). The four hand-rolled frame loops (`LakeLoad.set`, `useStream` in `api.ts`, `row-window.ts`, `query.tsx`) now use the same `perFrame`, with a 16 ms timer where there is no `requestAnimationFrame`. At four pointer events per frame a pan's React commits fall 142 to 45 and its script time 869 to 335 ms, a hover run's 137 to 43 and 876 to 342 ms (390 px, 4x CPU, median of 5); at one event per frame nothing changes. A click first rendered the City twice (pick, then the waiting hover); it now flushes the hover, so select is 108 to 116 ms with equal commits. Pictures byte-identical; 849 tests pass.
+
+### Chunk 127: join from an invite link with one passkey (2026-12-08, issue 1280)
+
+**Asked** (RFC 0014, "simplified sign-in", item 3; issue 1280, the UI half of 1265): the page that reads
+`#invite=<token>`, so a phone that scans the QR `ahto ui --phone` prints joins with a single "Create passkey" (Face ID)
+and is in. Every protection stays: invites sealed and single-use, passkeys bound to the origin, log entries signed.
+
+**Found** (read of `views/signin.tsx`, `identity.ts`, `networks.ts`, 2026-12-08):
+- No invite code existed in the identity UI. `networks.ts` has `createInvite` and `joinNetwork` for p2p network invites
+  (a different service: `/v1/p2p/networks`), not the identity invite; nothing to reuse there, and not a duplicate.
+- The passkey creation lived inside `addPasskey`. Joining needs the same `navigator.credentials.create` call over a
+  different user handle, so it was lifted into one `registerPasskey` that both use (not a second copy).
+- `takeHashCode` stripped only the one-time code. It became `takeHash`, which strips the code or the invite token and
+  returns both, so there is one place the address is cleaned.
+- Backend (src/identity, main `2cbfdcae`): `CreateSignInChallenge` and `AcceptInvite` are open to a caller with no
+  session; the passkey `user.id` is the UTF-8 of `joinID` (the hex of the first 16 bytes of SHA-256 over the prefix
+  `ahto/person/v1\n` and the nonce bytes); the invite answer sets the session. PR 1281 adds the CLI QR only.
+
+**Decided:**
+- The token is read from `#invite=<43 base64url characters>` when the app loads or the hash changes, removed from the
+  address with `history.replaceState` at once, and held in React state only: never in storage, a query or a log.
+- A person who is not signed in and holds an invite gets `InvitePage`: one primary "Create passkey" button, the line
+  "Sign in another way" and nothing else. No name field: `AcceptInvite` does not keep a display name (the log is
+  append-only and a name is personal data), so the page sends none and the person shows by id until a name exists.
+- `joinWithInvite` (identity.ts): challenge, one passkey for relying party = the page's host with user handle =
+  `joinPersonId(nonce)`, then `AcceptInvite` with `{token, nonce, display_name: "", credential: {passkey}}`; it sets
+  `ahto.passkey`, so the next visit leads with the passkey. The passkey offer after a code sign-in is not shown after
+  a join (it passed `how = "passkey"`).
+- A signed-in person who opens an invite link has it dropped. A refused invite says "This invite link has expired or
+  was already used. Ask for a new one."; the used-meanwhile refusal, a lapsed challenge and a cancelled Face ID each
+  have their own line (`signInError`); none mentions the one-time code.
+- A browser or address that cannot make a passkey (no WebAuthn, or an IP host) gets the page with the button off and
+  one line saying why.
+
+**Built:** `inviteFromHash`, `joinPersonId`, `joinWithInvite`, `registerPasskey` and new `signInError` lines in
+`identity.ts`; `takeHash`, `InvitePage` and the gate's invite state in `views/signin.tsx`.
+
+**Proven:** `test/identity.test.ts` (the token reader, the join id against an independent SHA-256 vector, the whole
+join call sequence with the user handle, challenge, relying party and body, the error lines) and `test/outage.test.ts`
+(the gate reads the hash, strips it from the address and shows the invite page; the page is one button and a way out; an
+expired invite shows its own line; a good invite hands the answer to the gate). `tsc --noEmit` is clean. Not run live.
+
+**Follow-ups:** the live proof of issue 1280 (a scratch gateway behind https and a phone-width screenshot); a display
+name at join if the log ever keeps one; the returning-user one-primary-action flow (RFC item 4).
+
+- 2026-12-13: the query editor parses once per frame, not on every keystroke (study 0073, PR 14): typing commits 81 to 20, script 1052 to 527 ms at 4x CPU; the text shows at once, run and blur flush.
+- 2026-12-13: asked to pass a limit to `usePeople` (study 0073, PR 13); not built. Every caller shows a merged count and the merge runs in the browser, so a limit would change the counts (go: 3,016 rows against 2,825 merged). Needs a server that merges and counts people first (study 0073 follow-up).
+- 2026-12-13: the history list draws as a window of rows (study 0073, PR D; the people table and the folder listing were measured and stay whole); the people table gains a "Filter people" box (past 60 people) that narrows the whole list by name or account (Escape clears it). Drawn nodes at the end of the history fall 61 to 64 percent with the same or less script (study 0073).
+- 2026-12-13: the history gains a "Filter commits" box (past 60 commits: subject, author or id), its rows carry their place in the list for a screen reader, and a focused row stays drawn; every list filter (people, commits, probes, hits) follows once a frame and finds "jose" in "José" (study 0073, PR D round 4).

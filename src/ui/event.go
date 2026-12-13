@@ -19,6 +19,8 @@ type Event struct {
 	Failed int64  `json:"failed"`
 	Queued int64  `json:"queued"`
 	Bytes  int64  `json:"bytes"`
+	// Unit is "bytes" when Done and Total count bytes (a download); empty counts items.
+	Unit   string `json:"unit,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
 

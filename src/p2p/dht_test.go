@@ -83,11 +83,12 @@ func TestDHTFindsMembers(t *testing.T) {
 	}
 	// A log update makes every node dial the members it lacks again: with C cut off from
 	// B and B's address forgotten, a new admission on A brings C back to B through the DHT.
-	if err := nc.h.Network().ClosePeer(b); err != nil {
-		t.Fatal(err)
-	}
-	nc.h.Peerstore().ClearAddrs(b)
-	testwait.Eventually(t, "c drops b", func() bool { return !connected(nc, b) })
+	// B may dial C the moment the link is cut, so the cut is repeated until it is seen to hold.
+	testwait.Eventually(t, "c drops b", func() bool {
+		_ = nc.h.Network().ClosePeer(b)
+		nc.h.Peerstore().ClearAddrs(b)
+		return !connected(nc, b)
+	})
 	admit(t, l, key, randomID(t), "laptop-d")
 	if err := l.Save(sa.LogPath(net)); err != nil {
 		t.Fatal(err)

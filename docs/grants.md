@@ -89,9 +89,11 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.StartRecoveryRehearsal` | network.admin | write |
 | `ahto.identity.v1.IdentityService.VerifySignIn` | public | write |
 | `ahto.p2p.v1.P2PService.AdmitMember` | network.admin | write |
+| `ahto.p2p.v1.P2PService.AnnounceJoin` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateInvite` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateNetwork` | network.admin | write |
 | `ahto.p2p.v1.P2PService.FinishJoin` | network.admin | write |
+| `ahto.p2p.v1.P2PService.GetJoinStatus` | network.admin | read |
 | `ahto.p2p.v1.P2PService.GetMemberAt` | network.admin | read |
 | `ahto.p2p.v1.P2PService.GetSelf` | network.read | read |
 | `ahto.p2p.v1.P2PService.JoinNetwork` | network.admin | write |
@@ -104,11 +106,11 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.P2PService.RevokeInvite` | network.admin | write |
 | `ahto.p2p.v1.P2PService.WatchJoinRequests` | network.admin | read, stream |
 | `ahto.p2p.v1.P2PService.WatchPeers` | network.admin | read, stream |
-| `ahto.p2p.v1.PhoneLinkService.ListPhones` | network.admin | read |
-| `ahto.p2p.v1.PhoneLinkService.PublishDetail` | network.admin | write |
-| `ahto.p2p.v1.PhoneLinkService.PublishItems` | network.admin | write |
-| `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | network.admin | write |
-| `ahto.p2p.v1.PhoneLinkService.WatchLink` | network.admin | write, stream |
+| `ahto.p2p.v1.PhoneLinkService.ListPhones` | phone.link | read |
+| `ahto.p2p.v1.PhoneLinkService.PublishDetail` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishItems` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.WatchLink` | phone.link | write, stream |
 | `ahto.security.v1.SecurityService.GetAdvisory` | read | read |
 | `ahto.security.v1.SecurityService.GetPosture` | read | read |
 | `ahto.security.v1.SecurityService.GetSources` | read | read |

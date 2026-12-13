@@ -121,7 +121,43 @@ func (r Release) Has(name string) bool {
 type Client struct {
 	HTTP *http.Client
 	API  string
+	// Report, when set, is told each step of Install as it starts: phase is download,
+	// verify, unpack, check or replace. During download it is called again as bytes arrive,
+	// with done and total in bytes (total 0 when the server sent no length). A nil Report
+	// costs nothing: the download is a plain copy.
+	Report func(phase string, done, total int64)
 }
+
+// report calls Report for a step without a count.
+func (c Client) report(phase string) {
+	if c.Report != nil {
+		c.Report(phase, 0, 0)
+	}
+}
+
+// meter is the writer of a download with a Report: it counts what passes and reports at
+// most every reportEvery, and once more at the end.
+type meter struct {
+	w      io.Writer
+	report func(done, total int64)
+	total  int64
+	done   int64
+	last   time.Time
+}
+
+const reportEvery = 50 * time.Millisecond
+
+func (m *meter) Write(p []byte) (int, error) {
+	n, err := m.w.Write(p)
+	m.done += int64(n)
+	if now := time.Now(); now.Sub(m.last) >= reportEvery {
+		m.last = now
+		m.report(m.done, m.total)
+	}
+	return n, err
+}
+
+func (m *meter) setTotal(n int64) { m.total = n }
 
 func (c Client) http() *http.Client {
 	if c.HTTP != nil {
@@ -190,6 +226,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	defer func() { _ = os.Remove(arc.Name()) }()
 	h := sha256.New()
+	c.report("download") // the rate and the eta count from the archive, not from SHA256SUMS
 	err = c.copy(ctx, from, name, io.MultiWriter(arc, h))
 	if cerr := arc.Close(); err == nil {
 		err = cerr
@@ -197,9 +234,11 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if err != nil {
 		return "", err
 	}
+	c.report("verify")
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
 	}
+	c.report("unpack")
 	tmp, err := unpack(arc.Name(), dir, binaryName(name))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w; nothing was replaced", name, err)
@@ -213,6 +252,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the new ahto must be executable, as get.sh installs it
 		return "", err
 	}
+	c.report("check")
 	got, err := version(ctx, tmp)
 	if err != nil {
 		return "", fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
@@ -220,6 +260,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if want != "" && got != want {
 		return "", fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
 	}
+	c.report("replace")
 	if err := replace(tmp, target); err != nil {
 		return "", err
 	}
@@ -410,6 +451,14 @@ func (c Client) read(ctx context.Context, from, name string, limit int64) ([]byt
 
 // copy writes a file of the release to w.
 func (c Client) copy(ctx context.Context, from, name string, w io.Writer) error {
+	if c.Report != nil {
+		m := &meter{w: w, report: func(done, total int64) { c.Report("download", done, total) }}
+		err := c.fetch(ctx, from, name, m, maxBinary)
+		if err == nil {
+			c.Report("download", m.done, max(m.total, m.done))
+		}
+		return err
+	}
 	return c.fetch(ctx, from, name, w, maxBinary)
 }
 
@@ -424,6 +473,9 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 			return err
 		}
 		defer func() { _ = f.Close() }()
+		if fi, err := f.Stat(); err == nil {
+			sizeHint(w, fi.Size())
+		}
 		return limited(w, f, limit, name)
 	}
 	if !loopback.HTTPSOrLocal(u) {
@@ -442,7 +494,15 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("downloading %s: %s", name, resp.Status)
 	}
+	sizeHint(w, resp.ContentLength)
 	return limited(w, resp.Body, limit, name)
+}
+
+// sizeHint tells a download's meter how long the file is; a length of -1 is unknown.
+func sizeHint(w io.Writer, n int64) {
+	if m, ok := w.(*meter); ok && n > 0 {
+		m.setTotal(n)
+	}
 }
 
 func limited(w io.Writer, r io.Reader, limit int64, name string) error {

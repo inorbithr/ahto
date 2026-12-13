@@ -126,12 +126,54 @@ How long a session lasts depends on the network's session profile, part of its p
   key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
   way it ends 24 hours after sign-in.
 
-A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key and prints the
-session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
+A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key, so by default
+the session carries the owner's rights, and prints the session as a header for the agent's MCP
+connection (`ahto setup` wires it for Claude Code, see
 [the gateway](mcp.md#when-the-gateway-has-sign-in-on)); the other agents go through
-`ahto mcp-proxy`. By default the session is a member's, from an agent credential of its own
-(`--member`); `--agent-role tasks` adds `tasks.write` and `--agent-role source` adds `source.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
+`ahto mcp-proxy`. `--member` (or `--grants member`) signs in with an agent credential of its own
+instead, a member who only reads; `--grants tasks` adds `tasks.write` and `--grants source` adds
+`source.write`. `ahto setup` is the one that defaults to a member: its `--agent-role` is `member`
+unless you pass another, and `--agent-role owner` is the node's key.
 
+### Add a device key to the owner
+
+`ahto identity add-key` adds a key made in another app, such as the terminal app, as a credential of
+this node's owner, so that app signs in as the owner with its own key (RFC 0047). It runs where the
+gateway and its key are: on this machine, or `docker exec ahto ahto identity add-key ...`. Two steps:
+
+```
+ahto identity add-key --begin
+# fingerprint: <network fingerprint>   nonce: <64 hex>   expires: <time>
+# the app signs SHA-256("ahto-poc" || fingerprint bytes || nonce || key id) with the new key, and
+# shows the key's fingerprint and a code (10 hex characters, xxxxx-xxxxx)
+ahto identity add-key --finish --key <key id hex> --signature <hex> --nonce <hex> --code <code>
+```
+
+The key id is the key type byte (`01` Ed25519, `02` P-256 as the 65-byte uncompressed point, `03`
+ML-DSA-65) then the raw public key. A P-256 signature is `r || s`, 64 bytes. `--finish` prints the
+key's fingerprint, never the code: it adds the key only when `--code`, read from the app's screen, is
+the code it computes for that key and nonce, so the owner sees it is the same key and the same
+challenge. A mismatch prints the fingerprint and "code does not match", nothing more; if the command
+printed the code, a pasted key swapped for another would show the code of the swapped key and the
+owner would type it. `--begin` and `--finish` both refuse a gateway that is not on this machine. The
+command signs in as the owner over loopback with the node key, as `ahto ui` does, so it needs the node
+key file readable by the OS user, and it ends that owner session when it finishes, whether the add
+worked or not. The nonce lives five minutes and works once. A key that is already a credential, of
+anyone, is refused, and so is a signature that does not prove the key. The add is in the audit log as
+`credential.add` (key id and person, nothing secret).
+
+Pass the values in a file or on stdin, not as arguments: `--from <file>` (or `--from -`) reads
+`key: <hex>`, `signature: <hex>`, `nonce: <hex>`, `code: <code>` and `label: <name>` lines, and a flag
+overrides its line. Arguments are visible to every user on the machine in the process list. Someone who
+sees them within the five minutes could bind the app's key to their own person first, since the key
+and signature are not secret, which denies the owner the add. It does not give them the owner's
+access: the code and the node key are still needed.
+
+**After this, the app's key is a permanent admin credential of the owner's person, until it is
+revoked.** It signs in as the owner and carries every grant the owner has, with no expiry. To take it
+back, revoke the credential as an admin: `POST /v1/identity/revoke` with the credential's id (the key
+id in hex; `GET /v1/identity/credentials` lists them), which signs out its sessions and stops it
+signing in.
 ## Bring someone in
 
 An admin creates an invite; the person accepts it with their own device key or a passkey and
@@ -164,11 +206,14 @@ logs read the same and `admin` and `member` keep their meaning:
 | `network.admin` | everything; the role `admin` |
 | `read` | every read, and its own sessions and credentials; the role `member` |
 | `network.read` | the four P2P listing calls: `ListNetworks`, `GetSelf`, `ListPeers`, `ListMembers` (see below) |
+| `phone.link` | the five `PhoneLinkService` calls: `PublishItems`, `WatchLink`, `PublishDetail`, `ResolveAnswer`, `ListPhones` (see below) |
 | `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
 | `source.write` | adding and syncing repositories, sync schedules, adding a function, the advisory and version syncs (see below) |
 | `runs.dispatch` | starting agent runs and calling a wasm function; reading the runs it started (see below) |
 
 `network.read` is a read grant of its own, not part of `read`: `GetSelf` and `ListPeers` show peer and listen addresses, which say where a node is. It meets only those four calls (or `network.admin`); every P2P call that changes anything, `WatchPeers`, and `GetMemberAt` stay admin only. `--agent-role network` gives `read` and `network.read`. A node older than this one reads the bit as no grant and not admin, so the credential holds only `read` there.
+
+`phone.link` is for the terminal app on the owner's own machine: it meets exactly the five `PhoneLinkService` calls (or `network.admin`) and nothing in `P2PService`, so it cannot invite, admit or revoke anyone. An agent credential may hold it (only `network.admin` is refused to one). `--agent-role phone` gives `read` and `phone.link`; the terminal app asks for it at sign-in with `--grants phone` (or the list `read,phone.link`). Allowed writes of it are journaled like the other write grants. Pairing a phone (`CreateInvite`, `AdmitMember`) stays `network.admin`.
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
