@@ -130,3 +130,46 @@ func TestNoAnswerLogsTheWorkersExitCode(t *testing.T) {
 		}
 	}
 }
+
+// A worker whose parent is gone writes its exit line to a closed stderr pipe. Go would end it
+// with SIGPIPE there; the exit status must stay 1 (review of the exit-cause change).
+func TestExitNoteToClosedStderrKeepsTheStatus(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	cmd := exec.CommandContext(t.Context(), exe)
+	cmd.Env = append(os.Environ(), "LC_AHTO_TEST_EXITNOTE=1")
+	cmd.Stderr = w
+	err = cmd.Run()
+	_ = w.Close()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("helper ended %v (%v), want exit status 1 (not a SIGPIPE death)", cmd.ProcessState, err)
+	}
+}
+
+// The line a worker leaves on a cap exit is built from constants and the exit code only: no
+// query text, no path.
+func TestExitNoteLineHasOnlyConstants(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	exitNote(1, cpuCapMessage)
+	exitNote(1, memoryCapMessage)
+	os.Stderr = old
+	_ = w.Close()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+	want := "ahto: query worker: exit 1: " + cpuCapMessage + "\nahto: query worker: exit 1: " + memoryCapMessage + "\n"
+	if buf.String() != want {
+		t.Errorf("lines %q, want %q", buf.String(), want)
+	}
+}

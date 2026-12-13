@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -135,5 +137,26 @@ func TestRunWithLogsTheCause(t *testing.T) {
 	code = runWith([]string{"ahto", "serve"}, func(context.Context) error { panic("kaput") })
 	if out := buf.String(); code != 2 || !strings.Contains(out, "ended by a panic") || !strings.Contains(out, "kaput") {
 		t.Errorf("panic: code %d, log %q", code, out)
+	}
+}
+
+// After a panic in runWith the signal watch is stopped: a SIGTERM sent next is not taken by a
+// leftover watch (its channel is unregistered), and a second run sees only its own signal.
+func TestRunWithStopsTheSignalWatchAfterAPanic(t *testing.T) {
+	_ = runWith([]string{"ahto", "serve"}, func(context.Context) error { panic("kaput") })
+	got := make(chan os.Signal, 1)
+	signal.Notify(got, syscall.SIGTERM)
+	defer signal.Stop(got)
+	var buf bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = old })
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	<-got
+	time.Sleep(50 * time.Millisecond)
+	if strings.Contains(buf.String(), "stopping on a signal") {
+		t.Errorf("a watch from the panicked run still took the signal: %q", buf.String())
 	}
 }

@@ -70,3 +70,9 @@ exit writes one line to its stderr before it ends, which the parent logs as the 
 The cause of the 2026-12-09 end. No run of the container was made here. A recurrence now leaves a
 `ahto: ended ...` line (exit code, signal), a panic line with its stack, or, after a SIGKILL or a Go
 fatal error, the cause line at the next start.
+
+# Review fixes (2026-12-13)
+
+- Parent gone: a worker whose parent died writes its exit line to a closed fd 2. Go ends a process on a write error to fd 1 or 2 with SIGPIPE, which changed the exit status to "signal: broken pipe" (reproduced by `TestExitNoteToClosedStderrKeepsTheStatus` before the fix). `exitNote` (`src/source/isolate_unix.go`) now ignores SIGPIPE first, so the write fails with EPIPE and the status stays 1, and it waits at most 200 ms for the write, so a stalled reader cannot block the exit. The cap, parent gone and idle exits all use it.
+- Signal watch: `TestRunWithStopsTheSignalWatchAfterAPanic` shows that after a panic in `runWith` a SIGTERM is no longer taken by the run's watch (it fails with the old `stop()` placement).
+- Cap line content: it is built from the cap message constants and the exit code only, never query text or a path; `TestExitNoteLineHasOnlyConstants` asserts the exact lines.

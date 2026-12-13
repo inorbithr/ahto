@@ -1062,7 +1062,7 @@ func runWorker(in io.Reader, out io.Writer) error {
 			fo.watch = newCapWatch(req.Parent, func(reason string) {
 				fo.mustRetire.Store(true)
 				_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, reason))
-				fmt.Fprintln(os.Stderr, "ahto: query worker: exit 1:", reason) // the parent logs this tail
+				exitNote(1, reason) // the parent logs this tail
 				os.Exit(1)
 			})
 		}
