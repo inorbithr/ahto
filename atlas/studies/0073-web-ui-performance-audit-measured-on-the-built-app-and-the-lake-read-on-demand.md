@@ -663,3 +663,32 @@ Measured with the answer of each repository (the server's `total` against the pe
 In plain words: a limit would show go as 3,016 people where the page shows 2,825 now, and some top commit counts would be lower, because a person who committed under two names or addresses is two rows on the server and one after the merge, and the second row falls outside the limit. That changes what a person sees, so the change was not made. `readPeople` (Home) already lives with this: it shows the server's total and unmerged rows, and merges across repositories only.
 
 What would make it safe: the server merging (one person per email and name, the same rule as `mergePeople`) and answering the merged total, so the top N and the count are right in one small call; PR 1625 (`active` beside `total`) is the neighbouring change on the same call. Until then the Overview and its inspector keep the full list. Nothing was built or measured here; no code changed.
+
+## Follow-up 2026-12-13: the Overview's tabs (PR 12, item C)
+
+Asked: a click on an Overview tab re-renders only the tab shown; people read once. Measured on the built app (390 x 844, 4x CPU throttle, Fast 3G, django lake, five clicks Activity, Hot spots, People, Security, Overview).
+
+Found. `Overview` (views/lenses.tsx) rebuilt every tab's subtree on every render: the `trends` element, `Areas`, `HotSpots`, the Activity grid, the People table and the Security summary were fresh JSX each render, and the numbers they read (`lines`, `size`, `inScope`, `total`, `mine`, `mineIn(scoped)`, `folders`) were worked out again each time, over all files and all commits. A tab click re-renders `Overview` (the address changes), so each click did all of it. `usePeople` is called three times (the scope's window and the two comparison windows); the three addresses differ, so three reads are needed, and the network answer is already kept by address (`plain`). What repeated was the merge: `mergePeople(peopleFrom(answer))` over 3,209 authors, once per hook instance, and again in the inspector (`OverviewSide`) and the search for the same answer.
+
+Built. Each tab's element is a `useMemo` over its own data, never over `tab`, with the actions it calls (`pickMonth`, `pickYear`, the "all files" link) held in a ref behind stable callbacks. The derived numbers are memoized. `mergedAuthors(answer)` (lake-data.ts) merges once per kept answer (a `WeakMap`); `usePeople` and the search use it. A tab not shown is unmounted, as before.
+
+Tried and dropped: React's `Activity` to keep each visited tab mounted and hidden. Median of 5, base / Activity / memo only:
+
+| scenario | script ms | TBT ms | React commits | task ms | heap after GC MB | DOM nodes |
+|--|--|--|--|--|--|--|
+| 5 tab clicks | 657 / 719 / 445 | 188 / 62 / 48 | 32 / 34 / 33 | 1448 / 1510 / 1229 | 10.4 / 15.4 / 10.2 | 1897 / 9966 / 1897 |
+| 10 clicks (each tab twice) | 1503 / 1003 / 933 | 641 / 57 / 165 | 58 / 66 / 61 | 2728 / 2140 / 2022 | 10.6 / 15.3 / 10.3 | 1897 / 9966 / 1897 |
+
+The shipped build against main, one clean interleaved loop, median of 5:
+
+| scenario | script ms | TBT ms | React commits | task ms | heap after GC MB | DOM nodes |
+|--|--|--|--|--|--|--|
+| 5 tab clicks | 627 -> 445 | 169 -> 55 | 32 -> 33 | 1401 -> 1241 | 10.4 -> 10.0 | 1897 -> 1897 |
+| 10 clicks | 1444 -> 894 | 553 -> 147 | 60 -> 61 | 2573 -> 1952 | 10.6 -> 10.3 | 1897 -> 1897 |
+| cold load of the Overview (script, TBT, commits, task) | 245 -> 250 | 116 -> 125 | 22 -> 22 | 444 -> 459 | 10.1 -> 10.6 | 1753 -> 1753 |
+
+The cold load is the same within the run's noise. The CPU profile of the five clicks names what fell: the Overview's own render (`$` in the lenses chunk) went from 91 ms self to 29 ms (one profile of five clicks each; minified React names differ between builds, so the reconciler's rows are not compared one by one, and its main render function stays near 140 ms) because the tab shown is still mounted each click. The commit count did not fall (32 -> 33): a click still commits a few times (the address, the hash listener, the tab's own loads). Screenshots of every tab at 390 and 1280 px, direct and after clicking through all tabs, are byte-identical in 28 of 30 pairs; the two People shots at 390 px differ in 1 and 57 edge pixels (at most 20 of 255 levels, same size).
+
+Keeping tabs mounted did not beat memoizing on script or task time even on a revisit, and it drew five times the nodes and 5 MB more heap, so it was dropped. Row-window.ts: `useRowList`'s effect returned early for a seen key before `noteHeight`, so `noteHeight`'s replace (a height that changed by over 1 px) never ran for a seen row. It now reads the rows that came into the band since the last read (`entered`), so a row that left and came back is read and replaced when it changed; rows that stayed in the band are not read.
+
+Not done: a unit test that renders `Overview` twice and counts the hidden tabs' work needs a DOM; the app has none in its tests (no new dependency was added). The tests cover `mergedAuthors` (one merge per answer), `entered` and `noteHeight`.

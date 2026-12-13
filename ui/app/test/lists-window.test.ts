@@ -92,9 +92,10 @@ test("the query editor gets one `latest` function, not a new one each render", (
   assert.doesNotMatch(q, /latest=\{\(\) =>/);
 });
 
-test("the hook reads a row once, when it enters the band, and rereads on a resize", () => {
+test("the hook reads a row when it enters the band, not while it stays, and rereads on a resize", () => {
   const src = read("row-window.ts");
-  assert.match(src, /if \(h\.at\.has\(k\)\) return;/);
+  assert.doesNotMatch(src, /if \(h\.at\.has\(k\)\) return;/, "a seen row that re-enters the band reaches noteHeight");
+  assert.match(src, /if \(!entered\(prev, Number\(t\.dataset\.i\)\)\) return;/);
   assert.match(src, /\[windowed, n, width, band\.from, band\.to\]/);
   assert.match(src, /held\.current = null;\n\s+frame\.push\(\)/);
 });

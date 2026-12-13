@@ -12,8 +12,10 @@ import {
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -21,7 +23,7 @@ import { useLoad } from "../api.ts";
 import { rowsMatching } from "../debug.ts";
 import { FilterBox, useTyped } from "../row-list.tsx";
 import { FLAT } from "../row-window.ts";
-import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
+import { mergedAuthors, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
 import City from "./city.tsx";
@@ -145,7 +147,7 @@ export function usePeople(here: At, path: string, since?: number, until?: number
       off
         ? { key, people: null }
         : listAuthors(here.repo, here.commit, path, since, to).then(
-            (a) => ({ key, people: mergePeople(peopleFrom(a)) as Person[] | null }),
+            (a) => ({ key, people: mergedAuthors(a) as Person[] | null }),
             (e) => (unserved(e) ? { key, people: null } : Promise.reject(e)),
           ),
     key,
@@ -397,16 +399,22 @@ function Overview({ here }: { here: At }) {
     [months],
   );
 
-  const lines = files?.reduce((n, f) => n + f.lines, 0) ?? 0;
-  const size = files?.reduce((n, f) => n + f.size, 0) ?? 0;
-  const inScope = (months ?? []).filter((m) => (month !== null ? m.start === month : year === null || yearOf(m.start) === year));
-  const total = inScope.reduce((n, m) => n + m.commits, 0);
-  const mine = changes?.filter((c) => touches(c, here.path)) ?? [];
+  // Worked out when the data changes, not on every render: a tab click renders the Overview again with the same data.
+  const [lines, size] = useMemo(() => (files ? [files.reduce((n, f) => n + f.lines, 0), files.reduce((n, f) => n + f.size, 0)] : [0, 0]), [files]);
+  const inScope = useMemo(
+    () => (months ?? []).filter((m) => (month !== null ? m.start === month : year === null || yearOf(m.start) === year)),
+    [months, month, year],
+  );
+  const total = useMemo(() => inScope.reduce((n, m) => n + m.commits, 0), [inScope]);
+  const mine = useMemo(() => changes?.filter((c) => touches(c, here.path)) ?? [], [changes, here.path]);
   const first = !cut && mine.length ? mine[mine.length - 1].time : inScope.find((m) => m.commits)?.start;
   // A month's commits come from the path's own history, so each touches it even before its files are read.
-  const mineIn = (cs: Change[] | null) => (month !== null ? cs : (cs?.filter((c) => touches(c, here.path)) ?? null));
-  const last = mineIn(scoped)?.[0];
-  const folders = groups.filter((g) => g.folder).length;
+  const mineScoped = useMemo(
+    () => (month !== null ? scoped : (scoped?.filter((c) => touches(c, here.path)) ?? null)),
+    [month, scoped, here.path],
+  );
+  const last = mineScoped?.[0];
+  const folders = useMemo(() => groups.filter((g) => g.folder).length, [groups]);
   const dash = "…";
   // GetCommit answers changes: [] until the lake has diffed the history; then no file has a change count.
   const undiffed = !!changes?.length && changes.every((c) => !c.paths.length);
@@ -438,7 +446,14 @@ function Overview({ here }: { here: At }) {
     plot && plot.months.length > 1 ? (
       <Trend bare height={36} what="" partial={plot.partial} points={plot.months.slice(-24).map((m) => ({ start: m.start, value: pick(m) }))} />
     ) : undefined;
-  const trends =
+  // The actions the tab panels call, stable across renders so a panel's element can be kept (see `panels` below).
+  const act = useRef({ pickMonth, pickYear, setTab });
+  act.current = { pickMonth, pickYear, setTab };
+  const onMonth = useCallback((m: number) => act.current.pickMonth(m), []);
+  const onYear = useCallback((y: number | null) => act.current.pickYear(y), []);
+  const onAll = useCallback(() => act.current.setTab("Hot spots"), []);
+  const trends = useMemo(
+    () =>
     shown && plot && plot.months.length > 1 ? (
       <>
         <div className="grid gap-3.5 @3xl:grid-cols-2">
@@ -448,7 +463,7 @@ function Overview({ here }: { here: At }) {
               partial={plot.partial}
               points={plot.months.map((m) => ({ start: m.start, value: m.commits }))}
               picked={month}
-              onPick={pickMonth}
+              onPick={onMonth}
             />
           </Panel>
           <Panel title="People per month" description="merges left out" pad>
@@ -458,7 +473,7 @@ function Overview({ here }: { here: At }) {
               partial={plot.partial}
               points={plot.months.map((m) => ({ start: m.start, value: m.authors }))}
               picked={month}
-              onPick={pickMonth}
+              onPick={onMonth}
             />
           </Panel>
         </div>
@@ -470,8 +485,62 @@ function Overview({ here }: { here: At }) {
           </p>
         ) : null}
       </>
-    ) : null;
+    ) : null,
+    [shown, plot, month, year, live, onMonth],
+  );
 
+  // Each tab's subtree is an element built from its own data only (never from `tab`): a click re-renders the Overview
+  // and mounts the tab shown, and the elements kept for the others are not built again. Keeping the tabs mounted
+  // (React's Activity) was measured too: it made a revisit cheaper but drew five times the DOM and held 5 MB more
+  // heap, so a tab not shown is unmounted, as before (study 0073, PR 12).
+  const panels = {
+    Overview: useMemo(
+      () => (
+        <>
+          <Areas here={here} groups={groups} files={hot} />
+          <HotSpots here={here} rows={hot} limit={6} all={files?.length} onAll={onAll} empty={undiffed ? UNDIFFED : undefined} />
+        </>
+      ),
+      [here.repo, here.ref, here.path, here.commit, groups, hot, files?.length, onAll, undiffed],
+    ),
+    Activity: useMemo(
+      () => (
+        <div className="grid gap-3.5">
+          <WorkHeat months={months} year={year} month={month} onMonth={onMonth} onYear={onYear} />
+          <CommitList here={here} rows={mineScoped} month={month} counted={month !== null ? inScope[0]?.commits : undefined} reading={picked.read} />
+        </div>
+      ),
+      [here.repo, here.ref, here.path, here.commit, months, year, month, onMonth, onYear, mineScoped, inScope, picked.read],
+    ),
+    "Hot spots": useMemo(
+      () => (
+        <>
+          <HotSpots here={here} rows={hot} limit={40} all={files?.length} empty={undiffed ? UNDIFFED : undefined} />
+          <div className={SPLIT}>
+            <Panel title="Where the code is" description={`folders and files here · by lines${cutText ? ` · ${cutText}` : ""}`}>
+              {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
+            </Panel>
+            <Panel title="Languages" description="by lines" pad>
+              {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
+            </Panel>
+          </div>
+        </>
+      ),
+      [here.repo, here.ref, here.path, here.commit, hot, files, undiffed, cutText, groups, lines, langs],
+    ),
+    People: useMemo(
+      () => <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />,
+      [here.repo, ppl.people, ppl.none, scopeText, ch],
+    ),
+    Security: useMemo(
+      () => (
+        <Suspense fallback={<Note>Loading…</Note>}>
+          <SecuritySummary here={here} now={now} />
+        </Suspense>
+      ),
+      [here.repo, here.ref, here.path, here.commit, now],
+    ),
+  };
   return (
     <div className="flex h-full flex-col overflow-auto">
       <div className="bg-background top-0 z-10 flex shrink-0 flex-wrap items-end gap-1 border-b px-4 sm:sticky">
@@ -575,51 +644,17 @@ function Overview({ here }: { here: At }) {
         {cut && month === null && (tab === "Overview" || tab === "Hot spots") ? <Note>Hot spots and Lately count the newest 400 commits.</Note> : null}
 
         {tab === "Overview" || tab === "Activity" ? trends : null}
-        {tab === "Overview" ? <Areas here={here} groups={groups} files={hot} /> : null}
-        {tab === "Activity" ? (
-          <div className="grid gap-3.5">
-            <WorkHeat months={months} year={year} month={month} onMonth={pickMonth} onYear={pickYear} />
-            <CommitList
-              here={here}
-              rows={mineIn(scoped)}
-              month={month}
-              counted={month !== null ? inScope[0]?.commits : undefined}
-              reading={picked.read}
-            />
-          </div>
-        ) : null}
-        {tab === "Overview" || tab === "Hot spots" ? (
-          <HotSpots
-            here={here}
-            rows={hot}
-            limit={tab === "Overview" ? 6 : 40}
-            all={files?.length}
-            onAll={tab === "Overview" ? () => setTab("Hot spots") : undefined}
-            empty={undiffed ? "The lake has not diffed these commits yet, so no file has a change count. The crawl's diff step fills it." : undefined}
-          />
-        ) : null}
-        {tab === "Hot spots" ? (
-          <div className={SPLIT}>
-            <Panel title="Where the code is" description={`folders and files here · by lines${cutText ? ` · ${cutText}` : ""}`}>
-              {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
-            </Panel>
-            <Panel title="Languages" description="by lines" pad>
-              {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
-            </Panel>
-          </div>
-        ) : null}
-        {tab === "People" ? (
-          <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />
-        ) : null}
-        {tab === "Security" ? (
-          <Suspense fallback={<Note>Loading…</Note>}>
-            <SecuritySummary here={here} now={now} />
-          </Suspense>
-        ) : null}
+        {tab === "Overview" ? panels.Overview : null}
+        {tab === "Activity" ? panels.Activity : null}
+        {tab === "Hot spots" ? panels["Hot spots"] : null}
+        {tab === "People" ? panels.People : null}
+        {tab === "Security" ? panels.Security : null}
       </div>
     </div>
   );
 }
+
+const UNDIFFED = "The lake has not diffed these commits yet, so no file has a change count. The crawl's diff step fills it.";
 
 const SecuritySummary = lazy(() => import("./security.tsx").then((m) => ({ default: m.SecuritySummary })));
 
