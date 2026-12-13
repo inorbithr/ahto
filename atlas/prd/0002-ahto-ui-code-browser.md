@@ -6574,3 +6574,6 @@ expired invite shows its own line; a good invite hands the answer to the gate). 
 
 **Follow-ups:** the live proof of issue 1280 (a scratch gateway behind https and a phone-width screenshot); a display
 name at join if the log ever keeps one; the returning-user one-primary-action flow (RFC item 4).
+
+- 2026-12-13: the query editor parses once per frame, not on every keystroke (study 0073, PR 14): typing commits 81 to 20, script 1052 to 527 ms at 4x CPU; the text shows at once, run and blur flush.
+- 2026-12-13: asked to pass a limit to `usePeople` (study 0073, PR 13); not built. Every caller shows a merged count and the merge runs in the browser, so a limit would change the counts (go: 3,016 rows against 2,825 merged). Needs a server that merges and counts people first (study 0073 follow-up).

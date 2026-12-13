@@ -21,7 +21,7 @@ import { ApiError, getInfo, useLoad, type QueryFault } from "../api.ts";
 import { RULE_LOOK, TAG_COLORS, type RuleId, type RuleLook } from "../code-highlight.ts";
 import { RULE_TAGS } from "../code-highlight-parse.ts";
 import { sqlOf } from "../code-route.ts";
-import { perFrame } from "../frame.ts";
+import { perFrame, useFrame } from "../frame.ts";
 import { CopyButton, EYEBROW, FIELD, GRID, Note, outlineButton, Panel, Pill, PICKED, Seg, useMedia } from "../parts.tsx";
 import {
   AGG_TEXT,
@@ -43,6 +43,7 @@ import {
   opsFor,
   outputNames,
   parseSql,
+  readTyped,
   schemaOf,
   settle,
   spotOf,
@@ -169,6 +170,17 @@ export function QueryDesigner() {
     return () => clearTimeout(t);
   }, [say]);
 
+  // The editor shows what is typed at once (it is CodeMirror's own document). The page learns of it a frame later (one
+  // frame for a burst of keys, the latest text winning): the parse and the re-render of the builder, the SQL box and the answer are what typing cost.
+  // `text` is always the current text, so a run reads that, not the last frame's.
+  const text = useRef(sql);
+  const heard = useFrame<string>((t) => {
+    setSql(t);
+    if (!s) return;
+    const r = readTyped(t, s, design);
+    setDesign(r.design);
+    setHand(r.hand);
+  });
   // The builder's every change writes the SQL anew and asks for the answer a moment later.
   const apply = useCallback(
     (next: Design) => {
@@ -177,13 +189,15 @@ export function QueryDesigner() {
       if (dropped.length)
         setSay(`No longer sorted by ${dropped.join(", ")}: a grouped or DISTINCT answer can sort only by what it shows. Show it first, then sort by it.`);
       const q = toSql(d, s);
+      heard.cancel();
+      text.current = q;
       setDesign(d);
       setSql(q);
       setHand(false);
       clearTimeout(timer.current);
       if (q) timer.current = setTimeout(() => go(q), 350);
     },
-    [s, go],
+    [s, go, heard],
   );
 
   // Once the schema is in: a question from Home (sqlHref) reads into the builder and runs; otherwise the first
@@ -203,18 +217,20 @@ export function QueryDesigner() {
       if (first) {
         const q = toSql(first.design, s);
         setDesign(first.design);
+        text.current = q;
         setSql(q);
         go(q);
       }
     }
   }, [given, s, sch.error, go]);
 
-  const typed = (text: string) => {
-    setSql(text);
-    if (!s) return;
-    const d = parseSql(text, s);
-    if (d) setDesign(d);
-    setHand(!d && text.trim() !== "");
+  const typed = (t: string) => {
+    text.current = t;
+    heard.push(t);
+  };
+  const runNow = () => {
+    heard.flush();
+    go(text.current);
   };
 
   const act = (a: Act, r: Ref) => {
@@ -279,9 +295,9 @@ export function QueryDesigner() {
               </span>
             }
           >
-            <SqlEditor value={sql} schema={s} onChange={typed} onRun={() => go(sql)} mark={markOf(run, sql)} />
+            <SqlEditor value={sql} schema={s} onChange={typed} onRun={runNow} onBlur={heard.flush} latest={() => text.current} mark={markOf(run, sql)} />
             <div className="flex flex-wrap items-center gap-3 border-t px-3.5 py-2.5">
-              <button type="button" onClick={() => go(sql)} disabled={run.busy || !sql.trim()} className={cn(outlineButton, "h-7 px-2.5 text-[12px]")}>
+              <button type="button" onClick={runNow} disabled={run.busy || !sql.trim()} className={cn(outlineButton, "h-7 px-2.5 text-[12px]")}>
                 {run.busy ? "Running…" : "Run"}
               </button>
               <span className="text-muted-foreground text-[11.5px]">one read-only SELECT or WITH · at most {num(ROWS)} rows come back</span>
@@ -1146,20 +1162,25 @@ function SqlEditor({
   schema,
   onChange,
   onRun,
+  onBlur,
+  latest,
   mark = null,
 }: {
   value: string;
   schema?: Schema;
   onChange: (v: string) => void;
   onRun: () => void;
+  onBlur: () => void;
+  /** The text as it is now: `value` trails it by up to a frame while one types, and the editor must not be set back to that. */
+  latest: () => string;
   mark?: Mark;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const [lang] = useState(() => new Compartment());
-  const cb = useRef({ onChange, onRun });
+  const cb = useRef({ onChange, onRun, onBlur });
   useLayoutEffect(() => {
-    cb.current = { onChange, onRun };
+    cb.current = { onChange, onRun, onBlur };
   });
   const first = useRef(value);
   const firstSchema = useRef(schema);
@@ -1183,6 +1204,7 @@ function SqlEditor({
           EditorView.lineWrapping,
           placeholder("SELECT … FROM …"),
           EditorView.contentAttributes.of({ "aria-label": "SQL", spellcheck: "false" }),
+          EditorView.domEventHandlers({ blur: () => void cb.current.onBlur() }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.some((t) => t.annotation(FROM_DESIGN))) cb.current.onChange(u.state.doc.toString());
           }),
@@ -1195,9 +1217,10 @@ function SqlEditor({
 
   useEffect(() => {
     const v = view.current;
-    if (v && v.state.doc.toString() !== value)
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, annotations: FROM_DESIGN.of(true) });
-  }, [value]);
+    const want = latest();
+    if (v && v.state.doc.toString() !== want)
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: want }, annotations: FROM_DESIGN.of(true) });
+  }, [value, latest]);
 
   const ns = useMemo(() => language(schema), [schema]);
   useEffect(() => view.current?.dispatch({ effects: lang.reconfigure(ns) }), [lang, ns]);

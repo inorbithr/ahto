@@ -27,7 +27,9 @@ export function perFrame<T>(apply: (v: T) => void, clock: Clock = raf): Frame<T>
     id = 0;
     if (!has) return;
     has = false;
-    apply(last);
+    const v = last;
+    last = undefined as T; // a frame that keeps its last value keeps whatever it points at (a detached element) until the next push
+    apply(v);
   };
   return {
     push(v) {
@@ -43,15 +45,16 @@ export function perFrame<T>(apply: (v: T) => void, clock: Clock = raf): Frame<T>
       if (id) clock.cancel(id);
       id = 0;
       has = false;
+      last = undefined as T;
     },
   };
 }
 
 /** A Frame whose apply may change every render (it reads the latest props and state); stable across renders, dropped on unmount. */
-export function useFrame<T>(apply: (v: T) => void): Frame<T> {
+export function useFrame<T>(apply: (v: T) => void, clock?: Clock): Frame<T> {
   const cur = useRef(apply);
   cur.current = apply;
-  const f = useMemo(() => perFrame<T>((v) => cur.current(v)), []);
+  const f = useMemo(() => perFrame<T>((v) => cur.current(v), clock), [clock]);
   useEffect(() => f.cancel, [f]);
   return f;
 }
