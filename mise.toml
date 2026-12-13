@@ -372,7 +372,8 @@ run = "scripts/actionlint.sh"
 description = "Prove scripts/build.sh renames its output into place: two parallel builds and an exec loop never hit text file busy"
 run = "scripts/build-race-test.sh"
 
-# Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
+# Proves scripts/apt-probe.sh (#602, and its --compare of two names, RFC 0055) and the host input of
+# scripts/public-safety.sh against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
 [tasks."apt:probe:test"]

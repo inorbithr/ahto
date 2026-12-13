@@ -15,9 +15,13 @@
 # a match prints its label only.
 #
 # Usage: scripts/public-safety.sh [site...]   (default: https://demo.ahto.dev https://ahto.dev)
+# A site is a URL or a bare host name (https is assumed). Without arguments, $AHTO_PUBLIC_SAFETY_SITES
+# (space separated) names them, so the same check runs against the old and the new names (RFC 0055).
 # AHTO names the ahto binary (default: ahto on PATH). Exit 0 clean, 1 on a HIT, 2 when it
 # cannot check.
 set -euo pipefail
+# shellcheck source=scripts/probe-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/probe-lib.sh"
 
 AHTO=${AHTO:-ahto}
 PATTERNS=${AHTO_PUBLIC_SAFETY_PATTERNS:-${XDG_CONFIG_HOME:-$HOME/.config}/ahto/public-safety.patterns}
@@ -29,7 +33,13 @@ if ! "$AHTO" security scan --help >/dev/null 2>&1; then
 	echo "public-safety: $AHTO has no 'security scan'; build a newer ahto or set AHTO" >&2
 	exit 2
 fi
-(($#)) || set -- https://demo.ahto.dev https://ahto.dev
+if (($# == 0)); then
+	# shellcheck disable=SC2086 # the variable is a space separated list
+	set -- ${AHTO_PUBLIC_SAFETY_SITES:-https://demo.ahto.dev https://ahto.dev}
+fi
+sites=()
+for s in "$@"; do sites+=("$(probe_url "$s")"); done
+set -- "${sites[@]}"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
