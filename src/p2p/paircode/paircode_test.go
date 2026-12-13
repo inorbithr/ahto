@@ -19,7 +19,18 @@ func sample() Transcript {
 		JoinerPeerID: []byte{1, 2, 3}, AdminPeerID: []byte{4, 5, 6},
 		Name: "Phone", DeviceKind: "ios",
 		Commit: c[:], Nj: nj, Na: bytes.Repeat([]byte{0x02}, 32),
+		SigningKey: sampleKey(),
 	}
+}
+
+// sampleKey is 0x04 then the bytes 1 to 64: the shape of an uncompressed P-256 point.
+func sampleKey() []byte {
+	k := make([]byte, 65)
+	k[0] = 4
+	for i := 1; i < 65; i++ {
+		k[i] = byte(i)
+	}
+	return k
 }
 
 // Vectors were derived by an independent computation (python3 hashlib, written from the
@@ -34,11 +45,37 @@ func TestKnownAnswers(t *testing.T) {
 	}
 	tr := sample()
 	h := tr.Hash()
-	if got, want := hex.EncodeToString(h[:]), "c7cf82c3d00f2b9a09cd5bec0a3dbdd229f1e434ce35c340bc6f003e5d48a222"; got != want {
+	if got, want := hex.EncodeToString(h[:]), "eea25ec02da4d16a25d3928ead9a2a4e1aec0bbfa89f91e14ebb9e44cbb4d6c3"; got != want {
 		t.Fatalf("T %s", got)
 	}
-	if got, want := Code(h), "265411"; got != want {
+	if got, want := Code(h), "618496"; got != want {
 		t.Fatalf("code %s", got)
+	}
+}
+
+// A device that sends no key has an empty tenth field, and another T.
+func TestKnownAnswerNoKey(t *testing.T) {
+	tr := sample()
+	tr.SigningKey = nil
+	h := tr.Hash()
+	if got, want := hex.EncodeToString(h[:]), "a7d79700d02c5dbe9db8cc47f3fa8441b41de16cb497dcc5748eaa0971c7e97a"; got != want {
+		t.Fatalf("T %s", got)
+	}
+	if got, want := Code(h), "923968"; got != want {
+		t.Fatalf("code %s", got)
+	}
+}
+
+// A swapped key (one bit) changes the code the person compares, and the key is the last field.
+func TestSwappedKeyChangesCode(t *testing.T) {
+	a, b := sample(), sample()
+	b.SigningKey[64] ^= 1
+	if a.Hash() == b.Hash() {
+		t.Fatal("a swapped key keeps T")
+	}
+	enc := a.appendFields(nil)
+	if !bytes.HasSuffix(enc, append([]byte{0, 0, 0, 65}, sampleKey()...)) {
+		t.Fatal("the key is not the last length-prefixed field")
 	}
 }
 
@@ -192,13 +229,13 @@ func TestPeerTail(t *testing.T) {
 // FuzzTranscriptEncoding checks the real encoder: two transcripts give the same bytes (and
 // the same T) only when every field is equal, including when bytes slide between fields.
 func FuzzTranscriptEncoding(f *testing.F) {
-	f.Add("ab", "c", []byte("x"), []byte("y"), "a", "bc", []byte("xy"), []byte{})
-	f.Add("", "x", []byte{}, []byte{}, "x", "", []byte{}, []byte{})
-	f.Fuzz(func(t *testing.T, n1, i1 string, p1, q1 []byte, n2, i2 string, p2, q2 []byte) {
+	f.Add("ab", "c", []byte("x"), []byte("y"), []byte("k"), "a", "bc", []byte("xy"), []byte{}, []byte("k"))
+	f.Add("", "x", []byte{}, []byte{}, []byte{}, "x", "", []byte{}, []byte{}, []byte("k"))
+	f.Fuzz(func(t *testing.T, n1, i1 string, p1, q1, k1 []byte, n2, i2 string, p2, q2, k2 []byte) {
 		a, b := sample(), sample()
-		a.Network, a.InviteID, a.JoinerPeerID, a.Name = n1, i1, p1, string(q1)
-		b.Network, b.InviteID, b.JoinerPeerID, b.Name = n2, i2, p2, string(q2)
-		same := n1 == n2 && i1 == i2 && bytes.Equal(p1, p2) && bytes.Equal(q1, q2)
+		a.Network, a.InviteID, a.JoinerPeerID, a.Name, a.SigningKey = n1, i1, p1, string(q1), k1
+		b.Network, b.InviteID, b.JoinerPeerID, b.Name, b.SigningKey = n2, i2, p2, string(q2), k2
+		same := n1 == n2 && i1 == i2 && bytes.Equal(p1, p2) && bytes.Equal(q1, q2) && bytes.Equal(k1, k2)
 		if bytes.Equal(a.appendFields(nil), b.appendFields(nil)) != same {
 			t.Fatal("encoding equality disagrees with field equality")
 		}

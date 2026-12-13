@@ -7,6 +7,7 @@ import (
 	"net"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,26 +51,26 @@ func TestConnRate(t *testing.T) {
 	r := newConnRate(10) // burst 2 seconds = 20 connections
 	a, b := ma.StringCast("/ip4/192.0.2.1/tcp/4001"), ma.StringCast("/ip6/2001:db8::1/udp/4001/quic-v1")
 	n := 0
-	for r.allow(a) {
+	for r.allowAddr(a) {
 		n++
 	}
 	if n < 19 || n > 21 {
 		t.Errorf("burst of %d, want 20", n)
 	}
-	if !r.allow(b) {
+	if !r.allowAddr(b) {
 		t.Error("another IP shares the first one's budget")
 	}
-	if !r.allow(ma.StringCast("/p2p-circuit")) || !r.allow(nil) {
+	if !r.allowAddr(ma.StringCast("/p2p-circuit")) || !r.allowAddr(nil) {
 		t.Error("an address with no IP is limited")
 	}
 	time.Sleep(250 * time.Millisecond) // two or three intervals
-	if !r.allow(a) {
+	if !r.allowAddr(a) {
 		t.Error("the budget does not refill")
 	}
 	if newConnRate(0) != nil {
 		t.Error("rate 0 makes a limiter")
 	}
-	if got := testing.AllocsPerRun(1000, func() { r.allow(a) }); got != 0 {
+	if got := testing.AllocsPerRun(1000, func() { r.allowAddr(a) }); got != 0 {
 		t.Errorf("allow allocates %v", got)
 	}
 	if (&gater{}).InterceptAccept(fakeConn{a}) != true {
@@ -78,23 +79,23 @@ func TestConnRate(t *testing.T) {
 }
 
 func TestConnRatePrefix(t *testing.T) {
-	spend := func(r *connRate, s string) {
+	spend := func(r *cellLimit, s string) {
 		a := ma.StringCast(s)
-		for r.allow(a) {
+		for r.allowAddr(a) {
 		}
 	}
 	r := newConnRate(10)
 	spend(r, "/ip6/2001:db8:1:2::1/tcp/4001")
-	if r.allow(ma.StringCast("/ip6/2001:db8:1:2:ffff:ffff:ffff:ffff/tcp/4001")) {
+	if r.allowAddr(ma.StringCast("/ip6/2001:db8:1:2:ffff:ffff:ffff:ffff/tcp/4001")) {
 		t.Error("two addresses in one /64 do not share a budget")
 	}
-	if r.allow(ma.StringCast("/ip6/2001:db8:1:2:aaaa::7/udp/4001/quic-v1")) {
+	if r.allowAddr(ma.StringCast("/ip6/2001:db8:1:2:aaaa::7/udp/4001/quic-v1")) {
 		t.Error("an address in the /64 over QUIC escapes the budget")
 	}
 	// Different /64s: slots are hashed, so check several; at most a rare slot collision refuses.
 	allowed := 0
 	for i := range 20 {
-		if r.allow(ma.StringCast(fmt.Sprintf("/ip6/2001:db8:1:%x::1/tcp/4001", 0x100+i))) {
+		if r.allowAddr(ma.StringCast(fmt.Sprintf("/ip6/2001:db8:1:%x::1/tcp/4001", 0x100+i))) {
 			allowed++
 		}
 	}
@@ -106,7 +107,7 @@ func TestConnRatePrefix(t *testing.T) {
 	spend(r, "/ip4/192.0.2.1/tcp/4001")
 	allowed = 0
 	for i := 2; i < 22; i++ {
-		if r.allow(ma.StringCast(fmt.Sprintf("/ip4/192.0.2.%d/tcp/4001", i))) {
+		if r.allowAddr(ma.StringCast(fmt.Sprintf("/ip4/192.0.2.%d/tcp/4001", i))) {
 			allowed++
 		}
 	}
@@ -117,7 +118,7 @@ func TestConnRatePrefix(t *testing.T) {
 	spend(r, "/ip6/::ffff:192.0.2.1/tcp/4001")
 	allowed = 0
 	for i := 2; i < 22; i++ {
-		if r.allow(ma.StringCast(fmt.Sprintf("/ip6/::ffff:192.0.2.%d/tcp/4001", i))) {
+		if r.allowAddr(ma.StringCast(fmt.Sprintf("/ip6/::ffff:192.0.2.%d/tcp/4001", i))) {
 			allowed++
 		}
 	}
@@ -125,7 +126,7 @@ func TestConnRatePrefix(t *testing.T) {
 		t.Errorf("only %d of 20 other mapped addresses allowed", allowed)
 	}
 	v6 := ma.StringCast("/ip6/2001:db8::1/tcp/4001")
-	if got := testing.AllocsPerRun(1000, func() { r.allow(v6) }); got != 0 {
+	if got := testing.AllocsPerRun(1000, func() { r.allowAddr(v6) }); got != 0 {
 		t.Errorf("allow on IPv6 allocates %v", got)
 	}
 }
@@ -150,17 +151,21 @@ func strangerNode(t *testing.T, rate int) (*Node, string) {
 	return nil, ""
 }
 
-// openStranger dials n raw TCP connections that never speak, holding the ones the node keeps.
-func openStranger(t *testing.T, addr string, n int) (held []net.Conn) {
+// openStranger dials n raw TCP connections that never speak, holding the ones the node keeps (a reset or refused dial holds nothing).
+func openStranger(t *testing.T, addr string, n int) (held []net.Conn, refused int) {
 	t.Helper()
 	for range n {
 		c, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", addr)
+		if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) {
+			refused++
+			continue // a full accept queue under load refuses the stranger before the node sees it: the same outcome as the node's own refusal
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		held = append(held, c)
 	}
-	return held
+	return held, refused
 }
 
 func inboundConns(nd *Node) (n int) {
@@ -176,7 +181,7 @@ func inboundConns(nd *Node) (n int) {
 // most are refused by the rate limit before any handshake work.
 func TestStrangerHandshakeCost(t *testing.T) {
 	nd, addr := strangerNode(t, 5) // burst 10
-	held := openStranger(t, addr, 200)
+	held, dialRefused := openStranger(t, addr, 200)
 	defer func() {
 		for _, c := range held {
 			_ = c.Close()
@@ -188,7 +193,7 @@ func TestStrangerHandshakeCost(t *testing.T) {
 	if got := inboundConns(nd); got > 12 {
 		t.Errorf("%d inbound connections held for one IP, burst 10", got)
 	}
-	refused := 0
+	refused := dialRefused
 	for _, c := range held {
 		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 		if _, err := c.Read(make([]byte, 1)); err != nil && !isTimeout(err) {
@@ -223,13 +228,15 @@ func TestStrangerSoak(t *testing.T) {
 		rounds = 5
 	}
 	for range 3 { // warm up pools and caches
-		for _, c := range openStranger(t, addr, 100) {
+		held, _ := openStranger(t, addr, 100)
+		for _, c := range held {
 			_ = c.Close()
 		}
 	}
 	g0, h0 := settle()
 	for range rounds {
-		for _, c := range openStranger(t, addr, 100) {
+		held, _ := openStranger(t, addr, 100)
+		for _, c := range held {
 			_ = c.Close()
 		}
 	}

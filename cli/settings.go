@@ -227,7 +227,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	net.WithOps(p2pOps(ctx))
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*", p2p.PhoneLinkName+".*") // the phone link follows the same rule (RFC 0052, issue #1574)
 	}
 	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), debuggerOnly...)
 	var calls *protocol.CallLog
@@ -255,6 +255,18 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		local = append(local, one)
 	}
+	ph := net.Phone()                 // p2p.phone.enabled (RFC 0052)
+	if ph == nil && cfg.P2P.Enabled { // p2p on, the link off: the service answers phone_link_disabled; with p2p off it is not served at all
+		ph = p2p.OffPhoneLink()
+	}
+	if ph != nil {
+		one, err := ph.Local()
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		local = append(local, one)
+	}
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
@@ -271,7 +283,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
 		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
-		NotReady:        func() (string, string) { return source.Name, src.Loading() },
+		NotReady: func() (string, string) { // the heads first, then the authority (sign-in needs its genesis)
+			if r := src.Loading(); r != "" {
+				return source.Name, r
+			}
+			if m != nil {
+				if r := m.svc.NotReady(); r != "" {
+					return "identity", r
+				}
+			}
+			return "", ""
+		},
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins

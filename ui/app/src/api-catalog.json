@@ -595,7 +595,7 @@
     "name": "VerifySignIn",
     "method": "POST",
     "path": "/v1/identity/signin",
-    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection.",
+    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code redeems only from a caller on this\nmachine's own socket (a loopback address, no forwarding header), with allow_remote set\nor not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.",
     "secret": true
   },
   {
@@ -604,6 +604,14 @@
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/members",
     "description": "Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed\nwith the CA key on this node: it adds the entry (or changes the member), and for a\nnetwork with a pre-shared key, given the joiner's grant_key, seals the key to that node\nand returns it as `grant`. The running node reads the new entry at once; PublishLog\nsends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for\na bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,\nno log or no psk here; INTERNAL for a failure reading or writing local files.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "AnnounceJoin",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/join:announce",
+    "description": "Sends a join request from this node, the joiner, to the admin the invite names, the way a\nphone does: it runs the join protocol (Node.Announce) with the invite, a name and a\ndevice kind, and answers the six digits the joiner and the admin compare. The admin sees\nthe request in ListJoinRequests and WatchJoinRequests with the same compare_code and\ndevice_kind. It admits nothing: the admin's AdmitMember does. Call JoinNetwork first; the\nnetwork must be running on this node. GetJoinStatus then tells whether the admin admitted\nor declined. The invite is not stored or logged. Errors: INVALID_ARGUMENT for an empty\nnetwork, invite or name, a name or device kind that is not valid, or reason invite_unknown,\ninvite_expired or invite_revoked; ALREADY_EXISTS, reason already_member, for a node the log\nnames already; FAILED_PRECONDITION, reason network_not_running with metadata\nrestart_required, for a network JoinNetwork saved and the gateway has not started (restart\nit, then call again); UNAVAILABLE, reason admin_unreachable, when no admin in the invite\nanswered; RESOURCE_EXHAUSTED, reason join_rate_limited or join_requests_full, when the admin\nrefuses more.",
     "secret": true
   },
   {
@@ -631,6 +639,13 @@
   },
   {
     "tag": "p2p",
+    "name": "GetJoinStatus",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/join-status",
+    "description": "Tells a joining node where its join request stands: pending, admitted (this node's log\nnames it), declined (the admin's log revoked it) or expired (the admin no longer lists it\nand the invite ended). While pending it asks the admin, at most once per 10 seconds; the\nanswer in between is the last one, with `checked`. Errors: INVALID_ARGUMENT for an empty\nnetwork; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "GetMemberAt",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/members/{peer_id}/at",
@@ -650,6 +665,20 @@
     "path": "/v1/p2p/networks:join",
     "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite is not stored or logged. For a network with a pre-shared key the\nresponse also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one;\nALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION\nfor a settings file that cannot take it; INTERNAL when the key or the file cannot be written.",
     "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "LeaveNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}:leave",
+    "description": "Takes this node out of a network and deletes its files (RFC 0051 section 7). It saves\nthe settings without the network, stops the network's node through the reload, then\ndeletes the key, log and psk files named by the saved settings (never by the request),\neach only when it is a regular file, not a link, under the node's data directory. A\nrepeat call after a crash removes what is left. It does not tell the admin: the admin\nrevokes the member. Destructive: `confirm_peer_id` must be this node's peer ID in the\nnetwork. A node that holds the network's CA key is refused unless `force` is set and\n`confirm_ca_fingerprint` is the log's fingerprint, because that key cannot be made\nagain. Errors: INVALID_ARGUMENT, reason confirm_mismatch, for a missing or wrong\nconfirm; FAILED_PRECONDITION, reason last_ca_holder, for the CA key; FAILED_PRECONDITION,\nreason path_refused, for a file that is a link, a directory or outside the data\ndirectory (nothing is deleted); FAILED_PRECONDITION, reason reload_failed, when the node\ncould not be stopped (the settings are saved, no file is deleted); NOT_FOUND for a\nnetwork the settings and the data directory do not hold."
+  },
+  {
+    "tag": "p2p",
+    "name": "ListJoinRequests",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/join-requests",
+    "description": "Lists the join requests waiting on this node (RFC 0051 section 7): a device that holds a\nlive invite and announced itself over the join protocol, with its peer ID, the name it\nchose (untrusted text), its device kind, the invite id and the six-digit compare code the\nadmin checks against the device's own screen. A request admits nothing: AdmitMember does,\nand clears the request. The list is in memory only (a restart empties it), at most 16 per\nnetwork, and an entry goes with its invite, 10 minutes after it arrived at the latest, or\nwhen the invite is revoked or the peer is admitted or revoked. Only a node that holds the\nnetwork's CA key serves the join protocol; on another node the list is empty. Errors:\nINVALID_ARGUMENT for an empty network; NOT_FOUND for a network this node does not run."
   },
   {
     "tag": "p2p",
@@ -681,10 +710,61 @@
   },
   {
     "tag": "p2p",
+    "name": "RevokeInvite",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/invites/{invite_id}:revoke",
+    "description": "Revokes an invite by its id (RFC 0051 section 7): AdmitMember on this node then refuses\nan admit under that id. The id goes into a set kept in memory and in a small file of ids\nbeside the log, written before the call answers; it is dropped at the invite's expiry\n(`expires`, at most 168 hours from now; unset is 168 hours, the longest any invite\nlives). An id that is well formed and unknown is recorded and answers OK: the node stores\nno invites. A delegated admin node never sees the set, and v1 logs have no revoke-invite\nentry. Errors: INVALID_ARGUMENT, reason invite_unknown, for an id that is not a\nwell-formed invite id; NOT_FOUND for a network this node does not run;\nRESOURCE_EXHAUSTED, reason revoked_invites_full, at 4096 ids; INTERNAL when the file\ncannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchJoinRequests",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/join-requests/watch",
+    "description": "Streams the join requests of one network: first the list ListJoinRequests gives, then the\nwhole list again each time a request arrives, is admitted, revoked or expires. It is\nevent driven, not polled. It never ends by itself; it ends when the caller goes away, or\nwith UNAVAILABLE, reason node_restarted, when the network's node is replaced. Over REST\nit is a server-sent event stream. Errors: as ListJoinRequests.",
+    "stream": true
+  },
+  {
+    "tag": "p2p",
     "name": "WatchPeers",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/peers/watch",
     "description": "Streams the peers connected in one network: first the list ListPeers gives, then the\nwhole list again each time a peer joins or leaves or one changes its name, addresses\nor direction. Latency alone does not send a message. The node compares once a second.\nIt never ends by itself; it ends when the caller goes away. Over REST it is a\nserver-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run.",
+    "stream": true
+  },
+  {
+    "tag": "p2p",
+    "name": "ListPhones",
+    "method": "GET",
+    "path": "/v1/phone/networks/{network}/phones",
+    "description": "Lists the phones connected to the phone link now. No side effects."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishDetail",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/details",
+    "description": "Answers a detail request: sends the detail (at most 64 KiB) to the phone that asked, or\ntells it the item cannot be shown. Errors: INVALID_ARGUMENT for an unknown request id or\nneither detail nor refused; RESOURCE_EXHAUSTED for a detail over 64 KiB."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishItems",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/items",
+    "description": "Replaces or updates the item table and tells every connected paired phone. With\nsnapshot set the table becomes exactly upserts; otherwise upserts are added or replaced\nand resolved_ids are removed. paired_peers is the whole list of phones the app has\npinned (peer ids only): a phone that is not on it is served nothing, an empty list\nserves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB\nis refused alone: the rest of the update is applied, the row is named in refused (reason\ntoo_large) and an older row with its id is removed. Errors:\nINVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;\nRESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a\nnetwork this node does not run; FAILED_PRECONDITION for a seq that is not newer."
+  },
+  {
+    "tag": "p2p",
+    "name": "ResolveAnswer",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/answers:resolve",
+    "description": "Tells the phone what the app did with an answer it verified, and keeps the result so a\nphone that sends the same answer again gets it without the app hearing of it twice. The\nresult is information for the phone only: the app's own state is the truth. Errors:\nINVALID_ARGUMENT for an unknown answer or a status that is not set."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchLink",
+    "method": "GET",
+    "path": "/v1/phone/networks/{network}/link/watch",
+    "description": "Streams what the app must act on: first a hello, then each detail a phone asks for and\neach signed answer a phone sends, as received. One app watches at a time: a second\ncall takes over and ends the first with ABORTED. It never ends by itself. Over REST it\nis a server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run. It is a write for the gateway's rules (it takes\nthe link from the real app and hands the caller the phones' answers), so with sign-in\noff it needs the write token.",
     "stream": true
   },
   {

@@ -63,6 +63,7 @@ type Node struct {
 	inflight inflight
 	mu       sync.Mutex
 	walking  sync.Map // peer.ID of each walkBack in flight: one per peer
+	telling  sync.Map // peer.ID of each revoked notice in flight: one per peer
 	reach    network.Reachability
 	boot     map[peer.ID]bool // bootstrap peers and whether the last dial answered
 
@@ -93,6 +94,13 @@ type Node struct {
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
+
+	admin   bool // this node keeps the CA key file: it serves the join protocol (RFC 0051 section 7)
+	pair    *pairing
+	open    InviteOpener // set by Server.Attach, with revoked
+	revoked *Revoked
+	// join is this node's last join request as a joiner (Announce), for JoinStatus.
+	join joinStatus
 }
 
 // Status is what a node knows about itself.
@@ -112,6 +120,8 @@ type Status struct {
 	Admission    string // list or members: the network's effective admission
 	CA           string // the CA public key, "" for a network without one
 	Members      int    // live members in the log: admitted, not revoked, not expired
+	Member       bool   // this node is a live member in the log (a founder no entry names is not)
+	HoldsCA      bool   // this node keeps the CA key file
 }
 
 // PeerInfo is one connected peer.
@@ -169,16 +179,25 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	if s.NAT.RelayLimits.MemberSession && n.Admit() != AdmitMembers {
 		return nil, fmt.Errorf("p2p: network %s: relay_limits.member_session needs a members network: the log says who is a member", n.ID)
 	}
-	g := &gater{rate: newConnRate(s.Limits.MaxConnRate)}
+	pair := newPairing(n.ID)
+	g := &gater{pair: pair, rate: newConnRate(s.Limits.MaxConnRate)}
 	g.policy.Store(NewPolicy(id, n, l))
 
-	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
+	lc := rcmgr.DefaultLimits.AutoScale()
+	if s.Limits.MemberLaneSources > 0 {
+		lc = laneLimits(s.Limits.MaxPeers).Build(lc)
+	}
+	limits := rcmgr.NewFixedLimiter(lc)
 	rm, err := rcmgr.NewResourceManager(limits, rcmgr.WithLimitPerSubnet(
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 32, ConnCount: s.Limits.MaxConnsPerIP}},
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 56, ConnCount: s.Limits.MaxConnsPerIP}},
-	))
+	), rcmgr.WithConnRateLimiters(connRateLimiter(n.Bootstrap)))
 	if err != nil {
 		return nil, fmt.Errorf("p2p: resource manager: %w", err)
+	}
+	g.lane = newMemberLane(rcmgr.GetAllowlist(rm), s.Limits.MemberLaneSources)
+	if g.lane != nil {
+		g.lane.allowed = g.allowed
 	}
 	low := max(1, s.Limits.MaxPeers*3/4)
 	cm, err := connmgr.NewConnManager(low, s.Limits.MaxPeers, connmgr.WithGracePeriod(time.Minute))
@@ -194,7 +213,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
 		libp2p.ConnectionGater(g),
-		libp2p.ResourceManager(rm),
+		libp2p.ResourceManager(pairingRM{ResourceManager: rm, p: pair}),
 		libp2p.ConnectionManager(cm),
 		libp2p.ProtocolVersion("/ahto/" + n.ID + "/1.0.0"),
 		libp2p.UserAgent("ahto"),
@@ -246,6 +265,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	nd := &Node{
 		s: s, n: n, g: g, done: make(chan struct{}), boot: map[peer.ID]bool{},
 		log: l, kick: make(chan struct{}, 1), lg: log.Logger,
+		admin: holdsCA(s, n), pair: pair,
 	}
 	nd.rstats, nd.acl = rstats, acl
 	nd.relayed = s.NAT.RelayClient || s.NAT.RelayService != RelayOff
@@ -392,12 +412,32 @@ func (nd *Node) goHeld(f func()) bool {
 // goSync syncs the membership log with id in the background.
 func (nd *Node) goSync(id peer.ID) {
 	nd.goHeld(func() {
+		// A revoked peer in its notice window is sent nothing else (RFC 0051). The check is
+		// here, under nd.mu that tellRevoked marks the window under, not before the goroutine
+		// is started: a window that opens between the two would be missed.
+		if nd.tellingNow(id) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(nd.ctx, SyncTimeout)
 		defer cancel()
 		if _, _, err := nd.Sync(ctx, id); err != nil && nd.ctx.Err() == nil {
 			nd.syncFailed(id, err)
 		}
 	})
+}
+
+// Allowed reports whether the node's policy lets id connect now: a live member of the log, or
+// a peer the list allows. Layers above the node (the authority group) gate their handlers on
+// it as well as on their own roles, so a peer the log revoked gets nothing while its
+// connection is still open (RFC 0051).
+func (nd *Node) Allowed(id peer.ID) bool { return nd.g.policy.Load().Allowed(id) }
+
+// tellingNow says whether a revoked notice to id is in flight.
+func (nd *Node) tellingNow(id peer.ID) bool {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	_, told := nd.telling.Load(id)
+	return told
 }
 
 func (nd *Node) syncFailed(id peer.ID, err error) {
@@ -636,6 +676,10 @@ func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
 	nd.pruneRouting()
+	if nd.g.lane != nil {
+		nd.g.lane.prune(p.Allowed)
+	}
+	nd.settleJoinRequests(p)
 	for _, id := range nd.h.Network().Peers() {
 		if nd.cutIfDenied(p, id) {
 			cut = append(cut, id)
@@ -654,10 +698,13 @@ func (nd *Node) enforce() []peer.ID {
 // cutIfDenied closes the connections of id when p does not allow it, and reports whether
 // it did. enforce and the connect event share it, so there is one allow check.
 func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
-	if p.Allowed(id) {
+	if p.Allowed(id) || nd.pair.lookup(id) != nil { // a pairing peer has its own 30 seconds
 		return false
 	}
-	_ = nd.h.Network().ClosePeer(id)
+	// A peer the log revoked is told first, with the signed entry (RFC 0051), then closed.
+	if !nd.tellRevoked(id) {
+		_ = nd.h.Network().ClosePeer(id)
+	}
 	nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
 	return true
 }
@@ -882,6 +929,8 @@ func (nd *Node) Self() Status {
 		Admission:    nd.n.Admit(),
 		CA:           nd.ca(),
 		Members:      nd.log.live(time.Now()),
+		Member:       nd.log.liveMember(nd.h.ID(), time.Now()),
+		HoldsCA:      nd.admin,
 	}
 }
 
@@ -962,6 +1011,7 @@ func (nd *Node) Close() error {
 	nd.closed = true
 	nd.lifeMu.Unlock()
 	nd.cancel()
+	nd.pair.close()
 	nd.saveAddrs() // before the host closes its peerstore
 	err := nd.sub.Close()
 	if nd.dht != nil {

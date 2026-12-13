@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -147,7 +146,7 @@ func createInvite(ctx context.Context, p inviteParams) (inviteResult, error) {
 	}
 	inv := invite.Invite{
 		V:         invite.Version,
-		ID:        rand.Text(),
+		ID:        p2p.NewInviteID(),
 		Network:   n.ID,
 		Genesis:   l.Since(0)[0],
 		Bootstrap: boot,
@@ -283,10 +282,15 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		if inv.NeedsPSK {
 			entry["psk_file"] = inv.Network + ".psk"
 		}
-		if ls := p.Listen; len(ls) > 0 {
+		ls := p.Listen
+		if len(ls) == 0 && inv.NeedsPSK { // a psk works over TCP only: the default QUIC listener must not apply (issue #1583)
+			if ls, err = pskListen(ctx, s); err != nil {
+				return joinResult{}, err
+			}
+		}
+		if len(ls) > 0 {
 			entry["listen"] = ls
 		}
-		var err error
 		if saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled); err != nil {
 			return joinResult{}, err
 		}
@@ -309,6 +313,21 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		return joinResult{}, err
 	}
 	return joinResult{Network: inv.Network, Fingerprint: l.Fingerprint(), PeerID: id.String(), Saved: saved, InviteID: inv.ID, GrantKey: grantPub}, nil
+}
+
+// pskListen is the own listen of a psk network that asked for none: TCP addresses only. It is
+// the TCP part of p2p.listen when no other network shares those, else free ports.
+func pskListen(ctx context.Context, s p2p.Settings) ([]string, error) {
+	if s.Mode != p2p.ModeServer {
+		return nil, nil
+	}
+	if ls, err := freeListenFor(ctx, true); err != nil || ls != nil {
+		return ls, err
+	}
+	if ls := p2p.TCPOnly(s.Listen); len(ls) > 0 {
+		return ls, nil
+	}
+	return s.FreeListen(true)
 }
 
 // checkHalfJoin says whether network n, which the settings already name, is a join that
@@ -347,6 +366,23 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 		}
 		return append(list, entry), nil
 	})
+}
+
+// forgetNetwork removes network id from p2p.networks in the saved settings file (an atomic
+// rename, as saveNetwork), for LeaveNetwork. A network the file does not hold is an error: it
+// is set in a config file, which the node must edit by hand.
+func forgetNetwork(ctx context.Context, id string) error {
+	_, err := editNetworks(ctx, map[string]any{"id": id}, false, func(list []any) ([]any, error) {
+		next := slices.DeleteFunc(slices.Clone(list), func(it any) bool {
+			m, ok := it.(map[string]any)
+			return ok && m["id"] == id
+		})
+		if len(next) == len(list) {
+			return nil, p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: network %s is not in the saved settings file; remove it from the config by hand", id))
+		}
+		return next, nil
+	})
+	return err
 }
 
 // pinNetworkFingerprint sets the fingerprint of network id, which the saved settings file
@@ -410,6 +446,9 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 	values := map[string]any{"p2p.networks": list}
 	if enable {
 		values["p2p.enabled"] = true
+	} else if len(list) == 0 {
+		// The last network left (forgetNetwork): serve refuses p2p.enabled with no network.
+		values["p2p.enabled"] = false
 	}
 	next, err := config.Edit(old, values, nil)
 	if err != nil {
@@ -470,6 +509,21 @@ func withInvite(id, text string) string {
 	return text
 }
 
+// freeListenFor is listen addresses for one more network when the saved settings already hold
+// one that listens on p2p.listen, else nil (the first network keeps the default). tcpOnly is for a psk network.
+func freeListenFor(ctx context.Context, tcpOnly bool) ([]string, error) {
+	cfg, _ := config.FromContext[Settings](ctx)
+	s := cfg.P2P
+	if saved, ok, err := reloadSettings(ctx); ok && err == nil {
+		s = saved.P2P
+	}
+	s.SetDefaults()
+	if s.Mode != p2p.ModeServer || !slices.ContainsFunc(s.Networks, func(n p2p.Network) bool { return len(n.Listen) == 0 }) {
+		return nil, nil
+	}
+	return s.FreeListen(tcpOnly)
+}
+
 // createdNetwork is a made Personal network.
 type createdNetwork struct{ Network, PeerID, Saved string }
 
@@ -489,6 +543,12 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 		return createdNetwork{}, err
 	}
 	entry := map[string]any{"id": id}
+	if len(listen) == 0 { // another network holds the default ports: pick free ones (issue #1583)
+		var err error
+		if listen, err = freeListenFor(ctx, false); err != nil {
+			return createdNetwork{}, err
+		}
+	}
 	if len(listen) > 0 {
 		entry["listen"] = listen
 	}
@@ -514,6 +574,12 @@ func p2pOps(ctx context.Context) p2p.Ops {
 				return p2p.Settings{}, errors.New("p2p: this command cannot reload its config")
 			}
 			return cfg.P2P, err
+		},
+		Forget:     func(_ context.Context, id string) error { return forgetNetwork(ctx, id) },
+		OpenInvite: openInviteInfo,
+		RevokedPath: func(id string) string {
+			cfg, _ := config.FromContext[Settings](ctx)
+			return cfg.P2P.RevokedPath(p2p.Network{ID: id})
 		},
 		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
 			res, err := createNetwork(ctx, r.GetNetwork(), r.GetListen())
@@ -615,4 +681,12 @@ func admitMember(ctx context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.Admit
 		}
 	}
 	return out, nil
+}
+
+// openInviteInfo is invite.Open as the join protocol and CreateInvite use it: the invite's id,
+// network and expiry, with the error of a bad signature, expiry or fingerprint. The expiry is
+// returned with an error too, so the caller can tell an expired invite from a bad one.
+func openInviteInfo(text, fingerprint string, now time.Time) (p2p.InviteInfo, error) {
+	inv, _, err := invite.Open(text, fingerprint, now)
+	return p2p.InviteInfo{ID: inv.ID, Network: inv.Network, Expires: inv.Expires, Bootstrap: inv.Bootstrap}, err
 }

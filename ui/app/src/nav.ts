@@ -4,6 +4,7 @@
 // /docs/<slug> with it, /docs/api/* with the explorer's file and an unknown page with 404 (scripts/demo-server.sh,
 // atlas/rfc/0025).
 import { useEffect, useState } from "react";
+import { isInviteHash } from "./identity.ts";
 
 /** Whether a path is the docs': /docs and below, but not the Markdown and text files served next to them. */
 export const isDocsPath = (path: string) => (path === "/docs" || path.startsWith("/docs/")) && !/\.(md|txt)$/.test(path);
@@ -23,7 +24,9 @@ export function useLocation() {
   const read = () => ({ path: location.pathname, hash: decodeURIComponent(location.hash.slice(1)) });
   const [at, setAt] = useState(read);
   useEffect(() => {
-    const on = () => setAt(read());
+    const on = () => {
+      if (!isInviteHash(location.hash)) setAt(read());
+    };
     addEventListener("popstate", on);
     addEventListener("hashchange", on);
     return () => {

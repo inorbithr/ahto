@@ -18,6 +18,9 @@ import {
   type ReactNode,
 } from "react";
 import { useLoad } from "../api.ts";
+import { rowsMatching } from "../debug.ts";
+import { FilterBox, useTyped } from "../row-list.tsx";
+import { FLAT } from "../row-window.ts";
 import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
@@ -970,8 +973,6 @@ const PEOPLE_ROWS = 300;
  *  commit. Names only, never an email. On a lake without ListAuthors, the walk's people (`walk`). */
 function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Person[] | null; none: boolean; scope?: string; walk: AuthorChurn[] | null }) {
   if (none) return <WalkPeople at={at} authors={walk} />;
-  const rows = people?.slice(0, PEOPLE_ROWS) ?? [];
-  const max = Math.max(1, ...rows.map((p) => p.commits));
   return (
     <Panel
       title="People"
@@ -981,6 +982,31 @@ function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Pe
         <div className="px-3.5 pb-3"><Note>Reading who committed…</Note></div>
       ) : !people.length ? (
         <div className="px-3.5 pb-3"><Note>Nobody committed here in this time.</Note></div>
+      ) : (
+        <PeopleRows at={at} people={people} />
+      )}
+    </Panel>
+  );
+}
+
+/** The people table. Past FLAT people it has a box that narrows the list by name or account, so a person far down is
+ *  reached by typing; the first PEOPLE_ROWS of the matches are listed, all drawn (a window was measured on this list
+ *  and lost on script time in a fling, atlas/studies/0073). */
+function PeopleRows({ at, people }: { at: string; people: Person[] }) {
+  const { typed, applied, set: setTyped } = useTyped();
+  const found = useMemo(() => rowsMatching(people, applied, (p) => `${p.name}\n${p.profile?.login ?? ""}`), [people, applied]);
+  const rows = found.length > PEOPLE_ROWS ? found.slice(0, PEOPLE_ROWS) : found;
+  const max = useMemo(() => Math.max(1, ...rows.map((p) => p.commits)), [rows]);
+  const n = rows.length;
+  return (
+    <>
+      {people.length > FLAT ? (
+        <div className="flex px-3.5 pb-3">
+          <FilterBox value={typed} set={setTyped} label="Filter people" placeholder="Filter people by name or account" count={applied.trim() ? `${found.length} of ${people.length}` : ""} />
+        </div>
+      ) : null}
+      {!n ? (
+        <div className="px-3.5 pb-3"><Note>Nobody here matches.</Note></div>
       ) : (
         <table className={cn(GRID.table, "table-fixed")}>
           <thead>
@@ -1017,10 +1043,10 @@ function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Pe
           </tbody>
         </table>
       )}
-      {people && people.length > PEOPLE_ROWS ? (
-        <p className="text-muted-foreground px-3.5 py-2.5 text-[12px]">and {plural(people.length - PEOPLE_ROWS, "more person", "more people")}</p>
+      {found.length > PEOPLE_ROWS ? (
+        <p className="text-muted-foreground px-3.5 py-2.5 text-[12px]">and {plural(found.length - PEOPLE_ROWS, "more person", "more people")}</p>
       ) : null}
-    </Panel>
+    </>
   );
 }
 

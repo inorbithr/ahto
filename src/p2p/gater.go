@@ -158,6 +158,21 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	return p.bootstrap[id]
 }
 
+// standing is what the membership logs say of id: named, and live when it still may connect.
+func (p *Policy) standing(id peer.ID) (live, named bool) {
+	now := time.Now()
+	for _, v := range p.views() {
+		if _, live, named := v.admits(id, now); named {
+			return live, true
+		}
+	}
+	return false, false
+}
+
+// decided reports whether a membership log names id, live or revoked: its join request, if
+// any, is settled.
+func (p *Policy) decided(id peer.ID) bool { _, named := p.standing(id); return named }
+
 // Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {
 	if n, ok := p.enabled[id]; ok {
@@ -183,8 +198,13 @@ type gater struct {
 	secured func(peer.ID)
 	// addrOK, when set, says whether an address may be dialed (see dialableFor).
 	addrOK atomic.Pointer[func(ma.Multiaddr) bool]
-	// rate, when set, caps new inbound connections per source IP (see connRate).
-	rate *connRate
+	// pair is the node's pairing state: while a live invite exists, a stranger's inbound
+	// connection is let in as a pairing connection (RFC 0051 section 7). Nil in a bare gater.
+	pair *pairing
+	// rate, when set, caps new inbound connections per source IP (see newConnRate).
+	rate *cellLimit
+	// lane, when set, learns the source address of every allowed peer's inbound connection (see memberLane).
+	lane *memberLane
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
@@ -203,13 +223,29 @@ func (g *gater) InterceptAddrDial(id peer.ID, a ma.Multiaddr) bool {
 // InterceptAccept runs before the security handshake on TCP, so a stranger who opens
 // connections faster than the rate pays nothing but the accept. It cannot see a peer ID.
 func (g *gater) InterceptAccept(c network.ConnMultiaddrs) bool {
-	return g.rate == nil || g.rate.allow(c.RemoteMultiaddr())
+	return g.rate == nil || g.rate.allowAddr(c.RemoteMultiaddr())
 }
-func (g *gater) InterceptSecured(_ network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
-	ok := g.allowed(id)
+func (g *gater) InterceptSecured(dir network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
+	ok := g.allowed(id) || (dir == network.DirInbound && g.pair != nil && g.pair.open())
 	if ok && g.secured != nil {
 		g.secured(id)
 	}
 	return ok
 }
-func (g *gater) InterceptUpgraded(network.Conn) (bool, control.DisconnectReason) { return true, 0 }
+
+// InterceptUpgraded is where a stranger let in by InterceptSecured becomes a pairing
+// connection, or is refused when no invite is live any more or MaxPairingConns are held. A
+// peer the log allows costs one atomic load more.
+func (g *gater) InterceptUpgraded(c network.Conn) (bool, control.DisconnectReason) {
+	if c.Stat().Direction == network.DirInbound && g.lane != nil && g.allowed(c.RemotePeer()) {
+		g.lane.learn(c.RemoteMultiaddr(), c.RemotePeer())
+		return true, 0
+	}
+	if g.pair == nil || c.Stat().Direction != network.DirInbound || g.allowed(c.RemotePeer()) {
+		return true, 0
+	}
+	if !g.pair.open() { // the invite ended between InterceptSecured and here: a stranger has no way in
+		return false, 0
+	}
+	return g.pair.register(c), 0
+}

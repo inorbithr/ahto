@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // Phone sign-in (atlas/rfc/0047, "Phone sign-in", issue #1265). The one-time code of
@@ -27,8 +29,9 @@ import (
 // phoneInviteTTL is how long the QR works; the invite is the bearer secret in it.
 const phoneInviteTTL = 10 * time.Minute
 
-// stdoutTTY says whether stdout is a terminal; a variable so a test can say yes.
-var stdoutTTY = stdoutIsTerminal
+// stdoutTTY says whether stdout is a terminal (ui.Terminal, the one detector: not a pipe, a log,
+// /dev/null or `docker exec` without a tty); a variable so a test can say yes.
+var stdoutTTY = func() bool { return ui.Terminal(os.Stdout) != nil }
 
 // phoneOrigin is the https origin the phone reaches the gateway at: --url, else the first
 // https origin in protocol.origins. It must be listed there, since the gateway refuses a

@@ -29,6 +29,12 @@ import (
 // `ahto serve` does, and stops it after.
 func serveWith(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p2p.Server)) {
 	t.Helper()
+	serveWithStop(t, cfgPath, func(ctx context.Context, svc *p2p.Server, _ func()) { fn(ctx, svc) })
+}
+
+// serveWithStop is serveWith that also hands fn the stop func (safe to call twice).
+func serveWithStop(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p2p.Server, stop func())) {
+	t.Helper()
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
@@ -39,7 +45,7 @@ func serveWith(t *testing.T, cfgPath string, fn func(ctx context.Context, svc *p
 				return err
 			}
 			defer stop()
-			fn(ctx, svc.WithOps(p2pOps(ctx)))
+			fn(ctx, svc.WithOps(p2pOps(ctx)), stop)
 			return nil
 		},
 	}
@@ -339,6 +345,64 @@ func TestReloadSoak(t *testing.T) {
 	})
 }
 
+// LeaveNetwork end to end: two networks in the saved file, one runs with a key, a log and a
+// psk file. A wrong confirm changes nothing; the right one saves the settings without the
+// network, stops its node, deletes its files and leaves the other network and its files.
+func TestLeaveNetworkEndToEnd(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	saved := filepath.Join(dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+keys+"\n  nat: {port_map: false, autonat: false, hole_punching: false}\n")
+	writeConfig(t, saved, "p2p:\n  networks:\n    - {id: acme, listen: [/ip4/127.0.0.1/tcp/0]}\n    - {id: beta, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	pids := map[string]string{}
+	for _, id := range []string{"acme", "beta"} {
+		_, pid, err := p2p.LoadKey(filepath.Join(keys, id+".key"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pids[id] = pid.String()
+		if err := os.WriteFile(filepath.Join(keys, id+".members"), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		if len(svc.Nodes()) != 2 {
+			t.Fatalf("nodes at start: %d", len(svc.Nodes()))
+		}
+		_, err := svc.LeaveNetwork(ctx, &p2pv1.LeaveNetworkRequest{Network: "acme", ConfirmPeerId: pids["beta"]})
+		if protocol.Reason(err) != p2p.ReasonConfirmMismatch || len(svc.Nodes()) != 2 {
+			t.Fatalf("a wrong confirm: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(keys, "acme.key")); err != nil {
+			t.Fatal("a wrong confirm deleted the key")
+		}
+		res, err := svc.LeaveNetwork(ctx, &p2pv1.LeaveNetworkRequest{Network: "acme", ConfirmPeerId: pids["acme"]})
+		if err != nil || res.GetRestartRequired() || res.GetFilesRemoved() != 2 {
+			t.Fatalf("leave: %v %v", res, err)
+		}
+		if nodeOf(svc, "acme") != nil || nodeOf(svc, "beta") == nil {
+			t.Fatal("the wrong node was stopped")
+		}
+		for _, f := range []string{"acme.key", "acme.members"} {
+			if _, err := os.Lstat(filepath.Join(keys, f)); !os.IsNotExist(err) {
+				t.Errorf("%s remains: %v", f, err)
+			}
+		}
+		for _, f := range []string{"beta.key", "beta.members"} {
+			if _, err := os.Lstat(filepath.Join(keys, f)); err != nil {
+				t.Errorf("%s of the other network is gone: %v", f, err)
+			}
+		}
+		b, _ := os.ReadFile(saved)
+		if bytes.Contains(b, []byte("acme")) || !bytes.Contains(b, []byte("beta")) {
+			t.Fatalf("the saved settings: %s", b)
+		}
+	})
+}
+
 // A restarted node whose listen address is still held for a moment starts once it is free,
 // and one whose address stays held fails with an error that is its own.
 func TestNewWithRetryWaitsForAddress(t *testing.T) {
@@ -381,4 +445,87 @@ func TestNewWithRetryWaitsForAddress(t *testing.T) {
 	if d := time.Since(start); d < 600*time.Millisecond {
 		t.Errorf("gave up after %v, want the three waits (700ms)", d)
 	}
+}
+
+// A Reload that races stop() either runs before it (and stop closes what it started) or
+// fails after it: no node is left running, and a Reload after stop starts nothing.
+func TestReloadRacingStopLeavesNoNode(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	ids := []string{"acme", "beta", "gamma"}
+	for _, id := range ids {
+		if _, _, err := p2p.LoadKey(filepath.Join(keys, id+".key"), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, all := reloadConfig(t, keys, "acme"), reloadConfig(t, keys, ids...)
+	writeConfig(t, cfgPath, one)
+	serveWithStop(t, cfgPath, func(ctx context.Context, svc *p2p.Server, stop func()) {
+		base := runtime.NumGoroutine()
+		writeConfig(t, cfgPath, all)
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = svc.Reload(ctx) // the SIGHUP body; an error after stop is the point
+			}()
+		}
+		stop()
+		wg.Wait()
+		if n := svc.Nodes(); len(n) != 0 {
+			t.Fatalf("%d nodes left running after stop", len(n))
+		}
+		if err := svc.Reload(ctx); err == nil {
+			t.Error("Reload after stop succeeded")
+		}
+		if n := svc.Nodes(); len(n) != 0 {
+			t.Fatalf("a Reload after stop started %d nodes", len(n))
+		}
+		testwait.Eventually(t, "goroutines did not return to the baseline after stop", func() bool { return runtime.NumGoroutine() <= base+2 })
+	})
+}
+
+// Restarting a psk network through Reload leaves no goroutine behind: Node.Close ends the
+// node's Start goroutine, so the count after a short settle is the count before.
+func TestReloadRestartGoroutines(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	if _, _, err := p2p.LoadKey(filepath.Join(keys, "delta.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	psk := filepath.Join(keys, "delta.psk")
+	writePSK := func(b byte) {
+		if err := os.Remove(psk); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := writePSKFile(psk, bytes.Repeat([]byte{b}, 32)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePSK(1)
+	writeConfig(t, cfgPath, "p2p:\n  enabled: true\n  dir: "+keys+"\n  nat: {port_map: false, autonat: false, hole_punching: false}\n  networks:\n    - {id: delta, psk_file: delta.psk, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+	serveWith(t, cfgPath, func(ctx context.Context, svc *p2p.Server) {
+		restart := func(b byte) {
+			writePSK(b)
+			if err := svc.Reload(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		restart(2) // warm up
+		time.Sleep(200 * time.Millisecond)
+		before := runtime.NumGoroutine()
+		for i := range 10 {
+			restart(byte(3 + i))
+		}
+		right := runtime.NumGoroutine()
+		time.Sleep(500 * time.Millisecond)
+		settled := runtime.NumGoroutine()
+		t.Logf("goroutines: before %d, right after 10 restarts %d, after settle %d", before, right, settled)
+		testwait.Eventually(t, "goroutines did not return to the baseline after restarts", func() bool { return runtime.NumGoroutine() <= before+1 })
+	})
 }

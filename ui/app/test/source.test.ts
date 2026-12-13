@@ -16,6 +16,8 @@ import {
   forgetRefs,
   getFile,
   getText,
+  KEPT_MAX,
+  keptCount,
   getTree,
   historyPath,
   listHistory,
@@ -114,6 +116,15 @@ test("answers are typed by the generated schema: int64 as bigint, null message u
   assert.equal(file.owners[0].commits, 3n);
   assert.equal(file.rawUrl, RAW);
   assert.equal(rawHref(file.rawUrl), `/api${RAW}`);
+});
+
+test("kept answers are capped: the oldest makes room, and an evicted text is read again", async () => {
+  await getText(RAW);
+  for (let i = 0; i < KEPT_MAX; i++) await getText(`/raw/v1/x/blob/${i}`);
+  assert.equal(keptCount(), KEPT_MAX);
+  const before = asked.length;
+  await getText(RAW);
+  assert.equal(asked.length, before + 1);
 });
 
 test("a folder, a file in it and the folder again: the second visit costs no request", async () => {

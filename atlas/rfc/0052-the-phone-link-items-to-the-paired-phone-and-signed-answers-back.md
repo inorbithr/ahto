@@ -66,7 +66,7 @@ The phone reaches the Mac through the network's own relay when the phone is on m
     app's switch for it defaults off, and step 7 measures the hook first.
 12. An allow is offered on the phone only when the screen shows the whole tool input, unmasked
     and untruncated (security read 2026-12-12, finding 1); otherwise the prompt shows `deny` and
-    `open_on_mac` only. Accept that a long or secret-bearing command cannot be allowed from the
+    `focus` only (the app's code for "open it on the Mac"). Accept that a long or secret-bearing command cannot be allowed from the
     phone? Recommendation: yes; the signed text is what the person read.
 13. May a second paired phone revoke the first (a signed `revoke_device`, lowering trust only), so
     a lost phone can be cut off when the owner is away from the Mac? Recommendation: yes, later
@@ -165,9 +165,10 @@ Two hops, one vocabulary. Both hops carry the same message types (`PhoneItem`, `
 The item list is the terminal app's `items` list (one `PhoneItem` per row, a row never carries
 content: kind, names, counts, times, one masked line of at most 160 characters). The detail of an
 item is fetched when the person opens it (`PhoneDetail`: `hash`, `canonical` bytes the hash
-covers, sections of masked text up to 64 KiB, `answers`, `expires_at`). Kinds (the app owns the
-list; ahto carries them as opaque strings and never interprets one): `handoff`, `held_call`,
-`workflow_ask`, `model_request`, `notice` and `permission_prompt`. For a permission prompt the item
+covers, up to 64 KiB, and `expires_at`; no sections and no answers: a row's answers are on its
+`PhoneItem`). Kinds (the app owns the list and may add to it; ahto carries them as opaque
+strings and never reads one; the app's kinds today include `handoff`, `held_call`,
+`workflow_ask`, `held_model_request`, `notice` and `permission_prompt`, among others). For a permission prompt the item
 id is new for each prompt, the detail names the tool and the masked input, and `hash` covers the
 tool name and the input exactly as the agent's hook received them. Its answers are `allow_once`
 and `deny` only, and ahto never produces an allow itself: an allow exists only as a person's
@@ -193,7 +194,7 @@ chip.
 | `hash` | SHA-256 (hex) of the detail's `canonical` bytes, which the phone recomputes from what it shows | the exact content: a changed command or document is a different hash |
 | `request_hash` | permission prompts: SHA-256 of tool name and input as the hook got them | the answer cannot be used for another call |
 | `code` | the answer code (`allow_once`, `deny`, `approve`, ...) | what was decided |
-| `edit_sha256` | for `edit_approve`, the SHA-256 of the edited text | the edit is covered; its text travels in the detail path, at most 64 KiB |
+| `edit_sha256` | for `edit_approve`, the SHA-256 of the edited text | the edit is covered; its text travels in `PhoneAnswer.edit` beside the signed message, at most 64 KiB |
 | `signed_at`, `expires_at` | Unix milliseconds | expiry (below) |
 | `nonce` | 16 random bytes, base64url | single use |
 | `op` | the operation id: hash of the other fields in RFC 0049's way | a signer recomputes it and never signs an id it was handed |
@@ -203,18 +204,17 @@ signature over the `signed` bytes as received and only then parses them. It neve
 and compares. The parser refuses: a key not in byte order, any space or newline outside strings,
 a duplicate or an unknown key, a number that is not a plain base-10 integer (no sign, fraction,
 exponent or leading zero; times are Unix milliseconds below 2^53), a string with a control
-character, an unpaired surrogate or an escape other than `\"`, `\\` and `\uXXXX` for controls
-(text is NFC, identifiers are ASCII), and a `v` it does not know. `item`, `hash`, `net`, `node`,
-`aud` and `code` are ASCII only. Test vectors with the bad cases go in step 3 and in the app.
+character or a backslash (no escape is read: every string in the message is an ASCII identifier, hash
+or base64url value, none carries text, so none needs one), a byte outside ASCII, and a `v` it does
+not know. `item`, `hash`, `net`, `node`, `aud`, `code` and the rest are ASCII only. Test vectors with the bad cases go in step 3 and in the app.
 `op` is SHA-256 (hex) of the canonical message with `op` removed (RFC 0049's way: the id is a
 content hash), so no field can change without changing `op`; the app recomputes it from the
 fields and refuses a mismatch.
 
 **What the person read is what is hashed.** `hash` is SHA-256 of `canonical`, and `canonical` is
 the exact rendering the phone draws (the masked, truncated text with control and bidirectional
-characters shown escaped): the phone renders from `canonical` and from nothing else, and
-recomputes the hash itself. `sections` is not a second text: it is derived from `canonical` on the
-phone, or dropped. The terminal app builds `canonical` and its hash, so a gateway that shows the
+characters removed by the app before it hashes): the phone renders from `canonical` and from nothing else, and
+recomputes the hash itself. There is no `sections`: the detail has `canonical` and nothing else to draw from. The terminal app builds `canonical` and its hash, so a gateway that shows the
 phone other text breaks the hash at the app. For a permission prompt `request_hash` is the hash of
 the real tool name and input; the phone cannot recompute it (it shows a rendering), so it only
 copies it, and it binds the answer to one call, not to the display. Therefore an allow is offered
@@ -359,23 +359,23 @@ All in package `ahto.p2p.v1`. The service is in a new file `proto/ahto/p2p/v1/ph
 the join and admit names are added to `p2p.proto`.
 
 **`PhoneLinkService`** (loopback only when identity is off; with identity on, the caller must be a
-network admin, as the writing p2p methods; every method has a REST mapping under `/v1/phone/`; the
+network admin or hold the grant `phone.link` (RFC 0047, 2026-12-12), as the writing p2p methods otherwise; every method has a REST mapping under `/v1/phone/`; the
 terminal app is always the client):
 
 | Kind | Name | Request fields | Response fields |
 | --- | --- | --- | --- |
-| rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string), `paired_peers` (repeated peer id: the only phones served) | `accepted_seq`, `phones_reached` (uint32) |
-| rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `DISCONNECTED` / `REVOKED`, `relayed`) |
+| rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string), `paired_peers` (repeated peer id: the only phones served) | `accepted_seq`, `phones_reached` (uint32), `refused` (repeated `RefusedItem`: `id`, `reason`; a row over 1 KiB is refused alone, the rest of the update is applied) |
+| rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool, `answer_id`), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `PHONE_STATE_DISCONNECTED` / `PHONE_STATE_REVOKED`, `relayed`) |
 | rpc | `PublishDetail(PublishDetailRequest) returns (PublishDetailResponse)` | `request_id`, `item_id`, `detail` (`PhoneDetail`) or `refused` (reason) | empty |
-| rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_ACCEPTED` / `PHONE_ANSWER_REFUSED`, `reason` (snake case: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `busy`, `off`, ...) | empty |
+| rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_STATUS_ACCEPTED` / `PHONE_ANSWER_STATUS_REFUSED`, `reason` (any snake case word, or empty; the set is open; in use: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `busy`, `off`, `bad_frame`, `wrong_audience`, `wrong_network`, `wrong_node`, `request_mismatch`, `unknown_item`, `malformed`) | empty |
 | rpc | `ListPhones(ListPhonesRequest) returns (ListPhonesResponse)`, no side effects | `network` | repeated `PhonePeer`: `peer_id`, `name`, `device_kind`, `connected`, `relayed`, `rtt`, `last_seen` |
 
 | Message | Fields |
 | --- | --- |
-| `PhoneItem` | `id`, `kind`, `level` (`now`, `look`), `project`, `tab`, `title`, `line`, `since`, `count`, `deadline`, `deadline_action` (`deny`, `ask_on_mac`, none), `answers` (repeated `PhoneAnswerOption`: `code`, `label`), `has_detail`, `machine`, `agent` |
-| `PhoneDetail` | `item_id`, `hash`, `canonical` (bytes the hash covers), `expires_at` |
-| `PhoneAnswer` | `item_id`, `answer_id` (the `op`), `signed` (the JSON message above, bytes), `signature` (64 bytes), `signer` enum (`SIGNER_P256_RAW` now, `SIGNER_WEBAUTHN` later), `edit` (bytes, at most 64 KiB) |
-| `PhoneFrame` (the phone stream) | `oneof`: `hello` (`PhoneHello`: `version`, `install_id`, `network`, `node_peer_id`, `node_time`, `resume_seq`), `items` (the same payload as `PublishItemsRequest`, as `ItemsUpdate`), `detail_get` (`request_id`, `item_id`), `detail` (`PhoneDetail` with `request_id`), `answer` (`PhoneAnswer`), `result` (`PhoneAnswerResult`: `answer_id`, `status`, `reason`), `ping` |
+| `PhoneItem` | `id`, `kind`, `level` (`now`, `look`), `project`, `tab`, `title`, `line`, `since` (Timestamp), `count`, `deadline` (Timestamp), `deadline_action` (`deny`, `ask_on_mac`, none), `answers` (repeated `PhoneAnswerOption`: `code`, `label`), `has_detail` (a `detail_get` for an item without it is refused at the gateway), `machine`, `agent` |
+| `PhoneDetail` | `item_id`, `hash`, `canonical` (bytes the hash covers), `expires_at` (Unix milliseconds, int64) |
+| `PhoneAnswer` | `item_id`, `answer_id` (the `op`), `signed` (the JSON message above, bytes), `signature` (64 bytes), `signer` enum (`PHONE_SIGNER_P256_RAW` now, `PHONE_SIGNER_WEBAUTHN` later), `edit` (bytes, at most 64 KiB) |
+| `PhoneFrame` (the phone stream) | `oneof`: `hello` (`PhoneHello`: `version`, `install_id`, `network`, `node_peer_id`, `node_time`, `resume_seq`, `epoch`: the table epoch, random per hub; a `resume_seq` counts only under the same epoch), `items` (the same payload as `PublishItemsRequest`, as `ItemsUpdate`), `detail_get` (`request_id`, `item_id`), `detail` (`PhoneDetail` with `request_id`), `answer` (`PhoneAnswer`), `result` (`PhoneAnswerResult`: `answer_id`, `status`, `reason`), `ping` |
 
 **Join, pairing and admit** (the names of RFC 0051 section 7, extended, no new method):
 
@@ -567,6 +567,340 @@ iOS background and wake timing, and the redial time at the 10 minute cut are for
 protocol's `Limited` check on the inbound side matches what go-libp2p v0.52.0 does with limited
 inbound streams is read in step 1, not assumed here.
 
+### Access on a remote-open gateway (found 2026-12-12, issue #1574)
+
+Found: `docs/p2p.md` says a public or remote-open gateway without sign-in leaves
+`PhoneLinkService` out, but `cli/settings.go` denied only `p2p.*` in `protocol.rpcs` for that case.
+The phone link is added to the served list later, so a caller that could reach the main port could
+read `ListPhones` (writes still needed the write token). Fix: `phonelink.*` is denied in the same
+append as `p2p.*`. The MCP tools come from the same `protocol.rpcs` policy (`protocol.mcp.allow` and
+`deny` only narrow it further), so no second rule is needed. Proof: `TestPhoneLinkAccessWithoutSignIn`
+in `cli/settings_test.go` fails on main (public and remote cases list no denied phone rpc and a
+loopback call reaches the service) and passes with the fix; a loopback-only gateway still serves it.
+
+### Who may call it with sign-in on: the `phone.link` grant (decided 2026-12-12, issue #1580)
+
+Found: all five methods needed `network.admin`, which an agent credential cannot hold, so a
+terminal app on the owner's Mac could publish nothing unless it signed in as the owner.
+Decided (owner, 2026-12-12): a narrow grant `phone.link` (RFC 0047) that meets exactly the five
+`PhoneLinkService` methods, or `network.admin`; nothing in `P2PService` (CreateInvite,
+AdmitMember and the rest stay admin only). The preset `phone` is `read` plus `phone.link`; an agent
+credential may hold it. Pairing a phone through the local gateway is a separate design (issue
+#1580, part B). Study 0085.
+
+## Agents and shared terminals on the phone (proposed 2026-12-13, not approved)
+
+**Asked.** 2026-12-13: on a paired phone today only the Deck carries real data. The Agents and Terminals tabs have no source, because the
+phone link carries items, details and answers only. The mobile app now shows those two tabs as
+empty, with a line that says why (ahto-mobile study 0002, 2026-12-13). This section proposes the
+smallest addition that fills them. Drafted by the mobile session, at Term's request; Term reviews
+the Term side, the lead reviews ahto. No code until the owner approves.
+
+**Term's answers (2026-12-13), binding here.**
+1. Agents first. Term holds them today: tab, agent, project, state (working, idle, held,
+   asking), since. Names and project paths are the person's data. They go only to that person's
+   own admitted phones, never to a log, a metric or an event.
+2. Terminals second, and only for a tab the person shared from the Mac. The share is per tab,
+   shown on the tab and revocable there. The stream is read-only. For an unshared tab nothing
+   goes out, not even a listing of its content. The standing rule is permission before a session
+   is viewed. So the protocol carries the share state, and Term must be able to
+   end a stream at once.
+3. A "Now" summary last, and not through Term. Machine health, CPU, memory and the model
+   gateway's figures are ahto's own data, so they come from the gateway in a later section.
+   Term holds spend only partly.
+
+**Term's review of this draft (2026-12-13, seven points), folded in.** Scope by person (1) and
+tables that die with Term (2) were blocking; both are rules below. Who is watching shows on the
+Mac (3), the first frame is the rendered screen (4), the hops that see terminal content are named
+(5), times are Unix milliseconds as in the rest of RFC 0052 (6), and Term reuses its existing
+per-tab share state, read-only only (7).
+
+**Security read of draft 1 (2026-12-13, head 68bc7f75): 2 must-fix, 10 notes, all taken here.**
+Must-fix 1 (the publisher model against the built `WatchLink`) is "One publisher per network"
+below; must-fix 2 (the key control of the terminal stream) is "The terminal stream's controls".
+The notes are taken where their subject is, and the open questions are listed at the end with a
+recommendation each.
+
+### One publisher per network (v1)
+
+- **The publisher** is the one app whose `WatchLink` stream is open on that network. This is the
+  rule already built: one app watches at a time, and a second `WatchLink` call takes over and ends
+  the first with `ABORTED`. The agents table, the shared list and every terminal stream belong to
+  that one stream. A takeover counts as the end of the first publisher (below) before the second
+  publishes anything. Two Macs of one person running Term at once therefore do not both publish
+  in v1; the second one to open Phone Link takes over. Several publishers per network (keyed by
+  `install_id`) is open question 4; it would be the first sub-change of step 8, with its own test.
+- **The receivers** are only the phones on that publisher's `PublishItems.paired_peers` list (the
+  list that already gates item lines and details, above). The gate is that pin, not the member's
+  role: a member that is not on the list, such as a second person's phone on the same network, or
+  any other `client`, gets no agents row, no shared list and no terminal frame, and its
+  `TerminalOpen` is answered `UNSHARED`.
+- **Tables die with the publisher.** When the publisher's `WatchLink` stream ends (Term quits,
+  crashes, turns Phone Link off, or another app takes over), the gateway at once clears the agents
+  table and the shared list, sends each paired phone an empty `AgentsUpdate` and an empty
+  `PhoneTerminals`, ends every open terminal stream with `end = STOPPED`, and refuses
+  `TerminalOpen` until a publisher publishes again. A gateway restart clears everything the same
+  way.
+- **No one else sees them.** A network admin, the gateway's owner or another member has no call
+  that lists another person's agents or terminals. The audit rows below hold ids only, never a name,
+  a project, a title or content.
+
+Every new request carries `network` (field 1, like every request of `PhoneLinkService`), needs
+`NEED_PHONE_LINK` like the other methods, and is refused `FAILED_PRECONDITION` without an open
+`WatchLink` stream on that network from the same caller.
+
+### Agents
+
+Hop 1 (Term to gateway, loopback):
+
+```proto
+// Replaces the agents table with the snapshot and sends it to the paired phones only.
+rpc PublishAgents(PublishAgentsRequest) returns (PublishAgentsResponse) {
+  option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+  option (google.api.http) = {post: "/v1/phone/networks/{network}/agents" body: "*"};
+}
+
+message PublishAgentsRequest {
+  string network = 1;
+  repeated PhoneAgent agents = 2;  // at most 256
+}
+message PublishAgentsResponse {}
+
+message PhoneAgent {
+  string id = 1;              // Term's tab id, stable while the tab lives
+  string name = 2;            // at most 40 characters
+  string machine = 3;         // display only, at most 40; never used to route or authorise
+  string project = 4;         // a display name, at most 60; never a full path
+  AgentState state = 5;
+  int64 since_ms = 6;         // Unix milliseconds, as every time in RFC 0052
+  string terminal_id = 7;     // set only when the tab is shared (below); empty otherwise
+  string harness = 8;         // opaque, at most 40 ("claude", "codex", a custom one)
+  string model = 9;           // opaque, at most 60
+}
+
+enum AgentState {
+  AGENT_STATE_UNSPECIFIED = 0;  // refused on publish
+  AGENT_STATE_WORKING = 1;
+  AGENT_STATE_IDLE = 2;
+  AGENT_STATE_HELD = 3;
+  AGENT_STATE_ASKING = 4;
+}
+```
+
+`harness` and `model` are strings the phone shows and never branches on; no code path on the
+gateway or the phone depends on a vendor.
+
+Hop 2 (gateway to phone): `PhoneFrame` gains `AgentsUpdate agents = 8` (`repeated PhoneAgent`,
+always the whole snapshot, with the publisher's Mac peer id). It is sent on connect after `hello`
+and again on every `PublishAgents`. There are no per-agent deltas: 256 rows of about 200 bytes are
+about 50 KiB, inside the 128 KiB frame. Term publishes when a state changes, coalesced to at most
+one snapshot a second.
+
+**Agents are off by default.** The agents list reveals names and projects, so Term publishes it
+only when the person turns on "Show agents on my phone" (a Term setting, off by default, beside
+Phone Link). Off: Term does not call `PublishAgents`, and the phone's tab says agents are not
+shared. `name` and `project` follow the masking rule of item lines (above): at most their length,
+control and bidirectional characters removed, never a path.
+
+### Shared terminals, read-only
+
+Term owns the share state: its existing per-tab share switch, shown on the tab; there is no second
+switch. Shares are off by default, per tab, and end by themselves after one hour unless the person
+renews them on the Mac (open question 1). The gateway only forwards, and forwards nothing for a
+terminal Term has not shared.
+
+```proto
+// Hop 1: which tabs are shared now (the whole list; an empty list ends every share).
+rpc PublishShares(PublishSharesRequest) returns (PublishSharesResponse) {
+  option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+  option (google.api.http) = {post: "/v1/phone/networks/{network}/shares" body: "*"};
+}
+message PublishSharesRequest {
+  string network = 1;
+  repeated PhoneTerminal terminals = 2;  // at most 32
+}
+message PhoneTerminal { string terminal_id = 1; string title = 2; string agent_id = 3; int64 expires_ms = 4; }
+
+// Hop 1: one batch of a shared terminal's output (Term batches every 100 ms), for one request.
+// A unary call, so it has a REST path like every other method; the answer carries the flow control.
+rpc PushTerminalFrame(PushTerminalFrameRequest) returns (PushTerminalFrameResponse) {
+  option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+  option (google.api.http) = {post: "/v1/phone/networks/{network}/terminals/{terminal_id}/frames" body: "*"};
+}
+message PushTerminalFrameRequest {
+  string network = 1;
+  TerminalFrame frame = 2;
+  string terminal_id = 3;     // must equal frame.terminal_id
+}
+message PushTerminalFrameResponse {
+  bool accepted = 1;          // false: the request is gone (ended, revoked, unshared); stop sending
+  TerminalEnd ended = 2;      // why, when accepted is false
+}
+message TerminalFrame {
+  string terminal_id = 1;
+  string request_id = 2;      // from TerminalRequested; single use, see below
+  uint64 seq = 3;             // 0 for the snapshot, then +1 per frame of this request
+  bytes data = 4;             // at most 16 KiB
+  bool snapshot = 5;          // the first frame: the rendered screen (below)
+  uint32 cols = 6; uint32 rows = 7;
+  TerminalEnd end = 8;        // set on the last frame only
+}
+enum TerminalEnd {
+  TERMINAL_END_UNSPECIFIED = 0;  // not an end
+  TERMINAL_END_UNSHARED = 1;
+  TERMINAL_END_CLOSED = 2;
+  TERMINAL_END_STOPPED = 3;
+  TERMINAL_END_SLOW = 4;
+  TERMINAL_END_REVOKED = 5;
+}
+```
+
+- `WatchLinkResponse` gains `TerminalRequested terminal_requested = 5` (`request_id`,
+  `terminal_id`, the phone's peer id and name) and `TerminalReleased terminal_released = 6`
+  (`request_id`, `TerminalEnd`).
+- `PhoneFrame` gains, from the phone, `TerminalOpen terminal_open = 9` (`terminal_id`) and
+  `TerminalClose terminal_close = 10` (`request_id`). From the gateway it gains `PhoneTerminals
+  terminals = 11` (the shared list, sent on connect and on every `PublishShares`) and
+  `TerminalFrame terminal_frame = 12`.
+- **Flow.** The phone sends `TerminalOpen`. The gateway checks that the phone is on the paired
+  list and that the id is in the current shared list; if not, it answers a `TerminalFrame` with
+  `end = UNSHARED`, sends Term nothing and stops. Otherwise it makes a new `request_id` and sends
+  Term `TerminalRequested`. Term may still refuse (it answers with `TerminalFrame{end = UNSHARED}`
+  for that request), even when the id is on the list. When it accepts, Term sends the snapshot
+  first and the live output after it, each with `PushTerminalFrame`. The gateway forwards each
+  frame to that one phone only.
+- **The first frame is the rendered screen.** `snapshot = true` carries Term's rendered visible
+  screen: the text and attributes of the visible rows and the cursor position, at `cols` by `rows`.
+  It is not a replay of raw history, and scrollback is never sent. Later frames carry the bytes as
+  the tab received them from that moment on.
+- **Seen on the Mac.** While a request is open, Term shows on the tab who is watching (the phone's
+  name from `TerminalRequested`), one line per request, so two phones show as two watchers. The
+  person can end any of them there.
+- **Ending at once.** When the person unshares on the Mac (or the share expires), Term sends
+  `PublishShares` without the tab and ends each of its requests with `end = UNSHARED`. The gateway
+  drops anything it still holds for that terminal, sends each phone the end frame and refuses later
+  `TerminalOpen` calls for it.
+
+### The terminal stream's controls (must-fix 2)
+
+- **Checked on every frame.** For each frame it forwards, the gateway checks again that the phone
+  is still on the paired list, still connected and not revoked, and that the terminal is still
+  shared. When a later `PublishItems` leaves the phone off the list, or `PhonePeerChanged{REVOKED}`
+  arrives for it, the gateway ends that phone's terminal requests with `end = REVOKED`, tells Term
+  with `TerminalReleased` and answers Term's next `PushTerminalFrame` for them `accepted = false`.
+  Nothing is sent to that phone after that point. Cutting the phone's peer stream is not enough on
+  its own; the terminal requests end too.
+- **`request_id` is single use and bound.** The gateway makes it (128 random bits) for one
+  `TerminalOpen` and binds it to (publisher stream, `terminal_id`, phone peer id). A frame whose
+  `request_id` is unknown, ended, or bound to another terminal or another phone is dropped and
+  counted (a metric with no content), never forwarded. A second paired phone of the same person
+  opening the same terminal gets its own `request_id`, and Term streams to each separately.
+- **No automatic resume.** A redial (the 9 minute circuit cap of step 3, a network change, the app
+  coming back from the background) ends the phone's requests. The phone then sends a fresh
+  `TerminalOpen`, which goes through the share check and Term's consent again, gets a new
+  `request_id` and starts from a new snapshot. An old `TerminalOpen` or frame replayed after an
+  unshare and a re-share matches no live request and is dropped.
+- **Order.** `seq` starts at 0 (the snapshot) and grows by one per frame of a request. A phone that
+  sees a gap or a frame out of order drops the view and sends a fresh `TerminalOpen`; it never
+  repairs a screen from partial output.
+- **Reading is not signed.** Opening a shared terminal needs no Face ID; the phone's pin on the
+  paired list is the gate. A stolen, unlocked phone therefore sees every currently shared tab until
+  the person revokes it on the Mac or the share expires; that is why shares are off by default, per
+  tab, expire after an hour, and show the watching phone's name on the Mac. The mobile app's own
+  idle lock (Face ID or app PIN after idle) covers the phone side.
+- **Typing stays out, and when it comes it is signed.** No input frame exists in this section. A
+  later section that adds typing must require a Secure Enclave signature over (`terminal_id`,
+  `request_id`, the hash of the input, a nonce, an expiry), checked by the gateway and by Term, so
+  it cannot be added in a weaker form. The phone never starts a run that types into a Mac's shell
+  (Term's rule today).
+
+### Who reads the bytes, and what the path shows
+
+- Terminal content is in clear in exactly two places: Term to the gateway over loopback, and inside
+  the gateway process while it forwards one frame. From the gateway to the phone it travels inside
+  the encrypted peer stream; a relay sees ciphertext only. The gateway never writes a frame, or any
+  part of one, to disk, a log, a metric or a span.
+- A relay still sees sizes and timing. A steady stream of frames every 100 ms is recognisable as a
+  terminal being watched, even though its content is not.
+
+### Flow control and limits
+
+- **One frame in flight per request.** The gateway holds at most one frame per request. When the
+  phone has not taken the previous frame by the time the next arrives (a slow or stalled phone),
+  the gateway ends that request with `end = SLOW`, tells Term with `TerminalReleased` and answers
+  `accepted = false`. The phone can open again and starts from a fresh snapshot. Term never buffers
+  for the phone either.
+- **The gateway enforces the rate**, not only Term: per request at most 64 KiB/s on a direct
+  connection and 16 KiB/s over a relay; frames over the rate are refused with `accepted = false`
+  and `end = SLOW`.
+- **Caps.** At most 2 open terminal requests per phone and 8 per network at a time; a ninth
+  `TerminalOpen` is answered `UNSHARED` with no `TerminalRequested`.
+- **Why 16 KiB/s relayed.** The relay's circuit allows 64 MiB per 10 minutes, shared with items.
+  Two streams at 64 KiB/s would use it up in about 8 minutes; at 16 KiB/s two streams use 19 MiB
+  in 10 minutes, leaving the rest for items.
+
+### What ahto stores
+
+| What | Where | How long | Memory at most |
+| --- | --- | --- | --- |
+| The agents table (the last snapshot) | gateway memory | until the next `PublishAgents` or the end of the publisher's `WatchLink`; gone on restart | 256 rows, about 50 KiB |
+| The shared list | gateway memory | until the next `PublishShares` or the end of the publisher's `WatchLink`; gone on restart | 32 rows, a few KiB |
+| Open terminal requests | gateway memory | until ended | 8 requests per network |
+| Terminal output | nowhere: one frame per request in flight, never logged | the time to forward one frame | 8 × 16 KiB = 128 KiB per network |
+| Audit | one row per `TerminalOpen`, per refusal and per end: time, phone peer id, `terminal_id`, `request_id`, reason; no name, title or content | the audit log's retention | — |
+
+### Steps (each one PR, behind `p2p.phone.enabled`, plus its own setting off by default)
+
+8. **Agents.** The proto, `PublishAgents`, the frame, the snapshot on connect, the publisher rules.
+   Hot path: one snapshot per second at most, encoded once and sent to each paired phone. Tests:
+   publish reaches a fake phone on the paired list; a second person's phone and an unpinned client
+   on the same network get no agents row; a takeover by a second `WatchLink` sends an empty
+   snapshot before the new publisher's; ending the stream sends an empty snapshot and a later
+   `PublishAgents` without a stream is refused; 257 rows and `AGENT_STATE_UNSPECIFIED` refused; a
+   phone connecting later gets the last snapshot; no agent name or project in any log line (a test
+   greps the captured log). Benchmark: a 256-row snapshot to 16 phones. Term adopts it behind its
+   off-by-default setting; the phone renders its Agents tab from it.
+9a. **Shares and refusals, no bytes.** `PublishShares`, `TerminalOpen`, `TerminalRequested`,
+   `TerminalReleased`, the request binding, every refusal path, expiry. Tests: an unshared id is
+   refused with no `TerminalRequested`; a second person's phone gets no shared list and its
+   `TerminalOpen` is `UNSHARED`; Term refusing a listed id reaches the phone as `UNSHARED`; a
+   ninth request per network and a third per phone refused; a replayed `TerminalOpen` after an
+   unshare and a re-share starts nothing; two phones of one person get two request ids and Term
+   sees two watchers.
+9b. **The stream.** `PushTerminalFrame`, forwarding, the per-frame checks, flow control. Tests: a
+   frame with a mismatched or ended `request_id` is dropped; unsharing ends a running stream within
+   one frame and the gateway drops what it held; revoking the phone or leaving it off
+   `paired_peers` ends its requests with `REVOKED` and nothing more reaches it; ending Term's
+   `WatchLink` ends every stream with `STOPPED`; the one-frame buffer holds (a stalled phone ends
+   with `SLOW`, the gateway's memory stays flat); a gap in `seq` makes the phone reopen; output
+   never in a log, metric or span. Benchmark: forwarding at 64 KiB/s to 16 phones. Soak: a slow
+   phone, a redial every 9 minutes, a flood of `TerminalOpen`. Security read: share state, a stale
+   request id, a revoked phone, a second person, a flood.
+10. **Now from the gateway.** A separate section, later: the gateway's own machine and model
+    figures, not relayed through Term.
+
+### Phone side (ahto-mobile, already shaped for this)
+
+The Agents tab lists `PhoneAgent` rows with their harness and model as plain text. An agent in
+`asking` or `held` links to its Deck item, and an agent with a `terminal_id` opens its terminal.
+The Terminals tab lists the shared terminals and renders `TerminalFrame` data read-only, starting
+from the rendered screen; on a gap, a redial or a return from the background it opens again. An
+empty snapshot empties the tab again, with the line that Term is not connected or not sharing. The
+phone keeps nothing after the app closes. Until these frames exist, the tabs say plainly that they
+wait for Term.
+
+### Open questions, each with a recommendation
+
+1. **Share expiry.** Recommended: one hour, renewable on the Mac; Term shows the time left on the
+   tab.
+2. **Agents default.** Recommended: off, behind "Show agents on my phone" in Term; turning on Phone
+   Link alone does not show agents.
+3. **Relayed rate.** Recommended: 16 KiB/s per request over a relay, 64 KiB/s direct.
+4. **Several publishers per network** (two Macs of one person publishing at once). Recommended: not
+   in v1. If wanted, it becomes the first sub-change of step 8: the hub and `WatchLink` keyed by
+   (caller, `install_id`), each publisher with its own tables, and a test that one never
+   overwrites the other.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
@@ -584,3 +918,107 @@ Pending the owner's answers at the top. Nothing is built.
   `ErrLimitedConn`, the members test is unchanged, no signing domain is a prefix of another.
   Owner question 14 (new): may pairing (the join protocol) also cross a relay, so a phone on
   mobile data can pair? Not allowed by this step; today pairing needs a direct path.
+- 2026-12-12: step 2 built (the hub and the loopback service), off by default (`p2p.phone.enabled`).
+  `proto/ahto/p2p/v1/phonelink.proto`, `src/p2p/phonelink.go`. Differences from the text above, all
+  forced by the code: (a) buf lint wants enum values prefixed by the enum name, so the enums are
+  `PhoneAnswerStatus` (`PHONE_ANSWER_STATUS_ACCEPTED`/`REFUSED`), `PhoneState` and `PhoneSigner`
+  (`PHONE_SIGNER_P256_RAW`); (b) `ResolveAnswerRequest` carries `from_peer` (the (peer, answer id)
+  key of the result table needs it, and `AnswerReceived.from_peer` gives it); (c) the hub gives a
+  detail request its own id so two phones cannot collide, and `ListPhones` and the connected and
+  disconnected `PhonePeerChanged` events are in this step because the conn table is (revoke audit
+  rows stay in step 5); (d) no detail cache yet (the app is asked each time; the 64 KiB bound holds);
+  (e) one mutex covers the hub's maps instead of an owner goroutine: nothing under it waits, and the
+  answer path is 2 allocations (213 ns/op measured); (f) answer verification is
+  `VerifyPhoneAnswer` (low `s` plus `VerifyDomain`), called by the app and the tests, never by the
+  hub. Per-peer rate limits, 2 streams per peer and `resume_seq` belong to the stream handler (step 3).
+- 2026-12-12: step 3 built (the phone stream and the phone's dialing helper), off by default
+  (`p2p.phone.enabled`). `src/p2p/phonestream.go` (the handler), `src/p2p/phoneclient.go` (the helper).
+  Admission is the policy's live-member test (`Policy.liveMember`, the one the relay uses; every role
+  the log gives, a client included) asked on every read and write through `peerconn.Wrap`, then the
+  hub's paired list in `Attach`; a refusal is a reset before any item line. Frame cap 128 KiB read from
+  the length alone (over it: reset, nothing read); from the phone 1 KiB for a hello, detail_get and
+  ping, 72 KiB for an answer (the hub refuses over it); 10 answers per second (burst 20) and 4 detail
+  requests per second per stream, over it the stream is reset; 2 streams per peer and 16 in all (in
+  `Attach`); a hello within 10 s and some frame (the phone pings every 30 s) within 90 s, each write
+  within 10 s. `resume_seq`: the hub keeps no deltas, so a phone whose seq is the hub's gets no table and
+  a phone behind gets the whole table (the RFC's "or a snapshot"). The phone redials at 9 minutes with
+  its last seq (`PhoneSession.Due`, `Redial`: make before break, the old stream closed by the caller).
+  Differences: (a) the helper is `p2p.DialPhone` and `PhoneSession` inside `src/p2p`, not a separate
+  package: it needs `Proto`, `ReadFrame` and `AppendFrame`, and a package that imports `p2p` cannot be
+  imported by `p2p`'s own tests; the app binds it with a thin gomobile wrapper that owns the libp2p
+  host; (b) the per-stream limiter was a second GCRA beside `connRate` (that one is atomic slots by IP); folded 2026-12-12 into `cellLimit` (a one-slot table, study 0079);
+  (c) `PhoneLink` follows `Server.Swap`: hubs are kept per network across a restart, created for a new
+  network and dropped for a gone one, and each node's handler is set at every Swap, which closes the
+  gap step 2 left (a network added by a hot Reload had no hub until a restart); (d) a table over 128
+  KiB (about 256 rows of 500 bytes) does not fit one frame: the stream is reset and the phone redials;
+  splitting the snapshot is a follow-up. The relayed case waits for step 1: the handler marks a path
+  `Limited` as relayed and applies the same bounds, the helper opens with the limited-connection
+  allowance, but whether a host serves a stream on a circuit without the allowance on the listening
+  side, and the relay RTT bench, are step 1's. Same Wi-Fi needs nothing from step 1.
+- 2026-12-12: step 2 hardened after a second security read of PR 1560 (code read at head cf798f7d):
+  (1) the answer scan reads the whole answer and refuses a repeated item or answer id as
+  `bad_frame` (protobuf keeps the last value, the scan kept the first); (2) `WatchLink` is marked
+  `read_only: false`, so with sign-in off it is a write and needs the write token (it takes the link
+  from the real app and hands the caller the phones' answers); (3) when the watcher ends or is taken
+  over, every answer and detail request still in flight is refused to its phone at once (nothing is
+  stored, a retry reaches the next app); lows: the result ring is a fixed circle (no copy) that never
+  evicts a newer result of the same key, the echoed answer id is capped, a snapshot never lowers the
+  hub's seq and a seq over 2^62 is refused. Unchanged and stated: items have no TTL (item text lives
+  in memory until the app resolves or replaces it, or the process ends); the hub dedupes on the
+  phone-chosen answer id, and the app's single-use nonce, not the hub, is what stops a replay.
+- 2026-12-12: the lows of the step 3 security read (issue 1565, study 0079): a stream a paired phone
+  opens before its hello is counted per peer (2) and in all (16) by `PhoneHub.Open`; a member that is
+  not a paired phone gets no place (reset at once), and a paired phone at its cap ends its oldest
+  silent stream and takes the place (a redial is never held off by a half-open stream); the hub's gateway id is
+  refreshed at `Follow` when a node was rebuilt with another key; the per-frame admission is cached per
+  stream (the same policy and under 1 s; the admit and read check went from 8 allocations and about 800 ns to 0 allocations, about 130 to 290 ns; the whole read with its per-frame body slice is about 165 ns and 1 allocation); the
+  per-stream limiter is a one-slot `cellLimit`. Tests added for the open race on both caps, a peer
+  that never reads, a relayed stream and the gateway id. No TLA+ spec models the phone stream.
+
+## Term review, 2026-12-12
+
+The terminal app checked its verifier of `PhoneAnswer` against this RFC, `phonelink.proto` and
+`src/p2p/phonelink.go` and found eleven places where they disagreed. Each is settled below; the
+three now agree. Nothing here renumbers a field or reuses a number, and a phone build that
+already parses the proto (TestFlight 1.0.8) still does: the only wire addition is `refused`
+(field 3) on `PublishItemsResponse`, which is the app's hop, not the phone's, and a reader
+that does not know a field skips it.
+
+| # | Item | Decision (what was right) |
+| --- | --- | --- |
+| 1 | The RFC said a detail carries sections and answers | The proto and the code were right: `PhoneDetail` is `item_id`, `hash`, `canonical`, `expires_at`. The RFC text is changed; a row's answers stay on `PhoneItem`. |
+| 2 | `model_request` against the app's `held_model_request` and five more kinds | The kind is opaque: the app owns the list and may add kinds; ahto never reads one. The RFC and the proto comment now say so and name the app's current kinds only as examples. |
+| 3 | `open_on_mac` against the app's `focus` | `focus`. The code is an app-owned string the gateway carries unread; the RFC follows the app. |
+| 4 | Edit text "in the detail path" against `PhoneAnswer.edit` | The proto and the code were right (`PhoneAnswer.edit`, at most 64 KiB, covered by `edit_sha256`). The RFC is changed. |
+| 5 | Enum names and reasons | The proto names are right (`PHONE_ANSWER_STATUS_ACCEPTED`, `PHONE_SIGNER_P256_RAW`, `PHONE_STATE_*`); the RFC is changed. A reason is any snake case word (lower case letters, digits, underscore, at most 64 bytes) or empty; the lists are examples and now include `wrong_audience`, `wrong_network`, `wrong_node`, `request_mismatch`, `unknown_item`, `malformed`, `bad_frame`. The gateway checks the form in `ResolveAnswer` and `PublishDetail` (`refused`). |
+| 6 | Control characters "shown escaped"; JSON escapes | The app removes control and bidirectional characters before it hashes `canonical`; the hash covers what is drawn, so either way is sound and the RFC follows the app. The signed message carries only ASCII identifiers, hashes and base64url values, so the parser reads no escape at all and refuses a backslash; this is stricter than the old text and no phone signs an escape. |
+| 7 | Units | `PhoneItem.since` and `deadline` are Timestamps; every other time (`expires_at`, `signed_at`) is Unix milliseconds. Stated in the RFC and the proto. |
+| 8 | One row over 1 KiB refused the whole publish | Only that row is refused: the rest is applied, `PublishItemsResponse.refused` names it (reason `too_large`), and an older row with the same id is removed so a stale prompt cannot stay on the phone. The table, id and frame bounds still refuse the whole call. |
+| 9 | `has_detail` required for `detail_get` | Kept, and written down: a `detail_get` for an item without it is refused at the gateway and never reaches the app. |
+| 10 | `PhoneHello.epoch` missing from the names table | Added to the table. |
+| 11 | Pin the app's fixed answer vector | `TestPhoneAnswerTermVector` in `src/p2p/phonelink_test.go` checks `VerifyPhoneAnswer` and `DomainDigest` against it. No per-item hash on `PhoneItem` is added. |
+
+## Term gaps, 2026-12-12 (issue #1579)
+
+The terminal app built its phone link transport against the gateway and found four gaps (numbered here as in its request list; its item 2, a grant for the admin calls, is a separate change). All four
+are additive: no field is renumbered or reused, and a phone build that parses the proto
+(TestFlight 1.0.8) still does. The one new field, `AnswerReceived.answer_id` (field 5), is on the
+app's hop, not the phone's; a reader that does not know a field skips it. Study 0083.
+
+| # | Gap | Decision |
+| --- | --- | --- |
+| 1 | `WatchLinkRequest.install_id` was dropped and the phone hello had none, so a phone could not learn `aud` | The hub keeps the install id of the app's last `WatchLink` (`PhoneHub.WatchAs`; an empty one keeps the last) and puts it in `PhoneHello.install_id` (field 2, already in the proto) of each hello it sends. `aud` is the app's install id (see the answer table above); the gateway never checks it: the app compares `aud` with its own install id and refuses `wrong_audience`, so the check and the hello agree by construction. `VerifyPhoneAnswer` checks the signature only. A phone already connected when the watch starts keeps the hello it got and learns the id when it next dials; a second hello mid-stream was not added, because a phone may not expect one. |
+| 3 | A gateway with the phone link off answered `not_found` with no reason, like a network the node is not in | The gateway serves `PhoneLinkService` with the link off too (`p2p.OffPhoneLink`): every method answers `not_found` with an `ErrorInfo` of reason `phone_link_disabled` (`protocol.ReasonPhoneLinkDisabled`, built with `protocol.ReasonStatus` like the other reasons). A network the node is not in stays a plain `not_found`. The service is served this way only when `p2p.enabled` is on and the link is off; with p2p off it is not served at all (as `P2PService` has no networks to speak of), so the default gateway's catalog and counts do not change. Its methods are still admin-only. |
+| 4 | `AnswerReceived` did not carry the answer id | `answer_id` (field 5) is the id the hub already scanned from the frame, so an app that cannot decode the frame can still call `ResolveAnswer`. It reuses the string the hub already built for its map key: no new allocation. |
+| 5 | When a watch ended the item table stayed and phones kept items nobody could answer | When the app's watch ends (not when another app takes over) the hub clears the table, bumps `seq` and hands every phone an empty snapshot (`ItemsUpdate{snapshot: true}` with no upserts). Smallest choice: the phone already handles a snapshot, so no new frame or field exists. It costs a flicker if the app restarts; the next app publishes its table again. No frame is sent when the table was already empty. |
+- 2026-12-12: what the 1 s admission cache lets a revoked member do (security read of step 3). The
+  cache is a yes for one stream, valid while the node's policy value is the same and for 1 s at most.
+  A revoke makes a new policy, so it ends the stream at the next read or write at once; the window is
+  a log change that does not make a new policy, or a member's own expiry. In that window, at most one
+  second, the revoked member's stream still receives item frames (the table and deltas), and its
+  answer frames still reach `HandleFrame`, which checks that the stream is attached to the hub
+  (`h.conns`), not the member's standing. That is accepted: an item frame holds what the phone was
+  paired to see, a second later; an answer is a signed approval the app verifies against its own
+  device list and signature, so a hub that forwards one from a just-revoked member gives it no power.
+  Tests: `TestPhoneAdmitRevokeWithinTTL` (the same policy: held until the TTL, then refused; a new
+  policy: refused at once) and `TestPhoneStreamRevokedMemberStops`.

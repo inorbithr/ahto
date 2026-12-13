@@ -8,6 +8,7 @@ public: false
 summary: "First, a same-relay run (step 1): a relay client hook, an unconditional relay hop setting and relay limits with limited-connection streams, so a phone admitted out of band reaches a Mac behind a router. Nodes behind a router get a relay client (AutoRelay) whose relay candidates are the members the network's log names with the relay role; a relay serves only live members and with limits sized for a member session. QUIC stays on for networks without a pre-shared key and the gater is the membership gate; a network with a key stays TCP and is not mobile-friendly. The Hetzner module and the ansible role get an optional P2P port, off by default. iOS background behaviour is measured, not assumed. No code until the owner approves."
 ---
 
+2026-12-12: the compare code is built as a pure function, `src/p2p/paircode` (commit and its check, the transcript hash, the six digits with the rejection loop, the peer id tail hint); 6d wires it into the `join` stream.
 # A phone on mobile data reaches a node behind a router
 
 PRD 0013. Extends RFC 0008 (the network, the log, the gater; ADR 0008, one binary). Status:
@@ -118,9 +119,10 @@ step and a short wait for the relay to hold the entry. Nothing here is built.
 23. A permanent relay on the demo network (section 4b): ahto's own demo node in the relay role,
     the hop started unconditionally (`relay_service: always`), member-session limits, members
     only, run by the existing service unit, the P2P port opened through `p2p_port`, the invite's
-    `bootstrap` field naming it? Recommendation: yes, but turn the always-on hop on only after
-    step 3 (the ACL) ships; before it, any live member can reserve and the worst case is the
-    cap (16 GiB upload per 10 minutes, about 96 GiB an hour), so do not enable it before then.
+    `bootstrap` field naming it? Recommendation: yes, with the always-on hop turned on only once
+    step 3 (the ACL) is built; before it, any live member can reserve and the worst case is the
+    cap (16 GiB upload per 10 minutes, about 96 GiB an hour). Step 3 is built (step 3, "Built
+    2026-12-12"), so that condition is met. Decided 2026-12-12, see step 5.
 24. A leaked invite can keep the pairing door busy: an attacker with the link and fresh keys
     refills the 3 pending slots every time they expire (10 minutes) and delays the real phone
     until the admin revokes and issues a new invite. Accept for v1? Recommendation: yes; it
@@ -473,7 +475,8 @@ measured in the first run (step 1), not assumed here.
 Owner question 23 (below). The proposal, in one place; nothing here is built or applied.
 
 Recommendation: yes, but only in this order: step 3 (the ACL) ships first, then the demo turns
-the hop on. Until step 3 ships, do not enable the always-on hop on the demo.
+the hop on. Step 3 is built (step 3, "Built 2026-12-12": the ACL was already on main from step 1,
+`src/p2p/relay.go`), so the condition is met; the demo's first run is decided in step 5.
 
 What "permanent" means, setting by setting:
 
@@ -670,6 +673,64 @@ setting off.
    line now has a variable, and what a Mac needs for a real join, section 4a) and the README
    rule for new providers. Tests: `terraform validate` and `fmt`, an ansible lint, and a
    plan-free review; the security read is about `allowed_cidrs` defaults. Off: `p2p_port` null.
+   Decided 2026-12-12 (owner): run the relay on the demo host now so a phone on mobile data reaches
+   the owner's Mac. The owner chose the fastest way: open port 4100 by hand once, keep the default
+   caps, and let the deploy change follow as its own PR. Verified against the code on 2026-12-12:
+   - Config (merged over the role's base through `ahto_config_overrides`, no role change needed for
+     it; a hand edit of `/etc/ahto/ahto.yaml` is overwritten by the next role run, the template task
+     is `deploy/ansible/roles/ahto/tasks/render.yml:2-7`, so the same keys go into the overrides
+     before the next role run): `p2p.enabled: true`, `p2p.mode: server`,
+     `p2p.dir: /var/lib/ahto/p2p` (the unit is `ProtectSystem=strict` and writes only
+     `/var/lib/ahto`, `ahto.service.j2`), `p2p.nat.relay_service: always` with
+     `p2p.nat.relay_limits.member_session: true` (`always` without it is refused,
+     `src/p2p/settings.go:509-510`), one network with `id`, `ca`, `listen` (udp 4100 quic-v1 and
+     tcp 4100) and `announce` (the same with the public address), no `psk_file` (QUIC stays on),
+     no `share`, and `p2p.limits.max_conn_rate: 5` (default 0, off; `settings.go:215`).
+     `max_conns_per_ip` stays at its default 8. `public: true` is unchanged.
+   - Members only: the relay ACL refuses a peer the log does not name as a live member and refuses
+     a reservation to a `client` (`src/p2p/relay.go:126-151`, `:188-203`). A circuit needs both ends
+     to be live members. The phone is admitted as `client`: it may dial a circuit, never reserve.
+   - Identity: the host makes its own node key (`ahto p2p init --network <id>`, which prints only the
+     peer id); the CA key stays on the owner's Mac; no private key is copied. The owner admits the
+     host from the CA machine with `ahto p2p admit <peer id> --network <id> --role bootstrap --role
+     relay` and `ahto p2p publish` (flags in `cli/p2p_members.go:419-423`, `:464-470`). A host with no
+     log yet starts with an empty one (`ReadEntries` returns none for a missing file,
+     `src/p2p/members.go:562-565`), and it would refuse the Mac's publish because the Mac is not a
+     bootstrap peer of the host, so the signed log file (`<id>.members`) is copied to the host's
+     `p2p.dir` once. Public data, no secret in it.
+   - Ports: 4100 over UDP (QUIC, the mobile path) and TCP (fallback), opened in ufw by hand once, no
+     `ufw limit`. The role opens only OpenSSH, 80 and 443/tcp today
+     (`deploy/ansible/roles/ahto/tasks/main.yml:48-58`) and has no `ahto_p2p_port`; a rule added by
+     hand is not removed by ansible (not confirmed), so rollback deletes it by hand.
+   - Default caps, all settings (`src/p2p/relay.go:20-30`, `:89-104`): 32 reservations, 1 per peer,
+     reservation 1 hour, 4 circuits per peer, 10 minutes and 64 MiB each way per circuit. Worst case
+     about 96 GiB an hour each way (section 4b); a demo day moves a few MiB.
+   - Proven in process only: `TestRelaySoak`, the opt-in `TestRelayPerf`, the ACL, cap and revoke
+     tests, and the phone stream across a circuit. Not proven: a real network or carrier, QUIC under a
+     stranger's load, the relay's cost inside the demo process, egress at the cap, iOS in the
+     background.
+   - Risks: Cloudflare proxies HTTP only, so peers learn the origin address from the announce, and
+     80 and 443 become reachable on it directly (check the origin certificate and any
+     Cloudflare-only rule). A stranger can finish a QUIC/TLS handshake before the gater refuses it:
+     CPU per attempt, no stream. Measured 2026-12-12 (study 0095): go-libp2p already limits a QUIC
+     source address before the handshake (per-address cap, rate, QUIC Retry); `max_conn_rate` covers
+     TCP only; step 5 needs no new per-source limit, see "Step 5 prerequisite" below.
+     The relay shares the `serve` process, so a flood or crash restarts the gateway (question 25;
+     no `TasksMax` or `LimitNOFILE` yet, `MemoryMax` is shared). The demo makes no invites, so the
+     pairing door stays shut.
+   - Pairing over a relay is not allowed in v1, so a phone on mobile data is admitted out of band: it
+     shows its peer id, the owner admits it as `client` on the Mac, publishes, and the phone then
+     dials through the relay (a re-dial can take up to about 75 s). Compare-code pairing still needs
+     the same Wi-Fi.
+   - The Mac sets `p2p.nat.relay_client: true` (needs `nat.autonat`, on by default), preferably
+     `nat.reachability: private`, and the demo in the network's `bootstrap`.
+   - Left for its own PR (not part of this decision's first run): the role's `ahto_p2p_port`
+     variable (ufw tcp and udp, default empty), `TasksMax` and `LimitNOFILE` in `ahto.service.j2`
+     (today only `MemoryMax` and `CPUWeight`), and a post-roll check; the check cannot use
+     `GET /v1/p2p/networks/<id>/self` on the public port, because a public gateway without sign-in
+     denies `p2p.*`, so it reads the `p2p: node up` log line or runs on loopback. Rollback: restore the
+     config backup, restart and wait for `/readyz`, delete both ufw rules, optionally revoke the
+     host's peer id and publish.
 6. **Pairing** (gap 5, section 7, steps A to C there): `Reload`, then `RevokeInvite` and
    `LeaveNetwork`, then the `join` protocol. Not needed for the first test or for the v1 phone
    flow; it makes admission possible without the person carrying a peer id, for an admin that
@@ -824,7 +885,9 @@ to the application, so the transcript is the application's own, on the `join` st
 Both sides then compute, with SHA-256 (already in the binary and the log's hash, `logv2.go:11,515`,
 so no new dependency), over length-prefixed (a 4-byte big-endian length each) fields:
 
-`T = SHA-256("ahto/p2p-pair/v1\n" || network || invite_id || joiner_peer_id || admin_peer_id || name || device_kind || commit || Nj || Na)`
+`T = SHA-256("ahto/p2p-pair/v1\n" || network || invite_id || joiner_peer_id || admin_peer_id || name || device_kind || commit || Nj || Na || signing_key)`
+
+(`signing_key` is the tenth field, added 2026-12-12 for RFC 0052: the joiner's 65-byte P-256 key as it sent it, or the empty field for a device that sends none; the first message of the `join` stream carries the key and a 64-byte proof of possession as its last two frames, each empty when there is no key.)
 
 (peer ids as their binary form from the authenticated connection, so a field cannot be spoofed
 in text). The first draft left out the name, the device kind and the commit: then the name the
@@ -874,6 +937,8 @@ screens, and an admin who admits without comparing gains nothing from it. It doe
 a compromised phone or admin node.
 
 2026-12-12: the compare code is built as a pure function, `src/p2p/paircode` (commit and its check, the transcript hash, the six digits with the rejection loop, the peer id tail hint); 6d wires it into the `join` stream.
+
+2026-12-12: step 6d built: the `join` protocol, the pairing gate, `ListJoinRequests` and `WatchJoinRequests`, wired to `paircode`. Code: `src/p2p/join.go` (handler, `Announce` for the joiner, name check), `pairing.go` (gate, resource-manager wrapper, request list), `joinservice.go` (the two rpcs). Decisions and deviations: (1) the invite package imports `src/p2p`, so the node cannot import it; the command line passes `Ops.OpenInvite` (`invite.Open`) and `Server.Attach` gives it, with the revoked set, to each node it makes; a node serves `join` only when `<id>.ca.key` exists in its data directory (existence only, the key is never read there). (2) The live-invite count is kept by `Server.CreateInvite` (it opens the invite it just made to read id and expiry), one `time.AfterFunc` per invite clears it at expiry, `RevokeInvite` clears it and drops the invite's requests (`pending_dropped` is now real); at 1024 live invites the one expiring soonest leaves the count. A restart empties it with the request list. (3) The gate: `InterceptSecured` lets a non-member inbound connection through while the count is above zero (one atomic load, only on the refused path); `InterceptUpgraded` makes it a pairing connection (at most 8; a second connection of the same peer replaces the first) with a 5 s timer for a first join stream and a 30 s life; `enforce` and the connect event leave pairing peers alone. `pairingRM` wraps the node's resource manager: `OpenStream` returns a scope whose `SetProtocol` refuses everything but join (once per connection) and identify, with a 256 KiB memory cap; for any other peer it returns the manager's scope after one atomic load. (4) Wire: length-prefixed frames, first message at most 64 KiB (invite text, name, kind byte, 32-byte commit), `0||Na` or `1||reason`, `Nj`, `0` or `1||reason`; the admin keeps the connection open until the joiner closes its side (at most 2 s) so the last answer is not lost to the close. (5) Not built here, still open: `DismissJoinRequest`, `AnnounceJoin` and the `JoinNetwork` announce fields, and the signed `admin` id in the invite. (Built on the same branch the same day, see the next sentence: the abuse limits and the answer key of RFC 0052 step 4.) `InviteJoin.tla` gets `RevokeInvite` and `Announce` and the invariants `RequestsOnLiveInvites` and `RequestsBounded`. 2026-12-12 (later): the "Abuse limits" are built in `src/p2p/joinlimit.go` and `pairing.go`: one announce per peer id per 10 s (`join_rate_limited`), at most 3 pending requests per invite (`join_requests_full`), failed invite checks 5 per second per node and 2 per second per remote IP (the /64 for IPv6; a bucket that is spent refuses without the Ed25519 verify; only a failed check draws on it), all on the one lock-free, allocation-free cell-rate type `cellLimit` that also limits the per-IP connection rate of the gater (`src/p2p/connrate.go`; `ipKey` is the one /64 helper, writing into the caller's stack array); `InviteJoin.tla` gets `MaxPerInvite` and the invariant `RequestsPerInviteBounded`. RFC 0052 step 4 is built with it: `signing_key` and its proof in the wire message and in `T` (tenth field), `JoinRequest.signing_key` and `key_id`, `AdmitMemberRequest.signing_key` and `signing_key_changed`.
 
 **(4) Revoke, leave, ttl, typed errors.**
 
@@ -1198,12 +1263,51 @@ as written. Nothing ran; each row is a reading of the cited lines.
 | F14 | Section 4b: a hostile member can fill a reserved peer's 4 circuit slots as source and cost up to the cap; relay metadata (who connects to whom) is visible; the relay shares process and unit with the gateway; QUIC address validation not checked | medium | Stated in 4b; open question 25 (cgroup limits); step 4 reads quic-go validation |
 | F15 | Stranger before admit: `InterceptAccept` true, `InterceptSecured` refuses, so no stream, reservation or identify; with a live invite only `join` and identify survive the resource-manager `SetProtocol` check | none | Confirmed for today's code (`gater.go:169-176`); the pairing state remains unbuilt and its test covers every registered protocol |
 
+## Step 5 prerequisite: strangers on the open UDP port (2026-12-12)
+
+Question: before UDP 4100 is opened on the demo host, does a QUIC stranger load refuse a member?
+Studied in study 0095 (PRD 0013, ADR 0008), measured on one Mac with the opt-in
+`TestStrangerLoad` and `TestStrangerMembers` (`AHTO_STRANGER_SOAK=1`).
+
+- go-libp2p v0.52.0 calls the resource manager's `OpenConnection` from quic-go's `ConnContext`,
+  before the handshake, so the per-address cap (`max_conns_per_ip`) and go-libp2p's own connection
+  rate limit apply to QUIC; `VerifySourceAddress` asks a source past half its cap for QUIC Retry (`conn_limiter.go:304-330`)
+  (`config/config.go:395-420`, `rcmgr.go:350-390`). Both skip loopback. One source address of 1000
+  strangers held 8 slots, not 128.
+- The earlier "per-IP cap does nothing for QUIC" reading came from the soak's strangers, which
+  always sent from 127.0.0.1; its LAN rows changed only the destination.
+- What is real: strangers on enough source addresses to fill the pool (stood in for by loopback,
+  which is not limited) hold all 128 slots, and then every member dial is refused (0 of 8 to 0 of 40).
+  The peer ID is only known after the handshake, so no check before it can tell a member.
+- Built: the member lane (`src/p2p/memberlane.go`), the one pre-handshake member preference
+  go-libp2p offers: a live member's inbound source address is added to its resource manager's
+  allowlist, which has its own pool. With it, members from a known address got 7 of 8 dials through
+  while the general pool was full.
+- Not built, and why: a new per-source limit (it exists), our own Retry (go-libp2p's rate-based one
+  is on), a higher inbound ceiling (measured: 1024 slots filled by the same 1000-stranger rounds,
+  RSS 174 MiB, members still refused).
+- Residual risk, stated plainly: a public relay with the lane still cannot withstand (1) a flood
+  from many sources against a first-time member, a phone on a new network, or a relay that has just
+  restarted (the lane is empty until members connect again); (2) strangers on a carrier-NAT address
+  that once hosted a member, who share that member's lane; (3) spoofed packets from known member
+  addresses (QUIC Retry makes a source prove its address once it has used half its cap, but that
+  was read, not exercised); (4) a rogue member that rotates IPv6 /64s to push other members'
+  addresses out of a full table (least recently seen goes first; an active member refreshes its
+  own); (5) any increase in capacity: the lane only reserves part of what exists. The relay's own
+  bandwidth and circuit limits are unchanged. Not measured on a remote host.
+- Follow-up for the restart window: seed the lane from the saved member-addresses file at start.
+- The lane is a setting (`limits.member_lane_sources`, default 1024, -1 off) and its pool is sized
+  by us (`limits.max_peers` inbound connections, 128 handshakes), not by go-libp2p's defaults.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
 
 ## Status log
 
+- 2026-12-12: security read of the lane applied: least-recently-seen eviction, revoke removes an address, own pool sizes, a setting, residual risk listed.
+- 2026-12-12: "Step 5 prerequisite" added: QUIC strangers are limited per source by go-libp2p; the
+  member lane keeps members connecting from known addresses when the pool is full (study 0095).
 - 2026-12-12: proposed. Facts checked against origin/main and go-libp2p v0.52.0 (tag of
   2026-11-14) on 2026-12-12.
 - 2026-12-12: "Invite lifetime" added to section 7 (open question 15) and an independent
@@ -1216,6 +1320,8 @@ Pending the owner's answers at the top. Nothing is built.
   reordered the steps so step 1 is the first same-relay run (relay client hook, unconditional
   relay hop, limits and limited-connection streams); the importable invite package is step 2;
   questions 19 to 22 added. go-libp2p v0.52.0 defaults re-read in the module cache.
+- 2026-12-12: step 5 gets the owner's decision for the demo's first run (relay by hand, default caps,
+  members only; study 82); questions 23 and 4b no longer wait for step 3, which is built.
 - 2026-12-12: section 4b added, a permanent relay on the demo network (cost, abuse surface, deploy
   checks, monitors, performance); open question 23.
 - 2026-12-12: step 1 built (relay client hook, `relay_service: always`, member-session relay limits
@@ -1286,4 +1392,68 @@ Pending the owner's answers at the top. Nothing is built.
   sum to reach zero (one wait for streams and calls), so a node closes only after its in-flight
   calls return or after 5 s. `BenchmarkServerNode` goes from 4.6 to 9.3 ns single-thread and from
   about 0.7 to about 7 ns per op over 14 cores, 0 B/op, 0 allocs/op.
+- 2026-12-12: step 6c built (section 7, "(4) Revoke, leave, ttl, typed errors": `RevokeInvite` and
+  `LeaveNetwork`, REST and MCP as the names table says; the MCP tools are destructive). Local admin
+  state and a local delete: no wire, log or gate change, so no TLA+ change (`InviteJoin.tla` models
+  the signed invite and the log, not the admin's revoked set).
+  `RevokeInvite` (`src/p2p/revoke.go`): per network an in-memory set (an atomic pointer to an
+  immutable map, replaced whole by a revoke) and `<id>.revoked` beside the log, lines `<id>
+  <expiry unix>`, written by atomic rename before the call answers. Entries live until the
+  request's `expires` or 168 hours from now, whichever is sooner (the spec's "the token" is the
+  `expires` field of the request, taken on the caller's word, never longer than 168 hours), and are
+  dropped at the next revoke or read. Cap 4096 live ids per network, then RESOURCE_EXHAUSTED
+  `revoked_invites_full`; a malformed id is INVALID_ARGUMENT `invite_unknown` (the spec's NOT_FOUND
+  is for the join handler's later use); an unknown well-formed id answers OK. `AdmitMember` checks
+  the set only when it has an `invite_id` and refuses with FAILED_PRECONDITION `invite_revoked`.
+  The lookup is 0 allocs. `pending_dropped` is 0 until the join protocol exists. `KindRevokeInvite`
+  is not appended: it names a token hash and a v2 log, which a v1 invite id is not; follow-up.
+  `LeaveNetwork` (`src/p2p/leave.go`): refusals first and nothing changed by them: paths from the
+  saved settings only (key, log, psk, and the `.revoked` file; the CA key only with `force`), each
+  opened through `os.Root` on the data directory (a `..`, an absolute path outside, or a link on
+  the way is refused) and `Lstat` must say a regular file (FAILED_PRECONDITION `path_refused`);
+  `confirm_peer_id` must equal the peer id of the key file (INVALID_ARGUMENT `confirm_mismatch`);
+  a CA key file needs `force` and `confirm_ca_fingerprint` equal to the log's fingerprint
+  (FAILED_PRECONDITION `last_ca_holder`). Then under the reload mutex: `Ops.Forget` writes the
+  settings without the network (the saved file's atomic rename; the last network also sets
+  `p2p.enabled` false), `Reload` stops the node, and only when no node runs the network are the
+  files removed. Deviation from the spec's order: the settings are written before the node is
+  closed, because `Reload` closes a node by seeing it gone from the settings; the files are still
+  deleted last, after the close. A failed reload keeps the files and answers `reload_failed`; the
+  repeat call finds a network that is in no settings and removes the files by the default names
+  (`<id>.key`, `.members`, `.revoked`, `.ca.key`); a custom `key_file` or `psk_file` of a network
+  already out of the settings cannot be found again (follow-up: record the paths). A network set
+  in a config file rather than the saved file is refused by the settings writer, as `CreateNetwork`
+  is.
+- 2026-12-12: step 6d built (section 7, "(1) Join requests" and "(3) The compare code"): see the dated line under the compare code; proof in the pull request.
+2026-12-12 (merge of #1544 and #1543): the duplicate is folded. `connRate` and the join table were the same generic cell rate algorithm; `cellLimit` (`src/p2p/connrate.go`) is now the one type, built with an interval, a burst and a slot count (4096 for connections, 1024 for each join table), and `ipKey` the one key helper (IPv4 per address, IPv6 per /64, copied once into a caller's `[16]byte` so nothing reaches the heap). Wire names and reasons are unchanged; `BenchmarkGaterAccept` and `BenchmarkJoinLimits` stay at 0 allocs.
+
+
+Shared files (review change, 2026-12-12): two networks may name one `psk_file` or `key_file`
+(a gateway set up so before this change must still start), so `Validate` does not refuse it;
+`Settings.SharedFiles` names each one and the gateway logs one warning at start. `LeaveNetwork`
+keeps a file another saved network also names: it is left out of the delete plan, the other
+files are deleted, and one log line per kept file says the kind, the name and the network that
+names it (the response has no field for it; adding one would change the proto). `path_refused`
+stays for a path outside the data directory, a link and a non-regular file.
+
+2026-12-12 (security read of the join requests): `InterceptUpgraded` refuses an inbound stranger when no invite is live (a stranger let in by `InterceptSecured` just before the invite ended no longer stays connected, unregistered). `AdmitMember` reads the pending request of the peer itself: its invite id is the one checked against the revoked set, its signing key must be echoed whenever it has one, an expired request is not found, no running node with a key given is an error, and a successful admit deletes the request. A refused `add` changes nothing; the joiner's error shows an admin's reason capped at 64 printable ASCII bytes; the invite is checked again for expiry and revocation just before the request is listed. Left to #1562: a stranger holding a pairing slot for 5 s, and an invite holder filling its 3 slots.
+2026-12-12 (#1562, study 0076): a full pairing table gives the slot of its oldest idle connection (no join stream, held 1 s) to a newcomer, so strangers cannot keep the phone out; one invite lists one request per source IP and a request never replaces another peer's (a newcomer from a source that holds a slot is refused with `join_requests_full`; the same peer re-sending replaces its own), so a holder with made-up peer ids fills one of the 3 slots and cannot delete a device's request; a relayed connection has no source (it used the relay's IP bucket). Left: three hosts holding a live invite still fill its slots (revoke).
+
+2026-12-12 (second connection of a joining peer): `pairing.register` keeps a pairing connection that carries a join in flight and refuses the same peer's newcomer (the gater closes only that one); an idle pairing connection is still replaced by the newcomer. Fixes #1572; study 0078. The TLA+ spec models requests, not connections, and is unchanged.
+- 2026-12-13 (a revoked peer learns why, issue 1596, study 0098): the cut of a revoked peer is no longer silent. `cutIfDenied` opens one stream on the connection the peer already has, protocol `/ahto/<network>/revoked/1.0.0`, sends the CA-signed `revoke` entry (JSON, one entry, at most 4 KiB), waits at most 2 s (`RevokedNoticeTimeout`) for the peer to close, then closes the peer. The node never dials for it and reads nothing from the peer but its close; a peer without the handler is closed at once. A node or phone that calls `Node.OnRevoked` checks the entry with `Log.VerifyRevoked`: action revoke, this network, this peer, signed by the CA or an admin the log holds, and not older than the node's own latest admission; nothing is appended, so a behind log is enough. Not chosen: letting the revoked peer sync once (it opens the members protocol and every later entry on a connection the gater refuses) and a bare reason on the phone stream (nothing to verify). Opens nothing else: during the window the members, phone and other streams are refused as before and a reconnect is refused after; works over a circuit (`limitedProtocols` has `revoked`) and the relay ACL and reservation cut are unchanged. No TLA+ spec changes: the log, its entries and its rules are as they were; the notice carries an entry and changes no state. Follow-ups: a phone offline at the cut (a bounded notice-only connection), the v2 log's revokes, a delegated admin's revoke when the phone lacks the delegation.
+- 2026-12-13 (a revoked peer learns why, review fixes): the notice is a hint, never a verdict. An old CA-signed revoke still verifies on a phone that was admitted again but has not synced the re-admit yet (`VerifyRevoked` only knows the phone's own log). A receiver therefore re-syncs the membership log before it logs out or wipes anything, and never deletes or replaces a key on the notice alone. In the window the authority group's handlers (lease, co-sign, raft accept) also refuse the peer: `Layer.Gate` takes the node's `Allowed` as a second condition of `voter`, wired in `authorityMember`.
+- 2026-12-13 (a joining computer sends its own join request, issue 1626, study 0105): `P2PService.AnnounceJoin{network, invite, name, device_kind}` returns `{compare_code, admin_peer_id}` and calls `Node.announce` (what `Node.Announce` is), the one join path the phone library uses, so the admin lists the request with the same code through `ListJoinRequests` and `WatchJoinRequests`. The joiner dials the bootstrap addresses the invite names (`InviteInfo.Bootstrap`, new). `DeviceKind` gets `DEVICE_KIND_COMPUTER = 5` (the enum had phone, tablet, laptop and server only) and `DeviceKinds` the same name. The joiner's refusals are typed through `protocol.ReasonStatus`: `invite_unknown`, `invite_expired`, `invite_revoked`, `join_name_refused`, `join_rate_limited`, `join_requests_full` (the admin's reasons, mapped to a code), and three new ones: `already_member` (the joiner's log names it live), `network_not_running` (restart case below) and `admin_unreachable`. The grant is `network.admin`, the need `JoinNetwork` has. Restart: `JoinNetwork` reloads the gateway in process (section 2), so the network runs and AnnounceJoin works at once; when that reload failed `JoinNetwork` answered `restart_required` and the network is only saved, so AnnounceJoin answers `network_not_running` with metadata `restart_required` (the saved settings are read through `Ops.Saved`) and works after the restart. Status: `GetJoinStatus{network}` on the same service, chosen over a field on `ListNetworks` because the joiner may ask the admin, which a list read must not do, and over a watch because a person polls at the speed of the admin's own limit; one `Node.JoinStatus` keeps the last announce and answers it. It returns admitted when the joiner's own log names it live (no wire), else, at most once per `JoinPeerInterval` (the admin's per-peer limit), it opens a pairing connection and a join stream whose kind byte is 255 (`joinQueryKind`): the admin answers pending (it lists the request), declined (its log names the peer revoked, `ahto p2p revoke <peer id>`) or expired (neither). An admitted peer is no pairing peer, so the admin never answers admitted; the log reaching the joiner does. A decline reaches the joiner only while an invite is live on the admin (the pairing gate), after that the joiner reports expired at the request's end (the invite's expiry or `JoinRequestLife`, whichever is first). Declined is the log's own revoke: there is no separate decline call; the admin clients' Decline button would sign that entry (follow-up). Spec: `InviteJoin.tla` notes the query reads only and adds no action.
+
+## Client API gaps found by a desktop client (2026-12-13, issue #1583, study 0099)
+
+A desktop client run against a scratch build on loopback (2026-12-12) found five gaps in the calls this RFC owns (`CreateNetwork`, `JoinNetwork`, `GetSelf`, `ListNetworks`, `/readyz`). Decided and built:
+
+- **Founder or waiting.** `GetSelfResponse` gains `is_member = 11` and `holds_ca_key = 12`; `Network` gains `is_member = 12` and `holds_ca_key = 13` (nothing renumbered). `is_member` is true when the node's own peer id is a live member in its log (`Log.liveMember`: admitted, not revoked, not expired); a founder no entry names is false. `holds_ca_key` is `Node.admin` (`holdsCA`: the CA key file exists); for a network no node runs it is read from the same file. Reused: `Status`, `holdsCA`; no new store.
+- **A second network picks its own listen.** `Settings.Validate` now lets one network use `p2p.listen` (the second without a `listen` is the refusal, same text), so the first network need not be edited. `createNetwork` with no `listen` asks `Settings.FreeListen`, which takes a TCP port and the same UDP port the OS has free now and no saved network names. The port is chosen at save time, not held: it is a pick at a moment, and the node binds it at the restart.
+- **A psk network joins TCP-only.** `joinNetwork` of a `needs_psk` invite with no `listen` writes TCP-only addresses: the TCP part of `p2p.listen` when no other network uses it, else a free TCP port (`pskListen`).
+- **/readyz waits for the authority.** `identity.Service.NotReady` says "the authority has no genesis yet" while identity is on and the log has no first entry (the state that answers `ErrNoGenesis`); `protocol.Options.NotReady` (one hook, as the source heads use) returns the source reason first, then this one under the `identity` backend. Identity off is ready. A member that never gets a genesis stays 503 with the reason in `/readyz`, which is the truth about sign-in.
+- **Left out: a client join request (Node.Announce).** `Node.Announce` has no caller outside tests because the joiner must run a node in the network (the dial needs the joiner's key, the saved network and its host), while `JoinNetwork` returns `restart_required`. Proposed shape: after the restart, `JoinNetworkRequest` gains `name` and `device_kind`, the running node calls `Announce` to the invite's bootstrap admin and `JoinNetworkResponse` (or a `GetJoinStatus`) returns the compare code; `ahto p2p join --announce` runs it. That choice (who dials, and when) is not made here.
+
+The TLA+ specs (`atlas/specs/`) model join requests, grants and the authority, not these calls or the listen settings; none changes (RFC 0036). Proof is in the pull request.
+
 - 2026-12-12: question 16 has a proposed answer (the invite is the pass on a relay, with threat notes); a proposal for the owner to decide. Docs only, nothing built.

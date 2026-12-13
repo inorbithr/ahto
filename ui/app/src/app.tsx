@@ -11,6 +11,7 @@ import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import { AhtoLogo, HomeLink } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
+import { isInviteHash } from "./identity.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ShellEnd } from "./pages.tsx";
@@ -64,7 +65,9 @@ function useRoute() {
   };
   const [route, setRoute] = useState(read);
   useEffect(() => {
-    const on = () => setRoute(read());
+    const on = () => {
+      if (!isInviteHash(location.hash)) setRoute(read());
+    };
     // popstate too: going between the docs (/docs) and the app (/#/home) changes the path, not only the hash.
     addEventListener("hashchange", on);
     addEventListener("popstate", on);

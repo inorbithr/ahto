@@ -5,10 +5,13 @@
 package p2p
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +61,8 @@ type Settings struct {
 	Announce []string `yaml:"announce"`
 	// NAT says how the node gets through NAT.
 	NAT NAT `yaml:"nat"`
+	// Phone is the phone link (RFC 0052).
+	Phone Phone `yaml:"phone"`
 	// DHT runs the network's private Kademlia DHT, so members find each other's addresses
 	// from the bootstrap peers alone. Default on.
 	DHT *bool `yaml:"dht"`
@@ -66,6 +71,13 @@ type Settings struct {
 	// Networks are the closed networks the node is in (RFC 0034: an organization is one). Each
 	// runs its own host with its own key, so two organizations see unrelated peer IDs.
 	Networks []Network `yaml:"networks"`
+}
+
+// Phone is the phone link: items to the paired phone and its signed answers back (RFC 0052).
+type Phone struct {
+	// Enabled serves PhoneLinkService on the gateway, for the terminal app on this machine.
+	// Default off.
+	Enabled bool `yaml:"enabled"`
 }
 
 // NAT says how a node gets through NAT.
@@ -204,6 +216,10 @@ type Limits struct {
 	// counted per /64 (one host holds a whole /64); IPv4 per address. Default 0: off,
 	// no limit. A positive value turns the limiter on.
 	MaxConnRate int `yaml:"max_conn_rate"`
+	// MemberLaneSources is how many source addresses of members the node keeps in the member
+	// lane, a share of the inbound slots strangers cannot fill (see memberLane). Default 1024;
+	// -1 turns the lane off.
+	MemberLaneSources int `yaml:"member_lane_sources"`
 }
 
 // Network is one closed network the node is in.
@@ -325,6 +341,9 @@ func (s *Settings) SetDefaults() {
 	if s.Limits.MaxConnsPerIP == 0 {
 		s.Limits.MaxConnsPerIP = 8
 	}
+	if s.Limits.MemberLaneSources == 0 {
+		s.Limits.MemberLaneSources = defaultLaneSources
+	}
 	for i := range s.Networks {
 		n := &s.Networks[i]
 		n.Admission = n.Admit()
@@ -332,6 +351,67 @@ func (s *Settings) SetDefaults() {
 			n.KeyFile = n.ID + ".key"
 		}
 	}
+}
+
+// TCPOnly is addrs without the QUIC ones: a psk works over TCP only.
+func TCPOnly(addrs []string) []string {
+	var out []string
+	for _, a := range addrs {
+		if m, err := ma.NewMultiaddr(a); err == nil && !isQUIC(m) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// probeTCP asks the OS for a free TCP port by binding port 0 (a variable so a test can offer chosen ports).
+var probeTCP = func(ctx context.Context) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(ctx, "tcp", "0.0.0.0:0") //nolint:gosec // the node listens on all interfaces, so the probe binds the same way
+}
+
+// FreeListen picks listen addresses for one more network on this node: a TCP port, and the
+// same UDP port for QUIC unless tcpOnly, that the OS has free now and no network of s listens
+// on (a fixed port), so a new network never collides with the others (issue #1583).
+func (s Settings) FreeListen(tcpOnly bool) ([]string, error) {
+	used := map[string]bool{}
+	all := slices.Clone(s.Listen)
+	for _, n := range s.Networks {
+		all = append(all, n.Listen...)
+	}
+	for _, a := range all {
+		if m, err := ma.NewMultiaddr(a); err == nil {
+			for _, p := range []int{ma.P_TCP, ma.P_UDP} {
+				if v, err := m.ValueForProtocol(p); err == nil {
+					used[v] = true
+				}
+			}
+		}
+	}
+	var lc net.ListenConfig
+	ctx := context.Background()
+	for range 32 {
+		l, err := probeTCP(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("p2p: no free port to listen on: %w", err)
+		}
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		_ = l.Close()
+		if used[port] {
+			continue
+		}
+		out := []string{"/ip4/0.0.0.0/tcp/" + port}
+		if !tcpOnly {
+			u, err := lc.ListenPacket(ctx, "udp", "0.0.0.0:"+port) //nolint:gosec // as above
+			if err != nil {
+				continue
+			}
+			_ = u.Close()
+			out = append([]string{"/ip4/0.0.0.0/udp/" + port + "/quic-v1"}, out...)
+		}
+		return out, nil
+	}
+	return nil, errors.New("p2p: no free port to listen on")
 }
 
 // ListenFor is what network n listens on: its own listen, else p2p.listen.
@@ -421,6 +501,53 @@ func (s Settings) file(f string) string {
 	return filepath.Join(s.Dir, f)
 }
 
+// NetworkFile is a file a network keeps: its kind (key, log, psk, ca, revoked) and its
+// cleaned absolute path.
+type NetworkFile struct{ Kind, Path string }
+
+// Files is the files network n keeps, by the names the settings give: the key, the log, the
+// pre-shared key (when it has one), the CA key and the revoked invite ids. Leaving a network
+// deletes only these, and keeps one another network names too (LeaveNetwork, SharedFiles).
+func (s Settings) Files(n Network) []NetworkFile {
+	var out []NetworkFile
+	for _, f := range []NetworkFile{
+		{"key", s.KeyPath(n)}, {"log", s.LogPath(n)}, {"psk", s.PSKPath(n)},
+		{"ca", s.CAKeyPath(n)}, {"revoked", s.RevokedPath(n)},
+	} {
+		if f.Path == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(f.Path); err == nil {
+			f.Path = abs
+		}
+		out = append(out, NetworkFile{f.Kind, filepath.Clean(f.Path)})
+	}
+	return out
+}
+
+// SharedFiles lists the files that two networks name, one text each ("networks[1].psk_file:
+// <path> is also the psk file of networks[0]"). It is a warning, not a Validate error: a
+// gateway that shared a psk_file or key_file before must keep starting. Leaving one of the
+// networks keeps the shared file.
+func (s Settings) SharedFiles() []string {
+	var out []string
+	owners := map[string]int{}
+	for i, n := range s.Networks {
+		for _, kp := range s.Files(n) {
+			if o, ok := owners[kp.Path]; !ok {
+				owners[kp.Path] = i
+			} else if o != i {
+				field := "key_file"
+				if kp.Kind == "psk" {
+					field = "psk_file"
+				}
+				out = append(out, fmt.Sprintf("networks[%d].%s: %s is also the %s file of networks[%d]", i, field, kp.Path, kp.Kind, o))
+			}
+		}
+	}
+	return out
+}
+
 // Network is the network named id, or the only one when id is empty.
 func (s Settings) Network(id string) (Network, error) {
 	if id == "" && len(s.Networks) == 1 {
@@ -468,6 +595,9 @@ func (s Settings) Validate() error {
 	} else if s.NAT.RelayService == RelayOff {
 		bad("nat.relay_limits", "member_session sizes the relay hop; set nat.relay_service")
 	}
+	if s.Phone.Enabled && !s.Enabled {
+		bad("phone.enabled", "needs p2p.enabled: true")
+	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")
 	}
@@ -491,6 +621,9 @@ func (s Settings) Validate() error {
 	if s.Limits.MaxConnRate < 0 {
 		bad("limits.max_conn_rate", "must be 0 (off) or at least 1 new connection per second per IP")
 	}
+	if s.Limits.MemberLaneSources < -1 {
+		bad("limits.member_lane_sources", "must be -1 (off) or the number of member source addresses to keep")
+	}
 	if len(s.Networks) > 1 && len(s.Announce) > 0 {
 		bad("announce", "with more than one network, each network sets its own announce")
 	}
@@ -499,12 +632,26 @@ func (s Settings) Validate() error {
 	}
 	seen := map[string]bool{}
 	addrs := map[string]string{}
-	members := 0
+	members, shared := 0, 0
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
 		nquic := quic
 		if len(n.Listen) > 0 {
 			nquic = false
+		}
+		// claim records that network f binds a (field names it in an error); port 0 picks a
+		// free port each time, so it never collides.
+		claim := func(field, a string, m ma.Multiaddr) {
+			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
+				return
+			}
+			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
+				return
+			}
+			if other, ok := addrs[m.String()]; ok {
+				bad(field, "%s is also %s's", a, other)
+			}
+			addrs[m.String()] = f
 		}
 		for j, a := range n.Listen {
 			m, err := ma.NewMultiaddr(a)
@@ -513,20 +660,20 @@ func (s Settings) Validate() error {
 				continue
 			}
 			nquic = nquic || isQUIC(m)
-			// Port 0 picks a free port each time, so it never collides.
-			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
-				continue
-			}
-			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
-				continue
-			}
-			if other, ok := addrs[m.String()]; ok {
-				bad(fmt.Sprintf("%s.listen[%d]", f, j), "%s is also %s's", a, other)
-			}
-			addrs[m.String()] = f
+			claim(fmt.Sprintf("%s.listen[%d]", f, j), a, m)
 		}
-		if len(s.Networks) > 1 && s.Mode == ModeServer && len(n.Listen) == 0 {
-			bad(f+".listen", "with more than one network, each network sets its own listen")
+		// One network may listen on p2p.listen, and its ports are then its own; the others set
+		// their own listen (a second would bind the same ports).
+		if s.Mode == ModeServer && len(n.Listen) == 0 {
+			if shared++; shared == 2 {
+				bad(f+".listen", "with more than one network, each network sets its own listen")
+			} else {
+				for _, a := range s.Listen {
+					if m, err := ma.NewMultiaddr(a); err == nil {
+						claim(f+".listen", a, m)
+					}
+				}
+			}
 		}
 		for j, a := range n.Announce {
 			if _, err := ma.NewMultiaddr(a); err != nil {
