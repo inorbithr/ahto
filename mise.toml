@@ -364,7 +364,7 @@ run = "scripts/deploy-check.sh ansible-docker"
 [tasks.actionlint]
 description = "Run the pinned jactionlint (the maintained actionlint fork) over .github/workflows: correctness findings fail"
 tools = { "github:jdx/jactionlint" = "2.7.0" }
-run = "scripts/actionlint.sh"
+run = ["scripts/actionlint-test.sh", "scripts/actionlint.sh"]
 
 # Two parallel builds and an exec loop on dist/: no "text file busy" (ETXTBSY, CI 2026-12-07).
 # Run by the build:race:test entry of ci/checks.json.
