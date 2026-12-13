@@ -99,6 +99,8 @@ type Node struct {
 	pair    *pairing
 	open    InviteOpener // set by Server.Attach, with revoked
 	revoked *Revoked
+	// join is this node's last join request as a joiner (Announce), for JoinStatus.
+	join joinStatus
 }
 
 // Status is what a node knows about itself.
@@ -189,7 +191,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	rm, err := rcmgr.NewResourceManager(limits, rcmgr.WithLimitPerSubnet(
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 32, ConnCount: s.Limits.MaxConnsPerIP}},
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 56, ConnCount: s.Limits.MaxConnsPerIP}},
-	))
+	), rcmgr.WithConnRateLimiters(connRateLimiter(n.Bootstrap)))
 	if err != nil {
 		return nil, fmt.Errorf("p2p: resource manager: %w", err)
 	}
