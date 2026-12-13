@@ -20,6 +20,7 @@ import {
 } from "react";
 import { depthOrder, project } from "../city-draw.ts";
 import { formatCode } from "../code-route.ts";
+import { useFrame } from "../frame.ts";
 import { bytesText } from "../format.ts";
 import { KeyHint, Note, PICKED, useSize } from "../parts.tsx";
 import { churn, groupUnder, languageOf, langTone, roleCounts, roleLabel, treemap, type FileStat } from "../workbench-data.ts";
@@ -446,17 +447,41 @@ export default function City({ here }: { here: At }) {
   );
   const hereRef = useRef(here);
   hereRef.current = here;
+  const pxRef = useRef(40);
   const boardRef = useRef(board.el);
   boardRef.current = board.el;
-  const enter = useCallback((b: Building, g: SVGGElement) => {
+  // Hover and pan change at most once per animation frame, the latest value winning; a release, a click and
+  // every other way out of a hover apply at once (a waiting hover is dropped first).
+  const hoverFrame = useFrame<{ b: Building; g: SVGGElement } | null>((h) => {
     const el = boardRef.current;
-    if (drag.current?.on || !el) return;
-    const r = g.getBoundingClientRect();
+    if (!h || drag.current?.on || !el) return setHover(null);
+    const r = h.g.getBoundingClientRect();
     const c0 = el.getBoundingClientRect();
-    setHover({ b, x: r.left + r.width / 2 - c0.left, y: r.top - c0.top });
-  }, []);
-  const leave = useCallback(() => setHover(null), []);
-  const choosePath = useCallback((path: string) => setPicked(path), []);
+    setHover({ b: h.b, x: r.left + r.width / 2 - c0.left, y: r.top - c0.top });
+  });
+  const panFrame = useFrame<{ d: NonNullable<typeof drag.current>; dx: number; dy: number }>(({ d, dx, dy }) =>
+    setView((v) => settle({ ...v, ox: d.ox - dx / pxRef.current, oy: d.oy - dy / pxRef.current })),
+  );
+  const clearHover = () => {
+    hoverFrame.cancel();
+    setHover(null);
+  };
+  const enter = useCallback(
+    (b: Building, g: SVGGElement) => {
+      if (drag.current?.on || !boardRef.current) return;
+      hoverFrame.push({ b, g });
+    },
+    [hoverFrame],
+  );
+  const leave = useCallback(() => hoverFrame.push(null), [hoverFrame]);
+  // A click applies the waiting hover in the same batch, so the click is one render, not two.
+  const choosePath = useCallback(
+    (path: string) => {
+      hoverFrame.flush();
+      setPicked(path);
+    },
+    [hoverFrame],
+  );
   const openPath = useCallback((path: string) => {
     location.hash = blobHref(hereRef.current, path).replace(/^#/, "");
   }, []);
@@ -492,6 +517,7 @@ export default function City({ here }: { here: At }) {
   const vy = midY + view.oy - vh / 2;
   // Screen pixels per board unit (the svg keeps its aspect and centres the view).
   const px = Math.min(board.w / vw, board.h / vh) || 40;
+  pxRef.current = px;
   const settle = (v: View): View => {
     const k = clamp(v.k, 0.6, 8);
     return { k, ox: clamp(v.ox, -W0 / 2, W0 / 2), oy: clamp(v.oy, -H0 / 2, H0 / 2) };
@@ -519,6 +545,7 @@ export default function City({ here }: { here: At }) {
     const d = drag.current;
     if (!d) return;
     if (e.buttons === 0) {
+      panFrame.flush();
       drag.current = null;
       return;
     }
@@ -527,12 +554,15 @@ export default function City({ here }: { here: At }) {
     if (!d.on) {
       if (Math.hypot(dx, dy) < 4) return;
       d.on = true;
-      setHover(null);
+      clearHover();
       e.currentTarget.setPointerCapture(d.id);
     }
-    setView((v) => settle({ ...v, ox: d.ox - dx / px, oy: d.oy - dy / px }));
+    panFrame.push({ d, dx, dy });
   };
-  const up = () => (drag.current = null);
+  const up = () => {
+    panFrame.flush();
+    drag.current = null;
+  };
   const wheel = (e: RWheelEvent<HTMLDivElement>) => {
     const m = svgRef.current?.getScreenCTM();
     if (!m) return;
@@ -551,8 +581,9 @@ export default function City({ here }: { here: At }) {
     });
   };
   const reset = () => {
+    panFrame.cancel();
     setView(FIT);
-    setHover(null);
+    clearHover();
   };
 
   // District names: an upright chip inside each district's own plot, as near its front as it fits, drawn
@@ -844,7 +875,7 @@ export default function City({ here }: { here: At }) {
             aria-pressed={tab === id}
             onClick={() => {
               setTab(id);
-              setHover(null);
+              clearHover();
             }}
             className={cn(
               "shrink-0 border-r px-4 text-[13px] whitespace-nowrap transition-colors",

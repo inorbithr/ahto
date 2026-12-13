@@ -5,7 +5,7 @@ title: Web UI performance audit, bundle, routes, memory and hot paths measured o
 status: built
 date: 2026-12-12
 public: true
-summary: "ui/app on origin/main: one 1.54 MB entry chunk (374 KB brotli) holds every page, so a phone on Fast 3G paints nothing for 4.1 s, and every non-code page starts a lake-wide fan-out of 45 to 80 API requests whose author lists are 1.6 MB of the 1.7 MB it pulls. Fixes ranked: lake read on demand (built, PR 1), lazy routes and first paint, batched LakeLoad, shared in-flight gateway reads, then an authors count (a gateway change, queued separately)."
+summary: "ui/app on origin/main: one 1.54 MB entry chunk (374 KB brotli) holds every page, so a phone on Fast 3G paints nothing for 4.1 s, and every non-code page starts a lake-wide fan-out of 45 to 80 API requests whose author lists are 1.6 MB of the 1.7 MB it pulls. Fixes ranked: lake read on demand (built, PR 1), lazy routes and first paint, batched LakeLoad, shared in-flight gateway reads, then an authors count (built in PR 3 with the gateway's existing `limit` and `total`)."
 ---
 
 Links: owner rule 2026-12-12 (low latency, high throughput, near zero copy, numbers in every change); RFC 0025 (page heads), PRD 0003 (docs), study 0027 (large file windows).
@@ -133,7 +133,7 @@ In the order they are taken. Each is its own PR with a before and after of the t
 | 2 | Lazy routes and first paint: split the entry by page (debugger, functions, tasks, networks, settings, city, docs-api lazy); pre-render an app shell (header, rail skeleton) in `index.html` and add `modulepreload` | FCP 4.1 s to about 1.5 s on mobile 3G (matches pre-rendered docs); entry about 411 KB to about 280 KB brotli, another -0.6 s |
 | 3 | Batch `LakeLoad` notifications per animation frame | Home commits 122 to about 20; part of the 1.3 s long task |
 | 4 | One shared in-flight/TTL read for `getInfo`, `getServices`, `getHealth` (fold `cached` and `sharedRead`/`once` into it); poll only healthz at 10 s or use the `/ws` | -2 to 4 requests on every load; steady state 18 to 6 requests a minute per tab |
-| 5 | Authors count: replace per-repository `listAuthors` on the lake with a count (total people, active in 90 days) from the gateway, or cap the list; keep the full list on the people view only. A gateway change, queued separately | -1.5 MB (91%) of API bytes on the routes that still read the lake; removes parsing 7 MB JSON for Linux; most of Home TBT |
+| 5 | Authors count: replace per-repository `listAuthors` on the lake with a count (total people, active in 90 days), or cap the list; keep the full list on the people view only. No gateway change was needed: `ListAuthorsRequest` already has `limit` and `ListAuthorsResponse` has `total` (how many authors there are in all, limit or not); built in PR 3 (#1556) with those fields | -1.5 MB (91%) of API bytes on the routes that still read the lake; removes parsing 7 MB JSON for Linux; most of Home TBT |
 
 Later, not ordered:
 
@@ -151,6 +151,8 @@ Later, not ordered:
 The audit itself changed no code. Next step for the owner: take the fixes in the order of section 5, as separate PRs each with a before and after of the tables in section 2; re-run the measurements the same way (the scripts are not committed; the method above reproduces them).
 
 Decided 2026-12-12: fix 1 first, because it is the smallest change and removes the most bytes on the most routes. Built in PR 1: `useLake(start = true)` in `views/lake.tsx` starts the read only for a page that shows the lake; the shell's status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing (`idle` is true until then). The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one. Fixes 2 to 5 stay open.
+
+Fix 5, the authors count (2026-12-12): built in PR 3 (#1556) with the fields the gateway already had (`limit` on `ListAuthorsRequest`, `total` on `ListAuthorsResponse`); no gateway change was made or is queued. See "Follow-up 2026-12-12: a lighter Home (PR 3)".
 
 Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
 
@@ -237,7 +239,7 @@ Result, stated plainly: Home LCP is 4752 ms on main, about 5450 ms on PR 2 and 4
 
 What changed on Home: the lake read asks for one page of authors and the totals instead of every author (commit "ask for a page of authors and the totals"); the boxes below the first screen (`home-panels-more.tsx`) and the width menu load when needed, so Home's chunk no longer pulls search, agents, tasks and the advisories code before first paint (its static imports are now the grip, the home layout and the security charts). The shared helpers `cached` and `abortable` moved to `api.ts`, `ms` to `source.ts` and `lakeContext` to `lake-data.ts`, so no page imports another page for them.
 
-What got worse, against main: Home API 209 to 261 KB and 64 to 75 API requests (all requests 68 to 95). Against PR 2: render commits 88 to 102. These are the lower boxes loading their own reads after the first screen instead of never being part of the first load. Home API is still below PR 2 (322 KB). The authors count still comes from reading authors; a gateway-side count is a follow-up.
+What got worse, against main: Home API 209 to 261 KB and 64 to 75 API requests (all requests 68 to 95). Against PR 2: render commits 88 to 102. These are the lower boxes loading their own reads after the first screen instead of never being part of the first load. Home API is still below PR 2 (322 KB). The authors count needs no gateway change: `readPeople` in `lake-data.ts` asks `ListAuthors` for the top `PEOPLE_SHOWN` with `limit` and takes the repository's `total` from the same answer, plus one more call with `limit` 1 for the active total.
 
 Method: the built app (`pnpm build`, served as static files in front of the gateway), viewport 390x844, 4x CPU throttle, Fast 3G (about 200 KB/s), median of 3 runs, a capped local gateway with 3 to 4 small repositories; never the public demo. Columns are main / PR 2 / PR 3 unless a column says PR 2 / PR 3.
 
@@ -497,3 +499,59 @@ Same pictures. Screenshots of main and the branch (`func.mjs`) were taken for a 
 Tests: `test/city-draw.test.ts` (turn by 0 to 4 quarters, the 3D and 2D projection, the depth order, and that the input is not changed). The `Tower` memo is a `React.memo` and is proven by the measured script time and the identical screenshots.
 
 Not measured: a repository above 1,200 files (the layout caps there), a real phone, the public demo.
+
+## Follow-up 2026-12-13: pan and hover once per frame (PR 11)
+
+The City component still rendered once per pointer event after PR 10: a drag of 40 moves was 42 React commits and 40 hover enters were 40 commits, because the component owns the view and the tooltip. Now a pointer move (the pan) and a hover enter or leave only note the latest value, and it is applied once per animation frame. A pointer up, a click, a reset and a tab change apply at once, and a waiting hover is dropped first. The helper is `frameOf` and the `useFrame` hook in `ui/app/src/frame.ts` (the clock is a parameter, so `test/frame.test.ts` runs it by hand; with no clock it uses `requestAnimationFrame`, and a 16 ms timer where that does not exist).
+
+Folded (unification, 2026-12-13). Existing frame code was searched first: `lake-data.ts` (`LakeLoad.set`, PR 4), `api.ts` (`useStream`, the streaming reads), `row-window.ts` and `query.tsx` each hand-rolled "one rAF, latest wins". All four now use `frameOf`, so there is one implementation. The 16 ms timer fallback is in `frameOf` for the callers that ran where there is no `requestAnimationFrame`. A name clash to know: `debug.ts` also exports a `frameOf`, which splits a probe's stack line; it is unrelated to this helper and was left alone.
+
+Setup as in PR 10: a capped local gateway with a 1,200-file repository, the built app served statically, 390x844, 4x CPU, Fast 3G for the load only, median of 5 runs, base is the PR 10 branch (`ui-city-memo`), never the public demo. Two ways of pressing the pointer, because they answer different questions:
+
+- `pan`, `hover`: a real mouse through the browser's input path, one event per move with 16 ms (pan) or 30 ms (hover) between them, as in PR 10. A frame is 16 ms, so there is at most one event per frame and nothing to coalesce.
+- `pan4`, `hover4`: four pointer events per frame, each in its own task (as a fast mouse or a high-rate pointer sends them), 40 frames, so 160 events. The pointer events are dispatched inside the page; for `hover4` they are a `pointerout` from one building into the next, which is how React derives an enter.
+
+Numbers below are the final run (`m3`, 5 runs each, after the folding and the select fix), the median per metric.
+
+| Scenario | Metric | base (PR 10) | this branch |
+|---|---|---|---|
+| pan4 (160 moves, 4 per frame) | React commits | 142 | 45 |
+| pan4 | Script ms / task ms | 869 / 1,554 | 335 / 699 |
+| pan4 | TBT / longest task ms (whole run) | 107 / 122 | 111 / 121 |
+| pan4 | Heap MB after GC | 10.51 | 10.48 |
+| hover4 (160 enters, 4 per frame) | React commits | 137 | 43 |
+| hover4 | Script ms / task ms | 876 / 1,413 | 342 / 611 |
+| hover4 | TBT / longest task ms (whole run) | 98 / 117 | 105 / 119 |
+| hover4 | Heap MB after GC | 10.79 | 10.61 |
+| pan (40 moves, 1 per frame) | React commits | 42 | 42 |
+| pan | Script ms / task ms | 358 / 794 | 342 / 762 |
+| pan | TBT / longest task ms | 152 / 146 | 155 / 140 |
+| pan | Heap MB | 10.53 | 10.53 |
+| hover (40 enters, 1 per frame) | React commits | 40 | 40 |
+| hover | Script ms / task ms | 355 / 717 | 344 / 694 |
+| hover | TBT / longest task ms | 144 / 124 | 141 / 129 |
+| hover | Heap MB | 10.64 | 10.63 |
+| zoom (30 wheel events) | React commits | 31 | 31 |
+| zoom | Script ms / task ms | 242 / 602 | 246 / 631 |
+| zoom | TBT / longest task ms | 115 / 122 | 108 / 122 |
+| zoom | Heap MB | 10.50 | 10.51 |
+| select (10 clicks) | React commits | 27 | 27 |
+| select | Script ms / task ms | 108 / 249 | 116 / 273 |
+| select | TBT / longest task ms | 134 / 130 | 130 / 130 |
+| select | Heap MB | 10.56 | 10.58 |
+| Home | Script ms / task ms / commits | 11 / 17 / 1 | 1 / 8 / 1 |
+| Home | TBT / longest task ms / DOM / heap MB | 82 / 132 / 295 / 5.39 | 73 / 123 / 295 / 5.38 |
+
+In plain words: with more than one pointer event per frame the City commits about once per frame instead of once per event (pan 142 to 45, hover 137 to 43) and the script time falls to about 40 percent (pan 869 to 335 ms, hover 876 to 342 ms). With the 1 event per frame that the PR 10 scenarios send, nothing changes (42 and 40 commits), because there is nothing to merge; the drop shows only where a pointer sends faster than the screen draws, which a mouse, a trackpad and a pen on a 120 Hz or faster screen do. The commits are one per frame plus a few more (45 and 43 for 40 frames); what those extra ones are was not traced.
+
+The select cost, found and fixed. The first version of this change read 110 to 170 ms of script for 10 clicks. Cause: a click rendered the City twice, once for the pick and once for the hover still waiting for its frame (base batched them: 9 City renders for 10 clicks against 18 on the branch; the Tower memo was fine at 18 renders on both). Fix: `choosePath` flushes the waiting hover first, so the pick and the hover are one batch (9 renders again). After it select reads 108 to 116 ms, with 27 commits on both in every run.
+
+What is still worse, plainly. Select reads 8 ms more script and 24 ms more task (108 to 116, 249 to 273), inside the spread of the runs. The whole-run TBT of `pan4` and `hover4` reads 4 and 7 ms higher (107 to 111, 98 to 105) and the longest task is 1 and 2 ms apart; also inside the spread (about 15 ms, PR 10). Zoom task time reads 29 ms higher (602 to 631), not coalesced by this change and inside the spread. Pan and hover at one event per frame are 11 to 16 ms lower on the branch, which is also noise. Home had read one more commit and 5 ms more script in the earlier run; the final runs read 1 commit on both and equal heap, so that was noise (no City code runs on Home).
+
+Same pictures. `func.mjs` took screenshots of base and branch for a hover, a select, a search that dims ("pkg1/"), a rotate and the 2D view after the folding and the select fix; the PNG files are byte-identical.
+
+Authors count (fix 5, a correction): see the fix table; it was built in PR 3 with `limit` and `total` the gateway already has. On the tiny local lake (one repository, one author) Home asks `ListAuthors` twice for that repository, `limit=8` and the active count with `limit=1`, and each answer is 187 bytes; the saving against asking for every author is in the PR 3 section (209 KB of Home API on the demo lake).
+
+Tests: `ui/app` `node --test test/*.test.ts`: 849 tests, 849 pass, 0 fail (848 before, plus one for the 16 ms timer fallback). `test/frame.test.ts` covers: a burst applies once with the last value on the next frame; `flush` applies at once and leaves nothing for the frame; `cancel` drops it; a leave after an enter wins; the timer fallback. `tsc --noEmit` and `pnpm build` are clean. The City wiring is proven by the commit counts above and the identical screenshots.
+
+Not measured: a real mouse or touch device (the faster rates are sent from the page), a real phone, a repository above 1,200 files, the public demo.

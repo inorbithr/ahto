@@ -4,6 +4,7 @@
 // the Debugger's probe list does too. The arithmetic is file-windows.ts's `bandOf` and `rowRuns`.
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { bandOf, rowRuns } from "./file-windows.ts";
+import { frameOf } from "./frame.ts";
 
 /** A list of this many rows or fewer is drawn whole: a window saves nothing there, and the page stays as it was. */
 export const FLAT = 60;
@@ -83,9 +84,7 @@ export function useBand(o: {
       sc === document.scrollingElement ? window : (sc as HTMLElement);
     const top = () =>
       sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top;
-    let raf = 0;
     const measure = () => {
-      raf = 0;
       if (!target.current) return;
       const at =
         target.current.getBoundingClientRect().top - top() + sc.scrollTop;
@@ -103,12 +102,13 @@ export function useBand(o: {
       );
       setB((p) => (p.from === n.from && p.to === n.to ? p : n));
     };
-    const moved = () => (raf ||= requestAnimationFrame(measure));
+    const frame = frameOf<void>(measure);
+    const moved = () => frame.push();
     edge.addEventListener("scroll", moved, { passive: true });
     addEventListener("resize", moved);
     measure();
     return () => {
-      cancelAnimationFrame(raf);
+      frame.cancel();
       edge.removeEventListener("scroll", moved);
       removeEventListener("resize", moved);
     };

@@ -14,6 +14,7 @@ import {
   type AuthorsAnswer,
   type Repository,
 } from "./source.ts";
+import { frameOf } from "./frame.ts";
 import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
 import type { QuestionContext } from "./search.ts";
@@ -279,20 +280,14 @@ export class LakeLoad {
     () => void this.subs.delete(f)
   );
   snapshot = () => this.view;
-  private pending = false;
+  private tell = frameOf<void>(() => {
+    for (const f of this.subs) f();
+  });
   /** The snapshot changes at once; subscribers hear of it at most once per animation frame (a timer where there
    *  is none), so a burst of reads is one render and the last change is always the one delivered. */
   private set(change: (v: LakeLoadView) => LakeLoadView) {
     this.view = change(this.view);
-    if (this.pending) return;
-    this.pending = true;
-    const flush = () => {
-      this.pending = false;
-      for (const f of this.subs) f();
-    };
-    if (typeof requestAnimationFrame === "function")
-      requestAnimationFrame(flush);
-    else setTimeout(flush, 16);
+    this.tell.push();
   }
   private repo(name: string, change: (r: RepoLoad) => RepoLoad) {
     this.set((v) => ({
