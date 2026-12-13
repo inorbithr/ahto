@@ -35,6 +35,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/retry"
 )
@@ -51,17 +52,25 @@ const (
 	maxBinary = 1 << 30
 )
 
-// releaseTag is a release version, such as v0.1.2. `git describe` versions of source
-// builds (v0.1.2-3-gb937550, -dirty) are valid semver too, so semver alone cannot tell.
-var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+// stableTag is a stable release, such as v0.1.2.
+var stableTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// releaseTag is a release version, such as v0.1.2, or an edge prerelease, v0.1.2-edge.3
+// (RFC 0054). `git describe` versions of source builds (v0.1.2-3-gb937550, -dirty) are valid
+// semver too, so semver alone cannot tell.
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-edge\.\d+)?$`)
 
 // IsRelease says whether version names a release, not a build from source.
 func IsRelease(version string) bool { return releaseTag.MatchString(version) }
 
-// Newer says whether latest is a later release than current. Either one not being a
-// release makes it false.
+// IsStable says whether version is a stable release, vX.Y.Z, not an edge prerelease. What is
+// offered as an update is stable only, until channel selection comes with RFC 0054.
+func IsStable(version string) bool { return stableTag.MatchString(version) }
+
+// Newer says whether latest is a later stable release than current. Either one not being a
+// release, or latest being an edge prerelease, makes it false.
 func Newer(current, latest string) bool {
-	return IsRelease(current) && IsRelease(latest) && semver.Compare(latest, current) > 0
+	return IsRelease(current) && IsStable(latest) && semver.Compare(latest, current) > 0
 }
 
 // Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz, and
@@ -131,20 +140,47 @@ type Client struct {
 	Channel        string
 	Newest         bool
 	AllowDowngrade bool
-	// Report receives one plain line per check that passed; nil says nothing. It is the one
-	// place the upgrade's progress is printed from.
-	Report func(string)
+	// Report, when set, is told each step of Install as it starts: phase is download,
+	// verify, unpack, check or replace. During download it is called again as bytes arrive,
+	// with done and total in bytes (total 0 when the server sent no length). A nil Report
+	// costs nothing: the download is a plain copy.
+	Report func(phase string, done, total int64)
 
 	// versionOf stands in for version in a test that installs a real build whose version is
 	// not a release tag.
 	versionOf func(ctx context.Context, bin string) (string, error)
 }
 
-func (c Client) say(line string) {
+// report calls Report for a step without a count.
+func (c Client) report(phase string) {
 	if c.Report != nil {
-		c.Report(line)
+		c.Report(phase, 0, 0)
 	}
 }
+
+// meter is the writer of a download with a Report: it counts what passes and reports at
+// most every reportEvery, and once more at the end.
+type meter struct {
+	w      io.Writer
+	report func(done, total int64)
+	total  int64
+	done   int64
+	last   time.Time
+}
+
+const reportEvery = 50 * time.Millisecond
+
+func (m *meter) Write(p []byte) (int, error) {
+	n, err := m.w.Write(p)
+	m.done += int64(n)
+	if now := time.Now(); now.Sub(m.last) >= reportEvery {
+		m.last = now
+		m.report(m.done, m.total)
+	}
+	return n, err
+}
+
+func (m *meter) setTotal(n int64) { m.total = n }
 
 func (c Client) http() *http.Client {
 	if c.HTTP != nil {
@@ -172,7 +208,7 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 		}
 		return Release{}, err
 	}
-	if !IsRelease(v.Tag) {
+	if !IsStable(v.Tag) {
 		return Release{}, fmt.Errorf("GitHub's newest release is %q, not a version such as v0.1.2", v.Tag)
 	}
 	r := Release{Tag: v.Tag, Time: v.Published.UTC()}
@@ -227,6 +263,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	defer func() { _ = os.Remove(arc.Name()) }()
 	h := sha256.New()
+	c.report("download") // the rate and the eta count from the archive, not from SHA256SUMS
 	err = c.copy(ctx, from, name, io.MultiWriter(arc, h))
 	if cerr := arc.Close(); err == nil {
 		err = cerr
@@ -234,10 +271,11 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if err != nil {
 		return "", err
 	}
+	c.report("verify")
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
 	}
-	c.say("checked " + name + " against SHA256SUMS")
+	c.report("unpack")
 	tmp, err := unpack(arc.Name(), dir, binaryName(name))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w; nothing was replaced", name, err)
@@ -251,10 +289,10 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the new ahto must be executable, as get.sh installs it
 		return "", err
 	}
+	c.report("check") // the binary's hash against the statement, then --version
 	if err := sameHash(tmp, wantBin, "the unpacked binary"); err != nil {
 		return "", err
 	}
-	c.say("checked the unpacked binary against the signed statement")
 	versionOf := version
 	if c.versionOf != nil {
 		versionOf = c.versionOf
@@ -272,15 +310,14 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if err := keepPrevious(target); err != nil {
 		return "", fmt.Errorf("could not keep the old binary as %s: %w; nothing was replaced", target+PreviousSuffix, err)
 	}
+	c.report("replace")
 	if err := replace(tmp, target); err != nil {
 		return "", err
 	}
 	done = true
 	// A failure to record the statement only costs the next --rollback its proof; the new
 	// binary is already in place and was fully checked.
-	if err := writeStatement(target, rel.Raw, rel.Sig); err != nil {
-		c.say("could not keep the signed statement beside the binary: " + err.Error())
-	}
+	_ = writeStatement(target, rel.Raw, rel.Sig)
 	return got, nil
 }
 
@@ -320,11 +357,11 @@ func (c Client) statement(ctx context.Context, from, want string) (verified, err
 	if err != nil {
 		return verified{}, err
 	}
+	c.report("verify") // the signature, the statement and the hash of SHA256SUMS
 	s, id, err := c.Trust.Check(raw, sig, sums, Want{Tag: want, Channel: c.Channel, Newest: c.Newest, AllowDowngrade: c.AllowDowngrade})
 	if err != nil {
 		return verified{}, err
 	}
-	c.say(fmt.Sprintf("checked the signature of %s: %s, %s channel, key %s", StatementFile, s.Tag, s.Channel, id))
 	return verified{Statement: s, Raw: raw, Sig: sig, Sums: sums, Signer: id}, nil
 }
 
@@ -381,7 +418,7 @@ func (c Client) Verify(ctx context.Context, from, want string, names []string) (
 		if got != wantBin {
 			return Statement{}, fmt.Errorf("the binary in %s does not match the signed statement", name)
 		}
-		c.say("verified " + name)
+		c.report("check")
 	}
 	return rel.Statement, nil
 }
@@ -592,12 +629,10 @@ func Executable() (string, error) {
 	return resolve(exe), nil
 }
 
-func resolve(exe string) string {
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		return real
-	}
-	return exe
-}
+// Resolve is exe with its symlinks resolved.
+func Resolve(exe string) string { return resolve(exe) }
+
+func resolve(exe string) string { return datadir.Real(exe) }
 
 func removeOld(exe string) {
 	if err := os.Remove(exe + OldSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -667,6 +702,14 @@ func (c Client) read(ctx context.Context, from, name string, limit int64) ([]byt
 
 // copy writes a file of the release to w.
 func (c Client) copy(ctx context.Context, from, name string, w io.Writer) error {
+	if c.Report != nil {
+		m := &meter{w: w, report: func(done, total int64) { c.Report("download", done, total) }}
+		err := c.fetch(ctx, from, name, m, maxBinary)
+		if err == nil {
+			c.Report("download", m.done, max(m.total, m.done))
+		}
+		return err
+	}
 	return c.fetch(ctx, from, name, w, maxBinary)
 }
 
@@ -684,6 +727,9 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 			return err
 		}
 		defer func() { _ = f.Close() }()
+		if fi, err := f.Stat(); err == nil {
+			sizeHint(w, fi.Size())
+		}
 		return limited(w, f, limit, name)
 	}
 	if !loopback.HTTPSOrLocal(u) {
@@ -705,6 +751,7 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("downloading %s: %s", name, resp.Status)
 	}
+	sizeHint(w, resp.ContentLength)
 	return limited(w, resp.Body, limit, name)
 }
 
@@ -715,6 +762,13 @@ var errMissing = errors.New("not found")
 func isURL(from string) bool {
 	u, err := url.Parse(strings.TrimSuffix(from, "/"))
 	return err == nil && u.Scheme != "" && len(u.Scheme) > 1
+}
+
+// sizeHint tells a download's meter how long the file is; a length of -1 is unknown.
+func sizeHint(w io.Writer, n int64) {
+	if m, ok := w.(*meter); ok && n > 0 {
+		m.setTotal(n)
+	}
 }
 
 func limited(w io.Writer, r io.Reader, limit int64, name string) error {

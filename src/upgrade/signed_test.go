@@ -129,7 +129,11 @@ func (f fx) unchanged(t *testing.T) {
 func TestInstallSigned(t *testing.T) {
 	f := newFx(t)
 	var said []string
-	f.c.Report = func(s string) { said = append(said, s) }
+	f.c.Report = func(phase string, _, _ int64) {
+		if len(said) == 0 || said[len(said)-1] != phase {
+			said = append(said, phase)
+		}
+	}
 	got, err := f.install(t, rel{}, "v9.9.9")
 	if err != nil || got != "v9.9.9" {
 		t.Fatalf("Install = %q, %v", got, err)
@@ -143,8 +147,8 @@ func TestInstallSigned(t *testing.T) {
 	if prev, _ := os.ReadFile(f.target + PreviousSuffix); string(prev) != string(fakeBinary("v0.1.1")) {
 		t.Error("the old binary was not kept as .previous")
 	}
-	if len(said) < 3 {
-		t.Errorf("progress lines: %v", said)
+	if want := "verify download verify unpack check replace"; strings.Join(said, " ") != want {
+		t.Errorf("phases = %v, want %s", said, want)
 	}
 	leftovers(t, f.target)
 	// A second upgrade keeps one generation and moves the statement it was installed under.
@@ -494,5 +498,14 @@ func TestInstallRealDist(t *testing.T) {
 	got, err := c.Install(t.Context(), dir, name, target, tag)
 	if err != nil || got != tag {
 		t.Fatalf("Install = %q, %v (want %q)", got, err, tag)
+	}
+}
+
+// An edge release asked for by name installs on its own channel; the same file offered when
+// no name was given (the newest stable) is the channel swap.
+func TestInstallEdgeByName(t *testing.T) {
+	f := newFx(t)
+	if got, err := f.install(t, rel{tag: "v9.9.9-edge.1", channel: "edge"}, "v9.9.9-edge.1"); err != nil || got != "v9.9.9-edge.1" {
+		t.Fatalf("Install = %q, %v", got, err)
 	}
 }

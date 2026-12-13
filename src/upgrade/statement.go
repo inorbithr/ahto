@@ -224,7 +224,12 @@ func (t Trust) Check(statement, sig, sums []byte, w Want) (Statement, string, er
 	}
 	ch := w.Channel
 	if ch == "" {
+		// A release named on purpose (--version v0.3.0-edge.1) is installed on its own channel;
+		// without a name the channel is stable, so an edge file never passes for the newest stable.
 		ch = ChannelStable
+		if w.Tag != "" {
+			ch = ChannelOf(w.Tag)
+		}
 	}
 	if s.Channel != ch {
 		return Statement{}, id, fmt.Errorf("the statement is for the %s channel, not %s; nothing was replaced", s.Channel, ch)

@@ -118,3 +118,37 @@ func TestFunctionCallLowersToRead(t *testing.T) {
 		t.Error("function_call is hidden from a reader, who may call a built-in")
 	}
 }
+
+// AnnounceJoin sends a join request and GetJoinStatus reads its answer: both carry the need
+// JoinNetwork has (network.admin), so a reader, a network reader or a phone link is refused.
+func TestAnnounceJoinNeedsAdmin(t *testing.T) {
+	f := newFixture(t)
+	admin := caller(t, f.session(t, f.person(t, "a", RoleAdmin, "")))
+	others := map[string]*protocol.Caller{
+		"read":         caller(t, f.session(t, f.person(t, "r", RoleMember, ""))),
+		"network read": caller(t, f.session(t, f.person(t, "n", RoleMember|RoleNetworkRead, ""))),
+		"phone link":   caller(t, f.session(t, f.person(t, "p", RoleMember|RolePhoneLink, ""))),
+	}
+	seen := 0
+	for _, rpc := range protocol.CatalogRpcs() {
+		name := string(rpc.Method.Name())
+		if rpc.Method.Parent().FullName() != "ahto.p2p.v1.P2PService" || (name != "AnnounceJoin" && name != "GetJoinStatus") {
+			continue
+		}
+		seen++
+		if n := protocol.Needs(rpc); n != optionsv1.Need_NEED_ADMIN {
+			t.Errorf("%s needs %s, want admin like JoinNetwork", name, protocol.NeedName(n))
+		}
+		if _, err := f.svc.Authorize(admin, rpc, nil); err != nil {
+			t.Errorf("%s: admin refused: %v", name, err)
+		}
+		for who, c := range others {
+			if _, err := f.svc.Authorize(c, rpc, nil); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s: %s got %v, want PermissionDenied", name, who, err)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("found %d of the 2 rpcs", seen)
+	}
+}
