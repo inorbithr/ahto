@@ -431,3 +431,53 @@ func TestInstallZipSigned(t *testing.T) {
 	}
 	f.unchanged(t)
 }
+
+// The real release files (windows.yml's smoke step): the built archive and its SHA256SUMS in
+// AHTO_SMOKE_DIST get a statement signed with a throwaway key, and Install replaces a copy of
+// the built ahto with the one in the archive, which is run with --version. It proves the real
+// archive, the real binary and, on Windows, the rename aside of a running exe's path.
+func TestInstallRealDist(t *testing.T) {
+	dist, want := os.Getenv("AHTO_SMOKE_DIST"), os.Getenv("AHTO_SMOKE_WANT")
+	if dist == "" {
+		t.Skip("AHTO_SMOKE_DIST is not set (windows.yml sets it)")
+	}
+	name := Asset(runtime.GOOS, runtime.GOARCH)
+	dir := t.TempDir()
+	for _, n := range []string{name, SumsFile} {
+		b, err := os.ReadFile(filepath.Join(dist, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pub, priv := newKey(t)
+	st, err := BuildStatement(dir, want, ChannelStable, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sign.Sign(priv, DomainRelease, st.Marshal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, StatementFile), st.Marshal(), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, SignatureFile), sig, 0o644)
+	exe := "ahto"
+	if runtime.GOOS == "windows" {
+		exe = "ahto.exe"
+	}
+	target := filepath.Join(t.TempDir(), exe)
+	old, err := os.ReadFile(filepath.Join(dist, "ahto-"+PlatformKey(name)+filepath.Ext(exe)))
+	if err != nil {
+		t.Skip("no raw binary beside the archive to stand in for the old ahto:", err)
+	}
+	if err := os.WriteFile(target, old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := Client{Trust: Trust{Keys: []ed25519.PublicKey{pub}}, Current: "v0.0.1", AllowDowngrade: true}
+	got, err := c.Install(t.Context(), dir, name, target, want)
+	if err != nil || got != want {
+		t.Fatalf("Install = %q, %v (want %q)", got, err, want)
+	}
+}
