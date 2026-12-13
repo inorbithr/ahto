@@ -155,6 +155,27 @@ redirect or misses a new name.
 
 Each is small and reversible. Nothing after (a) starts before the check of the step before it.
 
+The two names over time. The rows marked "served for good" answer on the old names in every
+step, including after (f); only the rest of the old host redirects, and only in the last step.
+
+```mermaid
+flowchart LR
+  a["(a) Owner registers ahto.sh, sets DNS"] --> b["(b) Both names serve the same bytes"]
+  b --> c["(c) New builds accept both, prefer ahto.sh (R1)"]
+  c --> d["(d) Words: docs, atlas, README, manifests"]
+  d --> e["(e) Term and phone app accept and use ahto.sh (then R2)"]
+  e --> f["(f) Old host: other GET pages 301 to ahto.sh, path kept; canonical flips"]
+  subgraph keep["Served for good on the old names, in every step"]
+    k1["lake.ahto.dev: bundles, apt, key"]
+    k2["ahto.dev/install.sh"]
+    k3["ahto.dev/join (pending phone inventory)"]
+    k4["demo.ahto.dev/api/*: MCP, POST, gRPC, openapi.json"]
+    k5["healthz, readyz, /.well-known/*, llms.txt"]
+  end
+  b -.-> keep
+  f -.-> keep
+```
+
 | Step | What | Check | Rollback |
 | --- | --- | --- | --- |
 | (a) | The owner registers `ahto.sh` and sets DNS for `ahto.sh`, `demo.ahto.sh` and `lake.ahto.sh`. | Each name resolves to the same address as its old name. | Remove the records. Nothing points at them yet. |
