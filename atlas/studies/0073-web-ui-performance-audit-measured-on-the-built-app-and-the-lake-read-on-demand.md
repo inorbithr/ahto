@@ -5,7 +5,7 @@ title: Web UI performance audit, bundle, routes, memory and hot paths measured o
 status: built
 date: 2026-12-12
 public: true
-summary: "ui/app on origin/main: one 1.54 MB entry chunk (374 KB brotli) holds every page, so a phone on Fast 3G paints nothing for 4.1 s, and every non-code page starts a lake-wide fan-out of 45 to 80 API requests whose author lists are 1.6 MB of the 1.7 MB it pulls. Fixes ranked: lake read on demand (built, PR 1), lazy routes and first paint, batched LakeLoad, shared in-flight gateway reads, then an authors count (a gateway change, queued separately)."
+summary: "ui/app on origin/main: one 1.54 MB entry chunk (374 KB brotli) holds every page, so a phone on Fast 3G paints nothing for 4.1 s, and every non-code page starts a lake-wide fan-out of 45 to 80 API requests whose author lists are 1.6 MB of the 1.7 MB it pulls. Fixes ranked: lake read on demand (built, PR 1), lazy routes and first paint, batched LakeLoad, shared in-flight gateway reads, then an authors count (built in PR 3 with the gateway's existing `limit` and `total`)."
 ---
 
 Links: owner rule 2026-12-12 (low latency, high throughput, near zero copy, numbers in every change); RFC 0025 (page heads), PRD 0003 (docs), study 0027 (large file windows).
@@ -133,7 +133,7 @@ In the order they are taken. Each is its own PR with a before and after of the t
 | 2 | Lazy routes and first paint: split the entry by page (debugger, functions, tasks, networks, settings, city, docs-api lazy); pre-render an app shell (header, rail skeleton) in `index.html` and add `modulepreload` | FCP 4.1 s to about 1.5 s on mobile 3G (matches pre-rendered docs); entry about 411 KB to about 280 KB brotli, another -0.6 s |
 | 3 | Batch `LakeLoad` notifications per animation frame | Home commits 122 to about 20; part of the 1.3 s long task |
 | 4 | One shared in-flight/TTL read for `getInfo`, `getServices`, `getHealth` (fold `cached` and `sharedRead`/`once` into it); poll only healthz at 10 s or use the `/ws` | -2 to 4 requests on every load; steady state 18 to 6 requests a minute per tab |
-| 5 | Authors count: replace per-repository `listAuthors` on the lake with a count (total people, active in 90 days) from the gateway, or cap the list; keep the full list on the people view only. A gateway change, queued separately | -1.5 MB (91%) of API bytes on the routes that still read the lake; removes parsing 7 MB JSON for Linux; most of Home TBT |
+| 5 | Authors count: replace per-repository `listAuthors` on the lake with a count (total people, active in 90 days), or cap the list; keep the full list on the people view only. No gateway change was needed: `ListAuthorsRequest` already has `limit` and `ListAuthorsResponse` has `total` (how many authors there are in all, limit or not); built in PR 3 (#1556) with those fields | -1.5 MB (91%) of API bytes on the routes that still read the lake; removes parsing 7 MB JSON for Linux; most of Home TBT |
 
 Later, not ordered:
 
@@ -142,7 +142,7 @@ Later, not ordered:
 | Commit-addressed reads (`authors`, `activity`, `files/summary`, `history`, `tree`, `arrow/stats`, `raw/blob`) answer `Cache-Control: public, max-age=31536000, immutable` | Repeat visit and reload: 0 bytes instead of up to 1.7 MB; fixes the duplicate raw fetch of one image (logo.svg x2) |
 | Serve docs from the emitted `.md`/`.html` per page instead of the 430 KB corpus; do not load the highlighter on `/docs` until a code block shows | -140 KB brotli on `/docs` and `/docs/api`, 659 KB to about 400 KB JS |
 | Parse the protobuf JSON once, or ask for binary on large lists, instead of `JsonValue` then schema copy (`source.ts:147`, `:169`) | Removes the largest copy on Home (the 7 MB authors list) |
-| Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings (to be measured) |
+| Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings. Built, PR 10: script on pan 1,114 to 359 ms, hover 1,078 to 343, zoom 811 to 252 at 1,200 buildings |
 | Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth. Probe list built, PR 8 (DOM 6,914 to 798 nodes); the hit list is not windowed (see "Follow-up 2026-12-12: a windowed probe list (PR 8)") |
 | Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions. Measured in PR 6: no leak; the heap levels off. Built: `kept` in `source.ts` gets a cap (1000); `lakeCache` is one slot, the other caches were capped already |
 
@@ -151,6 +151,8 @@ Later, not ordered:
 The audit itself changed no code. Next step for the owner: take the fixes in the order of section 5, as separate PRs each with a before and after of the tables in section 2; re-run the measurements the same way (the scripts are not committed; the method above reproduces them).
 
 Decided 2026-12-12: fix 1 first, because it is the smallest change and removes the most bytes on the most routes. Built in PR 1: `useLake(start = true)` in `views/lake.tsx` starts the read only for a page that shows the lake; the shell's status bar and the lens pickers call `useLake(false)`, show what a page that started the read has read, and start nothing (`idle` is true until then). The cache stays across pages. `test/lake-read-on-demand.test.ts` fails on the old `lake.tsx` and passes on the new one. Fixes 2 to 5 stay open.
+
+Fix 5, the authors count (2026-12-12): built in PR 3 (#1556) with the fields the gateway already had (`limit` on `ListAuthorsRequest`, `total` on `ListAuthorsResponse`); no gateway change was made or is queued. See "Follow-up 2026-12-12: a lighter Home (PR 3)".
 
 Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notifications (PR 4)". `LakeLoad` now tells its subscribers at most once per animation frame.
 
@@ -237,7 +239,7 @@ Result, stated plainly: Home LCP is 4752 ms on main, about 5450 ms on PR 2 and 4
 
 What changed on Home: the lake read asks for one page of authors and the totals instead of every author (commit "ask for a page of authors and the totals"); the boxes below the first screen (`home-panels-more.tsx`) and the width menu load when needed, so Home's chunk no longer pulls search, agents, tasks and the advisories code before first paint (its static imports are now the grip, the home layout and the security charts). The shared helpers `cached` and `abortable` moved to `api.ts`, `ms` to `source.ts` and `lakeContext` to `lake-data.ts`, so no page imports another page for them.
 
-What got worse, against main: Home API 209 to 261 KB and 64 to 75 API requests (all requests 68 to 95). Against PR 2: render commits 88 to 102. These are the lower boxes loading their own reads after the first screen instead of never being part of the first load. Home API is still below PR 2 (322 KB). The authors count still comes from reading authors; a gateway-side count is a follow-up.
+What got worse, against main: Home API 209 to 261 KB and 64 to 75 API requests (all requests 68 to 95). Against PR 2: render commits 88 to 102. These are the lower boxes loading their own reads after the first screen instead of never being part of the first load. Home API is still below PR 2 (322 KB). The authors count needs no gateway change: `readPeople` in `lake-data.ts` asks `ListAuthors` for the top `PEOPLE_SHOWN` with `limit` and takes the repository's `total` from the same answer, plus one more call with `limit` 1 for the active total.
 
 Method: the built app (`pnpm build`, served as static files in front of the gateway), viewport 390x844, 4x CPU throttle, Fast 3G (about 200 KB/s), median of 3 runs, a capped local gateway with 3 to 4 small repositories; never the public demo. Columns are main / PR 2 / PR 3 unless a column says PR 2 / PR 3.
 
@@ -457,3 +459,207 @@ What was folded. The probe and hit filters share one matcher, `rowsMatching` in 
 Not proven: a real phone, a screen reader's speech, a probe with 5,000 hits, the public demo. Hit rows that wrap (a long log line) are measured by their mean height, so the scroll bar can shift a little as rows are drawn.
 
 Tests: `test/probe-window.test.ts` (the hit filter: the fields matched, case, shown columns only, a row keeping its place, a blank query, a match far down; `rowsMatching`).
+## Follow-up 2026-12-12: the city memo (PR 10)
+
+The "Memoize `order` in `city.tsx` and the building layer" row (finding 8), which the study had not measured. Measured now on main first: the cost is real. On a lake of 1,200 files the City draws 1,200 buildings (5,414 DOM nodes at load). Every pan move, wheel step and pointer enter re-rendered the whole board: the sort of all buildings, and three SVG polygons per building, though only the viewBox or one tooltip had changed.
+
+What changed (`views/city.tsx`, and `city-draw.ts` for the geometry). Each building is a memoized `Tower` component. The back-to-front order (`depthOrder`), each building's tone and the set of dimmed buildings are `useMemo` values keyed on what changes them. The hover, pick and open callbacks are stable (`useCallback`, with refs for the board element and the route), so a frame gives every `Tower` the same props except the one or two whose tone changed. The projection (`turnXY`, `project`, `ISO`) moved to `city-draw.ts` as pure functions, so the view and the test share them. No new library. The 2D outline width is passed as `undefined` in 3D, so a zoom leaves 3D towers alone.
+
+Method. Same as PRs 7 and 8: the built app served statically in front of a capped local `ahto serve` (GOMEMLIMIT=2GiB, its own data dir, a 1,200-file repository), Chrome 390x844, 4x CPU, Fast 3G, median of 5, main and branch alternated, never the public demo. Pan is 40 pointer moves with the button down, hover is 40 pointer enters, zoom is wheel steps, select is 10 clicks. Columns are CDP ScriptDuration and task duration over the interaction, React commits over the interaction, and, over the whole run, TBT and the longest task; heap is after a forced GC.
+
+| Interaction | Metric | main | branch |
+|---|---|---|---|
+| pan (40 moves) | Script ms / task ms | 1,114 / 1,585 | 359 / 789 |
+| pan | React commits | 42 | 42 |
+| pan | TBT ms / longest task ms (whole run) | 138 / 122 | 146 / 134 |
+| pan | Heap MB after GC | 11.90 | 10.52 |
+| hover (40 enters) | Script ms / task ms | 1,078 / 1,453 | 343 / 682 |
+| hover | React commits | 40 | 40 |
+| hover | TBT / longest task | 139 / 122 | 119 / 119 |
+| hover | Heap MB | 11.95 | 10.64 |
+| zoom | Script ms / task ms | 811 / 1,217 | 252 / 642 |
+| zoom | React commits | 31 | 31 |
+| zoom | TBT / longest task | 151 / 134 | 115 / 125 |
+| zoom | Heap MB | 11.95 | 10.50 |
+| select (10 clicks) | Script ms / task ms | 262 / 407 | 103 / 242 |
+| select | React commits | 27 | 27 |
+| select | TBT / longest task | 126 / 119 | 107 / 116 |
+| select | Heap MB | 11.90 | 10.56 |
+| load | Script ms (whole run) / TBT / heap MB | 386 / 146 / 11.54 | 355 / 141 / 10.18 |
+| Home (no change expected) | Script ms / commits / DOM / heap MB | 2 / 2 / 295 / 5.48 | 7 / 2 / 295 / 5.49 |
+
+In plain words: the time a drag, a hover run or a zoom spends in script falls to about a third (pan 1,114 to 359 ms, hover 1,078 to 343, zoom 811 to 252) and task time to about half. The commit counts do not fall: the City component still renders once per event (it owns the view and the tooltip); what stopped is the 1,200 buildings under it re-rendering. The memo is therefore proven by script time and by the unchanged screenshots, not by fewer commits.
+
+What got worse, plainly: nothing measurable is clearly worse. Pan's TBT and longest task read 8 and 12 ms higher on the branch (138 to 146, 122 to 134), inside the spread between runs (the same main build varies by about 15 ms); the load's longest task (128 to 136) is the same noise. Home's script reads 5 ms higher (2 to 7 ms, no City code runs there). The branch carries a little more code (`city-draw.ts`, the memos), and it holds the memo below.
+
+What the memo holds and when it drops. `order`: one array of references to the buildings (N pointers, sorted). `tones`: a Map of N path to color strings, an estimated 100 KB or less at 1,200 buildings, not measured on its own (the path strings are the ones the buildings already hold; the color text is short). `dimmed`: a Set of at most N paths, empty with no search or owner filter. Each `Tower` fiber keeps its last props (N small objects, the same references). All of it grows linearly with the buildings; the heap after GC on the branch is lower by about 1.4 MB at 1,200 buildings (11.90 to 10.52), because a frame no longer allocates and discards 1,200 trees of elements. `order` is rebuilt when the city or the turn changes; `tones` when the city, the palette, the owner coloring, the last-range or the per-file stats change; `dimmed` when the city, the search text, the owner filter or the per-file stats change. All are dropped when the City view unmounts.
+
+Same pictures. Screenshots of main and the branch (`func.mjs`) were taken for a hover, a select, a search that dims ("pkg1/"), a rotate and the 2D view; the PNG files are byte-identical.
+
+Tests: `test/city-draw.test.ts` (turn by 0 to 4 quarters, the 3D and 2D projection, the depth order, and that the input is not changed). The `Tower` memo is a `React.memo` and is proven by the measured script time and the identical screenshots.
+
+Not measured: a repository above 1,200 files (the layout caps there), a real phone, the public demo.
+
+## Follow-up 2026-12-13: pan and hover once per frame (PR 11)
+
+The City component still rendered once per pointer event after PR 10: a drag of 40 moves was 42 React commits and 40 hover enters were 40 commits, because the component owns the view and the tooltip. Now a pointer move (the pan) and a hover enter or leave only note the latest value, and it is applied once per animation frame. A pointer up, a click, a reset and a tab change apply at once, and a waiting hover is dropped first. The helper is `perFrame` and the `useFrame` hook in `ui/app/src/frame.ts` (the clock is a parameter, so `test/frame.test.ts` runs it by hand; with no clock it uses `requestAnimationFrame`, and a 16 ms timer where that does not exist).
+
+Folded (unification, 2026-12-13). Existing frame code was searched first: `lake-data.ts` (`LakeLoad.set`, PR 4), `api.ts` (`useStream`, the streaming reads), `row-window.ts` and `query.tsx` each hand-rolled "one rAF, latest wins". All four now use `perFrame`, so there is one implementation. The 16 ms timer fallback is in `perFrame` for the callers that ran where there is no `requestAnimationFrame`.
+
+Setup as in PR 10: a capped local gateway with a 1,200-file repository, the built app served statically, 390x844, 4x CPU, Fast 3G for the load only, median of 5 runs, base is the PR 10 branch (`ui-city-memo`), never the public demo. Two ways of pressing the pointer, because they answer different questions:
+
+- `pan`, `hover`: a real mouse through the browser's input path, one event per move with 16 ms (pan) or 30 ms (hover) between them, as in PR 10. A frame is 16 ms, so there is at most one event per frame and nothing to coalesce.
+- `pan4`, `hover4`: four pointer events per frame, each in its own task (as a fast mouse or a high-rate pointer sends them), 40 frames, so 160 events. The pointer events are dispatched inside the page; for `hover4` they are a `pointerout` from one building into the next, which is how React derives an enter.
+
+Numbers below are the final run (`m3`, 5 runs each, after the folding and the select fix), the median per metric.
+
+| Scenario | Metric | base (PR 10) | this branch |
+|---|---|---|---|
+| pan4 (160 moves, 4 per frame) | React commits | 142 | 45 |
+| pan4 | Script ms / task ms | 869 / 1,554 | 335 / 699 |
+| pan4 | TBT / longest task ms (whole run) | 107 / 122 | 111 / 121 |
+| pan4 | Heap MB after GC | 10.51 | 10.48 |
+| hover4 (160 enters, 4 per frame) | React commits | 137 | 43 |
+| hover4 | Script ms / task ms | 876 / 1,413 | 342 / 611 |
+| hover4 | TBT / longest task ms (whole run) | 98 / 117 | 105 / 119 |
+| hover4 | Heap MB after GC | 10.79 | 10.61 |
+| pan (40 moves, 1 per frame) | React commits | 42 | 42 |
+| pan | Script ms / task ms | 358 / 794 | 342 / 762 |
+| pan | TBT / longest task ms | 152 / 146 | 155 / 140 |
+| pan | Heap MB | 10.53 | 10.53 |
+| hover (40 enters, 1 per frame) | React commits | 40 | 40 |
+| hover | Script ms / task ms | 355 / 717 | 344 / 694 |
+| hover | TBT / longest task ms | 144 / 124 | 141 / 129 |
+| hover | Heap MB | 10.64 | 10.63 |
+| zoom (30 wheel events) | React commits | 31 | 31 |
+| zoom | Script ms / task ms | 242 / 602 | 246 / 631 |
+| zoom | TBT / longest task ms | 115 / 122 | 108 / 122 |
+| zoom | Heap MB | 10.50 | 10.51 |
+| select (10 clicks) | React commits | 27 | 27 |
+| select | Script ms / task ms | 108 / 249 | 116 / 273 |
+| select | TBT / longest task ms | 134 / 130 | 130 / 130 |
+| select | Heap MB | 10.56 | 10.58 |
+| Home | Script ms / task ms / commits | 11 / 17 / 1 | 1 / 8 / 1 |
+| Home | TBT / longest task ms / DOM / heap MB | 82 / 132 / 295 / 5.39 | 73 / 123 / 295 / 5.38 |
+
+In plain words: with more than one pointer event per frame the City commits about once per frame instead of once per event (pan 142 to 45, hover 137 to 43) and the script time falls to about 40 percent (pan 869 to 335 ms, hover 876 to 342 ms). With the 1 event per frame that the PR 10 scenarios send, nothing changes (42 and 40 commits), because there is nothing to merge; the drop shows only where a pointer sends faster than the screen draws, which a mouse, a trackpad and a pen on a 120 Hz or faster screen do. The commits are one per frame plus a few more (45 and 43 for 40 frames); what those extra ones are was not traced.
+
+The select cost, found and fixed. The first version of this change read 110 to 170 ms of script for 10 clicks. Cause: a click rendered the City twice, once for the pick and once for the hover still waiting for its frame (base batched them: 9 City renders for 10 clicks against 18 on the branch; the Tower memo was fine at 18 renders on both). Fix: `choosePath` flushes the waiting hover first, so the pick and the hover are one batch (9 renders again). After it select reads 108 to 116 ms, with 27 commits on both in every run.
+
+What is still worse, plainly. Select reads 8 ms more script and 24 ms more task (108 to 116, 249 to 273), inside the spread of the runs. The whole-run TBT of `pan4` and `hover4` reads 4 and 7 ms higher (107 to 111, 98 to 105) and the longest task is 1 and 2 ms apart; also inside the spread (about 15 ms, PR 10). Zoom task time reads 29 ms higher (602 to 631), not coalesced by this change and inside the spread. Pan and hover at one event per frame are 11 to 16 ms lower on the branch, which is also noise. Home had read one more commit and 5 ms more script in the earlier run; the final runs read 1 commit on both and equal heap, so that was noise (no City code runs on Home).
+
+Same pictures. `func.mjs` took screenshots of base and branch for a hover, a select, a search that dims ("pkg1/"), a rotate and the 2D view after the folding and the select fix; the PNG files are byte-identical.
+
+Authors count (fix 5, a correction): see the fix table; it was built in PR 3 with `limit` and `total` the gateway already has. On the tiny local lake (one repository, one author) Home asks `ListAuthors` twice for that repository, `limit=8` and the active count with `limit=1`, and each answer is 187 bytes; the saving against asking for every author is in the PR 3 section (209 KB of Home API on the demo lake).
+
+Tests: `ui/app` `node --test test/*.test.ts`: 849 tests, 849 pass, 0 fail (848 before, plus one for the 16 ms timer fallback). `test/frame.test.ts` covers: a burst applies once with the last value on the next frame; `flush` applies at once and leaves nothing for the frame; `cancel` drops it; a leave after an enter wins; the timer fallback. `tsc --noEmit` and `pnpm build` are clean. The City wiring is proven by the commit counts above and the identical screenshots.
+
+Not measured: a real mouse or touch device (the faster rates are sent from the page), a real phone, a repository above 1,200 files, the public demo.
+
+## Follow-up 2026-12-13: the query editor parses once per frame (PR 14)
+
+Found (M12, django, 390x844, 4x CPU, Fast 3G): typing in the query editor cost about a second of script and 81 React commits per burst, because `typed` ran `parseSql` and `setDesign` on every keystroke, and each one re-rendered the whole Query page.
+
+Changed: the editor's own text still updates at once (it is CodeMirror's document). The page hears of the text through the `perFrame`/`useFrame` helper from `frame.ts`, so the parse and the re-render happen at most once per frame, and the latest text wins. Run, the Run button and leaving the editor flush at once, so they always read the current text. `frame.ts` also lets go of the last value after it is applied or cancelled (City's hover frame held one detached SVG element until the next push).
+
+Measured on the built app, the same profile, median of 5 runs, one loop with base and branch interleaved (25 runs each):
+
+| scenario | script ms base / branch | task ms | commits | heap MB |
+|--|--|--|--|--|
+| query/type (30 ms per key) | 1052 / 527 | 2212 / 1697 | 81 / 20 | 32.1 / 25.2 |
+| query/burst (no delay between keys) | 1025 / 337 | 2130 / 1111 | 80 / 5 | 29.8 / 24.3 |
+| query/run | 526 / 306 | 1396 / 1158 | 36 / 13 | 21.0 / 23.6 |
+| home/scroll (no-change check) | 83 / 77 | 284 / 266 | 14 / 14 | 10.3 / 9.3 |
+| city/pan (no-change check) | 377 / 370 | 1092 / 1079 | 58 / 58 | 23.9 / 22.2 |
+
+Total blocking time and the longest task were 0 on both sides for the query scenarios.
+
+In plain words: at 4x CPU a frame takes longer than 30 ms, so even a steady typist has several keys share one frame, and the page parses once for them. Script time and commits roughly halve for typing and drop by two thirds or more for a burst.
+
+What got worse: the heap after query/run is 2.6 MB higher (23.6 against 21.0 MB). Between a key and the builder catching up there is up to one frame in which the builder and the answer show the text before it. Not measured: a fast phone with no CPU throttle, where a frame is 16 ms and fewer keys share one.
+
+A bug found and fixed before any push: in a burst, the editor's value-sync effect set the document back to the lagging `sql` prop, which scrambled the text. It now reads the latest text (`text.current`). Screenshots after a fixed query, base against branch, are visually identical.
+
+Void: an earlier reading ("no gain when typing", 81 commits on both sides) came from a build that still had that bug and from runs where two measure loops overlapped. A timer clock (a 100 ms trailing timer) was tried in code but not measured, so it is not shipped.
+
+## Follow-up 2026-12-13: the people and history lists windowed, the folder listing not (PR D)
+
+Asked: draw the long lists the way the probe and hit lists are (`useRowList`, `useBand`, `FilterBox` from `row-window.ts`): the people table, the history list and the folder listing. Found (django, 3,209 people, 390x844, 4x CPU, Fast 3G): each list at its end held 5,174 to 6,116 DOM nodes.
+
+Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The history list uses `useRowList` (the people table did in rounds 1 and 2; see round 3); the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
+
+Round 1 (band of 10 rows each side, step 5) cut the nodes but lost on CPU: in a fling of 600 px per step the band left its drawn rows on every step, so React committed 22 to 116 times against 2 to 17. Cause: the band was recomputed on every scroll frame and the overscan (10 rows, about 400 px) was less than one step. Fix in `useBand`: the band is held while the viewport stays inside it (no state change, no render), and when it leaves, the new band is a screen of rows each side (never under the old 10). Row keys are the commits' and people's own, so React reuses rows.
+
+Round 2, one loop, base and branch interleaved, median of 5. Fling: 30 steps of 600 px (people, tree) or 40 steps of 800 px (commits). Slow: 30 steps of 120 px, 100 ms apart, which reads like a person.
+
+| list, scenario | DOM nodes base / branch | script ms | task ms | React commits | heap MB |
+|--|--|--|--|--|--|
+| people, fling | 5610 / 2577 | 99 / 167 | 874 / 981 | 3 / 12 | 20.7 / 15.3 |
+| people, slow | 5610 / 2644 | 103 / 112 | 838 / 783 | 3 / 8 | 13.5 / 22.3 |
+| tree (tests/), fling | 6116 / 3729 | 11 / 82 | 664 / 801 | 3 / 15 | 14.2 / 16.3 |
+| tree (tests/), slow | 6116 / 3923 | 11 / 27 | 565 / 600 | 2 / 5 | 14.6 / 19.2 |
+| commits, fling | 5174 / 1842 | 431 / 474 | 1303 / 1420 | 16 / 63 | 18.2 / 10.5 |
+| commits, slow | 5174 / 1993 | 438 / 333 | 1247 / 981 | 16 / 24 | 18.3 / 14.0 |
+
+Decision. The folder listing loses on script and task in both scenarios (its rows cost 11 ms on base), so it is drawn whole again; the window code is removed from `views/code.tsx`. The history list wins the slow scroll clearly (script -24 percent, task -21 percent, nodes -62 percent, heap -4 MB) and costs +10 percent script and +9 percent task in the fling. The people table ties the slow scroll on script (112 against 103 ms, within run noise) and is 7 percent better on task, with 53 percent fewer nodes; in the fling it costs 68 ms more script and 107 ms more task. Both stay windowed because a person scrolls the slow way and the node count is the lasting gain; the fling cost remains and is stated in the PR.
+
+Found and fixed: a blank row with a span of 4 columns in the people table added a phantom column on a phone, which halved the Person column; the span is now 3.
+
+Round 3 (supersedes the people decision above). Cause found with a CPU profile of the people fling (sampling at 200 us, 4x CPU): on base the scroll costs 3 ms of script; on the round 2 branch it cost 100 ms, of which `getBoundingClientRect` was 55 ms self time. `useRowList`'s measuring effect read the height of every drawn row after every render, a forced layout per render. Fix in `useRowList`: a row's height is read once, when its row first enters the band (a cache by row index, cleared when the list's length or the window's width changes), and the effect runs when the band moves, not on every render; nothing reads layout in the scroll handler. After the fix `getBoundingClientRect` is 10 ms in the same profile; what remains is React and the browser's layout and style for the rows the scroll creates (layout 72 ms and style 32 ms against 0 on base, where all 300 rows were drawn at load).
+
+Heap. The round 2 slow-scroll heap (13.5 against 22.3 MB) was not retained memory. `Performance.getMetrics` `JSHeapUsedSize` counts garbage not yet collected, and a windowed list allocates more short-lived row objects as it moves. After a forced GC (`HeapProfiler.collectGarbage`, now taken in `measure.mjs` as `heapGC`) the branch holds less than base: people slow 12.0 base against 10.1 branch, three runs before the final loop 12, 11.5, 12 against 10.1, 10, 10. No heap snapshot diff was needed to name an owner: nothing grows. Heap in the table below is the one after GC.
+
+One loop, five runs each, base and branch interleaved, 390x844, 4x CPU, Fast 3G for the load, django for people and commits, a faked 500-probe answer for the Debugger lists (as in PR 8 and PR 9). Median. Each cell is base / branch. The people rows describe the window variant that was dropped: what ships draws the people table whole, as main does (main already slices people to 300 rows), so its numbers are main's.
+
+| list, scenario | DOM nodes | script ms | task ms | React commits | heap MB after GC |
+|--|--|--|--|--|--|
+| people, fling (dropped window variant) | 5610 / 2578 | 96 / 152 | 858 / 926 | 3 / 12 | 11.8 / 10.0 |
+| people, slow (dropped window variant) | 5610 / 2645 | 92 / 103 | 803 / 730 | 3 / 9 | 12.0 / 10.1 |
+| commits, fling | 5174 / 1843 | 426 / 401 | 1283 / 1248 | 16 / 45 | 11.1 / 8.4 |
+| commits, slow | 5174 / 1994 | 447 / 318 | 1254 / 979 | 16 / 25 | 11.0 / 8.5 |
+| probe list (500), fling | 804 / 939 | 343 / 250 | 1343 / 1038 | 101 / 46 | 7.0 / 7.1 |
+| probe list (500), slow | 804 / 939 | 235 / 173 | 963 / 744 | 68 / 34 | 7.1 / 7.1 |
+| hit list (500), fling | 586 / 657 | 115 / 77 | 364 / 266 | 35 / 15 | 5.8 / 5.9 |
+| hit list (500), slow | 665 / 841 | 83 / 19 | 245 / 90 | 31 / 3 | 5.8 / 5.8 |
+
+Decision. Kept only where it wins or ties on script, task and heap: the history list (wins everywhere, nodes -64 and -61 percent), and the probe and hit lists, which the shared `useBand` change also reaches: script and task fall (the held band halves the React commits), heap ties, and the drawn nodes rise by 17 percent (probes) and 11 to 26 percent (hits) because the band is now a screen of rows each side, not 10 rows. The people table loses the fling on script (152 against 96 ms) and task (926 against 858 ms) even with the fix: the window moves the cost of drawing 300 rows from load to the scroll, and a fling touches them all. Its window is dropped (all rows drawn, as on main) and the filter box stays: it is the feature, and it works over the whole list. `useRowList` stays for the history, probe and hit lists; no parameter was needed to keep the old tuning for the probe and hit lists, since they did not regress on time.
+
+Screenshots at the top of the people, history, probe and hit lists, base against branch, are byte-identical (390x844).
+
+Not measured: a fast phone with no throttle, touch scrolling.
+
+Round 4 (review of the head 075e0b88). Changed, none of it on the scroll path, so no new measurement: the band, the cache and the draw are as measured in round 3.
+
+- Resize. `useBand`'s measure returned early while the viewport stayed inside the held band, and `useRowList`'s effect ran only when the band moved, so a narrower window (rows wrap, every height changes) never cleared the height cache. The resize handler now drops the held band, and the hook keeps the width in a state (once a frame) that is a dependency of the measuring effect. The cache and hold logic are pure functions now (`holdsBand`, `newHeights`, `syncHeights`, `noteHeight`, `meanHeight`), tested in `test/lists-window.test.ts`: held inside the band, drawn anew on leaving, cleared on a change of length or width.
+- Heights are kept by row key (`data-k`, the commit id in the history; the index elsewhere), and an entry noted again with a height more than 1 px different replaces the old one. A row is still read only when it first enters, so a late change (a font that loads, a wrap) is corrected at the next resize or length change, not at once.
+- History. The list has the filter box (past 60 commits: subject, author or id, over every loaded commit), rows carry `aria-setsize` and `aria-posinset` when rows are left out, and a row that takes focus stays drawn when the band moves away (the focused row is the lit row). The browser's find in page still sees only the drawn commits; the box is the way to search all.
+- The filter. It follows once a frame (`useTyped` in `row-list.tsx`: the box shows each key at once, the list of up to 3,209 rows refilters once per frame), and the one matcher (`rowsMatching`) compares by `nameKey`, as the people merge does: "jose" finds "José". The probe and hit lists use the same hook and matcher.
+- The proof table above: the people rows are the dropped variant; the shipped people table is main's.
+- Not done: a builder change in `query.tsx` that sets the text to what the page already holds while the editor holds other, not yet heard text writes the same `value`, so the editor's sync effect does not run. It needs a key frame between two builder changes; noted, not tested.
+
+## Follow-up 2026-12-13: people with a limit (PR 13), not built
+
+Asked: pass a limit to `usePeople` where only the top N and the totals are shown, so the 586 KB of authors on go stop gating the board (M12). Found: there is no such place. Every caller shows a count of merged people, and `mergePeople` runs in the browser over the whole list.
+
+Callers of `usePeople` (lenses.tsx at fc775583) and what each needs:
+
+| Caller | Shows | Needs |
+|--|--|--|
+| Overview KPI (`ppl`) | the number of people, and the table's "N people" | the merged count, every person |
+| Overview delta (`pCur`, `pPrev`) | only the two merged counts, as a change | the merged count for two windows |
+| Overview People table | the first PEOPLE_ROWS rows | the merged top rows and the merged count |
+| OverviewSide (inspector, shown beside the City) | six people, and "N in all" | the merged count, so every person |
+| People (`max` 8, the City's file panel uses 4) | the top `max` and "and N more" | the merged count |
+
+Measured with the answer of each repository (the server's `total` against the people left after `mergePeople`, and the first six commit counts of the full list against the first six of a call with `limit` 6):
+
+| repo | rows = total | merged | top 6 full | top 6 with limit |
+|--|--|--|--|--|
+| flask | 872 | 835 | 977, 827, 133, 88, 62, 60 | 975, 827, 133, 88, 62, 60 |
+| redis | 999 | 927 | 5831, 564, 496, 359, 210, 207 | 5831, 557, 496, 359, 206, 184 |
+| django | 3,498 | 3,209 | 3453, 2776, 1872, 1730, 1702, 1699 | 3446, 2776, 1872, 1730, 1702, 1698 |
+| go | 3,016 | 2,825 | 7529, 4663, 2993, 2881, 2422, 2166 | 7527, 4612, 2993, 2881, 2403, 2065 |
+
+In plain words: a limit would show go as 3,016 people where the page shows 2,825 now, and some top commit counts would be lower, because a person who committed under two names or addresses is two rows on the server and one after the merge, and the second row falls outside the limit. That changes what a person sees, so the change was not made. `readPeople` (Home) already lives with this: it shows the server's total and unmerged rows, and merges across repositories only.
+
+What would make it safe: the server merging (one person per email and name, the same rule as `mergePeople`) and answering the merged total, so the top N and the count are right in one small call; PR 1625 (`active` beside `total`) is the neighbouring change on the same call. Until then the Overview and its inspector keep the full list. Nothing was built or measured here; no code changed.

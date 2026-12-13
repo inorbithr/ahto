@@ -67,6 +67,38 @@ service P2PService {
       body: "*"
     };
   }
+  // Sends a join request from this node, the joiner, to the admin the invite names, the way a
+  // phone does: it runs the join protocol (Node.Announce) with the invite, a name and a
+  // device kind, and answers the six digits the joiner and the admin compare. The admin sees
+  // the request in ListJoinRequests and WatchJoinRequests with the same compare_code and
+  // device_kind. It admits nothing: the admin's AdmitMember does. Call JoinNetwork first; the
+  // network must be running on this node. GetJoinStatus then tells whether the admin admitted
+  // or declined. The invite is not stored or logged. Errors: INVALID_ARGUMENT for an empty
+  // network, invite or name, a name or device kind that is not valid, or reason invite_unknown,
+  // invite_expired or invite_revoked; ALREADY_EXISTS, reason already_member, for a node the log
+  // names already; FAILED_PRECONDITION, reason network_not_running with metadata
+  // restart_required, for a network JoinNetwork saved and the gateway has not started (restart
+  // it, then call again); UNAVAILABLE, reason admin_unreachable, when no admin in the invite
+  // answered; RESOURCE_EXHAUSTED, reason join_rate_limited or join_requests_full, when the admin
+  // refuses more.
+  rpc AnnounceJoin(AnnounceJoinRequest) returns (AnnounceJoinResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/join:announce"
+      body: "*"
+    };
+  }
+  // Tells a joining node where its join request stands: pending, admitted (this node's log
+  // names it), declined (the admin's log revoked it) or expired (the admin no longer lists it
+  // and the invite ended). While pending it asks the admin, at most once per 10 seconds; the
+  // answer in between is the last one, with `checked`. Errors: INVALID_ARGUMENT for an empty
+  // network; NOT_FOUND for a network this node does not run.
+  rpc GetJoinStatus(GetJoinStatusRequest) returns (GetJoinStatusResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/p2p/networks/{network}/join-status"};
+  }
   // Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
   // with the CA key on this node: it adds the entry (or changes the member), and for a
   // network with a pre-shared key, given the joiner's grant_key, seals the key to that node
@@ -268,6 +300,10 @@ message Network {
   // restart of the gateway. Its peer ID is read from the key file, its counts are 0. False
   // for a running network.
   bool restart_required = 11;
+  // Whether this node is a live member in the log (GetSelfResponse.is_member). False for a network no node runs.
+  bool is_member = 12;
+  // Whether this node holds the network's CA key (GetSelfResponse.holds_ca_key). Read from the key file for a network no node runs.
+  bool holds_ca_key = 13;
 }
 
 // Share is one entry of a network's share list.
@@ -307,6 +343,11 @@ message GetSelfResponse {
   // Whether every address in addrs is private, loopback or link-local, so a peer outside
   // this node's network cannot dial it. Set announce to an address they can reach.
   bool private_only = 10;
+  // Whether this node is a live member in the network's membership log: admitted, not
+  // revoked, not expired. False for a founder that no entry names, and for a node waiting to be admitted.
+  bool is_member = 11;
+  // Whether this node holds the network's CA key, so it founds the network and serves join.
+  bool holds_ca_key = 12;
 }
 
 // Bootstrap is one bootstrap peer of a network.
@@ -638,6 +679,8 @@ enum DeviceKind {
   DEVICE_KIND_TABLET = 2;
   DEVICE_KIND_LAPTOP = 3;
   DEVICE_KIND_SERVER = 4;
+  // A computer whose kind is not told further: a desktop client joining by AnnounceJoin.
+  DEVICE_KIND_COMPUTER = 5;
 }
 
 // JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
@@ -662,6 +705,61 @@ message JoinRequest {
   string signing_key = 8;
   // The first 32 hex characters of SHA-256 of the key bytes. Empty without a key.
   string key_id = 9;
+}
+
+// AnnounceJoinRequest is the input of AnnounceJoin. It holds secrets.
+message AnnounceJoinRequest {
+  // The network id, as JoinNetwork returned it.
+  string network = 1;
+  // The invite JoinNetwork took.
+  string invite = 2;
+  // The name the admin sees: at most 64 bytes of NFC text with no control character.
+  string name = 3;
+  // What this device is. Required; a desktop client sends DEVICE_KIND_COMPUTER.
+  DeviceKind device_kind = 4;
+}
+
+// AnnounceJoinResponse is the output of AnnounceJoin.
+message AnnounceJoinResponse {
+  // The six digits to compare with the admin's request.
+  string compare_code = 1;
+  // The peer ID of the admin that took the request.
+  string admin_peer_id = 2;
+}
+
+// JoinState is where a join request stands.
+enum JoinState {
+  JOIN_STATE_UNSPECIFIED = 0;
+  // Announced, and the admin lists it, or could not be asked now.
+  JOIN_STATE_PENDING = 1;
+  // This node's log names it as a live member.
+  JOIN_STATE_ADMITTED = 2;
+  // The admin's log names it revoked: the admin turned it down. The admin cannot tell a
+  // decline from an older revoke or expiry of the same peer, so a formerly revoked or
+  // expired member that announces again reads declined at once.
+  JOIN_STATE_DECLINED = 3;
+  // The admin no longer lists it and the invite is over.
+  JOIN_STATE_EXPIRED = 4;
+}
+
+// GetJoinStatusRequest is the input of GetJoinStatus.
+message GetJoinStatusRequest {
+  // The network id.
+  string network = 1;
+}
+
+// GetJoinStatusResponse is the output of GetJoinStatus.
+message GetJoinStatusResponse {
+  // Unspecified when this node has sent no request.
+  JoinState state = 1;
+  // The six digits of the last request.
+  string compare_code = 2;
+  // The admin the request went to.
+  string admin_peer_id = 3;
+  // When the request was sent.
+  google.protobuf.Timestamp announced = 4;
+  // When the admin was last asked, unset when it was not.
+  google.protobuf.Timestamp checked = 5;
 }
 
 // ListJoinRequestsRequest is the input of ListJoinRequests.

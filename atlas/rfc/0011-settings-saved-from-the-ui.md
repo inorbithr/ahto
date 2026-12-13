@@ -167,6 +167,9 @@ Found (code and deploy files read 2026-12-09):
   the calls in flight (`Server.Shutdown`, then `Close` after `shutdownTimeout`), the deferred
   closes shut the lake, the stores and the peer node, and the restart record is stopped clean
   (`cli/settings.go`, `src/protocol/server.go`).
+- Every end of `ahto serve` logs its cause (signal, exit code, panic with stack; ADR 0068, study 0102),
+  so a restart that a supervisor performs after an unexplained exit is distinguishable from the
+  re-exec this RFC adds, which logs `restart asked for` first.
 - `UpdateSettings` writes the saved file atomically before it answers, so a restart after
   a save loses nothing.
 

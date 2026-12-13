@@ -75,6 +75,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	if err != nil {
 		return nil, err
 	}
+	ly.Gate(nd.Allowed) // a revoked voter in its notice window gets no answer (RFC 0051)
 	conf := raft.DefaultConfig()
 	conf.LocalID = raft.ServerID(nd.ID().String())
 	conf.LogOutput = io.Discard

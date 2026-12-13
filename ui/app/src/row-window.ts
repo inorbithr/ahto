@@ -2,8 +2,9 @@
 // screen shows, a few more each side, are drawn; spacers of the rows' height stand for the rest, so the scroll bar
 // and the scroll position are those of the whole list. The file page draws its lines this way (views/code-file.tsx);
 // the Debugger's probe list does too. The arithmetic is file-windows.ts's `bandOf` and `rowRuns`.
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
 import { bandOf, rowRuns } from "./file-windows.ts";
+import { perFrame } from "./frame.ts";
 
 /** A list of this many rows or fewer is drawn whole: a window saves nothing there, and the page stays as it was. */
 export const FLAT = 60;
@@ -53,6 +54,38 @@ export function rowKey(
 export const pageOf = (px: number, row: number) =>
   Math.max(1, Math.floor(px / Math.max(1, row)) - 1);
 
+/** Whether the rows `first`..`last` on screen are inside the drawn band `held` (from 1), so nothing need change: no
+ *  state, no render. Leaving it draws a new band; the first row of the list counts as inside from above. */
+export const holdsBand = (held: { from: number; to: number } | null, first: number, last: number) =>
+  !!held && (first >= held.from || held.from === 1) && last <= held.to;
+
+/** The heights of the rows seen, by row key, and their sum: the mean stands for the rows not drawn. Cleared when the
+ *  list or the width changes (a wrap changes every height). */
+export type Heights = { n: number; w: number; at: Map<string, number>; sum: number };
+export const newHeights = (): Heights => ({ n: -1, w: 0, at: new Map(), sum: 0 });
+
+/** Forget every height when the row count or the width differs from the last call; true when it did. */
+export function syncHeights(h: Heights, n: number, w: number): boolean {
+  if (h.n === n && h.w === w) return false;
+  h.n = n;
+  h.w = w;
+  h.at.clear();
+  h.sum = 0;
+  return true;
+}
+
+/** Note a row's height. A key not seen is added; one seen is kept unless the new height differs by more than 1 px (a
+ *  font that loaded, a line that wrapped, a row measured while hidden as 0), then it is replaced. */
+export function noteHeight(h: Heights, key: string, px: number): void {
+  const old = h.at.get(key);
+  if (old !== undefined && Math.abs(old - px) <= 1) return;
+  h.sum += px - (old ?? 0);
+  h.at.set(key, px);
+}
+
+/** The mean height of the rows noted, or 0 when none is. */
+export const meanHeight = (h: Heights) => (h.at.size ? h.sum / h.at.size : 0);
+
 /**
  * The band of rows (from 1) to draw while the scroll holds the rows of `target` on screen. `box` is any element in
  * the list: its nearest scrolling ancestor (or the page) is the one watched. `row` is a row's height in px.
@@ -72,20 +105,20 @@ export function useBand(o: {
   const { box, target, row, enabled, band = 200, step = 100 } = o;
   const above = useRef(o.above);
   above.current = o.above;
+  const held = useRef<{ from: number; to: number } | null>(null);
   const [b, setB] = useState(() =>
     bandOf(o.first ?? 1, (o.first ?? 1) + 60, Infinity, band, step),
   );
   useEffect(() => {
     if (!enabled) return;
+    held.current = null;
     const sc = scrollerOf(box.current) ?? document.scrollingElement;
     if (!sc) return;
     const edge: HTMLElement | Window =
       sc === document.scrollingElement ? window : (sc as HTMLElement);
     const top = () =>
       sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top;
-    let raf = 0;
     const measure = () => {
-      raf = 0;
       if (!target.current) return;
       const at =
         target.current.getBoundingClientRect().top - top() + sc.scrollTop;
@@ -94,23 +127,28 @@ export function useBand(o: {
       const first = above.current
         ? Math.floor((y - above.current(guess)) / row) + 1
         : guess;
-      const n = bandOf(
-        first,
-        first + Math.ceil(sc.clientHeight / row),
-        Infinity,
-        band,
-        step,
-      );
+      const last = first + Math.ceil(sc.clientHeight / row);
+      // Inside the drawn band nothing changes: no state, no render. Leaving it draws a new band with about a
+      // screen of rows each side, so a fling re-renders once per screen of rows, not once per step.
+      if (holdsBand(held.current, first, last)) return;
+      const n = bandOf(first, last, Infinity, Math.max(band, last - first), step);
+      held.current = n;
       setB((p) => (p.from === n.from && p.to === n.to ? p : n));
     };
-    const moved = () => (raf ||= requestAnimationFrame(measure));
+    const frame = perFrame<void>(measure);
+    const moved = () => frame.push();
+    // A resize can change every row's height, and the band's size in rows: draw a band anew, even from inside the held one.
+    const resized = () => {
+      held.current = null;
+      frame.push();
+    };
     edge.addEventListener("scroll", moved, { passive: true });
-    addEventListener("resize", moved);
+    addEventListener("resize", resized);
     measure();
     return () => {
-      cancelAnimationFrame(raf);
+      frame.cancel();
       edge.removeEventListener("scroll", moved);
-      removeEventListener("resize", moved);
+      removeEventListener("resize", resized);
     };
   }, [enabled, row, band, step]);
   return b;
@@ -132,17 +170,30 @@ export const ariaRowCount = (n: number) => (n > FLAT ? n + 1 : undefined);
 export const ariaRowIndex = (i: number, n: number) => (n > FLAT ? i + 2 : undefined);
 
 /**
- * The state of a table of `n` rows drawn as a window (the probe list, the hit list): the band, the runs to draw, the
+ * The state of a table or list of `n` rows drawn as a window (the probe list, the hit list and the history; the people table and the folder
+ * listing were measured and stay whole; `body` goes on the <tbody>, <ol> or <ul>, and the rows are its direct children): the band, the runs to draw, the
  * lit row (the one tab stop, a roving tabindex) and the keys that move it over all `n` rows. `row` is a row's height
  * in px until the drawn rows are measured; `shownAt` is the open or picked row (0 is the first, -1 for none), kept
- * drawn. Put `body` on the <tbody>, rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
+ * drawn. Rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
  */
-export function useRowList(o: { n: number; row: number; shownAt: number; above?: (first: number, body: HTMLElement | null) => number }) {
+export function useRowList<E extends HTMLElement = HTMLTableSectionElement>(o: { n: number; row: number; shownAt: number; above?: (first: number, body: HTMLElement | null) => number }) {
   const { n, shownAt } = o;
   const windowed = n > FLAT;
-  const body = useRef<HTMLTableSectionElement>(null);
+  const body = useRef<E>(null);
   const [px, setPx] = useState(o.row);
   const [active, setActive] = useState(0);
+  // The width, so a resize that leaves the band where it is still reads the heights anew (the effect below).
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    if (!windowed) return;
+    const f = perFrame<void>(() => setWidth(window.innerWidth));
+    const on = () => f.push();
+    addEventListener("resize", on);
+    return () => {
+      f.cancel();
+      removeEventListener("resize", on);
+    };
+  }, [windowed]);
   const lit = Math.max(0, Math.min(active, n - 1));
   const band = useBand({
     box: body,
@@ -159,20 +210,33 @@ export function useRowList(o: { n: number; row: number; shownAt: number; above?:
   useEffect(() => {
     if (!focusing.current) return;
     focusing.current = false;
-    body.current?.querySelector<HTMLElement>(`tr[data-i="${lit}"]`)?.focus();
+    body.current?.querySelector<HTMLElement>(`[data-i="${lit}"]`)?.focus();
   }, [lit]);
-  // The drawn rows' mean height stands for the rest, so the spacers and the scroll bar follow the real rows.
+  // The mean height of the rows seen stands for the rest, so the spacers and the scroll bar follow the real rows. A
+  // row's height is read once, when it first enters the band (a cache by row index, kept while the list and the
+  // width stay as they are): the effect runs when the band moves, not on every render, and reads no layout in the
+  // scroll handler. Reading every drawn row on every render cost a forced layout per scroll step (study 0073, round 3).
+  const heights = useRef(newHeights());
   useEffect(() => {
     if (!windowed || !body.current) return;
-    const trs = body.current.querySelectorAll<HTMLElement>("tr[data-i]");
-    if (!trs.length) return;
-    let sum = 0;
-    trs.forEach((t) => (sum += t.getBoundingClientRect().height));
-    const mean = sum / trs.length;
+    const h = heights.current;
+    syncHeights(h, n, width);
+    body.current.querySelectorAll<HTMLElement>(":scope > [data-i]").forEach((t) => {
+      const k = t.dataset.k ?? t.dataset.i!;
+      if (h.at.has(k)) return;
+      noteHeight(h, k, t.getBoundingClientRect().height);
+    });
+    const mean = meanHeight(h);
     if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);
-  });
+  }, [windowed, n, width, band.from, band.to]);
+  // A row that takes focus stays drawn when the band moves away: it is the lit row (a list with no keys of its own, the
+  // history, has links in its rows and no tab stop on them).
+  const focusIn = (e: FocusEvent<HTMLElement>) => {
+    const i = (e.target as HTMLElement).closest<HTMLElement>("[data-i]")?.dataset.i;
+    if (i !== undefined) setActive(Number(i));
+  };
   /** A row's key handler: Enter and Space call `activate`, the movement keys light another row. */
-  const keys = (e: KeyboardEvent<HTMLTableRowElement>, i: number, activate: () => void) => {
+  const keys = (e: KeyboardEvent<HTMLElement>, i: number, activate: () => void) => {
     if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -185,5 +249,5 @@ export function useRowList(o: { n: number; row: number; shownAt: number; above?:
     focusing.current = true;
     setActive(to);
   };
-  return { body, windowed, px, lit, setActive, runs, keys };
+  return { body, windowed, px, lit, setActive, runs, keys, focusIn };
 }

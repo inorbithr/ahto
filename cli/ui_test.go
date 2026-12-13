@@ -77,7 +77,7 @@ func TestOpenLink(t *testing.T) {
 		orig := os.Stdout
 		os.Stdout = w
 		defer func() { os.Stdout = orig }()
-		if stdoutIsTerminal() || canOpenBrowser() {
+		if stdoutTTY() || canOpenBrowser() {
 			t.Error("a pipe counted as a terminal")
 		}
 	})
