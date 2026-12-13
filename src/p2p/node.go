@@ -186,7 +186,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	rm, err := rcmgr.NewResourceManager(limits, rcmgr.WithLimitPerSubnet(
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 32, ConnCount: s.Limits.MaxConnsPerIP}},
 		[]rcmgr.ConnLimitPerSubnet{{PrefixLength: 56, ConnCount: s.Limits.MaxConnsPerIP}},
-	))
+	), rcmgr.WithConnRateLimiters(connRateLimiter(n.Bootstrap)))
 	if err != nil {
 		return nil, fmt.Errorf("p2p: resource manager: %w", err)
 	}
