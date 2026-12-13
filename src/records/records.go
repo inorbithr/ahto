@@ -24,6 +24,10 @@ type Table struct {
 	Header []string
 	Rows   [][]string
 	Cells  []string // the rows' backing array when built with Add
+	// HeaderStyle, when set, wraps each header cell after the columns are padded, so a
+	// terminal can show the header dim without the escape codes changing the alignment.
+	// nil prints the header as it is.
+	HeaderStyle func(string) string
 }
 
 // NewTable returns a table for about n rows of header's columns, whose rows Add puts in
@@ -68,7 +72,19 @@ func WriteTable(w io.Writer, t Table) error {
 		}
 		_ = bw.WriteByte('\n')
 	}
-	write(t.Header)
+	if t.HeaderStyle == nil {
+		write(t.Header)
+	} else { // a terminal's header: styled cells, padded by their plain width
+		for i, c := range t.Header {
+			_, _ = bw.WriteString(t.HeaderStyle(c))
+			if i < len(t.Header)-1 {
+				for n := widths[i] + 2 - utf8.RuneCountInString(c); n > 0; n-- {
+					_ = bw.WriteByte(' ')
+				}
+			}
+		}
+		_ = bw.WriteByte('\n')
+	}
 	for _, row := range t.Rows {
 		write(row)
 	}

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
+
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // Mode is how a Renderer writes.
@@ -69,4 +72,24 @@ func Terminal(w io.Writer) *os.File {
 		return nil
 	}
 	return f
+}
+
+// takesEscapes is the one decision whether a terminal file may be drawn on with escape
+// codes: it must be a terminal (f not nil) and, where the platform asks for it (a Windows
+// console), virtual terminal processing must switch on. When it does not, the renderer
+// stays Plain. enable is enableVT in a program and a stub in a test.
+func takesEscapes(f *os.File, enable func(*os.File) bool) bool {
+	return f != nil && enable(f)
+}
+
+// Clean is s safe to print on one terminal line: control characters (an escape sequence
+// that moves the cursor or sets the title), bidirectional overrides and bytes that are not
+// UTF-8 are dropped, and a newline or tab becomes a space. Text that comes from outside the
+// program (a version string, a path, a check's message) goes through it before it is painted.
+func Clean(s string) string {
+	s = words.Printable(s)
+	if strings.ContainsAny(s, "\n\t") {
+		s = strings.NewReplacer("\n", " ", "\t", " ").Replace(s)
+	}
+	return s
 }
