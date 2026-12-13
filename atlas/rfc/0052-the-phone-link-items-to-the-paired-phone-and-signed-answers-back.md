@@ -615,151 +615,291 @@ Mac (3), the first frame is the rendered screen (4), the hops that see terminal 
 (5), times are Unix milliseconds as in the rest of RFC 0052 (6), and Term reuses its existing
 per-tab share state, read-only only (7).
 
-### Who publishes and who receives
+**Security read of draft 1 (2026-12-13, head 68bc7f75): 2 must-fix, 10 notes, all taken here.**
+Must-fix 1 (the publisher model against the built `WatchLink`) is "One publisher per network"
+below; must-fix 2 (the key control of the terminal stream) is "The terminal stream's controls".
+The notes are taken where their subject is, and the open questions are listed at the end with a
+recommendation each.
 
-- **The publisher** is one `WatchLink` stream: the caller the gateway verified (the person, or the
-  person a `phone.link` credential was issued for) plus the stream's `install_id`. One person can
-  run Term on two Macs; each is its own publisher, and one never overwrites the other's tables.
-- **The receivers** are only that person's own phones: the peer ids that publisher listed in
-  `PublishItems.paired_peers` (the same list that already gates item lines and details, above).
-  A member that is not on it, such as a second person's phone on the same network, gets no agents
-  row, no shared list and no terminal frame, and its `TerminalOpen` is answered `UNSHARED`.
-- **Tables die with Term.** When a publisher's `WatchLink` stream ends (Term quits, crashes or
-  turns Phone Link off), the gateway at once clears that publisher's agents and shares, sends each
-  of its phones an empty `AgentsUpdate` and an empty `PhoneTerminals`, ends every open terminal
-  stream with `end = STOPPED`, and refuses `TerminalOpen` until that publisher publishes again. A
-  gateway restart clears everything the same way.
+### One publisher per network (v1)
+
+- **The publisher** is the one app whose `WatchLink` stream is open on that network. This is the
+  rule already built: one app watches at a time, and a second `WatchLink` call takes over and ends
+  the first with `ABORTED`. The agents table, the shared list and every terminal stream belong to
+  that one stream. A takeover counts as the end of the first publisher (below) before the second
+  publishes anything. Two Macs of one person running Term at once therefore do not both publish
+  in v1; the second one to open Phone Link takes over. Several publishers per network (keyed by
+  `install_id`) is open question 4; it would be the first sub-change of step 8, with its own test.
+- **The receivers** are only the phones on that publisher's `PublishItems.paired_peers` list (the
+  list that already gates item lines and details, above). The gate is that pin, not the member's
+  role: a member that is not on the list, such as a second person's phone on the same network, or
+  any other `client`, gets no agents row, no shared list and no terminal frame, and its
+  `TerminalOpen` is answered `UNSHARED`.
+- **Tables die with the publisher.** When the publisher's `WatchLink` stream ends (Term quits,
+  crashes, turns Phone Link off, or another app takes over), the gateway at once clears the agents
+  table and the shared list, sends each paired phone an empty `AgentsUpdate` and an empty
+  `PhoneTerminals`, ends every open terminal stream with `end = STOPPED`, and refuses
+  `TerminalOpen` until a publisher publishes again. A gateway restart clears everything the same
+  way.
+- **No one else sees them.** A network admin, the gateway's owner or another member has no call
+  that lists another person's agents or terminals. The audit rows below hold ids only, never a name,
+  a project, a title or content.
+
+Every new request carries `network` (field 1, like every request of `PhoneLinkService`), needs
+`NEED_PHONE_LINK` like the other methods, and is refused `FAILED_PRECONDITION` without an open
+`WatchLink` stream on that network from the same caller.
 
 ### Agents
 
-Hop 1 (Term to gateway, loopback), one new method on `PhoneLinkService`:
+Hop 1 (Term to gateway, loopback):
 
 ```proto
-// Replaces this publisher's agents table with the snapshot and sends it to the publisher's
-// paired phones only (see "Who publishes and who receives").
-rpc PublishAgents(PublishAgentsRequest) returns (PublishAgentsResponse);
+// Replaces the agents table with the snapshot and sends it to the paired phones only.
+rpc PublishAgents(PublishAgentsRequest) returns (PublishAgentsResponse) {
+  option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+  option (google.api.http) = {post: "/v1/phone/networks/{network}/agents" body: "*"};
+}
 
-message PublishAgentsRequest { repeated PhoneAgent agents = 1; }  // at most 256
+message PublishAgentsRequest {
+  string network = 1;
+  repeated PhoneAgent agents = 2;  // at most 256
+}
 message PublishAgentsResponse {}
 
 message PhoneAgent {
   string id = 1;              // Term's tab id, stable while the tab lives
   string name = 2;            // at most 40 characters
-  string machine = 3;         // the member name it runs on, at most 40
+  string machine = 3;         // display only, at most 40; never used to route or authorise
   string project = 4;         // a display name, at most 60; never a full path
-  AgentState state = 5;       // WORKING, IDLE, HELD, ASKING
+  AgentState state = 5;
   int64 since_ms = 6;         // Unix milliseconds, as every time in RFC 0052
   string terminal_id = 7;     // set only when the tab is shared (below); empty otherwise
+  string harness = 8;         // opaque, at most 40 ("claude", "codex", a custom one)
+  string model = 9;           // opaque, at most 60
+}
+
+enum AgentState {
+  AGENT_STATE_UNSPECIFIED = 0;  // refused on publish
+  AGENT_STATE_WORKING = 1;
+  AGENT_STATE_IDLE = 2;
+  AGENT_STATE_HELD = 3;
+  AGENT_STATE_ASKING = 4;
 }
 ```
 
-`PublishAgents` needs an open `WatchLink` stream from the same caller and install id; without
-one it is refused `FAILED_PRECONDITION`, so no table outlives its publisher.
+`harness` and `model` are strings the phone shows and never branches on; no code path on the
+gateway or the phone depends on a vendor.
 
 Hop 2 (gateway to phone): `PhoneFrame` gains `AgentsUpdate agents = 8` (`repeated PhoneAgent`,
-always the whole snapshot of one publisher, with that publisher's Mac peer id). It is sent on
-connect after `hello` and again on every `PublishAgents`. There are no per-agent deltas: a table
-of at most 256 rows of about 150 bytes each is under 40 KiB, well inside the 128 KiB frame. Term
-publishes when a state changes, coalesced to at most one snapshot a second.
+always the whole snapshot, with the publisher's Mac peer id). It is sent on connect after `hello`
+and again on every `PublishAgents`. There are no per-agent deltas: 256 rows of about 200 bytes are
+about 50 KiB, inside the 128 KiB frame. Term publishes when a state changes, coalesced to at most
+one snapshot a second.
+
+**Agents are off by default.** The agents list reveals names and projects, so Term publishes it
+only when the person turns on "Show agents on my phone" (a Term setting, off by default, beside
+Phone Link). Off: Term does not call `PublishAgents`, and the phone's tab says agents are not
+shared. `name` and `project` follow the masking rule of item lines (above): at most their length,
+control and bidirectional characters removed, never a path.
 
 ### Shared terminals, read-only
 
-Term owns the share state: its existing per-tab share switch, shown on the tab; there is no
-second switch. The gateway only forwards, and it forwards nothing for a terminal Term has not
-shared.
+Term owns the share state: its existing per-tab share switch, shown on the tab; there is no second
+switch. Shares are off by default, per tab, and end by themselves after one hour unless the person
+renews them on the Mac (open question 1). The gateway only forwards, and forwards nothing for a
+terminal Term has not shared.
 
 ```proto
-// Hop 1: Term says which tabs are shared now (the whole list; an empty list ends every share).
-// Needs an open WatchLink stream from the same publisher, like PublishAgents.
-rpc PublishShares(PublishSharesRequest) returns (PublishSharesResponse);
-message PublishSharesRequest { repeated PhoneTerminal terminals = 1; }  // at most 32
-message PhoneTerminal { string terminal_id = 1; string title = 2; string agent_id = 3; }
+// Hop 1: which tabs are shared now (the whole list; an empty list ends every share).
+rpc PublishShares(PublishSharesRequest) returns (PublishSharesResponse) {
+  option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+  option (google.api.http) = {post: "/v1/phone/networks/{network}/shares" body: "*"};
+}
+message PublishSharesRequest {
+  string network = 1;
+  repeated PhoneTerminal terminals = 2;  // at most 32
+}
+message PhoneTerminal { string terminal_id = 1; string title = 2; string agent_id = 3; int64 expires_ms = 4; }
 
-// Hop 1: Term streams one shared terminal's output to the gateway after TerminalRequested.
-rpc StreamTerminal(stream TerminalFrame) returns (StreamTerminalResponse);
+// Hop 1: one batch of a shared terminal's output (Term batches every 100 ms), for one request.
+// A unary call, so it has a REST path like every other method; the answer carries the flow control.
+rpc PushTerminalFrame(PushTerminalFrameRequest) returns (PushTerminalFrameResponse) {
+  option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+  option (google.api.http) = {post: "/v1/phone/networks/{network}/terminals/{terminal_id}/frames" body: "*"};
+}
+message PushTerminalFrameRequest {
+  string network = 1;
+  TerminalFrame frame = 2;
+  string terminal_id = 3;     // must equal frame.terminal_id
+}
+message PushTerminalFrameResponse {
+  bool accepted = 1;          // false: the request is gone (ended, revoked, unshared); stop sending
+  TerminalEnd ended = 2;      // why, when accepted is false
+}
 message TerminalFrame {
   string terminal_id = 1;
-  string request_id = 2;      // from TerminalRequested; the gateway routes by it
-  uint64 seq = 3;
+  string request_id = 2;      // from TerminalRequested; single use, see below
+  uint64 seq = 3;             // 0 for the snapshot, then +1 per frame of this request
   bytes data = 4;             // at most 16 KiB
   bool snapshot = 5;          // the first frame: the rendered screen (below)
   uint32 cols = 6; uint32 rows = 7;
-  TerminalEnd end = 8;        // set on the last frame: UNSHARED, CLOSED or STOPPED
+  TerminalEnd end = 8;        // set on the last frame only
+}
+enum TerminalEnd {
+  TERMINAL_END_UNSPECIFIED = 0;  // not an end
+  TERMINAL_END_UNSHARED = 1;
+  TERMINAL_END_CLOSED = 2;
+  TERMINAL_END_STOPPED = 3;
+  TERMINAL_END_SLOW = 4;
+  TERMINAL_END_REVOKED = 5;
 }
 ```
 
 - `WatchLinkResponse` gains `TerminalRequested terminal_requested = 5` (`request_id`,
-  `terminal_id`, the phone's peer id) and `TerminalReleased terminal_released = 6`.
+  `terminal_id`, the phone's peer id and name) and `TerminalReleased terminal_released = 6`
+  (`request_id`, `TerminalEnd`).
 - `PhoneFrame` gains, from the phone, `TerminalOpen terminal_open = 9` (`terminal_id`) and
-  `TerminalClose terminal_close = 10`. From the gateway it gains `PhoneTerminals terminals = 11`
-  (the publisher's shared list, sent on connect and on every `PublishShares`) and `TerminalFrame
-  terminal_frame = 12`.
-- **Flow.** The phone sends `TerminalOpen`. The gateway checks that the phone is on the
-  publisher's paired list and that the id is in that publisher's current shared list; if not, it
-  answers a `TerminalFrame` with `end = UNSHARED`, sends Term nothing and stops. Otherwise it sends
-  Term `TerminalRequested`. Term may still refuse (it ends the request with `end = UNSHARED`),
-  even when the id is on the list. When it accepts, Term opens `StreamTerminal` and sends the
-  snapshot first and the live output after it. The gateway forwards each frame to that one phone
-  only.
+  `TerminalClose terminal_close = 10` (`request_id`). From the gateway it gains `PhoneTerminals
+  terminals = 11` (the shared list, sent on connect and on every `PublishShares`) and
+  `TerminalFrame terminal_frame = 12`.
+- **Flow.** The phone sends `TerminalOpen`. The gateway checks that the phone is on the paired
+  list and that the id is in the current shared list; if not, it answers a `TerminalFrame` with
+  `end = UNSHARED`, sends Term nothing and stops. Otherwise it makes a new `request_id` and sends
+  Term `TerminalRequested`. Term may still refuse (it answers with `TerminalFrame{end = UNSHARED}`
+  for that request), even when the id is on the list. When it accepts, Term sends the snapshot
+  first and the live output after it, each with `PushTerminalFrame`. The gateway forwards each
+  frame to that one phone only.
 - **The first frame is the rendered screen.** `snapshot = true` carries Term's rendered visible
-  screen: the text and attributes of the visible rows and the cursor position, at `cols` by
-  `rows`. It is not a replay of raw history, and scrollback is never sent. Later frames carry the
-  bytes as the tab received them from that moment on.
-- **Seen on the Mac.** While a stream is open, Term shows on the tab who is watching (the phone's
-  name from the peer id in `TerminalRequested`), so the person can always see that a session is
-  viewed, and can end it there.
-- **Ending at once.** When the person unshares on the Mac, Term sends `PublishShares` without
-  the tab and ends its stream with `end = UNSHARED`. The gateway drops anything it still holds
-  for that terminal, sends the phone the end frame and refuses later `TerminalOpen` calls for it.
-  When Term's `WatchLink` stream ends, every stream ends with `STOPPED` (above). A revoked phone's
-  stream is already cut by step 5.
-- **Who reads the bytes.** Terminal content is in clear in exactly two places: Term to the
-  gateway over loopback, and inside the gateway process while it forwards one frame. From the
-  gateway to the phone it travels inside the encrypted peer stream; a relay sees ciphertext only.
-  The gateway never writes a frame, or any part of one, to disk, a log, a metric or a span.
-- **Read-only.** No input frame exists in this section. Typing on the phone is a later section
-  with its own approval and its own signed form.
-- **Budget.** Per stream, at most 64 KiB/s after coalescing (Term batches output every 100 ms),
-  and at most 2 open terminal streams per phone. Over a relay this shares the circuit's 64 MiB
-  and 10 minute limits with items; the redial at 9 minutes (step 3) resumes with a fresh
-  snapshot, not a replay.
+  screen: the text and attributes of the visible rows and the cursor position, at `cols` by `rows`.
+  It is not a replay of raw history, and scrollback is never sent. Later frames carry the bytes as
+  the tab received them from that moment on.
+- **Seen on the Mac.** While a request is open, Term shows on the tab who is watching (the phone's
+  name from `TerminalRequested`), one line per request, so two phones show as two watchers. The
+  person can end any of them there.
+- **Ending at once.** When the person unshares on the Mac (or the share expires), Term sends
+  `PublishShares` without the tab and ends each of its requests with `end = UNSHARED`. The gateway
+  drops anything it still holds for that terminal, sends each phone the end frame and refuses later
+  `TerminalOpen` calls for it.
+
+### The terminal stream's controls (must-fix 2)
+
+- **Checked on every frame.** For each frame it forwards, the gateway checks again that the phone
+  is still on the paired list, still connected and not revoked, and that the terminal is still
+  shared. When a later `PublishItems` leaves the phone off the list, or `PhonePeerChanged{REVOKED}`
+  arrives for it, the gateway ends that phone's terminal requests with `end = REVOKED`, tells Term
+  with `TerminalReleased` and answers Term's next `PushTerminalFrame` for them `accepted = false`.
+  Nothing is sent to that phone after that point. Cutting the phone's peer stream is not enough on
+  its own; the terminal requests end too.
+- **`request_id` is single use and bound.** The gateway makes it (128 random bits) for one
+  `TerminalOpen` and binds it to (publisher stream, `terminal_id`, phone peer id). A frame whose
+  `request_id` is unknown, ended, or bound to another terminal or another phone is dropped and
+  counted (a metric with no content), never forwarded. A second paired phone of the same person
+  opening the same terminal gets its own `request_id`, and Term streams to each separately.
+- **No automatic resume.** A redial (the 9 minute circuit cap of step 3, a network change, the app
+  coming back from the background) ends the phone's requests. The phone then sends a fresh
+  `TerminalOpen`, which goes through the share check and Term's consent again, gets a new
+  `request_id` and starts from a new snapshot. An old `TerminalOpen` or frame replayed after an
+  unshare and a re-share matches no live request and is dropped.
+- **Order.** `seq` starts at 0 (the snapshot) and grows by one per frame of a request. A phone that
+  sees a gap or a frame out of order drops the view and sends a fresh `TerminalOpen`; it never
+  repairs a screen from partial output.
+- **Reading is not signed.** Opening a shared terminal needs no Face ID; the phone's pin on the
+  paired list is the gate. A stolen, unlocked phone therefore sees every currently shared tab until
+  the person revokes it on the Mac or the share expires; that is why shares are off by default, per
+  tab, expire after an hour, and show the watching phone's name on the Mac. The mobile app's own
+  idle lock (Face ID or app PIN after idle) covers the phone side.
+- **Typing stays out, and when it comes it is signed.** No input frame exists in this section. A
+  later section that adds typing must require a Secure Enclave signature over (`terminal_id`,
+  `request_id`, the hash of the input, a nonce, an expiry), checked by the gateway and by Term, so
+  it cannot be added in a weaker form. The phone never starts a run that types into a Mac's shell
+  (Term's rule today).
+
+### Who reads the bytes, and what the path shows
+
+- Terminal content is in clear in exactly two places: Term to the gateway over loopback, and inside
+  the gateway process while it forwards one frame. From the gateway to the phone it travels inside
+  the encrypted peer stream; a relay sees ciphertext only. The gateway never writes a frame, or any
+  part of one, to disk, a log, a metric or a span.
+- A relay still sees sizes and timing. A steady stream of frames every 100 ms is recognisable as a
+  terminal being watched, even though its content is not.
+
+### Flow control and limits
+
+- **One frame in flight per request.** The gateway holds at most one frame per request. When the
+  phone has not taken the previous frame by the time the next arrives (a slow or stalled phone),
+  the gateway ends that request with `end = SLOW`, tells Term with `TerminalReleased` and answers
+  `accepted = false`. The phone can open again and starts from a fresh snapshot. Term never buffers
+  for the phone either.
+- **The gateway enforces the rate**, not only Term: per request at most 64 KiB/s on a direct
+  connection and 16 KiB/s over a relay; frames over the rate are refused with `accepted = false`
+  and `end = SLOW`.
+- **Caps.** At most 2 open terminal requests per phone and 8 per network at a time; a ninth
+  `TerminalOpen` is answered `UNSHARED` with no `TerminalRequested`.
+- **Why 16 KiB/s relayed.** The relay's circuit allows 64 MiB per 10 minutes, shared with items.
+  Two streams at 64 KiB/s would use it up in about 8 minutes; at 16 KiB/s two streams use 19 MiB
+  in 10 minutes, leaving the rest for items.
 
 ### What ahto stores
 
-| What | Where | How long |
-| --- | --- | --- |
-| The agents table (the last snapshot), per publisher | gateway memory | until that publisher's next `PublishAgents` or the end of its `WatchLink` stream; gone on restart |
-| The shared list, per publisher | gateway memory | until that publisher's next `PublishShares` or the end of its `WatchLink` stream; gone on restart |
-| Terminal output | nowhere: passed through frame by frame, never buffered past one frame, never logged | never |
-| Audit | one row per `TerminalOpen` and per end: time, peer, terminal id, reason; no content | the audit log's retention |
+| What | Where | How long | Memory at most |
+| --- | --- | --- | --- |
+| The agents table (the last snapshot) | gateway memory | until the next `PublishAgents` or the end of the publisher's `WatchLink`; gone on restart | 256 rows, about 50 KiB |
+| The shared list | gateway memory | until the next `PublishShares` or the end of the publisher's `WatchLink`; gone on restart | 32 rows, a few KiB |
+| Open terminal requests | gateway memory | until ended | 8 requests per network |
+| Terminal output | nowhere: one frame per request in flight, never logged | the time to forward one frame | 8 × 16 KiB = 128 KiB per network |
+| Audit | one row per `TerminalOpen`, per refusal and per end: time, phone peer id, `terminal_id`, `request_id`, reason; no name, title or content | the audit log's retention | — |
 
 ### Steps (each one PR, behind `p2p.phone.enabled`, plus its own setting off by default)
 
-8. **Agents.** The proto, `PublishAgents`, the frame, snapshot on connect, per-publisher tables.
-   Tests: publish reaches a fake phone on the paired list; a second person's phone on the same
-   network gets no agents row; two publishers of one person keep separate tables; ending the
-   publisher's `WatchLink` stream sends an empty snapshot and a later `PublishAgents` without a
-   stream is refused; 257 rows refused; a phone connecting later gets the last snapshot; no agent
-   name in any log line (a test greps the captured log). Term adopts it, and the phone renders its
-   Agents tab from it (the empty state stays until the first snapshot).
-9. **Shared terminals.** `PublishShares`, `StreamTerminal`, the four frames, the end rules.
-   Tests: an unshared id is refused with no `TerminalRequested` sent; a second person's phone on
-   the same network gets no shared list and no frame, and its `TerminalOpen` is `UNSHARED`;
-   unsharing ends a running stream within one frame and the gateway drops what it held; ending
-   Term's `WatchLink` stream ends every stream with `STOPPED` and refuses `TerminalOpen` until
-   Term republishes; Term refusing a listed id reaches the phone as `UNSHARED`; two streams per
-   phone at most; a frame over 16 KiB refused; output never in a log, metric or span. Security
-   read: share state, a stale request id, a revoked phone, a second person, a flood.
+8. **Agents.** The proto, `PublishAgents`, the frame, the snapshot on connect, the publisher rules.
+   Hot path: one snapshot per second at most, encoded once and sent to each paired phone. Tests:
+   publish reaches a fake phone on the paired list; a second person's phone and an unpinned client
+   on the same network get no agents row; a takeover by a second `WatchLink` sends an empty
+   snapshot before the new publisher's; ending the stream sends an empty snapshot and a later
+   `PublishAgents` without a stream is refused; 257 rows and `AGENT_STATE_UNSPECIFIED` refused; a
+   phone connecting later gets the last snapshot; no agent name or project in any log line (a test
+   greps the captured log). Benchmark: a 256-row snapshot to 16 phones. Term adopts it behind its
+   off-by-default setting; the phone renders its Agents tab from it.
+9a. **Shares and refusals, no bytes.** `PublishShares`, `TerminalOpen`, `TerminalRequested`,
+   `TerminalReleased`, the request binding, every refusal path, expiry. Tests: an unshared id is
+   refused with no `TerminalRequested`; a second person's phone gets no shared list and its
+   `TerminalOpen` is `UNSHARED`; Term refusing a listed id reaches the phone as `UNSHARED`; a
+   ninth request per network and a third per phone refused; a replayed `TerminalOpen` after an
+   unshare and a re-share starts nothing; two phones of one person get two request ids and Term
+   sees two watchers.
+9b. **The stream.** `PushTerminalFrame`, forwarding, the per-frame checks, flow control. Tests: a
+   frame with a mismatched or ended `request_id` is dropped; unsharing ends a running stream within
+   one frame and the gateway drops what it held; revoking the phone or leaving it off
+   `paired_peers` ends its requests with `REVOKED` and nothing more reaches it; ending Term's
+   `WatchLink` ends every stream with `STOPPED`; the one-frame buffer holds (a stalled phone ends
+   with `SLOW`, the gateway's memory stays flat); a gap in `seq` makes the phone reopen; output
+   never in a log, metric or span. Benchmark: forwarding at 64 KiB/s to 16 phones. Soak: a slow
+   phone, a redial every 9 minutes, a flood of `TerminalOpen`. Security read: share state, a stale
+   request id, a revoked phone, a second person, a flood.
 10. **Now from the gateway.** A separate section, later: the gateway's own machine and model
     figures, not relayed through Term.
 
 ### Phone side (ahto-mobile, already shaped for this)
 
-The Agents tab lists `PhoneAgent` rows. An agent in `asking` or `held` links to its Deck item,
-and an agent with a `terminal_id` opens its terminal. The Terminals tab lists the shared terminals
-and renders `TerminalFrame` data read-only, starting from the rendered screen. An empty snapshot
-empties the tab again, with the line that Term is not connected. The phone keeps nothing after the
-app closes. Until these frames exist, the tabs say plainly that they wait for Term.
+The Agents tab lists `PhoneAgent` rows with their harness and model as plain text. An agent in
+`asking` or `held` links to its Deck item, and an agent with a `terminal_id` opens its terminal.
+The Terminals tab lists the shared terminals and renders `TerminalFrame` data read-only, starting
+from the rendered screen; on a gap, a redial or a return from the background it opens again. An
+empty snapshot empties the tab again, with the line that Term is not connected or not sharing. The
+phone keeps nothing after the app closes. Until these frames exist, the tabs say plainly that they
+wait for Term.
+
+### Open questions, each with a recommendation
+
+1. **Share expiry.** Recommended: one hour, renewable on the Mac; Term shows the time left on the
+   tab.
+2. **Agents default.** Recommended: off, behind "Show agents on my phone" in Term; turning on Phone
+   Link alone does not show agents.
+3. **Relayed rate.** Recommended: 16 KiB/s per request over a relay, 64 KiB/s direct.
+4. **Several publishers per network** (two Macs of one person publishing at once). Recommended: not
+   in v1. If wanted, it becomes the first sub-change of step 8: the hub and `WatchLink` keyed by
+   (caller, `install_id`), each publisher with its own tables, and a test that one never
+   overwrites the other.
 
 ## Decision
 
