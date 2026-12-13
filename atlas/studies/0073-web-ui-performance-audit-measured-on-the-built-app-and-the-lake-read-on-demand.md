@@ -582,27 +582,30 @@ A bug found and fixed before any push: in a burst, the editor's value-sync effec
 
 Void: an earlier reading ("no gain when typing", 81 commits on both sides) came from a build that still had that bug and from runs where two measure loops overlapped. A timer clock (a 100 ms trailing timer) was tried in code but not measured, so it is not shipped.
 
-## Follow-up 2026-12-13: the people, commits and tree lists windowed (PR D)
+## Follow-up 2026-12-13: the people and history lists windowed, the folder listing not (PR D)
 
 Asked: draw the long lists the way the probe and hit lists are (`useRowList`, `useBand`, `FilterBox` from `row-window.ts`): the people table, the history list and the folder listing. Found (django, 3,209 people, 390x844, 4x CPU, Fast 3G): each list at its end held 5,174 to 6,116 DOM nodes.
 
-Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The people table (past 60 people), the history list and the folder listing use `useRowList`; the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
+Changed: `row-list.tsx` now holds `FilterBox`, `Gap` and `ListGap`, folded out of `debugger.tsx` where the probe table carried its own copies; `row-window.ts` takes any scrolling element. The people table (past 60 people) and the history list use `useRowList`; the people table has a filter box (the first 300 matches are listed, as before). The query editor's `latest` prop is now a stable callback, so its sync effect no longer runs on every render (`test/lists-window.test.ts`).
 
-Measured, one loop, base and branch interleaved, median of 5, scroll to the end of the list:
+Round 1 (band of 10 rows each side, step 5) cut the nodes but lost on CPU: in a fling of 600 px per step the band left its drawn rows on every step, so React committed 22 to 116 times against 2 to 17. Cause: the band was recomputed on every scroll frame and the overscan (10 rows, about 400 px) was less than one step. Fix in `useBand`: the band is held while the viewport stays inside it (no state change, no render), and when it leaves, the new band is a screen of rows each side (never under the old 10). Row keys are the commits' and people's own, so React reuses rows.
 
-| list | DOM nodes base / branch | script ms | task ms | React commits | heap MB |
+Round 2, one loop, base and branch interleaved, median of 5. Fling: 30 steps of 600 px (people, tree) or 40 steps of 800 px (commits). Slow: 30 steps of 120 px, 100 ms apart, which reads like a person.
+
+| list, scenario | DOM nodes base / branch | script ms | task ms | React commits | heap MB |
 |--|--|--|--|--|--|
-| people | 5610 / 2122 | 94 / 182 | 788 / 951 | 2 / 22 | 17.4 / 18.7 |
-| tree (tests/) | 6116 / 3669 | 9 / 149 | 576 / 892 | 3 / 52 | 20.0 / 19.7 |
-| commits | 5174 / 1842 | 428 / 550 | 1266 / 1519 | 17 / 116 | 18.2 / 11.4 |
+| people, fling | 5610 / 2577 | 99 / 167 | 874 / 981 | 3 / 12 | 20.7 / 15.3 |
+| people, slow | 5610 / 2644 | 103 / 112 | 838 / 783 | 3 / 8 | 13.5 / 22.3 |
+| tree (tests/), fling | 6116 / 3729 | 11 / 82 | 664 / 801 | 3 / 15 | 14.2 / 16.3 |
+| tree (tests/), slow | 6116 / 3923 | 11 / 27 | 565 / 600 | 2 / 5 | 14.6 / 19.2 |
+| commits, fling | 5174 / 1842 | 431 / 474 | 1303 / 1420 | 16 / 63 | 18.2 / 10.5 |
+| commits, slow | 5174 / 1993 | 438 / 333 | 1247 / 981 | 16 / 24 | 18.3 / 14.0 |
 
-Script at load was the same on both sides (people 263 / 293, tree 330 / 326, commits 291 / 287 ms), so the window does not slow the first paint. The long task of 51 to 58 ms seen on base for people and commits is gone on the branch.
+Decision. The folder listing loses on script and task in both scenarios (its rows cost 11 ms on base), so it is drawn whole again; the window code is removed from `views/code.tsx`. The history list wins the slow scroll clearly (script -24 percent, task -21 percent, nodes -62 percent, heap -4 MB) and costs +10 percent script and +9 percent task in the fling. The people table ties the slow scroll on script (112 against 103 ms, within run noise) and is 7 percent better on task, with 53 percent fewer nodes; in the fling it costs 68 ms more script and 107 ms more task. Both stay windowed because a person scrolls the slow way and the node count is the lasting gain; the fling cost remains and is stated in the PR.
 
-In plain words: the window cuts the drawn nodes by 40 to 65 percent and the heap only for the history list. It does not win on CPU in this scenario: the script drives 30 jumps of 600 px, each moves the band, and each move re-renders a window (22 to 116 commits against 2 to 17). Whether a real scroll costs less is not measured. The window wins on memory and layout size; it loses on script time in a fling, so the owner should weigh the two before it merges.
+Found and fixed: a blank row with a span of 4 columns in the people table added a phantom column on a phone, which halved the Person column; the span is now 3.
 
-Found and fixed: a blank row with a span of 4 columns in the people table added a phantom column on a phone (one column is hidden there), which halved the Person column; the span is now 3. A screenshot of the top of each list differs from base only by the new filter box. The timings above were taken just before this fix; it changes no script.
-
-Not measured: a fast phone with no throttle, a smaller band step, scrolling by touch.
+Not measured: a fast phone with no throttle, touch scrolling.
 
 ## Follow-up 2026-12-13: people with a limit (PR 13), not built
 

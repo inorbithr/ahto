@@ -13,7 +13,7 @@ const first = bandOf(1, 61, Infinity, OVER, OVER_STEP);
 const size = (runs: [number, number][]) => runs.reduce((t, [a, z]) => t + z - a + 1, 0);
 
 test("300 people, 1,500 history rows and a folder of 400 draw a window, a short one draws whole", () => {
-  for (const n of [300, 1500, 400]) assert.ok(size(drawnRuns(n, first, 0, -1)) < 90, String(n));
+  for (const n of [300, 1500]) assert.ok(size(drawnRuns(n, first, 0, -1)) < 90, String(n));
   assert.deepEqual(drawnRuns(FLAT, first, 0, -1), [[1, FLAT]]);
 });
 
@@ -25,10 +25,10 @@ test("the people filter narrows the whole list by name or account, any case", ()
   assert.equal(rowsMatching(people, "person 49", text).length, 11);
 });
 
-test("the three lists use the one window hook, the one blank row and no second copy of the filter box", () => {
+test("the two windowed lists use the one window hook, the one blank row and no second copy of the filter box", () => {
   assert.match(read("views/lenses.tsx"), /useRowList\(\{ n, row: PERSON_ROW_PX/);
   assert.match(read("views/code-history.tsx"), /useRowList<HTMLOListElement>\(\{ n, row: COMMIT_ROW_PX/);
-  assert.match(read("views/code.tsx"), /useRowList<HTMLOListElement>\(\{ n, row: ENTRY_ROW_PX/);
+  assert.doesNotMatch(read("views/code.tsx"), /useRowList/);
   for (const f of ["views/debugger.tsx", "views/lenses.tsx"]) assert.doesNotMatch(read(f), /function (FilterBox|Gap)\(/, f);
   assert.match(read("row-list.tsx"), /export function FilterBox/);
 });
@@ -38,4 +38,10 @@ test("the query editor gets one `latest` function, not a new one each render", (
   assert.match(q, /const latest = useCallback\(\(\) => text\.current, \[\]\)/);
   assert.match(q, /latest=\{latest\}/);
   assert.doesNotMatch(q, /latest=\{\(\) =>/);
+});
+
+test("the band is held while the viewport is inside it", () => {
+  const src = read("row-window.ts");
+  assert.match(src, /held\.current/);
+  assert.match(src, /last <= h\.to/);
 });

@@ -73,11 +73,13 @@ export function useBand(o: {
   const { box, target, row, enabled, band = 200, step = 100 } = o;
   const above = useRef(o.above);
   above.current = o.above;
+  const held = useRef<{ from: number; to: number } | null>(null);
   const [b, setB] = useState(() =>
     bandOf(o.first ?? 1, (o.first ?? 1) + 60, Infinity, band, step),
   );
   useEffect(() => {
     if (!enabled) return;
+    held.current = null;
     const sc = scrollerOf(box.current) ?? document.scrollingElement;
     if (!sc) return;
     const edge: HTMLElement | Window =
@@ -93,13 +95,13 @@ export function useBand(o: {
       const first = above.current
         ? Math.floor((y - above.current(guess)) / row) + 1
         : guess;
-      const n = bandOf(
-        first,
-        first + Math.ceil(sc.clientHeight / row),
-        Infinity,
-        band,
-        step,
-      );
+      const last = first + Math.ceil(sc.clientHeight / row);
+      // Inside the drawn band nothing changes: no state, no render. Leaving it draws a new band with about a
+      // screen of rows each side, so a fling re-renders once per screen of rows, not once per step.
+      const h = held.current;
+      if (h && (first >= h.from || h.from === 1) && last <= h.to) return;
+      const n = bandOf(first, last, Infinity, Math.max(band, last - first), step);
+      held.current = n;
       setB((p) => (p.from === n.from && p.to === n.to ? p : n));
     };
     const frame = perFrame<void>(measure);
@@ -132,8 +134,8 @@ export const ariaRowCount = (n: number) => (n > FLAT ? n + 1 : undefined);
 export const ariaRowIndex = (i: number, n: number) => (n > FLAT ? i + 2 : undefined);
 
 /**
- * The state of a table or list of `n` rows drawn as a window (the probe list, the hit list, the people, the history and
- * the folder listing; `body` goes on the <tbody>, <ol> or <ul>, and the rows are its direct children): the band, the runs to draw, the
+ * The state of a table or list of `n` rows drawn as a window (the probe list, the hit list, the people and the history; the folder
+ * listing was measured and stays whole; `body` goes on the <tbody>, <ol> or <ul>, and the rows are its direct children): the band, the runs to draw, the
  * lit row (the one tab stop, a roving tabindex) and the keys that move it over all `n` rows. `row` is a row's height
  * in px until the drawn rows are measured; `shownAt` is the open or picked row (0 is the first, -1 for none), kept
  * drawn. Rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
