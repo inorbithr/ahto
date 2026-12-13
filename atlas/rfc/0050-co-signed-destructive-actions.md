@@ -609,3 +609,132 @@ The list is at the top of this document, after the decision of 2026-12-12.
 ## Reuse and duplicates
 
 Reuses: `Quorum`, `Payload`/`ParseQuorum` style, `signQuorum`, `cancelQuorum`, `Guardian.SignQuorum`, `SignQuorumRequest`, `p2pGuardianSign`, `CheckGuardians`' majority rule (one shared count function), `VerifyKey` and `VerifyDomain` (the only signature check), `KindCredential` and `Snapshot.Credential`, `KindQuorumSign`'s field-carried-signature pattern, `KindMinReader`, the `needs` and `long_lived` option pattern, `TestLongLivedStreamsMarked`, the RFC 0049 request record, `Grants.oldnode.cfg`, the assertion code of `webauthn.go`. Duplicates found (Study 0071 section 6, re-read 2026-12-12 on origin/main 0fd81a5e): the three guardian signature checks (`quorum.go:420`, `quorum.go:561`, `identity/guardians.go:488`) are folded onto `VerifyKey` in step 2; `epoch.go:101` is a fourth, a bitmap form, listed as a follow-up; `Quorum.complete` (`quorum.go:460`) and `VerifyCert` count a threshold two ways; the passkey assertion check would be a second copy if `apply` had its own, so step 5 factors one. The new approval kind adds no signature check of its own.
+
+## 2026-12-12: a passkey step-up for dangerous writes by one admin (C2, Proposed)
+
+Status: Proposed, 2026-12-12. Design only: no code, no proto change, no log change. Study 0090
+holds the evidence.
+
+### Asked
+
+Three writes can end a network's safety if one admin session is stolen or one agent holds the
+node key: grant admin, remove a person, change the network policy. Today they need
+`NEED_ADMIN` and nothing more; only `AddCredential` checks that the sign-in is recent. Wanted:
+a Touch ID or passkey tap for these, bound to the exact action.
+
+### How it relates to the steps above
+
+This is one holder's proof of presence on that holder's own call. It is not the k-of-n
+approval of this RFC, which needs other holders and a log entry. It reuses step 5's work and
+adds nothing to the log.
+
+| Piece | State on 2026-12-12 |
+|---|---|
+| Passkey assertion check for sign-in | built: `Service.assert` (`src/identity/webauthn.go:267`) with `clientData` (`:198`), `parseAuthData` and `ad.check` (user presence and user verification both required, `:185-187`), `signed` (`:240`), the signature counter (`Service.counted`) |
+| The pure part of that check factored out for `apply` | missing (step 5): signature over authenticator data plus the hash of client data, with the key through `VerifyKey`, challenge, type and flags, in one function that `assert` and `apply` both call |
+| A challenge that names an action | missing: today the challenge is the sign-in nonce itself, so an assertion proves presence for a sign-in and nothing more |
+| A freshness check | built for `AddCredential` only (`invites.go:234`, five minutes) |
+
+Step 5 and this change share the factored function; whichever builds first creates it, the
+other calls it. The action challenge below is a second format beside step 5's approval
+challenge, with its own purpose string, so none of the three can pass as another.
+
+### Which rpcs
+
+Read from `proto/ahto/identity/v1/identity.proto` (the `needs` option on each).
+
+| Rpc | Step-up when | Why |
+|---|---|---|
+| `GrantRole` (`:198`, `NEED_ADMIN`) | the grants named include `network.admin` (the `role` or `grants` field) | grants admin |
+| `CreateInvite` (`:167`, `NEED_ADMIN`) | the invite carries `network.admin` | the same grant through the front door |
+| `Revoke` (`:226`, `NEED_ADMIN`) | the target is `person_id` | removes a person (credential, workload and invite targets stay as they are) |
+| `SetNetworkPolicy` (`:244`, `NEED_ADMIN`) | always | changes policy |
+
+A new proto option on the rpc, `(ahto.options.v1.step_up)`, beside `needs`, marks the rpc;
+a small predicate per rpc decides whether this request is dangerous. The authorize hook reads
+the option, as RFC 0047 does for `needs`, and a test fails for an rpc that is not listed on
+purpose. Not included: `RevokeRole`, `RekeyCA`, the guardian calls, `UpdateSettings` (the
+approvals of this RFC or a later change cover them).
+
+### The calls and the challenge
+
+Three calls, so a client never has to marshal the request the way the server does.
+
+1. `PrepareStepUp(method, request)`: `NEED_SESSION`. The gateway checks the caller could make
+   that call, computes the digest, stores it with the person and a fresh nonce, and returns
+   `challenge` (32 bytes), `summary` (plain words: "Give admin to Alex"), `expires_at` (2 minutes).
+2. `ConfirmStepUp(assertion)`: `NEED_SESSION`, own origin and cookie session (the rules of
+   #1588 and #1590), same person as the prepare. The assertion is a WebAuthn assertion whose
+   client data challenge is `challenge`. The gateway looks the entry up by that challenge,
+   runs the factored check (type `webauthn.get`, the origin, the relying party, user presence
+   and verification, the signature against a live passkey of that person, the counter) and marks the entry confirmed.
+3. The dangerous call itself, with `step_up { challenge }` added to its request. The gateway
+   recomputes the digest from the request it received (deterministic marshal, `step_up`
+   cleared), requires a confirmed, unexpired entry of the same person, method and digest, and
+   spends it. A second use, another person, another method or any changed argument is refused.
+
+`challenge` = `SHA-256("ahto/stepup/v1\n" + network fingerprint + "\n" + full method name + "\n"
++ person id + "\n" + lowercase hex of the request digest + "\n" + lowercase hex of the nonce)`.
+The digest is `SHA-256` of the deterministic marshal of the request without `step_up`. The nonce
+is a spent-once value of the existing challenge store (`challenged`), so a challenge never
+repeats. The sign-in challenge is the raw nonce and the approval challenge of step 5 is a
+digest with another purpose string, so a step-up assertion cannot sign in and the reverse.
+The session is not part of the digest on purpose: the person is, so an assertion made in a
+browser can serve a call made by the terminal app (below).
+
+A passkey has no trusted display, so the tap is blind to a page that lies about `summary`
+(RFC 0050 states the same limit for approvals). The digest still binds the action: the page
+cannot get a tap for one request and use it for another.
+
+### A client with no passkey
+
+The call is refused `permission_denied` with the ErrorInfo reason `step_up_required` and
+metadata `method`, and `passkey` set to `none` (the person has no live passkey) or `available`.
+This covers a person with only a device key, an agent credential, and the node-key owner
+session that `ahto mcp-headers` signs in (which is the point: a process that reads the key
+file cannot tap). Where the network has no passkey policy, or the setting
+`step_up` is `off`, the rpcs behave as today. The setting is `off` by default for a network
+that exists and the owner turns it on; a new network may default to `on` (open question 1).
+The first admin cannot lock out the network by turning it on without a passkey: the setting
+change is itself a step-up call and so refused for a person with no passkey.
+
+### How the terminal app triggers it
+
+A native app cannot run WebAuthn for the gateway's relying party id (a loopback host name, or
+the gateway's host) without a web view on that origin: the platform asks for an associated
+domain the gateway does not own. What is possible:
+
+- **Relay through the browser page (proposed).** The app calls `PrepareStepUp` with its own
+  session, prints the summary and opens or shows the gateway's page `/step-up` for that
+  `challenge`; the owner, signed in there, taps; the page calls `ConfirmStepUp`; the app polls
+  the entry's state (`GetStepUp(challenge)`, own person) and then makes the call with
+  `step_up { challenge }`. The same three calls serve the browser's own writes, which call
+  prepare and confirm themselves.
+- **A web view of the gateway's page inside the app.** Possible, with the same page; it costs
+  an embedded browser and is not needed.
+- **Platform keys in the app** (a Secure Enclave key as a device key) prove the key, not a
+  tap, and a WebAuthn assertion is not what they sign; they are not a step-up here.
+
+The page for `/step-up` is a UI-lane task; the backend is ahto.
+
+### Journal
+
+Ids and hashes only. `step_up.confirm` (actor person and credential of the confirming
+session, target the method name and the first 8 bytes of the digest, hex), `step_up.use`
+(written with the action, same target), `step_up.expire` (node scope). A refusal is the existing
+`call.denied` with its reason. The action's own entry (`role.grant`, `person.revoke`,
+`policy.set`) is unchanged and its time sits beside `step_up.use`. No summary text, no
+assertion, no credential id of the passkey beyond the actor.
+
+### Tests (for the build)
+
+A step-up assertion fails as a sign-in and a sign-in fails as a step-up; a changed argument,
+another person, a used or expired entry and a foreign origin are each refused; a person with no
+passkey gets `step_up_required` with `passkey: none`; the node-key session is refused; the
+counter moves; with `step_up` off the four rpcs behave as before.
+
+### Open questions
+
+1. Default of `step_up` for a new network: `on` (recommended) or `off`.
+2. Add `RevokeRole` of admin and `RekeyCA` to the list now, or leave them to the approvals of this RFC?
+3. A person with only a device key and no passkey: refuse (proposed) or allow a fresh sign-in within 5 minutes as the weaker step-up?

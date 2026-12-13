@@ -488,7 +488,7 @@ The maintainer approved this RFC on 2026-12-13 with these answers to the open de
 4. **Service:** off by default (the installer and Term offer it); port 8080 unless taken, then refuse and ask.
 5. **Architectures Term carries:** arm64 only; Intel Macs fetch online.
 6. **First install from Term:** the verified copy Term carries.
-7. **Names:** codesign identifier `hr.inorbit.ahto`, LaunchAgent label `dev.ahto.gateway`.
+7. **Names:** codesign identifier `hr.inorbit.ahto`, LaunchAgent label `dev.ahto.gateway`. **Amended by RFC 0055 (2026-12-13):** the label is `hr.inorbit.ahto.gateway` (and `hr.inorbit.ahto.gateway.dev`); PR 5 uses it.
 
 ## Open decisions for the maintainer (as asked)
 
