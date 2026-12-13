@@ -259,19 +259,38 @@ that replaces.
 | Term PRD 0008 ask | Covered by | Note |
 | --- | --- | --- |
 | 1 Developer ID, hardened runtime, notarized, entitlements proven | PR 2 (and issue #1632) | needs the maintainer's certificate; entitlements are a spike |
-| 2 `serve --listen unix:<path>` | Out of scope here | a gateway feature with its own design; this RFC does not block it. The service takes `--listen` as written, so a later unix address works unchanged |
+| 2 `serve --listen unix:<path>` | Planned, follow-up RFC | with a Unix socket Term reads the peer's audit token and verifies the gateway process's code signature soundly before it sends a session; on a loopback TCP port it can only look the process up by pid, which races. This is the strongest local layer of R6; without it the main check of R6 stays on the weak path. Led by: the gateway maintainers. Not in the first PRs. The service takes `--listen` as written, so a later unix address works unchanged |
 | 3 `ahto service ...` with detection and refusal | PR 5 | the table in design section 4 |
 | 4 `GetInfo` and `ahto version -o json` fields, range rule | PR 3 | |
 | 5 `ahto upgrade --channel`, `update.auto`, signature, downgrade refusal, `--check -o json` | PR 1 (signature, downgrade) and PR 4 (channels, `--check`, auto) | |
 | 6 `ahto path install` and `ahto completion` | PR 6 | |
-| 7 `ahto uninstall [--purge]` | Out of scope here | `service uninstall` is covered; a whole-product uninstall is its own PR |
-| 8 Rate limits, anomaly signals | Out of scope | gateway work |
-| 9 Network policy fields | Out of scope | gateway work |
-| 10 Quarantine, two-admin approval, CA key, rotation commands, signed read record | Out of scope | gateway work |
+| 7 `ahto uninstall [--purge]` | Out of scope here | `service uninstall` is covered; a whole-product uninstall is its own PR; the layering argument does not apply (removal, not trust) |
+| 8 Rate limits, anomaly signals | Planned, follow-up RFC | self-built gateways stay allowed, so safety comes from layers, and per-key rate limits and anomaly signals are one of them. Led by: the security maintainers, in a follow-up RFC |
+| 9 Network policy fields | Out of scope | gateway work; the layering argument does not apply: these are policy fields of a network, not a check on whether Term trusts a gateway |
+| 10 The network's root key; quarantine, two-admin approval, rotation commands, signed read record | Planned, follow-up RFC (root key); the rest out of scope | the root key is a plain file on disk today; the same layering argument applies, so protect it, for example with the Keychain or Secure Enclave. Led by: the identity maintainers, in a follow-up RFC. Quarantine, two-admin approval, rotation commands and the signed read record stay gateway work |
 | 11 Homebrew formula `service do` block agreeing with `ahto service` | PR 5 | the formula owns its plist; `ahto service` refuses when Homebrew owns the service (table above) |
-| 12 Schema safety on upgrade | Out of scope | its own design |
-| 13 Git version in `ahto doctor -o json` | Out of scope | a small separate change |
+| 12 Schema safety on upgrade | Out of scope | its own design; the layering argument does not apply (data safety of an upgrade, not trust in a gateway) |
+| 13 Git version in `ahto doctor -o json` | Out of scope | a small separate change; the layering argument does not apply (a diagnostic field, not a check) |
 | 14 SBOM for binaries, reproducible build study | PR 2 follow-up (SBOM) and a study | not designed here |
+
+### Layers of R6
+
+R6 is met by layers, so no single check has to be perfect. What each covers and what delivers it:
+
+| Layer | Covers | Delivered by |
+| --- | --- | --- |
+| Signed release sums and safe upgrade | a tampered or downgraded binary is not installed by `ahto upgrade` | PR 1 |
+| Developer ID signature, hardened runtime, notarization | Term can pin the Team ID and verify the binary's code signature on disk | PR 2 |
+| Version fields and capabilities | Term knows which build answers and enables only what it allows | PR 3 |
+| Service ownership checks | `ahto service` never takes over or replaces a foreign install | PR 5 |
+| Unix socket with a peer audit token (ask 2) | Term verifies the code signature of the process it talks to, not a pid that can race | follow-up RFC, gateway maintainers |
+| Per-key rate limits and anomaly signals (ask 8) | an unofficial or misbehaving gateway or client is limited and noticed | follow-up RFC, security maintainers |
+| Protected network root key (ask 10) | the key a network trusts is not a plain file on disk | follow-up RFC, identity maintainers |
+
+The gap: PRs 1 to 6 cover the binary on disk. Until the Unix socket follow-up, nothing ties the
+code signature to the process that answers on a loopback port, so Term's check of a running
+gateway stays on the weak path (a lookup by pid). The last three layers are not designed
+here.
 
 ## The later pull requests, in order
 
