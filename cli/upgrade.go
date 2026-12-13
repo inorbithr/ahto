@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,9 @@ import (
 	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
+
+// envDownloadURL is the environment variable that stands for --from.
+const envDownloadURL = "AHTO_DOWNLOAD_URL"
 
 // upgradeResult is what `ahto upgrade` reports.
 type upgradeResult struct {
@@ -47,12 +51,12 @@ func UpgradeCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.BoolFlag{Name: "check", Usage: "only say whether a newer release exists"},
 			&ucli.StringFlag{Name: "version", Usage: "install this release, such as v0.1.2, also an older one"},
-			&ucli.StringFlag{Name: "from", Usage: "a release URL or directory instead of GitHub, as scripts/get.sh --from", Sources: ucli.EnvVars("AHTO_DOWNLOAD_URL")},
+			&ucli.StringFlag{Name: "from", Usage: "a release URL or directory instead of GitHub, as scripts/get.sh --from", Sources: ucli.EnvVars(envDownloadURL)},
 			&ucli.BoolFlag{Name: "force", Usage: "replace a build from source or a package-managed binary, or reinstall the same release"},
 			&ucli.BoolFlag{Name: "allow-downgrade", Usage: "install a release older than this one (still checked against its signed statement)"},
 			&ucli.BoolFlag{Name: "rollback", Usage: "put the previous binary back, after its kept signed statement checks out"},
 			&ucli.BoolFlag{Name: "verify-only", Usage: "check the release's signed statement and files (with --from, every archive present) and install nothing"},
-			&ucli.StringFlag{Name: "verify-with", Usage: "an ahto you already trust: it runs --verify-only on the release files before this one installs"},
+			&ucli.StringFlag{Name: "verify-with", Usage: "an ahto you already trust: it runs --verify-only on the release files first. It is a second opinion on one fetch, and the install then fetches again; it does not prove the two fetches were the same files (the install checks its own against the signed statement)"},
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -61,12 +65,18 @@ func UpgradeCommand() *ucli.Command {
 				return err
 			}
 			client, done := upgradeClient(cmd)
-			client.Trust = releaseTrust()
+			if client.Trust, err = releaseTrust(); err != nil {
+				return err
+			}
 			// A panic or a cancel that skips the end of this function still ends the live line.
 			ended := errUpgradeCut
 			defer func() { done(ended) }()
+			from := cmd.String("from")
+			if cmd.Bool("rollback") && from == os.Getenv(envDownloadURL) {
+				from = "" // a rollback reads no release; the environment's location is not an argument to refuse
+			}
 			r, err := runUpgrade(ctx, client, upgrade.DpkgInfo, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH, upgradeOpts{
-				Want: cmd.String("version"), From: cmd.String("from"), VerifyWith: cmd.String("verify-with"),
+				Want: cmd.String("version"), From: from, VerifyWith: cmd.String("verify-with"),
 				Check: cmd.Bool("check"), Force: cmd.Bool("force"), AllowDowngrade: cmd.Bool("allow-downgrade"),
 				Rollback: cmd.Bool("rollback"), VerifyOnly: cmd.Bool("verify-only"),
 			})
@@ -157,6 +167,13 @@ func runUpgrade(ctx context.Context, c upgrade.Client, dpkgInfo, current, exe, g
 	}
 	c.Current, c.AllowDowngrade = current, o.AllowDowngrade
 	if o.Rollback {
+		// A rollback writes the binary, so it never runs together with a flag that says
+		// "read only", "just look" or "this other release".
+		for flag, given := range map[string]bool{"--verify-only": o.VerifyOnly, "--check": o.Check, "--version": o.Want != "", "--from": o.From != "", "--verify-with": o.VerifyWith != ""} {
+			if given {
+				return r, fmt.Errorf("--rollback cannot be combined with %s: a rollback puts the kept binary back and nothing else", flag)
+			}
+		}
 		return rollback(c, dpkgInfo, r, exe, goos, goarch, o)
 	}
 	if from == "" {
@@ -210,11 +227,15 @@ func runUpgrade(ctx context.Context, c upgrade.Client, dpkgInfo, current, exe, g
 		}
 	}
 	got, err := c.Install(ctx, from, name, exe, want)
-	if err != nil {
+	var notRecorded *upgrade.NotRecordedError
+	if err != nil && !errors.As(err, &notRecorded) {
 		return r, err
 	}
 	r.Upgraded, r.Version = true, got
 	r.Note = "installed " + got + "; previous kept as " + filepath.Base(exe) + upgrade.PreviousSuffix + " (ahto upgrade --rollback); restart a running `ahto serve` to use it (ahto service restart once a service is installed)"
+	if notRecorded != nil {
+		r.Note += "; WARNING: " + notRecorded.Error()
+	}
 	return r, nil
 }
 

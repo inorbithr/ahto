@@ -34,20 +34,29 @@ func keyList(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
 }
 
+// compiledRevoked is the revoked key ids compiled into this build, read by the one parser
+// (src/internal/sign). A release statement and a crawl bundle both refuse these keys.
+func compiledRevoked() ([]string, error) { return bundle.ParseRevoked(revokedKeys) }
+
 // releaseTrust is what this build trusts to judge a release. A key that does not parse is
-// left out, and with none the upgrade refuses and says it carries no key.
-func releaseTrust() upgrade.Trust {
+// left out, and with none the upgrade refuses and says it carries no key. A revoked list that
+// does not parse is an error, never a list with an entry missing. A build with no floor (no
+// git history when it was made) keeps a zero Floor, which the check refuses.
+func releaseTrust() (upgrade.Trust, error) {
 	var t upgrade.Trust
 	for _, k := range compiledKeys() {
 		if pub, err := p2p.ParseCA(k); err == nil {
 			t.Keys = append(t.Keys, pub)
 		}
 	}
-	t.Revoked = keyList(revokedKeys)
+	var err error
+	if t.Revoked, err = compiledRevoked(); err != nil {
+		return t, fmt.Errorf("this build's revoked list is unreadable: %w", err)
+	}
 	if f, err := time.Parse(time.RFC3339, buildFloor); err == nil {
 		t.Floor = f
 	}
-	return t
+	return t, nil
 }
 
 // ReleaseCommand is `ahto release`: the release side of RFC 0054, run by release.yml in the

@@ -102,7 +102,7 @@ func newFx(t *testing.T) fx {
 		t.Skip("the fake binary is a shell script")
 	}
 	pub, priv := newKey(t)
-	c := Client{Trust: Trust{Keys: []ed25519.PublicKey{pub}, Now: func() time.Time { return t0.Add(time.Hour) }}, Current: "v0.1.1"}
+	c := Client{Trust: Trust{Keys: []ed25519.PublicKey{pub}, Floor: t0.Add(-24 * time.Hour), Now: func() time.Time { return t0.Add(time.Hour) }}, Current: "v0.1.1"}
 	return fx{pub, priv, c, target(t)}
 }
 
@@ -186,7 +186,9 @@ func TestInstallRefusals(t *testing.T) {
 		{"revoked key", rel{}, "", "lists as revoked", func(f *fx) { f.c.Trust.Revoked = []string{sign.KeyID(f.pub)} }},
 		{"bundle signature as a release", rel{domain: bundle.DomainManifest}, "", "not from a key this ahto trusts", nil},
 		{"downgrade without the flag", rel{tag: "v0.1.0", issued: t0}, "", "older than the running v0.1.1", nil},
-		{"stale newest", rel{issued: t0.Add(-100 * 24 * time.Hour)}, "", "mirror looks frozen", func(f *fx) { f.c.Newest = true }},
+		{"stale newest", rel{issued: t0.Add(-100 * 24 * time.Hour)}, "", "mirror looks frozen", func(f *fx) { f.c.Newest = true; f.c.Trust.Floor = t0.Add(-200 * 24 * time.Hour) }},
+		{"build with no replay floor", rel{}, "", "without a date", func(f *fx) { f.c.Trust.Floor = time.Time{} }},
+		{"invite signature as a release (the prefix of src/p2p/invite, which upgrade cannot import)", rel{domain: "ahto/p2p-invite/v1\n"}, "", "not from a key this ahto trusts", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.what, func(t *testing.T) {
@@ -508,4 +510,90 @@ func TestInstallEdgeByName(t *testing.T) {
 	if got, err := f.install(t, rel{tag: "v9.9.9-edge.1", channel: "edge"}, "v9.9.9-edge.1"); err != nil || got != "v9.9.9-edge.1" {
 		t.Fatalf("Install = %q, %v", got, err)
 	}
+}
+
+// A build that does not know its date refuses a release, but the person can still say they
+// want it (--allow-downgrade).
+func TestInstallNoFloorAllowedOnPurpose(t *testing.T) {
+	f := newFx(t)
+	f.c.Trust.Floor = time.Time{}
+	f.c.AllowDowngrade = true
+	if _, err := f.install(t, rel{}, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseStatementStrict(t *testing.T) {
+	good := Statement{Tag: "v1.2.3", Channel: "stable", IssuedAt: t0, SumsSHA256: sha([]byte("s")), Binaries: map[string]string{"linux-amd64": sha([]byte("b"))}}
+	ok := string(good.Marshal())
+	if _, err := ParseStatement([]byte(ok)); err != nil {
+		t.Fatal(err)
+	}
+	line := "binary-sha256 linux-amd64: " + sha([]byte("b")) + "\n"
+	for what, in := range map[string]string{
+		"duplicate platform": ok + line,
+		"unknown platform":   ok + "binary-sha256 LINUX: " + sha([]byte("b")) + "\n",
+		"no final newline":   strings.TrimSuffix(ok, "\n"),
+		"non-UTF-8":          strings.Replace(ok, "stable", "st\xffble", 1),
+		"overlong line":      ok + "binary-sha256 linux-arm64: " + strings.Repeat("a", 70000) + "\n",
+		"empty":              "",
+		"extra header":       strings.Replace(ok, "channel: stable\n", "channel: stable\nnote: x\n", 1),
+	} {
+		if _, err := ParseStatement([]byte(in)); err == nil {
+			t.Errorf("%s was accepted", what)
+		}
+	}
+}
+
+// keepPrevious undone: the old previous and the statement files of the target come back as
+// they were when the move over the target fails.
+func TestKeepPreviousUndo(t *testing.T) {
+	tg := target(t)
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(tg, "current")
+	write(tg+ReleaseSuffix, "cur-statement")
+	write(tg+SigSuffix, "cur-sig")
+	write(tg+PreviousSuffix, "old-previous")
+	write(tg+PreviousSuffix+ReleaseSuffix, "old-statement")
+	write(tg+PreviousSuffix+SigSuffix, "old-sig")
+	k, err := keepPrevious(tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(tg + PreviousSuffix); string(b) != "current" {
+		t.Fatalf("previous = %q", b)
+	}
+	k.undo()
+	for p, want := range map[string]string{
+		tg: "current", tg + ReleaseSuffix: "cur-statement", tg + SigSuffix: "cur-sig",
+		tg + PreviousSuffix: "old-previous", tg + PreviousSuffix + ReleaseSuffix: "old-statement", tg + PreviousSuffix + SigSuffix: "old-sig",
+	} {
+		if b, _ := os.ReadFile(p); string(b) != want {
+			t.Errorf("%s = %q after undo, want %q", filepath.Base(p), b, want)
+		}
+	}
+	if m, _ := filepath.Glob(tg + "*.old"); len(m) != 0 {
+		t.Errorf("aside files left: %v", m)
+	}
+}
+
+// A previous that is a link, not a regular file, is not restored.
+func TestRollbackRefusesALinkedPrevious(t *testing.T) {
+	f := newFx(t)
+	real := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(real, fakeBinary("v0.0.1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, f.target+PreviousSuffix); err != nil {
+		t.Skip("no symlinks here")
+	}
+	_, err := f.c.Trust.Rollback(f.target, runtime.GOOS, runtime.GOARCH)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("err = %v", err)
+	}
+	f.unchanged(t)
 }

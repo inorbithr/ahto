@@ -567,3 +567,13 @@ Pending the maintainer's review. Nothing here is built.
   older) is refused with a message, `--force` does not bypass the signature; a build without a
   compiled key cannot upgrade; `get.sh --verify-with` stays in PR 6. Benchmark in the PR body
   (about +60 ms on a 50 MB archive, loopback). Not proven live: a real signed release.
+- 2026-12-13: PR 1 review round 2 (supervisor read of #1648). `ahto upgrade --rollback` is refused
+  beside `--verify-only`, `--check`, `--version`, `--from` and `--verify-with`; a build with a key
+  but no replay floor fails in `scripts/build.sh`, and a build that has none refuses a release
+  unless `--allow-downgrade` is given; the one revoked list (`src/internal/sign`, ids lower-cased
+  and checked as 16 hex characters) now applies to crawl bundles as well as releases, and the
+  leaked-key runbook says one thing (a leaked key is never trusted, even for one release; the
+  two-key overlap is for a planned change only); the old binary is kept before the last hash and
+  the move, and restored if the move fails; `sign.Verify` refuses a domain without a final
+  newline; the no-statement message no longer sends people to `get.sh`, which checks only the
+  checksum until PR 6; a throwaway-key rehearsal of the signing runs in `workflow_dispatch`.

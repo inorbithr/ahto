@@ -9,6 +9,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/inorbithr/ahto/src/internal/digest"
 )
@@ -26,6 +30,39 @@ var ErrBad = errors.New("the signature does not match the document")
 
 // ErrUnreadable is returned for a .sig file that is not one.
 var ErrUnreadable = errors.New("unreadable signature file")
+
+// ErrDomain is returned for a domain that does not end in a newline: a domain is a prefix
+// line of its own, so a caller can never verify a raw signature that has none.
+var ErrDomain = errors.New("a signature domain must end in a newline")
+
+var keyIDForm = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// ParseRevoked reads a list of revoked key ids (comma, space or newline separated). Each id is
+// lowercased and must be 16 hex characters, so a padded or upper-case id still revokes; an id
+// that is neither is an error, never silently ignored. This is the one revoked list: release
+// statements and crawl bundles both refuse a key on it (RFC 0054).
+func ParseRevoked(list string) ([]string, error) {
+	var ids []string
+	for _, f := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == '\r' }) {
+		id := strings.ToLower(f)
+		if !keyIDForm.MatchString(id) {
+			return nil, fmt.Errorf("revoked key id %q is not 16 hex characters", f)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// Unrevoked is keys without the ones whose id is on the revoked list.
+func Unrevoked(keys []ed25519.PublicKey, revoked []string) []ed25519.PublicKey {
+	var out []ed25519.PublicKey
+	for _, k := range keys {
+		if !slices.Contains(revoked, KeyID(k)) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
 
 // KeyID names a public key in a signature: the first 8 bytes of its sha256, hex.
 func KeyID(pub ed25519.PublicKey) string { return digest.Hex(8, pub) }
@@ -50,6 +87,9 @@ func SignerID(sig []byte) (string, error) {
 // Verify checks a .sig file for body against the trusted keys. A reader holds the keys; the
 // place the file came from does not.
 func Verify(trusted []ed25519.PublicKey, domain string, body, sig []byte) error {
+	if !strings.HasSuffix(domain, "\n") {
+		return ErrDomain
+	}
 	id, err := SignerID(sig)
 	if err != nil {
 		return err

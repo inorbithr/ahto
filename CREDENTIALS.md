@@ -62,11 +62,13 @@ Rotate column is the owner's procedure.
 
 ## If the publisher key leaks (RFC 0054)
 
+(A planned change of key, with no leak, is different: set `AHTO_BUNDLE_KEY` to `ed25519:<new>,ed25519:<old>` for one release so builds trust both, and revoke nothing. The old key is dropped from the next release.)
+
 `AHTO_PUBLISH_KEY` signs crawl bundles and release statements, so one leak is both. A pinned key cannot be replaced remotely: whoever holds the leaked key can sign a statement that every ahto trusting it accepts. The recovery is a new binary that reaches people by a route the leaked key does not control. No agent creates or rotates the key; the maintainer does.
 
 1. Announce on the repository (a pinned issue and the security advisory) and stop the release workflow: remove the secret from the `release` environment.
-2. Make the new key (`AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key` prints its public half), store `base64 < <path>` as `AHTO_PUBLISH_KEY`, and set the variable `AHTO_BUNDLE_KEY` to the new public half. To accept the old key for one more release, set it to `ed25519:<new>,ed25519:<old>`: a build then trusts both.
-3. Add the old key's id (the `key_id` in a `.sig` file, or `ahto release sign` output) to `revokedKeys` in `cli/release.go` in the same release, so the new binary refuses anything the old key signs.
+2. Make the new key (`AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key` prints its public half), store `base64 < <path>` as `AHTO_PUBLISH_KEY`, and set the variable `AHTO_BUNDLE_KEY` to the new public half alone. A leaked key is never listed as trusted, not even for one release.
+3. Add the old key's id (the `key_id` in a `.sig` file, or `ahto release sign` output; 16 hex characters, read lower-case) to `revokedKeys` in `cli/release.go` in the same release. The one list applies to release statements and to crawl bundles, since one key signs both: a binary built with it refuses anything the old key signed, for either use.
 4. Publish that release, signed with the new key. People who still run a build that trusts only the old key cannot upgrade to it by `ahto upgrade`: tell them to reinstall from the repository's `scripts/get.sh`, Homebrew or apt, and to check the file with `gh attestation verify <file> --repo inorbithr/ahto` (independent of the leaked key; on macOS, once the Developer ID of #1632 ships, with `codesign --verify` too).
 5. Say in the announcement which releases were signed in the window of the leak.
 

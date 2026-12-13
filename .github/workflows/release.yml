@@ -341,6 +341,62 @@ jobs:
           path: statement/*
           if-no-files-found: error
 
+  # The rehearsal of the signing (RFC 0054), by hand only: the `sign` job needs the real key and
+  # runs on a tag, so a bad secret would show only after the tag is spent. This job runs the
+  # same steps (decode-publish-key.sh, `ahto release sign`, the sums comparison publish makes)
+  # with a throwaway key it makes itself, then checks the result with `ahto upgrade
+  # --verify-only --from` of a test build that trusts that key alone. It has no environment and
+  # reads no secret: the real key is reachable only by the `sign` job on a pushed tag.
+  rehearse-sign:
+    name: rehearse the signing (throwaway key)
+    needs: [build, build-windows]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the test build's replay floor is its commit time
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ahto-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          . scripts/assets.txt
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          bin="dist/$asset_prefix-linux-amd64"
+          chmod +x "$bin"
+          # A throwaway key, made here; its public half is the only key the test build trusts.
+          pub="$(AHTO_PUBLISH_KEY_FILE="$work/throwaway.key" "$bin" bundle key)"
+          # The decode step of the real job, fed this key as the secret's one line of base64.
+          PUBLISH_KEY="$(base64 < "$work/throwaway.key" | tr -d '\n')" scripts/decode-publish-key.sh "$work/publisher.key"
+          export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"
+          cp scripts/get.sh scripts/get.ps1 dist/
+          scripts/release-sums.sh dist skip
+          cp "dist/$sums_name" "$work/signed-sums"
+          "$bin" release sign --dir dist --tag "$AHTO_VERSION"
+          # What publish does: the sums it writes again are the ones that were signed.
+          scripts/release-sums.sh dist skip
+          cmp "dist/$sums_name" "$work/signed-sums"
+          # A test build (light, no C) that trusts the throwaway key, checks the signed files.
+          AHTO_LIGHT=1 AHTO_BUNDLE_KEY="$pub" AHTO_DIST="$work/trust" mise exec -- scripts/build.sh
+          "$work/trust/ahto-light" upgrade --verify-only --from dist
+          # The statement is refused by a build that trusts a different key (the real one's
+          # absence from this build is the point): no key of this job signs a real release.
+          if AHTO_LIGHT=1 AHTO_BUNDLE_KEY="ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" AHTO_DIST="$work/other" mise exec -- scripts/build.sh >/dev/null &&
+            "$work/other/ahto-light" upgrade --verify-only --from dist; then
+            echo "::error::a build that does not trust the throwaway key accepted its statement"; exit 1
+          fi
+
   publish:
     name: publish
     # The light job may fail without stopping the release: publish runs when the full builds

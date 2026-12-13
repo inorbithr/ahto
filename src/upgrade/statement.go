@@ -148,7 +148,7 @@ func ChannelOf(tag string) string {
 	case strings.Contains(tag, "-edge."):
 		return "edge"
 	case strings.Contains(tag, "-"):
-		return "prerelease" // a -rc.N tag: signed, but no channel installs it
+		return "prerelease" // a -rc.N tag: signed, installed only by naming it with --version
 	}
 	return ChannelStable
 }
@@ -190,7 +190,7 @@ var ErrNoStatement = errors.New("the release has no signed statement")
 // the key that signed. Nothing else is looked at, so a rollback can use it alone.
 func (t Trust) Signer(statement, sig []byte) (string, error) {
 	if len(t.Keys) == 0 {
-		return "", errors.New("this build carries no release key, so it cannot check a release (a build from source; install a release with scripts/get.sh)")
+		return "", errors.New("this build carries no release key, so it cannot check a release (a build from source: install a release from a package manager, or verify a download with `gh attestation verify`)")
 	}
 	id, err := sign.SignerID(sig)
 	if err != nil {
@@ -241,6 +241,9 @@ func (t Trust) Check(statement, sig, sums []byte, w Want) (Statement, string, er
 	if s.IssuedAt.After(now().Add(24 * time.Hour)) {
 		return Statement{}, id, fmt.Errorf("the statement is dated %s, in the future; check this machine's clock", s.IssuedAt.Format(stampLayout))
 	}
+	if t.Floor.IsZero() && !w.AllowDowngrade {
+		return Statement{}, id, errors.New("this ahto was built without a date to compare a release with (no git history when it was made), so it cannot tell a new release from a replayed old one; refused (--allow-downgrade installs the release on purpose, or install an official build)")
+	}
 	if !w.AllowDowngrade && s.IssuedAt.Before(t.Floor) {
 		return Statement{}, id, fmt.Errorf("the statement was issued %s, before this ahto was built (%s): an older signed release is being offered as new; refused (--allow-downgrade to install it on purpose)", s.IssuedAt.Format(stampLayout), t.Floor.Format(stampLayout))
 	}
@@ -249,8 +252,8 @@ func (t Trust) Check(statement, sig, sums []byte, w Want) (Statement, string, er
 		win = DefaultWindow
 	}
 	if w.Newest && now().Sub(s.IssuedAt) > win {
-		return Statement{}, id, fmt.Errorf("the newest release's statement is %d days old (limit %d): the mirror looks frozen; not reporting it as up to date",
-			int(now().Sub(s.IssuedAt).Hours()/24), int(win.Hours()/24))
+		return Statement{}, id, fmt.Errorf("the newest release's statement is %d days old (limit %d): the mirror looks frozen, or no release has been made for a while; not reporting it as up to date (to install this release anyway, name it: ahto upgrade --version %s)",
+			int(now().Sub(s.IssuedAt).Hours()/24), int(win.Hours()/24), s.Tag)
 	}
 	if got, _, _ := digest.Reader(bytes.NewReader(sums)); got != s.SumsSHA256 {
 		return Statement{}, id, errors.New("SHA256SUMS is not the file the statement signed (its hash differs); nothing was replaced")

@@ -150,6 +150,14 @@ func (m Manifest) Encode() ([]byte, error) { return json.MarshalIndent(m, "", " 
 // KeyID names a public key in a signature: the first 8 bytes of its sha256, hex.
 func KeyID(pub ed25519.PublicKey) string { return sign.KeyID(pub) }
 
+// ParseRevoked and Unrevoked are the one revoked-key list of src/internal/sign, for the cli.
+func ParseRevoked(list string) ([]string, error) { return sign.ParseRevoked(list) }
+
+// Unrevoked is keys without the ones on the revoked list.
+func Unrevoked(keys []ed25519.PublicKey, revoked []string) []ed25519.PublicKey {
+	return sign.Unrevoked(keys, revoked)
+}
+
 // Sign is the .sig file for body under a domain (src/internal/sign, the one signer).
 func Sign(priv ed25519.PrivateKey, domain string, body []byte) ([]byte, error) {
 	return sign.Sign(priv, domain, body)

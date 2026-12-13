@@ -61,7 +61,7 @@ func TestReleaseSign(t *testing.T) {
 	stmt, _ := os.ReadFile(filepath.Join(dir, upgrade.StatementFile))
 	sig, _ := os.ReadFile(filepath.Join(dir, upgrade.SignatureFile))
 	sums, _ := os.ReadFile(filepath.Join(dir, upgrade.SumsFile))
-	tr := upgrade.Trust{Keys: []ed25519.PublicKey{priv.Public().(ed25519.PublicKey)}, Now: time.Now}
+	tr := upgrade.Trust{Keys: []ed25519.PublicKey{priv.Public().(ed25519.PublicKey)}, Floor: time.Now().Add(-48 * time.Hour), Now: time.Now}
 	if _, _, err := tr.Check(stmt, sig, sums, upgrade.Want{Tag: "v1.2.3"}); err != nil {
 		t.Fatal(err)
 	}

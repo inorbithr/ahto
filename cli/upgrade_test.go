@@ -75,7 +75,7 @@ func TestRunUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := upgrade.Client{API: srv.URL, Trust: upgrade.Trust{Keys: []ed25519.PublicKey{pub}}}
+	c := upgrade.Client{API: srv.URL, Trust: upgrade.Trust{Keys: []ed25519.PublicKey{pub}, Floor: time.Now().Add(-48 * time.Hour)}}
 	exe := filepath.Join(t.TempDir(), "ahto")
 	old := []byte("old")
 	dpkg := t.TempDir() // no ahto.list: no package manager owns exe
@@ -165,7 +165,7 @@ func TestRunUpgradeFlags(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, upgrade.SignatureFile), sig, 0o644)
 		return dir
 	}
-	c := upgrade.Client{Trust: upgrade.Trust{Keys: []ed25519.PublicKey{pub}}}
+	c := upgrade.Client{Trust: upgrade.Trust{Keys: []ed25519.PublicKey{pub}, Floor: time.Now().Add(-48 * time.Hour)}}
 	exe := filepath.Join(t.TempDir(), "ahto")
 	_ = os.WriteFile(exe, []byte("old"), 0o755)
 	dpkg := t.TempDir()
@@ -173,6 +173,20 @@ func TestRunUpgradeFlags(t *testing.T) {
 		return runUpgrade(t.Context(), c, dpkg, current, exe, runtime.GOOS, runtime.GOARCH, o)
 	}
 	old := mk("v0.1.0")
+	// --rollback is refused up front beside any flag that says read-only or another release,
+	// and the binary is untouched (the refusal comes before anything is read or moved).
+	for flag, o := range map[string]upgradeOpts{
+		"--verify-only": {Rollback: true, VerifyOnly: true}, "--check": {Rollback: true, Check: true},
+		"--version": {Rollback: true, Want: "v0.1.0"}, "--from": {Rollback: true, From: old},
+		"--verify-with": {Rollback: true, VerifyWith: "/bin/true"},
+	} {
+		if _, err := run("v0.2.0", o); err == nil || !strings.Contains(err.Error(), "--rollback cannot be combined with "+flag) {
+			t.Errorf("rollback with %s: %v", flag, err)
+		}
+	}
+	if now, _ := os.ReadFile(exe); string(now) != "old" {
+		t.Fatal("a refused --rollback changed the file")
+	}
 	if r, err := run("v0.2.0", upgradeOpts{From: old, VerifyOnly: true}); err != nil || r.Upgraded || !strings.Contains(r.Note, "nothing was installed") {
 		t.Fatalf("verify-only: %+v, %v", r, err)
 	}

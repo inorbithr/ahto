@@ -65,8 +65,13 @@ if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
 fi
 # The floor of `ahto upgrade` (RFC 0054): the commit time of this build, UTC. A release
 # statement issued before it is older than this binary and is refused as a replay. Empty
-# outside a git checkout (a deploy copy), which then has no floor.
+# outside a git checkout (a deploy copy). A build that carries a key (AHTO_BUNDLE_KEY) must
+# have a floor, or it would accept any old signed release: it stops here instead.
 floor="$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd 2>/dev/null || true)"
+if [ -n "${AHTO_BUNDLE_KEY:-}" ] && [ -z "$floor" ]; then
+	echo "AHTO_BUNDLE_KEY is set but there is no git history to date this build by; ahto upgrade would have no replay floor. Build from a git checkout." >&2
+	exit 1
+fi
 if [ -n "$floor" ]; then
 	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.buildFloor=${floor}"
 fi

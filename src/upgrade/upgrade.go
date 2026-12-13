@@ -304,22 +304,40 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if got != want {
 		return "", fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
 	}
-	if err := sameHash(tmp, wantBin, "the unpacked binary just before it replaces the old one"); err != nil {
-		return "", err
-	}
-	if err := keepPrevious(target); err != nil {
+	// Keeping the old binary may copy a whole file, so it comes first; the last hash and the
+	// rename then follow at once, with nothing slow between them.
+	kept, err := keepPrevious(target)
+	if err != nil {
 		return "", fmt.Errorf("could not keep the old binary as %s: %w; nothing was replaced", target+PreviousSuffix, err)
+	}
+	if err := sameHash(tmp, wantBin, "the unpacked binary just before it replaces the old one"); err != nil {
+		kept.undo()
+		return "", err
 	}
 	c.report("replace")
 	if err := replace(tmp, target); err != nil {
+		kept.undo()
 		return "", err
 	}
 	done = true
-	// A failure to record the statement only costs the next --rollback its proof; the new
-	// binary is already in place and was fully checked.
-	_ = writeStatement(target, rel.Raw, rel.Sig)
+	kept.commit()
+	// The new binary is in place and was fully checked; a failure to record its statement
+	// only costs the next --rollback its proof, and is said.
+	if err := writeStatement(target, rel.Raw, rel.Sig); err != nil {
+		return got, &NotRecordedError{Err: err}
+	}
 	return got, nil
 }
+
+// NotRecordedError is returned beside the installed version when the new binary is in place
+// but its signed statement could not be written next to it, so --rollback cannot prove the
+// next step back until another upgrade.
+type NotRecordedError struct{ Err error }
+
+func (e *NotRecordedError) Error() string {
+	return "the new ahto is installed, but its signed statement could not be kept beside it (" + e.Err.Error() + "), so the next --rollback will refuse it"
+}
+func (e *NotRecordedError) Unwrap() error { return e.Err }
 
 func sameHash(path, want, what string) error {
 	got, err := hashFile(path)
@@ -345,7 +363,7 @@ func (c Client) statement(ctx context.Context, from, want string) (verified, err
 	raw, err := c.read(ctx, from, StatementFile, maxStatement)
 	if err != nil {
 		if errors.Is(err, errMissing) {
-			return verified{}, fmt.Errorf("%w: %s is not published for it (releases up to v0.2.4 are not signed, and a release that is not signed is not installed: install it with scripts/get.sh, or wait for the first signed release)", ErrNoStatement, StatementFile)
+			return verified{}, fmt.Errorf("%w: %s is not published for it (releases up to v0.2.4 are not signed, and a release that is not signed is not installed; note that scripts/get.sh checks only the checksum, not a signature, until RFC 0054 PR 6: use a package manager or `gh attestation verify`, or wait for the first signed release)", ErrNoStatement, StatementFile)
 		}
 		return verified{}, err
 	}
@@ -431,31 +449,69 @@ const (
 	SigSuffix      = ".release.sig"
 )
 
+// kept is the undo of keepPrevious: the files it set aside, for the case that the move fails.
+type kept struct {
+	target, prev string
+	aside        []string // suffixes of the old previous files set aside under ".old"
+	moved        []string // statement suffixes moved from target to previous
+}
+
 // keepPrevious makes target.previous the current target (a hard link, or a copy where the
 // file system has none) and moves the statement files the current binary was installed under
-// beside it. One generation is kept. A target that does not exist keeps nothing.
-func keepPrevious(target string) error {
+// beside it. One generation is kept; the one it replaces is set aside until commit, so undo
+// can put everything back if the move over target fails. A target that does not exist keeps
+// nothing.
+func keepPrevious(target string) (*kept, error) {
+	k := &kept{target: target, prev: target + PreviousSuffix}
 	if _, err := os.Lstat(target); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return k, nil
 		}
-		return err
+		return nil, err
 	}
-	prev := target + PreviousSuffix
-	_ = os.Remove(prev)
-	if err := os.Link(target, prev); err != nil {
-		if err := copyFile(target, prev); err != nil {
-			return err
+	for _, sfx := range []string{"", ReleaseSuffix, SigSuffix} {
+		if err := os.Rename(k.prev+sfx, k.prev+sfx+".old"); err == nil {
+			k.aside = append(k.aside, sfx)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			k.undo()
+			return nil, err
 		}
 	}
-	_ = os.Remove(prev + ReleaseSuffix)
-	_ = os.Remove(prev + SigSuffix)
+	if err := os.Link(target, k.prev); err != nil {
+		if err := copyFile(target, k.prev); err != nil {
+			k.undo()
+			return nil, err
+		}
+	}
 	for _, sfx := range []string{ReleaseSuffix, SigSuffix} {
-		if err := os.Rename(target+sfx, prev+sfx); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+		if err := os.Rename(target+sfx, k.prev+sfx); err == nil {
+			k.moved = append(k.moved, sfx)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			k.undo()
+			return nil, err
 		}
 	}
-	return nil
+	return k, nil
+}
+
+// commit drops what the new previous replaced.
+func (k *kept) commit() {
+	for _, sfx := range k.aside {
+		_ = os.Remove(k.prev + sfx + ".old")
+	}
+}
+
+// undo puts target's statement files and the old previous back as they were.
+func (k *kept) undo() {
+	for _, sfx := range k.moved {
+		_ = os.Rename(k.prev+sfx, k.target+sfx)
+	}
+	for _, sfx := range []string{"", ReleaseSuffix, SigSuffix} {
+		_ = os.Remove(k.prev + sfx)
+	}
+	for _, sfx := range k.aside {
+		_ = os.Rename(k.prev+sfx+".old", k.prev+sfx)
+	}
 }
 
 func copyFile(from, to string) error {
@@ -490,8 +546,12 @@ func writeStatement(target string, raw, sig []byte) error {
 // the restored binary was installed as.
 func (t Trust) Rollback(target, goos, goarch string) (string, error) {
 	prev := target + PreviousSuffix
-	if _, err := os.Stat(prev); err != nil {
+	fi, err := os.Lstat(prev)
+	if err != nil {
 		return "", fmt.Errorf("there is no %s to go back to", prev)
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file (a link or a directory was put there); it is not restored", prev)
 	}
 	raw, err1 := os.ReadFile(prev + ReleaseSuffix)
 	sig, err2 := os.ReadFile(prev + SigSuffix)
