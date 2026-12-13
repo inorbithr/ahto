@@ -75,6 +75,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv("LC_AHTO_TEST_OOM") != "" {
 		oomHelper()
 	}
+	if os.Getenv("LC_AHTO_TEST_EXITNOTE") != "" {
+		exitNote(1, "the gateway that started it is gone")
+		os.Exit(1)
+	}
 	if RunQueryWorker(os.Args) {
 		return
 	}

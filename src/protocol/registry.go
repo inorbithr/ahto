@@ -154,6 +154,7 @@ type Gateway struct {
 	settings   Settings
 	opts       Options
 	started    time.Time
+	claimLimit time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
 	trusted    []netip.Prefix // protocol.trusted_proxies, parsed
 	writeToken string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends   []*backend     // base first, then by name; the slice never changes
@@ -218,7 +219,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken,
+	g := &Gateway{settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens: newLimiter(settings.Limits.WrongToken)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
