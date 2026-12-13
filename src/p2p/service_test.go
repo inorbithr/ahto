@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -61,6 +62,37 @@ func TestServerListNetworksStopped(t *testing.T) {
 	}
 	if b := ns[1]; !b.GetRestartRequired() || b.GetPeerId() != stoppedID.String() || b.GetMembers() != 0 || b.GetConnected() != 0 {
 		t.Errorf("the stopped network: %v", b)
+	}
+}
+
+// A stopped network holds the CA key when its key file is in the node's folder and the network
+// admits by members: a founder before its first start, not a waiting node or a list network.
+func TestListNetworksStoppedHoldsCAKey(t *testing.T) {
+	s := testSettings(t, ModeServer)
+	_, ca, _ := testMeshCA(t)
+	if err := os.WriteFile(s.CAKeyPath(Network{ID: "founder"}), []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := s
+	saved.Networks = []Network{
+		{ID: "founder", CA: ca},
+		{ID: "waiting", CA: ca},
+		{ID: "listed", Admission: AdmitList},
+	}
+	got := map[string]bool{}
+	srv := NewServer(nil, nil).WithOps(Ops{Saved: func(context.Context) (Settings, error) { return saved, nil }})
+	res, err := srv.ListNetworks(t.Context(), &p2pv1.ListNetworksRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range res.GetNetworks() {
+		got[n.GetId()] = n.GetHoldsCaKey()
+		if !n.GetRestartRequired() || n.GetIsMember() {
+			t.Errorf("%s: %v", n.GetId(), n)
+		}
+	}
+	if len(got) != 3 || !got["founder"] || got["waiting"] || got["listed"] {
+		t.Errorf("holds_ca_key of the stopped networks: %v", got)
 	}
 }
 
