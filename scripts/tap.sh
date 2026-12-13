@@ -48,7 +48,9 @@ else
 fi
 open_prs="$(step "list pull requests of $tap" gh pr list --repo "$tap" --head "$branch" --state all --json number --jq '.[].number')"
 if [ -z "$open_prs" ]; then
-	# The tap's merge checks need the Docs and Monitors lines in the body (as on tap#55).
+	# The tap's merge checks need the Docs and Monitors lines and the PRD, Implements and ADR
+	# trailers in the body (tap#55, tap#63: the last had to be edited by hand before it merged).
+	# PRD 0011 packaging, RFC 0054 install and update, ADR 0008 one binary and the tap history.
 	body="$(mktemp)"
 	trap 'rm -f "$err" "$body"' EXIT
 	cat >"$body" <<EOF
@@ -57,6 +59,9 @@ The formula for ahto $tag, written from the release's SHA256SUMS by scripts/tap.
 Docs in inorbithr/ahto: PRD: 0011 (packaging), RFC 0044 (publish path), ADR: 0008 (ahto ships as one binary; tap history).
 
 Monitors: none (the tap CI tests the formula)
+PRD: 0011
+Implements: RFC 0054
+ADR: 0008
 EOF
 	step "open the pull request" gh pr create --repo "$tap" --head "$branch" --base main --title "ahto $tag" --body-file "$body" >/dev/null
 fi
