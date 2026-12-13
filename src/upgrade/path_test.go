@@ -3,6 +3,7 @@ package upgrade
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,9 @@ func fixture(t *testing.T, dir, version string) string {
 }
 
 func TestOnPathListsEveryAhtoOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixtures are shell scripts named ahto, not ahto.exe")
+	}
 	root := t.TempDir()
 	a := fixture(t, filepath.Join(root, "a"), "v0.2.2-36-gabc1234-dirty")
 	b := fixture(t, filepath.Join(root, "b"), "v0.2.0")
