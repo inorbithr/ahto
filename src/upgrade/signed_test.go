@@ -360,6 +360,9 @@ func TestVerifyOnly(t *testing.T) {
 }
 
 func TestBuildStatementRoundTrip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture packs a .tar.gz; the zip path is TestInstallZipSigned")
+	}
 	r := rel{priv: func() ed25519.PrivateKey { _, p := newKey(t); return p }()}
 	dir := r.make(t)
 	s, err := BuildStatement(dir, "v9.9.9", ChannelStable, t0)
