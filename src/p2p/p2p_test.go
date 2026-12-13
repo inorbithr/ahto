@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -220,7 +223,7 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks[1].id"},
 		// Several networks (RFC 0034): each listens on its own addresses, announces its own,
 		// and at most one runs the authority member.
-		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[0].listen"},
+		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[1].listen"}, // one network may use p2p.listen; the second sets its own (issue #1583)
 		{func(s *Settings) {
 			s.Networks[0].Listen = []string{"/ip4/0.0.0.0/tcp/4101"}
 			s.Networks = append(s.Networks, Network{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4101"}})
@@ -501,5 +504,106 @@ func TestNewWithKeyRefusesOtherTypes(t *testing.T) {
 		if _, err := NewWithKey(s, n, key); err == nil || !strings.Contains(err.Error(), "not ed25519") {
 			t.Errorf("%s: err = %v, want not ed25519", name, err)
 		}
+	}
+}
+
+// FreeListen picks ports no network of the settings listens on, and one network may share
+// p2p.listen while a second must set its own (issue #1583).
+func TestFreeListenAndSharedListen(t *testing.T) {
+	s := Settings{Networks: []Network{{ID: "a"}, {ID: "b", Listen: []string{"/ip4/0.0.0.0/tcp/4301"}}}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Errorf("one network on p2p.listen and one on its own: %v", err)
+	}
+	s.Networks = append(s.Networks, Network{ID: "c"})
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "its own listen") {
+		t.Errorf("two networks on p2p.listen: %v", err)
+	}
+	both, err := s.FreeListen(false)
+	if err != nil || len(both) != 2 || !strings.Contains(both[0], "/udp/") || !strings.Contains(both[1], "/tcp/") {
+		t.Errorf("FreeListen: %v %v", both, err)
+	}
+	tcp, err := s.FreeListen(true)
+	if err != nil || len(tcp) != 1 || !strings.Contains(tcp[0], "/tcp/") || len(TCPOnly(both)) != 1 {
+		t.Errorf("FreeListen tcp only: %v %v", tcp, err)
+	}
+}
+
+// A network on p2p.listen and a second with an explicit listen on the same port is refused at
+// Validate, in either order, and the same port number on another protocol is not (issue #1583).
+func TestValidateSharedListenPortCollides(t *testing.T) {
+	const quic, tcp = "/ip4/0.0.0.0/udp/4301/quic-v1", "/ip4/0.0.0.0/tcp/4301"
+	for name, c := range map[string]struct {
+		nets    []Network
+		wantErr string
+	}{
+		"explicit after shared":  {[]Network{{ID: "a"}, {ID: "b", Listen: []string{tcp}}}, "networks[1].listen[0]"},
+		"explicit before shared": {[]Network{{ID: "b", Listen: []string{quic}}, {ID: "a"}}, "networks[1].listen"},
+		"other port":             {[]Network{{ID: "a"}, {ID: "b", Listen: []string{"/ip4/0.0.0.0/tcp/4399"}}}, ""},
+	} {
+		s := Settings{Listen: []string{quic, tcp}, Networks: c.nets}
+		s.SetDefaults()
+		err := s.Validate()
+		switch {
+		case c.wantErr == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr) || !strings.Contains(err.Error(), "is also")):
+			t.Errorf("%s: err = %v, want %q", name, err, c.wantErr)
+		}
+	}
+}
+
+// FreeListen gives a TCP port and the same UDP port, skips a port another network lists, p2p.listen
+// lists or another process holds on UDP, and changes no setting.
+func TestFreeListenSkipsTakenPorts(t *testing.T) {
+	hold := func() (net.Listener, int) {
+		l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return l, l.Addr().(*net.TCPAddr).Port
+	}
+	l1, otherNet := hold()
+	l2, viaListen := hold()
+	l3, udpBusy := hold()
+	l4, free := hold()
+	_ = l1.Close()
+	_ = l2.Close()
+	_ = l3.Close()
+	_ = l4.Close()
+	u, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp", "0.0.0.0:"+strconv.Itoa(udpBusy)) // another process holds this UDP port
+	if err != nil {
+		t.Skipf("udp port %d taken: %v", udpBusy, err)
+	}
+	t.Cleanup(func() { _ = u.Close() })
+
+	// The probe offers the taken ports first, then the free one, as the OS would by chance.
+	offer := []int{otherNet, viaListen, udpBusy, free}
+	old := probeTCP
+	t.Cleanup(func() { probeTCP = old })
+	probeTCP = func(ctx context.Context) (net.Listener, error) {
+		p := offer[0]
+		offer = offer[1:]
+		return new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(p))
+	}
+	s := Settings{
+		Listen: []string{"/ip4/0.0.0.0/tcp/" + strconv.Itoa(viaListen)},
+		Networks: []Network{
+			{ID: "a"},
+			{ID: "b", Listen: []string{"/ip4/0.0.0.0/udp/" + strconv.Itoa(otherNet) + "/quic-v1"}},
+		},
+	}
+	before := slices.Clone(s.Networks[1].Listen)
+	got, err := s.FreeListen(false)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("FreeListen = %v, %v", got, err)
+	}
+	fp := strconv.Itoa(free)
+	if got[0] != "/ip4/0.0.0.0/udp/"+fp+"/quic-v1" || got[1] != "/ip4/0.0.0.0/tcp/"+fp {
+		t.Errorf("FreeListen = %v, want the TCP and UDP port %s", got, fp)
+	}
+	if len(s.Networks) != 2 || len(s.Networks[0].Listen) != 0 || !slices.Equal(s.Networks[1].Listen, before) || len(s.Listen) != 1 {
+		t.Errorf("FreeListen changed the settings: %+v", s)
 	}
 }
