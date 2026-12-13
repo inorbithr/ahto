@@ -62,6 +62,7 @@ exit writes one line to its stderr before it ends, which the parent logs as the 
 - `src/source/isolate.go`, `src/source/isolate_unix.go`: one stderr line before each worker `os.Exit` (cap, parent gone, idle).
 - `entrypoint/main_test.go` `TestRunWithLogsTheCause`: a SIGTERM to the process leaves the signal lines and exit 0; a panic leaves its line and exit 2.
 - `src/source/isolate_exit_test.go` `TestNoAnswerLogsTheWorkersExitCode`: a worker that exits 3 is logged by the parent with `exit_code` 3.
+- `entrypoint/main.go` `runWith`: `defer stop()`, so a panic no longer leaves the signal watch registered (found when the new test raced an earlier test's watch under `-race`).
 - Docs: `docs/configuration.md` says what logs and what cannot.
 
 # What stays unproven
