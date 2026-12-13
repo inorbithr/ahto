@@ -577,3 +577,14 @@ Pending the maintainer's review. Nothing here is built.
   the move, and restored if the move fails; `sign.Verify` refuses a domain without a final
   newline; the no-statement message no longer sends people to `get.sh`, which checks only the
   checksum until PR 6; a throwaway-key rehearsal of the signing runs in `workflow_dispatch`.
+- 2026-12-13: the `sign` job checks its own statement before upload. After `ahto release sign` it
+  runs `scripts/verify-statement.sh` with the linux-amd64 binary it just built (that binary embeds
+  `vars.AHTO_BUNDLE_KEY`): `ahto upgrade --verify-only --from dist --version <tag>`. A refusal fails
+  the job with a message that the compiled public key and `AHTO_PUBLISH_KEY` are not one pair, so a
+  mismatched pair is found before the release exists, not by the first person to run `ahto upgrade`.
+  The private key file is removed before the check (it needs the public half only). `rehearse-sign`
+  uses the same script for its good case and adds the wrong pair (a build trusting key A, a
+  statement signed with key B, which must be refused with that message). Found while doing it:
+  `scripts/actionlint.sh` hashed whatever `command -v jactionlint` found, which can be the mise
+  shim; it now refuses a shim before hashing and hashes the resolved file
+  (`scripts/actionlint-test.sh`). Not proven live: the `sign` job on a real tag.
