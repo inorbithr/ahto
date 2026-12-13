@@ -130,6 +130,8 @@ type PhoneHub struct {
 	items   map[string]*p2pv1.PhoneItem
 	paired  map[string]struct{}
 	conns   map[*PhoneConn]struct{}
+	opening map[string][]*openSlot // streams a paired phone has opened and not yet attached, by peer
+	openN   int                    // the sum of opening
 	watch   *phoneWatcher
 	install string // the app's install id from its last WatchLink: the phone's aud (RFC 0052)
 	pending map[answerKey]pendingAnswer
@@ -153,7 +155,7 @@ func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
 		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
-		conns: map[*PhoneConn]struct{}{}, pending: map[answerKey]pendingAnswer{},
+		conns: map[*PhoneConn]struct{}{}, opening: map[string][]*openSlot{}, pending: map[answerKey]pendingAnswer{},
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 	}
 }
@@ -215,6 +217,80 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed}}})
 	return c, nil
+}
+
+// openSlot is one counted stream that has not yet attached: its place in the hub's pre-hello
+// count, and the way to end that stream.
+type openSlot struct {
+	peer  string
+	evict func()
+}
+
+// Open counts a stream that a paired phone has opened and not yet attached (the time of its
+// hello). A peer that is not paired holds no place: a member that is no phone cannot fill the
+// count the real phone needs (nil, the stream is reset). A phone past phoneMaxPerPeer ends its
+// oldest unattached stream (evict) and takes its place: a redial at the cap is let in at once, a
+// half-open stream does not hold it to the hello timeout. At most PhoneMaxStreams in all (each
+// paired phone holds at most phoneMaxPerPeer, and phoneMaxPeers of them fit the total). A slot
+// that Open returned is given back with Opened, once or more (a repeat does nothing).
+func (h *PhoneHub) Open(peer string, evict func()) *openSlot {
+	h.mu.Lock()
+	if _, ok := h.paired[peer]; !ok {
+		h.mu.Unlock()
+		return nil
+	}
+	var old *openSlot
+	if l := h.opening[peer]; len(l) >= phoneMaxPerPeer {
+		old = l[0]
+		h.opening[peer] = l[1:]
+		h.openN--
+	}
+	if h.openN >= PhoneMaxStreams {
+		h.mu.Unlock()
+		if old != nil {
+			old.evict()
+		}
+		return nil
+	}
+	sl := &openSlot{peer: peer, evict: evict}
+	h.opening[peer] = append(h.opening[peer], sl)
+	h.openN++
+	h.mu.Unlock()
+	if old != nil {
+		old.evict() // outside the lock: a reset takes its own
+	}
+	return sl
+}
+
+// Opened ends the count Open began: the stream attached, failed, or was ended. A slot already
+// given back (or evicted) is left as it is.
+func (h *PhoneHub) Opened(sl *openSlot) {
+	if sl == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.opening[sl.peer]
+	for i, x := range l {
+		if x == sl {
+			l = append(l[:i:i], l[i+1:]...)
+			h.openN--
+			break
+		}
+	}
+	if len(l) == 0 {
+		delete(h.opening, sl.peer)
+	} else {
+		h.opening[sl.peer] = l
+	}
+}
+
+// setGateway makes the hello name the gateway's peer id now: a node rebuilt with another key
+// (a Reload) keeps the hub, and its phones must be told the id they now dial.
+func (h *PhoneHub) setGateway(id string) {
+	h.mu.Lock()
+	h.gateway = id
+	h.mu.Unlock()
 }
 
 // Detach drops a phone's stream.
@@ -897,6 +973,8 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		h := old[nd.n.ID]
 		if h == nil {
 			h = NewPhoneHub(nd.n.ID, nd.Self().ID.String())
+		} else {
+			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
 		next[nd.n.ID] = h
 		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })

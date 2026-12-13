@@ -282,10 +282,15 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		if inv.NeedsPSK {
 			entry["psk_file"] = inv.Network + ".psk"
 		}
-		if ls := p.Listen; len(ls) > 0 {
+		ls := p.Listen
+		if len(ls) == 0 && inv.NeedsPSK { // a psk works over TCP only: the default QUIC listener must not apply (issue #1583)
+			if ls, err = pskListen(ctx, s); err != nil {
+				return joinResult{}, err
+			}
+		}
+		if len(ls) > 0 {
 			entry["listen"] = ls
 		}
-		var err error
 		if saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled); err != nil {
 			return joinResult{}, err
 		}
@@ -308,6 +313,21 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		return joinResult{}, err
 	}
 	return joinResult{Network: inv.Network, Fingerprint: l.Fingerprint(), PeerID: id.String(), Saved: saved, InviteID: inv.ID, GrantKey: grantPub}, nil
+}
+
+// pskListen is the own listen of a psk network that asked for none: TCP addresses only. It is
+// the TCP part of p2p.listen when no other network shares those, else free ports.
+func pskListen(ctx context.Context, s p2p.Settings) ([]string, error) {
+	if s.Mode != p2p.ModeServer {
+		return nil, nil
+	}
+	if ls, err := freeListenFor(ctx, true); err != nil || ls != nil {
+		return ls, err
+	}
+	if ls := p2p.TCPOnly(s.Listen); len(ls) > 0 {
+		return ls, nil
+	}
+	return s.FreeListen(true)
 }
 
 // checkHalfJoin says whether network n, which the settings already name, is a join that
@@ -489,6 +509,21 @@ func withInvite(id, text string) string {
 	return text
 }
 
+// freeListenFor is listen addresses for one more network when the saved settings already hold
+// one that listens on p2p.listen, else nil (the first network keeps the default). tcpOnly is for a psk network.
+func freeListenFor(ctx context.Context, tcpOnly bool) ([]string, error) {
+	cfg, _ := config.FromContext[Settings](ctx)
+	s := cfg.P2P
+	if saved, ok, err := reloadSettings(ctx); ok && err == nil {
+		s = saved.P2P
+	}
+	s.SetDefaults()
+	if s.Mode != p2p.ModeServer || !slices.ContainsFunc(s.Networks, func(n p2p.Network) bool { return len(n.Listen) == 0 }) {
+		return nil, nil
+	}
+	return s.FreeListen(tcpOnly)
+}
+
 // createdNetwork is a made Personal network.
 type createdNetwork struct{ Network, PeerID, Saved string }
 
@@ -508,6 +543,12 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 		return createdNetwork{}, err
 	}
 	entry := map[string]any{"id": id}
+	if len(listen) == 0 { // another network holds the default ports: pick free ones (issue #1583)
+		var err error
+		if listen, err = freeListenFor(ctx, false); err != nil {
+			return createdNetwork{}, err
+		}
+	}
 	if len(listen) > 0 {
 		entry["listen"] = listen
 	}

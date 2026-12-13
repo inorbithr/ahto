@@ -5,10 +5,13 @@
 package p2p
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -350,6 +353,67 @@ func (s *Settings) SetDefaults() {
 	}
 }
 
+// TCPOnly is addrs without the QUIC ones: a psk works over TCP only.
+func TCPOnly(addrs []string) []string {
+	var out []string
+	for _, a := range addrs {
+		if m, err := ma.NewMultiaddr(a); err == nil && !isQUIC(m) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// probeTCP asks the OS for a free TCP port by binding port 0 (a variable so a test can offer chosen ports).
+var probeTCP = func(ctx context.Context) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(ctx, "tcp", "0.0.0.0:0") //nolint:gosec // the node listens on all interfaces, so the probe binds the same way
+}
+
+// FreeListen picks listen addresses for one more network on this node: a TCP port, and the
+// same UDP port for QUIC unless tcpOnly, that the OS has free now and no network of s listens
+// on (a fixed port), so a new network never collides with the others (issue #1583).
+func (s Settings) FreeListen(tcpOnly bool) ([]string, error) {
+	used := map[string]bool{}
+	all := slices.Clone(s.Listen)
+	for _, n := range s.Networks {
+		all = append(all, n.Listen...)
+	}
+	for _, a := range all {
+		if m, err := ma.NewMultiaddr(a); err == nil {
+			for _, p := range []int{ma.P_TCP, ma.P_UDP} {
+				if v, err := m.ValueForProtocol(p); err == nil {
+					used[v] = true
+				}
+			}
+		}
+	}
+	var lc net.ListenConfig
+	ctx := context.Background()
+	for range 32 {
+		l, err := probeTCP(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("p2p: no free port to listen on: %w", err)
+		}
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		_ = l.Close()
+		if used[port] {
+			continue
+		}
+		out := []string{"/ip4/0.0.0.0/tcp/" + port}
+		if !tcpOnly {
+			u, err := lc.ListenPacket(ctx, "udp", "0.0.0.0:"+port) //nolint:gosec // as above
+			if err != nil {
+				continue
+			}
+			_ = u.Close()
+			out = append([]string{"/ip4/0.0.0.0/udp/" + port + "/quic-v1"}, out...)
+		}
+		return out, nil
+	}
+	return nil, errors.New("p2p: no free port to listen on")
+}
+
 // ListenFor is what network n listens on: its own listen, else p2p.listen.
 func (s Settings) ListenFor(n Network) []string {
 	if len(n.Listen) > 0 {
@@ -568,12 +632,26 @@ func (s Settings) Validate() error {
 	}
 	seen := map[string]bool{}
 	addrs := map[string]string{}
-	members := 0
+	members, shared := 0, 0
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
 		nquic := quic
 		if len(n.Listen) > 0 {
 			nquic = false
+		}
+		// claim records that network f binds a (field names it in an error); port 0 picks a
+		// free port each time, so it never collides.
+		claim := func(field, a string, m ma.Multiaddr) {
+			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
+				return
+			}
+			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
+				return
+			}
+			if other, ok := addrs[m.String()]; ok {
+				bad(field, "%s is also %s's", a, other)
+			}
+			addrs[m.String()] = f
 		}
 		for j, a := range n.Listen {
 			m, err := ma.NewMultiaddr(a)
@@ -582,20 +660,20 @@ func (s Settings) Validate() error {
 				continue
 			}
 			nquic = nquic || isQUIC(m)
-			// Port 0 picks a free port each time, so it never collides.
-			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
-				continue
-			}
-			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
-				continue
-			}
-			if other, ok := addrs[m.String()]; ok {
-				bad(fmt.Sprintf("%s.listen[%d]", f, j), "%s is also %s's", a, other)
-			}
-			addrs[m.String()] = f
+			claim(fmt.Sprintf("%s.listen[%d]", f, j), a, m)
 		}
-		if len(s.Networks) > 1 && s.Mode == ModeServer && len(n.Listen) == 0 {
-			bad(f+".listen", "with more than one network, each network sets its own listen")
+		// One network may listen on p2p.listen, and its ports are then its own; the others set
+		// their own listen (a second would bind the same ports).
+		if s.Mode == ModeServer && len(n.Listen) == 0 {
+			if shared++; shared == 2 {
+				bad(f+".listen", "with more than one network, each network sets its own listen")
+			} else {
+				for _, a := range s.Listen {
+					if m, err := ma.NewMultiaddr(a); err == nil {
+						claim(f+".listen", a, m)
+					}
+				}
+			}
 		}
 		for j, a := range n.Announce {
 			if _, err := ma.NewMultiaddr(a); err != nil {

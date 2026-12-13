@@ -114,13 +114,26 @@ func BenchmarkVerifyPhoneAnswer(b *testing.B) {
 	}
 }
 
-// The stream loop's per-frame limiter: no lock, no allocation.
+// The stream loop's per-frame limiter (a one-slot cellLimit): no lock, no allocation.
 func BenchmarkPhoneRate(b *testing.B) {
 	r := newPhoneRate(phoneAnswerRate, phoneAnswerBurst)
 	b.ReportAllocs()
 	var now int64
 	for b.Loop() {
 		now += int64(time.Second) / phoneAnswerRate
-		r.allow(now)
+		r.allowOne(now)
+	}
+}
+
+// A phone's stream open before hello: the count and its release (two lock takes).
+func BenchmarkPhoneOpenCount(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{PairedPeers: []string{"phone"}, Snapshot: true}); err != nil {
+		b.Fatal(err)
+	}
+	noEvict := func() {}
+	b.ReportAllocs()
+	for b.Loop() {
+		h.Opened(h.Open("phone", noEvict))
 	}
 }

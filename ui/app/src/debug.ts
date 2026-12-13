@@ -352,6 +352,55 @@ export function probeOrder(ps: Probe[]): Probe[] {
   return [...ps].sort((a, b) => rank(a.state) - rank(b.state) || (Date.parse(b.create_time ?? "") || 0) - (Date.parse(a.create_time ?? "") || 0));
 }
 
+/** The text a probe's row shows, one field a line: its state (as shown and as sent), file:line, service, build,
+ *  message and the people on it. What a person would press Ctrl-F for. */
+export function probeText(p: Probe): string {
+  return [
+    probeStateText(p.state)[0],
+    p.state,
+    placeText(p.code?.path || p.file, p.code?.line || p.line),
+    p.service,
+    p.version,
+    p.message,
+    personText(p.requested_by),
+    personText(p.approved_by),
+  ].join("\n");
+}
+
+/** The rows whose text (`text` of the row and its place in the list) has `typed` in it, any case; all of them when
+ *  nothing is typed. Run on the whole list, before it is drawn as a window, so every match can be reached. The one
+ *  matcher of the probe list and the hit list. */
+export function rowsMatching<T>(rows: T[], typed: string, text: (r: T, i: number) => string): T[] {
+  const t = typed.trim().toLowerCase();
+  return t ? rows.filter((r, i) => text(r, i).toLowerCase().includes(t)) : rows;
+}
+
+/** The probes whose row text has `typed` in it (`rowsMatching`). */
+export const probesMatching = (ps: Probe[], typed: string): Probe[] => rowsMatching(ps, typed, probeText);
+
+/** The text a hit's row shows, one field a line: its number (`i` is 0 for the first hit), time, trace, then the
+ *  values of the columns shown (`cols`, name and value) or the log line, then the watches shown (`watches`, the
+ *  expression and its answer). */
+export function hitText(h: LogRecord, i: number, snapshot: boolean, cols: string[], watches: [string, string][]): string {
+  const vars = new Map(probeVars(h));
+  return [
+    String(i + 1),
+    h.time,
+    h.trace_id,
+    ...(snapshot ? cols.filter((k) => vars.has(k)).map((k) => `${k} ${vars.get(k)}`) : [h.body]),
+    ...watches.map(([e, a]) => `${e} ${a}`),
+  ].join("\n");
+}
+
+/** The hits (each with its place, 0 for the first) whose row text has `typed` in it. */
+export function hitsMatching(hits: LogRecord[], typed: string, text: (h: LogRecord, i: number) => string): { h: LogRecord; i: number }[] {
+  return rowsMatching(
+    hits.map((h, i) => ({ h, i })),
+    typed,
+    (r) => text(r.h, r.i),
+  );
+}
+
 /** The captured values of a probe hit: its `var.` attributes as [name, value], in the order sent. */
 export const probeVars = (r: Pick<LogRecord, "attributes">): [string, string][] =>
   r.attributes.filter((a) => a.key.startsWith("var.")).map((a) => [a.key.slice(4), a.value]);

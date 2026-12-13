@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -647,5 +648,110 @@ func TestKeepsRecord(t *testing.T) {
 		if got := g.KeepsRecord(); got != tc.want {
 			t.Errorf("%s: KeepsRecord() = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// gatedTable is a record whose Insert waits: for gate to close, or, with gate nil, for its
+// own context to end (a store that hangs). entered says a write is waiting.
+type gatedTable struct {
+	record.Table
+	gate    chan struct{}
+	entered chan struct{}
+	ended   chan error // the context error of a write a bound ended
+}
+
+func (g *gatedTable) Insert(ctx context.Context, r record.Row) error {
+	g.entered <- struct{}{}
+	select {
+	case <-g.gate:
+	case <-ctx.Done():
+		g.ended <- ctx.Err()
+		return ctx.Err()
+	}
+	return g.Table.Insert(ctx, r)
+}
+
+// A record write that is slower than the call's limit does not end the call: the limit starts
+// after the write, so the service runs and the call succeeds (atlas/studies, the claim fix).
+func TestSlowRecordWriteDoesNotSpendCallLimit(t *testing.T) {
+	var runs atomic.Int32
+	l := echoCounting(t, "echo", &runs)
+	l.Timeout = 50 * time.Millisecond
+	tbl := &gatedTable{Table: record.NewMemory(), gate: make(chan struct{}), entered: make(chan struct{}, 1)}
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{l}, Records: tbl})
+	type result struct {
+		code int
+		body string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, _, body := say(t, url, "k", "a")
+		done <- result{code, body}
+	}()
+	<-tbl.entered             // the write is waiting
+	time.Sleep(3 * l.Timeout) // longer than the call's whole limit
+	if runs.Load() != 0 || len(done) != 0 {
+		t.Fatal("the call went on before its key was written")
+	}
+	close(tbl.gate)
+	if r := <-done; r.code != http.StatusOK || runs.Load() != 1 {
+		t.Fatalf("call after a slow write: %d %s runs=%d, want 200 and one run", r.code, r.body, runs.Load())
+	}
+}
+
+// A record write that never returns is ended by the claim's own bound, not by the caller, who
+// has no deadline: the call fails, the service never runs and no goroutine is left holding it.
+func TestStuckRecordWriteEndsAtItsBound(t *testing.T) {
+	var runs atomic.Int32
+	tbl := &gatedTable{Table: record.NewMemory(), entered: make(chan struct{}, 1), ended: make(chan error, 1)}
+	g, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}, Records: tbl})
+	g.claimLimit = 50 * time.Millisecond
+	code, _, body := say(t, url, "k", "a")
+	if code < 500 || runs.Load() != 0 {
+		t.Fatalf("call over a stuck write: %d %s runs=%d, want a server error and no run", code, body, runs.Load())
+	}
+	if err := <-tbl.ended; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the write ended with %v, want its own deadline", err)
+	}
+}
+
+// BenchmarkInvoke is one unary call through Gateway.Invoke, unkeyed and keyed.
+func BenchmarkInvoke(b *testing.B) {
+	var runs atomic.Int32
+	var set Settings
+	set.Limits.Idempotency.MaxKeys, set.Limits.Idempotency.MaxKeysPerCaller = 1<<30, 1<<30
+	g, err := New(b.Context(), set, Options{Local: []Local{echoCounting(b, "echo", &runs)}, Version: "test", Environment: "development", Logger: zerolog.Nop()})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(g.Close)
+	rpc, ok := g.Lookup("echo.Say")
+	if !ok {
+		b.Fatal("echo.Say not found")
+	}
+	req := sayMsg(rpc, "a")
+	var seq atomic.Int64
+	for _, keyed := range []bool{false, true} {
+		name := "unkeyed"
+		if keyed {
+			name = "keyed"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				ctx := b.Context()
+				if keyed {
+					ctx = context.WithValue(ctx, visitKey{}, &visit{key: strconv.FormatInt(seq.Add(1), 10)})
+				}
+				s, err := g.Invoke(ctx, SurfaceREST, rpc, req)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := s.Recv(); err != nil {
+					b.Fatal(err)
+				}
+				s.Close()
+			}
+		})
 	}
 }

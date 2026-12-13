@@ -283,7 +283,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
 		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
-		NotReady:        func() (string, string) { return source.Name, src.Loading() },
+		NotReady: func() (string, string) { // the heads first, then the authority (sign-in needs its genesis)
+			if r := src.Loading(); r != "" {
+				return source.Name, r
+			}
+			if m != nil {
+				if r := m.svc.NotReady(); r != "" {
+					return "identity", r
+				}
+			}
+			return "", ""
+		},
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
