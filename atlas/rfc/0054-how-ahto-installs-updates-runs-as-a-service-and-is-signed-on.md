@@ -588,3 +588,9 @@ Pending the maintainer's review. Nothing here is built.
   `scripts/actionlint.sh` hashed whatever `command -v jactionlint` found, which can be the mise
   shim; it now refuses a shim before hashing and hashes the resolved file
   (`scripts/actionlint-test.sh`). Not proven live: the `sign` job on a real tag.
+- 2026-12-13: round 2 of the sign job's own check (supervisor audit). `verify-statement.sh` writes
+  everything to stderr and says "not one pair" only for ahto's signature refusal ("is not from a key
+  this ahto trusts", exit 1); any other failure prints ahto's message and "could not run to a
+  verdict" (exit 2). `rehearse-sign` reads stderr alone, expects exit 1 and both texts.
+  `AHTO_PUBLISH_KEY_FILE` is unset before the check. `TestVerifyOnlyWrongKey` (cli) proves the real
+  `runUpgrade --verify-only` returns that refusal for a release signed with key A and trusted key B.
