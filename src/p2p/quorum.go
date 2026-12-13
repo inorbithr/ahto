@@ -116,7 +116,7 @@ func (s *Snapshot) Rekey(t int64) (Quorum, bool) {
 // replay on every version; whether a set can recover is asked elsewhere (CheckNewGuardians).
 func CheckGuardians(keys []byte, k uint64) error {
 	n := uint64(len(keys) / keySize)
-	if n == 0 || n > maxGuardians || len(keys)%keySize != 0 || k > n || 2*k <= n {
+	if n == 0 || n > maxGuardians || len(keys)%keySize != 0 || !majority(n, k) {
 		return QuorumError(fmt.Sprintf("a guardian set is 1 to %d keys of %d bytes with n/2 < k <= n, not %d bytes and k %d", maxGuardians, keySize, len(keys), k))
 	}
 	for i := 0; i < len(keys); i += keySize {
@@ -128,6 +128,24 @@ func CheckGuardians(keys []byte, k uint64) error {
 		}
 	}
 	return nil
+}
+
+// majority is the one rule on a threshold that two quorums must share a member: n/2 < k <= n.
+// The guardian set (CheckGuardians) and the holder set (checkHolders) both ask it.
+func majority(n, k uint64) bool { return k <= n && 2*k > n }
+
+// countIn is the quorum count: how many of signers, 32-byte entries back to back, are
+// members of set, 32-byte entries too. It allocates nothing. A signer is stored once (every
+// request refuses a second signature of one), so it is a count of distinct members. The
+// guardian quorum (Quorum.complete) and the holder approvals (Action.Count) both count by it.
+func countIn(signers, set []byte) int {
+	n := 0
+	for i := 0; i+keySize <= len(signers); i += keySize {
+		if keyIndex(set, string(signers[i:i+keySize])) >= 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // CheckNewGuardians is CheckGuardians plus the recovery rule on k and n (RecoverableSet): the
@@ -365,11 +383,21 @@ func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 // starts from it, so an expired request is gone before the entry acts and never counts
 // against maxOpen. Unsigned, so a time past 2^63 cannot wrap. It never changes s.quorums,
 // which an entry that is refused must leave alone; a fresh slice when it drops any.
-func (s *state) live(t uint64) []Quorum {
-	if !slices.ContainsFunc(s.quorums, func(q Quorum) bool { return t >= uint64(q.Expires) }) {
-		return s.quorums
+func (s *state) live(t uint64) []Quorum { return liveAt(s.quorums, t) }
+
+// expirer is a request that has an expiry: a guardian quorum request or a co-sign action.
+type expirer interface{ expiry() int64 }
+
+func (q Quorum) expiry() int64  { return q.Expires }
+func (a *Action) expiry() int64 { return a.Expires }
+
+// liveAt is the part of l, oldest first, that has not expired at entry time t: l itself when
+// nothing has, else a fresh slice, so l, which snapshots share, is never changed.
+func liveAt[T expirer](l []T, t uint64) []T {
+	if !slices.ContainsFunc(l, func(q T) bool { return t >= uint64(q.expiry()) }) {
+		return l
 	}
-	return slices.DeleteFunc(slices.Clone(s.quorums), func(q Quorum) bool { return t >= uint64(q.Expires) })
+	return slices.DeleteFunc(slices.Clone(l), func(q T) bool { return t >= uint64(q.expiry()) })
 }
 
 // cancelQuorum applies a KindQuorumCancel entry: the admin who wrote it drops an open
@@ -458,12 +486,7 @@ func (s *state) signQuorum(e EntryV2) error {
 // them signed, and for a change every proposed key not in force signed as well, proving
 // its holder has the private key.
 func (q Quorum) complete(guardians []byte, k int) bool {
-	n := 0
-	for i := 0; i < len(q.Signers); i += keySize {
-		if keyIndex(guardians, string(q.Signers[i:i+keySize])) >= 0 {
-			n++
-		}
-	}
+	n := countIn(q.Signers, guardians)
 	if n < k {
 		return false
 	}

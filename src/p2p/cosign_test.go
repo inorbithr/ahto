@@ -1,0 +1,422 @@
+package p2p
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// cosignFixture is a network of one person per holder, plus a requester and an outsider, each
+// with one credential key of its own type, and the holder set written at reader 9.
+type cosignFixture struct {
+	*v2Fixture
+	people  []string
+	keys    map[string]crypto.Signer // by person
+	tagged  map[string][]byte
+	credAdm map[string][]byte // the credential entry's hash, which a revoke names
+	holders []string
+	k       uint64
+	exp     uint64
+}
+
+func (f *cosignFixture) newPerson(t testing.TB, id string, key crypto.Signer) {
+	t.Helper()
+	tk, err := KeyV2(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte(id), []byte(id)}})
+	raw := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte(id), tk, nil, nil}})
+	h := sha256.Sum256(raw)
+	f.people, f.keys[id], f.tagged[id], f.credAdm[id] = append(f.people, id), key, tk, h[:]
+}
+
+func newCosign(t testing.TB) *cosignFixture {
+	t.Helper()
+	allowNewestReader(t)
+	f := &cosignFixture{v2Fixture: newV2(t), keys: map[string]crypto.Signer{}, tagged: map[string][]byte{}, credAdm: map[string][]byte{}}
+	p256 := func() crypto.Signer {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	ed := func() crypto.Signer {
+		_, k, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: cosignReader})
+	// Three key types, so one helper is shown to check all of them.
+	f.newPerson(t, "h1", ed())
+	f.newPerson(t, "h2", p256())
+	f.newPerson(t, "h3", mldsaKey(t))
+	f.newPerson(t, "h4", ed())
+	f.newPerson(t, "req", ed())
+	f.newPerson(t, "out", ed()) // a live credential that is no holder
+	f.holders, f.k, f.exp = []string{"h1", "h2", "h3", "h4"}, 3, uint64(time.Now().Unix())+3600
+	return f
+}
+
+func (f *cosignFixture) holderHashes(who ...string) []byte {
+	var b []byte
+	for _, p := range who {
+		h := HolderHash(f.tagged[p])
+		b = append(b, h[:]...)
+	}
+	return b
+}
+
+func (f *cosignFixture) setHolders() error {
+	_, err := f.log.Add(f.ca, Draft{Kind: KindHolders, Arg: f.k, F: [][]byte{f.holderHashes(f.holders...)}})
+	return err
+}
+
+// request opens an action by person who for operation op and returns its id.
+func (f *cosignFixture) request(who, op string) ([32]byte, error) {
+	d := sha256.Sum256([]byte(op))
+	raw, err := f.log.Add(f.admin, Draft{Kind: KindAction, Expires: f.exp, F: [][]byte{f.tagged[who], d[:]}})
+	return sha256.Sum256(raw), err
+}
+
+func (f *cosignFixture) action(t testing.TB, id [32]byte) *Action {
+	t.Helper()
+	for _, a := range f.log.Snapshot().Cosign().Open {
+		if a.ID == id {
+			return a
+		}
+	}
+	t.Fatalf("action %x is not open", id[:4])
+	return nil
+}
+
+// approve adds who's own signature of the action's payload, as the holder's signer makes it.
+func (f *cosignFixture) approve(t testing.TB, id [32]byte, who string) error {
+	t.Helper()
+	sig, err := SignDomain(f.keys[who], domainApprove, f.action(t, id).Payload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.approveWith(id, who, sig)
+}
+
+func (f *cosignFixture) approveWith(id [32]byte, who string, sig []byte) error {
+	_, err := f.log.Add(f.admin, Draft{Kind: KindApprove, F: [][]byte{id[:], f.tagged[who], sig}})
+	return err
+}
+
+func (f *cosignFixture) count(t testing.TB, id [32]byte) int {
+	t.Helper()
+	return f.action(t, id).Count(f.log.Snapshot().Cosign().Holders)
+}
+
+// Holders, an action and the holders' own approvals apply and count, for an Ed25519, a
+// P-256 and an ML-DSA-65 key; k of them is enough, and nothing else in the log changes.
+func TestCosignApprovalsApplyAndCount(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	c := f.log.Snapshot().Cosign()
+	if len(c.Holders) != 4*keySize || c.K != 3 || c.Digest != holdersDigest(c.Holders, 3) {
+		t.Fatalf("holders %d bytes, k %d", len(c.Holders), c.K)
+	}
+	id, err := f.request("req", "remove repository acme/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, who := range []string{"h1", "h2", "h3"} {
+		if err := f.approve(t, id, who); err != nil {
+			t.Fatalf("%s: %v", who, err)
+		}
+		if got := f.count(t, id); got != i+1 {
+			t.Fatalf("after %s the count is %d, want %d", who, got, i+1)
+		}
+	}
+	a := f.action(t, id)
+	if a.Requester != "req" || a.Count(c.Holders) < f.log.Snapshot().Cosign().K || len(a.Times) != 3 || a.Persons[2] != "h3" {
+		t.Fatalf("action %+v", a)
+	}
+	// The kinds are not stored when the reader does not know them.
+	g := newV2(t)
+	if _, err := g.log.Add(g.ca, Draft{Kind: KindHolders, Arg: 3, F: [][]byte{make([]byte, 4*keySize)}}); err == nil {
+		t.Fatal("a holder set before KindMinReader 9 was taken")
+	}
+	// Production takes no KindMinReader 9: maxReader stays below it.
+	maxReader = expiryReader
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindMinReader, Arg: cosignReader}); err == nil {
+		t.Fatal("production takes KindMinReader 9")
+	}
+	maxReader = ReaderVersion
+}
+
+// A non-holder's, the requester's, a duplicate person's and a forged approval are refused and
+// leave the count alone; so are one under another domain, one for an expired action, one for
+// a revoked credential and one for an action of an older set.
+func TestCosignApprovalsRefused(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	id, err := f.request("req", "op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.approve(t, id, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	pl := f.action(t, id).Payload()
+	good := func(who string) []byte {
+		sig, err := SignDomain(f.keys[who], domainApprove, pl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
+	other, _ := SignDomain(f.keys["h2"], "ahto-guardian-v1", pl) // another domain
+	raw := ed25519.Sign(f.keys["h4"].(ed25519.PrivateKey), pl)   // no domain at all
+	flipped := slices.Clone(good("h2"))
+	flipped[3] ^= 1
+	otherPayload, _ := SignDomain(f.keys["h2"], domainApprove, append(slices.Clone(pl), 0))
+	var nobody [32]byte
+	for name, c := range map[string]struct {
+		id  [32]byte
+		who string
+		sig []byte
+	}{
+		"a non-holder":         {id, "out", good("out")},
+		"the requester":        {id, "req", good("req")},
+		"the same person":      {id, "h1", good("h1")},
+		"a forged signature":   {id, "h2", flipped},
+		"another holder's sig": {id, "h2", good("h3")},
+		"another domain":       {id, "h2", other},
+		"no domain":            {id, "h4", raw},
+		"other bytes":          {id, "h2", otherPayload},
+		"an unknown request":   {nobody, "h2", good("h2")},
+		"no signature":         {id, "h2", nil},
+	} {
+		err := f.approveWith(c.id, c.who, c.sig)
+		if err == nil {
+			t.Errorf("%s: applied", name)
+		}
+		t.Logf("%s: %v", name, err)
+	}
+	if got := f.count(t, id); got != 1 {
+		t.Fatalf("the count is %d after refused approvals, want 1", got)
+	}
+	// A revoked credential counts for nothing.
+	f.add(t, f.admin, Draft{Kind: KindRevokeCredential, F: [][]byte{f.tagged["h2"], f.credAdm["h2"]}})
+	if err := f.approveWith(id, "h2", good("h2")); err == nil {
+		t.Error("a revoked holder's approval applied")
+	}
+	// The requester is no holder either way: the holder who asks cannot approve its own.
+	own, err := f.request("h3", "op2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.approve(t, own, "h3"); err == nil || !strings.Contains(err.Error(), "requester") {
+		t.Errorf("a holder approved its own request: %v", err)
+	}
+	if err := f.approve(t, own, "h4"); err != nil {
+		t.Errorf("another holder's approval of h3's request: %v", err)
+	}
+	// A new set voids every open action: an approval for one is refused.
+	f.holders, f.k = []string{"h1", "h3", "h4"}, 2
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.log.Snapshot().Cosign().Open); n != 0 {
+		t.Fatalf("%d actions open after a new set", n)
+	}
+	if err := f.approveWith(id, "h3", good("h3")); err == nil {
+		t.Error("an approval of an action of the old set applied")
+	}
+}
+
+// The holder set and the actions obey their own rules: the CA writes the set, 3 to 32 live
+// credentials of distinct persons with the guardians' majority; an action has a requester
+// who is a live credential, an expiry within a day, and caps per person and in all.
+func TestCosignSetAndActionRules(t *testing.T) {
+	f := newCosign(t)
+	hash := func(who ...string) []byte { return f.holderHashes(who...) }
+	set := func(signer crypto.Signer, k uint64, hashes []byte) error {
+		_, err := f.log.Add(signer, Draft{Kind: KindHolders, Arg: k, F: [][]byte{hashes}})
+		return err
+	}
+	if _, err := f.request("req", "op"); err == nil {
+		t.Fatal("an action with no holder set")
+	}
+	four := hash("h1", "h2", "h3", "h4")
+	for name, err := range map[string]error{
+		"an admin, not the CA": set(f.admin, 3, four),
+		"two holders":          set(f.ca, 2, hash("h1", "h2")),
+		"k at half":            set(f.ca, 2, four),
+		"k at n":               set(f.ca, 4, four),
+		"k of 1":               set(f.ca, 1, hash("h1", "h2", "h3")),
+		"a duplicate":          set(f.ca, 2, hash("h1", "h2", "h2")),
+		"a short hash":         set(f.ca, 3, four[:len(four)-1]),
+		"an unknown key":       set(f.ca, 2, append(hash("h1", "h2"), make([]byte, keySize)...)),
+	} {
+		if err == nil {
+			t.Errorf("%s: applied", name)
+		}
+	}
+	if err := set(f.ca, 2, hash("h1", "h2", "h3")); err != nil {
+		t.Fatalf("2 of 3: %v", err)
+	}
+	// A second key of one person is two holders of one person: refused.
+	extra, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	xk, _ := KeyV2(extra)
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("h1"), xk, nil, nil}})
+	xh := HolderHash(xk)
+	if err := set(f.ca, 2, append(hash("h1", "h2", "h3"), xh[:]...)); err == nil {
+		t.Error("two keys of one person were taken as holders")
+	}
+	d := sha256.Sum256([]byte("op"))
+	at := uint64(time.Now().Unix())
+	for name, dr := range map[string]Draft{
+		"no expiry":      {Kind: KindAction, F: [][]byte{f.tagged["req"], d[:]}},
+		"over a day":     {Kind: KindAction, Expires: at + 24*3600 + 60, F: [][]byte{f.tagged["req"], d[:]}},
+		"a short digest": {Kind: KindAction, Expires: f.exp, F: [][]byte{f.tagged["req"], d[:5]}},
+		"an unknown key": {Kind: KindAction, Expires: f.exp, F: [][]byte{append([]byte{KeyEd25519}, make([]byte, 32)...), d[:]}},
+	} {
+		if _, err := f.log.Add(f.admin, dr); err == nil {
+			t.Errorf("%s: applied", name)
+		}
+	}
+	for i := range maxActionsPerPerson {
+		if _, err := f.request("req", fmt.Sprint("op", i)); err != nil {
+			t.Fatalf("action %d: %v", i, err)
+		}
+	}
+	if _, err := f.request("req", "one too many"); err == nil {
+		t.Error("a fifth open action of one person")
+	}
+	if _, err := f.request("out", "another person's"); err != nil {
+		t.Errorf("another person is blocked by the first's cap: %v", err)
+	}
+}
+
+// Replay and order: the same log in any replica, a restart from a checkpoint and a lake wipe
+// give the same state; an approval before its action, or twice, is refused.
+func TestCosignReplayAndOrder(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := f.request("req", "op")
+	if err := f.approve(t, id, "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.approve(t, id, "h2"); err == nil {
+		t.Fatal("a second approval of one person applied")
+	}
+	if err := f.approve(t, id, "h4"); err != nil {
+		t.Fatal(err)
+	}
+	// An approval whose action is not in the log yet is refused, then taken once it is.
+	r := NewLogV2("acme", nil)
+	raws := f.log.raws()
+	last := raws[len(raws)-1]
+	if _, err := r.Append(last); err == nil {
+		t.Fatal("an entry past the head was taken")
+	}
+	// A full replay of the raw entries, and a restore from the checkpoint at the head.
+	b := NewLogV2("acme", nil)
+	for _, raw := range raws {
+		if _, err := b.Append(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sameState(t, "a replica", b, f.log)
+	st := decodeAgain(t, f.log)
+	if got := st.Snapshot().Cosign(); len(got.Open) != 1 || got.Open[0].Count(got.Holders) != 2 || string(got.Open[0].Payload()) != string(f.action(t, id).Payload()) {
+		t.Fatalf("a decoded checkpoint holds %+v", got)
+	}
+	l := f.log
+	if _, err := l.Add(f.admin, Draft{Kind: KindApprove, F: [][]byte{id[:], f.tagged["h1"], make([]byte, 64)}}); err == nil {
+		t.Fatal("a zero signature applied")
+	}
+}
+
+// decodeAgain encodes l's state and decodes it into a new log, as a restart from a checkpoint.
+func decodeAgain(t testing.TB, l *LogV2) *LogV2 {
+	t.Helper()
+	s, err := decodeState(l.st.encode(), "acme", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(s.encode()) != string(l.st.encode()) {
+		t.Fatal("a decoded state encodes to other bytes")
+	}
+	n := NewLogV2("acme", nil)
+	n.st = *s
+	n.publish(n.st.snapshot())
+	return n
+}
+
+// An action expires on log time: an approval after its expiry is refused.
+func TestCosignExpiry(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	f.exp = uint64(time.Now().Unix()) + 2
+	id, _ := f.request("req", "op")
+	pl := f.action(t, id).Payload()
+	sig, _ := SignDomain(f.keys["h1"], domainApprove, pl)
+	past := f.exp + 5
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindApprove, Time: past, F: [][]byte{id[:], f.tagged["h1"], sig}}); err == nil {
+		t.Fatal("an approval after the expiry applied")
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindApprove, Time: f.exp - 1, F: [][]byte{id[:], f.tagged["h1"], sig}}); err != nil {
+		t.Fatalf("an approval before the expiry: %v", err)
+	}
+}
+
+// The quorum count is one function: the guardians' and the holders' counts agree, and the
+// guardian rules count as they did.
+func TestQuorumCountShared(t *testing.T) {
+	key := func(b byte) []byte { return slices.Repeat([]byte{b}, keySize) }
+	set := slices.Concat(key(1), key(2), key(3), key(4))
+	for name, c := range map[string]struct {
+		signers []byte
+		want    int
+	}{
+		"none":       {nil, 0},
+		"two in":     {slices.Concat(key(2), key(4)), 2},
+		"one out":    {slices.Concat(key(2), key(9)), 1},
+		"all out":    {slices.Concat(key(8), key(9)), 0},
+		"all four":   {set, 4},
+		"a half key": {key(1)[:keySize-1], 0},
+	} {
+		if got := countIn(c.signers, set); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+	// Quorum.complete reads the count: k of the guardians in force, signers outside do not count.
+	q := Quorum{Kind: KindRehearsal, Signers: slices.Concat(key(1), key(9), key(3))}
+	if q.complete(set, 3) || !q.complete(set, 2) {
+		t.Error("a rehearsal with two guardians' signatures and one stranger's is not 2 of the set")
+	}
+	// The majority rule: n/2 < k <= n, for the guardians and the holders alike.
+	for n := uint64(1); n <= 32; n++ {
+		for k := uint64(0); k <= n+1; k++ {
+			want := k <= n && 2*k > n
+			if majority(n, k) != want {
+				t.Fatalf("majority(%d, %d) = %v", n, k, !want)
+			}
+		}
+	}
+}

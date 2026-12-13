@@ -318,6 +318,16 @@ func (s *state) encode() []byte {
 	if s.rekey != nil {
 		w.quorum(*s.rekey)
 	}
+	// The co-sign state (atlas/rfc/0050) is a trailer written only once a holder set exists,
+	// so the bytes of every state without one, and checkpointVersion, are unchanged.
+	if s.holders != nil {
+		w.bs(s.holders)
+		w.u(uint64(s.holderK))
+		w.u(uint64(len(s.actions)))
+		for _, a := range s.actions {
+			w.action(a)
+		}
+	}
 	return w.b
 }
 
@@ -510,6 +520,19 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		q := r.quorum()
 		s.rekey = &q
 	}
+	if len(r.b) > 0 && r.err == nil {
+		s.holders, s.holderK = r.bs(), int(r.u())
+		s.holderDigest = holdersDigest(s.holders, uint64(s.holderK))
+		if n := r.n(); n > 0 {
+			s.actions = make([]*Action, n)
+			for i := range s.actions {
+				s.actions[i] = r.action(network, s.holderDigest)
+			}
+		}
+		if r.err == nil && len(s.holders) == 0 {
+			r.fail(errors.New("an empty holder trailer"))
+		}
+	}
 	if r.err == nil && ca != nil && string(s.genesisCA) != string(ca) {
 		return nil, fmt.Errorf("%w: another network or CA", ErrCheckpoint)
 	}
@@ -617,4 +640,48 @@ func (r *cpr) quorum() Quorum {
 	}
 	q.Proof, q.ByGuardian = r.t(), r.t()
 	return q
+}
+
+// action writes a co-sign action; the payload is not written, it is rebuilt.
+func (w *cpw) action(a *Action) {
+	w.h(a.ID)
+	w.s(a.Requester)
+	w.bs(a.Key)
+	w.h(a.Op)
+	w.i(a.Created)
+	w.i(a.Expires)
+	w.bs(a.Signers)
+	w.u(uint64(len(a.Persons)))
+	for _, v := range a.Persons {
+		w.s(v)
+	}
+	w.u(uint64(len(a.Times)))
+	for _, v := range a.Times {
+		w.i(v)
+	}
+}
+
+// action reads an action as cpw.action wrote it and rebuilds its payload for network under
+// the holder-set digest in force.
+func (r *cpr) action(network string, digest [32]byte) *Action {
+	a := &Action{}
+	a.ID, a.Requester, a.Key, a.Op = r.h(), r.s(), r.bs(), r.h()
+	a.Created, a.Expires, a.Signers = r.i(), r.i(), r.bs()
+	if n := r.n(); n > 0 {
+		a.Persons = make([]string, n)
+		for j := range a.Persons {
+			a.Persons[j] = r.s()
+		}
+	}
+	if n := r.n(); n > 0 {
+		a.Times = make([]int64, n)
+		for j := range a.Times {
+			a.Times[j] = r.i()
+		}
+	}
+	if r.err == nil && (len(a.Signers) != len(a.Persons)*keySize || len(a.Times) != len(a.Persons)) {
+		r.fail(errors.New("an action's approvals are not parallel"))
+	}
+	a.payload = ActionPayload(network, a.ID, a.Expires, digest, a.Op)
+	return a
 }
