@@ -1362,6 +1362,108 @@ alike to an enrolled one).
 - Cost of the change on the success path: two integer compares (`p2p.KnownSigLen`), 0 added
   allocations; `BenchmarkVerifyKey` is 19 allocs/op and 1216 B/op on main and on the branch.
 
+## 2026-12-12: a device key is added by approval on the gateway's own page (C6, Proposed)
+
+Status: Proposed, 2026-12-12. Design only: no code, no proto change, no log change. Backend in
+ahto. The approve panel is a UI-lane task (a list of pending requests on the signed-in page).
+Study 0089 holds the evidence.
+
+### Asked
+
+A terminal app on the owner's machine signs in as the owner's person with a device key (Ed25519
+or P-256). Adding that key today needs the owner's signed-in web page, because the nonce of
+`AddCredential` must come from a challenge made with the same Origin as the call
+(`src/identity/invites.go`, `challenged`). A native app sends no Origin, so the page has to
+carry nonce and fingerprint back and forth. There is no panel for it (the page knows only
+passkeys). Wanted: no terminal step; the owner approves on the gateway's own page.
+
+### Proposal
+
+The app creates a pending request that proves it holds the key, and shows a short code and the
+key's fingerprint. The owner, signed in on the gateway's own page, sees the same two values and
+approves. The gateway then adds the credential to the approver's person. The app never needs a
+nonce made with the page's origin, because the gateway adds the key itself after the check.
+
+Two calls in `IdentityService`, plus a list and a status read.
+
+| Call | Needs | Request | Answer |
+|---|---|---|---|
+| `CreateDeviceKeyRequest` | nothing, like `CreateSignInChallenge` (public) | `nonce` (from `CreateSignInChallenge` made with no Origin, spent here), `key_type`, `public_key`, `signature` (the key signs the possession text `ahto-poc` over fingerprint, nonce, type and key, the text `AddCredential` already checks), `label` (at most 64 bytes, shown as "named by the app, not checked") | `request_id` (128 random bits chosen by the gateway), `short_code`, `fingerprint`, `expires_at` |
+| `GetDeviceKeyRequest` | nothing (the id is unguessable; the answer is the state only) | `request_id` | `state`: pending, approved, denied or expired |
+| `ListDeviceKeyRequests` | `NEED_SESSION`, own origin | none | the pending requests with `short_code`, `fingerprint`, `key_type`, `label`, `created_at`, and for each one an `approve_token` issued to this call |
+| `DecideDeviceKeyRequest` | `NEED_SESSION`, own origin, a sign-in or reauth within 5 minutes | `request_id`, `approve_token`, `approve` (true or false) | the state |
+
+After an approval the app signs in with the new key (the existing sign-in); it has no secret to
+poll with and needs none.
+
+### Rules
+
+- **Own origin, exactly.** `DecideDeviceKeyRequest` and `ListDeviceKeyRequests` are refused
+  unless `Origin` is present and equals the request's `Host` (or `X-Forwarded-Host`) and the
+  session came in by the cookie. This is stricter than `sessionWriteRefused` (#1588, #1590):
+  no `Sec-Fetch-Site: none` fallback, no cookie-jar program with no headers, and no session
+  header, because the approval must come from the page and never from a program. The refusal
+  reuses the reason `foreign_origin`.
+- **Single-use server token naming the stored request.** `approve_token` is 128 random bits held
+  with the request, bound to the request id, the approver's person and session, valid 2 minutes,
+  replaced by the next list call, and spent by the first decide that reaches it, approve or deny.
+  A decide for another request id, another session, or a used token is `permission_denied`
+  with reason `approve_token_invalid`. A page that did not list the request cannot approve it.
+- **Fresh owner sign-in.** The same check as `AddCredential` (`freshProof`, 5 minutes, one
+  shared helper): otherwise 401 "reauthenticate first". A session loaded from disk after a
+  restart is not fresh, so the owner signs in again.
+- **Never another person.** The credential is added to the person of the approving session and
+  to no other; the request names no person. **Never a role change:** no grant is written, the
+  key holds what the person's roles are, as every credential does; `transport_role` is not in
+  the request (a device key with one stays refused). **Never without the approver's own
+  decision:** an approver cannot approve through a token issued to another session.
+- **An already bound key** is refused as in `AddCredential` (412 "bound already"), at create and
+  again at approve. Identity off: the calls are not served.
+- **Short code.** Eight decimal digits shown as `1234 5678`: the first 32 bits of
+  `SHA-256("ahto/devicekey/v1\n" + network fingerprint + "\n" + key id + "\n" + request_id)`
+  read as an integer, modulo 10^8. The gateway chooses `request_id` after it has the key, so an
+  app cannot grind a key to a chosen code. **Fingerprint:** the first 10 bytes of the SHA-256
+  of the key id (type byte and raw key), 20 hex characters in groups of four. Both are computed
+  by the gateway and by the app from the same inputs; the owner compares both. A different
+  pending request shows a different pair, so a second request cannot pass as the first.
+- **Limits.** At most 5 pending requests per network and 2 per source address; at most 10
+  creates per hour per source address and 60 per hour per network; each over the limit is
+  `resource_exhausted`. A request lives 5 minutes (the nonce life); an approved or denied one
+  stays 10 minutes so the app can read it, then goes. Requests are held in memory and bounded,
+  like sessions; a restart drops them and the app creates a new one. The source address is used
+  for the limit only and is not stored in the journal.
+- **Journal.** `device_key.request` (target: request id and fingerprint; no actor), `device_key.approve`
+  and `device_key.deny` (actor person and credential, target the same request id and
+  fingerprint), `device_key.expire` (node scope). The `credential.add` entry that follows an
+  approval is the existing one. Ids and fingerprints only: no label, no public key, no address,
+  no token. A refusal is the existing `call.denied` with its reason.
+
+### What the owner sees
+
+A pending request on the page reads "Terminal app wants to sign in as you: code 1234 5678, key
+ab12 cd34 ef56 7890 1234", with Approve and Deny. The terminal app prints the same code and
+fingerprint and waits. If they differ, the owner denies.
+
+### How it relates to the add-key CLI
+
+C1 (`ahto identity add-key`, which signs in with the node key and calls `AddCredential` itself)
+is not on main and no pull request for it was open on 2026-12-12. C6 replaces the app's use of
+it. C1 stays as the fallback for a machine with no browser, and it should print the same code
+and fingerprint. Both paths end in one helper extracted from `AddCredential` (the proof check,
+the bound check, the log write), so there is one place that adds a device key. C1 remains an
+additional path by which a same-user process can add a key to the owner (the node key is
+readable by that user); C6 does not widen that and does not close it.
+
+### Not in this change
+
+No log entry kind, so no TLA+ change. No UI source here. No change to `AddCredential`'s own
+contract. Passkey step-up for dangerous writes is a separate change (RFC 0050, 2026-12-12).
+
+### Open questions
+
+1. May `CreateDeviceKeyRequest` be called from a non-loopback socket when `allow_remote` is on? Recommended: yes, with the limits above, as `CreateSignInChallenge` already is.
+2. Should the owner be able to approve from a phone session (a passkey session)? Recommended: yes, the rule is the same.
+
 ## 2026-12-12: departments, groups of people that hold grants (proposed)
 
 Status of this section: proposed, 2026-12-12. The rest of the RFC stays accepted. Design only:

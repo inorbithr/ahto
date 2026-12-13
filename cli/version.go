@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -11,6 +13,8 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/ui"
+	"github.com/inorbithr/ahto/src/upgrade"
 )
 
 // component is one line of `ahto version`.
@@ -34,9 +38,31 @@ func VersionCommand() *ucli.Command {
 			for _, c := range cs {
 				t.Rows = append(t.Rows, []string{c.Name, c.Version})
 			}
-			return printRecords(cmd, cs, nil, t)
+			if err := printRecords(cmd, cs, nil, t); err != nil {
+				return err
+			}
+			warnSourceBuild(cmd.Root().ErrWriter, cmd.Root().Version, cmd.String("output"))
+			return nil
 		},
 	}
+}
+
+// warnSourceBuild writes the warning to w, the stderr of the command, when w is a terminal:
+// `ahto version > file` keeps it, `2> log` does not.
+func warnSourceBuild(w io.Writer, version, output string) {
+	if m := sourceBuildWarning(version, output, ui.Terminal(w) != nil); m != "" {
+		_, _ = fmt.Fprintln(w, m)
+	}
+}
+
+// sourceBuildWarning is the one line `ahto version` adds on a terminal when this ahto is a
+// build from source, not a release (#1642). terminal is whether stderr, where the line goes,
+// is one: empty for a release, for -o json and when stderr is a file or a pipe.
+func sourceBuildWarning(version, output string, terminal bool) string {
+	if upgrade.IsRelease(version) || output != "text" || !terminal {
+		return ""
+	}
+	return "warning: this ahto is a build from source (" + ui.Clean(version) + "); `ahto doctor` lists every ahto on PATH, `ahto update --force` installs the newest release"
 }
 
 func versions(ctx context.Context, ahto string, gs git.Settings) []component {

@@ -34,6 +34,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/retry"
 )
@@ -50,17 +51,25 @@ const (
 	maxBinary = 1 << 30
 )
 
-// releaseTag is a release version, such as v0.1.2. `git describe` versions of source
-// builds (v0.1.2-3-gb937550, -dirty) are valid semver too, so semver alone cannot tell.
-var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+// stableTag is a stable release, such as v0.1.2.
+var stableTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// releaseTag is a release version, such as v0.1.2, or an edge prerelease, v0.1.2-edge.3
+// (RFC 0054). `git describe` versions of source builds (v0.1.2-3-gb937550, -dirty) are valid
+// semver too, so semver alone cannot tell.
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-edge\.\d+)?$`)
 
 // IsRelease says whether version names a release, not a build from source.
 func IsRelease(version string) bool { return releaseTag.MatchString(version) }
 
-// Newer says whether latest is a later release than current. Either one not being a
-// release makes it false.
+// IsStable says whether version is a stable release, vX.Y.Z, not an edge prerelease. What is
+// offered as an update is stable only, until channel selection comes with RFC 0054.
+func IsStable(version string) bool { return stableTag.MatchString(version) }
+
+// Newer says whether latest is a later stable release than current. Either one not being a
+// release, or latest being an edge prerelease, makes it false.
 func Newer(current, latest string) bool {
-	return IsRelease(current) && IsRelease(latest) && semver.Compare(latest, current) > 0
+	return IsRelease(current) && IsStable(latest) && semver.Compare(latest, current) > 0
 }
 
 // Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz, and
@@ -185,7 +194,7 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 		}
 		return Release{}, err
 	}
-	if !IsRelease(v.Tag) {
+	if !IsStable(v.Tag) {
 		return Release{}, fmt.Errorf("GitHub's newest release is %q, not a version such as v0.1.2", v.Tag)
 	}
 	r := Release{Tag: v.Tag, Time: v.Published.UTC()}
@@ -376,12 +385,10 @@ func Executable() (string, error) {
 	return resolve(exe), nil
 }
 
-func resolve(exe string) string {
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		return real
-	}
-	return exe
-}
+// Resolve is exe with its symlinks resolved.
+func Resolve(exe string) string { return resolve(exe) }
+
+func resolve(exe string) string { return datadir.Real(exe) }
 
 func removeOld(exe string) {
 	if err := os.Remove(exe + OldSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
