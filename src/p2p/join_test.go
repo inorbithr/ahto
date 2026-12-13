@@ -330,7 +330,35 @@ func TestPairingSecondConnectionKeepsJoinInFlight(t *testing.T) {
 	}
 }
 
-// A second connection of the same peer while the first is idle still replaces it.
+// A second connection of the same peer right after the first (the joiner's dial can end with a
+// QUIC and a TCP connection) does not replace it: the joiner's announce on the first completes.
+// (Before the fix the second replaced the first before the join stream opened, and the stream
+// was reset with "connection closed": main's TestPairingSoak flake.)
+func TestPairingSecondConnectionKeepsYoungFirst(t *testing.T) {
+	r := newPairRig(t)
+	id := iid(7)
+	text := r.live(t, id, time.Minute)
+	r.connect(t)
+	first := r.admin.pair.lookup(r.joiner.ID())
+	if first == nil {
+		t.Fatal("no pairing connection")
+	}
+	two := r.secondConn(t)
+	testwait.Eventually(t, "the admin closes the second connection", func() bool {
+		return two.h.Network().Connectedness(r.admin.ID()) != network.Connected
+	})
+	if got := r.admin.pair.lookup(r.joiner.ID()); got != first {
+		t.Fatal("the second connection replaced a connection younger than PairingMinHold")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1, r.key); err != nil {
+		t.Fatalf("the announce on the first connection failed: %v", err)
+	}
+}
+
+// A second connection of the same peer while the first is idle and held for PairingMinHold
+// still replaces it (a peer that restarted leaves a dead connection behind).
 func TestPairingSecondConnectionReplacesIdle(t *testing.T) {
 	r := newPairRig(t)
 	r.live(t, iid(9), time.Minute)
@@ -339,6 +367,7 @@ func TestPairingSecondConnectionReplacesIdle(t *testing.T) {
 	if first == nil {
 		t.Fatal("no pairing connection")
 	}
+	r.admin.pair.now = func() time.Time { return time.Now().Add(PairingMinHold + time.Second) }
 	r.secondConn(t)
 	testwait.Eventually(t, "the second connection replaces the idle one", func() bool {
 		got := r.admin.pair.lookup(r.joiner.ID())
