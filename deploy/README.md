@@ -29,3 +29,33 @@ tool. They are small on purpose: each one mirrors something that already works
 3. Add the check to `ci/checks.json` with `MISE_DISABLE_TOOLS= mise run deploy:<tool>`, as
    the `ui` check does.
 4. Add a line to the table above and a line to the status log of `atlas/prd/0011-*`.
+
+## One site under two names (RFC 0055)
+
+While the site and the demo move from `ahto.dev` to `ahto.sh`, the demo answers under both
+names from one Caddy site block (`deploy/ansible/roles/ahto/templates/Caddyfile.j2`): the same
+`/api` prefix handling, docs, `llms.txt`, `openapi.json` and `healthz`, and a certificate per
+name from Caddy's automatic HTTPS. `ahto.dev` keeps answering: nothing is redirected or switched
+off, and `install.sh`, the demo API and `lake.ahto.dev` stay served for good.
+
+The owner applies it once the DNS records for the new names exist. The role is what the live
+demo runs (`scripts/demo-server.sh` has no Caddy block of its own, it runs the role), so from
+the repository root:
+
+```sh
+DOMAIN=<the old demo name>,<the new demo name> scripts/demo-server.sh <user@host> --check --diff   # read what changes
+DOMAIN=<the old demo name>,<the new demo name> scripts/demo-server.sh <user@host>                  # apply
+```
+
+Then check that the two names agree, once for the demo and once for the site (the site's own
+repository serves the front page and lists both names itself):
+
+```sh
+scripts/sh-compare.sh <old demo name> <new demo name>
+scripts/sh-compare.sh <old site name> <new site name>
+```
+
+It compares status and bytes of `/`, `/docs`, `/api/healthz`, `/api/openapi.json`,
+`/install.sh` and `/llms.txt`, over https, and fails on any difference or redirect. For
+Kubernetes, `ingress.hosts` in the Helm chart is a list: one entry per name
+(`deploy/helm/ahto/ci/ingress-two-names-values.yaml`). Terraform has no site name to change.

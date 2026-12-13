@@ -8,6 +8,7 @@
 #
 #   scripts/demo-server.sh root@<host>                  set up and (re)start
 #   DOMAIN=demo.example.org scripts/demo-server.sh root@<host>   Caddy gets a certificate for it
+#   DOMAIN=demo.example.org,demo.example.net scripts/demo-server.sh root@<host>   one site, a certificate per name
 #   scripts/demo-server.sh root@<host> --check --diff   show what would change, change nothing
 #
 # Anything after the host goes to ansible-playbook (for example -e ahto_caddy_repo=true).
@@ -27,4 +28,15 @@ trap 'rm -f "$inv"' EXIT
 printf '[ahto]\n%s ansible_user=%s\n' "$host" "$user" >"$inv"
 
 ansible-galaxy collection install -r requirements.yml >/dev/null
-exec ansible-playbook -i "$inv" playbooks/ahto.yml ${DOMAIN:+-e "ahto_domain=$DOMAIN"} "$@"
+# DOMAIN is one name or several separated by commas: they become ahto_domains, which the role's
+# one Caddy site block lists (RFC 0055). One name stays ahto_domain.
+domain_args=()
+if [[ -n ${DOMAIN:-} ]]; then
+	[[ $DOMAIN =~ ^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$ ]] || { echo "DOMAIN must be host names separated by commas" >&2; exit 1; }
+	if [[ $DOMAIN == *,* ]]; then
+		domain_args=(-e "{\"ahto_domains\":[\"${DOMAIN//,/\",\"}\"]}")
+	else
+		domain_args=(-e "ahto_domain=$DOMAIN")
+	fi
+fi
+exec ansible-playbook -i "$inv" playbooks/ahto.yml ${domain_args[@]+"${domain_args[@]}"} "$@"

@@ -5,7 +5,7 @@ systemd units and timers, Caddy and ufw. The defaults equal the read-only demo. 
 changes nothing.
 
 The role is the one description of what a demo server runs. `scripts/demo-server.sh <user@host>`
-is a thin wrapper that runs it from your machine over ssh (`DOMAIN=...` sets `ahto_domain`).
+is a thin wrapper that runs it from your machine over ssh (`DOMAIN=...` sets `ahto_domain`; several names separated by commas set `ahto_domains`).
 Nothing is installed on the server for it; it needs ssh and python3 only.
 
 ```
@@ -40,6 +40,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `ahto_domain` | empty | Caddy serves this name with a certificate on 443; empty means plain `:80` |
+| `ahto_domains` | `[]` | more names for the same site; with `ahto_domain` they are listed on the one Caddy site block (each gets its own certificate, the same routes), and a name given twice is listed once |
 | `ahto_listen` | `127.0.0.1:8080` | where ahto listens; only Caddy reaches it |
 | `ahto_read_only` | `true` | denies every rpc in `ahto_rpcs_deny` (adding and removing repositories, syncs) |
 | `ahto_rpcs_deny` | the demo's list | rpcs denied when read-only |

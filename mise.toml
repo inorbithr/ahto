@@ -386,6 +386,12 @@ run = "scripts/apt-probe-test.sh"
 description = "Prove the health probe: each alert rule of #1418 against a fake gateway"
 run = "scripts/health-probe-test.sh"
 
+# Proves scripts/sh-compare.sh (RFC 0055 step (b), the same status and bytes from two names) against
+# two stub sites on loopback (python3 and curl). Run by the sh:compare:test entry of ci/checks.json.
+[tasks."sh:compare:test"]
+description = "Prove the two-name compare: the same site passes; a different body, status, redirect or silent name fails"
+run = "scripts/sh-compare-test.sh"
+
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
 [tasks."dev:limits:test"]

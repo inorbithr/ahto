@@ -79,7 +79,7 @@ top-level key fails `helm lint`.
 | `service.type`, `service.port` | `ClusterIP`, `8080` | The Service. |
 | `p2p.announceHost`, `p2p.announcePort`, `p2p.announce` | empty, `0` (the port), empty | What peers outside the cluster dial; becomes `config.p2p.announce`. See "P2P". |
 | `p2p.enabled`, `p2p.port`, `p2p.service.type`, `p2p.service.annotations` | `false`, `4100`, `ClusterIP`, empty | The P2P port: TCP and UDP (QUIC) container ports and a second Service `<fullname>-p2p`. See "P2P". |
-| `ingress.enabled`, `.className`, `.hosts`, `.tls`, `.annotations` | off | Optional ingress. |
+| `ingress.enabled`, `.className`, `.hosts`, `.tls`, `.annotations` | off | Optional ingress. `hosts` is a list: one entry per name, so the site can answer under two names at once (`ci/ingress-two-names-values.yaml`, RFC 0055); list every name in `tls[].hosts` too. |
 | `resources` | 500m / 2Gi request, 8Gi limit | Tune from your crawl size. |
 | `probes.startup`, `.liveness`, `.readiness` | `/healthz`, `/healthz`, `/readyz` | Timing only; paths are in the template. |
 | `podSecurityContext`, `securityContext` | uid 10001, non-root, read-only root, drop ALL, seccomp RuntimeDefault, fsGroup | Hardening. |

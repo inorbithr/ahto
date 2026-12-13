@@ -5,6 +5,10 @@
 # --- site ---
 # A domain makes Caddy get a certificate for it and serve it on 443. Empty: plain :80 only.
 ahto_domain: ""
+# More names for the same site, for example the old and the new one while both answer (RFC 0055).
+# One Caddy site block lists every name in ahto_domains and ahto_domain; each gets its own
+# certificate. Empty and an empty ahto_domain: plain :80 only.
+ahto_domains: []
 # The loopback address ahto listens on. Only Caddy reaches it.
 ahto_listen: 127.0.0.1:8080
 ahto_allow_remote: true

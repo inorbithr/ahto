@@ -1,0 +1,17 @@
+# One site under two names while both answer (RFC 0055): one rule and one certificate name per host,
+# every path to the one Service. scripts/deploy-check.sh helm checks that both render.
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: demo.example.test
+      paths:
+        - path: /
+          pathType: Prefix
+    - host: demo.example.net
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: ahto-tls
+      hosts: [demo.example.test, demo.example.net]

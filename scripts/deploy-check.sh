@@ -53,6 +53,28 @@ ansible_check() {
   yamllint -c deploy/ansible/.yamllint deploy/ansible
   (cd deploy/ansible && ansible-lint -c .ansible-lint playbooks roles tests)
   ansible-playbook -i deploy/ansible/inventory.example.ini --syntax-check deploy/ansible/playbooks/ahto.yml
+  caddyfile_render_check
+}
+
+# Renders the Caddyfile for one name, for a list and for both together (RFC 0055): every name sits
+# on the one site block, so each answers with the same routes, and the same name twice is listed
+# once. caddy validate runs on each when caddy is installed.
+caddyfile_render_check() {
+  local src=deploy/ansible/roles/ahto/templates/Caddyfile.j2 out vars want
+  out=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$out'" RETURN
+  while IFS='|' read -r vars want; do
+    ansible localhost -c local -m template -a "src=$src dest=$out/Caddyfile" \
+      -e '{"ahto_domain":"","ahto_domains":[]}' -e "$vars" >/dev/null
+    grep -qxF -- "$want {" "$out/Caddyfile" || { echo "Caddyfile for $vars has no site line '$want {'" >&2; exit 1; }
+    [ "$(grep -c 'import demo' "$out/Caddyfile")" = 2 ] || { echo "Caddyfile for $vars has not exactly one named site block and :80" >&2; exit 1; }
+    if command -v caddy >/dev/null; then caddy validate --config "$out/Caddyfile" --adapter caddyfile >/dev/null 2>&1 || { caddy validate --config "$out/Caddyfile" --adapter caddyfile >&2; exit 1; }; fi
+  done <<'EOF'
+{"ahto_domain":"one.example.test"}|one.example.test
+{"ahto_domains":["one.example.test","two.example.test"]}|one.example.test, two.example.test
+{"ahto_domain":"one.example.test","ahto_domains":["one.example.test","two.example.test"]}|one.example.test, two.example.test
+EOF
 }
 
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
@@ -99,6 +121,13 @@ helm_check() {
   for f in "$chart"/ci/*-values.yaml; do
     helm lint "$chart" -f "$f"
     helm template ahto "$chart" -f "$f" >/dev/null
+  done
+  # Two names for one site (RFC 0055): both are a rule and a certificate name in the Ingress.
+  local two
+  two=$(helm template ahto "$chart" -f "$chart/ci/ingress-two-names-values.yaml")
+  for h in demo.example.test demo.example.net; do
+    [ "$(grep -c -- "host: \"$h\"" <<<"$two")" = 1 ] || { echo "ingress has no rule for $h" >&2; exit 1; }
+    grep -qE -- "^ +- $h$" <<<"$two" || { echo "ingress tls does not list $h" >&2; exit 1; }
   done
   # Every pod must set AHTO_CONFIG once, so `kubectl exec ahto crawl` uses the served lake (#712).
   helm template ahto "$chart" | grep -qc 'name: AHTO_CONFIG' || { echo "AHTO_CONFIG is missing from the Deployment" >&2; exit 1; }

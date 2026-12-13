@@ -84,13 +84,16 @@
 		file_server
 	}
 }
-{% if ahto_domain %}
-{{ ahto_domain }} {
+{# One site block lists every name, so each name answers with the same routes and Caddy gets a
+   certificate for each (RFC 0055). ahto_domain stays accepted next to ahto_domains. #}
+{% set ahto_names = (ahto_domains + ([ahto_domain] if ahto_domain else [])) | unique | list %}
+{% if ahto_names %}
+{{ ahto_names | join(', ') }} {
 	import demo
 }
 {% endif %}
 :80 {
 	import demo
 }
-# Other sites on this host (the ahto.dev front page) drop a file here.
+# Other sites on this host (the front page) drop a file here.
 import /etc/caddy/sites/*
