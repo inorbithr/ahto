@@ -85,3 +85,29 @@ join that failed, not a goroutine count, so it is not the handshake timeout of t
   no merge was bisected to a guilty one; the rule from #1570 is the one that is deterministic.
 - After the fix: `go test -race ./src/p2p/...` passes; the soak passed 70 of 70 `-short` runs in 14
   processes at GOMAXPROCS=1 (main: 70 of 70, so the flake rate is below what this host shows).
+
+## 2026-12-13: the refusal rule itself made the soak fail with `connection failed`
+
+- Failures since #1656 merged: `attempt 114`, `attempt 204` (`connection failed`) and `attempt 140`
+  (`connection closed (remote): code: 0x1007`, the gater's close code). Reproduced on this Mac
+  with the main test binary (`-race`, GOMAXPROCS=2, the full package running beside it): 1 of 20
+  soak runs failed at attempt 314 with `connection failed`. Instrumented builds changed the timing
+  and did not fail again, so the sequence below rests on the code, the error text and a
+  deterministic test.
+- `connection failed` is go-libp2p's `BasicHost.NewStream` answer to `ErrNoConn`
+  (`basic_host.go`, v0.52.0): `Connect` returned, and no connection was left when the stream
+  opened. The joiner's dial can end with a QUIC and a TCP connection. The admin keeps one pairing
+  connection per peer; since #1656 it refuses the second one while the first is younger than
+  `PairingMinHold`. The connection the admin kept can be the one the joiner dropped (the
+  loser of its own dial), while the one `Connect` returned is the one the admin refused and closed
+  (0x1007). The joiner then has no connection, and the admin's table still holds the dropped
+  one (nothing removes a pairing entry on disconnect; its 5 s timer does), so an immediate
+  re-dial is refused too.
+- Ruled out: the previous attempt's entry (the soak's `settle` waits for the table to be empty),
+  #1602, #1615 and #1641 (none touches this path).
+- Fix: the joiner's `openJoin` dials once more after `PairingMinHold` plus 100 ms when `NewStream`
+  fails with no connection left to the admin (the admin then gives the dead slot to the newcomer). `TestPairingClosedYoungConnectionDoesNotBlockRedial`
+  fails on main (`connection failed`) and passes with the fix.
+- After the fix (the closed-connection replacement below was dropped: it made TestJoinStatusDoesNotHoldLockDuringQuery panic, which only passed on main because the refusal hid a second query): 6 processes x 8 runs of the soak, TestPairingRefusesRevokedAndExpiredInvites and TestJoinStatusDoesNotHoldLockDuringQuery (`-race`, GOMAXPROCS=2) passed 48 of 48; the main binary under the same load failed the soak 14 times in 48 and the revoked-invite test twice, and hung once in the JoinStatus test.
+- Stays unproven: two live connections with no join yet are still handled by refusing the
+  newcomer (the retry covers the joiner, at the cost of about 1.1 s on that race); keeping both under one slot, or removing a pairing entry when its connection closes, is a follow-up. Under load main also failed `TestPairingRefusesRevokedAndExpiredInvites` (0x1007) the same way.

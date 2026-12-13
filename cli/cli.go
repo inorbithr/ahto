@@ -64,7 +64,7 @@ func New(version string) *ucli.Command {
 			// Agents and peers
 			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
 			// Look after ahto
-			DoctorCommand(), InstallCheckCommand(), SelfReviewCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(),
+			DoctorCommand(), InstallCheckCommand(), SelfReviewCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(), ReleaseCommand(),
 			// Tools
 			CheckCommand(), CasCommand(), BundleCommand(), BenchCommand(), SandboxCommand(),
 		},
