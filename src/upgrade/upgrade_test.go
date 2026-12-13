@@ -349,3 +349,36 @@ func TestResolveSymlink(t *testing.T) {
 		t.Errorf("no fallback to the raw path")
 	}
 }
+
+// Report hears each step in order, and the download's bytes end at the file's size.
+func TestInstallReports(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binary is a shell script")
+	}
+	name := Asset(runtime.GOOS, runtime.GOARCH)
+	good := fakeBinary("v9.9.9")
+	dir := release(t, name, good, sumLine(t, good, name))
+	var phases []string
+	var done, total int64
+	c := Client{Report: func(phase string, d, tot int64) {
+		if len(phases) == 0 || phases[len(phases)-1] != phase {
+			phases = append(phases, phase)
+		}
+		if phase == "download" {
+			done, total = d, tot
+		}
+	}}
+	if _, err := c.Install(t.Context(), dir, name, target(t), "v9.9.9"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(phases, ","); got != "download,verify,unpack,check,replace" {
+		t.Errorf("phases = %s", got)
+	}
+	fi, err := os.Stat(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done != fi.Size() || total != fi.Size() {
+		t.Errorf("download %d of %d, want %d of %d", done, total, fi.Size(), fi.Size())
+	}
+}

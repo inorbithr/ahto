@@ -16,6 +16,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/objstore"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // check is one line of `ahto doctor`.
@@ -45,7 +46,9 @@ func DoctorCommand() *ucli.Command {
 					failed++
 				}
 			}
-			if err := printRecords(cmd, checks, nil, t); err != nil {
+			if r := fancyOut(cmd); r != nil {
+				printChecks(r, checks)
+			} else if err := printRecords(cmd, checks, nil, t); err != nil {
 				return err
 			}
 			if failed > 0 {
@@ -53,6 +56,33 @@ func DoctorCommand() *ucli.Command {
 			}
 			return nil
 		},
+	}
+}
+
+// printChecks is the doctor's text answer on a terminal: one marked line per check and a
+// closing line, in place of the table.
+func printChecks(r *ui.Renderer, checks []check) {
+	width, failed, warned := 0, 0, 0
+	for _, c := range checks {
+		width = max(width, len(c.Name))
+	}
+	for _, c := range checks {
+		status := string(c.Level)
+		switch c.Level {
+		case git.CheckError:
+			status, failed = "fail", failed+1
+		case git.CheckWarn:
+			warned++
+		}
+		r.Result(status, fmt.Sprintf("%-*s  %s", width, c.Name, r.Paint(ui.Muted, c.Message)))
+	}
+	switch {
+	case failed > 0:
+		r.Summary("fail", fmt.Sprintf("%d of %d checks failed", failed, len(checks)))
+	case warned > 0:
+		r.Summary("warn", fmt.Sprintf("%d checks passed, %d with a warning", len(checks)-warned, warned))
+	default:
+		r.Summary("ok", fmt.Sprintf("%d checks passed", len(checks)))
 	}
 }
 

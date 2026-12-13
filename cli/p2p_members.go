@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -740,8 +739,7 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_, head := l.Head()
 	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tPEER\tROLES\tEXPIRES\tSTATE")
+	t := newTable(len(l.Members()), "NAME", "PEER", "ROLES", "EXPIRES", "STATE")
 	now := time.Now()
 	for _, m := range l.Members() {
 		state := "live"
@@ -751,9 +749,9 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 		case !m.Live(now):
 			state = "expired"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.Name, m.ID, strings.Join(m.Roles, ","), expiresText(m.Expires), state)
+		t.Add(m.Name, m.ID.String(), strings.Join(m.Roles, ","), expiresText(m.Expires), state)
 	}
-	return tw.Flush()
+	return writeTable(w, t)
 }
 
 // p2pPublish is `ahto p2p publish`: publishLog, then its text.

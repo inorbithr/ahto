@@ -9,6 +9,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
 
@@ -49,15 +50,64 @@ func UpgradeCommand() *ucli.Command {
 			if err != nil {
 				return err
 			}
-			r, err := runUpgrade(ctx, upgrade.Client{}, upgrade.DpkgInfo, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
+			client, done := upgradeClient(cmd)
+			r, err := runUpgrade(ctx, client, upgrade.DpkgInfo, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
 				cmd.String("version"), cmd.String("from"), cmd.Bool("check"), cmd.Bool("force"))
+			done(err)
 			if err != nil {
 				return err
+			}
+			if out := fancyOut(cmd); out != nil {
+				printUpgrade(out, r)
+				return nil
 			}
 			t := table{Header: []string{"CURRENT", "LATEST", "UPGRADED", "PATH", "NOTE"}}
 			t.Rows = append(t.Rows, []string{r.Current, r.Latest, fmt.Sprint(r.Upgraded), r.Path, r.Note})
 			return printRecords(cmd, []upgradeResult{r}, r, t)
 		},
+	}
+}
+
+// upgradeClient is the release client of the command. On a terminal that takes colour its
+// steps (download with a byte bar, verify, unpack, check, replace) show on stderr through
+// the one Tracker; anywhere else Report stays nil and stderr says nothing, as before.
+// done ends the steps: pass it the error of the run.
+func upgradeClient(cmd *ucli.Command) (upgrade.Client, func(error)) {
+	r := ui.For(cmd.Root().ErrWriter)
+	if r.Mode() != ui.Fancy {
+		return upgrade.Client{}, func(error) {}
+	}
+	t := r.Track()
+	t.Intro = "upgrading"
+	c := upgrade.Client{Report: func(phase string, done, total int64) {
+		e := ui.Event{Scope: "ahto", Phase: phase, Done: done, Total: total}
+		if phase == "download" {
+			e.Unit = ui.UnitBytes
+		}
+		t.Report(e)
+	}}
+	return c, func(err error) {
+		if err != nil {
+			t.CloseWith("fail")
+			return
+		}
+		t.Close()
+	}
+}
+
+// printUpgrade is the text answer on a terminal: one summary line in place of the table.
+func printUpgrade(r *ui.Renderer, res upgradeResult) {
+	status, head := "warn", "ahto "+res.Current+": "+res.Note
+	switch {
+	case res.Upgraded:
+		status, head = "ok", "upgraded "+res.Current+" to "+res.Version
+	case res.Note == "up to date":
+		status = "ok"
+	}
+	r.Summary(status, head)
+	r.Styled(ui.Muted, "  "+res.Path)
+	if res.Upgraded {
+		r.Styled(ui.Muted, "  "+res.Note)
 	}
 }
 
