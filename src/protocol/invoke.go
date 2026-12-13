@@ -186,11 +186,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		}
 	}
 	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
-	if rpc.Streaming() {
-		ctx, s.cancel = context.WithCancel(ctx)
-	} else {
-		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
-	}
+	ctx, s.cancel = context.WithCancel(ctx)
 	var err error
 	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil && s.caller != nil {
 		s.caller = s.caller.WithNote(n)
@@ -222,6 +218,15 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		if s.replay != nil {
 			return s, nil
 		}
+	}
+	if err == nil && !rpc.Streaming() {
+		// The call's limit starts here, after the record of the key is written: a slow
+		// store spends the caller's time, never the backend's, and a call that never ran
+		// does not end as a deadline.
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, b.timeout)
+		cancel := s.cancel
+		s.cancel = func() { stop(); cancel() }
 	}
 	if err == nil && b.unary != nil && !rpc.Streaming() {
 		// A local service answers in this goroutine (atlas/rfc/0043, D4). Its error is
