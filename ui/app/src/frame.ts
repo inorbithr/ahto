@@ -19,7 +19,7 @@ const raf: Clock = {
 };
 
 /** One frame's worth of coalescing; the clock is a parameter so a test can run it by hand. */
-export function frameOf<T>(apply: (v: T) => void, clock: Clock = raf): Frame<T> {
+export function perFrame<T>(apply: (v: T) => void, clock: Clock = raf): Frame<T> {
   let id = 0;
   let has = false;
   let last: T;
@@ -51,7 +51,7 @@ export function frameOf<T>(apply: (v: T) => void, clock: Clock = raf): Frame<T> 
 export function useFrame<T>(apply: (v: T) => void): Frame<T> {
   const cur = useRef(apply);
   cur.current = apply;
-  const f = useMemo(() => frameOf<T>((v) => cur.current(v)), []);
+  const f = useMemo(() => perFrame<T>((v) => cur.current(v)), []);
   useEffect(() => f.cancel, [f]);
   return f;
 }

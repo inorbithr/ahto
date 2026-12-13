@@ -21,7 +21,7 @@ import { ApiError, getInfo, useLoad, type QueryFault } from "../api.ts";
 import { RULE_LOOK, TAG_COLORS, type RuleId, type RuleLook } from "../code-highlight.ts";
 import { RULE_TAGS } from "../code-highlight-parse.ts";
 import { sqlOf } from "../code-route.ts";
-import { frameOf } from "../frame.ts";
+import { perFrame } from "../frame.ts";
 import { CopyButton, EYEBROW, FIELD, GRID, Note, outlineButton, Panel, Pill, PICKED, Seg, useMedia } from "../parts.tsx";
 import {
   AGG_TEXT,
@@ -119,7 +119,7 @@ function useRun() {
     const t0 = performance.now();
     setRun((r) => ({ ...r, busy: true, live: false }));
     // The rows so far are drawn at most once a frame, however fast the messages come.
-    const frame = frameOf<QueryAnswer>((out) => {
+    const frame = perFrame<QueryAnswer>((out) => {
       if (!c.signal.aborted) setRun({ busy: true, live: true, sql, out, ms: performance.now() - t0 });
     });
     c.signal.addEventListener("abort", frame.cancel, { once: true });

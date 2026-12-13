@@ -4,7 +4,7 @@
 // the Debugger's probe list does too. The arithmetic is file-windows.ts's `bandOf` and `rowRuns`.
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { bandOf, rowRuns } from "./file-windows.ts";
-import { frameOf } from "./frame.ts";
+import { perFrame } from "./frame.ts";
 
 /** A list of this many rows or fewer is drawn whole: a window saves nothing there, and the page stays as it was. */
 export const FLAT = 60;
@@ -102,7 +102,7 @@ export function useBand(o: {
       );
       setB((p) => (p.from === n.from && p.to === n.to ? p : n));
     };
-    const frame = frameOf<void>(measure);
+    const frame = perFrame<void>(measure);
     const moved = () => frame.push();
     edge.addEventListener("scroll", moved, { passive: true });
     addEventListener("resize", moved);

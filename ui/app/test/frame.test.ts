@@ -1,7 +1,7 @@
 // The frame coalescer in src/frame.ts. Written for ahto on 2026-12-13.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { frameOf } from "../src/frame.ts";
+import { perFrame } from "../src/frame.ts";
 
 function clock() {
   let next = 1;
@@ -18,10 +18,10 @@ function clock() {
   };
 }
 
-test("frameOf: a burst applies once, with the last value, on the next frame", () => {
+test("perFrame: a burst applies once, with the last value, on the next frame", () => {
   const c = clock();
   const got: number[] = [];
-  const f = frameOf((v: number) => got.push(v), c);
+  const f = perFrame((v: number) => got.push(v), c);
   f.push(1);
   f.push(2);
   f.push(3);
@@ -36,10 +36,10 @@ test("frameOf: a burst applies once, with the last value, on the next frame", ()
   assert.deepEqual(got, [3, 4]);
 });
 
-test("frameOf: flush applies at once and leaves nothing for the frame; cancel drops the value", () => {
+test("perFrame: flush applies at once and leaves nothing for the frame; cancel drops the value", () => {
   const c = clock();
   const got: string[] = [];
-  const f = frameOf((v: string) => got.push(v), c);
+  const f = perFrame((v: string) => got.push(v), c);
   f.push("a");
   f.flush();
   assert.deepEqual(got, ["a"]);
@@ -57,10 +57,10 @@ test("frameOf: flush applies at once and leaves nothing for the frame; cancel dr
   assert.deepEqual(got, ["a", "c"]);
 });
 
-test("frameOf: a null is a value, so a leave after an enter wins", () => {
+test("perFrame: a null is a value, so a leave after an enter wins", () => {
   const c = clock();
   const got: (string | null)[] = [];
-  const f = frameOf((v: string | null) => got.push(v), c);
+  const f = perFrame((v: string | null) => got.push(v), c);
   f.push("in");
   f.push(null);
   c.tick();
@@ -70,7 +70,7 @@ test("frameOf: a null is a value, so a leave after an enter wins", () => {
 test("without requestAnimationFrame the default clock is a timer, and cancel stops it", async () => {
   assert.equal(typeof requestAnimationFrame, "undefined");
   const got: number[] = [];
-  const f = frameOf((v: number) => got.push(v));
+  const f = perFrame((v: number) => got.push(v));
   f.push(1);
   f.push(2);
   await new Promise((r) => setTimeout(r, 40));

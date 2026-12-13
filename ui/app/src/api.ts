@@ -4,7 +4,7 @@
 // no live topics, only an optional poll (2026-11-23).
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
-import { frameOf } from "./frame.ts";
+import { perFrame } from "./frame.ts";
 import type { ParsedLanguage } from "./code-graph.ts";
 import { gatewayDown, gatewayUp, holdForRetry, isRead, ReadTimedOut, retryable, timedSignal, useOutageEpoch, waitOutTick } from "./outage.ts";
 
@@ -856,7 +856,7 @@ export function useStream<S>(
   useEffect(() => {
     const ctl = new AbortController();
     let data = starter.current();
-    const frame = frameOf<void>(() => {
+    const frame = perFrame<void>(() => {
       if (!ctl.signal.aborted) setState((s) => ({ ...s, key, data }));
     });
     setState({ key, data, done: false, error: null });
