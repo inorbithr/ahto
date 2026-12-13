@@ -173,6 +173,8 @@ read-only, and runs it over them. It reads the patterns from `AHTO_PUBLIC_SAFETY
 `~/.config/ahto/public-safety.patterns`, uses `AHTO` or the `ahto` on the path, and exits 2
 when it cannot check. It takes the sites to check as arguments or in `AHTO_PUBLIC_SAFETY_SITES`
 (URLs or bare host names), so the same check runs against the old and the new names (RFC 0055).
+Only https is accepted (http on loopback for tests); an option-shaped value, `file://`, userinfo or a
+blank list is refused (exit 2), and a sitemap URL that is not plain https is skipped.
 
 ## The advisory tables
 
