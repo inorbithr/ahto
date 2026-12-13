@@ -289,6 +289,31 @@ var ErrNoGenesis = status.Error(codes.NotFound, "the network has no genesis yet:
 
 var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
 
+// The ErrorInfo reasons of a refused sign-in (RFC 0047, 2026-12-12), read from details[0].reason
+// and never from the message. Each names a fault of the caller's own request, so it tells an
+// attacker nothing about the network. An unknown or revoked credential and a wrong signature
+// share ReasonCredentialOrSignature on purpose: two reasons would let a caller probe which
+// keys are enrolled.
+const (
+	// ReasonBadCredentialID: the credential id is not hex.
+	ReasonBadCredentialID = "bad_credential_id" //nolint:gosec // a reason code, not a credential
+	// ReasonBadNonce: the nonce is not the length of a challenge.
+	ReasonBadNonce = "bad_nonce"
+	// ReasonChallengeMismatch: the challenge was not made for this network and origin.
+	ReasonChallengeMismatch = "challenge_mismatch"
+	// ReasonChallengeExpired: the challenge is older than its life.
+	ReasonChallengeExpired = "challenge_expired"
+	// ReasonChallengeUsed: the challenge signed a sign-in or a code already.
+	ReasonChallengeUsed = "challenge_used"
+	// ReasonBadSignatureEncoding: the signature has the length of no key type this node accepts
+	// (a device key's is raw r||s, 64 bytes; a DER one is longer). It is judged before any
+	// credential lookup, so it does not depend on whether the key is enrolled.
+	ReasonBadSignatureEncoding = "bad_signature_encoding"
+	// ReasonCredentialOrSignature: the credential is not live here or its signature does not
+	// sign this challenge (text layout, audience, origin and hash included).
+	ReasonCredentialOrSignature = "credential_or_signature" //nolint:gosec // a reason code, not a credential
+)
+
 // VerifySignIn signs a person in with a device key's signature or a passkey's assertion
 // over a challenge. With a session present it is a reauth that keeps the session: by that
 // session's own person, and for a stale one by the session's own credential, which never
@@ -349,11 +374,14 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 	origin := protocol.FromGateway(ctx, protocol.MDOrigin)
 	key, err := hex.DecodeString(proof.GetCredentialId())
 	if err != nil {
-		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
+		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.InvalidArgument, ReasonBadCredentialID, "the credential id is not hex", nil)
+	}
+	if !p2p.KnownSigLen(len(proof.GetSignature())) {
+		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.Unauthenticated, ReasonBadSignatureEncoding, "the signature is not in a form this node accepts", nil)
 	}
 	g, ok := s.log.Snapshot().Credential(key)
 	if !ok || !p2p.VerifyDomain(key, SignContext, signBody(fp, nonce, origin, s.Self), proof.GetSignature()) {
-		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
+		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.Unauthenticated, ReasonCredentialOrSignature, "the signature does not sign this challenge with a live credential", nil)
 	}
 	return g, key, nil
 }
@@ -366,15 +394,15 @@ func (s *Service) challenged(ctx context.Context, nonce []byte, now time.Time) (
 		return "", err
 	}
 	if len(nonce) != nonceLen {
-		return "", status.Error(codes.InvalidArgument, "the nonce is not a challenge")
+		return "", protocol.ReasonStatus(codes.InvalidArgument, ReasonBadNonce, "the nonce is not a challenge", nil)
 	}
 	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
 	want := s.challenge(fp, protocol.FromGateway(ctx, protocol.MDOrigin), nonce[:8], exp)
 	if !hmac.Equal(want[16:], nonce[16:]) {
-		return "", status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
+		return "", protocol.ReasonStatus(codes.Unauthenticated, ReasonChallengeMismatch, "the challenge is not for this network and origin", nil)
 	}
 	if now.Unix() >= exp {
-		return "", status.Error(codes.Unauthenticated, "the challenge has expired")
+		return "", protocol.ReasonStatus(codes.Unauthenticated, ReasonChallengeExpired, "the challenge has expired", nil)
 	}
 	return fp, nil
 }
@@ -461,7 +489,7 @@ func (s *Service) spend(nonce []byte, now time.Time) error {
 		}
 	}
 	if _, seen := s.used[n]; seen {
-		return status.Error(codes.Unauthenticated, "the challenge was used already")
+		return protocol.ReasonStatus(codes.Unauthenticated, ReasonChallengeUsed, "the challenge was used already", nil)
 	}
 	s.used[n] = int64(binary.BigEndian.Uint64(nonce[8:16]))
 	return nil
