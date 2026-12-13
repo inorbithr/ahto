@@ -3,11 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/config"
 )
@@ -103,5 +109,31 @@ func TestRunWithPanicExitsTwo(t *testing.T) {
 	code := runWith([]string{"ahto", "serve"}, func(context.Context) error { panic("kaput") })
 	if code != 2 {
 		t.Errorf("code = %d", code)
+	}
+}
+
+// A SIGTERM to the process, the way a container stop sends it, ends serve with exit 0 and
+// leaves the line that names the signal; a panic leaves its line with the value (issue 1334).
+func TestRunWithLogsTheCause(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = old })
+
+	code := runWith([]string{"ahto", "serve"}, func(ctx context.Context) error {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return nil
+	})
+	if out := buf.String(); code != 0 || !strings.Contains(out, "stopping on a signal") || !strings.Contains(out, "ended after a signal") || !strings.Contains(out, "terminated") {
+		t.Errorf("SIGTERM: code %d, log %q", code, out)
+	}
+
+	buf.Reset()
+	code = runWith([]string{"ahto", "serve"}, func(context.Context) error { panic("kaput") })
+	if out := buf.String(); code != 2 || !strings.Contains(out, "ended by a panic") || !strings.Contains(out, "kaput") {
+		t.Errorf("panic: code %d, log %q", code, out)
 	}
 }

@@ -78,6 +78,7 @@ func newCapWatch(parent int, onCap func(reason string)) *capWatch {
 	go func() {
 		for range time.Tick(100 * time.Millisecond) {
 			if parent > 0 && os.Getppid() != parent {
+				fmt.Fprintln(os.Stderr, "ahto: query worker: exit 1: the gateway that started it is gone")
 				os.Exit(1)
 			}
 			w.mu.Lock()
@@ -85,6 +86,7 @@ func newCapWatch(parent int, onCap func(reason string)) *capWatch {
 			w.mu.Unlock()
 			if !run {
 				if idle > 0 && !since.IsZero() && time.Since(since) > idle {
+					fmt.Fprintln(os.Stderr, "ahto: query worker: exit 0: idle too long, retiring")
 					os.Exit(0)
 				}
 				continue

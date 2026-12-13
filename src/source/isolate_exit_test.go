@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 // oomHelper is the body of a test program started with LC_AHTO_TEST_OOM: it caps its address
@@ -107,6 +109,24 @@ func TestExitMessageCases(t *testing.T) {
 		got := exitMessage(c.ps, fail, c.c, c.oom)
 		if c.want != "" && got != c.want || c.not != "" && got == c.not || !strings.HasPrefix(got, "the query") && got != memoryCapMessage {
 			t.Errorf("%s: exitMessage = %q", c.name, got)
+		}
+	}
+}
+
+// The parent logs how a worker that ended without an answer ended: its exit code and its
+// state, with the tail of its stderr (issue 1334).
+func TestNoAnswerLogsTheWorkersExitCode(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "echo boom >&2; exit 3")
+	tail := &tailBuffer{}
+	cmd.Stderr = tail
+	waited := cmd.Run()
+	p := &workerProc{s: &Workers{logger: zerolog.New(&buf)}, cmd: cmd, waited: waited, tail: tail}
+	_ = p.noAnswer()
+	out := buf.String()
+	for _, want := range []string{`"exit_code":3`, `exit status 3`, "boom", "ended without an answer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %q", out, want)
 		}
 	}
 }
