@@ -2,7 +2,7 @@
 // repository's real docs, and on the built files when ui/app/dist is there (after `pnpm build`). Written for ahto on
 // 2026-11-30.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 import catalog from "../src/api-catalog.json" with { type: "json" };
 import { docTitle, docUrl, splitDocs } from "../src/docs-data.ts";
@@ -116,7 +116,19 @@ test("nothing written for search names the private repository", () => {
 });
 
 const dist = new URL("../dist/", import.meta.url);
-test("the build wrote the same files, with the home head in index.html", { skip: !existsSync(new URL("index.html", dist)) && "no dist" }, () => {
+// The newest mtime of a file, or of any file under a directory (the sources the build and seoFiles read).
+const newest = (path: URL): number =>
+  statSync(path).isDirectory()
+    ? Math.max(0, ...readdirSync(path, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => statSync(`${e.parentPath}/${e.name}`).mtimeMs))
+    : statSync(path).mtimeMs;
+// "no dist" when never built, "stale dist" when a source is newer than dist/index.html: run `pnpm build` first.
+const distSkip = (): string | false => {
+  const index = new URL("index.html", dist);
+  if (!existsSync(index)) return "no dist";
+  const sources = [new URL("../src/", import.meta.url), new URL("../index.html", import.meta.url), new URL("README.md", repo), docsDir];
+  return sources.some((s) => newest(s) > statSync(index).mtimeMs) && "stale dist: a source is newer than dist/index.html, run `pnpm build` in ui/app first";
+};
+test("the build wrote the same files, with the home head in index.html", { skip: distSkip() }, () => {
   const built = readFileSync(new URL("index.html", dist), "utf8");
   assert.ok(built.includes(`<title>${home.title}</title>`));
   assert.ok(!built.includes("<!-- seo:") || built.includes("<!-- seo:start -->"));

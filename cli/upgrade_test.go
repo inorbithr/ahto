@@ -140,3 +140,21 @@ func TestRunUpgradePackageManaged(t *testing.T) {
 		})
 	}
 }
+
+// With an edge tag as the newest release a stable build is offered nothing, and asking for
+// an edge version by name still resolves it.
+func TestRunUpgradeEdge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0-edge.1","published_at":"2026-11-30T12:00:00Z","assets":[]}`))
+	}))
+	defer srv.Close()
+	c := upgrade.Client{API: srv.URL}
+	exe := filepath.Join(t.TempDir(), "ahto")
+	if r, err := runUpgrade(t.Context(), c, t.TempDir(), "v0.1.1", exe, runtime.GOOS, runtime.GOARCH, "", "", true, false); err == nil {
+		t.Errorf("check with an edge newest offered %+v", r)
+	}
+	r, err := runUpgrade(t.Context(), c, t.TempDir(), "v0.1.1", exe, runtime.GOOS, runtime.GOARCH, "v0.2.0-edge.1", "", true, false)
+	if err != nil || r.Latest != "v0.2.0-edge.1" {
+		t.Errorf("--version edge: %+v, %v", r, err)
+	}
+}
