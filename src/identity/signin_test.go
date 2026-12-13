@@ -1,6 +1,10 @@
 package identity
 
 import (
+	"bytes"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -11,8 +15,11 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const origin = "https://app.example"
@@ -220,5 +227,201 @@ func TestSignInNoGenesis(t *testing.T) {
 	code(t, err, codes.NotFound)
 	if !strings.Contains(err.Error(), "ahto p2p ca init") {
 		t.Errorf("the answer does not name p2p ca init: %v", err)
+	}
+}
+
+// Each refusal of a device-key sign-in carries its own ErrorInfo reason; an unknown credential
+// and a wrong signature share one, so a caller cannot probe which keys are enrolled (RFC 0047).
+func TestSignInRefusalReasons(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	fresh := func() ([]byte, string) {
+		ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch.GetNonce(), ch.GetNetworkFingerprint()
+	}
+	raw := func(nonce []byte, id string, sig []byte) error {
+		_, err := f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{
+			Key: &identityv1.KeySignature{CredentialId: id, Signature: sig}}})
+		return err
+	}
+	key, _ := p2p.KeyV2(dev)
+	check := func(name string, err error, want codes.Code, reason string) {
+		t.Helper()
+		code(t, err, want)
+		if got := protocol.Reason(err); got != reason {
+			t.Errorf("%s: reason %q, want %q (%v)", name, got, reason, err)
+		}
+	}
+
+	nonce, fp := fresh()
+	check("not hex", raw(nonce, "zz", make([]byte, 64)), codes.InvalidArgument, ReasonBadCredentialID)
+	check("short nonce", raw(nonce[:10], hexKey(key), make([]byte, 64)), codes.InvalidArgument, ReasonBadNonce)
+	check("DER-sized signature", raw(nonce, hexKey(key), make([]byte, 71)), codes.Unauthenticated, ReasonBadSignatureEncoding)
+	check("empty signature", raw(nonce, hexKey(key), nil), codes.Unauthenticated, ReasonBadSignatureEncoding)
+
+	// The encoding is judged before the credential is looked up: an enrolled key and an
+	// unknown one answer alike.
+	other, _ := p2p.KeyV2(stranger)
+	check("unknown key, DER-sized", raw(nonce, hexKey(other), make([]byte, 71)), codes.Unauthenticated, ReasonBadSignatureEncoding)
+
+	// A wrong signature, a key that is not enrolled and a wrong origin text share one reason.
+	_, _, err := f.answer(c, stranger, nonce, fp, origin)
+	check("unknown credential", err, codes.Unauthenticated, ReasonCredentialOrSignature)
+	check("wrong signature", raw(nonce, hexKey(key), make([]byte, 64)), codes.Unauthenticated, ReasonCredentialOrSignature)
+	_, _, err = f.answer(c, dev, nonce, fp, "https://evil.example")
+	check("wrong text", err, codes.Unauthenticated, ReasonCredentialOrSignature)
+
+	forged := append([]byte(nil), nonce...)
+	forged[20] ^= 1
+	_, _, err = f.answer(c, dev, forged, fp, origin)
+	check("forged challenge", err, codes.Unauthenticated, ReasonChallengeMismatch)
+	_, _, err = f.answer(ctx("https://evil.example", ""), dev, nonce, fp, "https://evil.example")
+	check("other origin", err, codes.Unauthenticated, ReasonChallengeMismatch)
+
+	if _, _, err = f.answer(c, dev, nonce, fp, origin); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = f.answer(c, dev, nonce, fp, origin)
+	check("used", err, codes.Unauthenticated, ReasonChallengeUsed)
+
+	nonce, fp = fresh()
+	f.clock = f.clock.Add(nonceLife)
+	_, _, err = f.answer(c, dev, nonce, fp, origin)
+	check("expired", err, codes.Unauthenticated, ReasonChallengeExpired)
+}
+
+// The full refusal of an unknown key, a revoked key and a wrong signature is the same bytes:
+// gRPC code, message and every detail. Any difference would tell a holder of a challenge which
+// keys are enrolled (RFC 0047, 2026-12-13).
+func TestSignInRefusalIsIdentical(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	_, gone, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	goneKey, _ := p2p.KeyV2(gone)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("p2"), []byte("p2")}})
+	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p2"), goneKey, nil, nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(RoleMember), F: [][]byte{[]byte("p2"), nil}})
+	if _, ok := f.log.Snapshot().Credential(goneKey); !ok {
+		t.Fatal("the credential is not live before its revoke")
+	}
+	h := sha256.Sum256(cred)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{goneKey, h[:]}})
+	if _, ok := f.log.Snapshot().Credential(goneKey); ok {
+		t.Fatal("the credential is still live after its revoke")
+	}
+
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, unknown := f.answer(c, stranger, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+	_, _, revoked := f.answer(c, gone, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+	devKey, _ := p2p.KeyV2(dev)
+	_, wrong := f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{
+		Key: &identityv1.KeySignature{CredentialId: hexKey(devKey), Signature: make([]byte, 64)}}})
+
+	want := status.Convert(wrong).Proto()
+	for name, err := range map[string]error{"unknown key": unknown, "revoked key": revoked} {
+		got := status.Convert(err).Proto()
+		if got.GetCode() != want.GetCode() || got.GetMessage() != want.GetMessage() || len(got.GetDetails()) != len(want.GetDetails()) {
+			t.Fatalf("%s: %v, want %v", name, got, want)
+		}
+		for i := range got.GetDetails() {
+			a, errA := proto.Marshal(got.GetDetails()[i])
+			b, errB := proto.Marshal(want.GetDetails()[i])
+			if errA != nil || errB != nil || !bytes.Equal(a, b) {
+				t.Errorf("%s: detail %d differs: %x vs %x", name, i, a, b)
+			}
+		}
+		if protocol.Reason(err) != ReasonCredentialOrSignature {
+			t.Errorf("%s: reason %q", name, protocol.Reason(err))
+		}
+	}
+}
+
+// A refused sign-in does not spend its challenge: after each refusal below the same challenge
+// still signs in once with the right signature, and then no more. The check of a signature comes
+// before the record of a spent nonce, so a refusal records nothing.
+func TestSignInRefusalLeavesChallengeUnspent(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce, fp := ch.GetNonce(), ch.GetNetworkFingerprint()
+	key, _ := p2p.KeyV2(dev)
+	raw := func(id string, sig []byte) error {
+		_, err := f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{
+			Key: &identityv1.KeySignature{CredentialId: id, Signature: sig}}})
+		return err
+	}
+	_, _, err = f.answer(c, stranger, nonce, fp, origin)
+	if protocol.Reason(err) != ReasonCredentialOrSignature {
+		t.Fatalf("unknown key: %v", err)
+	}
+	if protocol.Reason(raw(hexKey(key), make([]byte, 64))) != ReasonCredentialOrSignature {
+		t.Fatal("wrong signature was not refused")
+	}
+	if protocol.Reason(raw(hexKey(key), make([]byte, 71))) != ReasonBadSignatureEncoding {
+		t.Fatal("DER-sized signature was not refused")
+	}
+	if protocol.Reason(raw("zz", make([]byte, 64))) != ReasonBadCredentialID {
+		t.Fatal("bad credential id was not refused")
+	}
+	f.svc.mu.Lock()
+	n := len(f.svc.used)
+	f.svc.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d challenges recorded after refusals, want 0", n)
+	}
+	if _, _, err = f.answer(c, dev, nonce, fp, origin); err != nil {
+		t.Fatalf("the challenge was spent by a refusal: %v", err)
+	}
+	_, _, err = f.answer(c, dev, nonce, fp, origin)
+	if protocol.Reason(err) != ReasonChallengeUsed {
+		t.Fatalf("second use: %v", err)
+	}
+}
+
+// BenchmarkVerifyKey is the success path of a device-key check: challenge, hex decode, signature
+// length, credential lookup and verify. It spends nothing, so it repeats on one challenge.
+func BenchmarkVerifyKey(b *testing.B) {
+	f := newFixture(b)
+	dev := f.person(b, "p1", RoleMember, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	key, _ := p2p.KeyV2(dev)
+	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), origin, f.svc.Self))
+	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		b.Fatal(err)
+	}
+	in := metadata.NewIncomingContext(b.Context(), metadata.Pairs(protocol.MDOrigin, origin))
+	proof := &identityv1.KeySignature{CredentialId: hexKey(key), Signature: sig}
+	now := f.svc.now()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := f.svc.verify(in, ch.GetNonce(), proof, now); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
