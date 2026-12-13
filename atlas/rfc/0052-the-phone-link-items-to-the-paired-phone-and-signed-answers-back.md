@@ -588,6 +588,131 @@ AdmitMember and the rest stay admin only). The preset `phone` is `read` plus `ph
 credential may hold it. Pairing a phone through the local gateway is a separate design (issue
 #1580, part B). Study 0085.
 
+## Agents and shared terminals on the phone (proposed 2026-12-13, not approved)
+
+**Asked.** The owner, 2026-12-13, about the paired phone: "nothing is built". On a paired phone
+today only the Deck carries real data. The Agents and Terminals tabs have no source, because the
+phone link carries items, details and answers only. The mobile app now shows those two tabs as
+empty, with a line that says why (ahto-mobile study 0002, 2026-12-13). This section proposes the
+smallest addition that fills them. Drafted by the mobile session, at Term's request; Term reviews
+the Term side, the lead reviews ahto. No code until the owner approves.
+
+**Term's answers (2026-12-13), binding here.**
+1. Agents first. Term holds them today: tab, agent, project, state (working, idle, held,
+   asking), since. Names and project paths are the person's data. They go only to that person's
+   own admitted phone, never to a log, a metric or an event.
+2. Terminals second, and only for a tab the person shared from the Mac. The share is per tab,
+   shown on the tab and revocable there. The stream is read-only. For an unshared tab nothing
+   goes out, not even a listing of its content. This is the owner's standing rule: permission
+   before a session is viewed. So the protocol carries the share state, and Term must be able to
+   end a stream at once.
+3. A "Now" summary last, and not through Term. Machine health, CPU, memory and the model
+   gateway's figures are ahto's own data, so they come from the gateway in a later section.
+   Term holds spend only partly.
+
+### Agents
+
+Hop 1 (Term to gateway, loopback), one new method on `PhoneLinkService`:
+
+```proto
+// Replaces the gateway's agents table with this snapshot and sends it to every connected phone.
+rpc PublishAgents(PublishAgentsRequest) returns (PublishAgentsResponse);
+
+message PublishAgentsRequest { repeated PhoneAgent agents = 1; }  // at most 256
+message PublishAgentsResponse {}
+
+message PhoneAgent {
+  string id = 1;              // Term's tab id, stable while the tab lives
+  string name = 2;            // at most 40 characters
+  string machine = 3;         // the member name it runs on, at most 40
+  string project = 4;         // a display name, at most 60; never a full path
+  AgentState state = 5;       // WORKING, IDLE, HELD, ASKING
+  google.protobuf.Timestamp since = 6;
+  string terminal_id = 7;     // set only when the tab is shared (below); empty otherwise
+}
+```
+
+Hop 2 (gateway to phone): `PhoneFrame` gains `AgentsUpdate agents = 8` (`repeated PhoneAgent`,
+always the whole snapshot). It is sent on connect after `hello` and again on every
+`PublishAgents`. There are no per-agent deltas: a table of at most 256 rows of about 150 bytes
+each is under 40 KiB, well inside the 128 KiB frame. Term publishes when a state changes,
+coalesced to at most one snapshot a second.
+
+### Shared terminals, read-only
+
+Term owns the share state. The gateway only forwards, and it forwards nothing for a terminal
+Term has not shared.
+
+```proto
+// Hop 1: Term says which tabs are shared now (the whole list; an empty list ends every share).
+rpc PublishShares(PublishSharesRequest) returns (PublishSharesResponse);
+message PublishSharesRequest { repeated PhoneTerminal terminals = 1; }  // at most 32
+message PhoneTerminal { string terminal_id = 1; string title = 2; string agent_id = 3; }
+
+// Hop 1: Term streams one shared terminal's output to the gateway after TerminalRequested.
+rpc StreamTerminal(stream TerminalFrame) returns (StreamTerminalResponse);
+message TerminalFrame {
+  string terminal_id = 1;
+  string request_id = 2;      // from TerminalRequested; the gateway routes by it
+  uint64 seq = 3;
+  bytes data = 4;             // at most 16 KiB of terminal output (bytes as the tab received them)
+  bool snapshot = 5;          // the first frame: the visible screen and its size
+  uint32 cols = 6; uint32 rows = 7;
+  TerminalEnd end = 8;        // set on the last frame: UNSHARED, CLOSED or STOPPED
+}
+```
+
+- `WatchLinkResponse` gains `TerminalRequested terminal_requested = 5` (`request_id`,
+  `terminal_id`, the phone's peer id) and `TerminalReleased terminal_released = 6`.
+- `PhoneFrame` gains, from the phone, `TerminalOpen terminal_open = 9` (`terminal_id`) and
+  `TerminalClose terminal_close = 10`. From the gateway it gains `PhoneTerminals terminals = 11`
+  (the shared list, sent on connect and on every `PublishShares`) and `TerminalFrame
+  terminal_frame = 12`.
+- **Flow.** The phone sends `TerminalOpen`. The gateway checks the id is in the current shared
+  list (if not, it answers a `TerminalFrame` with `end = UNSHARED` and stops). It then sends Term
+  `TerminalRequested`; Term opens `StreamTerminal`, sends a snapshot first and the output after
+  it. The gateway forwards each frame to that one phone only.
+- **Ending at once.** When the person unshares on the Mac, Term sends `PublishShares` without
+  the tab and ends its stream with `end = UNSHARED`. The gateway drops anything it still holds
+  for that terminal, sends the phone the end frame and refuses later `TerminalOpen` calls for it.
+  A revoked phone's stream is already cut by step 5.
+- **Read-only.** No input frame exists in this section. Typing on the phone is a later section
+  with its own approval and its own signed form.
+- **Budget.** Per stream, at most 64 KiB/s after coalescing (Term batches output every 100 ms),
+  and at most 2 open terminal streams per phone. Over a relay this shares the circuit's 64 MiB
+  and 10 minute limits with items; the redial at 9 minutes (step 3) resumes with a fresh
+  snapshot, not a replay.
+
+### What ahto stores
+
+| What | Where | How long |
+| --- | --- | --- |
+| The agents table (the last snapshot) | gateway memory | until the next `PublishAgents`; gone on restart (Term republishes on reconnect) |
+| The shared list | gateway memory | until the next `PublishShares`; gone on restart |
+| Terminal output | nowhere: passed through frame by frame, never buffered past one frame, never logged | never |
+| Audit | one row per `TerminalOpen` and per end: time, peer, terminal id, reason; no content | the audit log's retention |
+
+### Steps (each one PR, behind `p2p.phone.enabled`, plus its own setting off by default)
+
+8. **Agents.** The proto, `PublishAgents`, the frame, snapshot on connect. Tests: publish
+   reaches a fake phone; 257 rows refused; a phone connecting later gets the last snapshot; no
+   agent name in any log line (a test greps the captured log). Term adopts it, and the phone
+   renders its Agents tab from it (the empty state stays until the first snapshot).
+9. **Shared terminals.** `PublishShares`, `StreamTerminal`, the four frames, the end rules.
+   Tests: an unshared id is refused with no `TerminalRequested` sent; unsharing ends a running
+   stream within one frame and the gateway drops what it held; two streams per phone at most; a
+   frame over 16 KiB refused; output never logged. Security read: share state, a stale request id,
+   a revoked phone, a flood.
+10. **Now from the gateway.** A separate section, later: the gateway's own machine and model
+    figures, not relayed through Term.
+
+### Phone side (ahto-mobile, already shaped for this)
+
+The Agents tab lists `PhoneAgent` rows. An agent in `asking` or `held` links to its Deck item,
+and an agent with a `terminal_id` opens its terminal. The Terminals tab lists the shared terminals
+and renders `TerminalFrame` data read-only. The phone keeps nothing after the app closes. Until
+these frames exist, the tabs say plainly that they wait for Term.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
