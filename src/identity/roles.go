@@ -123,6 +123,11 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 		// tasks.write may be scoped.
 		return nil, status.Error(codes.InvalidArgument, "runs.dispatch is network-wide: leave resource empty")
 	}
+	if roles&RolePhoneLink != 0 && req.GetResource() != "" {
+		// A phone link call names a network, not a repository, so a scoped grant of it would
+		// allow nothing (atlas/rfc/0052).
+		return nil, status.Error(codes.InvalidArgument, "phone.link is network-wide: leave resource empty")
+	}
 	var expires time.Time
 	if ttl := req.GetTtl().AsDuration(); req.GetTtl() != nil && ttl != 0 {
 		if ttl < 0 || ttl > grantMax || roles&RoleAdmin != 0 {

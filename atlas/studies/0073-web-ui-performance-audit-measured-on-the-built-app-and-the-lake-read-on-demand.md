@@ -143,7 +143,7 @@ Later, not ordered:
 | Serve docs from the emitted `.md`/`.html` per page instead of the 430 KB corpus; do not load the highlighter on `/docs` until a code block shows | -140 KB brotli on `/docs` and `/docs/api`, 659 KB to about 400 KB JS |
 | Parse the protobuf JSON once, or ask for binary on large lists, instead of `JsonValue` then schema copy (`source.ts:147`, `:169`) | Removes the largest copy on Home (the 7 MB authors list) |
 | Memoize `order` in `city.tsx:425` and the building layer; `useMemo` plus a `React.memo` per building | Per-frame cost on drag proportional to changed buildings, estimated 5x lower at 1200 buildings (to be measured) |
-| Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth |
+| Windowed list for the 500-row probe and hit lists; `push` instead of spread at `debugger.tsx:3149` | Bounded DOM (500 rows to about 40); no quadratic growth. Probe list built, PR 8 (DOM 6,914 to 798 nodes); the hit list is not windowed (see "Follow-up 2026-12-12: a windowed probe list (PR 8)") |
 | Cap or evict the source caches and `lakeCache` (heap +3 MB per round trip of three pages) | Bounded heap on long sessions. Measured in PR 6: no leak; the heap levels off. Built: `kept` in `source.ts` gets a cap (1000); `lakeCache` is one slot, the other caches were capped already |
 
 ## Decided and built
@@ -157,6 +157,8 @@ Fix 3 (2026-12-12): built in PR 4, see "Follow-up 2026-12-12: batched lake notif
 Fix 4 (2026-12-12): built in PR 5, see "Follow-up 2026-12-12: one shared read for gateway info (PR 5)". Gateway info, services and health are one shared read each, and the status poll reads only health.
 
 Parse once (2026-12-12): built in PR 7, see "Follow-up 2026-12-12: parse the JSON once (PR 7)". ListAuthors is read from the JSON as sent, with no schema copy.
+
+Windowed probe list (2026-12-12): built in PR 8, see "Follow-up 2026-12-12: a windowed probe list (PR 8)". The probe list is drawn as a window of its rows; the hit list is not.
 
 Heap over round trips (2026-12-12): measured in PR 6, see "Follow-up 2026-12-12: heap over 20 round trips (PR 6)". Not a leak; `kept` in `source.ts`, the one store with no cap, now holds at most 1000 answers (issue 1584).
 
@@ -383,3 +385,75 @@ In the browser (the built app, 390x844, 4x CPU, Fast 3G, median of 5 runs, a cap
 Columns are main / PR 7. Script ms is CDP `Performance.getMetrics` ScriptDuration over the load; load alloc is what the sampling heap profiler (2 KB interval, started before navigation) still holds at the end of the load, so it counts memory the load allocated and kept, not every short-lived allocation; heap after GC is `Runtime.getHeapUsage` after `HeapProfiler.collectGarbage`. On `overview10k`, TBT falls by 168 ms and the heap after load by 3.9 MB. Script time does not fall (536 to 561 ms, within the spread of 453 to 637 across runs): the parse is a small part of that page's script, and its saving shows as shorter tasks rather than less total script.
 
 Not measured: a real large repository (the 10,000 authors are synthetic), the public demo, a real phone.
+
+## Follow-up 2026-12-12: a windowed probe list (PR 8)
+
+The "Windowed list for the 500-row probe and hit lists" row, taken for the probe list only. The Debugger's probe list drew every loaded row; at 500 probes that is 6,914 DOM nodes. Now a list of more than 60 rows is drawn as a window: the rows on the screen, 10 more each side, the highlighted row and the open row, with a spacer of the rows' height for the rest, so the scroll bar is the whole list's. A list of 60 or fewer is drawn whole, as before. The `push` instead of spread at the run events (`useRunEvents`) is in the same change.
+
+Why the probe list and not the hit list. Both were measured on main with 500 rows (390x844, 4x CPU, Fast 3G, median of 5, a capped local gateway with the answers faked in the browser; never the public demo). The probe list is the heavier page: script 505 ms against 261, longest task 1,531 against 519, DOM 6,914 nodes against 3,825, heap 11.12 MB against 7.38, 30 commits against 16. The hit list stays whole (a hit row opens as a card of values, and a list of hits is read from the top, not jumped through).
+
+Main against the branch (median of 5; a third run of the same method after the filter box was added; main is the same build in both):
+
+| Case | Metric | main | branch |
+|---|---|---|---|
+| probes500 | Script ms | 432 | 359 |
+| probes500 | Task ms | 1,334 | 888 |
+| probes500 | DOM nodes | 6,914 | 804 |
+| probes500 | Rows in DOM | 500 | 43 |
+| probes500 | Heap MB after GC | 11.10 | 7.02 |
+| probes500 | React commits | 31 | 42 |
+| probes500 | TBT ms / longest task ms | 74 / 124 | 75 / 125 |
+| probes10 | Script ms / DOM nodes / commits | 206 / 381 / 11 | 207 / 387 / 10 |
+| hits500 | Script ms / DOM nodes / commits | 234 / 3,825 / 16 | 228 / 3,825 / 16 |
+
+The 10-row list has 6 more DOM nodes than main: the filter box. Earlier runs (before the focus fix below, and before the box), read the same way: script 448 / 350, task 1,394 / 897, heap 11.05 / 6.95. The two runs differ by about 20 ms of script on the same main build, which is the noise to read these by.
+
+What got worse, plainly: React commits rise from 31 to 42 on the 500-row list, because the window moves with the scroll and the rows' mean height is measured after the first draw. Total blocking time and the longest task do not move: the load's long tasks are the first parse and render, not the rows, and the test clicks "Load more" until all 500 rows are in. The gain is in script time, task time, memory and DOM size, and it grows with the list. A 10-row list is unchanged within noise (script 206 against 207 ms). The browser's find in page now sees only the drawn rows; the filter box below searches all of them.
+
+What was folded. The file page already drew a long file as a window (`views/code-file.tsx`). Its scroll watching, `scrollerOf` and the band arithmetic now live in `row-window.ts` (`useBand`, `scrollerOf`), and `code-file.tsx` and the probe table both use them; `bandOf` in `file-windows.ts` takes the band and step as arguments, with the file page's values as the defaults, so the file page draws the same rows as before. One difference: `scrollerOf` now skips an ancestor that has the overflow style but no overflow (a box that only scrolls sideways grows with its rows), and falls back to the page's own scroll.
+
+Keyboard. The probe rows are one tab stop (the highlighted row, a roving `tabindex`). Up and Down move one row, Page Up and Page Down about a screen less one row, Home and End the first and last row; the ends do not wrap. Enter and Space open or close the row's hits. The highlighted row is always drawn, so a key that moves it can focus it. Checked in a browser on the built branch with 500 probes: End focuses row 500 (`aria-rowindex` 501), Page Up lands on row 486, Home on row 1, three Downs on row 4, and Enter opens the row's hits. Before the fix, focus was lost whenever the window moved, because the drawn rows were wrapped in a run-keyed element that remounted them; the rows are now one flat list keyed by probe id.
+
+Screen readers. A windowed table says `aria-rowcount` (501: 500 probes and the header row) and each drawn row its `aria-rowindex` (2 to 501), so a reader says "row 400 of 501" and does not take the drawn rows for the whole list. A table of 60 rows or fewer carries neither, being whole. The spacers are `aria-hidden`.
+
+Find in page and the filter box. The browser's Ctrl/Cmd-F still finds text only in the drawn rows (about 43 of 500); that is how a window works, and the box is the way to search all of them. The probe list now has a text box, "Filter probes", beside the state and service filters. It keeps a probe whose row text has what was typed in it, any case, as a substring: its state (as the pill says it, "Waiting for approval", and as sent, "pending"), `file:line` (the text the row shows), service, build, a log line's message, and the requester and approver. One field is a line, so a match cannot straddle two fields. It runs on the whole loaded list (`probesMatching` in `debug.ts`) before the window is cut, so every match is reachable. It says "12 of 500" while a query is typed (an `aria-live` region), and says "No probe has ... in its row. Escape clears the box." when none match. Escape clears the box. The lit row clamps to the filtered rows, so Up, Down, Page Up, Page Down, Home and End work over what the box left, and `aria-rowcount` follows the filtered list. It filters the rows loaded (the page reads 500 at a time by "Load more"); it does not ask the gateway. Reuse: there was no client-side row filter to reuse for this. `SearchBox` in `debugger.tsx` writes a debounced `q` into the address for tabs whose server takes `q` (probes' does not); `groupMatches` (goroutines) and `matchesQuery` (settings) are the same lowercase-substring idea over their own row types, so the new helper follows `groupMatches`'s shape beside `probeOrder` and does not add a second matcher module. Checked in a browser on the built branch with 500 probes: a probe at row 480 is found by its file name ("1 of 500", drawn, 1 row), "live" gives "250 of 500" with `aria-rowcount` 251, End then Up then Home then Down move over the 250, a query with no match shows the note, and Escape in the box restores all 500 (`aria-rowcount` 501).
+
+Not proven: a real phone, a screen reader's speech (the attributes are checked, not what a reader says), a list of 5,000 probes, the public demo.
+
+Tests: `test/probe-window.test.ts` (the filter: the fields matched, case, an empty or blank query is all, the count, a match far down the list, no match across a field's edge; the window of 500 rows, the lit and open rows far from the screen, whole lists carrying no counts, `aria-rowcount` and `aria-rowindex`, the keys reaching row 500). Node cannot load `.tsx`, so the arithmetic is in `row-window.ts` and the test imports it; the rendered table is checked in the browser as above.
+
+
+## Follow-up 2026-12-12: the hit list windowed too (PR 9)
+
+The PR 8 section left the hit list whole: its rows were not the heavier page. They still cost, and a probe that kept 500 hits draws 500 rows. The probe's hit table (`HitTable` in `views/debugger.tsx`) now draws a window of its rows by the same rules as the probe list: more than 60 hits are drawn as the rows on the screen, 10 more each side, the highlighted row and the picked hit, with a spacer of the rows' height for the rest; 60 or fewer are drawn whole, as before. The look and the actions are unchanged: a row picks its hit, the trace id is a link, the shown values and watch answers are the same cells.
+
+Measured the same way as PR 8 (390x844, 4x CPU, Fast 3G, median of 5, a capped local gateway with the answers faked in the browser; never the public demo). "main" is the build of main used for PR 8; "#1605" is the probe-list branch this one is built on (now merged):
+
+| Case | Metric | main | #1605 | this branch |
+|---|---|---|---|---|
+| hits500 | Script ms | 234 | 223 | 211 |
+| hits500 | Task ms | 431 | 413 | 360 |
+| hits500 | DOM nodes | 3,825 | 3,825 | 411 |
+| hits500 | Rows in DOM | 500 | 500 | 12 |
+| hits500 | Heap MB after GC | 7.01 | 7.02 | 5.15 |
+| hits500 | React commits | 15 | 15 | 15 |
+| hits500 | TBT ms / longest task ms | 74 / 124 | 71 / 121 | 71 / 121 |
+| hits10 | Script ms / DOM nodes / commits | 193 / 395 / 15 | 192 / 395 / 14 | 198 / 402 / 16 |
+| probes500 | Script ms | 430 | 334 | 355 |
+| probes500 | Task ms | 1,295 | 837 | 887 |
+| probes500 | DOM nodes / heap MB / commits | 6,914 / 10.77 / 31 | 804 / 6.71 / 41 | 804 / 6.71 / 43 |
+| probes10 | Script ms / DOM nodes / commits | 200 / 381 / 11 | 206 / 387 / 9 | 201 / 387 / 10 |
+
+What got worse, plainly. The 10-hit list has 7 more DOM nodes than main (the filter box is drawn when a probe has two hits or more) and about 5 ms more script, inside the run to run noise (the two other builds differ by as much on the same page). On probes500 this branch reads 21 ms more script and 50 ms more task than #1605, and 2 more commits, though the probe list's code did not change in behaviour (it now shares the window hook): a second run after #1605 merged (probes500, median of 5, merged main against this branch) read 375 against 361 ms script, 926 against 914 ms task and 41 commits on both, so the difference was run to run spread. The gain on the hit page is memory and DOM size (DOM 3,825 to 411, heap 7.01 to 5.15 MB, task 431 to 360 ms); total blocking time and the longest task do not move, since the load's long tasks are the first parse and render, not the rows. A page with 10 hits is unchanged within noise.
+
+Keyboard. As on the probe list: the hit rows are one tab stop (the highlighted row, a roving `tabindex`), Up and Down move one row, Page Up and Page Down about a screen less one, Home and End the first and last; the ends do not wrap; Enter and Space pick the hit. The highlighted row is always drawn, so a key can focus it. A table of 60 rows or fewer has no tab stops of its own, as before. Checked in a browser on the built branch with 500 hits: End focuses the last of the matching rows, Up and Page Up step back, Home then Down lands on the second row, Enter on it picks that hit (`?hit=41`).
+
+Screen reader. A windowed hit table says `aria-rowcount` (501: 500 hits and the header) and each drawn row its `aria-rowindex`; the spacers are `aria-hidden`; the picked hit is `aria-selected`. A short table carries none of these, being whole.
+
+Find in page and the box. Ctrl/Cmd-F finds only the drawn rows (about a dozen of 500 here). The box above the table, "Filter hits", is the way to search all of them: it keeps a hit whose row text has what was typed, any case, as a substring: the hit's number, its time, its trace id, the values in the columns shown (name and value) or the log line of a logpoint, and the answers of the watches shown. One field a line, so a match cannot cross a field's edge. It filters the whole list before the window is cut, says "110 of 500" in an `aria-live` region while a query is typed, shows "No hit has ... in its row. Escape clears the box." when none match, and Escape clears it. A row keeps its own hit number while filtered, so Enter picks the right hit. Checked in a browser with 500 hits: a hit at row 480 ("zebra-unique") is found and drawn ("1 of 500"), "item-4" gives "110 of 500" with `aria-rowcount` 111, and Escape restores all 500.
+
+What was folded. The probe and hit filters share one matcher, `rowsMatching` in `debug.ts` (`probesMatching` and `hitsMatching` are made of it) and one input, `FilterBox` in `debugger.tsx`; the probe and hit tables share one windowing hook, `useRowList` in `row-window.ts` (the band, the lit row, focus after a key, the mean row height, the keys) and one spacer row, `Gap`. `SearchBox` was not folded in: it writes a debounced `q` into the address for tabs whose server takes it, and a hit list has no such server filter. No other duplicate was found.
+
+Not proven: a real phone, a screen reader's speech, a probe with 5,000 hits, the public demo. Hit rows that wrap (a long log line) are measured by their mean height, so the scroll bar can shift a little as rows are drawn.
+
+Tests: `test/probe-window.test.ts` (the hit filter: the fields matched, case, shown columns only, a row keeping its place, a blank query, a match far down; `rowsMatching`).
