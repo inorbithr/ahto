@@ -8,6 +8,7 @@ import { formatCode } from "./code-route.ts";
 import { EMAIL_HIDDEN, hideEmails } from "./commit-message.ts";
 import catalog from "./api-catalog.json" with { type: "json" };
 import { escapeRe, oneLine } from "./format.ts";
+import { nameKey } from "./lake-data.ts";
 import { snake } from "./openapi.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
@@ -367,12 +368,13 @@ export function probeText(p: Probe): string {
   ].join("\n");
 }
 
-/** The rows whose text (`text` of the row and its place in the list) has `typed` in it, any case; all of them when
+/** The rows whose text (`text` of the row and its place in the list) has `typed` in it, any case and without accents
+ *  (the key the people merge compares names by, `nameKey`: "jose" finds "José"); all of them when
  *  nothing is typed. Run on the whole list, before it is drawn as a window, so every match can be reached. The one
  *  matcher of the probe list and the hit list. */
 export function rowsMatching<T>(rows: T[], typed: string, text: (r: T, i: number) => string): T[] {
-  const t = typed.trim().toLowerCase();
-  return t ? rows.filter((r, i) => text(r, i).toLowerCase().includes(t)) : rows;
+  const t = nameKey(typed);
+  return t ? rows.filter((r, i) => nameKey(text(r, i)).includes(t)) : rows;
 }
 
 /** The probes whose row text has `typed` in it (`rowsMatching`). */

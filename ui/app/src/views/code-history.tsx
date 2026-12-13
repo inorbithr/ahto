@@ -37,9 +37,12 @@ import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen
 import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
+import { FilterBox, ListGap, useTyped } from "../row-list.tsx";
+import { rowsMatching } from "../debug.ts";
+import { FLAT, useRowList } from "../row-window.ts";
 import { Avatar, Card, CommitRow, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, ReadFailed, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
-import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
+import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type CommitSummary, type FileChange } from "../source.ts";
 import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
 import { CodeHead, useSourceLoad } from "./code.tsx";
 
@@ -104,63 +107,116 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
         ) : !commits.length ? (
           <Note>No history in the lake for this path yet. The crawler records which commits changed which files; it appears here once it has.</Note>
         ) : (
-          <div className="overflow-hidden rounded-lg border">
-            {monthRuns(commits, (c) => landedMs(c) || undefined).map((run, i) => (
-              <section key={`${i}\u0000${run.month}`} aria-label={run.month} className={i ? "border-t" : undefined}>
-                <h3 className="bg-muted/40 text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-[12px] font-medium">
-                  <GitCommitHorizontal className="size-3.5" aria-hidden />
-                  {run.month}
-                  <span className="tabular-nums opacity-70">· {run.rows.length.toLocaleString("en")}</span>
-                </h3>
-                <ol className="divide-y">
-                  {run.rows.map((c) => {
-                    const href = formatCode({ view: "commit", repo, id: c.commit });
-                    const ms = landedMs(c);
-                    const written = c.authorTime ? timestampMs(c.authorTime) : ms;
-                    return (
-                      <CommitRow
-                        key={c.commit}
-                        href={href}
-                        subject={c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
-                        author={c.author || "?"}
-                        size={28}
-                        title={c.subject}
-                        className="hover:bg-muted/40 min-w-0 items-center gap-3 px-3 py-2.5 transition-colors"
-                        subjectClassName={`block text-[13.5px] font-medium break-words max-sm:line-clamp-2 sm:truncate ${link}`}
-                        metaClassName="items-center gap-1.5 text-[12px]"
-                        meta={
-                          <>
-                            <PersonName name={c.author} profile={c.profile} at={repo} className="truncate" />
-                            {ms ? (
-                              <>
-                                <span aria-hidden>·</span>
-                                <span className="shrink-0 tabular-nums" title={whenTitle(ms, written)}>
-                                  {whenText(ms, now, busyDays.has(new Date(ms).toISOString().slice(0, 10)))}
-                                </span>
-                              </>
-                            ) : null}
-                          </>
-                        }
-                        after={
-                          <a
-                            href={href}
-                            className="hit text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
-                            title={c.commit}
-                          >
-                            {short(c.commit)}
-                          </a>
-                        }
-                      />
-                    );
-                  })}
-                </ol>
-              </section>
-            ))}
-          </div>
+          <HistoryList repo={repo} commits={commits} now={now} busyDays={busyDays} />
         )}
         {commits?.length ? <MoreFooter m={m} size={HISTORY_PAGE} /> : null}
       </Card>
     </div>
+  );
+}
+
+/** What the history draws, one item a row: a month's heading or a commit. A month is its heading and the commits
+ *  after it, so the list is flat and can be drawn as a window (row-window.ts) like the probe list. */
+type HistoryItem = { head: string; count: number; first: boolean } | { c: CommitSummary; after: boolean };
+
+const historyItems = (commits: CommitSummary[]): HistoryItem[] => {
+  const items: HistoryItem[] = [];
+  monthRuns(commits, (c) => landedMs(c) || undefined).forEach((run, i) => {
+    items.push({ head: run.month, count: run.rows.length, first: i === 0 });
+    run.rows.forEach((c, k) => items.push({ c, after: k === 0 }));
+  });
+  return items;
+};
+
+/** A commit row is two lines (the subject, the author and day) and its padding, a month heading one line, until a
+ *  drawn row is measured. */
+const COMMIT_ROW_PX = 66;
+
+function HistoryList({ repo, commits, now, busyDays }: { repo: string; commits: CommitSummary[]; now: number; busyDays: Set<string> }) {
+  // Past FLAT commits a box narrows the list by subject, author or id, over every loaded commit (the browser's find in
+  // page sees only the drawn rows).
+  const { typed, applied, set: setTyped } = useTyped();
+  const found = useMemo(() => rowsMatching(commits, applied, (c) => `${c.subject}\n${c.author}\n${c.commit}`), [commits, applied]);
+  const items = useMemo(() => historyItems(found), [found]);
+  const n = items.length;
+  const { body, px, runs, windowed, focusIn } = useRowList<HTMLOListElement>({ n, row: COMMIT_ROW_PX, shownAt: -1 });
+  let end = 0;
+  // Rows left out of the page say their place in the list, so a screen reader reads "37 of 1,200", not "37 of 60".
+  const place = (i: number) => (windowed ? { "aria-setsize": n, "aria-posinset": i + 1 } : {});
+  return (
+    <>
+    {commits.length > FLAT ? (
+      <div className="mb-2 flex">
+        <FilterBox value={typed} set={setTyped} label="Filter commits" placeholder="Filter commits by subject, author or id" count={applied.trim() ? `${found.length} of ${commits.length}` : ""} />
+      </div>
+    ) : null}
+    {!found.length ? <Note>No commit has &ldquo;{applied.trim()}&rdquo; in its row. Escape clears the box.</Note> : null}
+    <ol ref={body} onFocus={focusIn} className="overflow-hidden rounded-lg border">
+      {runs.flatMap(([a, z]) => {
+        const gap = <ListGap key={`gap${a}`} rows={a - 1 - end} px={px} />;
+        end = z;
+        return [
+          gap,
+          ...items.slice(a - 1, z).map((it, k) => {
+            const i = a - 1 + k;
+            if ("head" in it)
+              return (
+                <li key={`h${it.head}\u0000${i}`} data-i={i} {...place(i)} className={cn("bg-muted/40 text-muted-foreground border-b", !it.first && "border-t")}>
+                  <h3 className="flex items-center gap-2 px-3 py-1.5 text-[12px] font-medium">
+                    <GitCommitHorizontal className="size-3.5" aria-hidden />
+                    {it.head}
+                    <span className="tabular-nums opacity-70">· {it.count.toLocaleString("en")}</span>
+                  </h3>
+                </li>
+              );
+            const c = it.c;
+            const href = formatCode({ view: "commit", repo, id: c.commit });
+            const ms = landedMs(c);
+            const written = c.authorTime ? timestampMs(c.authorTime) : ms;
+            return (
+              <CommitRow
+                key={c.commit}
+                data-i={i}
+                data-k={c.commit}
+                {...place(i)}
+                href={href}
+                subject={c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
+                author={c.author || "?"}
+                size={28}
+                title={c.subject}
+                className={cn("hover:bg-muted/40 min-w-0 items-center gap-3 px-3 py-2.5 transition-colors", !it.after && "border-t")}
+                subjectClassName={`block text-[13.5px] font-medium break-words max-sm:line-clamp-2 sm:truncate ${link}`}
+                metaClassName="items-center gap-1.5 text-[12px]"
+                meta={
+                  <>
+                    <PersonName name={c.author} profile={c.profile} at={repo} className="truncate" />
+                    {ms ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="shrink-0 tabular-nums" title={whenTitle(ms, written)}>
+                          {whenText(ms, now, busyDays.has(new Date(ms).toISOString().slice(0, 10)))}
+                        </span>
+                      </>
+                    ) : null}
+                  </>
+                }
+                after={
+                  <a
+                    href={href}
+                    className="hit text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
+                    title={c.commit}
+                  >
+                    {short(c.commit)}
+                  </a>
+                }
+              />
+            );
+          }),
+        ];
+      })}
+      <ListGap rows={n - end} px={px} />
+    </ol>
+    </>
   );
 }
 
