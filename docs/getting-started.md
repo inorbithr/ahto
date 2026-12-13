@@ -81,7 +81,8 @@ git clone https://github.com/inorbithr/ahto && cd ahto
 <!-- private:end -->
 
 ```sh
-mise install    # the pinned tools, then builds ahto into ~/.local/bin (https://mise.jdx.dev)
+mise install    # the pinned tools, then builds dist/ahto in the clone (https://mise.jdx.dev)
+mise run install:global   # puts that build on PATH as ~/.local/bin/ahto, on purpose
 ahto doctor     # checks Git, the lake directory and DuckDB
 ```
 

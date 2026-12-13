@@ -8,7 +8,8 @@ and how a change gets merged.
 1. Install [mise](https://mise.jdx.dev/getting-started.html) and a C compiler (ahto uses
    cgo for DuckDB and the parsers).
 2. `mise install` in the repository root. It installs the pinned Go, Node, pnpm, buf and
-   every linter, then builds ahto.
+   every linter, then builds `dist/ahto` in the clone. It does not put it on your `PATH`:
+   `mise run install:global` does, and never over a release or Homebrew ahto without `--force`.
 3. `mise run check` runs every check CI runs; `mise run ui:check` does the same for the web
    app. `mise tasks` lists the rest.
 

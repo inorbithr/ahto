@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/upgrade"
 )
 
 // component is one line of `ahto version`.
@@ -34,9 +36,24 @@ func VersionCommand() *ucli.Command {
 			for _, c := range cs {
 				t.Rows = append(t.Rows, []string{c.Name, c.Version})
 			}
-			return printRecords(cmd, cs, nil, t)
+			if err := printRecords(cmd, cs, nil, t); err != nil {
+				return err
+			}
+			if w := sourceBuildWarning(cmd.Root().Version, cmd.String("output"), stdoutIsTerminal()); w != "" {
+				_, _ = fmt.Fprintln(cmd.Root().ErrWriter, w)
+			}
+			return nil
 		},
 	}
+}
+
+// sourceBuildWarning is the one line `ahto version` adds on a terminal when this ahto is a
+// build from source, not a release (#1642). Empty for a release, for -o json and for a pipe.
+func sourceBuildWarning(version, output string, terminal bool) string {
+	if upgrade.IsRelease(version) || output != "text" || !terminal {
+		return ""
+	}
+	return "warning: this ahto is a build from source (" + version + "); `ahto doctor` lists every ahto on PATH, `ahto update --force` installs the newest release"
 }
 
 func versions(ctx context.Context, ahto string, gs git.Settings) []component {
