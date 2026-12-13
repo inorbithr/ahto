@@ -8,12 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -373,5 +375,112 @@ func TestResolveSymlink(t *testing.T) {
 	missing := filepath.Join(dir, "nope")
 	if resolve(missing) != missing {
 		t.Errorf("no fallback to the raw path")
+	}
+}
+
+// Report hears each step in order, and the download's bytes end at the file's size.
+func TestInstallReports(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binary is a shell script")
+	}
+	name := Asset(runtime.GOOS, runtime.GOARCH)
+	good := fakeBinary("v9.9.9")
+	dir := release(t, name, good, sumLine(t, good, name))
+	var phases []string
+	var done, total int64
+	c := Client{Report: func(phase string, d, tot int64) {
+		if len(phases) == 0 || phases[len(phases)-1] != phase {
+			phases = append(phases, phase)
+		}
+		if phase == "download" {
+			done, total = d, tot
+		}
+	}}
+	if _, err := c.Install(t.Context(), dir, name, target(t), "v9.9.9"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(phases, ","); got != "download,verify,unpack,check,replace" {
+		t.Errorf("phases = %s", got)
+	}
+	fi, err := os.Stat(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done != fi.Size() || total != fi.Size() {
+		t.Errorf("download %d of %d, want %d of %d", done, total, fi.Size(), fi.Size())
+	}
+}
+
+// A download cut short (the server promises more than it sends) is an error, nothing is
+// replaced, and Report never says the download finished.
+func TestInstallReportsMidDownloadError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binary is a shell script")
+	}
+	name := Asset(runtime.GOOS, runtime.GOARCH)
+	good := fakeBinary("v9.9.9")
+	dir := release(t, name, good, sumLine(t, good, name))
+	arc, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
+			_, _ = w.Write([]byte(sumLine(t, good, name)))
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(arc)))
+		_, _ = w.Write(arc[:len(arc)/2])
+	}))
+	defer srv.Close()
+	var phases []string
+	var done, total int64
+	c := Client{Report: func(phase string, d, tot int64) {
+		phases = append(phases, phase)
+		done, total = d, tot
+	}}
+	tg := target(t)
+	if err := os.WriteFile(tg, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Install(t.Context(), srv.URL, name, tg, ""); err == nil {
+		t.Fatal("a cut download installed")
+	}
+	if got, _ := os.ReadFile(tg); string(got) != "old" {
+		t.Errorf("target replaced: %q", got)
+	}
+	for _, p := range phases {
+		if p != "download" {
+			t.Errorf("phase %s after a cut download", p)
+		}
+	}
+	if total == 0 || done >= total {
+		t.Errorf("last report %d of %d: a cut download looks finished", done, total)
+	}
+	leftovers(t, tg)
+}
+
+// BenchmarkDownloadCopy is the per-chunk path of a download: a 64 MiB file copied, hashed as Install does, with no
+// reporter (what main does) and with one (a clock read per 32 KiB write, a report each 50 ms).
+func BenchmarkDownloadCopy(b *testing.B) {
+	dir := b.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "blob"), make([]byte, 64<<20), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	for _, k := range []struct {
+		name string
+		c    Client
+	}{
+		{"no reporter", Client{}},
+		{"reporter", Client{Report: func(string, int64, int64) {}}},
+	} {
+		b.Run(k.name, func(b *testing.B) {
+			b.SetBytes(64 << 20)
+			for b.Loop() {
+				if err := k.c.copy(b.Context(), dir, "blob", io.MultiWriter(io.Discard, sha256.New())); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

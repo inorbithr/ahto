@@ -84,9 +84,6 @@ func TestBinaryVersionBounded(t *testing.T) {
 	if len(flood) > maxVersionOutput || strings.ContainsRune(flood, 0x1b) {
 		t.Errorf("flood: %d bytes, %q", len(flood), flood[:min(40, len(flood))])
 	}
-	if got := Clean("a\x1b[31mb\nc"); got != "a[31mbc" {
-		t.Errorf("Clean = %q", got)
-	}
 }
 
 func TestIsRelease(t *testing.T) {

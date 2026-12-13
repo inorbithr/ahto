@@ -62,7 +62,7 @@ func sourceBuildWarning(version, output string, terminal bool) string {
 	if upgrade.IsRelease(version) || output != "text" || !terminal {
 		return ""
 	}
-	return "warning: this ahto is a build from source (" + version + "); `ahto doctor` lists every ahto on PATH, `ahto update --force` installs the newest release"
+	return "warning: this ahto is a build from source (" + ui.Clean(version) + "); `ahto doctor` lists every ahto on PATH, `ahto update --force` installs the newest release"
 }
 
 func versions(ctx context.Context, ahto string, gs git.Settings) []component {

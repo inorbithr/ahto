@@ -9,6 +9,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
 
@@ -39,11 +40,11 @@ func InstallCheckCommand() *ucli.Command {
 				return err
 			}
 			if fi.IsDir() {
-				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s is not replaced: it is a directory\n", upgrade.Clean(path))
+				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s is not replaced: it is a directory\n", ui.Clean(path))
 				return errNotOurs
 			}
 			if why, no := upgrade.NotOurs(upgrade.Resolve(path), upgrade.BinaryVersion(path), upgrade.DpkgInfo); no {
-				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s is not replaced: %s\n", upgrade.Clean(path), why)
+				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s is not replaced: %s\n", ui.Clean(path), why)
 				return errNotOurs
 			}
 			return nil

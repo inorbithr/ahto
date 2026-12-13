@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/objstore"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
 
@@ -47,7 +48,9 @@ func DoctorCommand() *ucli.Command {
 					failed++
 				}
 			}
-			if err := printRecords(cmd, checks, nil, t); err != nil {
+			if r := fancyOut(cmd); r != nil {
+				printChecks(r, checks)
+			} else if err := printRecords(cmd, checks, nil, t); err != nil {
 				return err
 			}
 			if failed > 0 {
@@ -56,6 +59,41 @@ func DoctorCommand() *ucli.Command {
 			return nil
 		},
 	}
+}
+
+// printChecks is the doctor's text answer on a terminal: one marked line per check and a
+// closing line, in place of the table.
+func printChecks(r *ui.Renderer, checks []check) {
+	width, failed, warned := 0, 0, 0
+	for _, c := range checks {
+		width = max(width, len(ui.Clean(c.Name)))
+	}
+	for _, c := range checks {
+		status := string(c.Level)
+		switch c.Level {
+		case git.CheckError:
+			status, failed = "fail", failed+1
+		case git.CheckWarn:
+			warned++
+		}
+		r.Result(status, fmt.Sprintf("%-*s  %s", width, ui.Clean(c.Name), r.Paint(ui.Muted, ui.Clean(c.Message))))
+	}
+	switch {
+	case failed > 0:
+		r.Summary("fail", fmt.Sprintf("%d of %d checks failed", failed, len(checks)))
+	case warned > 0:
+		r.Summary("warn", fmt.Sprintf("%s passed, %d with a warning", countChecks(len(checks)-warned), warned))
+	default:
+		r.Summary("ok", countChecks(len(checks))+" passed")
+	}
+}
+
+// countChecks is "1 check" or "3 checks".
+func countChecks(n int) string {
+	if n == 1 {
+		return "1 check"
+	}
+	return fmt.Sprintf("%d checks", n)
 }
 
 // doctor runs every check.
@@ -79,12 +117,12 @@ func checkOnPath(version, pathEnv string, versionOf func(string) string) check {
 	found := upgrade.OnPath(pathEnv, versionOf)
 	var warn []string
 	if !upgrade.IsRelease(version) {
-		warn = append(warn, "this ahto is a build from source ("+version+"); `ahto update --force` puts the newest release back")
+		warn = append(warn, "this ahto is a build from source ("+ui.Clean(version)+"); `ahto update --force` puts the newest release back")
 	}
 	if len(found) > 1 {
 		list := make([]string, len(found))
 		for i, f := range found {
-			list[i] = f.Path + " " + f.Version
+			list[i] = ui.Clean(f.Path) + " " + ui.Clean(f.Version)
 		}
 		warn = append(warn, fmt.Sprintf("%d ahto on PATH, the first one runs: %s", len(found), strings.Join(list, ", ")))
 	}

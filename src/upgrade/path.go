@@ -9,9 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // Found is one ahto on PATH.
@@ -43,7 +43,7 @@ func OnPath(pathEnv string, version func(path string) string) []Found {
 			continue
 		}
 		seen[real] = true
-		out = append(out, Found{Path: Clean(p), Version: Clean(version(p))})
+		out = append(out, Found{Path: words.Printable(p), Version: words.Printable(version(p))})
 	}
 	return out
 }
@@ -68,17 +68,6 @@ func (w *capWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Clean drops control characters (escape sequences, newlines) from s, so a path or a version
-// read from a file on PATH cannot move the cursor or fake a line when it is printed.
-func Clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
-
 // BinaryVersion asks the ahto at path for its version (`path --version`, "ahto version v0.2.4").
 // It is Unknown when the file fails to run, exits non-zero, prints nothing or does not answer
 // in a few seconds; a child that keeps the pipe open is cut loose a second after, and only the
@@ -93,7 +82,7 @@ func BinaryVersion(path string) string {
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) { // ErrWaitDelay: it exited 0, a child kept the pipe
 		return Unknown
 	}
-	f := strings.Fields(Clean(strings.ReplaceAll(string(out.buf), "\n", " ")))
+	f := strings.Fields(words.Printable(strings.ReplaceAll(string(out.buf), "\n", " ")))
 	if len(f) == 0 {
 		return Unknown
 	}
