@@ -147,7 +147,32 @@ terminal only. None of them needs more than ANSI codes and the terminal width.
   matched apart from the path width).
 - Duplicate folded: the members table of `ahto p2p show` now uses the shared table.
 
+# Round 2: review of the first push (2026-12-13)
+
+An independent read of the PR at its first head found three faults and seven notes. All are
+fixed in the same pull request:
+
+- `ahto upgrade --check` on a terminal now says the newest release in its head line
+  ("ahto v0.1.9 (latest v0.2.0): ..."), which the table it replaced had in its LATEST column.
+- Windows: the renderer decides in one place (`ui.New`, through `takesEscapes`) whether a
+  terminal takes escape codes. On a Windows console it first switches virtual terminal
+  processing on (`golang.org/x/sys/windows`, already a direct dependency) and stays Plain when
+  the console refuses. Everywhere else the answer is yes. This also makes the crawl view safe
+  on a legacy console.
+- `upgradeClient` draws only for `-o text`; its end is deferred, so a panic or a cancel still
+  ends the live line; the download clock starts at the archive, not at SHA256SUMS; byte
+  percentages are clamped like `Transfer`.
+- One terminal detector: `stdoutIsTerminal` (a character-device test that counted /dev/null)
+  is gone; the phone sign-in and the browser check use `ui.Terminal`.
+- `ui.Clean` drops control characters, bidi overrides and bad bytes and turns a tab or newline
+  into a space. The doctor and the upgrade summary on a terminal print version strings, paths
+  and check messages through it; the members table cleans names (an admin sets them with
+  `p2p admit --name`). Off a terminal the bytes stay as they were.
+- Tests added for each point, a plural fix ("1 check passed") and a benchmark of the download
+  copy: 64 MiB hashed through `io.MultiWriter`, main 24.1 to 26.1 ms, branch without a reporter
+  23.7 to 26.1 ms, with a reporter 24.3 to 26.4 ms (five runs each, same machine).
+
 # Not decided here
 
-Windows console virtual terminal mode (RFC 0044 keeps it as Plain), a theme switch for light
+a theme switch for light
 terminals, and the right-aligned numeric tables of bench and perf.

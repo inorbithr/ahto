@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -295,5 +296,76 @@ func TestSummaryPlainIsText(t *testing.T) {
 	New(&b, Options{Mode: Fancy}).Summary("fail", "broke")
 	if !strings.Contains(b.String(), "✗\x1b[0m broke") {
 		t.Errorf("%q", b.String())
+	}
+}
+
+// A byte phase with no total (the server sent no length) draws no bar and no percent, in
+// Fancy and in Plain; a count past the total stays at 100%.
+func TestTrackerBytesNoTotalAndOver(t *testing.T) {
+	feed := func(o Options, e Event) string {
+		var b bytes.Buffer
+		now := time.Unix(0, 0)
+		o.Now, o.Width = func() time.Time { return now }, 100
+		tr := New(&b, o).Track()
+		tr.Report(Event{Scope: "ahto", Phase: "download", Unit: UnitBytes})
+		now = now.Add(2 * time.Second)
+		e.Scope, e.Phase, e.Unit = "ahto", "download", UnitBytes
+		tr.Report(e)
+		tr.Close()
+		return b.String()
+	}
+	fancy := Options{Mode: Fancy, Env: env("TERM", "xterm")}
+	got := feed(fancy, Event{Done: 5 << 20})
+	if !strings.Contains(got, "5.0 MiB\n") || strings.Contains(got, "%") || strings.Contains(got, "█") {
+		t.Errorf("fancy, no total: %q", got)
+	}
+	if got := feed(Options{Mode: Plain}, Event{Done: 5 << 20}); got != "download\ndownload ok 2.0s 5.0 MiB\n" {
+		t.Errorf("plain, no total: %q", got)
+	}
+	if got := feed(Options{Mode: Plain}, Event{Done: 12 << 20, Total: 10 << 20}); !strings.Contains(got, "100%") || strings.Contains(got, "120%") {
+		t.Errorf("over the total: %q", got)
+	}
+}
+
+// Clean drops what could move the cursor or reorder text and keeps a line on one line.
+func TestClean(t *testing.T) {
+	for in, want := range map[string]string{
+		"v0.1.9":                "v0.1.9",
+		"v0.1\x1b[2J":           "v0.1[2J",
+		"a\tb\nc":               "a b c",
+		"a\x00b\x07c\u202ed":    "abcd",
+		"bad\xffbyte":           "badbyte",
+		"/home/ünï/ahto":        "/home/ünï/ahto",
+		"title\x1b]0;x\x07done": "title]0;xdone",
+	} {
+		if got := Clean(in); got != want {
+			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A terminal takes escape codes only when it is one and the platform lets them switch on
+// (a Windows console without virtual terminal processing stays Plain).
+func TestTakesEscapes(t *testing.T) {
+	f := os.Stdout
+	yes, no := func(*os.File) bool { return true }, func(*os.File) bool { return false }
+	for _, k := range []struct {
+		what   string
+		f      *os.File
+		enable func(*os.File) bool
+		want   bool
+	}{
+		{"terminal, enabled", f, yes, true},
+		{"terminal, console refuses", f, no, false},
+		{"not a terminal", nil, yes, false},
+	} {
+		if got := takesEscapes(k.f, k.enable); got != k.want {
+			t.Errorf("%s: %v, want %v", k.what, got, k.want)
+		}
+	}
+	called := false
+	takesEscapes(nil, func(*os.File) bool { called = true; return true })
+	if called {
+		t.Error("a pipe is asked to switch on escape codes")
 	}
 }

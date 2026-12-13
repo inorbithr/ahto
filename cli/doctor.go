@@ -64,7 +64,7 @@ func DoctorCommand() *ucli.Command {
 func printChecks(r *ui.Renderer, checks []check) {
 	width, failed, warned := 0, 0, 0
 	for _, c := range checks {
-		width = max(width, len(c.Name))
+		width = max(width, len(ui.Clean(c.Name)))
 	}
 	for _, c := range checks {
 		status := string(c.Level)
@@ -74,16 +74,24 @@ func printChecks(r *ui.Renderer, checks []check) {
 		case git.CheckWarn:
 			warned++
 		}
-		r.Result(status, fmt.Sprintf("%-*s  %s", width, c.Name, r.Paint(ui.Muted, c.Message)))
+		r.Result(status, fmt.Sprintf("%-*s  %s", width, ui.Clean(c.Name), r.Paint(ui.Muted, ui.Clean(c.Message))))
 	}
 	switch {
 	case failed > 0:
 		r.Summary("fail", fmt.Sprintf("%d of %d checks failed", failed, len(checks)))
 	case warned > 0:
-		r.Summary("warn", fmt.Sprintf("%d checks passed, %d with a warning", len(checks)-warned, warned))
+		r.Summary("warn", fmt.Sprintf("%s passed, %d with a warning", countChecks(len(checks)-warned), warned))
 	default:
-		r.Summary("ok", fmt.Sprintf("%d checks passed", len(checks)))
+		r.Summary("ok", countChecks(len(checks))+" passed")
 	}
+}
+
+// countChecks is "1 check" or "3 checks".
+func countChecks(n int) string {
+	if n == 1 {
+		return "1 check"
+	}
+	return fmt.Sprintf("%d checks", n)
 }
 
 // doctor runs every check.

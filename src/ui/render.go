@@ -63,7 +63,7 @@ func New(w io.Writer, o Options) *Renderer {
 	}
 	r := &Renderer{w: w, mode: o.Mode, env: o.Env, width: o.Width, now: o.Now, tty: Terminal(w)}
 	if r.mode == Auto {
-		tty := r.tty != nil
+		tty := takesEscapes(r.tty, enableVT)
 		if o.TTY != nil {
 			tty = *o.TTY
 		}

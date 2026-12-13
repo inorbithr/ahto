@@ -185,7 +185,7 @@ func counts(e Event) string {
 	var c string
 	switch {
 	case e.Unit == UnitBytes && e.Total > 0:
-		c = perf.ByteSize(uint64(max(e.Done, 0))) + "/" + perf.ByteSize(uint64(e.Total)) + fmt.Sprintf(" %d%%", e.Done*100/e.Total)
+		c = perf.ByteSize(uint64(max(e.Done, 0))) + "/" + perf.ByteSize(uint64(e.Total)) + fmt.Sprintf(" %d%%", percent(e.Done, e.Total))
 	case e.Unit == UnitBytes && e.Done > 0:
 		c = perf.ByteSize(uint64(e.Done))
 	case e.Total > 0:

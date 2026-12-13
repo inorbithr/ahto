@@ -207,7 +207,6 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 // Nothing replaces target until all of that passed. It returns the version the new binary
 // reports.
 func (c Client) Install(ctx context.Context, from, name, target, want string) (string, error) {
-	c.report("download")
 	sums, err := c.read(ctx, from, "SHA256SUMS", maxSums)
 	if err != nil {
 		return "", err
@@ -227,6 +226,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	defer func() { _ = os.Remove(arc.Name()) }()
 	h := sha256.New()
+	c.report("download") // the rate and the eta count from the archive, not from SHA256SUMS
 	err = c.copy(ctx, from, name, io.MultiWriter(arc, h))
 	if cerr := arc.Close(); err == nil {
 		err = cerr

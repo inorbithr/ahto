@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -51,9 +52,12 @@ func UpgradeCommand() *ucli.Command {
 				return err
 			}
 			client, done := upgradeClient(cmd)
+			// A panic or a cancel that skips the end of this function still ends the live line.
+			ended := errUpgradeCut
+			defer func() { done(ended) }()
 			r, err := runUpgrade(ctx, client, upgrade.DpkgInfo, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
 				cmd.String("version"), cmd.String("from"), cmd.Bool("check"), cmd.Bool("force"))
-			done(err)
+			ended = err
 			if err != nil {
 				return err
 			}
@@ -68,13 +72,16 @@ func UpgradeCommand() *ucli.Command {
 	}
 }
 
+// errUpgradeCut is what ends the steps when the run did not come back (a panic).
+var errUpgradeCut = errors.New("upgrade cut short")
+
 // upgradeClient is the release client of the command. On a terminal that takes colour its
 // steps (download with a byte bar, verify, unpack, check, replace) show on stderr through
 // the one Tracker; anywhere else Report stays nil and stderr says nothing, as before.
 // done ends the steps: pass it the error of the run.
 func upgradeClient(cmd *ucli.Command) (upgrade.Client, func(error)) {
 	r := ui.For(cmd.Root().ErrWriter)
-	if r.Mode() != ui.Fancy {
+	if r.Mode() != ui.Fancy || cmd.String("output") != "text" { // -o json keeps stderr as it was
 		return upgrade.Client{}, func(error) {}
 	}
 	t := r.Track()
@@ -97,17 +104,22 @@ func upgradeClient(cmd *ucli.Command) (upgrade.Client, func(error)) {
 
 // printUpgrade is the text answer on a terminal: one summary line in place of the table.
 func printUpgrade(r *ui.Renderer, res upgradeResult) {
-	status, head := "warn", "ahto "+res.Current+": "+res.Note
+	cur, latest, version, path, note := ui.Clean(res.Current), ui.Clean(res.Latest), ui.Clean(res.Version), ui.Clean(res.Path), ui.Clean(res.Note)
+	status, head := "warn", "ahto "+cur
+	if latest != "" && latest != cur { // --check: which release is the newest
+		head += " (latest " + latest + ")"
+	}
+	head += ": " + note
 	switch {
 	case res.Upgraded:
-		status, head = "ok", "upgraded "+res.Current+" to "+res.Version
+		status, head = "ok", "upgraded "+cur+" to "+version
 	case res.Note == "up to date":
 		status = "ok"
 	}
 	r.Summary(status, head)
-	r.Styled(ui.Muted, "  "+res.Path)
+	r.Styled(ui.Muted, "  "+path)
 	if res.Upgraded {
-		r.Styled(ui.Muted, "  "+res.Note)
+		r.Styled(ui.Muted, "  "+note)
 	}
 }
 
