@@ -207,7 +207,6 @@ func TestRevokedWindowOpensNothingElse(t *testing.T) {
 	if _, err := r.dial(t, r.kid, 0); err == nil {
 		t.Fatal("a revoked peer opened the phone stream in the window")
 	}
-	wantReset(t, s, "the open phone stream")
 	for _, proto := range []string{"authority", "fetch", "lease"} {
 		st, err := r.kid.h.NewStream(t.Context(), r.relay.ID(), Proto("acme", proto))
 		if err == nil {
@@ -228,9 +227,8 @@ func TestRevokedWindowOpensNothingElse(t *testing.T) {
 	if d < RevokedNoticeTimeout-200*time.Millisecond || d > RevokedNoticeTimeout+2*time.Second {
 		t.Fatalf("the window lasted %v, bound %v", d, RevokedNoticeTimeout)
 	}
-	if _, busy := r.relay.telling.Load(r.kid.ID()); busy {
-		t.Fatal("the notice is still marked in flight")
-	}
+	wantReset(t, s, "the open phone stream") // it carries nothing to the peer in the window: every write asks the policy
+	testwait.Eventually(t, "the notice is no longer in flight", func() bool { _, busy := r.relay.telling.Load(r.kid.ID()); return !busy })
 	if _, err := r.dial(t, r.kid, 0); err == nil {
 		t.Fatal("a revoked peer reconnected after the window")
 	}

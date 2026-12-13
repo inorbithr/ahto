@@ -52,6 +52,7 @@ What it opens, and the test that shows it (`src/p2p/revoked_test.go`):
   revoked peer except its close, one byte at most.
 - No data: the peer gets one entry it already could have held (its own revoke). During the window
   the log, the phone stream and other protocols are refused as before (`TestRevokedWindowOpensNothingElse`).
+- The window itself was a hole the first version had: `changed` pushes the log to every connected peer after `enforce`, and the peer being told was still connected, so the test found the whole log on the revoked phone in 1 run of about 3. `goSync` now skips a peer with a notice in flight; `TestRevokedWindowOpensNothingElse` passes 20 of 20 under `-race`.
 - Bounded: 2 s, measured 2.04 s from the revoke to the close with a peer that never answers; the
   connection is gone after and a reconnect is refused. One notice per peer in flight.
 - A stranger gets nothing: no entry exists for a peer the log does not name as revoked, and a

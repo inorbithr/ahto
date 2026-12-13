@@ -399,6 +399,9 @@ func (nd *Node) goHeld(f func()) bool {
 
 // goSync syncs the membership log with id in the background.
 func (nd *Node) goSync(id peer.ID) {
+	if _, told := nd.telling.Load(id); told {
+		return // a revoked peer in its notice window is sent nothing else (RFC 0051)
+	}
 	nd.goHeld(func() {
 		ctx, cancel := context.WithTimeout(nd.ctx, SyncTimeout)
 		defer cancel()
