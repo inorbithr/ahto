@@ -63,6 +63,7 @@ type Node struct {
 	inflight inflight
 	mu       sync.Mutex
 	walking  sync.Map // peer.ID of each walkBack in flight: one per peer
+	telling  sync.Map // peer.ID of each revoked notice in flight: one per peer
 	reach    network.Reachability
 	boot     map[peer.ID]bool // bootstrap peers and whether the last dial answered
 
@@ -665,7 +666,10 @@ func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
 	if p.Allowed(id) || nd.pair.lookup(id) != nil { // a pairing peer has its own 30 seconds
 		return false
 	}
-	_ = nd.h.Network().ClosePeer(id)
+	// A peer the log revoked is told first, with the signed entry (RFC 0051), then closed.
+	if !nd.tellRevoked(id) {
+		_ = nd.h.Network().ClosePeer(id)
+	}
 	nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
 	return true
 }
