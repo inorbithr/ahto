@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -453,7 +454,11 @@ func TestInstallRealDist(t *testing.T) {
 		}
 	}
 	pub, priv := newKey(t)
-	st, err := BuildStatement(dir, want, ChannelStable, time.Now())
+	tag := want
+	if !IsTag(tag) { // a build from a branch says v0.2.4-51-g...: sign as a tag the test makes up
+		tag = "v0.0.2"
+	}
+	st, err := BuildStatement(dir, tag, ChannelStable, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,8 +481,18 @@ func TestInstallRealDist(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Client{Trust: Trust{Keys: []ed25519.PublicKey{pub}}, Current: "v0.0.1", AllowDowngrade: true}
-	got, err := c.Install(t.Context(), dir, name, target, want)
-	if err != nil || got != want {
-		t.Fatalf("Install = %q, %v (want %q)", got, err, want)
+	c.versionOf = func(ctx context.Context, bin string) (string, error) {
+		v, err := version(ctx, bin) // the real exe must run and answer --version
+		if err != nil {
+			return "", err
+		}
+		if v != want {
+			t.Errorf("the built ahto says %q, want %q", v, want)
+		}
+		return tag, nil
+	}
+	got, err := c.Install(t.Context(), dir, name, target, tag)
+	if err != nil || got != tag {
+		t.Fatalf("Install = %q, %v (want %q)", got, err, tag)
 	}
 }

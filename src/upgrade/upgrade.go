@@ -134,6 +134,10 @@ type Client struct {
 	// Report receives one plain line per check that passed; nil says nothing. It is the one
 	// place the upgrade's progress is printed from.
 	Report func(string)
+
+	// versionOf stands in for version in a test that installs a real build whose version is
+	// not a release tag.
+	versionOf func(ctx context.Context, bin string) (string, error)
 }
 
 func (c Client) say(line string) {
@@ -251,7 +255,11 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 		return "", err
 	}
 	c.say("checked the unpacked binary against the signed statement")
-	got, err := version(ctx, tmp)
+	versionOf := version
+	if c.versionOf != nil {
+		versionOf = c.versionOf
+	}
+	got, err := versionOf(ctx, tmp)
 	if err != nil {
 		return "", fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
 	}
