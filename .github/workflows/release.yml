@@ -354,7 +354,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -387,14 +387,15 @@ jobs:
           # What publish does: the sums it writes again are the ones that were signed.
           scripts/release-sums.sh dist skip
           cmp "dist/$sums_name" "$work/signed-sums"
-          # A test build (light, no C) that trusts the throwaway key, checks the signed files.
-          AHTO_LIGHT=1 AHTO_BUNDLE_KEY="$pub" AHTO_DIST="$work/trust" mise exec -- scripts/build.sh
-          "$work/trust/ahto-light" upgrade --verify-only --from dist
-          # The statement is refused by a build that trusts a different key (the real one's
-          # absence from this build is the point): no key of this job signs a real release.
-          if AHTO_LIGHT=1 AHTO_BUNDLE_KEY="ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" AHTO_DIST="$work/other" mise exec -- scripts/build.sh >/dev/null &&
-            "$work/other/ahto-light" upgrade --verify-only --from dist; then
-            echo "::error::a build that does not trust the throwaway key accepted its statement"; exit 1
+          # A test build that trusts the throwaway key alone checks the signed files (the light
+          # build has no `upgrade`, so this is the full build, with the C toolchain of the runner).
+          AHTO_BUNDLE_KEY="$pub" AHTO_DIST="$work/trust" mise exec -- scripts/build.sh
+          "$work/trust/ahto" upgrade --verify-only --from dist
+          # A statement that was changed after it was signed is refused by the same build.
+          cp -r dist "$work/tampered"
+          printf 'x' >> "$work/tampered/RELEASE.txt"
+          if "$work/trust/ahto" upgrade --verify-only --from "$work/tampered"; then
+            echo "::error::a tampered statement was accepted"; exit 1
           fi
 
   publish:
