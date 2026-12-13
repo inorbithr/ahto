@@ -161,6 +161,7 @@ import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../so
 import { Back, CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
+import { FilterBox, Gap } from "../row-list.tsx";
 import { useRepos } from "./code.tsx";
 import { Code, COPY_SMALL, Preview, RunHere, Snippet } from "../off.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
@@ -1305,43 +1306,6 @@ function Probes(p: ListProps) {
       </section>
     </>
   );
-}
-
-/** The box over a windowed table: it narrows the rows to those with the text in them (the table's whole list, before it
- *  is windowed), says how many are left in a live region, and Escape clears it. The browser's find in page sees only the
- *  drawn rows; this is the way to search every one. */
-function FilterBox({ value, set, label, placeholder, count, className }: { value: string; set: (v: string) => void; label: string; placeholder: string; count: string; className?: string }) {
-  return (
-    <label className={cn("relative min-w-56 flex-1", className)}>
-      <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2" />
-      <input
-        value={value}
-        onChange={(e) => set(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && value) {
-            e.preventDefault();
-            set("");
-          }
-        }}
-        placeholder={placeholder}
-        aria-label={label}
-        spellCheck={false}
-        className={cn(FIELD_LG, "pl-8")}
-      />
-      <span aria-live="polite" className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2 text-[12px] tabular-nums">
-        {count}
-      </span>
-    </label>
-  );
-}
-
-/** The rows a windowed table leaves out, as one blank row of their height. */
-function Gap({ rows, px, cols }: { rows: number; px: number; cols: number }) {
-  return rows > 0 ? (
-    <tr aria-hidden="true" style={{ height: rows * px }}>
-      <td colSpan={cols} className="p-0" />
-    </tr>
-  ) : null;
 }
 
 /** A hit row is one line of 12.5 px text and its padding, until a drawn row is measured. */

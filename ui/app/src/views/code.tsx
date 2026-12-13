@@ -9,6 +9,8 @@
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { BookOpen, CornerLeftUp, File, FileCode, Folder, FolderGit2, GitBranch, History, Link2, SquareTerminal } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { ListGap } from "../row-list.tsx";
+import { useRowList } from "../row-window.ts";
 import { useLoad } from "../api.ts";
 import { entriesAt, usePlay } from "../playback.ts";
 import { formatCode, parentsOf, parseCode, renamedHref, shortRef } from "../code-route.ts";
@@ -286,11 +288,18 @@ const countText = (n: number, one: string, many: string) => `${n.toLocaleString(
 /** The folder: a head with its last commit and its counts, then one row a name, with dividers. Each row
  *  shows the name and the subject of the commit that last changed it, and on the right when, the size and
  *  the lines. */
+/** An entry row is the name, the last commit's subject and the padding, until a drawn row is measured. */
+const ENTRY_ROW_PX = 66;
+
 function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path: string; entries: TreeEntry[] }) {
   const now = useNow();
   const last = newestChange(entries);
   const folders = entries.filter((e) => e.kind === "tree").length;
   const row = "hover:bg-muted/40 flex min-w-0 items-center gap-3 px-4 py-2.5 transition-colors";
+  // A folder of more than FLAT entries is drawn as a window (row-window.ts); the rows are the <ol>'s own children.
+  const n = entries.length;
+  const { body, px, runs } = useRowList<HTMLOListElement>({ n, row: ENTRY_ROW_PX, shownAt: -1 });
+  let end = 0;
   return (
     <div className="text-[13px]">
       <div className="bg-muted/40 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5">
@@ -320,7 +329,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
           </span>
         </span>
       </div>
-      <ol className="divide-y">
+      <ol ref={body} className="divide-y">
         {path ? (
           <li>
             <a href={formatCode({ view: "tree", repo, ref: rev, path: parentsOf(path).at(-1) ?? "" })} className={`${row} text-muted-foreground`} title="The folder above">
@@ -334,7 +343,11 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
             <Note>This folder is empty.</Note>
           </li>
         ) : null}
-        {entries.map((e) => {
+        {runs.flatMap(([a, z]) => {
+          const gap = <ListGap key={`gap${a}`} rows={a - 1 - end} px={px} />;
+          end = z;
+          return [gap, ...entries.slice(a - 1, z).map((e, k) => {
+          const i = a - 1 + k;
           const href =
             e.kind === "tree"
               ? formatCode({ view: "tree", repo, ref: rev, path: e.path })
@@ -345,7 +358,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
           const when = c?.authorTime ? whenText(timestampMs(c.authorTime), now) : "";
           const lines = e.binary ? "binary" : linesText(e.lines);
           return (
-            <li key={e.path} className={row}>
+            <li key={e.path} data-i={i} className={row}>
               <span className="text-muted-foreground flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{iconOf(e)}</span>
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-2">
@@ -382,7 +395,9 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
               </span>
             </li>
           );
+        })];
         })}
+        <ListGap rows={n - end} px={px} />
       </ol>
     </div>
   );

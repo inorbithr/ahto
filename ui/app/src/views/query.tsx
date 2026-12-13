@@ -174,6 +174,8 @@ export function QueryDesigner() {
   // frame for a burst of keys, the latest text winning): the parse and the re-render of the builder, the SQL box and the answer are what typing cost.
   // `text` is always the current text, so a run reads that, not the last frame's.
   const text = useRef(sql);
+  // One function for the editor's life: a new one each render made its value-sync effect ([value, latest]) run, and read the whole document (doc.toString()), on every render.
+  const latest = useCallback(() => text.current, []);
   const heard = useFrame<string>((t) => {
     setSql(t);
     if (!s) return;
@@ -295,7 +297,7 @@ export function QueryDesigner() {
               </span>
             }
           >
-            <SqlEditor value={sql} schema={s} onChange={typed} onRun={runNow} onBlur={heard.flush} latest={() => text.current} mark={markOf(run, sql)} />
+            <SqlEditor value={sql} schema={s} onChange={typed} onRun={runNow} onBlur={heard.flush} latest={latest} mark={markOf(run, sql)} />
             <div className="flex flex-wrap items-center gap-3 border-t px-3.5 py-2.5">
               <button type="button" onClick={runNow} disabled={run.busy || !sql.trim()} className={cn(outlineButton, "h-7 px-2.5 text-[12px]")}>
                 {run.busy ? "Running…" : "Run"}

@@ -132,15 +132,16 @@ export const ariaRowCount = (n: number) => (n > FLAT ? n + 1 : undefined);
 export const ariaRowIndex = (i: number, n: number) => (n > FLAT ? i + 2 : undefined);
 
 /**
- * The state of a table of `n` rows drawn as a window (the probe list, the hit list): the band, the runs to draw, the
+ * The state of a table or list of `n` rows drawn as a window (the probe list, the hit list, the people, the history and
+ * the folder listing; `body` goes on the <tbody>, <ol> or <ul>, and the rows are its direct children): the band, the runs to draw, the
  * lit row (the one tab stop, a roving tabindex) and the keys that move it over all `n` rows. `row` is a row's height
  * in px until the drawn rows are measured; `shownAt` is the open or picked row (0 is the first, -1 for none), kept
- * drawn. Put `body` on the <tbody>, rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
+ * drawn. Rows carry `data-i` and `tabIndex={i === lit ? 0 : -1}`.
  */
-export function useRowList(o: { n: number; row: number; shownAt: number; above?: (first: number, body: HTMLElement | null) => number }) {
+export function useRowList<E extends HTMLElement = HTMLTableSectionElement>(o: { n: number; row: number; shownAt: number; above?: (first: number, body: HTMLElement | null) => number }) {
   const { n, shownAt } = o;
   const windowed = n > FLAT;
-  const body = useRef<HTMLTableSectionElement>(null);
+  const body = useRef<E>(null);
   const [px, setPx] = useState(o.row);
   const [active, setActive] = useState(0);
   const lit = Math.max(0, Math.min(active, n - 1));
@@ -159,12 +160,12 @@ export function useRowList(o: { n: number; row: number; shownAt: number; above?:
   useEffect(() => {
     if (!focusing.current) return;
     focusing.current = false;
-    body.current?.querySelector<HTMLElement>(`tr[data-i="${lit}"]`)?.focus();
+    body.current?.querySelector<HTMLElement>(`[data-i="${lit}"]`)?.focus();
   }, [lit]);
   // The drawn rows' mean height stands for the rest, so the spacers and the scroll bar follow the real rows.
   useEffect(() => {
     if (!windowed || !body.current) return;
-    const trs = body.current.querySelectorAll<HTMLElement>("tr[data-i]");
+    const trs = body.current.querySelectorAll<HTMLElement>(":scope > [data-i]");
     if (!trs.length) return;
     let sum = 0;
     trs.forEach((t) => (sum += t.getBoundingClientRect().height));
@@ -172,7 +173,7 @@ export function useRowList(o: { n: number; row: number; shownAt: number; above?:
     if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);
   });
   /** A row's key handler: Enter and Space call `activate`, the movement keys light another row. */
-  const keys = (e: KeyboardEvent<HTMLTableRowElement>, i: number, activate: () => void) => {
+  const keys = (e: KeyboardEvent<HTMLElement>, i: number, activate: () => void) => {
     if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
