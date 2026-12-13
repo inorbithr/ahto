@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 	"runtime"
-	"runtime/debug"
 	"strconv"
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
@@ -17,11 +17,8 @@ import (
 	"github.com/inorbithr/ahto/src/upgrade"
 )
 
-// component is one line of `ahto version`.
-type component struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
+// component is one line of `ahto version`; buildinfo.Field is the same shape.
+type component = buildinfo.Field
 
 // VersionCommand returns the "version" command: ahto, Go, Git, the linked DuckDB, the
 // lake schema version and how the binary was built.
@@ -76,21 +73,16 @@ func versions(ctx context.Context, ahto string, gs git.Settings) []component {
 	if err != nil {
 		duckV = "error: " + err.Error()
 	}
-	cgo := "unknown"
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range bi.Settings {
-			if s.Key == "CGO_ENABLED" {
-				cgo = s.Value
-			}
-		}
+	cs := []component{
+		{Name: "ahto", Version: ahto},
+		{Name: "go", Version: runtime.Version()},
+		{Name: "git", Version: gitV},
+		{Name: "duckdb", Version: duckV},
+		{Name: "lake schema", Version: strconv.Itoa(lake.SchemaVersion)},
+		{Name: "platform", Version: runtime.GOOS + "/" + runtime.GOARCH},
+		{Name: "cgo", Version: buildinfo.CGO()},
 	}
-	return []component{
-		{"ahto", ahto},
-		{"go", runtime.Version()},
-		{"git", gitV},
-		{"duckdb", duckV},
-		{"lake schema", strconv.Itoa(lake.SchemaVersion)},
-		{"platform", runtime.GOOS + "/" + runtime.GOARCH},
-		{"cgo", cgo},
-	}
+	// RFC 0054: new entries go after the old ones, in the same shape, so a reader that looks
+	// an entry up by name, or reads the first seven, is unaffected.
+	return append(cs, buildinfo.Fields(ahto)...)
 }

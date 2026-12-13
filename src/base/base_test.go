@@ -3,10 +3,14 @@ package base
 import (
 	"context"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/buildinfo"
+	"github.com/inorbithr/ahto/src/inproc"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestUnary(t *testing.T) {
@@ -159,5 +163,56 @@ func TestWithoutNamesStreakIsTheMaximum(t *testing.T) {
 	}, false)
 	if len(two) != 1 || two[0].GetConsecutiveFailures() != 2 {
 		t.Errorf("one repository failing twice: %v, want streak 2", two)
+	}
+}
+
+// GetInfo carries the fields `ahto version -o json` appends (RFC 0054), over a real gRPC
+// connection, and they are the same values: both read src/buildinfo.
+func TestGetInfoVersionFieldsOverBufconn(t *testing.T) {
+	p, err := inproc.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	basev1.RegisterBaseServiceServer(p.Server, &Service{Version: "dev"})
+	p.Serve()
+	t.Cleanup(p.Close)
+	info, err := basev1.NewBaseServiceClient(p.Conn).GetInfo(t.Context(), &basev1.GetInfoRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A test binary is a build from source with no stamp.
+	if info.GetChannel() != "source" || info.GetBuildOrigin() != "local" || info.GetSigner() != "none" || info.GetInstalledBy() == "" {
+		t.Errorf("source defaults: %v", info)
+	}
+	if info.GetApiLevel() != buildinfo.APILevel || !slices.Equal(info.GetCapabilities(), buildinfo.Capabilities()) {
+		t.Errorf("api level %d capabilities %v", info.GetApiLevel(), info.GetCapabilities())
+	}
+}
+
+// A gateway older than the fields answers none of them; the new reader sees level 0 and no
+// capabilities, which is below any range a client names.
+func TestGetInfoOldGatewayAnswer(t *testing.T) {
+	old, err := proto.Marshal(&basev1.GetInfoResponse{Version: "v0.2.4", Commit: "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got basev1.GetInfoResponse
+	if err := proto.Unmarshal(old, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.GetApiLevel() != 0 || len(got.GetCapabilities()) != 0 || got.GetChannel() != "" || got.GetInstalledBy() != "" {
+		t.Errorf("old answer read as %v", &got)
+	}
+}
+
+// The hot path of a poll: GetInfo against a running service.
+func BenchmarkGetInfo(b *testing.B) {
+	s := &Service{Version: "v0.3.0", Environment: "production", Listen: "127.0.0.1:8080"}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := s.GetInfo(ctx, &basev1.GetInfoRequest{}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
