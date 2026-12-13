@@ -88,6 +88,10 @@ export function noteHeight(h: Heights, key: string, px: number): void {
  *  (a wrap, a font that loaded) is replaced by `noteHeight`. A row that stayed inside the band is not read. */
 export const entered = (prev: { from: number; to: number } | null, i: number) => !prev || i + 1 < prev.from || i + 1 > prev.to;
 
+/** Whether the drawn row `i` with `key` is read now: it entered the band, or its key has no height yet (a re-sort or a
+ *  filter that keeps the length puts new keys at the same indices, inside the band that did not move). */
+export const unread = (h: Heights, prev: { from: number; to: number } | null, i: number, key: string) => !h.at.has(key) || entered(prev, i);
+
 /** The mean height of the rows noted, or 0 when none is. */
 export const meanHeight = (h: Heights) => (h.at.size ? h.sum / h.at.size : 0);
 
@@ -236,8 +240,9 @@ export function useRowList<E extends HTMLElement = HTMLTableSectionElement>(o: {
     const prev = drawn.current;
     drawn.current = { from: band.from, to: band.to };
     body.current.querySelectorAll<HTMLElement>(":scope > [data-i]").forEach((t) => {
-      if (!entered(prev, Number(t.dataset.i))) return;
-      noteHeight(h, t.dataset.k ?? t.dataset.i!, t.getBoundingClientRect().height);
+      const key = t.dataset.k ?? t.dataset.i!;
+      if (!unread(h, prev, Number(t.dataset.i), key)) return;
+      noteHeight(h, key, t.getBoundingClientRect().height);
     });
     const mean = meanHeight(h);
     if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);

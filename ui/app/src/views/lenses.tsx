@@ -23,6 +23,7 @@ import { useLoad } from "../api.ts";
 import { rowsMatching } from "../debug.ts";
 import { FilterBox, useTyped } from "../row-list.tsx";
 import { FLAT } from "../row-window.ts";
+import { panelCache } from "../overview-panels.ts";
 import { mergedAuthors, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
@@ -448,7 +449,9 @@ function Overview({ here }: { here: At }) {
     ) : undefined;
   // The actions the tab panels call, stable across renders so a panel's element can be kept (see `panels` below).
   const act = useRef({ pickMonth, pickYear, setTab });
-  act.current = { pickMonth, pickYear, setTab };
+  useEffect(() => {
+    act.current = { pickMonth, pickYear, setTab };
+  });
   const onMonth = useCallback((m: number) => act.current.pickMonth(m), []);
   const onYear = useCallback((y: number | null) => act.current.pickYear(y), []);
   const onAll = useCallback(() => act.current.setTab("Hot spots"), []);
@@ -493,53 +496,64 @@ function Overview({ here }: { here: At }) {
   // and mounts the tab shown, and the elements kept for the others are not built again. Keeping the tabs mounted
   // (React's Activity) was measured too: it made a revisit cheaper but drew five times the DOM and held 5 MB more
   // heap, so a tab not shown is unmounted, as before (study 0073, PR 12).
+  const [panel] = useState(panelCache);
   const panels = {
-    Overview: useMemo(
-      () => (
-        <>
-          <Areas here={here} groups={groups} files={hot} />
-          <HotSpots here={here} rows={hot} limit={6} all={files?.length} onAll={onAll} empty={undiffed ? UNDIFFED : undefined} />
-        </>
+    Overview: () =>
+      panel(
+        "Overview",
+        () => (
+          <>
+            <Areas here={here} groups={groups} files={hot} />
+            <HotSpots here={here} rows={hot} limit={6} all={files?.length} onAll={onAll} empty={undiffed ? UNDIFFED : undefined} />
+          </>
+        ),
+        [here.repo, here.ref, here.path, here.commit, groups, hot, files?.length, onAll, undiffed],
       ),
-      [here.repo, here.ref, here.path, here.commit, groups, hot, files?.length, onAll, undiffed],
-    ),
-    Activity: useMemo(
-      () => (
-        <div className="grid gap-3.5">
-          <WorkHeat months={months} year={year} month={month} onMonth={onMonth} onYear={onYear} />
-          <CommitList here={here} rows={mineScoped} month={month} counted={month !== null ? inScope[0]?.commits : undefined} reading={picked.read} />
-        </div>
-      ),
-      [here.repo, here.ref, here.path, here.commit, months, year, month, onMonth, onYear, mineScoped, inScope, picked.read],
-    ),
-    "Hot spots": useMemo(
-      () => (
-        <>
-          <HotSpots here={here} rows={hot} limit={40} all={files?.length} empty={undiffed ? UNDIFFED : undefined} />
-          <div className={SPLIT}>
-            <Panel title="Where the code is" description={`folders and files here · by lines${cutText ? ` · ${cutText}` : ""}`}>
-              {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
-            </Panel>
-            <Panel title="Languages" description="by lines" pad>
-              {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
-            </Panel>
+    Activity: () =>
+      panel(
+        "Activity",
+        () => (
+          <div className="grid gap-3.5">
+            <WorkHeat months={months} year={year} month={month} onMonth={onMonth} onYear={onYear} />
+            <CommitList here={here} rows={mineScoped} month={month} counted={month !== null ? inScope[0]?.commits : undefined} reading={picked.read} />
           </div>
-        </>
+        ),
+        [here.repo, here.ref, here.path, here.commit, months, year, month, onMonth, onYear, mineScoped, inScope, picked.read],
       ),
-      [here.repo, here.ref, here.path, here.commit, hot, files, undiffed, cutText, groups, lines, langs],
-    ),
-    People: useMemo(
-      () => <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />,
-      [here.repo, ppl.people, ppl.none, scopeText, ch],
-    ),
-    Security: useMemo(
-      () => (
-        <Suspense fallback={<Note>Loading…</Note>}>
-          <SecuritySummary here={here} now={now} />
-        </Suspense>
+    "Hot spots": () =>
+      panel(
+        "Hot spots",
+        () => (
+          <>
+            <HotSpots here={here} rows={hot} limit={40} all={files?.length} empty={undiffed ? UNDIFFED : undefined} />
+            <div className={SPLIT}>
+              <Panel title="Where the code is" description={`folders and files here · by lines${cutText ? ` · ${cutText}` : ""}`}>
+                {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
+              </Panel>
+              <Panel title="Languages" description="by lines" pad>
+                {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
+              </Panel>
+            </div>
+          </>
+        ),
+        [here.repo, here.ref, here.path, here.commit, hot, files, undiffed, cutText, groups, lines, langs],
       ),
-      [here.repo, here.ref, here.path, here.commit, now],
-    ),
+    People: () =>
+      panel(
+        "People",
+        () => <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />,
+        [here.repo, ppl.people, ppl.none, scopeText, ch],
+      ),
+    Security: () =>
+      panel(
+        "Security",
+        () => (
+          <Suspense fallback={<Note>Loading…</Note>}>
+            <SecuritySummary here={here} now={now} />
+          </Suspense>
+        ),
+        [here.repo, here.ref, here.path, here.commit, now],
+      ),
   };
   return (
     <div className="flex h-full flex-col overflow-auto">
@@ -644,11 +658,7 @@ function Overview({ here }: { here: At }) {
         {cut && month === null && (tab === "Overview" || tab === "Hot spots") ? <Note>Hot spots and Lately count the newest 400 commits.</Note> : null}
 
         {tab === "Overview" || tab === "Activity" ? trends : null}
-        {tab === "Overview" ? panels.Overview : null}
-        {tab === "Activity" ? panels.Activity : null}
-        {tab === "Hot spots" ? panels["Hot spots"] : null}
-        {tab === "People" ? panels.People : null}
-        {tab === "Security" ? panels.Security : null}
+        {panels[tab]()}
       </div>
     </div>
   );
