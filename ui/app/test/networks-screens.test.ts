@@ -194,7 +194,7 @@ test("off screen: a gateway that refuses networks gets the explainer, the two li
   assert.match(pub, /Run it on your machine/);
   assert.match(pub, /Off on this public gateway/);
   assert.match(pub, /no sign-in/);
-  assert.match(pub, /curl -fsSL https:\/\/ahto\.dev\/install\.sh \| sh/);
+  assert.match(pub, /curl -fsSL https:\/\/ahto\.sh\/install\.sh \| sh/);
   assert.match(pub, /ahto serve/);
   assert.match(pub, /Your networks, as cards/);
   assert.match(pub, /Invite a machine/);

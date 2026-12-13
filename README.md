@@ -12,7 +12,7 @@ ahto keeps every commit, file, author and symbol of your repositories as tables 
 disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
 no cloud, nothing uploaded.
 
-**[Live demo](https://demo.ahto.dev)** · [Quick start](docs/getting-started.md) · [All commands](docs/commands.md)
+**[Live demo](https://demo.ahto.sh)** · [Quick start](docs/getting-started.md) · [All commands](docs/commands.md)
 
 <!-- private:start -->
 <picture>
@@ -98,7 +98,7 @@ change between releases.
 ## Quick start
 
 ```sh
-curl -fsSL https://ahto.dev/install.sh | sh          # Linux and macOS, amd64 and arm64; no sudo
+curl -fsSL https://ahto.sh/install.sh | sh          # Linux and macOS, amd64 and arm64; no sudo
 ahto setup                                           # connect your coding agents
 ahto crawl https://github.com/golang/example         # copy the history to your disk and parse it
 ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, who owns it
@@ -176,7 +176,7 @@ To run ahto in a container instead, see [Docker](docs/getting-started.md#docker)
 | `/openapi.json`, `/llms.txt` | the same port | descriptions of all of the above |
 
 [The gateway](docs/gateway.md) covers each surface, and the
-[API explorer](https://demo.ahto.dev/docs/api) runs on the live demo.
+[API explorer](https://demo.ahto.sh/docs/api) runs on the live demo.
 
 ## Languages
 

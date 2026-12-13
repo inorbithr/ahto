@@ -3,9 +3,9 @@ PackageIdentifier: InOrbit.Ahto
 PackageVersion: @VERSION@
 PackageLocale: en-US
 Publisher: InOrbit
-PublisherUrl: https://ahto.dev
+PublisherUrl: https://ahto.sh
 PackageName: ahto
-PackageUrl: https://ahto.dev
+PackageUrl: https://ahto.sh
 License: Apache-2.0
 ShortDescription: Ask questions of your code with SQL
 Description: ahto crawls git repositories into a local lake and answers questions about them over SQL, the command line, a web app and MCP.

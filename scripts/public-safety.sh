@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# public-safety.sh checks the live public demo and ahto.dev for what must never be public.
+# public-safety.sh checks the live public demo and site (ahto.sh and ahto.dev) for what must never be public.
 # It fetches each site's page, the scripts and styles it links, the sitemap's pages,
 # robots.txt, the llms files and the demo's repositories and settings APIs, read-only, and runs
 # `ahto security scan --public` over them: secscan's secret rules, home paths, IPv4
@@ -14,7 +14,7 @@
 # $AHTO_PUBLIC_SAFETY_PATTERNS, or else ${XDG_CONFIG_HOME:-~/.config}/ahto/public-safety.patterns;
 # a match prints its label only.
 #
-# Usage: scripts/public-safety.sh [site...]   (default: https://demo.ahto.dev https://ahto.dev)
+# Usage: scripts/public-safety.sh [site...]   (default: the .sh and .dev demo and site)
 # AHTO names the ahto binary (default: ahto on PATH). Exit 0 clean, 1 on a HIT, 2 when it
 # cannot check.
 set -euo pipefail
@@ -29,7 +29,7 @@ if ! "$AHTO" security scan --help >/dev/null 2>&1; then
 	echo "public-safety: $AHTO has no 'security scan'; build a newer ahto or set AHTO" >&2
 	exit 2
 fi
-(($#)) || set -- https://demo.ahto.dev https://ahto.dev
+(($#)) || set -- https://demo.ahto.sh https://ahto.sh https://demo.ahto.dev https://ahto.dev
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

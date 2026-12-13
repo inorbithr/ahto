@@ -4,7 +4,7 @@
 
 ahto is a code intelligence engine that runs on your machine: it reads repositories into a local lake of
 Parquet tables, queried with the DuckDB engine inside the binary, and serves it to people,
-programs and coding agents through one gateway. The public demo is demo.ahto.dev.
+programs and coding agents through one gateway. The public demo is demo.ahto.sh.
 
 ## Build and test
 

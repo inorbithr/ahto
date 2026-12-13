@@ -58,8 +58,8 @@ test("enclosing picks the narrowest definition with a history that covers every 
 });
 
 test("pinnedLink names the commit, not the branch, and the lines", () => {
-  const link = pinnedLink("https://demo.ahto.dev/", "r1", C, "src/query/changes.go", { from: 94, to: 96 });
-  assert.ok(link.startsWith("https://demo.ahto.dev/#/code/"), link);
+  const link = pinnedLink("https://demo.ahto.sh/", "r1", C, "src/query/changes.go", { from: 94, to: 96 });
+  assert.ok(link.startsWith("https://demo.ahto.sh/#/code/"), link);
   assert.ok(link.includes(C), link);
   assert.ok(link.endsWith("#L94-L96") || /L94-L96$/.test(link), link);
 });

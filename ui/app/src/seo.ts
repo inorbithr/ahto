@@ -1,6 +1,6 @@
-// What search engines and link previews read on demo.ahto.dev (atlas/rfc/0025): each page's head, the docs pages
+// What search engines and link previews read on demo.ahto.sh (atlas/rfc/0025): each page's head, the docs pages
 // written out as HTML so a crawler reads them without running the app, sitemap.xml, robots.txt and a 404 page. The
-// Vite plugin in vite.config.ts writes them next to index.html; test/seo.test.ts checks them. ahto.dev has the same
+// Vite plugin in vite.config.ts writes them next to index.html; test/seo.test.ts checks them. ahto.sh has the same
 // head, built from its own registry (ahto-site src/seo.mjs): the product, the company and the preview image are
 // described there, and these pages point to them by @id.
 import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, GROUP_ORDER, type DocPage } from "./docs-data.ts";
@@ -9,9 +9,9 @@ import { esc } from "./html-escape.ts";
 import { renderMarkdown } from "./markdown-render.ts";
 import { firstLine, opSlug } from "./openapi.ts";
 
-export const origin = "https://demo.ahto.dev";
-const site = "https://ahto.dev";
-/** The link preview image ahto.dev serves (1200 by 630). */
+export const origin = "https://demo.ahto.sh";
+const site = "https://ahto.sh";
+/** The link preview image ahto.sh serves (1200 by 630). */
 export const ogImage = {
   url: `${site}/og/ahto.png`,
   width: 1200,
@@ -46,7 +46,7 @@ export const missing: Head = {
   path: "/404.html",
   kind: "missing",
   title: "Page not found · ahto demo",
-  description: "This page does not exist on the ahto demo. The app, the docs, the API explorer and ahto.dev are linked from here.",
+  description: "This page does not exist on the ahto demo. The app, the docs, the API explorer and ahto.sh are linked from here.",
   index: false,
 };
 
@@ -74,7 +74,7 @@ export const docHead = (page: DocPage): Head => ({ path: docUrl(page.slug), kind
 export const heads = (pages: DocPage[]): Head[] => [home, ...pages.map(docHead), api];
 
 
-/** schema.org JSON-LD: this site, and the page as part of it, about the product ahto.dev describes. */
+/** schema.org JSON-LD: this site, and the page as part of it, about the product ahto.sh describes. */
 function graph(h: Head) {
   const url = `${origin}${h.path}`;
   const website = {
@@ -180,7 +180,7 @@ export function withBody(html: string, body: string): string {
 const link = (href: string, text: string, cls = "hover:text-foreground underline-offset-4 hover:underline") => `<a href="${esc(href)}" class="${cls}">${esc(text)}</a>`;
 
 function topBar(): string {
-  return `<header class="flex h-12 items-center gap-5 border-b px-5 text-[14px] sm:px-8">${link("/", "ahto", "font-semibold")}<nav aria-label="Site" class="text-muted-foreground flex gap-4">${link("/docs", "Docs")}${link("/docs/api", "API")}${link(site, "ahto.dev")}</nav></header>`;
+  return `<header class="flex h-12 items-center gap-5 border-b px-5 text-[14px] sm:px-8">${link("/", "ahto", "font-semibold")}<nav aria-label="Site" class="text-muted-foreground flex gap-4">${link("/docs", "Docs")}${link("/docs/api", "API")}${link(site, "ahto.sh")}</nav></header>`;
 }
 
 function sideNav(pages: DocPage[], here: string): string {
@@ -263,7 +263,7 @@ export function missingBody(): string {
     ["/", "The live demo"],
     ["/docs", "The docs"],
     ["/docs/api", "The API explorer"],
-    [site, "ahto.dev"],
+    [site, "ahto.sh"],
   ]
     .map(([href, text]) => `<li>${link(href, text, "underline underline-offset-4")}</li>`)
     .join("")}</ul></main>`;

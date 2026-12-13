@@ -11,7 +11,7 @@ import { CopyButton } from "./parts.tsx";
 import { CARD } from "./views/lake.tsx";
 
 /** What to run to have the page: the installer and `ahto serve`. */
-export const RUN_HERE = "curl -fsSL https://ahto.dev/install.sh | sh\nahto serve";
+export const RUN_HERE = "curl -fsSL https://ahto.sh/install.sh | sh\nahto serve";
 
 /** A copy button small enough to sit beside an id. `cn` only joins classes, so these win over the outlined
  *  button's size with Tailwind's important modifier. */

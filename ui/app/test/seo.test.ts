@@ -1,4 +1,4 @@
-// What search engines and link previews read on demo.ahto.dev (src/seo.ts, atlas/rfc/0025), checked on the
+// What search engines and link previews read on demo.ahto.sh (src/seo.ts, atlas/rfc/0025), checked on the
 // repository's real docs, and on the built files when ui/app/dist is there (after `pnpm build`). Written for ahto on
 // 2026-11-30.
 import assert from "node:assert/strict";
@@ -63,7 +63,7 @@ test("a description is the page's own first sentence, filled out when short and 
   assert.equal(docTitle({ slug: "lake", title: "The lake" }), "The lake · ahto docs");
 });
 
-test("the head is escaped, points at itself and describes the page as part of ahto.dev's product", () => {
+test("the head is escaped, points at itself and describes the page as part of ahto.sh's product", () => {
   const page = { ...pages[1], title: 'A "quoted" <b> & more', summary: "One & two <three> are \"here\"; this summary is long enough to stand on its own." };
   const html = headHtml(docHead(page));
   assert.match(html, /<title>A &quot;quoted&quot; &lt;b&gt; &amp; more · ahto docs<\/title>/);
@@ -72,7 +72,7 @@ test("the head is escaped, points at itself and describes the page as part of ah
   const ld = JSON.parse(html.match(/<script type="application\/ld\+json">(.*)<\/script>/)![1]);
   const types = ld["@graph"].map((n: { "@type": string }) => n["@type"]);
   assert.deepEqual(types, ["WebSite", "TechArticle", "BreadcrumbList"]);
-  assert.equal(ld["@graph"][1].about["@id"], "https://ahto.dev/#software");
+  assert.equal(ld["@graph"][1].about["@id"], "https://ahto.sh/#software");
   assert.ok(!/<\/script>.*<\/script>/s.test(html.replace(/<script type="application\/ld\+json">.*?<\/script>/, "")));
 });
 
@@ -108,7 +108,7 @@ test("the sitemap lists the app, every docs page and the API explorer; robots.tx
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   assert.deepEqual(locs, [`${origin}/`, ...pages.map((p) => `${origin}${docUrl(p.slug)}`), `${origin}/docs/api`]);
   assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'));
-  assert.match(robots(), /^User-agent: \*\nAllow: \/\n\nSitemap: https:\/\/demo\.ahto\.dev\/sitemap\.xml\n$/);
+  assert.match(robots(), /^User-agent: \*\nAllow: \/\n\nSitemap: https:\/\/demo\.ahto\.sh\/sitemap\.xml\n$/);
 });
 
 test("nothing written for search names the private repository", () => {

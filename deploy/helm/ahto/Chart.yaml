@@ -5,7 +5,7 @@ type: application
 version: 0.1.0
 # appVersion is the default image tag. The release workflow or a human bumps it with the image.
 appVersion: "latest"
-home: https://ahto.dev
+home: https://ahto.sh
 sources:
   - https://github.com/inorbithr/ahto
 kubeVersion: ">=1.27.0-0"

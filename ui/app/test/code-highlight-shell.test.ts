@@ -20,8 +20,8 @@ test("shell: any command at a command position is a function, its flags are prop
 });
 
 test("shell: variables, assignments, prompts, URLs, strings and comments", async () => {
-  const m = await marks('$ AHTO_TOKEN=abc curl -H "Authorization: Bearer $AHTO_TOKEN" https://demo.ahto.dev/api/health # ping');
-  for (const want of ["$:meta", "AHTO_TOKEN=:definition", "curl:function", "-H:property", "https://demo.ahto.dev/api/health:link", "# ping:comment"])
+  const m = await marks('$ AHTO_TOKEN=abc curl -H "Authorization: Bearer $AHTO_TOKEN" https://demo.ahto.sh/api/health # ping');
+  for (const want of ["$:meta", "AHTO_TOKEN=:definition", "curl:function", "-H:property", "https://demo.ahto.sh/api/health:link", "# ping:comment"])
     assert.ok(m.includes(want), `${want} in ${m.join(" ")}`);
   assert.ok(m.some((p) => p.endsWith(":string")), "the quoted header is a string");
 });

@@ -270,7 +270,7 @@ export const writeHeader = `"${WRITE_HEADER}: $${WRITE_ENV}"`;
 
 /** The same request as curl, fetch, Go and JSON-RPC, and over every other surface `surfaces` lists
  *  (GraphQL, WebSocket, MQTT, MCP, gRPC). `base` is where the REST routes are ("http://127.0.0.1:8080",
- *  or "https://demo.ahto.dev/api"), `rpc` the JSON-RPC endpoint. */
+ *  or "https://demo.ahto.sh/api"), `rpc` the JSON-RPC endpoint. */
 export function samples(op: Operation, values: Values, body: unknown, base: string, rpc: string, surfaces: Surface[] = []): Sample[] {
   const url = base.replace(/\/$/, "") + buildUrl(op, values);
   const post = op.method !== "GET";

@@ -445,7 +445,7 @@ description = "Known vulnerabilities in the code paths ahto calls (govulncheck; 
 run = "scripts/vuln.sh"
 
 [tasks."public-safety"]
-description = "The live demo and ahto.dev show no secret, home path, address, email or private string (scripts/public-safety.sh; private patterns stay local)"
+description = "The live demo and site (ahto.sh and ahto.dev) show no secret, home path, address, email or private string (scripts/public-safety.sh; private patterns stay local)"
 run = "scripts/public-safety.sh"
 
 [tasks."docs:public"]

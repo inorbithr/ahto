@@ -47,7 +47,7 @@ Installed-Size: $size
 Recommends: git
 Section: devel
 Priority: optional
-Homepage: https://ahto.dev
+Homepage: https://ahto.sh
 Description: ask questions of your code with SQL
  ahto crawls git repositories into a local lake and answers questions about them
  over SQL, the command line, a web app and MCP. One static binary; crawling runs git.

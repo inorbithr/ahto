@@ -395,6 +395,7 @@ Accepted on 2026-12-13 with the answers under "Decided". Nothing here is built y
 
 ## Status log
 
+- 2026-12-13: the owner pulled steps (b) to (d) forward for the site and the demo only: links and words in the repository move to `ahto.sh` and `demo.ahto.sh` (PR "docs: the site and the demo are at ahto.sh", merged only after `ahto.sh` serves), and the canonical name in `ui/app/src/seo.ts` becomes the `.sh` one in that PR, superseding "canonical last". Decision 2 (a second name for lake) is deferred by the owner, not withdrawn. `lake.ahto.dev`, the APT repository, the compiled bundle default (`cli/bundle.go`), the demo MCP default in `src/bench` and the `ahto.devmode` storage key stay on `.dev`; `ahto.dev` keeps answering and nothing is redirected or switched off.
 - 2026-12-13: accepted by the maintainer; decisions recorded under "Decided" (service label `hr.inorbit.ahto.gateway`, 2 to 5 as recommended).
 - 2026-12-13 (round 2): review of the first draft applied: the `/join` claim narrowed to the phone app, the invariant and the gate in step (e), the table inverted to served-for-good with stated exceptions (`/.well-known`, `llms.txt`, `openapi.json`, http and `www.`, HSTS), one canonical name at a time, the misses classified, the data move, keys, "what happens either way" on decisions 1 to 5, scope extended to the formula and package names.
 - 2026-12-13: opened as proposed. Sources: the repository at 58f1de81, three inventories (release and

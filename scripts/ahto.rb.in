@@ -1,7 +1,7 @@
 # Written by scripts/formula.sh for ahto @VERSION@; regenerated on every release, not edited by hand.
 class Ahto < Formula
   desc "Ask questions of your code with SQL: crawl git repositories into a local lake"
-  homepage "https://ahto.dev"
+  homepage "https://ahto.sh"
   version "@VERSION@" # @PRERELEASE_ONLY@
   license "Apache-2.0"
 

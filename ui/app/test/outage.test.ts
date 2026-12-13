@@ -365,7 +365,7 @@ test("the sign-in page leads with the code unless a passkey is known here, offer
     assert.ok(!none.some((e) => e.tag === "button" && /one-time code/.test(e.text)), "no fallback link: the code is already open");
     const lan = page("192.168.1.5", true);
     assert.ok(!lan.some((e) => e.tag === "a"), "a LAN IP is never offered a rewrite");
-    const known = page("demo.ahto.dev", true);
+    const known = page("demo.ahto.sh", true);
     const btn = known.find((e) => e.tag === "button" && e.text === "Sign in with a passkey");
     assert.ok(btn, "the passkey button shows when one is known here");
     assert.match(btn.className ?? "", /outline|border/i, "a full outline button, never a quiet link");

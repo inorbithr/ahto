@@ -30,11 +30,11 @@ binary is static, so it runs on Alpine and on old glibc too. On macOS it is sign
 `xattr -d com.apple.quarantine ahto`). See `scripts/get.sh --help` for the options:
 
 ```sh
-curl -fsSL https://ahto.dev/install.sh | sh
+curl -fsSL https://ahto.sh/install.sh | sh
 ```
 
 <!-- private:start -->
-`ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
+`ahto.sh/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
 
 ```sh
 curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
@@ -275,7 +275,7 @@ ahto history README.md            # the commits that changed a file, newest firs
 ```
 
 [Querying](querying.md) has the tables, the macros and the output formats. A public demo with Linux, Go,
-Rust, PHP and Node runs at <https://demo.ahto.dev>.
+Rust, PHP and Node runs at <https://demo.ahto.sh>.
 
 <!-- private:start -->
 ## Docker

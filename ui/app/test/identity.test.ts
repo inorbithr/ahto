@@ -155,13 +155,13 @@ test("a loopback IP is sent to localhost, same port, path, query and hash; nothi
   assert.equal(localhostUrl(at("127.0.0.1")), "http://localhost:8080/code/x?a=1");
   assert.equal(localhostUrl(at("[::1]", "9090", "#ABCD2345")), "http://localhost:9090/code/x?a=1#ABCD2345");
   assert.equal(localhostUrl({ ...at("127.0.0.1", ""), protocol: "https:" }), "https://localhost/code/x?a=1");
-  for (const h of ["localhost", "demo.ahto.dev", "192.168.1.5", "10.0.0.2", "127.0.0.2.example.com", ""]) assert.equal(localhostUrl(at(h)), null, h);
+  for (const h of ["localhost", "demo.ahto.sh", "192.168.1.5", "10.0.0.2", "127.0.0.2.example.com", ""]) assert.equal(localhostUrl(at(h)), null, h);
 });
 
 test("the passkey action shows wherever it can work, and leads only where one is known here", () => {
   assert.deepEqual(signInOffer(at("localhost"), true, true), { passkey: true, passkeyFirst: true, localhost: null });
-  assert.deepEqual(signInOffer(at("demo.ahto.dev"), true, true), { passkey: true, passkeyFirst: true, localhost: null });
-  assert.deepEqual(signInOffer(at("demo.ahto.dev"), true, false), { passkey: true, passkeyFirst: false, localhost: null }, "no flag: still offered, second to the code");
+  assert.deepEqual(signInOffer(at("demo.ahto.sh"), true, true), { passkey: true, passkeyFirst: true, localhost: null });
+  assert.deepEqual(signInOffer(at("demo.ahto.sh"), true, false), { passkey: true, passkeyFirst: false, localhost: null }, "no flag: still offered, second to the code");
   assert.equal(signInOffer(at("localhost"), false, true).passkey, false, "no WebAuthn in this browser");
   assert.deepEqual(signInOffer(at("127.0.0.1"), true, true), { passkey: false, passkeyFirst: false, localhost: "http://localhost:8080/code/x?a=1" });
   assert.deepEqual(signInOffer(at("192.168.1.5"), true, true), { passkey: false, passkeyFirst: false, localhost: null }, "a LAN IP is never rewritten");

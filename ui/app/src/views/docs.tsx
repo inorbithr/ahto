@@ -1,6 +1,6 @@
 // The docs at /docs (atlas/prd/0003): the repository's README and docs/*.md as pages (split at build time by
 // vite.config.ts, private blocks left out), and the API explorer under /docs/api (docs-api.tsx). Everything is
-// served by this ahto, so a person and an agent read the docs of the build they run, without ahto.dev.
+// served by this ahto, so a person and an agent read the docs of the build they run, without ahto.sh.
 // The docs open inside the app's own window (main.tsx hands DocsApp to App): its top bar, its rail in Developer
 // mode, its pages in Simple. Under that: the sidebar with the groups of pages and then the API reference, the page's
 // headings at the right from xl, and a sliding menu on a phone. Search is the app's own ⌘K (views/search.tsx).

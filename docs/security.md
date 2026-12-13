@@ -168,7 +168,7 @@ the same dismissal repeated in a file is one line that ends "and N more in this 
 `--patterns <file>` (or `AHTO_PUBLIC_SAFETY_PATTERNS`) adds strings that must never appear,
 one `label<TAB>regular expression` line each; a match prints its label only. Keep that file
 out of the repository. The command exits 1 when there is a `HIT`.
-`scripts/public-safety.sh` (`mise run public-safety`) fetches the public demo and ahto.dev,
+`scripts/public-safety.sh` (`mise run public-safety`) fetches the public demo and site on both names (ahto.sh and ahto.dev),
 read-only, and runs it over them. It reads the patterns from `AHTO_PUBLIC_SAFETY_PATTERNS` or
 `~/.config/ahto/public-safety.patterns`, uses `AHTO` or the `ahto` on the path, and exits 2
 when it cannot check.

@@ -95,7 +95,7 @@ First steps:
   ahto function call explain_symbol name=cleanListing  a symbol, its callers, tests and history
   ahto serve                                           the web app and every API on one port
 
-Run ahto <command> --help for a command's options. More at https://ahto.dev.`
+Run ahto <command> --help for a command's options. More at https://ahto.sh.`
 
 var wrapOnce sync.Once
 

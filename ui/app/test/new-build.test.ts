@@ -8,8 +8,8 @@ const store = () => {
 };
 
 test("a missing page chunk after a deploy reads as a stale build, in Chrome, Safari and Firefox", () => {
-  // The owner's error on demo.ahto.dev, 2026-11-25.
-  assert.ok(isStaleBuild(new Error("Failed to fetch dynamically imported module: https://demo.ahto.dev/assets/code-history-CMQMA_38.js")));
+  // The owner's error on demo.ahto.sh, 2026-11-25.
+  assert.ok(isStaleBuild(new Error("Failed to fetch dynamically imported module: https://demo.ahto.sh/assets/code-history-CMQMA_38.js")));
   assert.ok(isStaleBuild(new Error("Importing a module script failed.")));
   assert.ok(isStaleBuild(new Error("error loading dynamically imported module")));
   assert.ok(!isStaleBuild(new Error("Cannot read properties of undefined (reading 'name')")));

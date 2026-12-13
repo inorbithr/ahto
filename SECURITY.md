@@ -8,7 +8,7 @@ expect from us.
 
 - The `ahto` binary: the command line and the gateway (its HTTP, gRPC and MCP APIs).
 - The web app in `ui/app`, which the binary serves.
-- The public demo at demo.ahto.dev.
+- The public demo at demo.ahto.sh (and demo.ahto.dev, which keeps answering) and the site at ahto.sh (and ahto.dev).
 
 How ahto keeps itself safe while it runs (tokens kept out of the lake and the logs, a
 cleaned `git` environment, a gateway that listens on 127.0.0.1 only, public mode) is in

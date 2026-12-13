@@ -116,17 +116,17 @@ test("JSON-RPC params are typed from the schema", () => {
 test("samples send the same request four ways", () => {
   const ops = operations(spec);
   const watch = ops[1];
-  const s = samples(watch, {}, { count: 3 }, "https://demo.ahto.dev/api/", "https://demo.ahto.dev/api/rpc");
+  const s = samples(watch, {}, { count: 3 }, "https://demo.ahto.sh/api/", "https://demo.ahto.sh/api/rpc");
   assert.deepEqual(
     s.map((x) => x.label),
     ["curl", "fetch", "Go", "JSON-RPC"],
   );
-  assert.equal(s[0].code, `curl -N -H 'content-type: application/json' -H "Ahto-Write: $AHTO_WRITE_TOKEN" -d '{"count":3}' 'https://demo.ahto.dev/api/v1/base/watch'`);
-  assert.match(s[1].code, /fetch\("https:\/\/demo\.ahto\.dev\/api\/v1\/base\/watch"/);
+  assert.equal(s[0].code, `curl -N -H 'content-type: application/json' -H "Ahto-Write: $AHTO_WRITE_TOKEN" -d '{"count":3}' 'https://demo.ahto.sh/api/v1/base/watch'`);
+  assert.match(s[1].code, /fetch\("https:\/\/demo\.ahto\.sh\/api\/v1\/base\/watch"/);
   assert.match(s[1].code, /body: JSON\.stringify\(\{"count":3\}\)/);
-  assert.match(s[2].code, /http\.NewRequest\("POST", "https:\/\/demo\.ahto\.dev\/api\/v1\/base\/watch", strings\.NewReader\(`\{"count":3\}`\)\)/);
+  assert.match(s[2].code, /http\.NewRequest\("POST", "https:\/\/demo\.ahto\.sh\/api\/v1\/base\/watch", strings\.NewReader\(`\{"count":3\}`\)\)/);
   assert.match(s[3].code, /"method":"base\.Watch","params":\{"count":3\}/);
-  assert.match(s[3].code, /'https:\/\/demo\.ahto\.dev\/api\/rpc'/);
+  assert.match(s[3].code, /'https:\/\/demo\.ahto\.sh\/api\/rpc'/);
 
   const ping = samples(ops[0], { message: "it's" }, undefined, "http://127.0.0.1:8080", "http://127.0.0.1:8080/rpc");
   assert.equal(ping[0].code, `curl 'http://127.0.0.1:8080/v1/base/ping?message=it%27s'`);
@@ -137,20 +137,20 @@ test("samples send the same request four ways", () => {
 test("samples add each surface the gateway serves, and gRPC only for a direct gateway", () => {
   const ops = operations(spec);
   const surfaces = ["graphql", "ws", "mqtt", "mcp"].map((name) => ({ name, path: `/${name === "mcp" ? "mcp" : name}` }));
-  const s = samples(ops[1], {}, { count: 3 }, "https://demo.ahto.dev/api", "https://demo.ahto.dev/api/rpc", surfaces);
+  const s = samples(ops[1], {}, { count: 3 }, "https://demo.ahto.sh/api", "https://demo.ahto.sh/api/rpc", surfaces);
   assert.deepEqual(
     s.map((x) => x.label),
     ["curl", "fetch", "Go", "JSON-RPC", "GraphQL", "WebSocket", "MQTT", "MCP"],
   );
   const by = (l: string) => s.find((x) => x.label === l)!;
   assert.match(by("GraphQL").code, /mutation \{ base_watch\(count: 3\) \{ items \{/);
-  assert.match(by("WebSocket").code, /new WebSocket\("wss:\/\/demo\.ahto\.dev\/api\/ws"/);
+  assert.match(by("WebSocket").code, /new WebSocket\("wss:\/\/demo\.ahto\.sh\/api\/ws"/);
   assert.match(by("WebSocket").code, /"type":"call".*"rpc":"base\.Watch"/s);
   assert.match(by("MQTT").code, /rpc\/base\.Watch/);
   assert.match(by("MCP").code, /"name":"base_watch","arguments":\{"count":3\}/);
   assert.equal(by("MQTT").surface, "mqtt");
   // The write token rides in Ahto-Write; --header is variadic, so it follows the name and URL.
-  assert.match(by("MCP").code, /^claude mcp add --transport http ahto https:\/\/demo\.ahto\.dev\/api\/mcp --header "Ahto-Write: \$AHTO_WRITE_TOKEN"$/m);
+  assert.match(by("MCP").code, /^claude mcp add --transport http ahto https:\/\/demo\.ahto\.sh\/api\/mcp --header "Ahto-Write: \$AHTO_WRITE_TOKEN"$/m);
   assert.match(by("MCP").code, /-H "Ahto-Write: \$AHTO_WRITE_TOKEN" -d /);
 
   const direct = samples(ops[0], {}, undefined, "http://127.0.0.1:8080", "http://127.0.0.1:8080/rpc", [{ name: "grpc", path: "" }]);
