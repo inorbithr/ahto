@@ -217,6 +217,7 @@ func TestProtocolSection(t *testing.T) {
 		"decide_decide,decide_record_outcome,"+
 		"deps_list_outdated,deps_sync_versions,"+
 		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
+		"monitor_add_monitor,monitor_get_monitor,monitor_get_series,monitor_get_summary,monitor_list_monitors,monitor_list_runs,monitor_remove_monitor,"+
 		"p2p_admit_member,p2p_announce_join,p2p_create_invite,p2p_create_network,p2p_finish_join,p2p_get_join_status,p2p_get_member_at,p2p_get_self,p2p_join_network,p2p_leave_network,p2p_list_join_requests,p2p_list_members,p2p_list_networks,p2p_list_peers,p2p_publish_log,p2p_revoke_invite,p2p_watch_join_requests,p2p_watch_peers,"+
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_restart_gateway,settings_update_settings,"+

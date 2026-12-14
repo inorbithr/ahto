@@ -67,6 +67,7 @@ A tool's name starts with its group.
 | `base` | The gateway itself: version, services, update check, status. | `base_get_info` with `{}` |
 | `p2p` | Networks of your own machines. See [networking](networking.md). | `p2p_list_networks` with `{}` |
 | `decide` | Answers a set of questions about a state in one call. | `decide_decide` with `{"questions": {...}}` |
+| `monitor` | HTTP and TCP checks the gateway runs on a timer, with their up and down history. | `monitor_list_monitors` with `{}` |
 
 Every call goes to the server as `tools/call` with the tool's `name` and its `arguments`. Pass the repository id that `source_list_repositories` gives. The `source_*` and `security_*` tools take it as `repo`; the built-ins take `repository`; either name works for any tool.
 
