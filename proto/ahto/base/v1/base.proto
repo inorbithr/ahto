@@ -99,8 +99,8 @@ message GetInfoResponse {
   // When the gateway process started, RFC 3339 in UTC.
   string started_at = 6;
   // The commit and the commit time the binary was built from, when the build stamped
-  // them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
-  // leave them out, and the version then carries the commit.
+  // them (go build in a git checkout, or scripts/build.sh). Empty otherwise: go run leaves
+  // them out, and the version then carries the commit.
   string commit = 7;
   // The time of the commit the binary was built from, as RFC 3339; empty when the build
   // did not stamp it.
@@ -167,6 +167,24 @@ message GetInfoResponse {
   // true: against a gateway that keeps the record in memory, or one from before the record,
   // a restart between the tries could apply the write twice. False when the field is absent.
   bool keeps_request_record = 24;
+  // The channel the build was made for: "stable", "edge", or "source" for a build from
+  // source (RFC 0054). Compile-time data; the same as the channel entry of `ahto version -o json`.
+  string channel = 25;
+  // How the binary was installed, best effort from its path and the build: "script",
+  // "homebrew", "apt", "container", "source" or "manual".
+  string installed_by = 26;
+  // Who built the binary: "ci" or "local".
+  string build_origin = 27;
+  // The Developer ID Team ID the binary is signed with, or "none".
+  string signer = 28;
+  // One integer, raised when behavior a client such as Term can see changes. A client names the
+  // lowest and the highest level it was written for: below the lowest it asks the person to
+  // update ahto; above the highest it runs and uses only the capabilities it knows. 0 from a
+  // gateway that is older than the field.
+  int32 api_level = 29;
+  // The optional things this build does, sorted ("upgrade", "version-fields"). A client
+  // enables only what it finds here and ignores a name it does not know.
+  repeated string capabilities = 30;
 }
 
 // BuildHealth is what one kind of background build (a search index, a code index, a

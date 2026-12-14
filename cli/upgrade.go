@@ -13,6 +13,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/upgrade"
 )
@@ -29,6 +30,9 @@ type upgradeResult struct {
 	Version  string `json:"version,omitempty"`
 	Note     string `json:"note,omitempty"`
 }
+
+// The upgrade command is built here (UpgradeCommand is in every cli command set), so this binary says it has the capability.
+func init() { buildinfo.Declare("upgrade") }
 
 // UpgradeCommand returns the "upgrade" command (alias "update"): replace this binary with
 // the newest release, checked against the release's SHA256SUMS. Same steps as
