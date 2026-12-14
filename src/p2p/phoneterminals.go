@@ -52,6 +52,7 @@ type termReq struct {
 // take spends n bytes of the request's allowance, topped up for the time since the last frame.
 func (r *termReq) take(now time.Time, n int) bool {
 	if d := now.Sub(r.at); d > 0 {
+		d = min(d, time.Second) // the bucket holds one second; a longer gap would overflow d*rate
 		r.tokens = min(r.rate, r.tokens+int64(d)*r.rate/int64(time.Second))
 		r.at = now
 	}
@@ -213,7 +214,7 @@ func (h *PhoneHub) refuseOpen(c *PhoneConn, terminal string, now time.Time) p2pv
 	t := h.shared[terminal]
 	own := 0
 	for _, r := range h.reqs {
-		if r.conn != c {
+		if r.conn.Peer != c.Peer { // per phone, not per connection: a redial holds two
 			continue
 		}
 		if r.terminal == terminal {

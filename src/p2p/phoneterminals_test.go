@@ -378,8 +378,8 @@ func TestPhoneTerminalsRate(t *testing.T) {
 // A second open of the same terminal by the same phone is refused with its own reason and
 // the app is not told; another phone, or the same phone after a close, may open it.
 func TestPhoneTerminalsAlreadyOpen(t *testing.T) {
-	r := newTermRig(t, "p1")
-	other := r.attach(t, "p1")
+	r := newTermRig(t, "p1", "p2")
+	other := r.attach(t, "p2")
 	r.share(t, "t1")
 	termOf(t, r.phone)
 	termOf(t, other)
@@ -394,6 +394,39 @@ func TestPhoneTerminalsAlreadyOpen(t *testing.T) {
 	r.closeReq(r.phone, req)
 	r.app.next(t) // released
 	r.opened(t, r.phone, "t1")
+}
+
+// A phone mid redial holds two connections: its limits count per peer, not per connection.
+func TestPhoneTerminalsLimitsPerPeer(t *testing.T) {
+	r := newTermRig(t, "p1")
+	second := r.attach(t, "p1")
+	r.share(t, "t1", "t2", "t3")
+	termOf(t, r.phone)
+	termOf(t, second)
+	r.opened(t, r.phone, "t1")
+	r.open(second, "t1") // the same terminal on the other connection
+	wantEnd(t, termOf(t, second), endAlready)
+	r.opened(t, second, "t2")
+	r.open(r.phone, "t3") // a third view for the phone
+	wantEnd(t, termOf(t, r.phone), endPhoneCap)
+	r.open(second, "t3")
+	wantEnd(t, termOf(t, second), endPhoneCap)
+	noEvent(t, r.app)
+	if _, open := r.h.Terminals(); open != phoneMaxTermsPerPhone {
+		t.Fatalf("open = %d", open)
+	}
+}
+
+// A long idle gap must not overflow the byte bucket (39 h at 64 KiB/s did).
+func TestPhoneTerminalsTakeHugeGap(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	r := &termReq{rate: phoneTermRate, tokens: 0, at: now}
+	for _, gap := range []time.Duration{40 * time.Hour, 1000 * time.Hour, 1<<63 - 1} {
+		r.tokens, r.at = 0, now
+		if !r.take(now.Add(gap), PhoneMaxTermData) || r.tokens != phoneTermRate-PhoneMaxTermData {
+			t.Fatalf("gap %v: tokens = %d", gap, r.tokens)
+		}
+	}
 }
 
 // Caps: two views per phone, eight per network; the next ends with its own reason, nothing for the app.
