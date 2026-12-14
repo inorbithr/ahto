@@ -415,7 +415,21 @@ type RunRequest struct {
 	// and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
 	// too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
 	// Off, ending the call stops the run.
-	KeepRunning   bool `protobuf:"varint,14,opt,name=keep_running,json=keepRunning,proto3" json:"keep_running,omitempty"`
+	KeepRunning bool `protobuf:"varint,14,opt,name=keep_running,json=keepRunning,proto3" json:"keep_running,omitempty"`
+	// The task this run serves (RFC 0056). It must be a task of this server's task store:
+	// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+	// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+	// this field and parent_run_id are ignored and the run is not tied to a task.
+	TaskId string `protobuf:"bytes,15,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+	// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+	// task_id empty the child takes the parent's task, with another task it is refused
+	// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+	ParentRunId string `protobuf:"bytes,16,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
+	// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+	// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+	Harness       string `protobuf:"bytes,17,opt,name=harness,proto3" json:"harness,omitempty"`
+	Host          string `protobuf:"bytes,18,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -546,6 +560,34 @@ func (x *RunRequest) GetKeepRunning() bool {
 		return x.KeepRunning
 	}
 	return false
+}
+
+func (x *RunRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *RunRequest) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
+func (x *RunRequest) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *RunRequest) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
 }
 
 // RunResponse is one message of the Run stream.
@@ -766,7 +808,21 @@ type AskRequest struct {
 	// With on set: the paths the run says it will change; see RunRequest.edit_paths.
 	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
 	// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
-	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	Mcp bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	// The task this run serves (RFC 0056). It must be a task of this server's task store:
+	// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+	// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+	// this field and parent_run_id are ignored and the run is not tied to a task.
+	TaskId string `protobuf:"bytes,14,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+	// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+	// task_id empty the child takes the parent's task, with another task it is refused
+	// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+	ParentRunId string `protobuf:"bytes,15,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
+	// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+	// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+	Harness       string `protobuf:"bytes,16,opt,name=harness,proto3" json:"harness,omitempty"`
+	Host          string `protobuf:"bytes,17,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -890,6 +946,34 @@ func (x *AskRequest) GetMcp() bool {
 		return x.Mcp
 	}
 	return false
+}
+
+func (x *AskRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *AskRequest) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
+func (x *AskRequest) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *AskRequest) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
 }
 
 // AskResponse is the output of Ask.
@@ -1920,7 +2004,14 @@ type Run struct {
 	// Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
 	// is "unknown", not "free". Set from the run's final usage; a run stored before this
 	// field reads true when its cost_usd is above 0 and false otherwise.
-	CostKnown     bool `protobuf:"varint,30,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
+	CostKnown bool `protobuf:"varint,30,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
+	// The run that started it (a subagent's parent), on the same task; empty for none.
+	ParentRunId string `protobuf:"bytes,31,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
+	// The run record's plain labels (RFC 0056), opaque to ahto: the tool family, a node or tab
+	// label for display, and the notification the run waits for a person on.
+	Harness       string `protobuf:"bytes,32,opt,name=harness,proto3" json:"harness,omitempty"`
+	Host          string `protobuf:"bytes,33,opt,name=host,proto3" json:"host,omitempty"`
+	WaitingOn     string `protobuf:"bytes,34,opt,name=waiting_on,json=waitingOn,proto3" json:"waiting_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2165,6 +2256,34 @@ func (x *Run) GetCostKnown() bool {
 	return false
 }
 
+func (x *Run) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
+func (x *Run) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *Run) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *Run) GetWaitingOn() string {
+	if x != nil {
+		return x.WaitingOn
+	}
+	return ""
+}
+
 // RunEvent is one entry of a run's log.
 type RunEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2308,7 +2427,12 @@ type ListRunsRequest struct {
 	// Only the runs this peer holds or held: a dispatch peer's name from
 	// agents.dispatch.peers (the runs a sandbox VM there ran), or this server's peer id.
 	// Empty for all.
-	Peer          string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
+	Peer string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Only the runs of this task: its run summary, oldest first by id. Each run's
+	// parent_run_id places it in the task's tree of runs.
+	TaskId string `protobuf:"bytes,6,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// Only the runs started by this run.
+	ParentRunId   string `protobuf:"bytes,7,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2374,6 +2498,20 @@ func (x *ListRunsRequest) GetPageToken() string {
 func (x *ListRunsRequest) GetPeer() string {
 	if x != nil {
 		return x.Peer
+	}
+	return ""
+}
+
+func (x *ListRunsRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ListRunsRequest) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
 	}
 	return ""
 }
@@ -2743,7 +2881,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +
-	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xf0\x02\n" +
+	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xdb\x03\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -2761,7 +2899,11 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
 	"\x03mcp\x18\r \x01(\bR\x03mcp\x12!\n" +
-	"\fkeep_running\x18\x0e \x01(\bR\vkeepRunning\"b\n" +
+	"\fkeep_running\x18\x0e \x01(\bR\vkeepRunning\x12\x17\n" +
+	"\atask_id\x18\x0f \x01(\tR\x06taskId\x12\"\n" +
+	"\rparent_run_id\x18\x10 \x01(\tR\vparentRunId\x12\x18\n" +
+	"\aharness\x18\x11 \x01(\tR\aharness\x12\x12\n" +
+	"\x04host\x18\x12 \x01(\tR\x04host\"b\n" +
 	"\vRunResponse\x12*\n" +
 	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x10\n" +
@@ -2772,7 +2914,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x03seq\x18\x03 \x01(\x03R\x03seq\"C\n" +
 	"\x0fWatchRunRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12\x1b\n" +
-	"\tafter_seq\x18\x02 \x01(\x03R\bafterSeq\"\xcd\x02\n" +
+	"\tafter_seq\x18\x02 \x01(\x03R\bafterSeq\"\xb8\x03\n" +
 	"\n" +
 	"AskRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -2789,7 +2931,11 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
 	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
-	"\x03mcp\x18\r \x01(\bR\x03mcp\"\x92\x01\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\x12\x17\n" +
+	"\atask_id\x18\x0e \x01(\tR\x06taskId\x12\"\n" +
+	"\rparent_run_id\x18\x0f \x01(\tR\vparentRunId\x12\x18\n" +
+	"\aharness\x18\x10 \x01(\tR\aharness\x12\x12\n" +
+	"\x04host\x18\x11 \x01(\tR\x04host\"\x92\x01\n" +
 	"\vAskResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12*\n" +
 	"\x05usage\x18\x02 \x01(\v2\x14.ahto.agent.v1.UsageR\x05usage\x12,\n" +
@@ -2866,7 +3012,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x05turns\x18\x05 \x01(\x05R\x05turns\x12\x14\n" +
 	"\x05final\x18\x06 \x01(\bR\x05final\x12\x1d\n" +
 	"\n" +
-	"cost_known\x18\a \x01(\bR\tcostKnown\"\xd3\b\n" +
+	"cost_known\x18\a \x01(\bR\tcostKnown\"\xc4\t\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +
@@ -2907,7 +3053,12 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"patch_diff\x18\x1c \x01(\fR\tpatchDiff\x12,\n" +
 	"\x12patch_diff_dropped\x18\x1d \x01(\bR\x10patchDiffDropped\x12\x1d\n" +
 	"\n" +
-	"cost_known\x18\x1e \x01(\bR\tcostKnownB\f\n" +
+	"cost_known\x18\x1e \x01(\bR\tcostKnown\x12\"\n" +
+	"\rparent_run_id\x18\x1f \x01(\tR\vparentRunId\x12\x18\n" +
+	"\aharness\x18  \x01(\tR\aharness\x12\x12\n" +
+	"\x04host\x18! \x01(\tR\x04host\x12\x1d\n" +
+	"\n" +
+	"waiting_on\x18\" \x01(\tR\twaitingOnB\f\n" +
 	"\n" +
 	"_exit_code\"\x80\x02\n" +
 	"\bRunEvent\x12\x15\n" +
@@ -2922,14 +3073,16 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\ttruncated\x18\t \x01(\bR\ttruncated\x12\x1d\n" +
 	"\n" +
 	"full_bytes\x18\n" +
-	" \x01(\x03R\tfullBytes\"\x8f\x01\n" +
+	" \x01(\x03R\tfullBytes\"\xcc\x01\n" +
 	"\x0fListRunsRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x16\n" +
 	"\x06states\x18\x02 \x03(\tR\x06states\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x12\n" +
-	"\x04peer\x18\x05 \x01(\tR\x04peer\"\x97\x01\n" +
+	"\x04peer\x18\x05 \x01(\tR\x04peer\x12\x17\n" +
+	"\atask_id\x18\x06 \x01(\tR\x06taskId\x12\"\n" +
+	"\rparent_run_id\x18\a \x01(\tR\vparentRunId\"\x97\x01\n" +
 	"\x10ListRunsResponse\x12&\n" +
 	"\x04runs\x18\x01 \x03(\v2\x12.ahto.agent.v1.RunR\x04runs\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x123\n" +

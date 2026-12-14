@@ -52,12 +52,19 @@ type Server struct {
 	active activeRuns
 	// kept counts the runs that live on after their call (RunRequest.keep_running).
 	kept detached
+	// hasTask says whether a task of the task store exists (SetTasks); nil knows no task.
+	hasTask func(ctx context.Context, id string) (bool, error)
 	// lifeOf, when not 0, is the life of a kept run in place of runLife's (a test seam).
 	lifeOf time.Duration
 }
 
 // NewServer serves the agents of reg.
 func NewServer(reg *Registry) *Server { return &Server{reg: reg} }
+
+// SetTasks gives the server the check that a task_id names a task of this node's task
+// store (task.Server.HasTask), for agents.task_runs (RFC 0056). Without it a run that
+// names a task is refused.
+func (s *Server) SetTasks(has func(ctx context.Context, id string) (bool, error)) { s.hasTask = has }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -140,6 +147,10 @@ type task interface {
 	GetEgressHosts() []string
 	GetEditPaths() []string
 	GetMcp() bool
+	GetTaskId() string
+	GetParentRunId() string
+	GetHarness() string
+	GetHost() string
 }
 
 // keepRunning says whether req asks for a run that outlives its call: only a RunRequest does.
@@ -275,7 +286,12 @@ func (s *Server) begun(ctx context.Context, h *hold, req task, job string, onSta
 	if !ok {
 		return nil, "", status.Errorf(codes.InvalidArgument, "model %s is not one of agent %s's models %v", req.GetModel(), name, info.allowed())
 	}
-	rec, err := s.begin(ctx, runs.New{Agent: name}, s.peer(), model)
+	tie, err := s.tie(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+	tie.Agent = name
+	rec, err := s.begin(ctx, tie, s.peer(), model)
 	if err != nil {
 		return nil, "", err
 	}

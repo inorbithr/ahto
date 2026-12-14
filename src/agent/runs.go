@@ -144,6 +144,68 @@ func (r *recorder) hold(h *hold) {
 	}
 }
 
+// The reasons of a run refused for the task or the parent run it names (RFC 0056).
+const (
+	ReasonTaskNotFound       = "task_not_found"
+	ReasonParentRunNotFound  = "parent_run_not_found"
+	ReasonParentRunOtherTask = "parent_run_other_task"
+	maxRunLabel              = 128
+)
+
+// label is the part of a new run's row a request carries: its task, parent run and the
+// plain labels of the run record. With agents.task_runs off it is empty, so a request
+// that names a task runs as before. It checks nothing: the caller's own tie does.
+func (s *Server) label(req task) runs.New {
+	if !s.reg.TaskRuns() {
+		return runs.New{}
+	}
+	return runs.New{TaskID: req.GetTaskId(), ParentRunID: req.GetParentRunId(), Harness: req.GetHarness(), Host: req.GetHost()}
+}
+
+// tie is label after the checks a run started here needs: the task is one of this node's,
+// the parent run is in the run table and on the same task (a parent with no task_id given
+// hands its task to the child), and the labels are short. A refusal names its reason.
+func (s *Server) tie(ctx context.Context, req task) (runs.New, error) {
+	n := s.label(req)
+	if n == (runs.New{}) {
+		return n, nil
+	}
+	if len(n.Harness) > maxRunLabel || len(n.Host) > maxRunLabel {
+		return n, status.Errorf(codes.InvalidArgument, "harness and host are at most %d bytes each", maxRunLabel)
+	}
+	if n.ParentRunID != "" && s.runs != nil {
+		st, err := s.table()
+		if err != nil {
+			return n, err
+		}
+		p, err := st.Get(ctx, n.ParentRunID)
+		switch {
+		case errors.Is(err, runs.ErrNotFound):
+			return n, protocol.ReasonStatus(codes.NotFound, ReasonParentRunNotFound, "parent_run_id "+n.ParentRunID+" is not a run of this server", nil)
+		case err != nil:
+			return n, status.Errorf(codes.Unavailable, "run table: %v", err)
+		case n.TaskID == "":
+			n.TaskID = p.TaskID
+		case p.TaskID != n.TaskID:
+			return n, protocol.ReasonStatus(codes.InvalidArgument, ReasonParentRunOtherTask, "parent run "+n.ParentRunID+" serves another task; a child run serves its parent's task", nil)
+		}
+	}
+	if n.TaskID == "" {
+		return n, nil
+	}
+	if s.hasTask == nil {
+		return n, status.Error(codes.FailedPrecondition, "task_id needs the task store, which this server does not have open")
+	}
+	ok, err := s.hasTask(ctx, n.TaskID)
+	switch {
+	case err != nil:
+		return n, status.Errorf(codes.Unavailable, "task store: %v", err)
+	case !ok:
+		return n, protocol.ReasonStatus(codes.NotFound, ReasonTaskNotFound, "task_id "+n.TaskID+" is not a task here; create the task first", nil)
+	}
+	return n, nil
+}
+
 // begin makes the run's row and assigns it to peer. With no table it returns nil.
 func (s *Server) begin(ctx context.Context, n runs.New, peer, model string) (*recorder, error) {
 	if s.runs == nil {
@@ -549,7 +611,7 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	if err != nil {
 		return nil, err
 	}
-	f := runs.Filter{StartedBy: own, Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: after, Limit: size}
+	f := runs.Filter{StartedBy: own, Agent: req.GetAgent(), Peer: req.GetPeer(), TaskID: req.GetTaskId(), ParentRunID: req.GetParentRunId(), Newest: true, After: after, Limit: size}
 	for _, v := range req.GetStates() {
 		if v == StateLive {
 			// Every state a run has not left for good, so a client does not list them one
@@ -690,7 +752,7 @@ func (s *Server) runPB(r runs.Run) *agentv1.Run {
 func runPB(r runs.Run) *agentv1.Run {
 	out := &agentv1.Run{
 		Id: r.ID, Agent: r.Agent, Peer: r.Peer, State: string(r.State), Error: r.Error, Seq: r.Seq,
-		TaskId: r.TaskID, BaseCommit: r.BaseCommit, Model: r.Model, InputTokens: r.Usage.InputTokens,
+		TaskId: r.TaskID, ParentRunId: r.ParentRunID, Harness: r.Harness, Host: r.Host, WaitingOn: r.WaitingOn, BaseCommit: r.BaseCommit, Model: r.Model, InputTokens: r.Usage.InputTokens,
 		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, CostKnown: r.Usage.CostKnown, Turns: int32(r.Usage.Turns),
 		ToolCalls: int32(r.Usage.ToolCalls), FailedToolCalls: int32(r.Usage.FailedToolCalls),
 		CreatedAt: protocol.Stamp(r.CreatedAt), QueuedAt: protocol.Stamp(r.QueuedAt), AssignedAt: protocol.Stamp(r.AssignedAt),

@@ -424,6 +424,23 @@ merged and the owner has accepted this document; no other dates are promised.
 | 14 | **Rights by person.** Per-tree read and write by person; the phone's never-list enforced | authorize | authorize | none |
 | 15 | **Authority checkpoints.** k of n co-signed checkpoint per shared tree (RFC 0050's scheme); a joining node refuses a history that contradicts one | checkpoint verify | verify | one holder offline, one wrong |
 
+**Step 1 status (2026-12-14): built in a draft PR, not merged.** Behind `agents.task_runs` (off by
+default). Built: `task_id`, `parent_run_id`, `harness` and `host` on `RunRequest` and `AskRequest`
+(so `Dispatch`, which carries a `RunRequest`, takes them); the run table (`runs`) gains
+`parent_run_id`, `harness`, `host`, `waiting_on` (plain strings, migration 00020), and `Run` reads
+them back; an unknown task, an unknown parent run, or a parent on another task is refused with a
+plain reason (`task_not_found`, `parent_run_not_found`, `parent_run_other_task`); a child with no
+`task_id` takes its parent's; the run summary read is `ListRuns` with `task_id` (the task's runs)
+or `parent_run_id` (one run's children), the existing read, not a second one; a task's
+`assignee_kind` is read from its assignee text (`agent:` prefix means agent, else person), so no op
+or column changes; `TestHarnessNeutral` scans the task and run-table code for a comparison against a
+harness or model name. Decided while building: the cost field stays the existing `cost_usd` (a
+second micro-dollar field would duplicate it; the unit changes with step 11's op), and a peer that
+takes a dispatched run records the caller's labels without checking the caller's task. Left for
+later steps: the host-write rpc for the run record (`state`, `waiting_on`, `cost` writes by a
+terminal tab) and the `run` op with its 5 s and 10 s coalescing, which need the signed log of steps
+9 to 11; `waiting_on` is stored and read but nothing writes it yet.
+
 Terminal-app steps, in that app's repository, not PRs here (sizes are that app's):
 
 | # | Step | Size |
