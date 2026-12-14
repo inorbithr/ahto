@@ -36,7 +36,7 @@ import { AboutCard, AboutSystem } from "./about.tsx";
 import { AgentsPane } from "./agents-pane.tsx";
 import { type Edit, EditContext, ReadValue, ResetButton, SettingControl, useEdit } from "./setting-controls.tsx";
 import { IntervalSelect, openAdd, TOOK_KEY, useLake } from "./lake.tsx";
-import { shortName } from "./workbench.tsx";
+import { shortName } from "./shell.tsx";
 
 /** What Reset layout clears: the keys devmode.ts, theme.ts, code-prefs.ts, pins.ts, home-layout.ts, agents.ts, views/workbench.tsx and the lake's preloader write. */
 const KEYS = ["ahto.devmode", THEME_KEY, CODE_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY, PICK_KEY, ...HOME_KEYS];

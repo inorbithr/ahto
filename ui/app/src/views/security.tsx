@@ -38,7 +38,8 @@ import { AdvisoriesTab, AdvisoryDrawer, useSources } from "./security-advisories
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, Verdict } from "./security-overview.tsx";
-import { Bars, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
+import { Bars, monthsOf, monthsText, monthText, UPKEEP_DOT, upkeepWhy, useMonths } from "./workbench.tsx";
+import { NotYet, type At } from "./shell.tsx";
 
 /** GetUpkeep for the path at the shown commit, or at a Play frame (its own commit, judged at its end). Null
  *  while it loads, so an answer for another path or frame is never shown against this one. */

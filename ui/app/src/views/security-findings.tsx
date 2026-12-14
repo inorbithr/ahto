@@ -40,7 +40,7 @@ import { useMore } from "../paging.ts";
 import { HBars, LEVEL_COLOR, ShareRow, TipRow, type HBar } from "../charts.tsx";
 import { Epss, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dayText } from "../format.ts";
-import { type At } from "./workbench.tsx";
+import { type At } from "./shell.tsx";
 
 const PAGE = 50;
 

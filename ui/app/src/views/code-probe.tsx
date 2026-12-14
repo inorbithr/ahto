@@ -5,7 +5,7 @@ import { formatCode, shortRef } from "../code-route.ts";
 import { createProbe, debuggerAt, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, RECORD_LIMITS, siteProblem, type Probe, type ProbeKind } from "../debug.ts";
 import { Facts, FIELD, InspectorHead, outlineButton, primaryButton, ReadFailed, Seg, useMedia, WIDE } from "../parts.tsx";
 import type { ProbeBuild } from "./code-file.tsx";
-import { RightPanel, Sec } from "./workbench.tsx";
+import { RightPanel, Sec } from "./shell.tsx";
 
 /**
  * Ask for a probe on one line, as the Debugger canvas's Probe inspector: what it does (a snapshot or a

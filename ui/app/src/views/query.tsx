@@ -69,7 +69,7 @@ import {
 } from "../query-data.ts";
 import { askQuery, getSchema, unserved, type QueryAnswer } from "../source.ts";
 import { num } from "./lenses.tsx";
-import { NotYet } from "./workbench.tsx";
+import { NotYet } from "./shell.tsx";
 
 // ── the lake's schema ───────────────────────────────────────────────────────
 

@@ -720,3 +720,28 @@ Measured (same machine, built with `vite build`, `vite preview --port 8295`, no 
 | wire KB `#/home`, `#/code`, `#/debugger` | 349, 328, 382 | 348, 266, 361 |
 
 Reading it. The entry is 180 KB smaller raw and 63 KB smaller gzipped, and the Code route (repository page) downloads 62 KB less and the Debugger 21 KB less. Mobile FCP does not move (1.40 to 1.43 s both ways): since #1549 the first paint is the wordmark in `index.html` with the entry's CSS, which does not wait for the script, so a smaller script cannot make it earlier; the gain is in bytes and in parse and run time after the first paint. Home ships the same bytes as before (348 against 349 KB) because its own chunk needs the Debugger and security reads. Lighthouse was not used; the Playwright setup is the one of this study.
+
+## Follow-up 2026-12-14: the workbench and the lake shell load with their routes (#1551)
+
+Issue #1551: `views/lake.tsx` was imported statically by the shell and by every page, while `views/workbench.tsx` imported its `LakeRepos` with `import()`; the build said `[INEFFECTIVE_DYNAMIC_IMPORT] src/views/lake.tsx is dynamically imported by src/views/workbench.tsx but also statically imported by ...`, and both files (about 4,900 lines) stayed in the entry. The cause was one file doing two jobs. `workbench.tsx` held the window every page draws in (`Shell`, `TopBar`, `RepoMenu`, `StatusFooter`, `LakeDot`, `RightPanel`, `LeftPanel`, `Kv`, `Sec`, `shortName`, `useWorkbenchKeys`, the lazy `SearchDialog`, `RailItem`, `At`, `NotYet`) and the repository workbench itself; `lake.tsx` held the lake shell (`LakeShell`, `LensAtLake`, jobs, the add dialog) and the Repositories page `LakeRepos`.
+
+What was built, with the lazy-route mechanism the pages already use (`LOAD` and `lazyPage` in `app.tsx`; no new loader):
+- `views/shell.tsx` holds the 27 declarations (about 620 lines) that the shell and the pages share, moved as they were. Their dependency closure was computed from the syntax tree: nothing in it needs the rest of `workbench.tsx`, so the move is a cut, not a rewrite. Every importer (the pages, `pages.tsx`, `search.tsx`, `lake.tsx`) now imports those names from `shell.tsx`.
+- `views/workbench.tsx` (the repository workbench and `WorkbenchPage`) is `LOAD.code` in `app.tsx`, so it loads when `#/code` opens.
+- `views/lake-repos.tsx` holds `LakeRepos` and the 11 declarations only it uses (about 680 lines); `workbench.tsx` imports it with `lazy()`. `lake.tsx` keeps the lake shell and what the pages share (`CARD`, `BTN`, `useLake`, `RepoCard`, `openAdd`, ...), and nothing imports it dynamically any more.
+- `test/lazy-routes.test.ts` fails if `views/workbench.tsx` or `views/lake-repos.tsx` is in the entry's static import graph, or if either stops being a lazy import; the walk must still reach `views/shell.tsx` and `views/lake.tsx`.
+
+What stays in the entry: `shell.tsx` and `lake.tsx`, because `LakeShell` is the frame of every route (rail, top bar, status bar, the add-repository dialog, the jobs poll). Moving them out would put the frame behind a chunk load and delay the first paint; `lake.tsx` therefore still reaches `code.tsx` for `useRepos`.
+
+Measured (same machine, `vite build` of origin/main and of the branch, `vite preview --port 8295`, no API, Chrome 390x844, 4x CPU, 1.6 Mbit/s and 562.5 ms latency, cache off, median of 3):
+
+| | before (main) | after |
+|---|---|---|
+| entry `index-*.js` raw / gzip -9 | 779,354 / 244,857 | 725,143 / 229,092 (-54,211 / -15,765) |
+| `workbench-*.js` raw / gzip | in the entry | 41,956 / 14,632 |
+| `lake-repos-*.js` raw / gzip | in the entry | 14,082 / 5,067 |
+| FCP `#/home`, `#/code`, `#/debugger` (ms) | 1408, 1412, 1416 | 1416, 1416, 1408 |
+| wire KB `#/home`, `#/code`, `#/debugger` | 348, 267, 361 | 333, 268, 347 |
+| build warnings | `INEFFECTIVE_DYNAMIC_IMPORT` (lake.tsx), chunk size, `MODULE_LEVEL_DIRECTIVE` | chunk size, `MODULE_LEVEL_DIRECTIVE` |
+
+Reading it. The entry is 54 KB smaller raw and 16 KB smaller gzipped; Home downloads 15 KB less and the Debugger 14 KB less. `#/code` is the route that needs the workbench file and the Repositories page, so it downloads the same (267 against 268 KB). Mobile FCP does not move (1.41 s both ways) for the reason given in the follow-up of 2026-12-12: the first paint is the wordmark in `index.html`. Lighthouse was not used; the Playwright setup is the one of this study.
