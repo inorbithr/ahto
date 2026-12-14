@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1104,6 +1106,86 @@ func TestP2PServiceSecondNetworkPicksListen(t *testing.T) {
 	}
 	if len(doc.P2P.Networks) != 3 {
 		t.Errorf("networks: %+v", doc.P2P.Networks)
+	}
+}
+
+// A non-psk network joined next to another with no listen gets free ports of its own, the
+// same pick CreateNetwork makes: a TCP port and the same UDP port. An explicit listen that
+// collides is still refused, and the networks already saved are left as they were (issue #1651).
+func TestP2PServiceSecondJoinPicksListen(t *testing.T) {
+	f := newInviteFixture(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	ctx := t.Context()
+	read := func() map[string]p2p.Network {
+		b, _ := os.ReadFile(saved)
+		var doc struct {
+			P2P p2p.Settings `yaml:"p2p"`
+		}
+		if err := yaml.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]p2p.Network{}
+		for _, n := range doc.P2P.Networks {
+			m[n.ID] = n
+		}
+		return m
+	}
+
+	for _, id := range []string{"home", "work"} {
+		if _, err := node.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id}); err != nil {
+			t.Fatalf("CreateNetwork %s: %v", id, err)
+		}
+	}
+	before := read()
+	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	req := &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint(), Listen: before["work"].Listen}
+	if _, err := node.JoinNetwork(ctx, req); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a join on another network's listen: %v", err)
+	}
+	if _, ok := read()["acme"]; ok {
+		t.Fatal("the refused join was saved")
+	}
+
+	if _, err := node.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
+		t.Fatalf("JoinNetwork with no listen: %v", err)
+	}
+	after := read()
+	acme := after["acme"]
+	if len(acme.Listen) != 2 {
+		t.Fatalf("acme listen = %v, want a TCP and a UDP address", acme.Listen)
+	}
+	var tcp, udp string
+	for _, a := range acme.Listen {
+		parts := strings.Split(a, "/")
+		switch {
+		case strings.Contains(a, "/tcp/"):
+			tcp = parts[len(parts)-1]
+		case strings.Contains(a, "/udp/") && strings.Contains(a, "quic"):
+			udp = parts[len(parts)-2]
+		}
+	}
+	if tcp == "" || tcp != udp {
+		t.Errorf("acme listen = %v, want the same TCP and UDP port", acme.Listen)
+	}
+	for _, id := range []string{"home", "work"} {
+		if !reflect.DeepEqual(before[id], after[id]) {
+			t.Errorf("%s changed: %+v -> %+v", id, before[id], after[id])
+		}
+		for _, a := range after[id].Listen {
+			if slices.Contains(acme.Listen, a) {
+				t.Errorf("acme and %s both listen on %s", id, a)
+			}
+		}
 	}
 }
 
