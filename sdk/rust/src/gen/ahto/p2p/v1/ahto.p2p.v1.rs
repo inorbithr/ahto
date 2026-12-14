@@ -1211,6 +1211,9 @@ pub struct PhoneHello {
     /// the epoch of the table it holds. A resume_seq counts only under the same epoch.
     #[prost(uint64, tag="7")]
     pub epoch: u64,
+    /// The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
+    #[prost(string, tag="8")]
+    pub language: ::prost::alloc::string::String,
 }
 /// PhoneAnswerResult is what happened to an answer, for the phone.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
