@@ -6,13 +6,12 @@ import { RPC, READ_ONLY, serverText, useLoad, readError } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
-import { plural } from "../format.ts";
+import { bytesText, msText, plural } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { Fill, Trend } from "../charts.tsx";
 import { addRepository, connectSyncJobs, listSyncJobs, refreshSource, type AddRequest, type SyncJob } from "../source.ts";
 import { crawlCommand, foldJobs, intervalChoices, intervalText, jobActive, jobSeconds, kindOf, refsFrom, resultText, spanText, STAGES, stageIndex, stageText, syncRefusal, type RepoSync } from "../sync.ts";
 import { formatCode, overviewOf, shortRef, type Lens } from "../code-route.ts";
-import { bytesText, msText } from "../format.ts";
 import { localStore } from "../local.ts";
 import { commitsIn, hostOf, LakeLoad, loadRepoLake, mapLimit, peopleText, peopleTotalOf, REPOS_AT_ONCE, repoDone, STEPS, timeLeft, type LakeLoadView, type RepoLoad, type Step, totalsOf, troubleOf, type RepoLake, cardMonths } from "../lake-data.ts";
 

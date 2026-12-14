@@ -7,13 +7,12 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
 
-import { dayText, plural, whenText } from "../format.ts";
+import { bytesText, dayText, plural, whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { Trend } from "../charts.tsx";
 import { refreshSource, removeRepository, setSyncSchedule, syncRepository, type SyncJob } from "../source.ts";
 import { jobActive, jobTime, resultText, syncOf, syncRefusal, untilText, type RepoSync } from "../sync.ts";
 import { overviewOf, shortRef } from "../code-route.ts";
-import { bytesText } from "../format.ts";
 
 import { busiest, commitsIn, hostOf, loadRepoLake, peopleTotalOf, spanOf, type RepoLake, repoLineOf, type RepoLine, monthlyLine } from "../lake-data.ts";
 import { listRepositoriesPage, type RepoQuery, type Repository } from "../source.ts";
