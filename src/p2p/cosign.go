@@ -52,8 +52,8 @@ import (
 // is still written by an admin node, as an approval is; the signature is what makes the
 // request the requester's. It cannot name the action's id, which is the hash of the entry
 // that carries it; the network, the expiry, the operation and the executor are what it
-// binds. A signed request opens at most one live action: a second entry with the same key,
-// operation, expiry and executor is refused while the first is open.
+// binds. A signed request opens at most one action, ever, until its signed
+// expiry: the used set below outlives the action it opened.
 const (
 	tagAction = "ahto-act"
 	// actionVersion is 3: version 1 had no requester hash or executor in the payload and its
@@ -83,7 +83,22 @@ const (
 
 	maxActions          = 16 // open actions in all
 	maxActionsPerPerson = 4  // open actions one requester may have
+	// A signed request is used once until its signed expiry, even after its action was
+	// cancelled, voided or dropped by a new holder set. The used set is bounded: entries
+	// drop at their expiry, one person holds at most maxUsedPerPerson, the table maxUsed,
+	// and a full table refuses a new request rather than evicting one (an evicted request
+	// could be replayed), so a requester can only fill their own share.
+	maxUsedPerPerson = 4 * maxActionsPerPerson
+	maxUsed          = 4 * maxActions
 )
+
+// usedRequest is a signed request that has opened an action: the person and the SHA-256 of
+// the message they signed (network, expiry, operation, executor), kept until that expiry.
+type usedRequest struct {
+	Who     string
+	Digest  [32]byte
+	Expires int64
+}
 
 // The act-after window D (atlas/rfc/0014 "Ordering and checking the log against lying
 // writers", G3). After an action's approvals reach k, a cancel, a new holder set or a revoke
@@ -285,24 +300,48 @@ func (s *state) openAction(e EntryV2, h [32]byte) error {
 	as := liveAt(s.actions, e.Time)
 	mine := 0
 	for _, a := range as {
-		if a.Requester != who {
-			continue
-		}
-		mine++
-		if a.Expires == int64(e.Expires) && a.Op == [32]byte(op) && bytes.Equal(a.Key, key) && bytes.Equal(a.Executor, executor) {
-			return QuorumError("this signed request already opened an action that is still open")
+		if a.Requester == who {
+			mine++
 		}
 	}
 	if len(as) >= maxActions || mine >= maxActionsPerPerson {
 		return QuorumError(fmt.Sprintf("%d actions are open, %d of them this person's", len(as), mine))
 	}
+	// A signed request is used once until its expiry, whether or not its action is still
+	// open. The digest is of what the requester signed, so it needs no second encoding.
+	msg := RequestMessage(s.network, e.Expires, [32]byte(op), executor)
+	used := usedRequest{Who: who, Digest: sha256.Sum256(msg), Expires: int64(e.Expires)}
+	live, theirs := 0, 0
+	for _, u := range s.used {
+		if u.Expires <= int64(e.Time) {
+			continue
+		}
+		if u.Who == who {
+			if u.Digest == used.Digest {
+				return QuorumError("this signed request was already used")
+			}
+			theirs++
+		}
+		live++
+	}
+	if live >= maxUsed || theirs >= maxUsedPerPerson {
+		return QuorumError("too many signed requests of this person are still unexpired")
+	}
 	// The requester's own signature last, as an approval's: refused entries stay cheap.
-	if !VerifyDomain(key, domainRequest, RequestMessage(s.network, e.Expires, [32]byte(op), executor), sig) {
+	if !VerifyDomain(key, domainRequest, msg, sig) {
 		return QuorumError("the request is not signed by the requester over this network, expiry, operation and executor")
 	}
 	a := &Action{ID: h, Requester: who, Key: bytes.Clone(key), Op: [32]byte(op), Executor: bytes.Clone(executor), Created: int64(e.Time), Expires: int64(e.Expires)}
 	a.payload = ActionPayload(s.network, h, a.Expires, s.holderDigest, a.Op, HolderHash(a.Key), a.Executor)
 	s.actions = append(as[:len(as):len(as)], a)
+	// A fresh slice, since snapshots share the old one; the expired entries are left behind.
+	nu := make([]usedRequest, 0, live+1)
+	for _, u := range s.used {
+		if u.Expires > int64(e.Time) {
+			nu = append(nu, u)
+		}
+	}
+	s.used = append(nu, used)
 	return nil
 }
 

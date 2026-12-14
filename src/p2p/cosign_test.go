@@ -760,3 +760,94 @@ func TestCosignRequestOpensOnce(t *testing.T) {
 		t.Fatalf("a replay cost the requester a slot: %v", err)
 	}
 }
+
+// A signed request is used once until its signed expiry: a cancel, a new holder set or a
+// restart from a checkpoint does not make it open again, and the used set is bounded.
+func TestCosignSignedRequestUsedOnce(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "remove repo X", f.exp)
+	raw, err := f.log.Add(f.admin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sha256.Sum256(raw)
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, F: [][]byte{id[:]}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("a cancelled action's signed request opened again")
+	}
+	d2 := f.requestDraft(t, "req", "acme", "another operation", f.exp)
+	if _, err := f.log.Add(f.admin, d2); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.log.Snapshot().Cosign().Open); n != 0 {
+		t.Fatalf("%d actions open after a new holder set", n)
+	}
+	if _, err := f.log.Add(f.admin, d2); err == nil {
+		t.Fatal("a signed request opened again after a new holder set")
+	}
+	if got := decodeAgain(t, f.log); len(got.st.used) != 2 {
+		t.Fatalf("a checkpoint kept %d used requests, want 2", len(got.st.used))
+	} else if _, err := got.Add(f.admin, d2); err == nil {
+		t.Fatal("a signed request opened again after a restart from a checkpoint")
+	}
+}
+
+// The used set drops an entry at its signed expiry and refuses, rather than evicts, when a
+// person has too many unexpired ones.
+func TestCosignUsedSetIsBounded(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	now := uint64(time.Now().Unix())
+	short := f.requestDraft(t, "req", "acme", "short", now+60)
+	if _, err := f.log.Add(f.admin, short); err != nil {
+		t.Fatal(err)
+	}
+	later := f.requestDraft(t, "req", "acme", "later", now+3600)
+	later.Time = now + 61
+	if _, err := f.log.Add(f.admin, later); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.log.st.used); n != 1 {
+		t.Fatalf("%d used requests after the first expired, want 1", n)
+	}
+	// One person's unexpired requests are capped even when each action is cancelled.
+	for i := 0; ; i++ {
+		d := f.requestDraft(t, "h1", "acme", fmt.Sprintf("op %d", i), f.exp)
+		raw, err := f.log.Add(f.admin, d)
+		if err != nil {
+			if i != maxUsedPerPerson {
+				t.Fatalf("refused request %d: %v", i, err)
+			}
+			break
+		}
+		if i > maxUsedPerPerson {
+			t.Fatal("the used set grew past its cap")
+		}
+		id := sha256.Sum256(raw)
+		if _, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, F: [][]byte{id[:]}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCosignExecutorAtMost255Bytes(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "op", f.exp)
+	d.F[2] = bytes.Repeat([]byte("e"), 256)
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("an executor of 256 bytes was accepted")
+	}
+}

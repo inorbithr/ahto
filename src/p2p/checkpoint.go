@@ -327,6 +327,12 @@ func (s *state) encode() []byte {
 		for _, a := range s.actions {
 			w.action(a)
 		}
+		w.u(uint64(len(s.used)))
+		for _, u := range s.used {
+			w.s(u.Who)
+			w.h(u.Digest)
+			w.i(u.Expires)
+		}
 	}
 	return w.b
 }
@@ -527,6 +533,12 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 			s.actions = make([]*Action, n)
 			for i := range s.actions {
 				s.actions[i] = r.action(network, s.holderDigest)
+			}
+		}
+		if n := r.n(); n > 0 {
+			s.used = make([]usedRequest, n)
+			for i := range s.used {
+				s.used[i] = usedRequest{Who: r.s(), Digest: r.h(), Expires: r.i()}
 			}
 		}
 		if r.err == nil && len(s.holders) == 0 {

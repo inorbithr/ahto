@@ -619,6 +619,7 @@ type state struct {
 	holderK      int           // approvals that complete an action
 	holderDigest [32]byte      // of the set and k, which every payload names
 	actions      []*Action     // the open co-sign actions, oldest first
+	used         []usedRequest // the signed requests that opened an action, until their expiry
 	opened       []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
 	reader       uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
 	maxKind      byte          // test hook: the highest kind this node knows, 0 for all

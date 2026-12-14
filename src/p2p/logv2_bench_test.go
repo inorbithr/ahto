@@ -391,10 +391,10 @@ func BenchmarkApplyActionV2(b *testing.B) {
 	}{"accepted_ed25519": {"req", false}, "accepted_p256": {"h2", false}, "refused_signature": {"req", true}} {
 		e, h := entry(c.who, c.bad)
 		b.Run(name, func(b *testing.B) {
-			st, saved := f.log.st, f.log.st.actions
+			st, saved, used := f.log.st, f.log.st.actions, f.log.st.used
 			b.ReportAllocs()
 			for b.Loop() {
-				st.actions = saved
+				st.actions, st.used = saved, used
 				if err := st.openAction(e, h); (err == nil) == c.bad {
 					b.Fatal(err)
 				}
