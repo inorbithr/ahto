@@ -21,13 +21,15 @@ import { CodePage, linesText, useRepos, useSourceLoad } from "./code.tsx";
 import { readFile } from "./code-file.tsx";
 import { debugOff } from "../debug-lite.ts";
 import { useNotifications } from "../notifications.tsx";
+import { lazyPage } from "../lazy-page.ts";
 import { LineBlame } from "./selection-bar.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
 // The probe list reads the Debugger (debug.ts), so it loads when a gateway with the Debugger on shows a repository.
 const RepoProbeList = lazy(() => import("./repo-probes.tsx"));
-const LakeRepos = lazy(() => import("./lake-repos.tsx").then((m) => ({ default: m.LakeRepos })));
+// lazyPage, not lazy(): after a failed chunk the boundary's "Try again" imports it again (src/lazy-page.ts).
+const LakeRepos = lazyPage<object>(() => import("./lake-repos.tsx").then((m) => ({ default: m.LakeRepos })));
 
 /** `#/code/...`: the lake's repositories (inside the lake shell, app.tsx); anything at a repository is the
  *  workbench, the whole window. */

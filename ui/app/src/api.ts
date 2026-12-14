@@ -192,10 +192,13 @@ export const WRITE_TOKEN_EVENT = "ahto:write-token";
  *  nothing a token could change. The one place that guess lives. */
 export const writesNeedToken = (info: Info): boolean => !info.public && (info.writes_need_token ?? (info.allow_remote && !info.local));
 
-/** After a refused call: when the page sent its token and the gateway refused it for the token, forget it; and tell the
- *  shell to offer the entry. Returns `e` for `throw`. */
+/** After a refused call: when the page sent its token and the gateway refused it for the token, or answered 401
+ *  (a token it does not know is unauthenticated, not a write refusal), forget it; and tell the shell to offer the
+ *  entry. A 401 to a call that sent no token clears nothing. Returns `e` for `throw`. */
 function refusedWith(e: unknown, sent: boolean): unknown {
-  if (!(e instanceof ApiError) || !needsWriteToken(e)) return e;
+  if (!(e instanceof ApiError)) return e;
+  const unauthenticated = sent && e.status === 401;
+  if (!needsWriteToken(e) && !unauthenticated) return e;
   if (sent) {
     writeToken.clear();
     e.tokenForgotten = true;
