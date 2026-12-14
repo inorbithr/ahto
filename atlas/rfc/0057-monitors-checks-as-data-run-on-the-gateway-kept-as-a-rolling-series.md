@@ -1,0 +1,135 @@
+---
+kind: rfc
+number: 57
+title: Monitors, checks as data run on the gateway and kept as a rolling series
+status: proposed
+date: 2026-12-14
+public: true
+summary: "A new package src/monitor runs HTTP and TCP checks defined in a monitors section of the saved settings, on the existing tick loop, with at most 8 checks in flight, and keeps each result as an 8-byte sample in a fixed-size ring file per monitor. A new MonitorService (list, get, add, remove, runs, series, summary) is served on every surface, with an MCP tool and an `ahto monitor` CLI. Slice 2 adds phone alerts through the phone link and peer checks over p2p; slice 3 the views. No code until the owner approves."
+---
+
+# Monitors, checks as data run on the gateway and kept as a rolling series
+
+PRD 0016. Study 0110 (the inventory, the duplicates). Extends RFC 0011 (settings), RFC 0052 (the phone link, slice 2) and RFC 0049 (applied-once operations, slice 2). ADR 0008 (one binary): no new program. Status: proposed; nothing is built.
+
+**In plain words.** The owner wants to know when the demo, the two public names or a node stops answering, and to see how often it did. A monitor is a small record that says what to check and how often. The gateway checks on a timer, keeps the last days of results in a tiny file and says up or down. People and agents read it the same way through the API, MCP and the CLI.
+
+## Open questions for the owner
+
+1. Where do definitions live? Recommendation: a `monitors:` list in the saved settings file (RFC 0011's layer), written by `AddMonitor` and `RemoveMonitor`, because the settings service edits only scalars and lists of scalars (`kind` in `ahto.settings.v1.Setting`); the Settings page shows the list read-only. A signed network-wide list on the membership log is slice 2 and optional.
+2. Should a check be allowed to reach private addresses? Dogfood nodes sit on one. Recommendation: refuse loopback, private and link-local by default; a monitor sets `private: true`, honoured only when the writer may change settings, and the setting `monitors.allow_private` (default false) must also be on.
+3. Floor on the interval and the per-gateway count? Recommendation: 30 s and 64 monitors (setting `monitors.max`), so the loop is bounded by construction.
+4. Down after how many misses? Recommendation: `fail_after` default 2, range 1 to 5 as in InOrbit; recover after 1 pass.
+5. How long to keep results? Recommendation: 14 days of samples (RFC section 4), uptime windows 24 h, 7 d, 14 d; no 30-day window in slice 1.
+6. Does an alert repeat? Recommendation: one item on down, one on recovery, a reminder at most hourly.
+7. Do the two public names run from every gateway or only one? Recommendation: only the demo's gateway lists them (the first monitors are data, not defaults compiled in); a fresh install has none.
+8. Is the p2p peer check (slice 2) a new stream or the existing `members` stream's ping? Recommendation: decide in slice 2 after reading `src/p2p/memberlane.go`; no new port either way.
+
+## 1. What is reused and what is new
+
+| Need | Reused | New |
+| --- | --- | --- |
+| The loop | `tick.Every` (`src/internal/tick`) at a 1 s base, one goroutine | nothing |
+| Definitions | the saved settings layer and its writer (`src/settings`, `src/config`) | the `monitors` section and its validation |
+| Read surface | the proto, REST, gRPC, MCP and CLI generation (`mise run proto`, `proto:sdk`, `ui:proto`, `docs/grants.md`) | `proto/ahto/monitor/v1`, package `src/monitor` |
+| Storage | `src/internal/atomicfile`, `src/internal/datadir` | a ring file per monitor |
+| Public-safe records | the rule of `src/buildhealth` (kinds and counts, never a text) | the run record |
+| Health of this node | `/healthz`, `/healthz?verbose` (`src/protocol/http.go`) | nothing: a monitor is a client of it |
+| Alert (slice 2) | `PublishItems` of the phone link (`proto/ahto/p2p/v1/phonelink.proto`) | the item kind `monitor` |
+| Peer checks (slice 2) | the p2p member streams | one method on the member lane |
+| Scripts | `scripts/probe-lib.sh` host rules (the host name parser) | a Go port of its allowed-host rules, then one place for both |
+
+Names: package `src/monitor`, words "monitor" and "check". Never "probe" (debugger probes, PRD 0005) and not `src/check` (repository checks).
+
+## 2. The typed schema
+
+The settings shape (each field a validated key; the list is read by `config`, saved by `AddMonitor`):
+
+```yaml
+monitors:
+  max: 64               # monitors.max, live
+  concurrency: 8        # monitors.concurrency, live, 1 to 32
+  allow_private: false  # monitors.allow_private, live
+  items:
+    - id: mon_01...     # a ulid (src/internal/ulid), set on add
+      name: demo        # at most 64 characters
+      kind: http        # http | tcp
+      target: https://demo.ahto.sh/healthz   # http: URL; tcp: host:port
+      interval_secs: 60 # 30 to 86400
+      timeout_ms: 5000  # 100 to 30000, at most the interval
+      expect_status: 200  # http only; 0 means any 2xx
+      max_ms: 0         # http and tcp: slower than this fails; 0 none
+      fail_after: 2     # 1 to 5
+      private: false
+      paused: false
+      tags: {site: public}   # at most 10, keys and values as in InOrbit's tag pattern
+```
+
+Every `AHTO_` name the new keys add goes in `.env.example`. The proto (new `ahto.monitor.v1`, annotations for REST like the other services):
+
+```proto
+service MonitorService {
+  rpc ListMonitors(ListMonitorsRequest) returns (ListMonitorsResponse);   // paged (ADR 0004)
+  rpc GetMonitor(GetMonitorRequest) returns (GetMonitorResponse);
+  rpc AddMonitor(AddMonitorRequest) returns (AddMonitorResponse);        // idempotency key (RFC 0012)
+  rpc RemoveMonitor(RemoveMonitorRequest) returns (RemoveMonitorResponse);
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);              // newest first, paged
+  rpc GetSeries(GetSeriesRequest) returns (GetSeriesResponse);           // buckets, at most 500
+  rpc GetSummary(GetSummaryRequest) returns (GetSummaryResponse);        // uptime 24h/7d/14d, latency
+}
+enum MonitorKind { MONITOR_KIND_UNSPECIFIED = 0; MONITOR_KIND_HTTP = 1; MONITOR_KIND_TCP = 2; }
+enum Health { HEALTH_UNSPECIFIED = 0; HEALTH_UP = 1; HEALTH_DOWN = 2; HEALTH_UNKNOWN = 3; HEALTH_PAUSED = 4; }
+enum ErrorClass { ERROR_CLASS_NONE = 0; DNS = 1; REFUSED = 2; TIMEOUT = 3; TLS = 4; STATUS = 5; SLOW = 6; BLOCKED_ADDRESS = 7; OTHER = 8; }
+message Monitor { string id; string name; MonitorKind kind; string target; uint32 interval_secs;
+  uint32 timeout_ms; uint32 expect_status; uint32 max_ms; uint32 fail_after; bool private; bool paused;
+  map<string,string> tags; Health health; google.protobuf.Timestamp last_run_at; google.protobuf.Timestamp next_run_at; }
+message Run { google.protobuf.Timestamp at; bool ok; uint32 latency_ms; uint32 status_code; ErrorClass error_class; }
+message Bucket { google.protobuf.Timestamp start; uint32 runs; uint32 passes; uint32 p50_ms; uint32 p95_ms; map<string,uint32> failures; }
+```
+
+Reads need the existing read grant; writes the settings-write rule of RFC 0035 (a write token on loopback with identity off). Public mode refuses writes like the settings service does. A target string is shown only to a caller who may read settings; others get the name and the health (the `base.WithoutNames` pattern of `/healthz?verbose`).
+
+## 3. The hot path
+
+The steady path is the once-a-second tick plus the recording of a result. It reads the clock once per tick and walks a slice of at most 64 monitors comparing `next_due` (an int64) with `now`: no heap, no timer per monitor, no allocation. A due monitor takes a slot of a 8-slot semaphore channel and runs in a goroutine from a fixed pool of `concurrency` workers started once (no goroutine per run). The first run of each monitor is offset by a hash of its id modulo its interval, so 64 monitors never fire in one second.
+
+- **HTTP check.** One shared `http.Client` and `Transport` for the gateway: `DisableKeepAlives: true` (a monitor should measure a fresh connection, as a visitor sees), redirects not followed, body not read (`Head` is not used: some servers answer it differently; the body is closed after reading and dropping at most 512 bytes into a pooled buffer, never kept). Copies left on this path and why: `net/http` builds the request and reads headers (about 40 allocations per run, per the usual cost of a client call, to be measured), and the TLS handshake. These are the network call, not the monitor's own work, and are named here so the bench can show them separately.
+- **TCP check.** `net.Dialer.DialContext` and an immediate close; latency is the connect time.
+- **Recording.** One 8-byte sample written into a preallocated ring: time as uint32 seconds, latency as uint16 milliseconds (saturating), one byte holding the error class (low 4 bits) and the status class 2xx to 5xx (high 4 bits), and one flags byte. The exact expected status lives in the monitor, so the sample needs only its class. The state machine (`up`, `down`, `unknown`, consecutive misses) is two integers in the monitor's struct, updated under the monitor's own mutex, not a shared lock.
+- **No wall-clock read** besides the one per tick and one per finished run (the run's own time, needed for the sample). Latency uses the monotonic clock.
+
+Cost, estimated (to be proved by the first PR, with heap and CPU profiles and a soak under `-race` that returns goroutines to baseline):
+
+| Quantity | At 60 s | At 30 s |
+| --- | --- | --- |
+| Memory per monitor (struct, strings, 14-day ring mapped from file read on demand) | about 1 KiB resident | the same |
+| Samples per day | 1440 | 2880 |
+| Bytes kept per day (8 bytes a sample) | 11.5 KiB | 23 KiB |
+| Bytes kept for 14 days | 161 KiB | 323 KiB |
+| 20 monitors, per day | 230 KiB | 460 KiB |
+| CPU per run, excluding the network call | under 2 microseconds, no allocation | the same |
+
+The PRD target (under 250 KiB a day for 20 monitors at 60 s) holds with 8-byte samples.
+
+## 4. Storage
+
+One file per monitor under the data directory (`monitors/<id>.ring`), a header (magic, version, sample size, capacity, write index) and a fixed ring of `14 days / interval` samples, written with `WriteAt` at the head and a header update every 64 samples or at close (a crash loses at most 64 samples, which the reader shows as a gap). No DuckDB: the light build has none (`mise run build:light`, study 0052). The series is computed on read by walking the ring (20 160 samples at 60 s for 14 days, 161 KiB read, a few hundred microseconds), bucketed into at most 500 buckets; nothing is precomputed or cached in slice 1. Removing a monitor deletes its file by exact path.
+
+## 5. Slice 2 and 3
+
+- **Alerts.** A change of state calls the phone link's `PublishItems` with an item of kind `monitor`: the name and the state, at most 160 characters, no target. The answers `seen` and `dismiss` of RFC 0052 are enough. Waking a sleeping phone is RFC 0048, still a draft (#1643); until it is approved the item shows when the phone connects.
+- **Peers.** Each node can be asked, over the member lane, for its own monitors' health (a read of `GetSummary`, no target strings), and a node's monitor of a peer's `/healthz` runs over the p2p address rather than a public name. No new port.
+- **Network-wide list (optional).** An applied-once operation (RFC 0049) on a log carrying `AddMonitor` and `RemoveMonitor`, signed by a member who may write.
+- **Views.** The web UI page, Term and the phone call `ListMonitors`, `GetSummary` and `GetSeries`. No new read.
+
+## 6. Order of the first PRs
+
+1. `src/monitor` with the scheduler, the ring and a fake prober; benches and a soak test. Proof: ns/op, B/op, allocs/op of tick and record, heap and goroutine profiles, RSS.
+2. The proto, the service, MCP tool, `ahto monitor add|list|remove|runs|series`, the settings section and `.env.example`; `mise run proto`, `proto:sdk`, `ui:proto`, `proto:check`.
+3. The first monitors written as data on the demo's gateway, then `health-probe.sh` rule 1 replaced by a monitor.
+
+## 7. Risks
+
+- A monitor is an outbound request cannon: the floor on the interval, the count and the concurrency bound it, and the private-address refusal stops a monitor from being a way to reach inside the network.
+- A target string can hold a secret in its query: refused with a message that never repeats it, and never logged or shown to a caller who may not read settings.
+- A node that checks itself says nothing when it is down: slice 2 and the existing outside timer cover that.
