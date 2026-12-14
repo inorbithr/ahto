@@ -177,4 +177,10 @@ chk apt-default-curl-flags "$(grep -vc -e '--proto =https ' -e ' -- https://' "$
 want=$(for h in https://demo.ahto.dev https://ahto.dev; do for p in / /sitemap.xml /robots.txt /llms.txt /llms-full.txt /api/v1/source/repositories /api/v1/settings; do echo "$h$p"; done; done | sort | tr '\n' ' ')
 chk public-safety-default-urls "$(sed 's/.* -- //' "$w/curl.log" | sort | tr '\n' ' ')" "$want"
 chk public-safety-default-curl-flags "$(grep -vc -e '--proto =https ' -e ' -- https://' "$w/curl.log")" 0
+# The ahto.sh names are opt-in (RFC 0055 step b): naming all four sites fetches the same paths from each.
+: >"$w/curl.log"
+four='https://demo.ahto.dev https://ahto.dev https://demo.ahto.sh https://ahto.sh'
+(env -i PATH="$w/bin:$PATH" HOME="$w" CURL_LOG="$w/curl.log" AHTO="$w/ahto" AHTO_PUBLIC_SAFETY_PATTERNS="$w/patterns" AHTO_PUBLIC_SAFETY_SITES="$four" scripts/public-safety.sh >/dev/null 2>&1)
+want=$(for h in $four; do for p in / /sitemap.xml /robots.txt /llms.txt /llms-full.txt /api/v1/source/repositories /api/v1/settings; do echo "$h$p"; done; done | sort | tr '\n' ' ')
+chk public-safety-sh-opt-in-urls "$(sed 's/.* -- //' "$w/curl.log" | sort | tr '\n' ' ')" "$want"
 exit $bad

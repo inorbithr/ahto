@@ -14,7 +14,9 @@
 # $AHTO_PUBLIC_SAFETY_PATTERNS, or else ${XDG_CONFIG_HOME:-~/.config}/ahto/public-safety.patterns;
 # a match prints its label only.
 #
-# Usage: scripts/public-safety.sh [site...]   (default: https://demo.ahto.dev https://ahto.dev https://demo.ahto.sh https://ahto.sh)
+# Usage: scripts/public-safety.sh [site...]   (default: https://demo.ahto.dev https://ahto.dev)
+# The ahto.sh names are opt-in until their DNS records and certificates exist (RFC 0055 step b):
+# AHTO_PUBLIC_SAFETY_SITES='https://demo.ahto.dev https://ahto.dev https://demo.ahto.sh https://ahto.sh'.
 # A site is a URL or a bare host name (https is assumed). Without arguments, $AHTO_PUBLIC_SAFETY_SITES
 # (white space separated) names them (blank: exit 2, nothing checked), so the same check runs against the old and the new names (RFC 0055).
 # AHTO names the ahto binary (default: ahto on PATH). Exit 0 clean, 1 on a HIT, 2 when it
@@ -35,7 +37,7 @@ if ! "$AHTO" security scan --help >/dev/null 2>&1; then
 fi
 if (($# == 0)); then
 	# read -ra splits on white space without globbing against the current directory
-	read -ra sites_in <<<"${AHTO_PUBLIC_SAFETY_SITES-https://demo.ahto.dev https://ahto.dev https://demo.ahto.sh https://ahto.sh}"
+	read -ra sites_in <<<"${AHTO_PUBLIC_SAFETY_SITES-https://demo.ahto.dev https://ahto.dev}"
 	set -- ${sites_in[@]+"${sites_in[@]}"}
 fi
 if (($# == 0)); then
