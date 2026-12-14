@@ -6,7 +6,7 @@
 // Written for ahto on 2026-11-29.
 import type { Lines } from "./code-route.ts";
 import { formatCode } from "./code-route.ts";
-import { batchTable, callFunction, type Cell } from "./functions.ts";
+import type { Cell } from "./functions.ts";
 import { HEX } from "./name-card.ts";
 import { runQuery, sharedRead } from "./source.ts";
 
@@ -98,6 +98,8 @@ export const changeText = (c: string) =>
 export async function loadHistory(repo: string, commit: string, path: string, s: Span, limit = 20, signal?: AbortSignal): Promise<Change[]> {
   const args: Record<string, string> = { name: s.name, path, limit: String(limit) };
   if (s.container) args.container = s.container;
+  // functions.ts (and the function protobuf it reads) loads with the first symbol history, not with the entry.
+  const { batchTable, callFunction } = await import("./functions.ts");
   const r = await callFunction("symbol_history", { repository: repo, commit, args }, signal);
   if (r.error) throw new Error(r.error.message || r.error.code || "symbol_history failed");
   const t = batchTable(r.rows);

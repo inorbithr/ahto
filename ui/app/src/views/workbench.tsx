@@ -134,7 +134,7 @@ import {
 } from "../workbench-data.ts";
 import { CodePage, linesText, useRepos, useSourceLoad } from "./code.tsx";
 import { readFile } from "./code-file.tsx";
-import { debugOff, listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
+import { debugOff } from "../debug-lite.ts";
 import { useNotifications } from "../notifications.tsx";
 import { LineBlame } from "./selection-bar.tsx";
 
@@ -142,6 +142,8 @@ import { LineBlame } from "./selection-bar.tsx";
 export const SearchDialog = lazy(() => import("./search.tsx").then((m) => ({ default: m.SearchDialog })));
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
+// The probe list reads the Debugger (debug.ts), so it loads when a gateway with the Debugger on shows a repository.
+const RepoProbeList = lazy(() => import("./repo-probes.tsx"));
 const LakeRepos = lazy(() => import("./lake.tsx").then((m) => ({ default: m.LakeRepos })));
 
 /** `#/code/...`: the lake's repositories (inside the lake shell, app.tsx); anything at a repository is the
@@ -1017,36 +1019,10 @@ function TreePanel({
 function RepoProbes({ repo }: { repo: readonly (string | undefined)[] }) {
   const info = useNotifications().gateway.data?.info;
   if (!info || debugOff(info) || info.denied_rpcs?.includes("ahto.debug.v1.DebugService.ListProbes")) return null;
-  return <RepoProbeList repo={repo} />;
-}
-
-function RepoProbeList({ repo }: { repo: readonly (string | undefined)[] }) {
-  const list = useLoad((s) => listProbes({ page_size: 500 }, s), "repo-probes", LIVE_EVERY);
-  const rows = list.data ? repoProbes(list.data.probes, repo) : [];
-  if (!rows.length) return null;
   return (
-    <section aria-label="Probes in this repository" className="border-border mt-3 border-t pt-3 pb-1">
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-3.5">
-        <span className={EYEBROW}>Probes in this repository</span>
-        <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{rows.length}</span>
-      </div>
-      {rows.map((r) => (
-        <a key={r.id} href={r.href} title={r.title} className="hover:bg-accent/60 flex items-center gap-2.5 px-3.5 py-1.5">
-          <span aria-hidden className="flex w-3.5 shrink-0 justify-center">
-            <span
-              className={cn(
-                "block bg-[var(--brand-amber)]",
-                r.kind === "logpoint" ? "size-[7px] rotate-45 rounded-[2px]" : r.kind === "record" ? "size-[8px] rounded-[1.5px]" : "size-[9px] rounded-full",
-              )}
-            />
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate font-mono text-[12.5px]">{r.where}</span>
-            <span className="text-muted-foreground truncate text-[11px]">{r.meta}</span>
-          </span>
-        </a>
-      ))}
-    </section>
+    <Suspense fallback={null}>
+      <RepoProbeList repo={repo} />
+    </Suspense>
   );
 }
 
