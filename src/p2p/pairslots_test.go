@@ -269,3 +269,93 @@ func TestPairingConnClosesOnce(t *testing.T) {
 		t.Fatalf("the connection was closed %d times, want 1", n)
 	}
 }
+
+// slotConns is the number of live connections the slot holds.
+func (p *pairing) slotConns(pc *pairConn) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return pc.n
+}
+
+// One peer's connections share its slot: the second is held beside the first, whatever its age
+// (the joiner's dial ends with two), a third is refused, none is refused or replaced for being
+// young, and a closed one leaves at once. The table's cap counts slots, not connections.
+func TestPairingOneSlotHoldsTwoConnections(t *testing.T) {
+	p := newPairing("acme")
+	defer p.close()
+	a := newSlotConn(t, "/ip4/10.0.0.1/tcp/1", false)
+	b := &slotConn{id: a.id, remote: a.remote}
+	c := &slotConn{id: a.id, remote: a.remote}
+	if !p.register(a) || !p.register(b) {
+		t.Fatal("a peer's two connections were not both held")
+	}
+	if p.register(c) {
+		t.Fatal("a third connection of one peer was held")
+	}
+	if n := p.conns.Load(); n != 1 {
+		t.Fatalf("%d slots, want 1", n)
+	}
+	if a.closed.Load() || b.closed.Load() {
+		t.Fatal("a held connection was closed by the second")
+	}
+	pc := p.lookup(a.id)
+	p.gone(a)
+	if p.lookup(a.id) != pc || p.slotConns(pc) != 1 {
+		t.Fatal("the slot did not stay with its live connection")
+	}
+	pc.joining.Store(true)
+	if p.register(c) {
+		t.Fatal("a connection joined a slot with a join in flight")
+	}
+	p.gone(b)
+	if p.lookup(a.id) != nil || p.conns.Load() != 0 {
+		t.Fatal("a slot with no live connection stayed")
+	}
+	if !p.register(c) {
+		t.Fatal("the peer's slot was not free after its connections closed")
+	}
+	// The cap counts slots: MaxPairingConns peers with two connections each fit, one more does not.
+	p2 := newPairing("acme")
+	defer p2.close()
+	for i := range MaxPairingConns {
+		x := newSlotConn(t, "/ip4/10.0.2.1/tcp/1", false)
+		if !p2.register(x) || !p2.register(&slotConn{id: x.id}) {
+			t.Fatalf("peer %d: both connections were not held", i)
+		}
+	}
+	if p2.register(newSlotConn(t, "/ip4/10.0.3.1/tcp/1", false)) {
+		t.Fatal("a peer past MaxPairingConns was held")
+	}
+}
+
+// BenchmarkPairingRegister is the cost of the gater's accept path into the pairing table: a
+// stranger's first connection ("new": register then finish, which includes its two timers), and
+// a second connection of the same peer ("second": held beside the first now, refused before).
+func BenchmarkPairingRegister(b *testing.B) {
+	p := newPairing("acme")
+	defer p.close()
+	id := randomID(b)
+	b.Run("new", func(b *testing.B) {
+		c := &slotConn{id: id}
+		b.ReportAllocs()
+		for b.Loop() {
+			if !p.register(c) {
+				b.Fatal("refused")
+			}
+			p.finish(p.lookup(id))
+		}
+	})
+	b.Run("second", func(b *testing.B) {
+		c := &slotConn{id: id}
+		if !p.register(c) {
+			b.Fatal("refused")
+		}
+		d := &slotConn{id: id}
+		b.ReportAllocs()
+		for b.Loop() {
+			p.register(d)
+			p.gone(d)
+		}
+		p.finish(p.lookup(id))
+	})
+}

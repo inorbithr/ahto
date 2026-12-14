@@ -368,7 +368,7 @@ run = "scripts/deploy-check.sh ansible-docker"
 [tasks.actionlint]
 description = "Run the pinned jactionlint (the maintained actionlint fork) over .github/workflows: correctness findings fail"
 tools = { "github:jdx/jactionlint" = "2.7.0" }
-run = "scripts/actionlint.sh"
+run = ["scripts/actionlint-test.sh", "scripts/actionlint.sh"]
 
 # Two parallel builds and an exec loop on dist/: no "text file busy" (ETXTBSY, CI 2026-12-07).
 # Run by the build:race:test entry of ci/checks.json.
@@ -376,7 +376,8 @@ run = "scripts/actionlint.sh"
 description = "Prove scripts/build.sh renames its output into place: two parallel builds and an exec loop never hit text file busy"
 run = "scripts/build-race-test.sh"
 
-# Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
+# Proves scripts/apt-probe.sh (#602, and its --compare of two names, RFC 0055), the URL checks and the host input of
+# scripts/public-safety.sh against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
 [tasks."apt:probe:test"]
@@ -415,8 +416,8 @@ run = "scripts/wait-ready-test.sh"
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.
 [tasks."release:test"]
-description = "Prove the release scripts: verify-sums.sh, gate.sh, winget.sh, release-sums.sh, tap.sh and release-notes.sh"
-run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh", "scripts/release-notes-test.sh"]
+description = "Prove the release scripts: verify-sums.sh, verify-statement.sh, gate.sh, winget.sh, release-sums.sh, tap.sh and release-notes.sh"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh", "scripts/release-notes-test.sh", "scripts/verify-statement-test.sh"]
 
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is

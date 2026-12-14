@@ -119,3 +119,33 @@ join that failed, not a goroutine count, so it is not the handshake timeout of t
 - The pairing table has no channel it closes twice (`changed` is closed and replaced under `mu`). It did call `finish` for one connection from several paths (join exchange defer, the two timers, replacement, eviction, `close`), each running `Stop` and `conn.Close` again. Closing a libp2p connection twice is harmless, but nothing guaranteed it.
 - Fix: the handler closes `in` through a `sync.Once`; `pairConn.end` (`sync.Once`) makes the timer stops and `conn.Close` run once. `TestPairingConnClosesOnce` (16 concurrent `finish` plus `close` on one connection) fails on main (17 closes) and passes (1). With the variant applied and the fix, the JoinStatus test passed 48 of 48.
 - Stays unproven: the #1665 register rule (replacing a closed old connection) is not changed here.
+
+## 2026-12-14: the gateway holds both live connections of a peer under its one slot (#1665)
+
+- Failure before: the refusal of #1656 (a second connection of a peer is refused while the first
+  is younger than `PairingMinHold`) gates the connection the joiner uses whenever the admin kept
+  the one the joiner dropped; `NewStream` then ends with `connection failed` or the gater's
+  `0x1007`. #1663's joiner retry hides it for ahto's own joiners only. Reproduced on this Mac
+  with main's test binary, the joiner's retry disabled, `-race`, GOMAXPROCS=2, 6 processes x 8 runs
+  of the soak and the two JoinStatus tests beside 3 copies of the full package: 1 of 48 failed
+  (`attempt 2: connection closed (remote): code: 0x1007`); an earlier pass with 2 copies was 48 of 48
+  (the rate is load dependent; the issue measured 14 of 48 on a busier host before #1663).
+- Rule (`src/p2p/pairing.go`, `register`): a peer's pairing slot (`pairConn`) holds up to two live
+  connections. A second connection of the same peer joins the slot whatever its age; it is
+  refused only when the slot holds two already or carries a join in flight; no live connection is
+  replaced. `handleJoin` (`join.go`) closes the slot's other connection once the join stream is
+  open on one (`pairing.keep`). The network's Disconnected notification (`node.go`) calls
+  `pairing.gone`, which takes a closed connection out of its slot at once and ends an empty slot,
+  so no dead entry holds the peer's slot. The caps are unchanged: `MaxPairingConns` counts slots,
+  and the per-invite, per-network and per-IP limits are on the requests and the resource manager,
+  not on the slot.
+- Tests: `TestPairingHoldsBothConnectionsUntilJoinOpens` (join on either connection completes, the
+  other closes) and `TestPairingClosedConnectionLeavesSlotAtOnce` and `TestPairingOneSlotHoldsTwoConnections`
+  fail to compile or fail on main and pass now; `TestPairingSoak` now runs with the joiner's retry
+  off (`pairing.redial = 0`). Soak under the load above with the fix: 0 of 48 failed (soak, `TestJoinStatusDoesNotHoldLockDuringQuery`,
+  `TestJoinStatusKeepsOtherStreamsToAdmin`, 48 each).
+- #1670 (`TestJoinStatusKeepsOtherStreamsToAdmin` flake) did not fail on main in these runs either, so this change is not proven to fix it.
+- Benchmark `BenchmarkPairingRegister` (new in this change, run on main and here; the Mac was
+  loaded by the soak): new peer 326-398 ns, 352 B, 5 allocs on main against 280-303 ns, 400 B, 5 allocs here;
+  second connection 43 ns, 0 allocs (refusal) against 23 ns, 0 allocs (join of the slot).
+- Stays unproven: a real phone library without the retry on a real network; the two connections' close order on a relay path.

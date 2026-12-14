@@ -256,3 +256,59 @@ func TestRunUpgradeEdge(t *testing.T) {
 		t.Errorf("--version edge: %+v, %v", r, err)
 	}
 }
+
+// The wrong pair, as scripts/verify-statement.sh meets it: a release signed with key A and an
+// ahto that trusts key B only. `ahto upgrade --verify-only --from` returns an error (the process
+// exits non-zero), and it says "is not from a key this ahto trusts", the text the script greps to
+// call the pair wrong. The same release verifies under key A.
+func TestVerifyOnlyWrongKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binary is a shell script")
+	}
+	pubA, privA, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := upgrade.Asset(runtime.GOOS, runtime.GOARCH)
+	bin := []byte("#!/bin/sh\necho ahto version v0.1.0\n")
+	var arc bytes.Buffer
+	zw := gzip.NewWriter(&arc)
+	tw := tar.NewWriter(zw)
+	_ = tw.WriteHeader(&tar.Header{Name: upgrade.Entry(name), Mode: 0o755, Size: int64(len(bin))})
+	_, _ = tw.Write(bin)
+	_ = tw.Close()
+	_ = zw.Close()
+	h := sha256.Sum256(arc.Bytes())
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, name), arc.Bytes(), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(hex.EncodeToString(h[:])+"  "+name+"\n"), 0o644)
+	st, err := upgrade.BuildStatement(dir, "v0.1.0", upgrade.ChannelStable, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, _ := bundle.Sign(privA, upgrade.DomainRelease, st.Marshal())
+	_ = os.WriteFile(filepath.Join(dir, upgrade.StatementFile), st.Marshal(), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, upgrade.SignatureFile), sig, 0o644)
+
+	exe := filepath.Join(t.TempDir(), "ahto")
+	_ = os.WriteFile(exe, []byte("old"), 0o755)
+	run := func(trusted ed25519.PublicKey) error {
+		c := upgrade.Client{Trust: upgrade.Trust{Keys: []ed25519.PublicKey{trusted}, Floor: time.Now().Add(-48 * time.Hour)}}
+		_, err := runUpgrade(t.Context(), c, t.TempDir(), "v0.2.0", exe, runtime.GOOS, runtime.GOARCH, upgradeOpts{From: dir, Want: "v0.1.0", VerifyOnly: true})
+		return err
+	}
+	if err := run(pubA); err != nil {
+		t.Fatalf("the right pair was refused: %v", err)
+	}
+	err = run(pubB)
+	if err == nil || !strings.Contains(err.Error(), "is not from a key this ahto trusts") {
+		t.Fatalf("the wrong pair: %v", err)
+	}
+	if now, _ := os.ReadFile(exe); string(now) != "old" {
+		t.Fatal("--verify-only changed the file")
+	}
+}

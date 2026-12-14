@@ -54,6 +54,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `LogV2` | 3 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
 | `Grants` | 1 kept (9 invariants), 9 windows (each shows a rule's removal), under 30 seconds | Grants between member and admin: what a credential may call from the grants the log gives it, on a node built with grants and on an old one (RFC 0047). |
 | `CoSign` | 2 kept (8 invariants; the second has the requester as a holder), about half a minute | Holders' approvals of one action on the v2 log: who counts, once, on log time, and what a new set voids; no gate yet (RFC 0050 step 2). Each invariant was shown to fail when its rule is dropped (the requester check, the signature check, the expiry check). |
+| `LeaderFork` | 3 kept (6 invariants), 3 windows, about 15 seconds | A Raft leader that signs two heads, and the proposed heads stream that catches it: voters swap their last lease answer, a proof drops the lease, stops marked actions and mutes the leader (RFC 0014 "Ordering and checking the log against lying writers", Study 0107 G2). A model of a design: no code does it yet. |
 
 ## Reading a trace
 
