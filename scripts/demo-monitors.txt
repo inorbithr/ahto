@@ -1,0 +1,8 @@
+# The monitors the public demo gateway runs on its own sites (atlas/rfc/0057), one per line:
+#   <name> <url or host:port> [ahto monitor add flags]
+# scripts/demo-monitors.sh adds each name the gateway does not have yet. Blank lines and lines
+# starting with # are skipped. A loopback target is not listed: it needs monitors.allow_private,
+# a startup setting that `ahto monitor add` cannot set.
+demo-healthz https://demo.ahto.dev/api/healthz --tag site=demo
+site-ahto-dev https://ahto.dev/ --tag site=ahto.dev
+site-ahto-sh https://ahto.sh/ --tag site=ahto.sh
