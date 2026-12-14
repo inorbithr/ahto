@@ -344,7 +344,8 @@ message PhoneItem {
 
 // PhoneAnswerOption is an answer a row allows.
 message PhoneAnswerOption {
-  // The code, for example allow_once, deny, approve.
+  // The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+  // carry the person's own text in the signed message's text key (RFC 0052).
   string code = 1;
   // The label the phone draws.
   string label = 2;
@@ -371,7 +372,8 @@ message PhoneAnswer {
   string item_id = 1;
   // The answer's id: the op inside signed.
   string answer_id = 2;
-  // The signed message: canonical JSON, exactly as the phone signed it.
+  // The signed message: canonical JSON, exactly as the phone signed it. For the codes
+  // deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
   bytes signed = 3;
   // The signature, 64 bytes r || s, low s.
   bytes signature = 4;

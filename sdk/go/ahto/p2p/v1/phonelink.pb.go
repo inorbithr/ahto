@@ -1582,7 +1582,8 @@ func (x *PhoneItem) GetAgent() string {
 // PhoneAnswerOption is an answer a row allows.
 type PhoneAnswerOption struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The code, for example allow_once, deny, approve.
+	// The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+	// carry the person's own text in the signed message's text key (RFC 0052).
 	Code string `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
 	// The label the phone draws.
 	Label         string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
@@ -1717,7 +1718,8 @@ type PhoneAnswer struct {
 	ItemId string `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
 	// The answer's id: the op inside signed.
 	AnswerId string `protobuf:"bytes,2,opt,name=answer_id,json=answerId,proto3" json:"answer_id,omitempty"`
-	// The signed message: canonical JSON, exactly as the phone signed it.
+	// The signed message: canonical JSON, exactly as the phone signed it. For the codes
+	// deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
 	Signed []byte `protobuf:"bytes,3,opt,name=signed,proto3" json:"signed,omitempty"`
 	// The signature, 64 bytes r || s, low s.
 	Signature []byte `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`

@@ -1025,7 +1025,8 @@ pub struct PhoneItem {
 /// PhoneAnswerOption is an answer a row allows.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PhoneAnswerOption {
-    /// The code, for example allow_once, deny, approve.
+    /// The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+    /// carry the person's own text in the signed message's text key (RFC 0052).
     #[prost(string, tag="1")]
     pub code: ::prost::alloc::string::String,
     /// The label the phone draws.
@@ -1060,7 +1061,8 @@ pub struct PhoneAnswer {
     /// The answer's id: the op inside signed.
     #[prost(string, tag="2")]
     pub answer_id: ::prost::alloc::string::String,
-    /// The signed message: canonical JSON, exactly as the phone signed it.
+    /// The signed message: canonical JSON, exactly as the phone signed it. For the codes
+    /// deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
     #[prost(bytes="vec", tag="3")]
     pub signed: ::prost::alloc::vec::Vec<u8>,
     /// The signature, 64 bytes r || s, low s.
