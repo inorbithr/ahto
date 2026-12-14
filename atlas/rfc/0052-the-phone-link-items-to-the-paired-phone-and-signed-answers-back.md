@@ -569,7 +569,11 @@ its own setting off. Order is the order of dependence.
     `api.push.apple.com` (`api.sandbox.push.apple.com` for `development`). Settings:
     `p2p.phone.push.{enabled,key_file,key_id,team_id,topic}`; a missing field or an unreadable key
     logs one error with the path and leaves the push off. Not built: an encrypted payload through a
-    Notification Service Extension, Local Push Connectivity, and RFC 0048. Not proven live: a real
+    Notification Service Extension, Local Push Connectivity, and RFC 0048.
+    Two facts to know: the push fires for any item new to the table, whatever its kind, not only
+    asks; and after a gateway restart the app's first snapshot makes every item new again, so a
+    restart with items waiting sends one push to each away phone with a token (still at most one a
+    minute). `DeviceTokenNotForTopic` keeps the token and logs the topic setting as the error. Not proven live: a real
     send needs the owner's key on the Mac.
 
 What stays off everywhere: `p2p.phone.enabled`, and the relay settings of RFC 0051.

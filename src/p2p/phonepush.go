@@ -82,6 +82,8 @@ type PushSender struct {
 	queue   chan pushJob
 	dropped atomic.Uint64
 	stop    chan struct{}
+	ctx     context.Context // ends with Close: a send in flight is cut, not waited for
+	cancel  context.CancelFunc
 	done    chan struct{}
 
 	jwtMu sync.Mutex
@@ -141,6 +143,7 @@ func newPushSender(key *ecdsa.PrivateKey, keyID, teamID, topic string, client *h
 	p := &PushSender{key: key, keyID: keyID, teamID: teamID, topic: topic, client: client, now: time.Now,
 		hosts: map[string]string{pushEnvProd: pushHostProd, pushEnvDev: pushHostDev},
 		queue: make(chan pushJob, pushQueue), stop: make(chan struct{}), done: make(chan struct{})}
+	p.ctx, p.cancel = context.WithCancel(context.Background())
 	go p.run()
 	return p
 }
@@ -152,6 +155,7 @@ func (p *PushSender) Close() {
 	default:
 		close(p.stop)
 	}
+	p.cancel()
 	<-p.done
 }
 
@@ -159,6 +163,11 @@ func (p *PushSender) Close() {
 func (p *PushSender) Dropped() uint64 { return p.dropped.Load() }
 
 func (p *PushSender) enqueue(j pushJob) bool {
+	select {
+	case <-p.stop:
+		return false // closed: nothing is queued and nothing counted
+	default:
+	}
 	select {
 	case p.queue <- j:
 		return true
@@ -223,12 +232,15 @@ func (p *PushSender) send(j pushJob) {
 		return
 	}
 	base := p.hosts[j.tok.Env]
+	if base == "" {
+		return
+	}
 	jwt, err := p.token(p.now())
-	if base == "" || err != nil {
+	if err != nil {
 		log.Warn().Msg("p2p: phone push: the provider token could not be made")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), pushRequestLimit)
+	ctx, cancel := context.WithTimeout(p.ctx, pushRequestLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/3/device/"+hex.EncodeToString(raw), bytes.NewReader(pushBody))
 	if err != nil {
@@ -253,7 +265,9 @@ func (p *PushSender) send(j pushJob) {
 	_ = json.Unmarshal(b, &body)
 	switch {
 	case resp.StatusCode == http.StatusOK:
-	case resp.StatusCode == http.StatusGone, body.Reason == "BadDeviceToken", body.Reason == "Unregistered", body.Reason == "DeviceTokenNotForTopic":
+	case body.Reason == "DeviceTokenNotForTopic": // the topic setting is wrong, not the token: keep every token
+		log.Error().Str("topic", p.topic).Msg("p2p: phone push: APNs says the token is not for this topic; check p2p.phone.push.topic (tokens kept)")
+	case resp.StatusCode == http.StatusGone, body.Reason == "BadDeviceToken", body.Reason == "Unregistered":
 		j.tokens.forget(j.peer, j.tok.Token) // the phone is gone or the token is stale
 		log.Info().Int("status", resp.StatusCode).Str("reason", body.Reason).Msg("p2p: phone push: the stored token was refused and is dropped")
 	default:

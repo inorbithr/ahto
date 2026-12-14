@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
@@ -411,5 +413,98 @@ func TestPhoneStreamSendPushToken(t *testing.T) {
 	tk.mu.Unlock()
 	if got.Token != "dead" || got.Env != pushEnvDev {
 		t.Fatalf("stored %+v", got)
+	}
+}
+
+func TestPhonePushWrongTopicKeepsToken(t *testing.T) {
+	a := newAPNS(t)
+	a.status, a.reason = 400, "DeviceTokenNotForTopic"
+	p, _ := testPushSender(t, a)
+	var buf syncBuf
+	old := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = old })
+	h := pushHub(t, p, "")
+	publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}})
+	sendToken(t, h, "p1", []byte{0xab, 0xcd}, pushEnvProd)
+	publish(t, h, ask("a1"))
+	a.wait(t, 1)
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(buf.String(), "not for this topic") && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if !strings.Contains(buf.String(), "app.example.test") || !h.push.Load().tokens.has("p1") {
+		t.Fatalf("the token must stay and the topic be logged: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), "abcd") {
+		t.Fatal("the token was logged")
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// A timeout, a 5xx and a network error never put the token in the log.
+func TestPhonePushNeverLogsToken(t *testing.T) {
+	for name, mode := range map[string]string{"5xx": "5xx", "timeout": "timeout", "network": "network"} {
+		t.Run(name, func(t *testing.T) {
+			a := newAPNS(t)
+			p, _ := testPushSender(t, a)
+			switch mode {
+			case "5xx":
+				a.status, a.reason = 503, "ServiceUnavailable"
+			case "timeout":
+				p.client = &http.Client{Transport: a.srv.Client().Transport, Timeout: 50 * time.Millisecond}
+				a.hold = make(chan struct{})
+				t.Cleanup(func() { close(a.hold) })
+			case "network":
+				a.srv.Close()
+			}
+			var buf syncBuf
+			old := log.Logger
+			log.Logger = zerolog.New(&buf)
+			t.Cleanup(func() { log.Logger = old })
+			h := pushHub(t, p, "")
+			publish(t, h, &p2pv1.PublishItemsRequest{PairedPeers: []string{"p1"}})
+			sendToken(t, h, "p1", []byte{0xfe, 0xed, 0xfa, 0xce}, pushEnvProd)
+			publish(t, h, ask("a1"))
+			for end := time.Now().Add(5 * time.Second); !strings.Contains(buf.String(), "phone push") && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			}
+			if !strings.Contains(buf.String(), "phone push") {
+				t.Fatal("nothing was logged")
+			}
+			if s := buf.String(); strings.Contains(s, "feedface") || strings.Contains(s, "/3/device") {
+				t.Fatalf("the log holds the token or its URL: %s", s)
+			}
+			if !h.push.Load().tokens.has("p1") {
+				t.Fatal("a transient failure dropped the token")
+			}
+		})
+	}
+}
+
+// Close with a send in flight returns at once, and a later enqueue is a no-op.
+func TestPhonePushCloseWithSendInFlight(t *testing.T) {
+	a := newAPNS(t)
+	a.hold = make(chan struct{})
+	t.Cleanup(func() { close(a.hold) })
+	p, _ := testPushSender(t, a)
+	tk := newPushTokens("", p.now)
+	tk.m["p1"] = pushToken{Token: "01", Env: pushEnvProd}
+	tk.wake(p, []string{"p1"})
+	a.wait(t, 1) // the worker is inside the request
+	done := make(chan struct{})
+	go func() { p.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close waited for the request")
+	}
+	before := p.Dropped()
+	if p.enqueue(pushJob{tokens: tk, peer: "p1", tok: pushToken{Token: "01", Env: pushEnvProd}}) || p.Dropped() != before {
+		t.Fatal("enqueue after Close must do nothing")
 	}
 }
