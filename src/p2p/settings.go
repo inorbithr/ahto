@@ -82,6 +82,9 @@ type Phone struct {
 	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
 	// switch beside Enabled. Default off.
 	Agents bool `yaml:"agents"`
+	// Push sends a generic APNs alert to a paired phone that is away when an item is published
+	// (RFC 0052, step 10). Off by default.
+	Push PushSettings `yaml:"push"`
 }
 
 // NAT says how a node gets through NAT.
@@ -604,6 +607,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Agents && !s.Phone.Enabled {
 		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Push.Enabled && !s.Phone.Enabled {
+		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

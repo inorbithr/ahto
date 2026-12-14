@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -184,10 +185,11 @@ type PhoneHub struct {
 	details map[string]pendingDetail
 	detSeq  uint64
 	results map[answerKey]phoneResult
-	ring    []ringSlot // results in the order they were stored, a circle of PhoneMaxResults slots
-	rhead   int        // the oldest slot
-	agents  published  // the agents table as the phone gets it (RFC 0052, step 8)
-	state   published  // the status value
+	ring    []ringSlot                // results in the order they were stored, a circle of PhoneMaxResults slots
+	rhead   int                       // the oldest slot
+	agents  published                 // the agents table as the phone gets it (RFC 0052, step 8)
+	state   published                 // the status value
+	push    atomic.Pointer[pushState] // nil when p2p.phone.push is off
 }
 
 // ringSlot remembers when a key's result was stored, so evicting it never removes a newer
@@ -442,15 +444,26 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		return nil, status.Errorf(codes.InvalidArgument, "seq is at most %d", uint64(phoneMaxSeq))
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	resp, wake, err := h.publishLocked(req, refused)
+	h.mu.Unlock()
+	if len(wake) > 0 { // outside the lock: the token store may write a file
+		ps := h.push.Load()
+		ps.tokens.wake(ps.sender, wake)
+	}
+	return resp, err
+}
+
+// publishLocked is Publish under the hub's lock. wake lists the paired phones that are not
+// connected, when an upsert is new to the table and the push is on.
+func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv1.RefusedItem) (resp *p2pv1.PublishItemsResponse, wake []string, err error) {
 	if !req.GetSnapshot() && req.GetSeq() != 0 && req.GetSeq() <= h.seq {
-		return nil, status.Errorf(codes.FailedPrecondition, "seq %d is not newer than %d", req.GetSeq(), h.seq)
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "seq %d is not newer than %d", req.GetSeq(), h.seq)
 	}
 	if n := h.countAfter(req); n > PhoneMaxItems {
-		return nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
+		return nil, nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
 	}
 	if err := h.fits(req); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seq := req.GetSeq()
 	if seq <= h.seq { // 0 means "the next"; a snapshot's lower seq is never taken back: the table only moves forward
@@ -463,7 +476,13 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 	for _, id := range req.GetResolvedIds() {
 		delete(h.items, id)
 	}
+	fresh := false
+	pushOn := h.push.Load() != nil
 	for _, it := range req.GetUpserts() {
+		if pushOn && !fresh {
+			_, had := h.items[it.GetId()]
+			fresh = !had
+		}
 		h.items[it.GetId()] = it
 	}
 	if !h.sameAsPaired(req.GetPairedPeers()) { // the list rarely moves: no map, no scan of the phones
@@ -475,6 +494,9 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			if _, ok := h.paired[c.Peer]; !ok {
 				h.drop(c, p2pv1.PhoneState_PHONE_STATE_REVOKED)
 			}
+		}
+		if ps := h.push.Load(); ps != nil {
+			ps.tokens.keep(h.paired) // an unpaired phone's token goes with it
 		}
 	}
 	reached := uint32(len(h.conns))
@@ -488,7 +510,28 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			}
 		}
 	}
-	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached, Refused: refused}, nil
+	if fresh {
+		wake = h.awayPeers()
+	}
+	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached, Refused: refused}, wake, nil
+}
+
+// awayPeers lists the paired phones with no stream attached. Under the hub's lock.
+func (h *PhoneHub) awayPeers() []string {
+	var away []string
+	for p := range h.paired {
+		on := false
+		for c := range h.conns {
+			if c.Peer == p {
+				on = true
+				break
+			}
+		}
+		if !on {
+			away = append(away, p)
+		}
+	}
+	return away
 }
 
 // fits refuses an update whose delta frame, or whose whole table after it, would not fit one
@@ -674,8 +717,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 // The only decoding of an answer is a scan for its item id and answer id: the bytes the
 // app gets are the bytes the phone sent.
 func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
-	var answer []byte
-	var detail []byte
+	var answer, detail, push []byte
 	for b := frame; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
@@ -699,7 +741,13 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 			detail = v
 		case 5:
 			answer = v
+		case 14:
+			push = v
 		}
+	}
+	if push != nil {
+		h.pushToken(c, push)
+		return
 	}
 	now := h.now()
 	h.mu.Lock()
@@ -1082,6 +1130,21 @@ type PhoneLink struct {
 	off  bool // p2p.phone.enabled is off: every method answers phone_link_disabled
 	// agents is p2p.phone.agents: the agents table and the status value are carried.
 	agents bool
+	// push is the sender of p2p.phone.push, nil when it is off; dir is where each hub keeps its tokens.
+	push *PushSender
+	dir  string
+}
+
+// WithPush turns the push to away phones on (p2p.phone.push): tokens are kept in dir, one file per
+// network, for the hubs there are and the ones Follow makes.
+func (s *PhoneLink) WithPush(p *PushSender, dir string) *PhoneLink {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.push, s.dir = p, dir
+	for id, h := range *s.hubs.Load() {
+		h.SetPush(p, filepath.Join(dir, id+pushStoreSuffix))
+	}
+	return s
 }
 
 // WithAgents sets whether PublishAgents and PublishStatus are served (p2p.phone.agents) and
@@ -1126,6 +1189,9 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 		h := old[nd.n.ID]
 		if h == nil {
 			h = NewPhoneHub(nd.n.ID, nd.Self().ID.String())
+			if s.push != nil {
+				h.SetPush(s.push, filepath.Join(s.dir, nd.n.ID+pushStoreSuffix))
+			}
 		} else {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}

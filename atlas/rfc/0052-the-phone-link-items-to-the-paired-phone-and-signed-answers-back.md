@@ -552,6 +552,26 @@ its own setting off. Order is the order of dependence.
    the table of numbers with device and date; the limits (10 minutes, 64 MiB, 2 minutes) are
    replaced by what is measured.
 
+10. **A generic push to the paired phone that is away (owner, 2026-12-14; off by default).** The
+    owner's smaller first step toward a phone that learns of a waiting ask when the app is closed:
+    the Mac's gateway sends the push itself, with no bootstrap in between. RFC 0048 (the wake through
+    the bootstrap, so that a gateway that is down or asleep can still wake the phone) stays the later
+    design; this step does not replace it and keeps nothing it would have to undo. The phone sends
+    `PhonePushToken` (`PhoneFrame` field 14: token 1 to 100 bytes, environment `production` or
+    `development`, anything else refused) after its hello. The gateway keeps it per paired phone
+    peer id in `<p2p.dir>/<network>.phone-push.json` (0600), replaces it on each send, drops it when
+    the phone is unpaired or APNs answers 410 or `BadDeviceToken`, and never logs it. When an item
+    new to the table is published and a paired phone has no stream, one APNs alert goes to it: the
+    text `Ahto: a question is waiting`, default sound, `interruption-level` `time-sensitive`,
+    `apns-push-type: alert`, priority 10, collapse id `ahto-ask`; no item text, id or name. At most one a
+    minute per phone; a bounded queue of 64 sends it off the publish path (a full queue drops and
+    counts). Auth is a P-256 JWT (kid, iss, iat) made again every 50 minutes, over HTTP/2 to
+    `api.push.apple.com` (`api.sandbox.push.apple.com` for `development`). Settings:
+    `p2p.phone.push.{enabled,key_file,key_id,team_id,topic}`; a missing field or an unreadable key
+    logs one error with the path and leaves the push off. Not built: an encrypted payload through a
+    Notification Service Extension, Local Push Connectivity, and RFC 0048. Not proven live: a real
+    send needs the owner's key on the Mac.
+
 What stays off everywhere: `p2p.phone.enabled`, and the relay settings of RFC 0051.
 
 Not built here, named so nobody assumes them: the wake push (RFC 0048); the phone app; the
@@ -1114,3 +1134,6 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   device list and signature, so a hub that forwards one from a just-revoked member gives it no power.
   Tests: `TestPhoneAdmitRevokeWithinTTL` (the same policy: held until the TTL, then refused; a new
   policy: refused at once) and `TestPhoneStreamRevokedMemberStops`.
+- 2026-12-14: step 10 built (PR `feat/phone-push`): the generic push above. The sender is the standard
+  library only (crypto/ecdsa, net/http over HTTP/2, a minimal JWT). Tests use an in-process HTTP/2 TLS
+  server in place of APNs and a key made in memory.

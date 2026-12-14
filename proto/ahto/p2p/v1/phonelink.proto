@@ -545,7 +545,19 @@ message PhoneFrame {
     // Fields 9 to 12 are for the shared terminals (RFC 0052, step 9).
     // The status value, gateway to phone: on connect and on every change.
     StatusUpdate status = 13;
+    // The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
+    PhonePushToken push_token = 14;
   }
+}
+
+// PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
+// id and, when an item is published while that phone is not connected, sends one generic alert
+// to it (p2p.phone.push). A new one replaces the old. It is never logged or sent to the app.
+message PhonePushToken {
+  // The device token, 1 to 100 bytes.
+  bytes token = 1;
+  // "production" or "development": which APNs host the token belongs to. Anything else is refused.
+  string environment = 2;
 }
 
 // PhoneDetailGet asks for the detail of an item.

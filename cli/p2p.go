@@ -59,11 +59,24 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 		}
 	})
 	var once sync.Once
+	var pushSender *p2p.PushSender
 	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
-		r.srv.WithPhone(p2p.NewPhoneLink(r.srv.Nodes()).WithAgents(cfg.P2P.Phone.Agents))
+		pl := p2p.NewPhoneLink(r.srv.Nodes()).WithAgents(cfg.P2P.Phone.Agents)
+		if cfg.P2P.Phone.Push.Enabled { // RFC 0052, step 10: a bad setting leaves the push off and the link on
+			if ps, err := p2p.NewPushSender(cfg.P2P); err != nil {
+				log.Error().Err(err).Msg("p2p: phone push stays off")
+			} else {
+				pl.WithPush(ps, cfg.P2P.Dir)
+				pushSender = ps
+			}
+		}
+		r.srv.WithPhone(pl)
 	}
 	return r.m, r.srv, func() {
 		once.Do(func() {
+			if pushSender != nil {
+				defer pushSender.Close()
+			}
 			signal.Stop(hup)
 			cancel()
 			<-done

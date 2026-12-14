@@ -35,6 +35,7 @@ const (
 	tagDetail = 3<<3 | 2
 	tagAnswer = 5<<3 | 2
 	tagPing   = 7<<3 | 2
+	tagPush   = 14<<3 | 2 // the phone's APNs token (RFC 0052, step 10)
 )
 
 // Variables so a test can shorten them.
@@ -193,6 +194,11 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		case tagAnswer:
 			if !answers.allowOne(now) {
 				_ = st.Reset() // a flood
+				return
+			}
+		case tagPush:
+			if n > phoneMaxSmall || !details.allowOne(now) {
+				_ = st.Reset()
 				return
 			}
 		case tagDetail:
