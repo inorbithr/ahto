@@ -42,7 +42,7 @@ import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBa
 import { FeedsBanner, StatusMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText } from "../format.ts";
-import { type At } from "./workbench.tsx";
+import { type At } from "./shell.tsx";
 
 const DAY = 86_400_000;
 const go = (href: string) => () => {
