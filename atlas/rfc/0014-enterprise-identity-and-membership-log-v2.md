@@ -4342,3 +4342,39 @@ the same fail-closed rule as grants.
 - Q8. A legal review of the claim that an id with no mapping is not personal data, and of
   the mapping in N8, before the build merges.
 - Q9. Does erase also revoke the person, or are they two actions (recommended: two).
+
+## Ordering and checking the log against lying writers (proposed 2026-12-14)
+
+Design only. No code until the owner approves. The reasoning, the code read (origin/main 6eec19da, 2026-12-14) and the costs are in Study 0107.
+
+### Asked
+
+The log is checked by every node and ordered by the voters of the authority group. Raft tolerates a writer that crashes, not one that lies. Five gaps: G1 censorship and delay, G2 a forked log, G3 the order of expire, cancel and used entries, G4 a hacked gateway doing a local destructive action, G5 k compromised holders.
+
+### What the code shows
+
+- A writer cannot forge an entry: every entry is signed by an admin key and every voter checks it (`src/p2p/snapshot.go:696`, `:1421`). It can drop or hold entries, order entries that raced, and show two voters two branches (with n = 2f + 1 voters, two majorities share one voter; if it is the liar, both branches commit).
+- The writer already signs a head: the lease answer (`src/p2p/authority/lease.go:325`). It goes to one asking voter and is never compared with another voter's. There is no gossip of heads for the v2 log.
+- The writer set is fixed by the epoch certificate and nothing builds a certificate with another key list (`src/p2p/epoch.go:144`, `src/p2p/authority/cosign.go:83`).
+- No delay or veto exists in code, and the per-requester cap is in RFC 0050 only (`src/p2p/quorum.go:61` caps requests in all).
+- `RemoveRepository` and `FunctionService.Remove` delete data at once (`src/crawl/identity.go:322`, `src/function/service.go:656`); the node's audit journal is local and unsigned (`src/identity/journal.go:34`).
+
+### Decisions proposed
+
+| Gap | Fix | Cost | Changes RFC 0050 step 2 kinds? |
+|---|---|---|---|
+| G1 | A draft goes to every voter, a follower forwards to the leader, the leader returns a signed receipt (a proof of censorship if the entry is not at the promised index), every voter that holds a draft which applies alerts holders after 20 s and may mute the leader's heartbeats for a back-off through the layer's gate; later, a guardian request that changes the writer set | n frames and one signature per write; one timer per pending draft; no cost per call | No. The writer-set request is a later quorum kind |
+| G2 | Voters exchange their last lease answer on a `heads` stream; compare with `HeadAt`, verify the signature only on a mismatch; on proof the node drops its lease, ignores `serve_last_verified`, stops marked actions and alerts | 2 frames per voter pair per 5 s; no signature check and no allocation on the happy path; none on `authorize` | No |
+| G3 | One act-after window D after a used entry: a cancel, a holder-set change or a revoke of a counted approver's credential within D voids the use; approve and approve is order-free; approve and cancel or expire fails closed; used and used is single use | one comparison in apply; the executor waits D once per destructive action | No new kind or field. Two apply rules inside step 2's kinds; cheapest to include in step 2 |
+| G4 | One tombstone helper (rename, restore), a purge only with a matching used entry, the node's journal head and its count of marked actions signed and sent on the heads stream, an alert when actions exceed used entries | one rename in place of a recursive delete; disk held for the window; 40 bytes per round | No |
+| G5 | Class W window (15 minutes floor), a notice to every holder when an approval or a use lands, per-requester caps written once, an alert on a holder's approval rate | n audit events and phone items per approval | No |
+
+The window D is a constant per class (D: 60 s; W: 15 minutes; floor 30 s, a lease round plus a heads round) taken from the method table, so no request field is added.
+
+### What stays unsolved
+
+G1: a leader that is the only voter reached, or a majority of colluding voters; the guardians' path is the cure. G2: detection, not prevention; a partition that outlasts the lease finds the fork on meeting. G3: a leader that withholds a cancel for the whole window. G4: a root attacker rewrites the journal, counts and trash together; only an off-box copy helps. G5: k holders really compromised and not vetoed in time.
+
+### Order
+
+G2 first, after a TLA+ run of a leader that signs two heads; G3 into step 2's apply rules while step 2 is open; G4's tombstone helper and journal head; G1's receipt, forward and mute, then the writer-set request; G5's notice and rate alert.

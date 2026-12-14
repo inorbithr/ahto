@@ -44,8 +44,8 @@ pub struct GetInfoResponse {
     #[prost(string, tag="6")]
     pub started_at: ::prost::alloc::string::String,
     /// The commit and the commit time the binary was built from, when the build stamped
-    /// them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
-    /// leave them out, and the version then carries the commit.
+    /// them (go build in a git checkout, or scripts/build.sh). Empty otherwise: go run leaves
+    /// them out, and the version then carries the commit.
     #[prost(string, tag="7")]
     pub commit: ::prost::alloc::string::String,
     /// The time of the commit the binary was built from, as RFC 3339; empty when the build
@@ -130,6 +130,30 @@ pub struct GetInfoResponse {
     /// a restart between the tries could apply the write twice. False when the field is absent.
     #[prost(bool, tag="24")]
     pub keeps_request_record: bool,
+    /// The channel the build was made for: "stable", "edge", or "source" for a build from
+    /// source (RFC 0054). Compile-time data; the same as the channel entry of `ahto version -o json`.
+    #[prost(string, tag="25")]
+    pub channel: ::prost::alloc::string::String,
+    /// How the binary was installed, best effort from its path and the build: "script",
+    /// "homebrew", "apt", "container", "source" or "manual".
+    #[prost(string, tag="26")]
+    pub installed_by: ::prost::alloc::string::String,
+    /// Who built the binary: "ci" or "local".
+    #[prost(string, tag="27")]
+    pub build_origin: ::prost::alloc::string::String,
+    /// The Developer ID Team ID the binary is signed with, or "none".
+    #[prost(string, tag="28")]
+    pub signer: ::prost::alloc::string::String,
+    /// One integer, raised when behavior a client such as Term can see changes. A client names the
+    /// lowest and the highest level it was written for: below the lowest it asks the person to
+    /// update ahto; above the highest it runs and uses only the capabilities it knows. 0 from a
+    /// gateway that is older than the field.
+    #[prost(int32, tag="29")]
+    pub api_level: i32,
+    /// The optional things this build does, sorted ("upgrade", "version-fields"). A client
+    /// enables only what it finds here and ignores a name it does not know.
+    #[prost(string, repeated, tag="30")]
+    pub capabilities: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// BuildHealth is what one kind of background build (a search index, a code index, a
 /// warm-up) has done since the process started. It carries no error text, path or size.
