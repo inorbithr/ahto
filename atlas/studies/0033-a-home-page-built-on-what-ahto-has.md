@@ -195,3 +195,32 @@ A 30 s cold load (the issue's report; the demo showed 19 s at worst), and whethe
 ### Scope of these numbers
 
 These numbers are from the public demo, 7 large repositories. A lake with dozens of repositories was not measured. There, reads that ran side by side now run three at a time (`REPOS_AT_ONCE = 3`), so the time to a full board may grow with the repository count. Measuring that and revisiting the cap is issue #1370.
+
+## Follow-up (2026-12-14): the cap of three, measured on a lake of 23 repositories (#1370)
+
+### What was measured
+
+The time from navigation to the last Home card the lake reads fill, on a scratch gateway (`ahto serve`, `--no-ui`, `GOMEMLIMIT=2GiB`, `query_memory` 2GB, `search_memory` 512MiB) over 23 public repositories (about 2.5 GB on disk, 100 MB of lake data in the Home totals: 39,120 changes, 8,779 files), on a 14-core Mac with 48 GB. Chrome driven by Playwright, a new browser context and the HTTP cache off for every run, the built app served by `vite preview` and proxied to the gateway.
+
+The "board complete" marker: `#home-board` is on the page and holds no `aria-busy` element. The `early` board holds `LakeLoading` (`role="status"`, `aria-busy="true"`), which leaves when `homeGate` turns to `board`, that is when `readLake` has resolved for every repository. The cards fed by other reads (Findings, Known exploited) have their own loading text and are not part of the marker.
+
+Variants: `REPOS_AT_ONCE` = 3 (main), 6, 12 and 999 (more than the repository count: every repository at once, the state before #1367). Cold is a freshly started gateway, warm is the same gateway after the cold run; 3 runs each. The operating system's file cache was not dropped (that needs root), so "cold" is cold in the gateway's own caches only.
+
+### Results (milliseconds to the board, runs in order)
+
+| Cap | Cold | Cold median | Warm | Warm median | Peak requests in flight |
+|---|---|---|---|---|---|
+| 3 | 1229, 1606, 1613 | 1606 | 269, 230, 214 | 230 | 15 to 16 |
+| 6 | 1322, 1940, 1287 | 1322 | 183, 290, 208 | 208 | 30 to 33 |
+| 12 | 1491, 1760, 1338 | 1491 | 215, 212, 264 | 215 | 60 to 63 |
+| 999 (before #1367) | 1338, 1595, 1364 | 1364 | 207, 191, 216 | 207 | 113 to 116 |
+
+Every load made 160 `/api` requests. During the cold run the gateway used 450 to 750 % CPU on average (peak 860 %, about 8.6 of 14 cores) and 1.0 to 1.1 GB resident, the same for every cap.
+
+### Result
+
+The cap does not change the time to the full board on this lake. The medians differ by less than the spread of the runs (cold 1.3 to 1.6 s, warm 0.2 s), and no cap is better in both modes. Peak concurrency scales with the cap (about 5 requests per repository in flight, so 3 gives 15 and 999 gives 115) and the gateway's CPU use is the same, so the reads here are limited by the gateway's CPU and cost a few milliseconds each, not by waiting. Nothing justifies a higher constant, a cap scaled by count or loading only the cards in view, so `REPOS_AT_ONCE = 3` stays.
+
+### Not proven
+
+These 23 repositories are small (39,120 changes together), so a cold read here takes milliseconds, not the 10 to 18 s of the demo's large repositories. The question left open is a lake with many repositories that are each slow to read cold, where waiting rather than CPU could dominate and a cap of three could cost time. The demo's numbers above (7 large repositories) are the only slow-read measurement; a lake of 20 or more large repositories was not measured, and neither was a slow link or a cold operating-system file cache.
