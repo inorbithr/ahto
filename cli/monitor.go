@@ -1,0 +1,231 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	ucli "github.com/urfave/cli/v3"
+
+	monitorv1 "github.com/inorbithr/ahto/sdk/go/ahto/monitor/v1"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/monitor"
+	"github.com/inorbithr/ahto/src/records"
+	"github.com/inorbithr/ahto/src/settings"
+)
+
+// monitorService is the monitor service over the settings service, which saves the monitors
+// added through it (monitor.Store). Only `ahto serve` starts its loop (gateway).
+func monitorService(ctx context.Context, _ *ucli.Command, cfg Settings, set *settings.Server, m *member) (*monitor.Service, error) {
+	return monitor.New(ctx, monitor.Options{
+		Settings: cfg.Monitors,
+		Dir:      cfg.Monitors.Dir,
+		Store:    set,
+		Public:   cfg.Public,
+		Admin:    adminOf(m),
+	})
+}
+
+// withMonitors calls fn with the monitor service of the running gateway: the monitors run
+// there, so the command never opens anything itself.
+func withMonitors(ctx context.Context, cmd *ucli.Command, fn func(context.Context, monitorv1.MonitorServiceClient) error) error {
+	cfg, _ := config.FromContext[Settings](ctx)
+	return plain(callGateway(ctx, cfg, gatewayTarget(cfg, cmd), true, "", monitorv1.NewMonitorServiceClient, fn))
+}
+
+// MonitorCommand returns the "monitor" command: the checks the gateway runs, their state
+// and history (atlas/rfc/0057), the same data as the MonitorService and the MCP tools.
+func MonitorCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:        "monitor",
+		Usage:       "list, add and remove the checks the gateway runs, and read their history",
+		Description: "A monitor checks an HTTP URL or a TCP host:port on a timer and says up or down. It is down after fail_after misses in a row and up again after one pass. The gateway runs the checks, so a running `ahto serve` is needed, at --listen or protocol.listen.",
+		Category:    "Gateway",
+		Flags:       []ucli.Flag{gatewayFlag("host:port of the running gateway")},
+		Commands:    []*ucli.Command{monitorList(), monitorAdd(), monitorRemove(), monitorRuns(), monitorSeries(), monitorSummary()},
+	}
+}
+
+func healthName(h monitorv1.Health) string {
+	return strings.ToLower(strings.TrimPrefix(h.String(), "HEALTH_"))
+}
+
+func monitorList() *ucli.Command {
+	return &ucli.Command{
+		Name: "list", Usage: "list the monitors with their health", Flags: []ucli.Flag{outputFlag()},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				all := &monitorv1.ListMonitorsResponse{}
+				req := &monitorv1.ListMonitorsRequest{PageSize: maxPage}
+				err := pages(func(tok string) (string, error) {
+					req.PageToken = tok
+					out, err := c.ListMonitors(ctx, req)
+					all.Monitors, all.TotalSize = append(all.Monitors, out.GetMonitors()...), out.GetTotalSize()
+					return out.GetNextPageToken(), err
+				})
+				if err != nil {
+					return err
+				}
+				t := newTable(len(all.GetMonitors()), "NAME", "HEALTH", "KIND", "EVERY", "LAST RUN", "TARGET")
+				for _, m := range all.GetMonitors() {
+					last := "-"
+					if m.GetLastRunAt() != nil {
+						last = m.GetLastRunAt().AsTime().Local().Format(time.TimeOnly)
+					}
+					t.Add(m.GetName(), healthName(m.GetHealth()), strings.ToLower(strings.TrimPrefix(m.GetKind().String(), "MONITOR_KIND_")),
+						(time.Duration(m.GetIntervalSecs()) * time.Second).String(), last, records.Dash(m.GetTarget()))
+				}
+				return printProto(cmd, all.GetMonitors(), all, t)
+			})
+		},
+	}
+}
+
+func monitorAdd() *ucli.Command {
+	return &ucli.Command{
+		Name: "add", Usage: "add a monitor", ArgsUsage: "<name> <url or host:port>",
+		Description: "A target that starts with http:// or https:// is an HTTP check, anything else a TCP check. The interval is at least 30 seconds. A loopback, private or link-local address needs --private and the setting monitors.allow_private.",
+		Flags: []ucli.Flag{
+			&ucli.IntFlag{Name: "interval", Usage: "seconds between checks, 30 to 86400", Value: 60},
+			&ucli.IntFlag{Name: "timeout-ms", Usage: "give up after this many milliseconds; 0 is 5000"},
+			&ucli.IntFlag{Name: "expect-status", Usage: "http: the status that passes; 0 is any 2xx"},
+			&ucli.IntFlag{Name: "max-ms", Usage: "a pass slower than this fails; 0 is no ceiling"},
+			&ucli.IntFlag{Name: "fail-after", Usage: "misses in a row before down, 1 to 5; 0 is 2"},
+			&ucli.BoolFlag{Name: "private", Usage: "the target may be a loopback, private or link-local address"},
+			&ucli.StringSliceFlag{Name: "tag", Usage: "key=value; repeat for more"},
+			outputFlag(),
+		},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 2 {
+				return fmt.Errorf("monitor add takes a name and a target")
+			}
+			target := cmd.Args().Get(1)
+			kind := monitorv1.MonitorKind_MONITOR_KIND_TCP
+			if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+				kind = monitorv1.MonitorKind_MONITOR_KIND_HTTP
+			}
+			tags := map[string]string{}
+			for _, kv := range cmd.StringSlice("tag") {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok {
+					return fmt.Errorf("--tag %q is not key=value", kv)
+				}
+				tags[k] = v
+			}
+			m := &monitorv1.Monitor{
+				Name: cmd.Args().First(), Kind: kind, Target: target, IntervalSecs: uint32(cmd.Int("interval")),
+				TimeoutMs: uint32(cmd.Int("timeout-ms")), ExpectStatus: uint32(cmd.Int("expect-status")), MaxMs: uint32(cmd.Int("max-ms")),
+				FailAfter: uint32(cmd.Int("fail-after")), Private: cmd.Bool("private"), Tags: tags,
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.AddMonitor(ctx, &monitorv1.AddMonitorRequest{Monitor: m})
+				if err != nil {
+					return err
+				}
+				t := newTable(2, "ID", "NAME", "HEALTH")
+				t.Add(out.GetMonitor().GetId(), out.GetMonitor().GetName(), healthName(out.GetMonitor().GetHealth()))
+				return printProto(cmd, []*monitorv1.Monitor{out.GetMonitor()}, out, t)
+			})
+		},
+	}
+}
+
+func monitorRemove() *ucli.Command {
+	return &ucli.Command{
+		Name: "remove", Usage: "remove a monitor and its history", ArgsUsage: "<id or name>", Flags: []ucli.Flag{outputFlag()},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 1 {
+				return fmt.Errorf("monitor remove takes an id or a name")
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.RemoveMonitor(ctx, &monitorv1.RemoveMonitorRequest{Id: cmd.Args().First()})
+				if err != nil {
+					return err
+				}
+				t := newTable(1, "REMOVED")
+				t.Add(cmd.Args().First())
+				return printProto(cmd, []*monitorv1.RemoveMonitorResponse{out}, out, t)
+			})
+		},
+	}
+}
+
+func monitorRuns() *ucli.Command {
+	return &ucli.Command{
+		Name: "runs", Usage: "list the runs of a monitor, newest first", ArgsUsage: "<id or name>",
+		Flags: []ucli.Flag{&ucli.IntFlag{Name: "limit", Usage: "the newest this many runs", Value: 50}, outputFlag()},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 1 {
+				return fmt.Errorf("monitor runs takes an id or a name")
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.ListRuns(ctx, &monitorv1.ListRunsRequest{Id: cmd.Args().First(), PageSize: int32(cmd.Int("limit"))})
+				if err != nil {
+					return err
+				}
+				t := newTable(len(out.GetRuns()), "AT", "OK", "MS", "STATUS", "ERROR")
+				for _, r := range out.GetRuns() {
+					t.Add(r.GetAt().AsTime().Local().Format(time.DateTime), strconv.FormatBool(r.GetOk()), strconv.Itoa(int(r.GetLatencyMs())),
+						records.Dash(strconv.Itoa(int(r.GetStatusClass()))), strings.ToLower(strings.TrimPrefix(r.GetErrorClass().String(), "ERROR_CLASS_")))
+				}
+				return printProto(cmd, out.GetRuns(), out, t)
+			})
+		},
+	}
+}
+
+func monitorSeries() *ucli.Command {
+	return &ucli.Command{
+		Name: "series", Usage: "the runs of a monitor in equal buckets", ArgsUsage: "<id or name>",
+		Flags: []ucli.Flag{
+			&ucli.IntFlag{Name: "window", Usage: "seconds to read, ending now; 0 is 86400"},
+			&ucli.IntFlag{Name: "buckets", Usage: "number of buckets, 1 to 500; 0 is 96"}, outputFlag(),
+		},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 1 {
+				return fmt.Errorf("monitor series takes an id or a name")
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.GetSeries(ctx, &monitorv1.GetSeriesRequest{Id: cmd.Args().First(), WindowSecs: uint32(cmd.Int("window")), Buckets: uint32(cmd.Int("buckets"))})
+				if err != nil {
+					return err
+				}
+				t := newTable(len(out.GetBuckets()), "START", "RUNS", "PASSES", "P50", "P95")
+				for _, b := range out.GetBuckets() {
+					t.Add(b.GetStart().AsTime().Local().Format(time.DateTime), strconv.Itoa(int(b.GetRuns())), strconv.Itoa(int(b.GetPasses())),
+						strconv.Itoa(int(b.GetP50Ms())), strconv.Itoa(int(b.GetP95Ms())))
+				}
+				return printProto(cmd, out.GetBuckets(), out, t)
+			})
+		},
+	}
+}
+
+func monitorSummary() *ucli.Command {
+	return &ucli.Command{
+		Name: "summary", Usage: "uptime and latency of a monitor over 24 hours, 7 days and 14 days", ArgsUsage: "<id or name>",
+		Flags: []ucli.Flag{outputFlag()},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 1 {
+				return fmt.Errorf("monitor summary takes an id or a name")
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.GetSummary(ctx, &monitorv1.GetSummaryRequest{Id: cmd.Args().First()})
+				if err != nil {
+					return err
+				}
+				t := newTable(len(out.GetWindows()), "WINDOW", "RUNS", "UPTIME", "P50", "P95")
+				for _, w := range out.GetWindows() {
+					up := "-"
+					if w.GetRuns() > 0 {
+						up = strconv.FormatFloat(w.GetUptime()*100, 'f', 2, 64) + "%"
+					}
+					t.Add((time.Duration(w.GetSeconds()) * time.Second).String(), strconv.Itoa(int(w.GetRuns())), up, strconv.Itoa(int(w.GetP50Ms())), strconv.Itoa(int(w.GetP95Ms())))
+				}
+				return printProto(cmd, out.GetWindows(), out, t)
+			})
+		},
+	}
+}

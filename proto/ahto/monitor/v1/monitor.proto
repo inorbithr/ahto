@@ -1,0 +1,255 @@
+syntax = "proto3";
+
+// The monitor service: checks kept as data, run by the gateway, with up and down history
+// (atlas/rfc/0057-monitors-checks-as-data-run-on-the-gateway-kept-as-a-rolling-series.md).
+//
+// A monitor is a small record: what to check (an HTTP URL or a TCP host and port) and how
+// often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
+// as an 8-byte sample in a fixed-size file per monitor (14 days), and says up or down. A
+// monitor is down after fail_after misses in a row and up again after one pass. A run keeps
+// the time, pass or fail, latency, the HTTP status class and an error class; never a body,
+// a header, an error text or an address. Definitions live in the saved settings file
+// (monitors.items). A public gateway refuses AddMonitor and RemoveMonitor and shows a
+// target only to an admin.
+package ahto.monitor.v1;
+
+import "ahto/options/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/monitor/v1;monitorv1";
+
+// MonitorService lists, adds and removes monitors and reads their runs.
+service MonitorService {
+  // Lists the monitors with their health and the time of the last and the next run, in
+  // the order they were added. Paged with page_size and page_token.
+  rpc ListMonitors(ListMonitorsRequest) returns (ListMonitorsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/monitors"};
+  }
+  // Gets one monitor by id or by name. Errors: NOT_FOUND.
+  rpc GetMonitor(GetMonitorRequest) returns (GetMonitorResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/monitors/{id}"};
+  }
+  // Adds a monitor and starts its runs within one interval. The definition is saved in the
+  // saved settings file, so it survives a restart. Errors: INVALID_ARGUMENT for a bad
+  // field, an interval under 30 seconds, a target with a user, a query or a fragment, or
+  // an address that is loopback, private or link-local while private is off;
+  // FAILED_PRECONDITION when monitors.max is reached, when private is set but
+  // monitors.allow_private is off, and when settings cannot be saved (public mode, no saved
+  // settings file); ALREADY_EXISTS for a name in use.
+  rpc AddMonitor(AddMonitorRequest) returns (AddMonitorResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      post: "/v1/monitors"
+      body: "*"
+    };
+  }
+  // Removes a monitor by id or name, stops its runs and deletes its history file. Errors:
+  // NOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there).
+  rpc RemoveMonitor(RemoveMonitorRequest) returns (RemoveMonitorResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (google.api.http) = {
+      delete: "/v1/monitors/{id}"
+    };
+  }
+  // Lists the runs of a monitor, newest first. Paged with page_size and page_token.
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/monitors/{id}/runs"};
+  }
+  // Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and
+  // failures by error class. At most 500 buckets.
+  rpc GetSeries(GetSeriesRequest) returns (GetSeriesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/monitors/{id}/series"};
+  }
+  // Gets the uptime of a monitor over 24 hours, 7 days and 14 days, its latency
+  // percentiles and the time of its last failure.
+  rpc GetSummary(GetSummaryRequest) returns (GetSummaryResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/monitors/{id}/summary"};
+  }
+}
+
+// The kind of check.
+enum MonitorKind {
+  MONITOR_KIND_UNSPECIFIED = 0;
+  // A GET of a URL; the body is dropped.
+  MONITOR_KIND_HTTP = 1;
+  // A connect to host:port, closed at once.
+  MONITOR_KIND_TCP = 2;
+}
+
+// What a monitor says about its target now.
+enum Health {
+  HEALTH_UNSPECIFIED = 0;
+  HEALTH_UP = 1;
+  // fail_after misses in a row.
+  HEALTH_DOWN = 2;
+  // No run yet, or fewer misses than fail_after since the start.
+  HEALTH_UNKNOWN = 3;
+  HEALTH_PAUSED = 4;
+}
+
+// Why a run failed; unspecified for a pass. Never the error text.
+enum ErrorClass {
+  ERROR_CLASS_UNSPECIFIED = 0;
+  ERROR_CLASS_DNS = 1;
+  ERROR_CLASS_REFUSED = 2;
+  ERROR_CLASS_TIMEOUT = 3;
+  ERROR_CLASS_TLS = 4;
+  // The HTTP status was not the expected one.
+  ERROR_CLASS_STATUS = 5;
+  // Slower than max_ms.
+  ERROR_CLASS_SLOW = 6;
+  // The address is loopback, private or link-local and the monitor may not reach it.
+  ERROR_CLASS_BLOCKED_ADDRESS = 7;
+  ERROR_CLASS_OTHER = 8;
+}
+
+// Monitor is one check and what it says now.
+message Monitor {
+  // A ulid, set on add.
+  string id = 1;
+  // At most 64 characters, unique.
+  string name = 2;
+  MonitorKind kind = 3;
+  // http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
+  // may not read settings on a public gateway.
+  string target = 4;
+  // 30 to 86400.
+  uint32 interval_secs = 5;
+  // 100 to 30000, at most the interval. 0 means 5000.
+  uint32 timeout_ms = 6;
+  // http only: the expected status; 0 means any 2xx.
+  uint32 expect_status = 7;
+  // A pass slower than this fails; 0 means no ceiling.
+  uint32 max_ms = 8;
+  // Misses in a row before down, 1 to 5. 0 means 2.
+  uint32 fail_after = 9;
+  // The target may be a loopback, private or link-local address. Honoured only while the
+  // setting monitors.allow_private is on.
+  bool private = 10;
+  bool paused = 11;
+  // At most 10.
+  map<string, string> tags = 12;
+  Health health = 13;
+  google.protobuf.Timestamp last_run_at = 14;
+  google.protobuf.Timestamp next_run_at = 15;
+  // Whether RemoveMonitor can remove it: false for one a config file defines.
+  bool removable = 16;
+}
+
+// Run is one check result.
+message Run {
+  google.protobuf.Timestamp at = 1;
+  bool ok = 2;
+  // Saturates at 65535.
+  uint32 latency_ms = 3;
+  // The class of the HTTP status as a hundred (200, 300, 400, 500), 0 when there was none.
+  uint32 status_class = 4;
+  ErrorClass error_class = 5;
+}
+
+// Bucket is the runs of one slice of time.
+message Bucket {
+  google.protobuf.Timestamp start = 1;
+  uint32 runs = 2;
+  uint32 passes = 3;
+  uint32 p50_ms = 4;
+  uint32 p95_ms = 5;
+  // Failures by error class name.
+  map<string, uint32> failures = 6;
+}
+
+// Window is the uptime over one span.
+message Window {
+  uint32 seconds = 1;
+  uint32 runs = 2;
+  uint32 passes = 3;
+  // passes over runs, 0 when there were no runs.
+  double uptime = 4;
+  uint32 p50_ms = 5;
+  uint32 p95_ms = 6;
+}
+
+message ListMonitorsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListMonitorsResponse {
+  repeated Monitor monitors = 1;
+  string next_page_token = 2;
+  int32 total_size = 3;
+}
+
+message GetMonitorRequest {
+  // The id, or the name.
+  string id = 1;
+}
+
+message GetMonitorResponse {
+  Monitor monitor = 1;
+}
+
+message AddMonitorRequest {
+  // The id is ignored: the gateway makes one.
+  Monitor monitor = 1;
+}
+
+message AddMonitorResponse {
+  Monitor monitor = 1;
+}
+
+message RemoveMonitorRequest {
+  // The id, or the name.
+  string id = 1;
+}
+
+message RemoveMonitorResponse {}
+
+message ListRunsRequest {
+  string id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListRunsResponse {
+  repeated Run runs = 1;
+  string next_page_token = 2;
+  int32 total_size = 3;
+}
+
+message GetSeriesRequest {
+  string id = 1;
+  // The span to read, ending now: 60 to 1209600. 0 means 86400.
+  uint32 window_secs = 2;
+  // The number of buckets, 1 to 500. 0 means 96.
+  uint32 buckets = 3;
+}
+
+message GetSeriesResponse {
+  repeated Bucket buckets = 1;
+  // The width of a bucket.
+  uint32 bucket_secs = 2;
+}
+
+message GetSummaryRequest {
+  string id = 1;
+}
+
+message GetSummaryResponse {
+  Monitor monitor = 1;
+  // 24 hours, 7 days and 14 days, in that order.
+  repeated Window windows = 2;
+  // The time of the last failed run; unset when none is kept.
+  google.protobuf.Timestamp last_failure_at = 3;
+}
