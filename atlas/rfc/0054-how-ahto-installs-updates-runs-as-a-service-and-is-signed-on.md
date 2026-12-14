@@ -579,3 +579,20 @@ Pending the maintainer's review. Nothing here is built.
   checksum until PR 6; a throwaway-key rehearsal of the signing runs in `workflow_dispatch`.
 - 2026-12-13: PR 3 built (draft): `src/buildinfo` is the one place a binary's build data is read; `ahto version -o json` appends `channel`, `installed-by`, `build`, `signer`, `api-level` and `capabilities` after the old seven entries, and `GetInfo` fields 25 to 30 carry them (`buf breaking` passes). The range rule is in `docs/commands.md#ahto-version`. `capabilities` lists only what exists today (`upgrade`, `version-fields`); `service`, `upgrade-channels` and `path-install` are appended by their own PRs. Folded: `base.VCS`, the commit read in `base/update.go` and the cgo read in `cli/version.go` now come from `src/buildinfo`. The service label does not appear yet (PR 5 uses `hr.inorbit.ahto.gateway`, RFC 0055).
 - 2026-12-13: PR 3 review round 2 (supervisor read of #1655). `GetInfo` and `ahto version` read the filesystem once per process (`sync.OnceValue`; `GetInfo` 1.17 us before PR 3 and round 1: 33 us, now 1.32 us). Capabilities are what the running binary registers (`buildinfo.Declare` from package `cli`; the light build does not link it, so it no longer says `upgrade`; `mise run build:light` guards the link). The channel is read from the version string with `upgrade.IsRelease`, so `ahto upgrade` and `channel` cannot disagree, and `scripts/build.sh` no longer stamps it. Container detection adds Podman and Kubernetes and comes after the release check; Windows looks for `ahto.exe`; a dirty build says `-dirty`.
+- 2026-12-13: the `sign` job checks its own statement before upload. After `ahto release sign` it
+  runs `scripts/verify-statement.sh` with the linux-amd64 binary it just built (that binary embeds
+  `vars.AHTO_BUNDLE_KEY`): `ahto upgrade --verify-only --from dist --version <tag>`. A refusal fails
+  the job with a message that the compiled public key and `AHTO_PUBLISH_KEY` are not one pair, so a
+  mismatched pair is found before the release exists, not by the first person to run `ahto upgrade`.
+  The private key file is removed before the check (it needs the public half only). `rehearse-sign`
+  uses the same script for its good case and adds the wrong pair (a build trusting key A, a
+  statement signed with key B, which must be refused with that message). Found while doing it:
+  `scripts/actionlint.sh` hashed whatever `command -v jactionlint` found, which can be the mise
+  shim; it now refuses a shim before hashing and hashes the resolved file
+  (`scripts/actionlint-test.sh`). Not proven live: the `sign` job on a real tag.
+- 2026-12-13: round 2 of the sign job's own check (supervisor audit). `verify-statement.sh` writes
+  everything to stderr and says "not one pair" only for ahto's signature refusal ("is not from a key
+  this ahto trusts", exit 1); any other failure prints ahto's message and "could not run to a
+  verdict" (exit 2). `rehearse-sign` reads stderr alone, expects exit 1 and both texts.
+  `AHTO_PUBLISH_KEY_FILE` is unset before the check. `TestVerifyOnlyWrongKey` (cli) proves the real
+  `runUpgrade --verify-only` returns that refusal for a release signed with key A and trusted key B.
