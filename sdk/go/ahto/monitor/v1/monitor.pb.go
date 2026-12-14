@@ -223,7 +223,8 @@ type Monitor struct {
 	// A ulid, set on add.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// At most 64 characters, unique.
-	Name string      `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// HTTP or TCP.
 	Kind MonitorKind `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.monitor.v1.MonitorKind" json:"kind,omitempty"`
 	// http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
 	// may not read settings on a public gateway.
@@ -241,11 +242,15 @@ type Monitor struct {
 	// The target may be a loopback, private or link-local address. Honoured only while the
 	// setting monitors.allow_private is on.
 	Private bool `protobuf:"varint,10,opt,name=private,proto3" json:"private,omitempty"`
-	Paused  bool `protobuf:"varint,11,opt,name=paused,proto3" json:"paused,omitempty"`
+	// Paused monitors keep their history but are not checked.
+	Paused bool `protobuf:"varint,11,opt,name=paused,proto3" json:"paused,omitempty"`
 	// At most 10.
-	Tags      map[string]string      `protobuf:"bytes,12,rep,name=tags,proto3" json:"tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Health    Health                 `protobuf:"varint,13,opt,name=health,proto3,enum=ahto.monitor.v1.Health" json:"health,omitempty"`
+	Tags map[string]string `protobuf:"bytes,12,rep,name=tags,proto3" json:"tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Up, down or unknown, from the last checks. Set by the gateway; ignored on add.
+	Health Health `protobuf:"varint,13,opt,name=health,proto3,enum=ahto.monitor.v1.Health" json:"health,omitempty"`
+	// When it was last checked. Set by the gateway; ignored on add.
 	LastRunAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
+	// When it is next due. Set by the gateway; ignored on add.
 	NextRunAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=next_run_at,json=nextRunAt,proto3" json:"next_run_at,omitempty"`
 	// Whether RemoveMonitor can remove it: false for one a config file defines.
 	Removable     bool `protobuf:"varint,16,opt,name=removable,proto3" json:"removable,omitempty"`
@@ -647,9 +652,11 @@ func (x *Window) GetP95Ms() uint32 {
 }
 
 type ListMonitorsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PageSize      int32                  `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most this many, up to 1000; 0 means 100.
+	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// From the previous response's next_page_token.
+	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1018,10 +1025,13 @@ func (*RemoveMonitorResponse) Descriptor() ([]byte, []int) {
 }
 
 type ListRunsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	PageSize      int32                  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id, or the name.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// At most this many, newest first, up to 1000; 0 means 100.
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// From the previous response's next_page_token.
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1139,7 +1149,8 @@ func (x *ListRunsResponse) GetTotalSize() int32 {
 
 type GetSeriesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The id, or the name.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The span to read, ending now: 60 to 1209600. 0 means 86400.
 	WindowSecs uint32 `protobuf:"varint,2,opt,name=window_secs,json=windowSecs,proto3" json:"window_secs,omitempty"`
 	// The number of buckets, 1 to 500. 0 means 96.
@@ -1253,8 +1264,9 @@ func (x *GetSeriesResponse) GetBucketSecs() uint32 {
 }
 
 type GetSummaryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id, or the name.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

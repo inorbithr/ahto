@@ -120,6 +120,7 @@ message Monitor {
   string id = 1;
   // At most 64 characters, unique.
   string name = 2;
+  // HTTP or TCP.
   MonitorKind kind = 3;
   // http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
   // may not read settings on a public gateway.
@@ -137,11 +138,15 @@ message Monitor {
   // The target may be a loopback, private or link-local address. Honoured only while the
   // setting monitors.allow_private is on.
   bool private = 10;
+  // Paused monitors keep their history but are not checked.
   bool paused = 11;
   // At most 10.
   map<string, string> tags = 12;
+  // Up, down or unknown, from the last checks. Set by the gateway; ignored on add.
   Health health = 13;
+  // When it was last checked. Set by the gateway; ignored on add.
   google.protobuf.Timestamp last_run_at = 14;
+  // When it is next due. Set by the gateway; ignored on add.
   google.protobuf.Timestamp next_run_at = 15;
   // Whether RemoveMonitor can remove it: false for one a config file defines.
   bool removable = 16;
@@ -181,7 +186,9 @@ message Window {
 }
 
 message ListMonitorsRequest {
+  // At most this many, up to 1000; 0 means 100.
   int32 page_size = 1;
+  // From the previous response's next_page_token.
   string page_token = 2;
 }
 
@@ -217,8 +224,11 @@ message RemoveMonitorRequest {
 message RemoveMonitorResponse {}
 
 message ListRunsRequest {
+  // The id, or the name.
   string id = 1;
+  // At most this many, newest first, up to 1000; 0 means 100.
   int32 page_size = 2;
+  // From the previous response's next_page_token.
   string page_token = 3;
 }
 
@@ -229,6 +239,7 @@ message ListRunsResponse {
 }
 
 message GetSeriesRequest {
+  // The id, or the name.
   string id = 1;
   // The span to read, ending now: 60 to 1209600. 0 means 86400.
   uint32 window_secs = 2;
@@ -243,6 +254,7 @@ message GetSeriesResponse {
 }
 
 message GetSummaryRequest {
+  // The id, or the name.
   string id = 1;
 }
 

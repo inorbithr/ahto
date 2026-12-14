@@ -49,6 +49,8 @@ export type Monitor = Message<"ahto.monitor.v1.Monitor"> & {
   name: string;
 
   /**
+   * HTTP or TCP.
+   *
    * @generated from field: ahto.monitor.v1.MonitorKind kind = 3;
    */
   kind: MonitorKind;
@@ -105,6 +107,8 @@ export type Monitor = Message<"ahto.monitor.v1.Monitor"> & {
   private: boolean;
 
   /**
+   * Paused monitors keep their history but are not checked.
+   *
    * @generated from field: bool paused = 11;
    */
   paused: boolean;
@@ -117,16 +121,22 @@ export type Monitor = Message<"ahto.monitor.v1.Monitor"> & {
   tags: { [key: string]: string };
 
   /**
+   * Up, down or unknown, from the last checks. Set by the gateway; ignored on add.
+   *
    * @generated from field: ahto.monitor.v1.Health health = 13;
    */
   health: Health;
 
   /**
+   * When it was last checked. Set by the gateway; ignored on add.
+   *
    * @generated from field: google.protobuf.Timestamp last_run_at = 14;
    */
   lastRunAt?: Timestamp | undefined;
 
   /**
+   * When it is next due. Set by the gateway; ignored on add.
+   *
    * @generated from field: google.protobuf.Timestamp next_run_at = 15;
    */
   nextRunAt?: Timestamp | undefined;
@@ -286,11 +296,15 @@ export const WindowSchema: GenMessage<Window> = /*@__PURE__*/
  */
 export type ListMonitorsRequest = Message<"ahto.monitor.v1.ListMonitorsRequest"> & {
   /**
+   * At most this many, up to 1000; 0 means 100.
+   *
    * @generated from field: int32 page_size = 1;
    */
   pageSize: number;
 
   /**
+   * From the previous response's next_page_token.
+   *
    * @generated from field: string page_token = 2;
    */
   pageToken: string;
@@ -439,16 +453,22 @@ export const RemoveMonitorResponseSchema: GenMessage<RemoveMonitorResponse> = /*
  */
 export type ListRunsRequest = Message<"ahto.monitor.v1.ListRunsRequest"> & {
   /**
+   * The id, or the name.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * At most this many, newest first, up to 1000; 0 means 100.
+   *
    * @generated from field: int32 page_size = 2;
    */
   pageSize: number;
 
   /**
+   * From the previous response's next_page_token.
+   *
    * @generated from field: string page_token = 3;
    */
   pageToken: string;
@@ -493,6 +513,8 @@ export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*
  */
 export type GetSeriesRequest = Message<"ahto.monitor.v1.GetSeriesRequest"> & {
   /**
+   * The id, or the name.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
@@ -548,6 +570,8 @@ export const GetSeriesResponseSchema: GenMessage<GetSeriesResponse> = /*@__PURE_
  */
 export type GetSummaryRequest = Message<"ahto.monitor.v1.GetSummaryRequest"> & {
   /**
+   * The id, or the name.
+   *
    * @generated from field: string id = 1;
    */
   id: string;

@@ -9,6 +9,7 @@ pub struct Monitor {
     /// At most 64 characters, unique.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// HTTP or TCP.
     #[prost(enumeration="MonitorKind", tag="3")]
     pub kind: i32,
     /// http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
@@ -34,15 +35,19 @@ pub struct Monitor {
     /// setting monitors.allow_private is on.
     #[prost(bool, tag="10")]
     pub private: bool,
+    /// Paused monitors keep their history but are not checked.
     #[prost(bool, tag="11")]
     pub paused: bool,
     /// At most 10.
     #[prost(map="string, string", tag="12")]
     pub tags: ::std::collections::HashMap<::prost::alloc::string::String, ::prost::alloc::string::String>,
+    /// Up, down or unknown, from the last checks. Set by the gateway; ignored on add.
     #[prost(enumeration="Health", tag="13")]
     pub health: i32,
+    /// When it was last checked. Set by the gateway; ignored on add.
     #[prost(message, optional, tag="14")]
     pub last_run_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it is next due. Set by the gateway; ignored on add.
     #[prost(message, optional, tag="15")]
     pub next_run_at: ::core::option::Option<::prost_types::Timestamp>,
     /// Whether RemoveMonitor can remove it: false for one a config file defines.
@@ -101,8 +106,10 @@ pub struct Window {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListMonitorsRequest {
+    /// At most this many, up to 1000; 0 means 100.
     #[prost(int32, tag="1")]
     pub page_size: i32,
+    /// From the previous response's next_page_token.
     #[prost(string, tag="2")]
     pub page_token: ::prost::alloc::string::String,
 }
@@ -148,10 +155,13 @@ pub struct RemoveMonitorResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListRunsRequest {
+    /// The id, or the name.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// At most this many, newest first, up to 1000; 0 means 100.
     #[prost(int32, tag="2")]
     pub page_size: i32,
+    /// From the previous response's next_page_token.
     #[prost(string, tag="3")]
     pub page_token: ::prost::alloc::string::String,
 }
@@ -166,6 +176,7 @@ pub struct ListRunsResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetSeriesRequest {
+    /// The id, or the name.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
     /// The span to read, ending now: 60 to 1209600. 0 means 86400.
@@ -185,6 +196,7 @@ pub struct GetSeriesResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetSummaryRequest {
+    /// The id, or the name.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
 }
