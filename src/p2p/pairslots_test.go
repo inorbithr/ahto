@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,5 +236,36 @@ func TestJoinRefusesAForwardedFirstMessage(t *testing.T) {
 	}
 	if rs, _, _ := r.admin.JoinRequests(); len(rs) != 1 {
 		t.Errorf("%d requests, want 1", len(rs))
+	}
+}
+
+// countConn counts the Close calls the pairing table makes.
+type countConn struct {
+	slotConn
+	closes atomic.Int32
+}
+
+func (c *countConn) Close() error { c.closes.Add(1); return nil }
+
+// A pairing connection closes once, whichever of finish (the join exchange, the timers),
+// replacement by a newcomer and the table's close reach it, and however often and concurrently.
+func TestPairingConnClosesOnce(t *testing.T) {
+	p := newPairing("acme")
+	c := &countConn{slotConn: slotConn{id: randomID(t)}}
+	if !p.register(c) {
+		t.Fatal("register refused")
+	}
+	pc := p.lookup(c.id)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(3)
+		go func() { defer wg.Done(); p.finish(pc) }()
+		go func() { defer wg.Done(); p.finish(pc) }()
+		go func() { defer wg.Done(); p.close() }()
+	}
+	wg.Wait()
+	p.finish(pc)
+	if n := c.closes.Load(); n != 1 {
+		t.Fatalf("the connection was closed %d times, want 1", n)
 	}
 }

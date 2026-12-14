@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,10 +46,11 @@ func TestJoinStatusDoesNotHoldLockDuringQuery(t *testing.T) {
 	r := newPairRig(t)
 	r.live(t, iid(1), time.Hour)
 	in, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once // a later query (the last JoinStatus asks again) reaches the handler too
 	r.admin.h.SetStreamHandler(r.admin.pair.join, func(st network.Stream) {
 		defer func() { _ = st.Close() }()
 		_, _ = ReadFrame(st, JoinReadLimit)
-		close(in)
+		once.Do(func() { close(in) })
 		<-release
 		_ = writeStatus(st, 0, []byte{byte(JoinPending)})
 	})
