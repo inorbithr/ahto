@@ -527,6 +527,7 @@ message PushTerminalFrameResponse {
 
 // TerminalFrame is one batch of a shared terminal's output for one request.
 message TerminalFrame {
+  // The shared terminal this frame belongs to, as the app published it.
   string terminal_id = 1;
   // From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
   string request_id = 2;
@@ -536,7 +537,9 @@ message TerminalFrame {
   bytes data = 4;
   // The first frame: the rendered visible screen at cols by rows.
   bool snapshot = 5;
+  // The terminal's width in columns when the frame was taken.
   uint32 cols = 6;
+  // The terminal's height in rows when the frame was taken.
   uint32 rows = 7;
   // Set on the last frame only.
   TerminalEnd end = 8;

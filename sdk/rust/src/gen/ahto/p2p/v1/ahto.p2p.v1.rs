@@ -1211,6 +1211,7 @@ pub struct PushTerminalFrameResponse {
 /// TerminalFrame is one batch of a shared terminal's output for one request.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TerminalFrame {
+    /// The shared terminal this frame belongs to, as the app published it.
     #[prost(string, tag="1")]
     pub terminal_id: ::prost::alloc::string::String,
     /// From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
@@ -1225,8 +1226,10 @@ pub struct TerminalFrame {
     /// The first frame: the rendered visible screen at cols by rows.
     #[prost(bool, tag="5")]
     pub snapshot: bool,
+    /// The terminal's width in columns when the frame was taken.
     #[prost(uint32, tag="6")]
     pub cols: u32,
+    /// The terminal's height in rows when the frame was taken.
     #[prost(uint32, tag="7")]
     pub rows: u32,
     /// Set on the last frame only.

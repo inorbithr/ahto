@@ -1270,6 +1270,8 @@ export const PushTerminalFrameResponseSchema: GenMessage<PushTerminalFrameRespon
  */
 export type TerminalFrame = Message<"ahto.p2p.v1.TerminalFrame"> & {
   /**
+   * The shared terminal this frame belongs to, as the app published it.
+   *
    * @generated from field: string terminal_id = 1;
    */
   terminalId: string;
@@ -1303,11 +1305,15 @@ export type TerminalFrame = Message<"ahto.p2p.v1.TerminalFrame"> & {
   snapshot: boolean;
 
   /**
+   * The terminal's width in columns when the frame was taken.
+   *
    * @generated from field: uint32 cols = 6;
    */
   cols: number;
 
   /**
+   * The terminal's height in rows when the frame was taken.
+   *
    * @generated from field: uint32 rows = 7;
    */
   rows: number;

@@ -2604,8 +2604,9 @@ func (x *PushTerminalFrameResponse) GetEnded() TerminalEnd {
 
 // TerminalFrame is one batch of a shared terminal's output for one request.
 type TerminalFrame struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The shared terminal this frame belongs to, as the app published it.
+	TerminalId string `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
 	// From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
 	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// 0 for the snapshot, then +1 per frame of this request. A phone that sees a gap reopens.
@@ -2613,9 +2614,11 @@ type TerminalFrame struct {
 	// The output, at most 16 KiB.
 	Data []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
 	// The first frame: the rendered visible screen at cols by rows.
-	Snapshot bool   `protobuf:"varint,5,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	Cols     uint32 `protobuf:"varint,6,opt,name=cols,proto3" json:"cols,omitempty"`
-	Rows     uint32 `protobuf:"varint,7,opt,name=rows,proto3" json:"rows,omitempty"`
+	Snapshot bool `protobuf:"varint,5,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	// The terminal's width in columns when the frame was taken.
+	Cols uint32 `protobuf:"varint,6,opt,name=cols,proto3" json:"cols,omitempty"`
+	// The terminal's height in rows when the frame was taken.
+	Rows uint32 `protobuf:"varint,7,opt,name=rows,proto3" json:"rows,omitempty"`
 	// Set on the last frame only.
 	End           TerminalEnd `protobuf:"varint,8,opt,name=end,proto3,enum=ahto.p2p.v1.TerminalEnd" json:"end,omitempty"`
 	unknownFields protoimpl.UnknownFields
