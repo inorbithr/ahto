@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -111,13 +112,20 @@ func (s Settings) Validate() error {
 			errs = append(errs, fmt.Errorf("monitors.items[%d]: %s", i, status.Convert(err).Message()))
 			continue
 		}
-		if it.ID == "" || ids[it.ID] || names[it.Name] {
+		if !idPattern.MatchString(it.ID) {
+			errs = append(errs, fmt.Errorf("monitors.items[%d]: id must be 1 to 64 letters, digits, - or _ (it names a file)", i))
+			continue
+		}
+		if ids[it.ID] || names[it.Name] {
 			errs = append(errs, fmt.Errorf("monitors.items[%d]: an id and a name must be set and unique", i))
 		}
 		ids[it.ID], names[it.Name] = true, true
 	}
 	return errors.Join(errs...)
 }
+
+// idPattern is the one shape of a monitor id: it joins a file name in the ring directory.
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func invalid(format string, a ...any) error {
 	return status.Errorf(codes.InvalidArgument, "monitor: "+format, a...)

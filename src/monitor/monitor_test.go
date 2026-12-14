@@ -522,3 +522,40 @@ func TestSoakReturnsGoroutinesAndHeapToBaseline(t *testing.T) {
 		t.Errorf("heap grew from %d to %d bytes over 300 more rounds", h0.HeapAlloc, h1)
 	}
 }
+
+func TestValidateRefusesUnsafeIDs(t *testing.T) {
+	for id, ok := range map[string]bool{"../x": false, "a/b": false, "": false, strings.Repeat("a", 65): false, "mon_01ABC": true, "demo-site": true} {
+		it := newItem("x")
+		it.ID = id
+		s := Settings{Max: 10, Concurrency: 1, Dir: t.TempDir(), Items: []Item{it}}
+		if err := s.Validate(); (err == nil) != ok {
+			t.Errorf("id %q: accepted=%v want %v (%v)", id, err == nil, ok, err)
+		}
+	}
+}
+
+func TestGuardTable(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"169.254.169.254:80": false, "127.0.0.1:80": false, "[::1]:80": false, "[::ffff:127.0.0.1]:80": false,
+		"[fd00::1]:80": false, "[fe80::1]:80": false, "10.0.0.1:80": false, "192.168.1.1:80": false,
+		"8.8.8.8:80": true, "[2001:4860:4860::8888]:80": true,
+	} {
+		if got := guard("tcp", addr, nil) == nil; got != want {
+			t.Errorf("guard(%s) allowed=%v want %v", addr, got, want)
+		}
+	}
+}
+
+func TestRedirectNotFollowed(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, "http://127.0.0.1:1/secret", http.StatusFound)
+	}))
+	defer srv.Close()
+	it := &Item{Kind: KindHTTP, Target: srv.URL, TimeoutMS: 2000}
+	res := NewNetProber().Probe(context.Background(), it, true)
+	if res.StatusClass != 3 || hits.Load() != 1 {
+		t.Fatalf("status class %d, hits %d: want 3 and 1", res.StatusClass, hits.Load())
+	}
+}
