@@ -6,6 +6,7 @@ import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@
 import { useEffect, useRef, useState } from "react";
 import { perFrame } from "./frame.ts";
 import type { ParsedLanguage } from "./code-graph.ts";
+import { abortable } from "./abortable.ts";
 import { gatewayDown, gatewayUp, holdForRetry, isRead, ReadTimedOut, retryable, timedSignal, useOutageEpoch, waitOutTick } from "./outage.ts";
 
 export const API = "/api";
@@ -890,12 +891,4 @@ const CACHE = new Map<string, Promise<unknown>>();
 export const cached = <T,>(key: string, load: () => Promise<T>, ttl = 60_000): Promise<T> =>
   sharedRead(CACHE as Map<string, Promise<T>>, key, load, { ttl, max: 120 });
 
-/** `p`, but rejected with an AbortError as soon as `signal` stops (the shared read goes on for the others). */
-export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
-  return new Promise<T>((ok, fail) => {
-    const stop = () => fail(new DOMException("The operation was aborted.", "AbortError"));
-    signal.addEventListener("abort", stop, { once: true });
-    p.then(ok, fail).finally(() => signal.removeEventListener("abort", stop));
-  });
-}
+export { abortable } from "./abortable.ts";
