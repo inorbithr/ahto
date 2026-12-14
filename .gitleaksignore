@@ -5,3 +5,6 @@ e35a7af58e6e1b18502c0325b961554aa6762126:cli/idempotency_test.go:generic-api-key
 # Public half (uncompressed P-256) of the terminal app's invented test key, pinned in TestPhoneAnswerTermVector; not a secret.
 8dddb2969ccab6a80f19de5458a51c701ebb17eb:src/p2p/phonelink_test.go:generic-api-key:1087
 src/p2p/phonelink_test.go:generic-api-key:1087
+
+# An invented test token in the write-token tests (issue 1488), replaced by a plainly fake one in the next commit; not a secret.
+23acd93139491de9cb6ed1c1c32a7051a30363ea:ui/app/test/write-token.test.ts:generic-api-key:17
