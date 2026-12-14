@@ -1075,6 +1075,10 @@ pub struct PhoneAnswer {
     /// message, which covers it by edit_sha256; PhoneDetail never carries it.
     #[prost(bytes="vec", tag="6")]
     pub edit: ::prost::alloc::vec::Vec<u8>,
+    /// An App Attest assertion (CBOR: signature, authenticatorData) over the client data hash
+    /// SHA-256(signed). Sent once the phone has attested; checked by the gateway per p2p.phone.attest.
+    #[prost(bytes="vec", tag="7")]
+    pub assertion: ::prost::alloc::vec::Vec<u8>,
 }
 /// ItemsUpdate is an item update as the phone gets it.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1231,7 +1235,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 13, 14")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1269,7 +1273,32 @@ pub mod phone_frame {
         /// The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
         #[prost(message, tag="14")]
         PushToken(super::PhonePushToken),
+        /// A fresh App Attest challenge, gateway to phone, sent at stream start when p2p.phone.attest
+        /// is not off (RFC 0052, App Attest).
+        #[prost(message, tag="15")]
+        AttestChallenge(super::PhoneAttestChallenge),
+        /// The phone's App Attest attestation of its key, phone to gateway, in answer to the challenge.
+        #[prost(message, tag="16")]
+        Attest(super::PhoneAttest),
     }
+}
+/// PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAttestChallenge {
+    /// 32 random bytes, valid for this stream and one attestation only.
+    #[prost(bytes="vec", tag="1")]
+    pub challenge: ::prost::alloc::vec::Vec<u8>,
+}
+/// PhoneAttest is the phone's App Attest attestation. The client data hash it was made over is
+/// SHA-256(challenge || the phone's signing public key as the 65 byte uncompressed P-256 point).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAttest {
+    /// Apple's keyId, base64-decoded: 32 raw bytes, SHA-256 of the attested public key.
+    #[prost(bytes="vec", tag="1")]
+    pub key_id: ::prost::alloc::vec::Vec<u8>,
+    /// Apple's CBOR attestation object (format apple-appattest).
+    #[prost(bytes="vec", tag="2")]
+    pub attestation: ::prost::alloc::vec::Vec<u8>,
 }
 /// PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
 /// id and, when an item is published while that phone is not connected, sends one generic alert

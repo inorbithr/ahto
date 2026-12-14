@@ -278,20 +278,22 @@ class PhoneDetail(_message.Message):
     def __init__(self, item_id: _Optional[str] = ..., hash: _Optional[str] = ..., canonical: _Optional[bytes] = ..., expires_at: _Optional[int] = ...) -> None: ...
 
 class PhoneAnswer(_message.Message):
-    __slots__ = ("item_id", "answer_id", "signed", "signature", "signer", "edit")
+    __slots__ = ("item_id", "answer_id", "signed", "signature", "signer", "edit", "assertion")
     ITEM_ID_FIELD_NUMBER: _ClassVar[int]
     ANSWER_ID_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
     SIGNATURE_FIELD_NUMBER: _ClassVar[int]
     SIGNER_FIELD_NUMBER: _ClassVar[int]
     EDIT_FIELD_NUMBER: _ClassVar[int]
+    ASSERTION_FIELD_NUMBER: _ClassVar[int]
     item_id: str
     answer_id: str
     signed: bytes
     signature: bytes
     signer: PhoneSigner
     edit: bytes
-    def __init__(self, item_id: _Optional[str] = ..., answer_id: _Optional[str] = ..., signed: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., signer: _Optional[_Union[PhoneSigner, str]] = ..., edit: _Optional[bytes] = ...) -> None: ...
+    assertion: bytes
+    def __init__(self, item_id: _Optional[str] = ..., answer_id: _Optional[str] = ..., signed: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., signer: _Optional[_Union[PhoneSigner, str]] = ..., edit: _Optional[bytes] = ..., assertion: _Optional[bytes] = ...) -> None: ...
 
 class ItemsUpdate(_message.Message):
     __slots__ = ("seq", "snapshot", "upserts", "resolved_ids")
@@ -408,7 +410,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "status", "push_token")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "status", "push_token", "attest_challenge", "attest")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -419,6 +421,8 @@ class PhoneFrame(_message.Message):
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     PUSH_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ATTEST_CHALLENGE_FIELD_NUMBER: _ClassVar[int]
+    ATTEST_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
     detail_get: PhoneDetailGet
@@ -429,7 +433,23 @@ class PhoneFrame(_message.Message):
     agents: AgentsUpdate
     status: StatusUpdate
     push_token: PhonePushToken
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ...) -> None: ...
+    attest_challenge: PhoneAttestChallenge
+    attest: PhoneAttest
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ..., attest_challenge: _Optional[_Union[PhoneAttestChallenge, _Mapping]] = ..., attest: _Optional[_Union[PhoneAttest, _Mapping]] = ...) -> None: ...
+
+class PhoneAttestChallenge(_message.Message):
+    __slots__ = ("challenge",)
+    CHALLENGE_FIELD_NUMBER: _ClassVar[int]
+    challenge: bytes
+    def __init__(self, challenge: _Optional[bytes] = ...) -> None: ...
+
+class PhoneAttest(_message.Message):
+    __slots__ = ("key_id", "attestation")
+    KEY_ID_FIELD_NUMBER: _ClassVar[int]
+    ATTESTATION_FIELD_NUMBER: _ClassVar[int]
+    key_id: bytes
+    attestation: bytes
+    def __init__(self, key_id: _Optional[bytes] = ..., attestation: _Optional[bytes] = ...) -> None: ...
 
 class PhonePushToken(_message.Message):
     __slots__ = ("token", "environment")

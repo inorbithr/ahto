@@ -70,6 +70,13 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 				pushSender = ps
 			}
 		}
+		switch m := cfg.P2P.Phone.AttestMode(); { // RFC 0052, App Attest
+		case m == p2p.AttestOff:
+		case cfg.P2P.Phone.AttestAppID == "":
+			log.Warn().Msg("p2p: phone App Attest stays off: set p2p.phone.attest_app_id to <team id>.<bundle id>")
+		default:
+			pl.WithAttest(m, cfg.P2P.Phone.AttestAppID, cfg.P2P.Dir)
+		}
 		r.srv.WithPhone(pl)
 	}
 	return r.m, r.srv, func() {

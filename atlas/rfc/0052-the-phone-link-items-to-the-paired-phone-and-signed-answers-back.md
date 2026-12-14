@@ -22,6 +22,50 @@ person's answer back, signed on the phone, so the terminal app can check the ans
 The terminal app never opens a port: it calls its own gateway on loopback, as it already does.
 The phone reaches the Mac through the network's own relay when the phone is on mobile data.
 
+## App Attest (added 2026-12-15)
+
+Implements ADR 0008 (one binary, standard library plus one CBOR decoder already in go.mod) for PRD 0013.
+
+**What it proves.** The key the phone pairs with (its P-256 signing key) was handed to the gateway by an
+instance of the app named in `p2p.phone.attest_app_id` (`<team id>.<bundle id>`), on a genuine Apple device,
+with a hardware key whose assertions the gateway can check. So a copy of the member key and a script cannot
+produce an answer the gateway takes as "from the app". It is a second factor on the phone's identity, not on
+the person: the answer's own signature still proves what was decided, and the terminal app is still its only verifier.
+
+**Fields (fixed with the phone app, none renumbered).** `PhoneFrame.attest_challenge = 15`
+(`PhoneAttestChallenge{challenge}`, gateway to phone), `PhoneFrame.attest = 16` (`PhoneAttest{key_id,
+attestation}`, phone to gateway), `PhoneAnswer.assertion = 7`.
+
+**Flow.** At each stream start, with the mode not off, the gateway sends 32 random bytes bound to that stream
+and spendable once (the first attestation frame spends it, good or not). The phone attests a new key over
+`clientDataHash = SHA-256(challenge || signing public key, 65 byte X9.63 point)`. The gateway checks, offline and
+in Apple's documented order: the x5c chain to Apple's App Attestation Root CA (a constant in `phoneattest.go`);
+`nonce = SHA-256(authData || clientDataHash)` against the leaf extension 1.2.840.113635.100.8.2; key id equal to
+SHA-256 of the leaf's public key point and to the credential id; `rpIdHash = SHA-256(app id)`; counter 0; aaguid
+`appattest` or `appattestdevelop` (both accepted, the environment is recorded). The signing key comes from the
+pairing: `AdmitMember` hands the pending request's key to the hub, because the paired list carries peer ids only.
+Each later answer carries an assertion over `SHA-256(PhoneAnswer.signed)`; the gateway checks the signature over
+`SHA-256(authenticatorData || clientDataHash)` with the stored key, the rpIdHash and a counter that strictly
+rises, then stores it. A retry of an answer already pending or answered is not asserted again (the same bytes
+cannot carry a higher counter). The answer's own signature check stays in the terminal app and is unchanged.
+
+**Modes (`p2p.phone.attest`, default warn).** `off`: no challenge, nothing checked. `warn`: all checked, a failure
+is logged (peer id and a reason word only) and counted, the answer goes on. `require`: an answer without a
+valid assertion from an attested key is refused on the stream with reason `attest_required` (nothing attested or
+no assertion) or `attest_invalid`. It needs `p2p.phone.enabled` and an app id; with no app id it stays off and the
+gateway logs one line. No challenge, key, attestation or assertion byte is ever logged.
+
+**Storage.** `<p2p.dir>/<network>.phone-attest.json`, mode 0600, a sibling of the push tokens (their file is a
+bare map of tokens; this one holds keys and a counter that moves per answer, so the two do not share a
+rewrite). Per phone: the admitted signing key, the attested key, key id, environment and counter. A phone that
+leaves the paired list loses its record (an admitted key is spared for 10 minutes so the app's next list can arrive).
+
+**What it does not prove.** A jailbroken or debugged device with a genuine key, a person who is not the owner,
+or that the answer's content is what the person saw (that is the answer signature and the item hash). A phone
+paired before this change has no admitted key on the gateway, so it cannot attest until it pairs again (warn
+counts it; require refuses it). Apple's receipt and fraud-metric endpoint are not used (offline only). The
+simulator has no App Attest: a simulator build never attests, so it needs `warn` or `off`.
+
 ## Open questions for the owner
 
 1. May the phone link protocol cross a relayed (limited) connection between members? It must:
@@ -1090,6 +1134,9 @@ Pending the owner's answers at the top. Nothing is built.
   `src/p2p/phonelink.go`. Read on origin/main head 324eadb6: the gateway never parsed the signed JSON (it relays
   it and the terminal app verifies), so Term must call the text check; no Go signer or verifier
   changed.
+- 2026-12-15: App Attest built (PR `feat/phone-attest`, stacked on `feat/phone-push`; see "App Attest"
+  above). The tests use a fake Apple CA chain made in the test; Apple's real chain and a real device are
+  not proven. The root CA constant must be filled in from Apple's file before a release.
 
 ## Term review, 2026-12-12
 

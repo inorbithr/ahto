@@ -250,6 +250,9 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 		defer nd.leave()
 		if found { // one admit per request: a second finds none
 			nd.pair.drop(req.GetPeerId(), invite)
+			if h := s.phone.hubOf(req.GetNetwork()); h != nil {
+				h.NoteSigningKey(req.GetPeerId(), pend.SigningKey) // App Attest binds to this key
+			}
 		}
 		if _, err := nd.ReloadLog(); err != nil {
 			return nil, status.Errorf(codes.Internal, "admitted, but the node could not read its log: %v", err)

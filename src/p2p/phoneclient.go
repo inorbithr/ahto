@@ -45,6 +45,7 @@ type PhoneSession struct {
 	mu    sync.Mutex
 	seq   uint64 // the last item seq received
 	epoch uint64 // the Mac's table epoch from its hello
+	chal  []byte // the last App Attest challenge received
 	stop  chan struct{}
 	once  sync.Once
 }
@@ -144,7 +145,25 @@ func (s *PhoneSession) Recv() (*p2pv1.PhoneFrame, error) {
 		s.seq = max(s.seq, it.GetSeq())
 		s.mu.Unlock()
 	}
+	if ch := f.GetAttestChallenge(); ch != nil {
+		s.mu.Lock()
+		s.chal = ch.GetChallenge()
+		s.mu.Unlock()
+	}
 	return &f, nil
+}
+
+// AttestChallenge is the App Attest challenge the Mac sent on this stream (from Recv), nil before
+// it arrives or when p2p.phone.attest is off. It is single use: attest once with it.
+func (s *PhoneSession) AttestChallenge() []byte { s.mu.Lock(); defer s.mu.Unlock(); return s.chal }
+
+// SendAttest sends the phone's App Attest attestation, made over the challenge and the phone's signing
+// key. A key id that is not 32 bytes or an empty or over-long object is an error that sends nothing.
+func (s *PhoneSession) SendAttest(a *p2pv1.PhoneAttest) error {
+	if len(a.GetKeyId()) != 32 || len(a.GetAttestation()) == 0 || len(a.GetAttestation()) > phoneMaxAttest {
+		return errors.New("p2p: an attestation has a 32 byte key id and an object of at most 16 KiB")
+	}
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Attest{Attest: a}})
 }
 
 // SendAnswer sends one signed answer. A retry after a cut sends the same answer again on the new

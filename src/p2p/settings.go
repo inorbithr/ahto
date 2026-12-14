@@ -85,6 +85,20 @@ type Phone struct {
 	// Push sends a generic APNs alert to a paired phone that is away when an item is published
 	// (RFC 0052, step 10). Off by default.
 	Push PushSettings `yaml:"push"`
+	// Attest is the App Attest mode: off (no challenge, nothing checked), warn (checked, a failure is
+	// logged and counted, the answer goes on) or require (an answer without a valid assertion is
+	// refused). Empty means warn. It takes effect only with AttestAppID set.
+	Attest string `yaml:"attest"`
+	// AttestAppID is the app App Attest must name: "<team id>.<bundle id>". Empty leaves App Attest off.
+	AttestAppID string `yaml:"attest_app_id"`
+}
+
+// AttestMode is the effective App Attest mode: the setting, warn when empty.
+func (p Phone) AttestMode() string {
+	if p.Attest == "" {
+		return AttestWarn
+	}
+	return p.Attest
 }
 
 // NAT says how a node gets through NAT.
@@ -607,6 +621,17 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Agents && !s.Phone.Enabled {
 		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	switch s.Phone.Attest {
+	case "", AttestOff, AttestWarn, AttestRequire:
+	default:
+		bad("phone.attest", "is off, warn or require")
+	}
+	if s.Phone.Attest != "" && !s.Phone.Enabled {
+		bad("phone.attest", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.AttestAppID != "" && !s.Phone.Enabled {
+		bad("phone.attest_app_id", "needs p2p.phone.enabled: true")
 	}
 	if s.Phone.Push.Enabled && !s.Phone.Enabled {
 		bad("phone.push.enabled", "needs p2p.phone.enabled: true")

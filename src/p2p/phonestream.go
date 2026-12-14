@@ -131,6 +131,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	}
 	hub.SetLanguage(c, hello.GetHello().GetLanguage())
 	defer hub.Detach(c)
+	hub.sendChallenge(c) // App Attest, when p2p.phone.attest is not off
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -198,6 +199,11 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			}
 		case tagPush:
 			if n > phoneMaxSmall || !details.allowOne(now) {
+				_ = st.Reset()
+				return
+			}
+		case tagAttest:
+			if n > phoneMaxAttest || n < 2 || frame[1] != 0x01 || !details.allowOne(now) {
 				_ = st.Reset()
 				return
 			}

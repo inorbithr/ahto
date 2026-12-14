@@ -382,6 +382,9 @@ message PhoneAnswer {
   // The edited text for an edit_approve, at most 64 KiB. It travels here, beside the signed
   // message, which covers it by edit_sha256; PhoneDetail never carries it.
   bytes edit = 6;
+  // An App Attest assertion (CBOR: signature, authenticatorData) over the client data hash
+  // SHA-256(signed). Sent once the phone has attested; checked by the gateway per p2p.phone.attest.
+  bytes assertion = 7;
 }
 
 // PhoneSigner is how an answer was signed.
@@ -547,7 +550,27 @@ message PhoneFrame {
     StatusUpdate status = 13;
     // The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
     PhonePushToken push_token = 14;
+    // A fresh App Attest challenge, gateway to phone, sent at stream start when p2p.phone.attest
+    // is not off (RFC 0052, App Attest).
+    PhoneAttestChallenge attest_challenge = 15;
+    // The phone's App Attest attestation of its key, phone to gateway, in answer to the challenge.
+    PhoneAttest attest = 16;
   }
+}
+
+// PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
+message PhoneAttestChallenge {
+  // 32 random bytes, valid for this stream and one attestation only.
+  bytes challenge = 1;
+}
+
+// PhoneAttest is the phone's App Attest attestation. The client data hash it was made over is
+// SHA-256(challenge || the phone's signing public key as the 65 byte uncompressed P-256 point).
+message PhoneAttest {
+  // Apple's keyId, base64-decoded: 32 raw bytes, SHA-256 of the attested public key.
+  bytes key_id = 1;
+  // Apple's CBOR attestation object (format apple-appattest).
+  bytes attestation = 2;
 }
 
 // PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
