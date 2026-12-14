@@ -599,6 +599,55 @@
     "secret": true
   },
   {
+    "tag": "monitor",
+    "name": "AddMonitor",
+    "method": "POST",
+    "path": "/v1/monitors",
+    "description": "Adds a monitor and starts its runs within one interval. The definition is saved in the\nsaved settings file, so it survives a restart. Errors: INVALID_ARGUMENT for a bad\nfield, an interval under 30 seconds, a target with a user, a query or a fragment, or\nan address that is loopback, private or link-local while private is off;\nFAILED_PRECONDITION when monitors.max is reached, when private is set but\nmonitors.allow_private is off, and when settings cannot be saved (public mode, no saved\nsettings file); ALREADY_EXISTS for a name in use."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetMonitor",
+    "method": "GET",
+    "path": "/v1/monitors/{id}",
+    "description": "Gets one monitor by id or by name. Errors: NOT_FOUND."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetSeries",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/series",
+    "description": "Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and\nfailures by error class. At most 500 buckets."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetSummary",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/summary",
+    "description": "Gets the uptime of a monitor over 24 hours, 7 days and 14 days, its latency\npercentiles and the time of its last failure."
+  },
+  {
+    "tag": "monitor",
+    "name": "ListMonitors",
+    "method": "GET",
+    "path": "/v1/monitors",
+    "description": "Lists the monitors with their health and the time of the last and the next run, in\nthe order they were added. Paged with page_size and page_token."
+  },
+  {
+    "tag": "monitor",
+    "name": "ListRuns",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/runs",
+    "description": "Lists the runs of a monitor, newest first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "monitor",
+    "name": "RemoveMonitor",
+    "method": "DELETE",
+    "path": "/v1/monitors/{id}",
+    "description": "Removes a monitor by id or name, stops its runs and deletes its history file. Errors:\nNOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there)."
+  },
+  {
     "tag": "p2p",
     "name": "AdmitMember",
     "method": "POST",

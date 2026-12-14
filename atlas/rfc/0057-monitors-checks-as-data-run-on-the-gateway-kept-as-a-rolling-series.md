@@ -2,10 +2,10 @@
 kind: rfc
 number: 57
 title: Monitors, checks as data run on the gateway and kept as a rolling series
-status: proposed
+status: accepted
 date: 2026-12-14
 public: true
-summary: "A new package src/monitor runs HTTP and TCP checks defined in a monitors section of the saved settings, on the existing tick loop, with at most 8 checks in flight, and keeps each result as an 8-byte sample in a fixed-size ring file per monitor. A new MonitorService (list, get, add, remove, runs, series, summary) is served on every surface, with an MCP tool and an `ahto monitor` CLI. Slice 2 adds phone alerts through the phone link and peer checks over p2p; slice 3 the views. No code until the owner approves."
+summary: "A new package src/monitor runs HTTP and TCP checks defined in a monitors section of the saved settings, on the existing tick loop, with at most 8 checks in flight, and keeps each result as an 8-byte sample in a fixed-size ring file per monitor. A new MonitorService (list, get, add, remove, runs, series, summary) is served on every surface, with an MCP tool and an `ahto monitor` CLI. Slice 2 adds phone alerts through the phone link and peer checks over p2p; slice 3 the views. Slice 1 is built."
 ---
 
 # Monitors, checks as data run on the gateway and kept as a rolling series
@@ -133,3 +133,7 @@ One file per monitor under the data directory (`monitors/<id>.ring`), a header (
 - A monitor is an outbound request cannon: the floor on the interval, the count and the concurrency bound it, and the private-address refusal stops a monitor from being a way to reach inside the network.
 - A target string can hold a secret in its query: refused with a message that never repeats it, and never logged or shown to a caller who may not read settings.
 - A node that checks itself says nothing when it is down: slice 2 and the existing outside timer cover that.
+
+## Built (slice 1, 2026-12-14)
+
+Built: `src/monitor` (probe, runner on `tick.Every`, 8-byte ring file per monitor, state machine), `proto/ahto/monitor/v1` MonitorService with the generated SDKs, the `monitors:` settings list written through `src/settings/editlist.go`, MCP tools from the service grants, and `ahto monitor`. Defaults as approved: concurrency 8, fail after 2, up after 1 pass, 30 s floor, cap 64, private addresses refused unless `private: true` and `monitors.allow_private`, 14-day ring, HTTP and TCP only. Not built: phone alerts, peer checks, the UI page (slices 2 and 3).
