@@ -318,8 +318,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
 		m.svc.Builtin = fns.IsBuiltin
-		m.svc.Resolve = opts.ResolveRepo // a scoped role holds for the repository a call resolves to
-		m.svc.TaskRepo = ts.RepositoryOf // and a scoped tasks.write for the tasks of the repositories its glob matches
+		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to
+		m.svc.Shares, m.svc.Network = net.Shares(), m.network // a member reads what the share list gives its network
+		m.svc.TaskRepo = ts.RepositoryOf                      // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 		opts.NamesVisible = m.svc.MayListRepositories

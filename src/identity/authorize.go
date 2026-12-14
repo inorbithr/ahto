@@ -31,6 +31,9 @@ var (
 	errYours    = status.Error(codes.PermissionDenied, "this call names another person: you may make it for yourself only")
 	errLocal    = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
 	errReauth   = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
+	// errNotShared is a member's read of a repository the node does not share with the network
+	// (RFC 0034), or of a call that spans repositories the node may not share.
+	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
 )
 
 // Local is the service as the gateway serves it in-process (protocol.Options.Local), under
@@ -133,6 +136,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, "session")
 	}
 	roles := g.Roles
+	scopedMember := false // a scoped grant of member covers the repository the call reaches
 	if len(g.Scoped) > 0 {
 		// A scoped role holds for the repository the call will reach, so the glob is matched on
 		// that repository's identity key, not on the text the caller wrote. A repo that does
@@ -143,6 +147,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 				for _, sc := range g.Scoped {
 					if repoglob.Match(sc.Glob, key) {
 						roles |= sc.Roles
+						scopedMember = scopedMember || sc.Roles&RoleMember != 0
 						held = true
 					}
 				}
@@ -185,9 +190,57 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
 		}
+		// A member's read of a repository goes only as far as the node's share list (RFC 0034):
+		// a caller on this machine's socket, an admin (above) and a scoped member grant that
+		// covers the repository are not held to it.
+		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.LocalSocket() && !s.sharedRead(m, req) {
+			return "", deny(m, g.Person, cur.cred, errNotShared)
+		}
 		return allow(g.Person, protocol.NeedName(need))
 	}
 	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
+}
+
+// spansRepos names the reads that answer across repositories whatever their request says: the
+// list, the free query and the folder and snapshot feeds. A member reaches them only if the
+// node shares everything, which a glob cannot say here, so a member is refused them (RFC 0034).
+var spansRepos = map[protoreflect.FullName]bool{
+	"ahto.source.v1.SourceService.ListRepositories": true,
+	"ahto.source.v1.SourceService.RunQuery":         true,
+	"ahto.source.v1.SourceService.StreamQuery":      true,
+	"ahto.source.v1.SourceService.ListFolders":      true,
+	"ahto.source.v1.SourceService.WatchSnapshots":   true,
+}
+
+// sharedRead says whether a member whose read rests on the network-wide member role alone may
+// make this call: it must name one repository that resolves to exactly one and that the node
+// shares with the network for read (Shares.Allows). A request with a repo or repository
+// field left empty spans repositories, as the calls of spansRepos always do, and is
+// refused. A call that names no repository field at all is unchanged. The repo field is
+// then set to the repository's id, as for a scoped role, so the call is served for the
+// repository that was checked.
+func (s *Service) sharedRead(m protoreflect.MethodDescriptor, req proto.Message) bool {
+	if spansRepos[m.FullName()] {
+		return false
+	}
+	for _, name := range [...]protoreflect.Name{"repo", "repository"} {
+		v, fd := fieldAt(req, name)
+		if fd == nil || fd.Kind() != protoreflect.StringKind {
+			continue
+		}
+		if v.String() == "" {
+			return false
+		}
+		if s.Resolve == nil {
+			return false
+		}
+		id, key, ok := s.Resolve(v.String())
+		if !ok || !s.Shares.Allows(s.Network, key, p2p.AccessRead) {
+			return false
+		}
+		pin(req, name, id)
+	}
+	return true
 }
 
 // relied is the grant an allowed write relied on: network.admin when the caller holds it,

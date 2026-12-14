@@ -60,8 +60,8 @@ shared with acme is not shared with beta. Edit the list and send SIGHUP, or rest
 it.
 
 What `share` does today: the node loads it, validates it (each error names the field, such
-as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in one
-place: a run another peer dispatches here. The node takes that run only when the repository is
+as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in two
+places: a run another peer dispatches here and a member's reads. The node takes that run only when the repository is
 in `agents.dispatch.repos` and the share list of the network that signed the caller in gives it
 `run` access. The network is the one with `authority.member` set, since its membership log is
 what signs callers in. Otherwise the call fails with `PERMISSION_DENIED`, naming the repository
@@ -71,6 +71,26 @@ next call.
 
 The gate fails closed. A node with no `authority.member` has no network to ask, so every
 dispatched run is denied, and an empty share list denies every one too.
+
+The second place is a member's reads. A person who is a member of the network (the member role,
+network-wide) reads a repository through the gateway only when the share list of that network
+gives it `read` (or `run`). The check runs on every call, for a signed-in caller that reaches the
+gateway from another machine:
+
+- a call that names a repository (a `repo` or `repository` field) is allowed when the name
+  resolves to one repository and that repository is shared; otherwise it is refused with
+  `PERMISSION_DENIED`, "this repository is not shared with your network";
+- a call that spans repositories is refused for a member: `ListRepositories`, `RunQuery`,
+  `StreamQuery`, `ListFolders`, `WatchSnapshots`, and any call whose repository field is left
+  empty (for example `Search` or `ListSyncJobs` without a repo). Filtering their answers to the
+  shared set is not built yet; a member reads a shared repository by name;
+- not held to the list: an admin, a caller on this machine's own socket (loopback, the node's
+  owner at `ahto ui`), and a member role scoped to a repository glob, which is an explicit grant
+  for those repositories.
+
+Not yet covered: task, monitor and function reads, and the built-in functions called through
+`function.Call`, which name a repository inside their arguments. A node with no `authority.member`
+has no sign-in, so there is no member to hold to the list.
 
 Nothing else leaves the node through a network yet except membership, so nothing else asks the
 share list. The sending side does not check it: a node that dispatches a run learns from the

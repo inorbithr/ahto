@@ -410,3 +410,28 @@ nodes then showed the same log length.
 UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
 join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,
 and checks each form's request through a fake fetch.
+
+## Update 2026-12-14: a member's reads ask the share list
+
+Found 2026-12-14 (main at the branch point, by reading `src/identity/authorize.go`): the
+default-deny check allowed every `NEED_READ` call to a session holding the network-wide member
+role, for every repository on the node, shared or not. The share list was asked only by
+dispatch, so "nothing on the node goes to a network unless the node's settings share it" held
+for runs and not for reads. Scoped grants only add roles, so they did not narrow it either.
+
+Decided: the same `Shares.Allows(network, repo, AccessRead)` is asked in the authorizer, once,
+for a member read that rests on the network-wide member role alone. The repository is the
+one the request's `repo` (or `repository`) field resolves to, through the `Resolve` hook the
+scoped roles already use, and the field is then pinned to its id. A call with that field empty,
+and the calls that always span repositories (`ListRepositories`, `RunQuery`, `StreamQuery`,
+`ListFolders`, `WatchSnapshots`), are refused for such a member rather than filtered: the
+answers are built below the authorizer, and filtering them is a change of its own. Admins, a
+caller on this machine's socket and a scoped member grant covering the repository are not
+held to the list. The network is the one with `authority.member`, as for dispatch.
+
+Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from the same
+`Shares` the P2PService reports), `sharedRead` in `src/identity/authorize.go`, and
+`TestMemberReadFollowsShares`. Study 0111 has the evidence.
+
+Left: task, monitor and function reads and the built-in functions, which name repositories
+inside their arguments, do not ask the list yet; filtering the list answers for a member.

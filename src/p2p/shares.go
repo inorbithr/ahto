@@ -51,8 +51,9 @@ type rule struct {
 }
 
 // Shares is what this node gives each network, compiled from settings and swapped whole on
-// reload. Allows is the check each path that lets data out of the node asks. Today one
-// does: a run dispatched here by a peer (agent.Server.Dispatch) needs AccessRun. The paths
+// reload. Allows is the check each path that lets data out of the node asks. Today two
+// do: a run dispatched here by a peer (agent.Server.Dispatch) needs AccessRun, and a
+// member's read of a repository (identity.Service.Authorize) needs AccessRead. The paths
 // that carry repositories (RFC 0008 chunk 5) will ask it too.
 type Shares struct {
 	rules atomic.Pointer[map[string][]rule]
