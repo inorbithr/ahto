@@ -33,3 +33,17 @@ Three kinds behind reader 9, the rules in `apply`, a separate `Action` list with
 # Proof
 
 Tests: approvals apply and count for Ed25519, P-256 and ML-DSA-65 holders; a non-holder, the requester, a duplicate person, a forged, wrong-domain, altered-payload, revoked, expired and old-set approval are refused; replay on a replica and a decoded checkpoint give identical state; the guardian count and majority rule are pinned through the shared helpers. The spec passes and each of three dropped rules breaks an invariant. Benchmark numbers are in the PR body.
+
+# G3 rules added (2026-12-14)
+
+Owner, 2026-12-14: apply study 0107's G3 rules to step 2 now, inside its kinds, no new field, with D = 60 s (class D) and 15 min (class W), floor 30 s, fail closed.
+
+**Found (origin/main 91d2dc7d).** Step 2 already voided every open action on a new holder set, refused an approval after expiry or for a closed action, and counted distinct persons in any order. It had no way to cancel an action (`cancelQuorum` knew guardian requests and the rekey only) and a revoke of an approver did not touch an open action.
+
+**Decided.** An action is complete at its k-th approval (`Times[k-1]`) and void means it leaves the open list. A cancel by an admin, a new holder set, or a revoke of a counted approver's credential or person within the window after completion voids it. Step 2 cannot tell class D from W, so apply uses the longest window (15 min), which only voids more. `KindApprovalUsed` is still step 3: the used-time window, per-class D, the executor wait, a liveness re-check of approvers at use, and a holder's or requester's cancel wait for it (RFC 0050, "Step 2, G3 rules added").
+
+**Built.** `src/p2p/cosign.go` (constants, `Action.done`, `voidActions`, `cancelAction`), the `KindQuorumCancel` fallback in `quorum.go`, a call after each successful credential or person revoke in `snapshot.go`; `CoSign.tla` with `Cancel`, the void-on-revoke step and invariants `VoidedWithinWindow` and `CountIsOrderFree`.
+
+**Proof.** Tests `TestCosignCancelIsFinal` and `TestCosignRevokeVoidsWithinWindow` fail on the head before this change (cancel refused as unknown id; a revoke left the action open) and pass after; `TestCosignHolderChangeVoids` and `TestCosignApproveOrderFree` pin properties that already held. Spec: `CoSign` 4,579,697 states and `CoSign.requesterholder` 2,664,395 states pass; with the void disabled `VoidedWithinWindow` is violated, so the invariant is not vacuous. Benchmarks (Apple M4 Pro, count 3, 0 B and 0 allocs where listed): `AuthorizeV2` main 47.7 to 48.8 ns, before 45.6 to 48.4 ns, after 46.9 to 48.1 ns, all 0 allocs; `ApplyApproveV2` ed25519 28.3 to 34.4 us before, 27.4 to 27.9 us after (320 B, 6 allocs both); p256 39 to 49 us before, 38.1 to 38.7 us after (1872 B, 33 allocs both); refused non-holder 92 ns before, 91.6 ns after, 0 allocs. Hot paths touched: the apply of cancel and revoke entries only (cold); `authorize` is not touched.
+
+**Not proven.** No used entry exists, so "the use is void" is shown as "the action is gone"; the window end is tested on the state, since an entry's time may be at most 5 minutes ahead of the clock.

@@ -18,13 +18,14 @@ import (
 // with one credential key of its own type, and the holder set written at reader 9.
 type cosignFixture struct {
 	*v2Fixture
-	people  []string
-	keys    map[string]crypto.Signer // by person
-	tagged  map[string][]byte
-	credAdm map[string][]byte // the credential entry's hash, which a revoke names
-	holders []string
-	k       uint64
-	exp     uint64
+	people    []string
+	keys      map[string]crypto.Signer // by person
+	tagged    map[string][]byte
+	credAdm   map[string][]byte // the credential entry's hash, which a revoke names
+	personAdm map[string][]byte // the person entry's hash, which a person's revoke names
+	holders   []string
+	k         uint64
+	exp       uint64
 }
 
 func (f *cosignFixture) newPerson(t testing.TB, id string, key crypto.Signer) {
@@ -33,7 +34,9 @@ func (f *cosignFixture) newPerson(t testing.TB, id string, key crypto.Signer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte(id), []byte(id)}})
+	pr := f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte(id), []byte(id)}})
+	ph := sha256.Sum256(pr)
+	f.personAdm[id] = ph[:]
 	raw := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte(id), tk, nil, nil}})
 	h := sha256.Sum256(raw)
 	f.people, f.keys[id], f.tagged[id], f.credAdm[id] = append(f.people, id), key, tk, h[:]
@@ -42,7 +45,7 @@ func (f *cosignFixture) newPerson(t testing.TB, id string, key crypto.Signer) {
 func newCosign(t testing.TB) *cosignFixture {
 	t.Helper()
 	allowNewestReader(t)
-	f := &cosignFixture{v2Fixture: newV2(t), keys: map[string]crypto.Signer{}, tagged: map[string][]byte{}, credAdm: map[string][]byte{}}
+	f := &cosignFixture{v2Fixture: newV2(t), keys: map[string]crypto.Signer{}, tagged: map[string][]byte{}, credAdm: map[string][]byte{}, personAdm: map[string][]byte{}}
 	p256 := func() crypto.Signer {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -418,5 +421,195 @@ func TestQuorumCountShared(t *testing.T) {
 				t.Fatalf("majority(%d, %d) = %v", n, k, !want)
 			}
 		}
+	}
+}
+
+// complete opens an action by "req" and has h1, h2 and h3 approve it (k is 3); it returns the
+// id and the log time of the third approval.
+func (f *cosignFixture) complete(t testing.TB, op string) ([32]byte, uint64) {
+	t.Helper()
+	id, err := f.request("req", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []string{"h1", "h2", "h3"} {
+		if err := f.approve(t, id, who); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id, uint64(f.action(t, id).done(3))
+}
+
+func (f *cosignFixture) open(id [32]byte) bool {
+	for _, a := range f.log.Snapshot().Cosign().Open {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// G3, approve and cancel (atlas/rfc/0014): a cancel is final whichever side of k it lands on;
+// the action leaves the open list, an approval of it is refused, and the id never reopens.
+func TestCosignCancelIsFinal(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	cancel := func(id [32]byte) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, F: [][]byte{id[:]}})
+		return err
+	}
+	early, _ := f.request("req", "cancelled early")
+	if err := f.approve(t, early, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancel(early); err != nil {
+		t.Fatalf("a cancel of an action with one approval: %v", err)
+	}
+	if f.open(early) {
+		t.Fatal("a cancelled action is still open")
+	}
+	sig, _ := SignDomain(f.keys["h2"], domainApprove, []byte("any"))
+	if err := f.approveWith(early, "h2", sig); err == nil {
+		t.Fatal("an approval of a cancelled action applied")
+	}
+	done, _ := f.complete(t, "cancelled after k")
+	if err := cancel(done); err != nil {
+		t.Fatalf("a cancel of an action whose approvals reached k: %v", err)
+	}
+	if f.open(done) {
+		t.Fatal("an action cancelled after k is still open: it must be void")
+	}
+	if err := cancel(done); err == nil {
+		t.Fatal("a second cancel of the same id applied")
+	}
+	if err := cancel([32]byte{1}); err == nil {
+		t.Fatal("a cancel of an unknown id applied")
+	}
+}
+
+// G3, used and revoke of an approver's credential or person: within the window after k it
+// voids the action; a revoke of a key that approved nothing, a revoke before k and one after
+// the window leave it.
+func TestCosignRevokeVoidsWithinWindow(t *testing.T) {
+	revokeKey := func(f *cosignFixture, who string, at uint64) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindRevokeCredential, Time: at, F: [][]byte{f.tagged[who], f.credAdm[who]}})
+		return err
+	}
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := f.complete(t, "revoke inside")
+	if err := revokeKey(f, "h4", 0); err != nil || !f.open(id) {
+		t.Fatalf("a revoke of a holder who did not approve: %v, open %v", err, f.open(id))
+	}
+	if err := revokeKey(f, "h2", 0); err != nil {
+		t.Fatal(err)
+	}
+	if f.open(id) {
+		t.Fatal("a revoke of a counted approver within the window left the action open")
+	}
+
+	// A person's revoke is the same.
+	g := newCosign(t)
+	if err := g.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	gid, _ := g.complete(t, "person revoke")
+	g.add(t, g.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("h3"), g.personAdm["h3"]}})
+	if g.open(gid) {
+		t.Fatal("a revoke of a counted approver's person left the action open")
+	}
+
+	// Before k the action is not complete: the revoke leaves it open, and the approval stays.
+	h := newCosign(t)
+	if err := h.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	hid, _ := h.request("req", "not complete")
+	for _, who := range []string{"h1", "h2"} {
+		if err := h.approve(t, hid, who); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := revokeKey(h, "h2", 0); err != nil || !h.open(hid) {
+		t.Fatalf("a revoke before k: %v, open %v", err, h.open(hid))
+	}
+
+	// Past the window it no longer voids. An entry's time is bounded to 5 minutes ahead of the
+	// clock, so the end of the 15-minute window is tried on the state directly.
+	w := newCosign(t)
+	if err := w.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	wid, wat := w.complete(t, "revoke after")
+	always := func(*Action) bool { return true }
+	w.log.st.voidActions(wat+uint64(ActWindowW/time.Second), always)
+	if !w.open(wid) {
+		t.Fatal("an entry at the end of the window voided the action")
+	}
+	w.log.st.voidActions(wat+uint64(ActWindowW/time.Second)-1, always)
+	if len(w.log.st.actions) != 0 {
+		t.Fatal("an entry one second inside the window left the action")
+	}
+}
+
+// G3, used and holder-set change: a new set voids every open action, complete or not, in
+// and after the window (fail closed; the window only matters to a use, which is step 3).
+func TestCosignHolderChangeVoids(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := f.complete(t, "set change")
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	if f.open(id) || len(f.log.Snapshot().Cosign().Open) != 0 {
+		t.Fatal("a new holder set left an action open")
+	}
+}
+
+// G3, approve and approve: the order of approvals does not change the count, who completes
+// the action, or whether it is void; approve and expire: an approval stamped at or after the
+// expiry is refused whatever was approved before.
+func TestCosignApproveOrderFree(t *testing.T) {
+	run := func(order ...string) (int, bool) {
+		f := newCosign(t)
+		if err := f.setHolders(); err != nil {
+			t.Fatal(err)
+		}
+		id, _ := f.request("req", "order")
+		for _, who := range order {
+			if err := f.approve(t, id, who); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a := f.action(t, id)
+		return f.count(t, id), a.done(int(f.k)) != 0
+	}
+	c1, d1 := run("h1", "h2", "h3")
+	c2, d2 := run("h3", "h1", "h2")
+	c3, d3 := run("h4", "h2", "h1")
+	if c1 != 3 || c2 != 3 || c3 != 3 || !d1 || !d2 || !d3 {
+		t.Fatalf("counts %d %d %d, complete %v %v %v", c1, c2, c3, d1, d2, d3)
+	}
+
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	f.exp = uint64(time.Now().Unix()) + 5
+	id, _ := f.request("req", "expires")
+	for _, who := range []string{"h1", "h2"} {
+		if err := f.approve(t, id, who); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sig, _ := SignDomain(f.keys["h3"], domainApprove, f.action(t, id).Payload())
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindApprove, Time: f.exp, F: [][]byte{id[:], f.tagged["h3"], sig}}); err == nil {
+		t.Fatal("the approval that would have completed the action applied at its expiry")
 	}
 }

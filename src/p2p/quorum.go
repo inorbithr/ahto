@@ -415,7 +415,7 @@ func (s *state) cancelQuorum(e EntryV2) error {
 	qs := s.live(e.Time)
 	i := slices.IndexFunc(qs, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
 	if i < 0 {
-		return QuorumError("no open quorum request by that id")
+		return s.cancelAction(e)
 	}
 	s.quorums = slices.Delete(slices.Clone(qs), i, i+1)
 	return nil

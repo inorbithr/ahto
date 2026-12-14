@@ -798,3 +798,23 @@ Built as the plan's step 2, in one PR (branch `feat/cosign-step2-log`), with no 
 4. The entry is signed by an admin who carries the holder's signature, as a guardian's `KindQuorumSign` is; the holder's own key signs the payload. A passkey assertion is step 5. The fold of `signQuorum`, `signRekey` and `Service.RekeyCA` onto `VerifyKey` is not done: it changes guardian checks that this step does not need, and stays listed.
 
 **Not proven.** No network, no live gateway, no multi-node run; replay equality is shown on a replica and a decoded checkpoint in tests.
+
+### Step 2, G3 rules added (2026-12-14)
+
+The owner approved study 0107's G3 rules (act-after window D: 60 s for class D, 15 min for class W, floor 30 s, fail closed everywhere) and asked for them inside step 2's existing kinds, with no new field. They are in `src/p2p/cosign.go` (`ActWindowD`, `ActWindowW`, `ActWindowFloor`, `Action.done`, `state.voidActions`, `state.cancelAction`), reached from `KindQuorumCancel` in `quorum.go` and from the two revoke kinds in `snapshot.go`.
+
+Step 2 has no used entry and no method table, so the rules are stated on what exists: an action is **complete** when its k-th approval lands (`Times[k-1]`, no new state), and **void** means it leaves the open list, so nothing counts and a later entry cannot use it.
+
+| Pair | Rule in step 2 | Test |
+|---|---|---|
+| approve and approve | order-free: the count is the number of distinct approvers, who completes does not matter | `TestCosignApproveOrderFree` (pins an existing property) |
+| approve and cancel | a cancel (`KindQuorumCancel` naming the action id, written by an admin) drops the action before or after k; an approval of it is refused; the id is a hash, so it never reopens | `TestCosignCancelIsFinal` (new) |
+| approve and expire | fails closed: an approval stamped at or after the expiry is refused, so a delay can only lose an approval | `TestCosignApproveOrderFree`, `TestCosignExpiry` (pins existing) |
+| holder-set change | voids every open action at any time (stronger than the window) | `TestCosignHolderChangeVoids` (pins existing) |
+| revoke of a counted approver's credential or person | within the window after k the action is void; a revoke of someone who did not approve, a revoke before k and one at or after the window end leave it | `TestCosignRevokeVoidsWithinWindow` (new) |
+
+**One window in step 2.** The class (D or W) comes from the method table, which arrives with the gate. An action here holds only an opaque operation digest, so `apply` uses the longest window, 15 minutes: more entries void an action, never fewer. The constants for both classes and the floor are exported for step 3.
+
+**Waits for step 3 (`KindApprovalUsed`, not added).** The window measured from the used entry's time rather than from k; the per-class D; the executor acting only when its clock and newest head are at or past `U.time + D`; a used entry re-checking that every counted approver is still live (an approver revoked before k, in the same second or earlier, still counts in step 2, a stored approval being a fact of the log, as the spec's `LiveWhenApproved` says); a cancel by a holder or the requester (step 2's cancel is an admin's entry, as `KindQuorumCancel` is); and the cancel being a no-op after the window of a used action.
+
+**Cost.** Apply of cold kinds only. `voidActions` returns at once when no action is open; the credential hash is taken only then; nothing on `authorize`. `BenchmarkAuthorizeV2` 47 ns/op, 0 allocs, equal to main; `BenchmarkApplyApproveV2` unchanged (study 0108). Spec: `CoSign.tla` has `Cancel`, a revoke that voids within `Win`, and the invariants `VoidedWithinWindow` and `CountIsOrderFree`; both cfgs pass, and a run with the void switched off violates `VoidedWithinWindow`.

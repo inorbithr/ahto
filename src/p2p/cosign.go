@@ -60,6 +60,22 @@ const (
 	maxActionsPerPerson = 4  // open actions one requester may have
 )
 
+// The act-after window D (atlas/rfc/0014 "Ordering and checking the log against lying
+// writers", G3). After an action's approvals reach k, a cancel, a new holder set or a revoke
+// of a counted approver's credential that lands within D of that moment voids the action:
+// it leaves the open list, so nothing counts and no later entry can use it. Class D (remove,
+// revoke) waits ActWindowD, class W (policy, grants, invites, guard keys) ActWindowW; the
+// floor is ActWindowFloor, a lease round plus a heads round plus slack. The class comes
+// from the method table, which step 3 adds with the gate and the used entry; an action here
+// carries only an opaque operation digest, so apply uses the longest window, ActWindowW:
+// more entries void an action, never fewer (fail closed). Step 3 keeps the window per class
+// and measures it from the used entry's time; the executor's wait of D is step 3's too.
+const (
+	ActWindowD     = 60 * time.Second
+	ActWindowW     = 15 * time.Minute
+	ActWindowFloor = 30 * time.Second
+)
+
 // cosignReader is the reader version from which apply takes the co-sign kinds; before the
 // log's KindMinReader is this high it refuses them. CosignReader is it, for the service that
 // writes the fence: none does yet, so a node refuses a KindMinReader above 7 (maxReader).
@@ -81,6 +97,15 @@ type Action struct {
 	Persons   []string // parallel to Signers
 	Times     []int64  // parallel to Signers: each approval's entry time
 	payload   []byte   // what a holder signs, built once when the action opens
+}
+
+// done is the log time the k-th approval landed, 0 while fewer have. Times is in apply
+// order and entry times are monotone, so no scan and no new field are needed.
+func (a *Action) done(k int) int64 {
+	if k < 1 || len(a.Times) < k {
+		return 0
+	}
+	return a.Times[k-1]
 }
 
 // Count is how many of the holders in set (their key hashes) have approved a: the quorum
@@ -265,5 +290,39 @@ func (s *state) approveAction(e EntryV2) error {
 	n.Times = append(a.Times[:len(a.Times):len(a.Times)], int64(e.Time))
 	s.actions = slices.Clone(as)
 	s.actions[i] = &n
+	return nil
+}
+
+// voidActions applies the act-after window at log time t: it drops the open actions whose
+// approvals reached k within ActWindowW before t and for which counted says the entry
+// touches an approver. Cheap gates first: no open action, no hash, no allocation. A fresh
+// slice when it drops any, since snapshots share the old one; s.actions is left alone when
+// it drops none. Callers run it after the entry's own checks passed, so a refused entry
+// voids nothing.
+func (s *state) voidActions(t uint64, counted func(*Action) bool) {
+	if len(s.actions) == 0 {
+		return
+	}
+	void := func(a *Action) bool {
+		d := a.done(s.holderK)
+		return d != 0 && t < uint64(d)+uint64(ActWindowW/time.Second) && counted(a)
+	}
+	if !slices.ContainsFunc(s.actions, void) {
+		return
+	}
+	s.actions = slices.DeleteFunc(slices.Clone(s.actions), void)
+}
+
+// cancelAction applies a KindQuorumCancel entry that names an open action: an admin drops
+// it, whether or not its approvals reached k. It is final: the id is the hash of the
+// opening entry, so it never reopens, and an approval of it is refused. A cancel that lands
+// after the window of a used action (step 3) will be a no-op there; step 2 has no use.
+func (s *state) cancelAction(e EntryV2) error {
+	as := liveAt(s.actions, e.Time)
+	i := slices.IndexFunc(as, func(a *Action) bool { return string(a.ID[:]) == string(e.F[0]) })
+	if i < 0 {
+		return QuorumError("no open quorum request or action by that id")
+	}
+	s.actions = slices.Delete(slices.Clone(as), i, i+1)
 	return nil
 }

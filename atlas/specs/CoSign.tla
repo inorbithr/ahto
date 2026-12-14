@@ -14,6 +14,11 @@
 (*     A refused entry changes nothing.                                    *)
 (*   - Revoke ends a person's credential; an approval already stored by    *)
 (*     the log is a fact of the log and stays, and no later one counts.    *)
+(*     G3 (atlas/rfc/0014): a revoke of a counted approver that lands      *)
+(*     within Win of the approval that made the count reach k voids the    *)
+(*     action (state back to none), as a cancel (KindQuorumCancel) and a   *)
+(*     new set do. Approval order is free: only the count matters.        *)
+(*     The used entry and its executor wait are step 3 and not modelled.   *)
 (*                                                                         *)
 (* Abstractions: a person has one holder key, so a key is its person (the  *)
 (* set refuses two keys of one person). A signature is valid exactly when  *)
@@ -32,10 +37,11 @@ CONSTANTS
     Holders1,   \* the set a later entry writes
     K0, K1,     \* their thresholds
     MaxT,       \* log times are 1..MaxT
-    MaxAge      \* an action expires at most MaxAge after it opens
+    MaxAge,     \* an action expires at most MaxAge after it opens
+    Win         \* the act-after window: ActWindowW in code, in log time units
 
 ASSUME Req \in People /\ Holders0 \subseteq People /\ Holders1 \subseteq People
-ASSUME K0 \in Nat /\ K1 \in Nat /\ MaxT \in Nat \ {0} /\ MaxAge \in Nat \ {0}
+ASSUME K0 \in Nat /\ K1 \in Nat /\ MaxT \in Nat \ {0} /\ MaxAge \in Nat \ {0} /\ Win \in Nat \ {0}
 ASSUME 2 * K0 > Cardinality(Holders0) /\ K0 < Cardinality(Holders0)
 ASSUME 2 * K1 > Cardinality(Holders1) /\ K1 < Cardinality(Holders1)
 
@@ -91,10 +97,24 @@ Approve(p) ==
 \* stuttering step, so they are not a separate action here. The invariants below say why.
 
 \* Revoke: a credential ends.
+\* Within Win of the approval that reached k, a revoke of a counted approver voids the action.
+Voids(p) ==
+    /\ state = "open" /\ Len(appr) >= k /\ p \in Persons(appr)
+    /\ t < appr[k].at + Win
 Revoke(p) ==
     /\ p \in live
     /\ live' = live \ {p} /\ revoked' = revoked \cup {[p |-> p, at |-> t]}
-    /\ UNCHANGED <<t, holders, k, state, exp, signed, appr, served>>
+    /\ IF Voids(p)
+          THEN /\ state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
+          ELSE UNCHANGED <<state, exp, signed, appr, served>>
+    /\ UNCHANGED <<t, holders, k>>
+
+\* cancelAction: an admin drops the open action, before or after k; it is final (the id is
+\* the hash of the opening entry, so the next action is another one).
+Cancel ==
+    /\ state = "open"
+    /\ state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
+    /\ UNCHANGED <<t, holders, k, live, revoked>>
 
 \* setHolders: the new set is written by the CA, and every open action is voided.
 Reset ==
@@ -104,7 +124,7 @@ Reset ==
     /\ state' = "none" /\ exp' = 0 /\ signed' = {} /\ appr' = <<>> /\ served' = {}
     /\ UNCHANGED <<t, live, revoked>>
 
-Next == Tick \/ Open \/ Reset \/ (\E p \in People : Sign(p) \/ Approve(p) \/ Revoke(p))
+Next == Tick \/ Open \/ Cancel \/ Reset \/ (\E p \in People : Sign(p) \/ Approve(p) \/ Revoke(p))
 
 Spec == Init /\ [][Next]_vars
 
@@ -135,4 +155,16 @@ SetVoidsActions == state = "none" => appr = <<>>
 \* An approval is made by a credential that was live when it was stored: none is stored at
 \* or after its person's revoke.
 LiveWhenApproved == \A i \in 1..Len(appr) : \A r \in revoked : appr[i].p = r.p => appr[i].at <= r.at
+
+\* G3: no action is open and complete with a counted approver revoked strictly after the
+\* approval that reached k and inside the window (it was voided at that revoke). A revoke
+\* before k, even in the same second, left the stored approval standing (LiveWhenApproved);
+\* the used entry of step 3 re-checks the approvers' liveness.
+VoidedWithinWindow ==
+    (state = "open" /\ Len(appr) >= k) =>
+        \A i \in 1..Len(appr) : \A r \in revoked :
+            appr[i].p = r.p => ~(r.at > appr[k].at /\ r.at < appr[k].at + Win)
+
+\* Order-free: the count is the number of distinct approvers whatever the order they landed.
+CountIsOrderFree == Len(appr) = Cardinality(Persons(appr))
 =============================================================================

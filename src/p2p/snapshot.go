@@ -881,6 +881,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 				}
 				p.live = false
 				s.put(p)
+				s.voidActions(e.Time, func(a *Action) bool { return slices.Contains(a.Persons, string(f0)) })
 			}
 		case KindRevokeCredential:
 			if b, ok := getString(s.creds, f0); ok && bytes.Equal(b.adm[:], f1) {
@@ -889,6 +890,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 				}
 				b.live = false
 				s.creds.set(s.keys.of(f0), b)
+				if len(s.actions) > 0 {
+					hash := sha256.Sum256(f0)
+					s.voidActions(e.Time, func(a *Action) bool { return keyIndex(a.Signers, string(hash[:])) >= 0 })
+				}
 			}
 		default:
 			if b, ok := s.peers.get(peer.ID(f0)); ok && bytes.Equal(b.adm[:], f1) {
