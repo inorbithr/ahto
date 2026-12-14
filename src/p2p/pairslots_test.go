@@ -31,6 +31,7 @@ type slotConn struct {
 func (c *slotConn) RemotePeer() peer.ID           { return c.id }
 func (c *slotConn) RemoteMultiaddr() ma.Multiaddr { return c.remote }
 func (c *slotConn) Close() error                  { c.closed.Store(true); return nil }
+func (c *slotConn) IsClosed() bool                { return c.closed.Load() }
 func (c *slotConn) Stat() network.ConnStats {
 	return network.ConnStats{Stats: network.Stats{Direction: network.DirInbound, Limited: c.limited}}
 }
@@ -314,17 +315,146 @@ func TestPairingOneSlotHoldsTwoConnections(t *testing.T) {
 	if !p.register(c) {
 		t.Fatal("the peer's slot was not free after its connections closed")
 	}
-	// The cap counts slots: MaxPairingConns peers with two connections each fit, one more does not.
-	p2 := newPairing("acme")
-	defer p2.close()
+}
+
+// sumConns is the count of live connections the table holds, summed over its slots.
+func (p *pairing) sumConns() (n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, pc := range p.peers {
+		n += pc.n
+	}
+	if n != p.liveConns {
+		panic("liveConns differs from the slots")
+	}
+	return n
+}
+
+// The table holds at most MaxPairingConns live connections, a second connection of a known peer
+// counted: with every slot young the second is refused (not 2x), and past the hold time it takes
+// the oldest other idle slot, so the total stays at the cap.
+func TestPairingCapsLiveConnections(t *testing.T) {
+	p := newPairing("acme")
+	var clock atomic.Int64
+	base := time.Now()
+	p.now = func() time.Time { return base.Add(time.Duration(clock.Load())) }
+	defer p.close()
+	var first []*slotConn
 	for i := range MaxPairingConns {
-		x := newSlotConn(t, "/ip4/10.0.2.1/tcp/1", false)
-		if !p2.register(x) || !p2.register(&slotConn{id: x.id}) {
-			t.Fatalf("peer %d: both connections were not held", i)
+		clock.Add(int64(time.Millisecond))
+		c := newSlotConn(t, "/ip4/10.0.2.1/tcp/1", false)
+		if !p.register(c) {
+			t.Fatalf("peer %d was refused", i)
+		}
+		first = append(first, c)
+	}
+	second := func(i int) *slotConn { return &slotConn{id: first[i].id} }
+	if p.register(second(3)) {
+		t.Fatal("a known peer's second connection was held with every slot young and the cap reached")
+	}
+	if n := p.sumConns(); n != MaxPairingConns {
+		t.Fatalf("%d live connections, want %d", n, MaxPairingConns)
+	}
+	clock.Add(int64(PairingMinHold))
+	s3 := second(3)
+	if !p.register(s3) {
+		t.Fatal("a known peer's second connection was refused with idle slots to take")
+	}
+	if !first[0].closed.Load() || p.lookup(first[0].id) != nil {
+		t.Error("the oldest idle slot should go for the second connection")
+	}
+	if n := p.sumConns(); n != MaxPairingConns {
+		t.Fatalf("%d live connections after the second, want %d", n, MaxPairingConns)
+	}
+	if p.slotConns(p.lookup(first[3].id)) != 2 {
+		t.Error("the second connection is not in its peer's slot")
+	}
+	// Every other slot joining: the cap holds the second out.
+	for _, c := range first[1:] {
+		if pc := p.lookup(c.id); pc != nil {
+			pc.joining.Store(true)
 		}
 	}
-	if p2.register(newSlotConn(t, "/ip4/10.0.3.1/tcp/1", false)) {
-		t.Fatal("a peer past MaxPairingConns was held")
+	if p.register(second(5)) {
+		t.Error("a second connection took a slot that is joining")
+	}
+	if n := p.sumConns(); n > MaxPairingConns {
+		t.Errorf("%d live connections, over the cap", n)
+	}
+}
+
+// A dead or half-open entry does not refuse the connection of a peer that dials again: a slot of
+// closed connections, or one idle past the hold time with two connections, is replaced by a new
+// slot, while a live slot with a join in flight, or two young live connections, refuses a third.
+func TestPairingReplacesADeadOrIdleSlot(t *testing.T) {
+	p := newPairing("acme")
+	var clock atomic.Int64
+	base := time.Now()
+	p.now = func() time.Time { return base.Add(time.Duration(clock.Load())) }
+	defer p.close()
+	a := newSlotConn(t, "/ip4/10.0.4.1/tcp/1", false)
+	b, c := &slotConn{id: a.id}, &slotConn{id: a.id}
+	if !p.register(a) || !p.register(b) {
+		t.Fatal("two connections were not held")
+	}
+	if p.register(c) {
+		t.Fatal("a third connection replaced two young live ones")
+	}
+	// Both closed, gone not yet called: the entry is dead.
+	a.closed.Store(true)
+	b.closed.Store(true)
+	if !p.register(c) {
+		t.Fatal("a dead entry refused the peer's new connection")
+	}
+	if pc := p.lookup(a.id); pc == nil || p.slotConns(pc) != 1 || !pc.has(c) {
+		t.Fatal("the new connection is not alone in a fresh slot")
+	}
+	// Two live connections, no join, past the hold time: half-open, replaced.
+	d, e := &slotConn{id: a.id}, &slotConn{id: a.id}
+	if !p.register(d) || p.register(e) {
+		t.Fatal("the slot should hold two and refuse a third while young")
+	}
+	clock.Add(int64(PairingMinHold))
+	if !p.register(e) {
+		t.Fatal("an idle slot past the hold time refused a new connection")
+	}
+	if !c.closed.Load() || !d.closed.Load() {
+		t.Error("the replaced slot's connections should close")
+	}
+	if n := p.sumConns(); n != 1 {
+		t.Errorf("%d live connections after the replacement, want 1", n)
+	}
+	// A join in flight on a live connection keeps its slot, however old.
+	p.lookup(a.id).joining.Store(true)
+	clock.Add(int64(time.Hour))
+	if p.register(&slotConn{id: a.id}) {
+		t.Error("a slot with a join in flight and a live connection was replaced")
+	}
+	// A join in flight on a closed connection does not.
+	e.closed.Store(true)
+	if !p.register(&slotConn{id: a.id}) {
+		t.Error("a joining slot whose connection closed refused the peer")
+	}
+}
+
+// keep closes the slot's other connections only when the connection the join opened on is in
+// the slot: one that left already closes nothing.
+func TestPairingKeepNeedsMembership(t *testing.T) {
+	p := newPairing("acme")
+	defer p.close()
+	a := newSlotConn(t, "/ip4/10.0.5.1/tcp/1", false)
+	b, stray := &slotConn{id: a.id}, &slotConn{id: a.id}
+	if !p.register(a) || !p.register(b) {
+		t.Fatal("two connections were not held")
+	}
+	pc := p.lookup(a.id)
+	p.keep(pc, stray)
+	if a.closed.Load() || b.closed.Load() {
+		t.Fatal("keep closed the slot's connections for a connection that is not in it")
+	}
+	p.keep(pc, a)
+	if a.closed.Load() || !b.closed.Load() {
+		t.Errorf("keep(a): closed a=%v b=%v, want only b", a.closed.Load(), b.closed.Load())
 	}
 }
 
@@ -357,5 +487,41 @@ func BenchmarkPairingRegister(b *testing.B) {
 			p.gone(d)
 		}
 		p.finish(p.lookup(id))
+	})
+}
+
+// BenchmarkPairingGone is the Disconnected notification's cost while slots exist: "miss" is a
+// connection of a peer with no slot (every ordinary disconnect while an invite is live), "hit" a
+// slot's second connection closing (register and gone, the slot stays).
+func BenchmarkPairingGone(b *testing.B) {
+	p := newPairing("acme")
+	defer p.close()
+	id := randomID(b)
+	if !p.register(&slotConn{id: id}) {
+		b.Fatal("refused")
+	}
+	b.Run("miss", func(b *testing.B) {
+		c := &slotConn{id: randomID(b)}
+		b.ReportAllocs()
+		for b.Loop() {
+			p.gone(c)
+		}
+	})
+	b.Run("miss-parallel", func(b *testing.B) {
+		c := &slotConn{id: randomID(b)}
+		b.ReportAllocs()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				p.gone(c)
+			}
+		})
+	})
+	b.Run("hit", func(b *testing.B) {
+		d := &slotConn{id: id}
+		b.ReportAllocs()
+		for b.Loop() {
+			p.register(d)
+			p.gone(d)
+		}
 	})
 }
