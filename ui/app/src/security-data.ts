@@ -2,6 +2,7 @@
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
 import { CheckLevel, FeedState, PostureStatus, Severity, type GetPostureResponse } from "./gen/ahto/security/v1/security_pb.ts";
+import { LEVEL_TEXT, type Level } from "./security-level.ts";
 import { withQuery } from "./code-route.ts";
 import { couldNot } from "./api.ts";
 import { dayText, num, plural } from "./format.ts";
@@ -249,10 +250,7 @@ export function parseCvss(vector: string): { version: string; metrics: CvssMetri
 
 // ── The safety level ────────────────────────────────────────────────────────────────────────────────────
 
-export type Level = "risk" | "watch" | "good" | "unchecked";
-/** Worst first. */
-export const LEVELS: readonly Level[] = ["risk", "watch", "good", "unchecked"];
-export const LEVEL_TEXT: Record<Level, string> = { risk: "Needs attention", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
+export { LEVELS, LEVEL_TEXT, type Level } from "./security-level.ts";
 
 /** A level over advisory feeds that never synced or are stale is never "good": nothing was matched (never
  *  synced: not checked) or new advisories may be missing (stale: needs attention). The one cap every verdict,
