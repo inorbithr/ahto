@@ -384,3 +384,32 @@ func TestNewPushSenderKeyErrors(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A phone dials the real stream and sends its token: the Mac's store holds it for that peer.
+func TestPhoneStreamSendPushToken(t *testing.T) {
+	a := newAPNS(t)
+	p, _ := testPushSender(t, a)
+	r := newPhoneRig(t)
+	r.hub.SetPush(p, "")
+	s := r.mustDial(t, 0)
+	for _, bad := range []*p2pv1.PhonePushToken{{Environment: pushEnvProd}, {Token: make([]byte, 101), Environment: pushEnvProd}, {Token: []byte{1}, Environment: "staging"}} {
+		if err := s.SendPushToken(bad); err == nil {
+			t.Fatalf("accepted %d bytes for %q", len(bad.GetToken()), bad.GetEnvironment())
+		}
+	}
+	if r.hub.push.Load().tokens.has(r.kid.ID().String()) {
+		t.Fatal("an invalid token was sent")
+	}
+	if err := s.SendPushToken(&p2pv1.PhonePushToken{Token: []byte{0xde, 0xad}, Environment: pushEnvDev}); err != nil {
+		t.Fatal(err)
+	}
+	tk := r.hub.push.Load().tokens
+	for end := time.Now().Add(5 * time.Second); !tk.has(r.kid.ID().String()) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	tk.mu.Lock()
+	got := tk.m[r.kid.ID().String()]
+	tk.mu.Unlock()
+	if got.Token != "dead" || got.Env != pushEnvDev {
+		t.Fatalf("stored %+v", got)
+	}
+}

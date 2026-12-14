@@ -158,6 +158,16 @@ func (s *PhoneSession) GetDetail(requestID, itemID string) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: requestID, ItemId: itemID}}})
 }
 
+// SendPushToken sends the phone's APNs device token (RFC 0052, step 10), after the hello. It is
+// checked as the Mac checks it (1 to 100 bytes; environment production or development), and a bad
+// one is an error that sends nothing. Send it again whenever the token changes: the Mac keeps the last.
+func (s *PhoneSession) SendPushToken(t *p2pv1.PhonePushToken) error {
+	if !validPushToken(t.GetToken(), t.GetEnvironment()) {
+		return errors.New("p2p: a push token is 1 to 100 bytes and its environment production or development")
+	}
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_PushToken{PushToken: t}})
+}
+
 func (s *PhoneSession) send(f *p2pv1.PhoneFrame) error {
 	b, err := proto.Marshal(f)
 	if err != nil {
