@@ -648,6 +648,7 @@ func (w *cpw) action(a *Action) {
 	w.s(a.Requester)
 	w.bs(a.Key)
 	w.h(a.Op)
+	w.bs(a.Executor)
 	w.i(a.Created)
 	w.i(a.Expires)
 	w.bs(a.Signers)
@@ -666,6 +667,7 @@ func (w *cpw) action(a *Action) {
 func (r *cpr) action(network string, digest [32]byte) *Action {
 	a := &Action{}
 	a.ID, a.Requester, a.Key, a.Op = r.h(), r.s(), r.bs(), r.h()
+	a.Executor = r.bs()
 	a.Created, a.Expires, a.Signers = r.i(), r.i(), r.bs()
 	if n := r.n(); n > 0 {
 		a.Persons = make([]string, n)
@@ -682,6 +684,6 @@ func (r *cpr) action(network string, digest [32]byte) *Action {
 	if r.err == nil && (len(a.Signers) != len(a.Persons)*keySize || len(a.Times) != len(a.Persons)) {
 		r.fail(errors.New("an action's approvals are not parallel"))
 	}
-	a.payload = ActionPayload(network, a.ID, a.Expires, digest, a.Op)
+	a.payload = ActionPayload(network, a.ID, a.Expires, digest, a.Op, HolderHash(a.Key), a.Executor)
 	return a
 }
