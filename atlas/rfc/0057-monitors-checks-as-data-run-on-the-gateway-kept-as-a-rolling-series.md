@@ -137,3 +137,7 @@ One file per monitor under the data directory (`monitors/<id>.ring`), a header (
 ## Built (slice 1, 2026-12-14)
 
 Built: `src/monitor` (probe, runner on `tick.Every`, 8-byte ring file per monitor, state machine), `proto/ahto/monitor/v1` MonitorService with the generated SDKs, the `monitors:` settings list written through `src/settings/editlist.go`, MCP tools from the service grants, and `ahto monitor`. Defaults as approved: concurrency 8, fail after 2, up after 1 pass, 30 s floor, cap 64, private addresses refused unless `private: true` and `monitors.allow_private`, 14-day ring, HTTP and TCP only. Not built: phone alerts, peer checks, the UI page (slices 2 and 3).
+
+## Built (the demo's own monitors, 2026-12-14)
+
+Order step 3, first half, as checks-as-data: the ansible role renders a `monitors:` section into the demo's `ahto.yaml` from `ahto_monitors` and `ahto_monitors_allow_private` (role defaults, next to `public: true`; `ahto_monitors: []` leaves the section out). Four monitors: demo-healthz, site-ahto-dev, site-ahto-sh and node-healthz (the gateway's own loopback `ahto_listen`, the one item with `private: true`). An earlier try that added them with `ahto monitor add` after the deploy was dropped: AddMonitor refuses on a public gateway (src/monitor/service.go), and the demo is public. ahto.sh over HTTPS does not answer yet, so its monitor reads down until it does.
