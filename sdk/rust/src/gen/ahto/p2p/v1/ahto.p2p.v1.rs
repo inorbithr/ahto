@@ -1025,7 +1025,8 @@ pub struct PhoneItem {
 /// PhoneAnswerOption is an answer a row allows.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PhoneAnswerOption {
-    /// The code, for example allow_once, deny, approve.
+    /// The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+    /// carry the person's own text in the signed message's text key (RFC 0052).
     #[prost(string, tag="1")]
     pub code: ::prost::alloc::string::String,
     /// The label the phone draws.
@@ -1060,7 +1061,8 @@ pub struct PhoneAnswer {
     /// The answer's id: the op inside signed.
     #[prost(string, tag="2")]
     pub answer_id: ::prost::alloc::string::String,
-    /// The signed message: canonical JSON, exactly as the phone signed it.
+    /// The signed message: canonical JSON, exactly as the phone signed it. For the codes
+    /// deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
     #[prost(bytes="vec", tag="3")]
     pub signed: ::prost::alloc::vec::Vec<u8>,
     /// The signature, 64 bytes r || s, low s.
@@ -1089,6 +1091,100 @@ pub struct ItemsUpdate {
     /// Items to remove.
     #[prost(string, repeated, tag="4")]
     pub resolved_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// PublishAgentsRequest is the input of PublishAgents.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishAgentsRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The whole table, at most 256 agents. An empty list empties the phone's table.
+    #[prost(message, repeated, tag="2")]
+    pub agents: ::prost::alloc::vec::Vec<PhoneAgent>,
+}
+/// PublishAgentsResponse is the output of PublishAgents.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishAgentsResponse {
+}
+/// PublishStatusRequest is the input of PublishStatus.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishStatusRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The status; unset or with an empty state it clears the value.
+    #[prost(message, optional, tag="2")]
+    pub status: ::core::option::Option<PhoneStatus>,
+}
+/// PublishStatusResponse is the output of PublishStatus.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishStatusResponse {
+}
+/// PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
+/// person's data: they go only to the phones the app pinned, never to a log or a metric.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneAgent {
+    /// The app's tab id, stable while the tab lives; at most 128 bytes.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The agent's name, at most 40 characters.
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    /// Display only, at most 40 characters; never used to route or authorise.
+    #[prost(string, tag="3")]
+    pub machine: ::prost::alloc::string::String,
+    /// A display name, at most 60 characters; never a full path.
+    #[prost(string, tag="4")]
+    pub project: ::prost::alloc::string::String,
+    /// What the agent does now.
+    #[prost(enumeration="AgentState", tag="5")]
+    pub state: i32,
+    /// Since when, Unix milliseconds, as every time in the phone link.
+    #[prost(int64, tag="6")]
+    pub since_ms: i64,
+    /// Set only when the tab is shared (a later step); at most 128 bytes.
+    #[prost(string, tag="7")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// Opaque, at most 40 characters ("claude", "codex", a custom one): shown, never branched on.
+    #[prost(string, tag="8")]
+    pub harness: ::prost::alloc::string::String,
+    /// Opaque, at most 60 characters.
+    #[prost(string, tag="9")]
+    pub model: ::prost::alloc::string::String,
+}
+/// PhoneStatus is one value the Mac shows the phone: an opaque state word and one masked line.
+/// The gateway reads neither.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneStatus {
+    /// A snake case word, at most 32 bytes, for the phone to map to a symbol.
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// One masked line, at most 160 characters.
+    #[prost(string, tag="2")]
+    pub line: ::prost::alloc::string::String,
+    /// Since when, Unix milliseconds.
+    #[prost(int64, tag="3")]
+    pub since_ms: i64,
+}
+/// AgentsUpdate is the agents table as the phone gets it: always the whole snapshot.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct AgentsUpdate {
+    /// The agents; empty when the publisher is gone.
+    #[prost(message, repeated, tag="1")]
+    pub agents: ::prost::alloc::vec::Vec<PhoneAgent>,
+    /// The gateway's peer id in the network: the publisher's Mac.
+    #[prost(string, tag="2")]
+    pub publisher_peer_id: ::prost::alloc::string::String,
+}
+/// StatusUpdate is the status value as the phone gets it: the last value, whole.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StatusUpdate {
+    /// The status; unset when none is held (cleared, or the publisher is gone).
+    #[prost(message, optional, tag="1")]
+    pub status: ::core::option::Option<PhoneStatus>,
+    /// The gateway's peer id in the network: the publisher's Mac.
+    #[prost(string, tag="2")]
+    pub publisher_peer_id: ::prost::alloc::string::String,
 }
 /// PhoneHello is the first frame in each direction on the phone stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1132,7 +1228,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 13")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1160,6 +1256,13 @@ pub mod phone_frame {
         /// Keeps the stream awake.
         #[prost(message, tag="7")]
         Ping(super::PhonePing),
+        /// The agents table, gateway to phone: on connect and on every change.
+        #[prost(message, tag="8")]
+        Agents(super::AgentsUpdate),
+        /// Fields 9 to 12 are for the shared terminals (RFC 0052, step 9).
+        /// The status value, gateway to phone: on connect and on every change.
+        #[prost(message, tag="13")]
+        Status(super::StatusUpdate),
     }
 }
 /// PhoneDetailGet asks for the detail of an item.
@@ -1288,6 +1391,47 @@ impl PhoneSigner {
             "PHONE_SIGNER_UNSPECIFIED" => Some(Self::Unspecified),
             "PHONE_SIGNER_P256_RAW" => Some(Self::P256Raw),
             "PHONE_SIGNER_WEBAUTHN" => Some(Self::Webauthn),
+            _ => None,
+        }
+    }
+}
+/// AgentState is what an agent does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AgentState {
+    /// Not set; refused on publish.
+    Unspecified = 0,
+    /// It works.
+    Working = 1,
+    /// It waits for work.
+    Idle = 2,
+    /// It is held.
+    Held = 3,
+    /// It asks the person.
+    Asking = 4,
+}
+impl AgentState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "AGENT_STATE_UNSPECIFIED",
+            Self::Working => "AGENT_STATE_WORKING",
+            Self::Idle => "AGENT_STATE_IDLE",
+            Self::Held => "AGENT_STATE_HELD",
+            Self::Asking => "AGENT_STATE_ASKING",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "AGENT_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "AGENT_STATE_WORKING" => Some(Self::Working),
+            "AGENT_STATE_IDLE" => Some(Self::Idle),
+            "AGENT_STATE_HELD" => Some(Self::Held),
+            "AGENT_STATE_ASKING" => Some(Self::Asking),
             _ => None,
         }
     }

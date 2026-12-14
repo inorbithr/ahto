@@ -599,6 +599,55 @@
     "secret": true
   },
   {
+    "tag": "monitor",
+    "name": "AddMonitor",
+    "method": "POST",
+    "path": "/v1/monitors",
+    "description": "Adds a monitor and starts its runs within one interval. The definition is saved in the\nsaved settings file, so it survives a restart. Errors: INVALID_ARGUMENT for a bad\nfield, an interval under 30 seconds, a target with a user, a query or a fragment, or\nan address that is loopback, private or link-local while private is off;\nFAILED_PRECONDITION when monitors.max is reached, when private is set but\nmonitors.allow_private is off, and when settings cannot be saved (public mode, no saved\nsettings file); ALREADY_EXISTS for a name in use."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetMonitor",
+    "method": "GET",
+    "path": "/v1/monitors/{id}",
+    "description": "Gets one monitor by id or by name. Errors: NOT_FOUND."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetSeries",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/series",
+    "description": "Gets the runs of a monitor in equal buckets: runs, passes, latency percentiles and\nfailures by error class. At most 500 buckets."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetSummary",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/summary",
+    "description": "Gets the uptime of a monitor over 24 hours, 7 days and 14 days, its latency\npercentiles and the time of its last failure."
+  },
+  {
+    "tag": "monitor",
+    "name": "ListMonitors",
+    "method": "GET",
+    "path": "/v1/monitors",
+    "description": "Lists the monitors with their health and the time of the last and the next run, in\nthe order they were added. Paged with page_size and page_token."
+  },
+  {
+    "tag": "monitor",
+    "name": "ListRuns",
+    "method": "GET",
+    "path": "/v1/monitors/{id}/runs",
+    "description": "Lists the runs of a monitor, newest first. Paged with page_size and page_token."
+  },
+  {
+    "tag": "monitor",
+    "name": "RemoveMonitor",
+    "method": "DELETE",
+    "path": "/v1/monitors/{id}",
+    "description": "Removes a monitor by id or name, stops its runs and deletes its history file. Errors:\nNOT_FOUND; FAILED_PRECONDITION for a monitor a config file defines (edit it there)."
+  },
+  {
     "tag": "p2p",
     "name": "AdmitMember",
     "method": "POST",
@@ -740,6 +789,13 @@
   },
   {
     "tag": "p2p",
+    "name": "PublishAgents",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/agents",
+    "description": "Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the\npaired phones only. The table is the last snapshot: a phone that connects later gets it\nafter the hello. It lives until the next call or the end of the publisher's WatchLink\nstream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an\nempty network, an empty or long id, a repeated id, a field over its length or a state that\nis not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;\nFAILED_PRECONDITION without an open WatchLink stream on the network or with\np2p.phone.agents off; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "PublishDetail",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/details",
@@ -751,6 +807,13 @@
     "method": "POST",
     "path": "/v1/phone/networks/{network}/items",
     "description": "Replaces or updates the item table and tells every connected paired phone. With\nsnapshot set the table becomes exactly upserts; otherwise upserts are added or replaced\nand resolved_ids are removed. paired_peers is the whole list of phones the app has\npinned (peer ids only): a phone that is not on it is served nothing, an empty list\nserves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB\nis refused alone: the rest of the update is applied, the row is named in refused (reason\ntoo_large) and an older row with its id is removed. Errors:\nINVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;\nRESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a\nnetwork this node does not run; FAILED_PRECONDITION for a seq that is not newer."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishStatus",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/status",
+    "description": "Keeps one status value, as the last value (like the item table), and sends it to the\npaired phones only. An unset or empty status clears it. The value lives until the next\ncall or the end of the publisher's WatchLink stream. Errors as PublishAgents."
   },
   {
     "tag": "p2p",

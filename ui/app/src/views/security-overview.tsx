@@ -11,6 +11,7 @@ import { couldNot } from "../api.ts";
 import { withQuery } from "../code-route.ts";
 import { Note, Panel, useHashQuery } from "../parts.tsx";
 import {
+  flawedDependencies,
   advisoryDots,
   ageBands,
   CODE_KINDS,
@@ -42,7 +43,7 @@ import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBa
 import { FeedsBanner, StatusMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText } from "../format.ts";
-import { type At } from "./workbench.tsx";
+import { type At } from "./shell.tsx";
 
 const DAY = 86_400_000;
 const go = (href: string) => () => {
@@ -82,7 +83,7 @@ export function OverviewTab({
   const fixable = int(graded?.fixable);
 
   const p = posture;
-  const vulnDeps = vuln.data ? int(vuln.data.total) : null;
+  const vulnDeps = flawedDependencies(vuln.data);
 
   if (postureError && !p) {
     return (

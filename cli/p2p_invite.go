@@ -283,8 +283,13 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 			entry["psk_file"] = inv.Network + ".psk"
 		}
 		ls := p.Listen
-		if len(ls) == 0 && inv.NeedsPSK { // a psk works over TCP only: the default QUIC listener must not apply (issue #1583)
-			if ls, err = pskListen(ctx, s); err != nil {
+		if len(ls) == 0 {
+			if inv.NeedsPSK { // a psk works over TCP only: the default QUIC listener must not apply (issue #1583)
+				ls, err = pskListen(ctx, s)
+			} else { // a second network needs ports of its own, the same pick as CreateNetwork (issue #1651)
+				ls, err = freeListenFor(ctx, false)
+			}
+			if err != nil {
 				return joinResult{}, err
 			}
 		}

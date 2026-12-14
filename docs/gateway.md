@@ -8,10 +8,10 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 133 rpcs (`/readyz`
+With no configuration there are twelve backends, all inside the process, and 140 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a thirteenth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
 in `denied_rpcs`. `source` reads the lake: see
@@ -621,7 +621,14 @@ gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without 
 as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
 container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
-the token and has no field to enter it, so with sign-in off a browser reads only.
+the token, so it asks for it: a refused write opens a small prompt with a password field (the
+refusal's words, "Use token", Cancel), and Settings > Security has a row "Write token for this
+browser tab" with the same field, "Held for this tab" or "None held", and "Forget". The token is
+kept for that tab only (tab memory and `sessionStorage`), so a reload keeps it, a new tab does not
+have it and closing the tab forgets it. It is sent only in the `Ahto-Write` header (the `/ws` auth
+frame for the socket) and is never shown, put in an address, `localStorage`, a log or the bug-report
+text. A token the gateway refuses is forgotten at once. The page does not repeat a refused write: enter
+the token, then repeat the change. The field is not offered on a public gateway.
 `function.Test` is read-only (it keeps nothing) but runs the module the caller sends, so on
 such a gateway it needs the token too; a public gateway refuses it either way.
 

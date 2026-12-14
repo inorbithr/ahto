@@ -457,17 +457,17 @@ func TestUngrantAndExpiry(t *testing.T) {
 	}
 }
 
-// allowTimeReader lets the log take KindMinReader 8 (maxReader), which production does not
-// until a service writes it. The one switch.
-func allowTimeReader(t *testing.T) {
+// allowNewestReader lets the log take KindMinReader up to ReaderVersion (maxReader), which
+// production does not until a service writes it. The one switch.
+func allowNewestReader(t testing.TB) {
 	t.Helper()
 	was := maxReader
-	maxReader = timeReader
+	maxReader = ReaderVersion
 	t.Cleanup(func() { maxReader = was })
 }
 
 func TestMinReaderBlocks(t *testing.T) {
-	allowTimeReader(t)
+	allowNewestReader(t)
 	f, id, _ := admitted(t)
 	f.log.pretend(ReaderVersion-1, 0) // a node one reader behind
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion - 1})
@@ -1189,7 +1189,7 @@ func TestGrantExpiry(t *testing.T) {
 // refusal is not a split: the same entry is taken once the clock has caught up. Load and
 // SnapshotAt read no wall clock (atlas/rfc/0050, Phase 2 step 1).
 func TestEntryTimeUpperBound(t *testing.T) {
-	allowTimeReader(t)
+	allowNewestReader(t)
 	t.Cleanup(func() { clock = time.Now })
 	now := time.Now()
 	ahead := uint64(now.Add(2 * WallSkew).Unix())
@@ -1263,7 +1263,7 @@ func TestProductionRefusesReader8(t *testing.T) {
 	if _, err := f.log.Add(f.ca, d); err == nil || !strings.Contains(err.Error(), "is above 7, the newest there is") {
 		t.Fatalf("a production node took reader 8: %v", err)
 	}
-	allowTimeReader(t)
+	allowNewestReader(t)
 	f.add(t, f.ca, d)
 	if f.log.Snapshot().Rotation().MinReader != timeReader {
 		t.Fatal("the switch did not allow reader 8")
@@ -1274,7 +1274,7 @@ func TestProductionRefusesReader8(t *testing.T) {
 // out (every stamp is the last time, which the log then refuses): the writer refuses the fence
 // with the gap named, and takes it once the clock has passed the entry.
 func TestFenceOverFarAheadLog(t *testing.T) {
-	allowTimeReader(t)
+	allowNewestReader(t)
 	t.Cleanup(func() { clock = time.Now })
 	now := time.Now()
 	f := newV2(t)

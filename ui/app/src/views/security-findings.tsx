@@ -7,6 +7,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
 import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import {
+  flawedDependencies,
   CODE_KINDS,
   FINDING_KINDS,
   GRADED_KINDS,
@@ -40,7 +41,7 @@ import { useMore } from "../paging.ts";
 import { HBars, LEVEL_COLOR, ShareRow, TipRow, type HBar } from "../charts.tsx";
 import { Epss, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dayText } from "../format.ts";
-import { type At } from "./workbench.tsx";
+import { type At } from "./shell.tsx";
 
 const PAGE = 50;
 
@@ -514,7 +515,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
   const all = posture?.dependencies;
   const total = int(all?.total);
   const directN = int(all?.direct);
-  const vulnN = vuln.data ? int(vuln.data.total) : null;
+  const vulnN = flawedDependencies(vuln.data);
   const ecoFacets = all?.byEcosystem ?? [];
   const ecoBars: HBar[] = ecoFacets
     .map((f) => ({ name: f.value, n: int(f.count) }))

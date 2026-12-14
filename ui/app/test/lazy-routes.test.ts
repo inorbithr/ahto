@@ -11,13 +11,14 @@ import { lazyPage } from "../src/lazy-page.ts";
 import { withBody } from "../src/seo.ts";
 
 const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-const PAGES = ["home", "functions", "debugger", "tasks", "networks", "settings"];
+const PAGES = ["home", "functions", "debugger", "tasks", "networks", "settings", "code"];
 
 test("app.tsx imports no page module statically; each is a lazy() import", () => {
   const src = read("app.tsx");
   for (const p of PAGES) {
-    assert.doesNotMatch(src, new RegExp(`^import [^\\n]*from "\\./views/${p}\\.tsx"`, "m"), `${p}.tsx is imported statically`);
-    assert.match(src, new RegExp(`import\\("\\./views/${p}\\.tsx"\\)`), `${p}.tsx is not imported on demand`);
+    const file = p === "code" ? "workbench" : p; // `#/code` is views/workbench.tsx (views/code.tsx is the Repositories read, which the shell uses)
+    assert.doesNotMatch(src, new RegExp(`^import [^\\n]*from "\\./views/${file}\\.tsx"`, "m"), `${p}.tsx is imported statically`);
+    assert.match(src, new RegExp(`import\\("\\./views/${file}\\.tsx"\\)`), `${p}.tsx is not imported on demand`);
     assert.match(src, new RegExp(`lazyPage\\(\\(\\) => load\\("${p}"\\)`), `${p}.tsx is not lazy`);
   }
   assert.match(src, /first in LOAD\)[^\n]*load\(first/, "the current route's import does not start at module evaluation");
@@ -78,9 +79,15 @@ function entryGraph(): Set<string> {
   return seen;
 }
 
-test("the entry chunk does not statically import debug.ts, the security reads or the function client", () => {
+test("the entry chunk does not statically import the workbench, the Repositories page, debug.ts, the security reads or the function client", () => {
   const g = entryGraph();
-  assert.ok(g.has("app.tsx") && g.has("views/workbench.tsx") && g.has("views/code-file.tsx"), "the walk did not reach the shell");
+  assert.ok(g.has("app.tsx") && g.has("views/shell.tsx") && g.has("views/lake.tsx"), "the walk did not reach the shell");
+  // The workbench and the Repositories page load with `#/code` (app.tsx LOAD.code, workbench.tsx `lazy()`); the shell
+  // (views/shell.tsx) and the lake shell (views/lake.tsx) are what every route needs (study 0073, follow-up 2026-12-14).
+  for (const f of ["views/workbench.tsx", "views/lake-repos.tsx"]) assert.ok(!g.has(f), `${f} is in the entry's static imports`);
+  assert.match(read("app.tsx"), /code: \(\) => import\("\.\/views\/workbench\.tsx"\)/, "the workbench is not a lazy route");
+  assert.match(read("views/workbench.tsx"), /import\("\.\/lake-repos\.tsx"\)/, "the Repositories page is not lazy");
+  assert.match(read("views/workbench.tsx"), /LakeRepos = lazyPage(<object>)?\(/, "the Repositories page is a bare lazy(): a failed chunk is not imported again");
   for (const f of ["debug.ts", "security-source.ts", "security-data.ts", "functions.ts", "views/repo-probes.tsx", "views/code-probe.tsx"]) assert.ok(!g.has(f), `${f} is in the entry's static imports`);
   for (const f of g) assert.doesNotMatch(f, /security_pb|function_pb|service_pb|debug_pb/, `${f} is generated code only a lazy page needs`);
 });

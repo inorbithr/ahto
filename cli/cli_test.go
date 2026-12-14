@@ -217,6 +217,7 @@ func TestProtocolSection(t *testing.T) {
 		"decide_decide,decide_record_outcome,"+
 		"deps_list_outdated,deps_sync_versions,"+
 		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
+		"monitor_add_monitor,monitor_get_monitor,monitor_get_series,monitor_get_summary,monitor_list_monitors,monitor_list_runs,monitor_remove_monitor,"+
 		"p2p_admit_member,p2p_announce_join,p2p_create_invite,p2p_create_network,p2p_finish_join,p2p_get_join_status,p2p_get_member_at,p2p_get_self,p2p_join_network,p2p_leave_network,p2p_list_join_requests,p2p_list_members,p2p_list_networks,p2p_list_peers,p2p_publish_log,p2p_revoke_invite,p2p_watch_join_requests,p2p_watch_peers,"+
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_restart_gateway,settings_update_settings,"+
@@ -314,9 +315,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                            no migrations", "local    duckdb   00001_schema_info.sql        pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_request_records.sql", "local (duckdb): applied 00018_run_cancelled.sql", "local (duckdb): applied 00019_run_cost_known.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql", "local (duckdb): applied 00012_debug_sites.sql", "local (duckdb): applied 00013_run_started_by.sql", "local (duckdb): applied 00014_task_issue.sql", "local (duckdb): applied 00015_task_issue_intent.sql", "local (duckdb): applied 00016_run_kept_output.sql", "local (duckdb): applied 00017_request_records.sql", "local (duckdb): applied 00018_run_cancelled.sql", "local (duckdb): applied 00019_run_cost_known.sql", "local (duckdb): applied 00020_run_task_parent.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql        applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 19"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 20"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00020_run_task_parent.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00019_run_cost_known.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00018_run_cancelled.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00017_request_records.sql"}},

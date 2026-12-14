@@ -78,6 +78,10 @@ type Phone struct {
 	// Enabled serves PhoneLinkService on the gateway, for the terminal app on this machine.
 	// Default off.
 	Enabled bool `yaml:"enabled"`
+	// Agents lets the terminal app publish its agents table and a status value to the paired
+	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
+	// switch beside Enabled. Default off.
+	Agents bool `yaml:"agents"`
 }
 
 // NAT says how a node gets through NAT.
@@ -597,6 +601,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Enabled && !s.Enabled {
 		bad("phone.enabled", "needs p2p.enabled: true")
+	}
+	if s.Phone.Agents && !s.Phone.Enabled {
+		bad("phone.agents", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

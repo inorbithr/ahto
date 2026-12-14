@@ -73,6 +73,31 @@ service PhoneLinkService {
       body: "*"
     };
   }
+  // Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+  // paired phones only. The table is the last snapshot: a phone that connects later gets it
+  // after the hello. It lives until the next call or the end of the publisher's WatchLink
+  // stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+  // empty network, an empty or long id, a repeated id, a field over its length or a state that
+  // is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+  // FAILED_PRECONDITION without an open WatchLink stream on the network or with
+  // p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+  rpc PublishAgents(PublishAgentsRequest) returns (PublishAgentsResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/agents"
+      body: "*"
+    };
+  }
+  // Keeps one status value, as the last value (like the item table), and sends it to the
+  // paired phones only. An unset or empty status clears it. The value lives until the next
+  // call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+  rpc PublishStatus(PublishStatusRequest) returns (PublishStatusResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/status"
+      body: "*"
+    };
+  }
   // Lists the phones connected to the phone link now. No side effects.
   rpc ListPhones(ListPhonesRequest) returns (ListPhonesResponse) {
     option (ahto.options.v1.needs) = NEED_PHONE_LINK;
@@ -319,7 +344,8 @@ message PhoneItem {
 
 // PhoneAnswerOption is an answer a row allows.
 message PhoneAnswerOption {
-  // The code, for example allow_once, deny, approve.
+  // The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+  // carry the person's own text in the signed message's text key (RFC 0052).
   string code = 1;
   // The label the phone draws.
   string label = 2;
@@ -346,7 +372,8 @@ message PhoneAnswer {
   string item_id = 1;
   // The answer's id: the op inside signed.
   string answer_id = 2;
-  // The signed message: canonical JSON, exactly as the phone signed it.
+  // The signed message: canonical JSON, exactly as the phone signed it. For the codes
+  // deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
   bytes signed = 3;
   // The signature, 64 bytes r || s, low s.
   bytes signature = 4;
@@ -377,6 +404,92 @@ message ItemsUpdate {
   repeated PhoneItem upserts = 3;
   // Items to remove.
   repeated string resolved_ids = 4;
+}
+
+// PublishAgentsRequest is the input of PublishAgents.
+message PublishAgentsRequest {
+  // The network id.
+  string network = 1;
+  // The whole table, at most 256 agents. An empty list empties the phone's table.
+  repeated PhoneAgent agents = 2;
+}
+
+// PublishAgentsResponse is the output of PublishAgents.
+message PublishAgentsResponse {}
+
+// PublishStatusRequest is the input of PublishStatus.
+message PublishStatusRequest {
+  // The network id.
+  string network = 1;
+  // The status; unset or with an empty state it clears the value.
+  PhoneStatus status = 2;
+}
+
+// PublishStatusResponse is the output of PublishStatus.
+message PublishStatusResponse {}
+
+// PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
+// person's data: they go only to the phones the app pinned, never to a log or a metric.
+message PhoneAgent {
+  // The app's tab id, stable while the tab lives; at most 128 bytes.
+  string id = 1;
+  // The agent's name, at most 40 characters.
+  string name = 2;
+  // Display only, at most 40 characters; never used to route or authorise.
+  string machine = 3;
+  // A display name, at most 60 characters; never a full path.
+  string project = 4;
+  // What the agent does now.
+  AgentState state = 5;
+  // Since when, Unix milliseconds, as every time in the phone link.
+  int64 since_ms = 6;
+  // Set only when the tab is shared (a later step); at most 128 bytes.
+  string terminal_id = 7;
+  // Opaque, at most 40 characters ("claude", "codex", a custom one): shown, never branched on.
+  string harness = 8;
+  // Opaque, at most 60 characters.
+  string model = 9;
+}
+
+// AgentState is what an agent does.
+enum AgentState {
+  // Not set; refused on publish.
+  AGENT_STATE_UNSPECIFIED = 0;
+  // It works.
+  AGENT_STATE_WORKING = 1;
+  // It waits for work.
+  AGENT_STATE_IDLE = 2;
+  // It is held.
+  AGENT_STATE_HELD = 3;
+  // It asks the person.
+  AGENT_STATE_ASKING = 4;
+}
+
+// PhoneStatus is one value the Mac shows the phone: an opaque state word and one masked line.
+// The gateway reads neither.
+message PhoneStatus {
+  // A snake case word, at most 32 bytes, for the phone to map to a symbol.
+  string state = 1;
+  // One masked line, at most 160 characters.
+  string line = 2;
+  // Since when, Unix milliseconds.
+  int64 since_ms = 3;
+}
+
+// AgentsUpdate is the agents table as the phone gets it: always the whole snapshot.
+message AgentsUpdate {
+  // The agents; empty when the publisher is gone.
+  repeated PhoneAgent agents = 1;
+  // The gateway's peer id in the network: the publisher's Mac.
+  string publisher_peer_id = 2;
+}
+
+// StatusUpdate is the status value as the phone gets it: the last value, whole.
+message StatusUpdate {
+  // The status; unset when none is held (cleared, or the publisher is gone).
+  PhoneStatus status = 1;
+  // The gateway's peer id in the network: the publisher's Mac.
+  string publisher_peer_id = 2;
 }
 
 // PhoneHello is the first frame in each direction on the phone stream.
@@ -425,6 +538,11 @@ message PhoneFrame {
     PhoneAnswerResult result = 6;
     // Keeps the stream awake.
     PhonePing ping = 7;
+    // The agents table, gateway to phone: on connect and on every change.
+    AgentsUpdate agents = 8;
+    // Fields 9 to 12 are for the shared terminals (RFC 0052, step 9).
+    // The status value, gateway to phone: on connect and on every change.
+    StatusUpdate status = 13;
   }
 }
 

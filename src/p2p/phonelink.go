@@ -1,15 +1,21 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"google.golang.org/grpc"
@@ -45,6 +51,7 @@ const (
 	phoneMaxDetails     = 64       // detail requests handed to the app and not answered
 	phoneMaxPeers       = 64       // phones the app may pair
 	phoneMaxSeq         = 1 << 62  // the app's seq; the hub's own stays far from the end of uint64
+	PhoneMaxText        = 500      // characters (runes) of the person's text in a signed answer
 	phoneMaxID          = 128      // an item id, an answer id, a peer id, in bytes
 	phoneOutQueue       = 32       // frames waiting for one phone's stream
 	phoneWatchQueue     = 64       // events waiting for the app
@@ -83,6 +90,9 @@ func (c *PhoneConn) close() { c.once.Do(func() { close(c.done) }) }
 
 // offer queues a frame for the phone without waiting; false when its queue is full.
 func (c *PhoneConn) offer(frame []byte) bool {
+	if frame == nil {
+		return true
+	}
 	select {
 	case c.out <- frame:
 		return true
@@ -141,6 +151,8 @@ type PhoneHub struct {
 	results map[answerKey]phoneResult
 	ring    []ringSlot // results in the order they were stored, a circle of PhoneMaxResults slots
 	rhead   int        // the oldest slot
+	agents  published  // the agents table as the phone gets it (RFC 0052, step 8)
+	state   published  // the status value
 }
 
 // ringSlot remembers when a key's result was stored, so evicting it never removes a newer
@@ -214,6 +226,8 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	if resume == 0 || resume != h.seq || epoch != h.epoch {
 		c.offer(h.snapshotFrame())
 	}
+	c.offer(h.agents.frame) // nil when none is held; offer skips it
+	c.offer(h.state.frame)
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed}}})
 	return c, nil
@@ -555,6 +569,7 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 	}
 	if old != nil { // what the old app was handed or never got will not be answered by this one
 		h.refuseInFlight(phoneReasonOff)
+		h.clearPublished() // the first publisher is gone before the second publishes anything
 	}
 	h.mu.Unlock()
 	if old != nil {
@@ -566,6 +581,7 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 			h.watch = nil
 			h.refuseInFlight(phoneReasonOff)
 			h.clearTable()
+			h.clearPublished()
 		}
 		h.mu.Unlock()
 	}()
@@ -925,6 +941,102 @@ func VerifyPhoneAnswer(key, signed, sig []byte) bool {
 		VerifyDomain(key, PhoneAnswerDomain, signed, sig)
 }
 
+// The answer codes that carry the person's own text in the signed message's text key.
+const (
+	PhoneCodeDenyWithReason = "deny_with_reason"
+	PhoneCodeReply          = "reply"
+)
+
+// PhoneAnswerText reads the text of a signed answer (RFC 0052) and applies its rules; call it
+// after VerifyPhoneAnswer, which checks the signature over the same bytes. The text is required
+// for deny_with_reason and reply and refused for every other code. It is at most PhoneMaxText
+// characters (runes, not bytes), valid UTF-8 and one paragraph: a newline, any control or format
+// character (zero width, tag characters) or a bidirectional control is refused, never stripped, so the signed bytes stay the
+// truth. It returns the text ("" for a code with none) or an error whose message is the plain
+// reason. The hub does not call it (it never reads the signed bytes); answers are rare.
+func PhoneAnswerText(signed []byte) (string, error) {
+	if !utf8.Valid(signed) { // encoding/json would turn a bad byte into U+FFFD
+		return "", errors.New("the signed answer is not valid UTF-8")
+	}
+	// Walk the top-level object by hand: encoding/json is case-insensitive and keeps the last
+	// of two equal keys, so a repeated or non-canonical key is refused here, and the raw bytes
+	// of each value are in hand for the escape rule.
+	d := json.NewDecoder(bytes.NewReader(signed))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return "", errors.New("the signed answer is not a JSON object")
+	}
+	var code string
+	var rawText json.RawMessage
+	seen := make(map[string]bool, 16)
+	for d.More() {
+		t, err := d.Token()
+		key, ok := t.(string)
+		if err != nil || !ok {
+			return "", errors.New("the signed answer is not a JSON object")
+		}
+		if !phoneSignedKeys[key] {
+			return "", fmt.Errorf("the key %q is not one the answer has", key)
+		}
+		if seen[key] {
+			return "", fmt.Errorf("the key %q is repeated", key)
+		}
+		seen[key] = true
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
+			return "", errors.New("the signed answer is not JSON")
+		}
+		switch key {
+		case "code":
+			if json.Unmarshal(raw, &code) != nil {
+				return "", errors.New("code is not a string")
+			}
+		case "text":
+			rawText = raw
+		}
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.More() {
+		return "", errors.New("the signed answer is not one JSON object")
+	}
+	if code != PhoneCodeDenyWithReason && code != PhoneCodeReply {
+		if rawText != nil {
+			return "", fmt.Errorf("text is refused for the code %q", code)
+		}
+		return "", nil
+	}
+	if rawText == nil {
+		return "", fmt.Errorf("text is required for the code %q", code)
+	}
+	// Escapes are checked on the raw bytes: only \" and \\ are read in the text.
+	for i := 0; i < len(rawText); i++ {
+		if rawText[i] == '\\' {
+			if i+1 >= len(rawText) || (rawText[i+1] != '"' && rawText[i+1] != '\\') {
+				return "", errors.New("text has an escape other than \\\" and \\\\")
+			}
+			i++
+		}
+	}
+	var t string
+	if json.Unmarshal(rawText, &t) != nil {
+		return "", errors.New("text is not a string")
+	}
+	if t == "" {
+		return "", fmt.Errorf("text is required for the code %q", code)
+	}
+	if utf8.RuneCountInString(t) > PhoneMaxText {
+		return "", fmt.Errorf("text is over %d characters", PhoneMaxText)
+	}
+	for _, r := range t {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+			return "", errors.New("text must be one paragraph without control, format or bidirectional characters")
+		}
+	}
+	return t, nil
+}
+
+// phoneSignedKeys are the keys of a signed answer (RFC 0052), exactly as written.
+var phoneSignedKeys = map[string]bool{"aud": true, "code": true, "edit_sha256": true, "expires_at": true, "hash": true,
+	"item": true, "net": true, "node": true, "nonce": true, "op": true, "request_hash": true, "signed_at": true, "text": true, "v": true}
+
 // PhoneLink is PhoneLinkService over one hub per network, the nodes the gateway runs. The hubs
 // follow the node list: Follow runs at every Swap, so a network a hot Reload starts gets its hub
 // and its phone stream handler, and one it retires loses them.
@@ -933,7 +1045,13 @@ type PhoneLink struct {
 	mu   sync.Mutex // Follow; the map itself is read without it
 	hubs atomic.Pointer[map[string]*PhoneHub]
 	off  bool // p2p.phone.enabled is off: every method answers phone_link_disabled
+	// agents is p2p.phone.agents: the agents table and the status value are carried.
+	agents bool
 }
+
+// WithAgents sets whether PublishAgents and PublishStatus are served (p2p.phone.agents) and
+// returns the service. Off, both answer FAILED_PRECONDITION.
+func (s *PhoneLink) WithAgents(on bool) *PhoneLink { s.agents = on; return s }
 
 // OffPhoneLink is the service a gateway with the phone link off serves, so a caller gets the
 // reason phone_link_disabled and not the not_found of a network the node is not in.
@@ -1056,4 +1174,34 @@ func (s *PhoneLink) ListPhones(_ context.Context, req *p2pv1.ListPhonesRequest) 
 		return nil, err
 	}
 	return &p2pv1.ListPhonesResponse{Phones: h.Phones()}, nil
+}
+
+// PublishAgents keeps the agents table and sends it to the paired phones.
+func (s *PhoneLink) PublishAgents(_ context.Context, req *p2pv1.PublishAgentsRequest) (*p2pv1.PublishAgentsResponse, error) {
+	h, err := s.hub(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	if !s.agents {
+		return nil, status.Error(codes.FailedPrecondition, "agents are off on this gateway (p2p.phone.agents)")
+	}
+	if err := h.PublishAgents(req.GetAgents()); err != nil {
+		return nil, err
+	}
+	return &p2pv1.PublishAgentsResponse{}, nil
+}
+
+// PublishStatus keeps the status value and sends it to the paired phones.
+func (s *PhoneLink) PublishStatus(_ context.Context, req *p2pv1.PublishStatusRequest) (*p2pv1.PublishStatusResponse, error) {
+	h, err := s.hub(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	if !s.agents {
+		return nil, status.Error(codes.FailedPrecondition, "the status is off on this gateway (p2p.phone.agents)")
+	}
+	if err := h.PublishStatus(req.GetStatus()); err != nil {
+		return nil, err
+	}
+	return &p2pv1.PublishStatusResponse{}, nil
 }

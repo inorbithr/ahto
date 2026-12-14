@@ -65,6 +65,21 @@ ahto_config_base:
     allow_remote: "{{ ahto_allow_remote }}"
 ahto_config_overrides: {}
 
+# --- monitors (atlas/rfc/0057) ---
+# The checks the gateway runs, written as the monitors section of ahto.yaml (item keys: src/monitor/item.go).
+# The demo watches its public sites and its own loopback port. Empty: no section, no monitors.
+# A loopback target needs `private: true` on its item and ahto_monitors_allow_private.
+ahto_monitors_allow_private: true
+ahto_monitors:
+  - {id: demo-healthz, name: demo-healthz, kind: http, interval_secs: 60, tags: {site: demo},
+     target: "https://demo.ahto.dev/api/healthz"}
+  - {id: site-ahto-dev, name: site-ahto-dev, kind: http, interval_secs: 60, tags: {site: ahto.dev},
+     target: "https://ahto.dev/"}
+  - {id: site-ahto-sh, name: site-ahto-sh, kind: http, interval_secs: 60, tags: {site: ahto.sh},
+     target: "https://ahto.sh/"}
+  - {id: node-healthz, name: node-healthz, kind: http, interval_secs: 60, private: true, tags: {site: node},
+     target: "http://{{ ahto_listen }}/healthz"}
+
 # --- units ---
 # Every unit of the demo, as templates/<name>.j2. Take one out of the list to skip it.
 ahto_units:

@@ -166,7 +166,7 @@ import { useRepos } from "./code.tsx";
 import { Code, COPY_SMALL, Preview, RunHere, Snippet } from "../off.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
 import { TapTab, TurnView } from "./agent-tap.tsx";
-import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
+import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./shell.tsx";
 
 /** The RPC whose refusal (GetInfo's denied_rpcs) means the whole debug service is off. */
 const PAGE = 50;
