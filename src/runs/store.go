@@ -157,26 +157,32 @@ func stamp(f func() time.Time) time.Time {
 
 // Run is one row of the run table. A zero time is a step the run has not taken.
 type Run struct {
-	ID         string
-	TaskID     string // the task it serves; "" for none
-	Agent      string
-	BaseCommit string
-	Provider   string // the sandbox provider it runs in; "" for none
-	Repo       string // the repository it works on, cleaned; "" for none
-	Peer       string // the peer it is assigned to; "" while queued
-	State      State
-	CreatedAt  time.Time
-	QueuedAt   time.Time // the last time it entered queued
-	AssignedAt time.Time
-	StartedAt  time.Time
-	EndedAt    time.Time
-	LeaseUntil time.Time // zero unless assigned or running
-	ExitCode   *int      // nil until it finished or failed with a code
-	Error      string    // why it failed or was lost
-	Seq        int64     // the seq of its newest event
-	Model      string    // the model it ran with; "" when none was recorded
-	StartedBy  string    // the person the gateway signed in; "" with identity off or before it was kept
-	Usage      Usage     // what it used, set when it ends
+	ID     string
+	TaskID string // the task it serves; "" for none
+	// ParentRunID is the run that started it (a subagent's parent), on the same task; "" for none.
+	ParentRunID string
+	Agent       string
+	BaseCommit  string
+	Provider    string // the sandbox provider it runs in; "" for none
+	Repo        string // the repository it works on, cleaned; "" for none
+	Peer        string // the peer it is assigned to; "" while queued
+	State       State
+	CreatedAt   time.Time
+	QueuedAt    time.Time // the last time it entered queued
+	AssignedAt  time.Time
+	StartedAt   time.Time
+	EndedAt     time.Time
+	LeaseUntil  time.Time // zero unless assigned or running
+	ExitCode    *int      // nil until it finished or failed with a code
+	Error       string    // why it failed or was lost
+	Seq         int64     // the seq of its newest event
+	Model       string    // the model it ran with; "" when none was recorded
+	StartedBy   string    // the person the gateway signed in; "" with identity off or before it was kept
+	Usage       Usage     // what it used, set when it ends
+	// The run record's plain labels (RFC 0056): ahto reads them as opaque text, a host or
+	// the starter fills them. Harness names the tool family, Host a node or tab for display,
+	// WaitingOn the notification id the run waits for a person on.
+	Harness, Host, WaitingOn string
 }
 
 // KeptUntil is when a table that keeps runs for keep drops r: its end, or its start
@@ -224,11 +230,15 @@ const KindState = "state"
 
 // New is what a new run is made from.
 type New struct {
-	TaskID     string
-	Agent      string
-	BaseCommit string
-	Provider   string
-	Model      string // the model the run uses; "" for none
+	TaskID string
+	// ParentRunID is the run that starts this one; "" for none. The caller checked it exists.
+	ParentRunID string
+	Harness     string
+	Host        string
+	Agent       string
+	BaseCommit  string
+	Provider    string
+	Model       string // the model the run uses; "" for none
 	// StartedBy is the person that started the run (the gateway's); "" for none, kept as NULL.
 	StartedBy string
 	// Repo is the repository URL; the store keeps it cleaned, like an event's text.
@@ -262,7 +272,8 @@ type Change struct {
 
 const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, provider, repo, peer, state, created_at, queued_at,
 	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq, model, input_tokens, output_tokens,
-	cached_tokens, cost_usd, COALESCE(cost_known, false), turns, tool_calls, failed_tool_calls, COALESCE(started_by, '')`
+	cached_tokens, cost_usd, COALESCE(cost_known, false), turns, tool_calls, failed_tool_calls, COALESCE(started_by, ''),
+	COALESCE(parent_run_id, ''), COALESCE(harness, ''), COALESCE(host, ''), COALESCE(waiting_on, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -274,7 +285,7 @@ func scanRun(sc scanner) (Run, error) {
 	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Provider, &r.Repo, &r.Peer, &state, &r.CreatedAt,
 		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq, &r.Model, &r.Usage.InputTokens,
 		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.CostKnown, &r.Usage.Turns,
-		&r.Usage.ToolCalls, &r.Usage.FailedToolCalls, &r.StartedBy); err != nil {
+		&r.Usage.ToolCalls, &r.Usage.FailedToolCalls, &r.StartedBy, &r.ParentRunID, &r.Harness, &r.Host, &r.WaitingOn); err != nil {
 		return Run{}, err
 	}
 	r.State = State(state)
@@ -346,8 +357,9 @@ func (st *Store) Create(ctx context.Context, n New) (Run, error) {
 	}
 	var out Run
 	err := st.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, model, started_by, state, created_at, queued_at, last_seq)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), clean(n.Model), by, Queued, now, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, model, started_by, state, created_at, queued_at, last_seq, parent_run_id, harness, host)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), clean(n.Model), by, Queued, now, now,
+			n.ParentRunID, clean(n.Harness), clean(n.Host)); err != nil {
 			return err
 		}
 		if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
@@ -371,8 +383,10 @@ type Filter struct {
 	StartedBy string
 	Peer      string
 	TaskID    string
-	Agent     string
-	States    []State
+	// ParentRunID lists the children of one run.
+	ParentRunID string
+	Agent       string
+	States      []State
 	// Newest lists the newest run first; the default is the oldest first.
 	Newest bool
 	// After is the id of the last run of the page before: List starts after it, in the
@@ -408,6 +422,9 @@ func (st *Store) List(ctx context.Context, f Filter) ([]Run, error) {
 	}
 	if f.TaskID != "" {
 		where, args = append(where, "task_id = ?"), append(args, f.TaskID)
+	}
+	if f.ParentRunID != "" {
+		where, args = append(where, "parent_run_id = ?"), append(args, f.ParentRunID)
 	}
 	if len(f.States) > 0 {
 		marks := make([]string, len(f.States))

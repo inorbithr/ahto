@@ -75,6 +75,7 @@ type Snapshot struct {
 	nInv      int
 	inv       layered[[32]byte, int] // index into invites, by token hash
 	rec       Recovery
+	cos       *Cosign                  // the co-sign state, nil until a holder set is written (cosign.go)
 	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
 	auth      PasskeyPolicy
 	roots     [][]byte // the attestation roots' DER public keys, as auth.Roots tags them
@@ -590,33 +591,37 @@ type state struct {
 	admins    map[string]flips // per key, the indices at which it became an admin or stopped
 	keys      keys             // the strings below are keyed by, packed
 	people
-	gen       uint32 // the last principal's
-	peers     layered[peer.ID, binding]
-	creds     layered[string, binding]
-	idle      map[string]uint64
-	profile   string // from the last policy entry
-	outage    byte   // minutes, from the last policy entry
-	minReader uint64
-	time      uint64               // the last taken entry's time; the next is no earlier
-	invites   layered[int, Invite] // by the order they were made
-	nInv      int
-	inv       layered[[32]byte, int] // index into invites, by token hash
-	pass      layered[string, Passkey]
-	auth      PasskeyPolicy // from the last authenticators and attestation entries
-	roots     [][]byte      // the attestation roots' DER public keys
-	labels    []string      // the guardians' labels, parallel to guardians; nil when unnamed
-	signedAt  []int64       // parallel to guardians: each one's last quorum signature, entry time
-	quorums   []Quorum      // the open quorum requests, oldest first
-	rehearsed int64         // the entry time of the last rehearsal that reached k
-	genesisCA []byte        // the CA the genesis named, the pin a checkpoint must match
-	cas       [][]byte      // every CA the log has had, oldest first; the last is ca
-	rekeyAt   uint64        // the index of the last completed rekey, 0 for none
-	rekeyTime uint64        // that entry's time: a session made before it is void
-	fenced    [][]byte      // the admins the last rekey ended, tagged keys, sorted
-	rekey     *Quorum       // the open rekey request, nil for none
-	opened    []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
-	reader    uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
-	maxKind   byte          // test hook: the highest kind this node knows, 0 for all
+	gen          uint32 // the last principal's
+	peers        layered[peer.ID, binding]
+	creds        layered[string, binding]
+	idle         map[string]uint64
+	profile      string // from the last policy entry
+	outage       byte   // minutes, from the last policy entry
+	minReader    uint64
+	time         uint64               // the last taken entry's time; the next is no earlier
+	invites      layered[int, Invite] // by the order they were made
+	nInv         int
+	inv          layered[[32]byte, int] // index into invites, by token hash
+	pass         layered[string, Passkey]
+	auth         PasskeyPolicy // from the last authenticators and attestation entries
+	roots        [][]byte      // the attestation roots' DER public keys
+	labels       []string      // the guardians' labels, parallel to guardians; nil when unnamed
+	signedAt     []int64       // parallel to guardians: each one's last quorum signature, entry time
+	quorums      []Quorum      // the open quorum requests, oldest first
+	rehearsed    int64         // the entry time of the last rehearsal that reached k
+	genesisCA    []byte        // the CA the genesis named, the pin a checkpoint must match
+	cas          [][]byte      // every CA the log has had, oldest first; the last is ca
+	rekeyAt      uint64        // the index of the last completed rekey, 0 for none
+	rekeyTime    uint64        // that entry's time: a session made before it is void
+	fenced       [][]byte      // the admins the last rekey ended, tagged keys, sorted
+	rekey        *Quorum       // the open rekey request, nil for none
+	holders      []byte        // the co-sign holder set, n x 32 key hashes (cosign.go)
+	holderK      int           // approvals that complete an action
+	holderDigest [32]byte      // of the set and k, which every payload names
+	actions      []*Action     // the open co-sign actions, oldest first
+	opened       []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
+	reader       uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
+	maxKind      byte          // test hook: the highest kind this node knows, 0 for all
 }
 
 // newState is an empty state: the maps by string sorted, the rest hashed.
@@ -666,6 +671,9 @@ func (s *state) snapshot() *Snapshot {
 		blocked: s.minReader > s.readerV(), cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: s.nInv, auth: s.auth, roots: s.roots,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums), Rekey: s.rekey}}
+	if s.holders != nil {
+		n.cos = &Cosign{Holders: s.holders, K: s.holderK, Digest: s.holderDigest, Open: s.actions}
+	}
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
 	}
@@ -704,6 +712,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	}
 	if (e.Kind == KindRekey || e.Kind == KindRekeyProof) && (e.Flags&FlagNonCritical != 0 || s.minReader < rekeyReader) {
 		return errors.New("a rekey entry is never non-critical, and needs KindMinReader 4 first")
+	}
+	if (e.Kind == KindHolders || e.Kind == KindAction || e.Kind == KindApprove) && (e.Flags&FlagNonCritical != 0 || s.minReader < cosignReader) {
+		return errors.New("a co-sign entry is never non-critical, and needs KindMinReader 9 first")
 	}
 	if n := fieldCount[e.Kind]; e.N < n || e.N > n+2 {
 		return fmt.Errorf("kind %d has %d fields, want %d and an optional actor and note", e.Kind, e.N, n)
@@ -870,6 +881,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 				}
 				p.live = false
 				s.put(p)
+				s.voidActions(e.Time, func(a *Action) bool { return slices.Contains(a.Persons, string(f0)) })
 			}
 		case KindRevokeCredential:
 			if b, ok := getString(s.creds, f0); ok && bytes.Equal(b.adm[:], f1) {
@@ -878,6 +890,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 				}
 				b.live = false
 				s.creds.set(s.keys.of(f0), b)
+				if len(s.actions) > 0 {
+					hash := sha256.Sum256(f0)
+					s.voidActions(e.Time, func(a *Action) bool { return keyIndex(a.Signers, string(hash[:])) >= 0 })
+				}
 			}
 		default:
 			if b, ok := s.peers.get(peer.ID(f0)); ok && bytes.Equal(b.adm[:], f1) {
@@ -974,6 +990,12 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		return s.startRekey(e, h)
 	case KindRekeyProof:
 		return s.proveRekey(e)
+	case KindHolders:
+		return s.setHolders(e)
+	case KindAction:
+		return s.openAction(e, h)
+	case KindApprove:
+		return s.approveAction(e)
 	}
 	return nil
 }

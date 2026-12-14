@@ -39,6 +39,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/monitor"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -102,6 +103,10 @@ type Settings struct {
 
 	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
 	SelfReview selfreview.Settings `yaml:"self_review"`
+
+	// Monitors are the checks the gateway runs on a timer and keeps a series of; see
+	// package monitor and atlas/rfc/0057. With none, nothing runs and no file is made.
+	Monitors monitor.Settings `yaml:"monitors"`
 }
 
 // PublicMode reports public mode, for what runs before the gateway is built (startPerf).
@@ -118,13 +123,14 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Tasks.SetDefaults()
 	s.Debug.SetDefaults()
 	s.Runs.SetDefaults()
+	s.Monitors.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate())
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
@@ -197,11 +203,22 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
+	mons, err := monitorService(ctx, cmd, cfg, set, m)
+	if err != nil {
+		closeBack()
+		return nil, nil, nil, err
+	}
+	closeBack0 := closeBack
+	closeBack = func() { mons.Close(); closeBack0() }
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg, func(name string) (string, bool) {
 		_, key, ok := src.ResolveRepo(name)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
+	ags.SetTasks(func(ctx context.Context, id string) (bool, error) { // a run ties to a task the caller may write
+		_, ok := ts.RepositoryOf(id)
+		return ok && (m == nil || m.svc.MayWriteTask(ctx, id)), nil
+	})
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net, src.ResolveRepo)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
@@ -247,7 +264,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 10)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, dbg.Local, net.Local} {
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, dbg.Local, net.Local, mons.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -330,6 +347,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		return nil, nil, nil, err
 	}
 	start = func() <-chan struct{} {
+		if cmd.Name == "serve" { // only `ahto serve` runs checks: bench and the other in-process gateways make none
+			mons.Start(ctx)
+		}
 		src.Start()
 		fns.Start(ctx)
 		if !cmd.Bool("stdio") {

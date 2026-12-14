@@ -39,6 +39,10 @@ pub struct Task {
     /// Who does it, in any form the team uses.
     #[prost(string, tag="12")]
     pub assignee: ::prost::alloc::string::String,
+    /// What assignee names, read from it (RFC 0056): "agent" when it starts with agent: (such
+    /// as agent:reviewer), else "person"; empty when there is no assignee. Not stored.
+    #[prost(string, tag="23")]
+    pub assignee_kind: ::prost::alloc::string::String,
     /// The repository it is about, as ListRepositories gives its id. Empty is none.
     #[prost(string, tag="13")]
     pub repository_id: ::prost::alloc::string::String,

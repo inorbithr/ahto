@@ -1,11 +1,4 @@
 ---
-- name: Write /etc/ahto/ahto.yaml
-  ansible.builtin.template:
-    src: ahto.yaml.j2
-    dest: "/etc/ahto/ahto.yaml"
-    mode: "0644"
-  notify: Restart ahto
-
 - name: Write the systemd units
   ansible.builtin.template:
     src: "{{ item }}.j2"

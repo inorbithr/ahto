@@ -174,6 +174,19 @@ gateway `agents.max_detached` (default 8); 0 turns it off. One more is refused w
 `person_limit` and `person_count`. `ListRuns` answers `detached` with the caller's count, the
 gateway's count and both limits. A run without `keep_running` is not counted.
 
+### A run tied to a task
+
+With `agents.task_runs` on (off by default), `Run`, `Ask` and `Dispatch` take a `task_id` and a
+`parent_run_id`, and the run record keeps them with two plain labels, `harness` and `host`,
+that ahto shows and never reads. `task_id` must be a task of this server's task store
+(`NOT_FOUND`, reason `task_not_found`); `parent_run_id` must be a run of this server on the
+same task (`parent_run_not_found`, `parent_run_other_task`), and a child that names no task
+takes its parent's. `ListRuns` with `task_id` is the task's run summary, and with
+`parent_run_id` the children of one run; each run's `parent_run_id` places it in the tree.
+With the setting off the fields are ignored and the run is tied to no task. A task's
+`assignee_kind` reads `agent` for an assignee such as `agent:reviewer` and `person` for any
+other. RFC 0056 step 1.
+
 ### Watching a run
 
 `WatchRun` (`GET /v1/agents/runs/{id}/watch?after_seq=N`, gRPC `WatchRun`) streams a run from the

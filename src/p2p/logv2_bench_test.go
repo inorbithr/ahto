@@ -315,3 +315,47 @@ func benchRestoreV2(b *testing.B, n int) {
 
 func BenchmarkRestoreV2_10k(b *testing.B)  { benchRestoreV2(b, 10_000) }
 func BenchmarkRestoreV2_100k(b *testing.B) { benchRestoreV2(b, 100_000) }
+
+// BenchmarkApplyApproveV2 is the apply of one approval (atlas/rfc/0050 step 2) on a state
+// with a holder set and an open action: the accepted one, whose cost is the signature check,
+// and one refused before it, for a key that is no holder, which is what a flood of refused
+// entries costs. The state is reset each round, so only apply is measured.
+func BenchmarkApplyApproveV2(b *testing.B) {
+	f := newCosign(b)
+	if err := f.setHolders(); err != nil {
+		b.Fatal(err)
+	}
+	id, err := f.request("req", "op")
+	if err != nil {
+		b.Fatal(err)
+	}
+	pl := f.action(b, id).Payload()
+	entry := func(who string) EntryV2 {
+		sig, err := SignDomain(f.keys[who], domainApprove, pl)
+		if err != nil {
+			b.Fatal(err)
+		}
+		raw, err := f.log.dom.seal(f.admin, 0, [32]byte{}, Draft{Kind: KindApprove, Time: f.log.st.time, F: [][]byte{id[:], f.tagged[who], sig}})
+		if err != nil {
+			b.Fatal(err)
+		}
+		e, err := ParseV2(raw)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return e
+	}
+	for name, who := range map[string]string{"accepted_ed25519": "h1", "accepted_p256": "h2", "refused_nonholder": "out"} {
+		e := entry(who)
+		b.Run(name, func(b *testing.B) {
+			st, saved := f.log.st, f.log.st.actions
+			b.ReportAllocs()
+			for b.Loop() {
+				st.actions = saved
+				if err := st.approveAction(e); (err == nil) != (who != "out") {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

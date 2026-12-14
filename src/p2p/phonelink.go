@@ -1,15 +1,21 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"google.golang.org/grpc"
@@ -45,6 +51,7 @@ const (
 	phoneMaxDetails     = 64       // detail requests handed to the app and not answered
 	phoneMaxPeers       = 64       // phones the app may pair
 	phoneMaxSeq         = 1 << 62  // the app's seq; the hub's own stays far from the end of uint64
+	PhoneMaxText        = 500      // characters (runes) of the person's text in a signed answer
 	phoneMaxID          = 128      // an item id, an answer id, a peer id, in bytes
 	phoneOutQueue       = 32       // frames waiting for one phone's stream
 	phoneWatchQueue     = 64       // events waiting for the app
@@ -933,6 +940,102 @@ func VerifyPhoneAnswer(key, signed, sig []byte) bool {
 		new(big.Int).SetBytes(sig[32:]).Cmp(p256HalfN) <= 0 &&
 		VerifyDomain(key, PhoneAnswerDomain, signed, sig)
 }
+
+// The answer codes that carry the person's own text in the signed message's text key.
+const (
+	PhoneCodeDenyWithReason = "deny_with_reason"
+	PhoneCodeReply          = "reply"
+)
+
+// PhoneAnswerText reads the text of a signed answer (RFC 0052) and applies its rules; call it
+// after VerifyPhoneAnswer, which checks the signature over the same bytes. The text is required
+// for deny_with_reason and reply and refused for every other code. It is at most PhoneMaxText
+// characters (runes, not bytes), valid UTF-8 and one paragraph: a newline, any control or format
+// character (zero width, tag characters) or a bidirectional control is refused, never stripped, so the signed bytes stay the
+// truth. It returns the text ("" for a code with none) or an error whose message is the plain
+// reason. The hub does not call it (it never reads the signed bytes); answers are rare.
+func PhoneAnswerText(signed []byte) (string, error) {
+	if !utf8.Valid(signed) { // encoding/json would turn a bad byte into U+FFFD
+		return "", errors.New("the signed answer is not valid UTF-8")
+	}
+	// Walk the top-level object by hand: encoding/json is case-insensitive and keeps the last
+	// of two equal keys, so a repeated or non-canonical key is refused here, and the raw bytes
+	// of each value are in hand for the escape rule.
+	d := json.NewDecoder(bytes.NewReader(signed))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return "", errors.New("the signed answer is not a JSON object")
+	}
+	var code string
+	var rawText json.RawMessage
+	seen := make(map[string]bool, 16)
+	for d.More() {
+		t, err := d.Token()
+		key, ok := t.(string)
+		if err != nil || !ok {
+			return "", errors.New("the signed answer is not a JSON object")
+		}
+		if !phoneSignedKeys[key] {
+			return "", fmt.Errorf("the key %q is not one the answer has", key)
+		}
+		if seen[key] {
+			return "", fmt.Errorf("the key %q is repeated", key)
+		}
+		seen[key] = true
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
+			return "", errors.New("the signed answer is not JSON")
+		}
+		switch key {
+		case "code":
+			if json.Unmarshal(raw, &code) != nil {
+				return "", errors.New("code is not a string")
+			}
+		case "text":
+			rawText = raw
+		}
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.More() {
+		return "", errors.New("the signed answer is not one JSON object")
+	}
+	if code != PhoneCodeDenyWithReason && code != PhoneCodeReply {
+		if rawText != nil {
+			return "", fmt.Errorf("text is refused for the code %q", code)
+		}
+		return "", nil
+	}
+	if rawText == nil {
+		return "", fmt.Errorf("text is required for the code %q", code)
+	}
+	// Escapes are checked on the raw bytes: only \" and \\ are read in the text.
+	for i := 0; i < len(rawText); i++ {
+		if rawText[i] == '\\' {
+			if i+1 >= len(rawText) || (rawText[i+1] != '"' && rawText[i+1] != '\\') {
+				return "", errors.New("text has an escape other than \\\" and \\\\")
+			}
+			i++
+		}
+	}
+	var t string
+	if json.Unmarshal(rawText, &t) != nil {
+		return "", errors.New("text is not a string")
+	}
+	if t == "" {
+		return "", fmt.Errorf("text is required for the code %q", code)
+	}
+	if utf8.RuneCountInString(t) > PhoneMaxText {
+		return "", fmt.Errorf("text is over %d characters", PhoneMaxText)
+	}
+	for _, r := range t {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+			return "", errors.New("text must be one paragraph without control, format or bidirectional characters")
+		}
+	}
+	return t, nil
+}
+
+// phoneSignedKeys are the keys of a signed answer (RFC 0052), exactly as written.
+var phoneSignedKeys = map[string]bool{"aud": true, "code": true, "edit_sha256": true, "expires_at": true, "hash": true,
+	"item": true, "net": true, "node": true, "nonce": true, "op": true, "request_hash": true, "signed_at": true, "text": true, "v": true}
 
 // PhoneLink is PhoneLinkService over one hub per network, the nodes the gateway runs. The hubs
 // follow the node list: Follow runs at every Swap, so a network a hot Reload starts gets its hub

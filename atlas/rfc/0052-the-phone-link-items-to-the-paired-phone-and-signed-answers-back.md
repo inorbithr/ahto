@@ -183,7 +183,7 @@ jobs; the first can be copied from a phone backup or a rooted device, the second
 chip.
 
 **What the phone signs.** One message, UTF-8 JSON, keys sorted, no spaces:
-`{aud, code, edit_sha256?, expires_at, hash, item, net, node, nonce, op, request_hash?, signed_at, v}`.
+`{aud, code, edit_sha256?, expires_at, hash, item, net, node, nonce, op, request_hash?, signed_at, text?, v}`.
 
 | Field | Meaning | Why it is there |
 | --- | --- | --- |
@@ -192,9 +192,10 @@ chip.
 | `net`, `node` | the network id and the Mac gateway's peer id (from the hello) | the same answer cannot be moved to another network or Mac (this is the "network id in the person bytes" the app asked RFC 0049 for) |
 | `item` | the item id | the exact prompt: for a permission prompt, one id per prompt |
 | `hash` | SHA-256 (hex) of the detail's `canonical` bytes, which the phone recomputes from what it shows | the exact content: a changed command or document is a different hash |
-| `request_hash` | permission prompts: SHA-256 of tool name and input as the hook got them | the answer cannot be used for another call |
+| `request_hash` | permission prompts: lower-case hex SHA-256 of the bytes defined under "request_hash, exactly" below | the answer cannot be used for another call |
 | `code` | the answer code (`allow_once`, `deny`, `approve`, ...) | what was decided |
 | `edit_sha256` | for `edit_approve`, the SHA-256 of the edited text | the edit is covered; its text travels in `PhoneAnswer.edit` beside the signed message, at most 64 KiB |
+| `text` | the person's own words, for the codes `deny_with_reason` and `reply` only (required there, refused for every other code); at most 500 characters (Unicode code points, counted as runes, not bytes), one paragraph | the device key signs the text, so a relay or a gateway cannot change what the person said; the agent is told it is the owner's reply |
 | `signed_at`, `expires_at` | Unix milliseconds | expiry (below) |
 | `nonce` | 16 random bytes, base64url | single use |
 | `op` | the operation id: hash of the other fields in RFC 0049's way | a signer recomputes it and never signs an id it was handed |
@@ -204,19 +205,61 @@ signature over the `signed` bytes as received and only then parses them. It neve
 and compares. The parser refuses: a key not in byte order, any space or newline outside strings,
 a duplicate or an unknown key, a number that is not a plain base-10 integer (no sign, fraction,
 exponent or leading zero; times are Unix milliseconds below 2^53), a string with a control
-character or a backslash (no escape is read: every string in the message is an ASCII identifier, hash
-or base64url value, none carries text, so none needs one), a byte outside ASCII, and a `v` it does
-not know. `item`, `hash`, `net`, `node`, `aud`, `code` and the rest are ASCII only. Test vectors with the bad cases go in step 3 and in the app.
+character or a backslash (no escape is read there: every string except `text` is an ASCII identifier, hash
+or base64url value, so none needs one), a byte outside ASCII, and a `v` it does
+not know. `item`, `hash`, `net`, `node`, `aud`, `code` and the rest are ASCII only. `text` is the one
+string that may hold UTF-8 and the only one that reads escapes, and only two: `\"` and `\\`.
+Every other escape, a raw control character, a newline and a bidirectional control character
+(U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) or a line or paragraph separator
+(U+2028, U+2029) is refused, and so is every Unicode format character (category Cf: zero width
+U+200B to U+200D, U+FEFF, U+2060 to U+2064, the soft hyphen, the tag block U+E0000 to U+E007F); the text is never stripped or rewritten: the signed bytes are the truth. Test vectors with the bad cases go in step 3 and in the app.
 `op` is SHA-256 (hex) of the canonical message with `op` removed (RFC 0049's way: the id is a
 content hash), so no field can change without changing `op`; the app recomputes it from the
 fields and refuses a mismatch.
+
+**Answer codes with the person's text (decided 2026-12-14).** Two codes beside `allow_once`,
+`deny` and `approve`: `deny_with_reason` (deny the call and tell the agent why) and `reply` (a text
+answer to an agent's question). Both need `text` (1 to 500 characters); every other code refuses a
+`text` key. The limit is `PhoneMaxText` (500, runes) in `src/p2p/phonelink.go` next to the other
+limits, and `PhoneAnswerText(signed)` applies the whole rule (required or refused by code, length in
+runes, valid UTF-8, one paragraph) and returns a plain reason; it runs after `VerifyPhoneAnswer`
+over the same bytes and is strict on its own (a repeated, unknown or non-lower-case key, an escape in
+`text` other than `\"` and `\\`, checked on the raw bytes, and trailing bytes are refused). The gateway never reads the signed bytes (it relays and scans only the item
+and the id), so it does not call it: **Term must** call it (or the same rule) after the signature check
+and `op` check and refuse an answer with a bad text as `bad_text`, before anything reaches an
+agent. **The Mac masks secrets in the text before use** (Term's side, as it masks a detail's
+canonical text): the signature covers what the person typed, the masking happens on the Mac when
+the text is delivered, so the agent never sees a secret the person pasted by mistake. The text is
+data: Term delivers it to the agent marked as the owner's reply (for example in a wrapper that names
+the source and the answer id) and never as an instruction to run a tool or as the agent's own
+prompt.
+
+**`request_hash`, exactly (decided 2026-12-14, Term's form).** The lower-case hex SHA-256 of these
+bytes, in order: the tool name as UTF-8, one `0x0A` byte, then `tool_input` of the permission
+request hook, parsed and re-serialised as compact JSON: no space or newline outside strings, object
+keys sorted bytewise (UTF-8) at every depth, numbers as `serde_json` writes them
+(`float_roundtrip`), strings escaping only `"`, `\` and control characters, non-ASCII as raw UTF-8,
+`/` not escaped. It is not the raw bytes of the hook's line. Golden: tool `Bash`, input
+`{"command":"git push","description":"x"}` hashes the bytes
+`Bash\n{"command":"git push","description":"x"}`, whose SHA-256 (hex) is
+`f931a2d438401302b01dc26757b07a04d2a1e047d1ca08f84d998850e87900b7`. Term computes it and the phone copies it; Go does
+not compute or check it anywhere (the hub never reads the signed bytes), so the signer and
+verifier needed no change. If Go ever computes it: `encoding/json` escapes `<`, `>` and `&` by
+default (use an `Encoder` with `SetEscapeHTML(false)` and drop its trailing newline), a struct's
+keys do not sort (a `map[string]any` does), and float formatting can differ from `serde_json`: a
+known edge to test with a number. **Two-minute rule.** There is no new field: the answer to a
+`permission_prompt` is refused when `expires_at - signed_at` is over 120000 ms (the ordinary limit
+is 600000). The item's deadline is now plus 120000 ms when the prompt is held and the effective
+deadline is the smaller of that and `expires_at`; the phone cannot extend a hold. Go enforces no
+validity window on a signed answer (the hub keeps results to `expires_at` plus 60 s only), so
+Term enforces this.
 
 **What the person read is what is hashed.** `hash` is SHA-256 of `canonical`, and `canonical` is
 the exact rendering the phone draws (the masked, truncated text with control and bidirectional
 characters removed by the app before it hashes): the phone renders from `canonical` and from nothing else, and
 recomputes the hash itself. There is no `sections`: the detail has `canonical` and nothing else to draw from. The terminal app builds `canonical` and its hash, so a gateway that shows the
 phone other text breaks the hash at the app. For a permission prompt `request_hash` is the hash of
-the real tool name and input; the phone cannot recompute it (it shows a rendering), so it only
+the real tool name and input (bytes as above); the phone cannot recompute it (it shows a rendering), so it only
 copies it, and it binds the answer to one call, not to the display. Therefore an allow is offered
 only when `canonical` is the whole input, unmasked and untruncated (question 12).
 `allow_once` also needs an item id of at least 128 random bits, so a stolen phone cannot sign
@@ -300,6 +343,7 @@ same nonce.
 | Phone stolen, unlocked or biometry forced | an attacker can answer anything on the allowed list for the item's life, as the owner could | the cost of the feature; limited by the allowed list (never "always allow", no typing into an agent), by per-answer expiry and by revoke |
 | Revoke | the Mac's Revoke button removes the pin at once (the next answer is `unknown_device`); no network is needed; `ahto p2p revoke` removes the member in the log, the gater closes its connections and the relay drops its circuits (RFC 0008); the gateway then sends `PhonePeerChanged{REVOKED}` and the app unpins as well | an answer already verified cannot be undone; the log revoke reaches other nodes as the log is published |
 | A leaked invite or a swapped key at pairing | the compare code covers peer, name, device kind and the key; the Admit click is a person looking at a key id; the gateway's `signing_key_changed` | an admin who clicks without comparing is not defended (RFC 0051) |
+| Text injection into an agent: a typed `reply` or `deny_with_reason` steering an agent to run something | the text is data: delivered to the agent marked as the owner's reply, never as an instruction to run a tool; at most 500 characters, one paragraph, no control or bidirectional characters (refused, not stripped); the device key signs it, so only the person's own words arrive; secrets masked on the Mac | a person (or a thief with an unlocked phone and the biometry) can still say anything within 500 characters; the agent decides what to do with it, under its own permission prompts |
 | A flood of answers by a member | the per-peer rate above; one valid answer closes an item | a hostile member costs the gateway a decode per frame, bounded by the rate |
 | The phone's clock is wrong, or a gateway lies in the hello's `node_time` | the hello carries the server time; the phone offsets by it; the app refuses `clock` beyond 2 minutes of its own clock, so a lied offset only gets answers refused; the phone takes `node` from the authenticated remote peer id of the stream, never from the hello | an answer refused, never an answer wrongly accepted |
 | A pin that never expires | revoke is the control; the Phones card shows "last answered" | a lost phone nobody revoked (question for the owner's habits, not a protocol) |
@@ -1014,6 +1058,14 @@ Pending the owner's answers at the top. Nothing is built.
   snapshot over one 128 KiB frame is `RESOURCE_EXHAUSTED` and leaves the held table as it was;
   (f) the takeover clears the table and status of the first publisher (the item table keeps its
   old rule). Terminals (step 9) are not built.
+- 2026-12-14: the owner decided the phone link carries permission prompts' request hash, approvals
+  bound to their fingerprint and answers in the owner's own words. Added the codes
+  `deny_with_reason` and `reply`, the signed `text` key (500 runes, one paragraph, refused when
+  malformed or on any other code, secrets masked on the Mac), the exact `request_hash` bytes and the
+  two-minute rule (all above), a threats row, `PhoneMaxText` and `PhoneAnswerText` in
+  `src/p2p/phonelink.go`. Read on origin/main head 324eadb6: the gateway never parsed the signed JSON (it relays
+  it and the terminal app verifies), so Term must call the text check; no Go signer or verifier
+  changed.
 
 ## Term review, 2026-12-12
 

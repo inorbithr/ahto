@@ -79,6 +79,10 @@ type Settings struct {
 	MaxDetachedPerPerson int `yaml:"max_detached_per_person"`
 	// MaxDetached is the same for the whole gateway. Default DefaultMaxDetached.
 	MaxDetached int `yaml:"max_detached"`
+	// TaskRuns lets a run name the task it serves and the run that started it (task_id and
+	// parent_run_id of Run, Ask and Dispatch; RFC 0056 step 1). Off by default: the two
+	// fields are then ignored and a run is tied to no task. AHTO_AGENTS_TASK_RUNS.
+	TaskRuns bool `yaml:"task_runs"`
 }
 
 // The defaults of the caps on detached runs.

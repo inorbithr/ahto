@@ -64,6 +64,9 @@ const (
 	KindAttestation      = 24 // F0..F4 the DER public keys of the roots a passkey's attestation must chain to, "" skipped, none not required
 	KindRekey            = 25 // F0 a new CA's tagged key; opens the one rekey request, needs minReader 4; expires required; never non-critical
 	KindRekeyProof       = 26 // F0 the rekey request's id, F1 the new key's signature of its payload; never non-critical
+	KindHolders          = 27 // F0 the SHA-256 hashes of the holders' tagged credential keys, 32 bytes each; arg k; the CA's alone; needs cosignReader; never non-critical
+	KindAction           = 28 // F0 the requester's tagged credential key, F1 the 32-byte digest of the operation; expires required; needs cosignReader; never non-critical
+	KindApprove          = 29 // F0 an open action's id, F1 a holder's tagged credential key, F2 its signature of the action's payload; needs cosignReader; never non-critical
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -86,12 +89,12 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = timeReader
+const ReaderVersion = cosignReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
 // the first start after such an upgrade checks every entry again.
-const VerifyVersion = 5
+const VerifyVersion = 6
 
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3
@@ -100,8 +103,8 @@ const mldsaReader = 3
 // before the log's KindMinReader is this high. maxReader is the newest version a node takes
 // in a KindMinReader entry: one above it is refused, so a leaked CA cannot fence every node.
 // It stays at expiryReader, the newest a service writes, until the service that writes
-// timeReader exists; ReaderVersion is what the code reads. A test sets it to timeReader
-// (allowTimeReader): the one switch. RekeyReader is rekeyReader, for the service that writes
+// timeReader or cosignReader exists; ReaderVersion is what the code reads. A test sets it to
+// ReaderVersion (allowNewestReader): the one switch. RekeyReader is rekeyReader, for the service that writes
 // the entry which requires it.
 const RekeyReader = rekeyReader
 
@@ -173,7 +176,7 @@ var fieldCount = [...]int{
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
 	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1, KindAttestation: 5,
-	KindRekey: 1, KindRekeyProof: 2,
+	KindRekey: 1, KindRekeyProof: 2, KindHolders: 1, KindAction: 2, KindApprove: 3,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it

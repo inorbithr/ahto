@@ -38,6 +38,11 @@ names from one Caddy site block (`deploy/ansible/roles/ahto/templates/Caddyfile.
 name from Caddy's automatic HTTPS. `ahto.dev` keeps answering: nothing is redirected or switched
 off, and `install.sh`, the demo API and `lake.ahto.dev` stay served for good.
 
+Which name serves what: `demo.ahto.dev` and `demo.ahto.sh` are the role's one site block (the
+demo app). `ahto.dev` and `ahto.sh` are the front page: their site blocks are files in
+`/etc/caddy/sites/` on the host, written by the site's own repository and outside this one; the
+role's Caddyfile only imports that directory. So `ahto.sh` is never in `DOMAIN` or `ahto_domains`.
+
 The owner applies it once the DNS records for the new names exist. The role is what the live
 demo runs (`scripts/demo-server.sh` has no Caddy block of its own, it runs the role), so from
 the repository root:

@@ -15,6 +15,7 @@ import { bytesText, dayText, plural } from "../format.ts";
 import { usePlay } from "../playback.ts";
 import { Avatar, Dot, GRID, Note, Panel, PersonName, TabNav, useHashQuery } from "../parts.tsx";
 import {
+  flawedDependencies,
   busFactor,
   changeMap,
   feedFailed,
@@ -38,7 +39,8 @@ import { AdvisoriesTab, AdvisoryDrawer, useSources } from "./security-advisories
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, Verdict } from "./security-overview.tsx";
-import { Bars, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
+import { Bars, monthsOf, monthsText, monthText, UPKEEP_DOT, upkeepWhy, useMonths } from "./workbench.tsx";
+import { NotYet, type At } from "./shell.tsx";
 
 /** GetUpkeep for the path at the shown commit, or at a Play frame (its own commit, judged at its end). Null
  *  while it loads, so an answer for another path or frame is never shown against this one. */
@@ -137,7 +139,7 @@ export function SecuritySummary({ here, now }: { here: At; now: number }) {
     <div className="@container flex flex-col gap-3">
       {posture.error && !p ? <Note>{couldNot("check this commit", posture.error)}</Note> : null}
       <Verdict posture={p} view={view} base={base} />
-      <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
+      <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={flawedDependencies(vuln.data)} now={now} base={base} />
       <a href={base} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
         Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
       </a>

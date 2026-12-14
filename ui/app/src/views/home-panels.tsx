@@ -44,7 +44,7 @@ import type { GetPostureResponse, ListFindingsResponse } from "../gen/ahto/secur
 import { intervalText, untilText } from "../sync.ts";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { FeedsBanner, StatusMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
-import { shortName } from "./workbench.tsx";
+import { shortName } from "./shell.tsx";
 
 // ── The docs entry ──────────────────────────────────────────────────────────────────────────────────────
 

@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,19 @@ func BenchmarkVerifyPhoneAnswer(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if !VerifyPhoneAnswer(pub, signed, sig) {
 			b.Fatal("does not verify")
+		}
+	}
+}
+
+// BenchmarkPhoneAnswerText is the terminal app's text rule on one answer with a 500 character
+// text (RFC 0052), run after BenchmarkVerifyPhoneAnswer's check. The gateway never runs it.
+func BenchmarkPhoneAnswerText(b *testing.B) {
+	signed := []byte(`{"code":"reply","item":"a","text":"` + strings.Repeat("x", PhoneMaxText) + `","v":1}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := PhoneAnswerText(signed); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

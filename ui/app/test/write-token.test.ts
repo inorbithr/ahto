@@ -230,6 +230,25 @@ test("the refusal texts name `ahto write-token` and the entry; other reasons and
   assert.match(refusalReason(e("folder_on_remote")), /Git URL/);
 });
 
+test("a 401 to a write that sent the token forgets it; a 401 to a write that sent none clears nothing", async () => {
+  const unauth = () => new Response(JSON.stringify({ code: "unauthenticated", message: "sign in first" }), { status: 401, headers: { "content-type": "application/json" } });
+  answering(unauth);
+  writeToken.set(TOKEN);
+  const e = (await call("/v1/x", { method: "POST", body: "{}" }).then(() => null, (x: unknown) => x)) as ApiError;
+  assert.equal((seen[0].init!.headers as Headers).get("Ahto-Write"), TOKEN, "the token was sent");
+  assert.equal(e.status, 401);
+  assert.equal(writeToken.get(), undefined);
+  assert.equal(session.m.size, 0);
+  assert.equal(e.tokenForgotten, true);
+  for (const s of [refusalReason(e), e.message, String(e.stack), logged.join("\n"), events.map((x) => String(x.detail)).join("\n")]) assert.equal(s.includes(TOKEN), false);
+  // a 401 to a write that sent no token (a read, or a caller that set its own header) leaves a held token alone
+  writeToken.set(TOKEN);
+  await call("/v1/x", { method: "GET" }).catch(() => {});
+  assert.equal(writeToken.get(), TOKEN);
+  await call("/v1/x", { method: "POST", body: "{}", headers: { "Ahto-Write": "other" } }).catch(() => {});
+  assert.equal(writeToken.get(), TOKEN);
+});
+
 test("a refusal that is not about the token leaves a held token alone", async () => {
   answering(() => refused("folder_on_remote"));
   writeToken.set(TOKEN);
