@@ -1544,7 +1544,8 @@ impl PhoneSigner {
         }
     }
 }
-/// TerminalEnd says why a terminal request ended.
+/// TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+/// CLOSED: new reasons are only ever added at the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum TerminalEnd {
@@ -1560,6 +1561,16 @@ pub enum TerminalEnd {
     Slow = 4,
     /// The phone is no longer paired.
     Revoked = 5,
+    /// The share ran out (its expires_ms passed) before the phone opened it.
+    Expired = 6,
+    /// Sharing terminals is off on this gateway (p2p.phone.terminals).
+    Disabled = 7,
+    /// This phone already has the most views open.
+    PhoneLimit = 8,
+    /// The network already has the most views open.
+    NetworkLimit = 9,
+    /// This phone already has this terminal open: close that request first.
+    AlreadyOpen = 10,
 }
 impl TerminalEnd {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1574,6 +1585,11 @@ impl TerminalEnd {
             Self::Stopped => "TERMINAL_END_STOPPED",
             Self::Slow => "TERMINAL_END_SLOW",
             Self::Revoked => "TERMINAL_END_REVOKED",
+            Self::Expired => "TERMINAL_END_EXPIRED",
+            Self::Disabled => "TERMINAL_END_DISABLED",
+            Self::PhoneLimit => "TERMINAL_END_PHONE_LIMIT",
+            Self::NetworkLimit => "TERMINAL_END_NETWORK_LIMIT",
+            Self::AlreadyOpen => "TERMINAL_END_ALREADY_OPEN",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1585,6 +1601,11 @@ impl TerminalEnd {
             "TERMINAL_END_STOPPED" => Some(Self::Stopped),
             "TERMINAL_END_SLOW" => Some(Self::Slow),
             "TERMINAL_END_REVOKED" => Some(Self::Revoked),
+            "TERMINAL_END_EXPIRED" => Some(Self::Expired),
+            "TERMINAL_END_DISABLED" => Some(Self::Disabled),
+            "TERMINAL_END_PHONE_LIMIT" => Some(Self::PhoneLimit),
+            "TERMINAL_END_NETWORK_LIMIT" => Some(Self::NetworkLimit),
+            "TERMINAL_END_ALREADY_OPEN" => Some(Self::AlreadyOpen),
             _ => None,
         }
     }

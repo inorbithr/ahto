@@ -40,6 +40,11 @@ class TerminalEnd(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TERMINAL_END_STOPPED: _ClassVar[TerminalEnd]
     TERMINAL_END_SLOW: _ClassVar[TerminalEnd]
     TERMINAL_END_REVOKED: _ClassVar[TerminalEnd]
+    TERMINAL_END_EXPIRED: _ClassVar[TerminalEnd]
+    TERMINAL_END_DISABLED: _ClassVar[TerminalEnd]
+    TERMINAL_END_PHONE_LIMIT: _ClassVar[TerminalEnd]
+    TERMINAL_END_NETWORK_LIMIT: _ClassVar[TerminalEnd]
+    TERMINAL_END_ALREADY_OPEN: _ClassVar[TerminalEnd]
 
 class AgentState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -64,6 +69,11 @@ TERMINAL_END_CLOSED: TerminalEnd
 TERMINAL_END_STOPPED: TerminalEnd
 TERMINAL_END_SLOW: TerminalEnd
 TERMINAL_END_REVOKED: TerminalEnd
+TERMINAL_END_EXPIRED: TerminalEnd
+TERMINAL_END_DISABLED: TerminalEnd
+TERMINAL_END_PHONE_LIMIT: TerminalEnd
+TERMINAL_END_NETWORK_LIMIT: TerminalEnd
+TERMINAL_END_ALREADY_OPEN: TerminalEnd
 AGENT_STATE_UNSPECIFIED: AgentState
 AGENT_STATE_WORKING: AgentState
 AGENT_STATE_IDLE: AgentState

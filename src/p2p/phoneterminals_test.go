@@ -18,6 +18,11 @@ import (
 
 const (
 	endUnshared = p2pv1.TerminalEnd_TERMINAL_END_UNSHARED
+	endExpired  = p2pv1.TerminalEnd_TERMINAL_END_EXPIRED
+	endDisabled = p2pv1.TerminalEnd_TERMINAL_END_DISABLED
+	endPhoneCap = p2pv1.TerminalEnd_TERMINAL_END_PHONE_LIMIT
+	endNetCap   = p2pv1.TerminalEnd_TERMINAL_END_NETWORK_LIMIT
+	endAlready  = p2pv1.TerminalEnd_TERMINAL_END_ALREADY_OPEN
 	endClosed   = p2pv1.TerminalEnd_TERMINAL_END_CLOSED
 	endStopped  = p2pv1.TerminalEnd_TERMINAL_END_STOPPED
 	endSlow     = p2pv1.TerminalEnd_TERMINAL_END_SLOW
@@ -179,7 +184,7 @@ func TestPhoneTerminalsOffByDefault(t *testing.T) {
 	}
 	b, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: "t"}}})
 	h.HandleFrame(c, b)
-	wantEnd(t, termOf(t, c), endUnshared)
+	wantEnd(t, termOf(t, c), endDisabled)
 	noEvent(t, app)
 	// The service turns it on for the hubs it has, and for one Follow makes later.
 	s := newPhoneLink(h).WithTerminals(true)
@@ -207,7 +212,7 @@ func TestPhoneTerminalsUnsharedNeverReach(t *testing.T) {
 		t.Fatalf("dropped = %d", r.h.TerminalDropped())
 	}
 	// A request id bound to one terminal does not carry another's output.
-	r.share(t, "t1", "t2")
+	r.share(t, "t1", "t2", "t3")
 	termOf(t, r.phone)
 	req := r.opened(t, r.phone, "t1")
 	if ok, _, _ := termPush(r.h, req, "t2", 0, "x"); ok {
@@ -370,7 +375,28 @@ func TestPhoneTerminalsRate(t *testing.T) {
 	}
 }
 
-// Caps: two views per phone, eight per network; the next is UNSHARED with nothing for the app.
+// A second open of the same terminal by the same phone is refused with its own reason and
+// the app is not told; another phone, or the same phone after a close, may open it.
+func TestPhoneTerminalsAlreadyOpen(t *testing.T) {
+	r := newTermRig(t, "p1")
+	other := r.attach(t, "p1")
+	r.share(t, "t1")
+	termOf(t, r.phone)
+	termOf(t, other)
+	req := r.opened(t, r.phone, "t1")
+	r.open(r.phone, "t1")
+	f := termOf(t, r.phone).GetTerminalFrame()
+	if f.GetEnd() != endAlready || f.GetTerminalId() != "t1" {
+		t.Fatalf("second open: %v", f)
+	}
+	noEvent(t, r.app)
+	r.opened(t, other, "t1") // another phone is not refused
+	r.closeReq(r.phone, req)
+	r.app.next(t) // released
+	r.opened(t, r.phone, "t1")
+}
+
+// Caps: two views per phone, eight per network; the next ends with its own reason, nothing for the app.
 func TestPhoneTerminalsCaps(t *testing.T) {
 	peers := []string{"p0", "p1", "p2", "p3", "p4"}
 	r := newTermRig(t, peers...)
@@ -378,17 +404,17 @@ func TestPhoneTerminalsCaps(t *testing.T) {
 	for _, p := range peers[1:] {
 		phones = append(phones, r.attach(t, p))
 	}
-	r.share(t, "t1")
+	r.share(t, "t1", "t2", "t3")
 	for _, c := range phones {
 		termOf(t, c)
 	}
 	for i := range phoneMaxTermsPerNet {
-		r.opened(t, phones[i/phoneMaxTermsPerPhone], "t1")
+		r.opened(t, phones[i/phoneMaxTermsPerPhone], []string{"t1", "t2"}[i%phoneMaxTermsPerPhone])
 	}
 	r.open(phones[4], "t1") // the ninth
-	wantEnd(t, termOf(t, phones[4]), endUnshared)
-	r.open(phones[0], "t1") // a third for one phone
-	wantEnd(t, termOf(t, phones[0]), endUnshared)
+	wantEnd(t, termOf(t, phones[4]), endNetCap)
+	r.open(phones[0], "t3") // a third for one phone
+	wantEnd(t, termOf(t, phones[0]), endPhoneCap)
 	noEvent(t, r.app)
 	if _, open := r.h.Terminals(); open != phoneMaxTermsPerNet {
 		t.Fatalf("open = %d", open)
@@ -443,7 +469,7 @@ func TestPhoneTerminalsDisconnectFrees(t *testing.T) {
 // list, and later opens and pushes are refused; a phone that connects later gets no list.
 func TestPhoneTerminalsPublisherGone(t *testing.T) {
 	r := newTermRig(t)
-	r.share(t, "t1", "t2")
+	r.share(t, "t1", "t2", "t3")
 	termOf(t, r.phone)
 	req := r.opened(t, r.phone, "t1")
 	r.app.cancel()
@@ -467,7 +493,7 @@ func TestPhoneTerminalsPublisherGone(t *testing.T) {
 		t.Fatalf("a push without a stream: %v", err)
 	}
 	r.open(r.phone, "t1")
-	wantEnd(t, termOf(t, r.phone), endUnshared)
+	wantEnd(t, termOf(t, r.phone), endStopped)
 }
 
 func TestPhoneTerminalsTakeoverStopsViews(t *testing.T) {
@@ -554,7 +580,7 @@ func TestPhoneTerminalsExpiry(t *testing.T) {
 	}
 	wantEnd(t, termOf(t, r.phone), endUnshared)
 	r.open(r.phone, "t1")
-	wantEnd(t, termOf(t, r.phone), endUnshared)
+	wantEnd(t, termOf(t, r.phone), endExpired)
 }
 
 // Open and close many times, racing pushes and shares: nothing is left behind and no

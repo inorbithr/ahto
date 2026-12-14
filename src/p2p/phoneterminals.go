@@ -183,16 +183,16 @@ func (h *PhoneHub) PublishShares(terminals []*p2pv1.PhoneTerminal) error {
 	return nil
 }
 
-// terminalOpen takes a phone's TerminalOpen. Every refusal is an UNSHARED end frame and
-// nothing for the app: the phone learns no more than that it may not watch.
+// terminalOpen takes a phone's TerminalOpen. Every refusal is an end frame with its own reason
+// (the terminal id is the phone's own, there is no request yet) and nothing for the app: the
+// phone learns only why it may not watch.
 func (h *PhoneHub) terminalOpen(c *PhoneConn, b []byte, now time.Time) {
 	var req p2pv1.TerminalOpen
 	if proto.Unmarshal(b, &req) != nil || len(req.TerminalId) > phoneMaxID {
 		return
 	}
-	t := h.shared[req.TerminalId]
-	if !h.terminals.Load() || h.watch == nil || t == nil || h.expired(t, now) || len(h.reqs) >= phoneMaxTermsPerNet || h.termsOf(c) >= phoneMaxTermsPerPhone {
-		c.offerTerm(encodeTermFrame(&p2pv1.TerminalFrame{TerminalId: req.TerminalId, End: p2pv1.TerminalEnd_TERMINAL_END_UNSHARED}))
+	if end := h.refuseOpen(c, req.TerminalId, now); end != p2pv1.TerminalEnd_TERMINAL_END_UNSPECIFIED {
+		c.offerTerm(encodeTermFrame(&p2pv1.TerminalFrame{TerminalId: req.TerminalId, End: end}))
 		return
 	}
 	r := &termReq{id: newRequestID(), terminal: req.TerminalId, conn: c, rate: phoneTermRate, at: now}
@@ -202,19 +202,40 @@ func (h *PhoneHub) terminalOpen(c *PhoneConn, b []byte, now time.Time) {
 	r.tokens = r.rate
 	if !h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_TerminalRequested{TerminalRequested: &p2pv1.TerminalRequested{
 		RequestId: r.id, TerminalId: r.terminal, FromPeer: c.Peer, Name: c.Name}}}) {
-		c.offerTerm(encodeTermFrame(&p2pv1.TerminalFrame{TerminalId: req.TerminalId, End: p2pv1.TerminalEnd_TERMINAL_END_UNSHARED}))
+		c.offerTerm(encodeTermFrame(&p2pv1.TerminalFrame{TerminalId: req.TerminalId, End: p2pv1.TerminalEnd_TERMINAL_END_STOPPED}))
 		return
 	}
 	h.reqs[r.id] = r
 }
 
-func (h *PhoneHub) termsOf(c *PhoneConn) (n int) {
+// refuseOpen is the reason a phone may not open terminal now, or UNSPECIFIED when it may.
+func (h *PhoneHub) refuseOpen(c *PhoneConn, terminal string, now time.Time) p2pv1.TerminalEnd {
+	t := h.shared[terminal]
+	own := 0
 	for _, r := range h.reqs {
-		if r.conn == c {
-			n++
+		if r.conn != c {
+			continue
 		}
+		if r.terminal == terminal {
+			return p2pv1.TerminalEnd_TERMINAL_END_ALREADY_OPEN
+		}
+		own++
 	}
-	return n
+	switch {
+	case !h.terminals.Load():
+		return p2pv1.TerminalEnd_TERMINAL_END_DISABLED
+	case h.watch == nil: // no app is publishing
+		return p2pv1.TerminalEnd_TERMINAL_END_STOPPED
+	case t == nil:
+		return p2pv1.TerminalEnd_TERMINAL_END_UNSHARED
+	case h.expired(t, now):
+		return p2pv1.TerminalEnd_TERMINAL_END_EXPIRED
+	case own >= phoneMaxTermsPerPhone:
+		return p2pv1.TerminalEnd_TERMINAL_END_PHONE_LIMIT
+	case len(h.reqs) >= phoneMaxTermsPerNet:
+		return p2pv1.TerminalEnd_TERMINAL_END_NETWORK_LIMIT
+	}
+	return p2pv1.TerminalEnd_TERMINAL_END_UNSPECIFIED
 }
 
 // terminalClose ends a request the phone opened. A request of another phone is not touched.

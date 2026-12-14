@@ -542,7 +542,8 @@ message TerminalFrame {
   TerminalEnd end = 8;
 }
 
-// TerminalEnd says why a terminal request ended.
+// TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+// CLOSED: new reasons are only ever added at the end.
 enum TerminalEnd {
   // Not an end.
   TERMINAL_END_UNSPECIFIED = 0;
@@ -556,6 +557,16 @@ enum TerminalEnd {
   TERMINAL_END_SLOW = 4;
   // The phone is no longer paired.
   TERMINAL_END_REVOKED = 5;
+  // The share ran out (its expires_ms passed) before the phone opened it.
+  TERMINAL_END_EXPIRED = 6;
+  // Sharing terminals is off on this gateway (p2p.phone.terminals).
+  TERMINAL_END_DISABLED = 7;
+  // This phone already has the most views open.
+  TERMINAL_END_PHONE_LIMIT = 8;
+  // The network already has the most views open.
+  TERMINAL_END_NETWORK_LIMIT = 9;
+  // This phone already has this terminal open: close that request first.
+  TERMINAL_END_ALREADY_OPEN = 10;
 }
 
 // TerminalOpen is the phone's request to watch a shared terminal.

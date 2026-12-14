@@ -824,8 +824,16 @@ enum TerminalEnd {
   TERMINAL_END_STOPPED = 3;
   TERMINAL_END_SLOW = 4;
   TERMINAL_END_REVOKED = 5;
+  TERMINAL_END_EXPIRED = 6;        // the share ran out before the phone opened it
+  TERMINAL_END_DISABLED = 7;       // p2p.phone.terminals is off
+  TERMINAL_END_PHONE_LIMIT = 8;    // this phone has two views open
+  TERMINAL_END_NETWORK_LIMIT = 9;  // the network has eight views open
+  TERMINAL_END_ALREADY_OPEN = 10;  // this phone has this terminal open already
 }
 ```
+
+New reasons are only ever added at the end, never renumbered. A phone treats a `TerminalEnd` value
+it does not know as `CLOSED` (the view is over; it may open again).
 
 - `WatchLinkResponse` gains `TerminalRequested terminal_requested = 5` (`request_id`,
   `terminal_id`, the phone's peer id and name) and `TerminalReleased terminal_released = 6`
@@ -835,8 +843,12 @@ enum TerminalEnd {
   terminals = 11` (the shared list, sent on connect and on every `PublishShares`) and
   `TerminalFrame terminal_frame = 12`.
 - **Flow.** The phone sends `TerminalOpen`. The gateway checks that the phone is on the paired
-  list and that the id is in the current shared list; if not, it answers a `TerminalFrame` with
-  `end = UNSHARED`, sends Term nothing and stops. Otherwise it makes a new `request_id` and sends
+  list and that the id is in the current shared list; if not, it answers a `TerminalFrame` (with the
+  `terminal_id` the phone sent; there is no `request_id` yet) whose `end` says why, sends Term
+  nothing and stops: `DISABLED` (the setting is off), `STOPPED` (no app is publishing), `UNSHARED`
+  (the id is not on the list), `EXPIRED` (its `expires_ms` passed), `ALREADY_OPEN` (this phone has
+  this terminal open, a second view of it is refused until the first is closed), `PHONE_LIMIT` (two
+  views for this phone) or `NETWORK_LIMIT` (eight on the network), checked in that order. Otherwise it makes a new `request_id` and sends
   Term `TerminalRequested`. Term may still refuse (it answers with `TerminalFrame{end = UNSHARED}`
   for that request), even when the id is on the list. When it accepts, Term sends the snapshot
   first and the live output after it, each with `PushTerminalFrame`. The gateway forwards each
@@ -844,7 +856,10 @@ enum TerminalEnd {
 - **The first frame is the rendered screen.** `snapshot = true` carries Term's rendered visible
   screen: the text and attributes of the visible rows and the cursor position, at `cols` by `rows`.
   It is not a replay of raw history, and scrollback is never sent. Later frames carry the bytes as
-  the tab received them from that moment on.
+  the tab received them from that moment on. What the snapshot holds is Term's contract: the
+  gateway does not render, parse or rewrite anything, it forwards the `data` bytes of every frame
+  (the snapshot included) exactly as Term pushed them, and only checks the size (16 KiB), the
+  `seq` and the request.
 - **Seen on the Mac.** While a request is open, Term shows on the tab who is watching (the phone's
   name from `TerminalRequested`), one line per request, so two phones show as two watchers. The
   person can end any of them there.

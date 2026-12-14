@@ -200,7 +200,8 @@ func (PhoneSigner) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_p2p_v1_phonelink_proto_rawDescGZIP(), []int{2}
 }
 
-// TerminalEnd says why a terminal request ended.
+// TerminalEnd says why a terminal request ended. A phone treats a value it does not know as
+// CLOSED: new reasons are only ever added at the end.
 type TerminalEnd int32
 
 const (
@@ -216,25 +217,45 @@ const (
 	TerminalEnd_TERMINAL_END_SLOW TerminalEnd = 4
 	// The phone is no longer paired.
 	TerminalEnd_TERMINAL_END_REVOKED TerminalEnd = 5
+	// The share ran out (its expires_ms passed) before the phone opened it.
+	TerminalEnd_TERMINAL_END_EXPIRED TerminalEnd = 6
+	// Sharing terminals is off on this gateway (p2p.phone.terminals).
+	TerminalEnd_TERMINAL_END_DISABLED TerminalEnd = 7
+	// This phone already has the most views open.
+	TerminalEnd_TERMINAL_END_PHONE_LIMIT TerminalEnd = 8
+	// The network already has the most views open.
+	TerminalEnd_TERMINAL_END_NETWORK_LIMIT TerminalEnd = 9
+	// This phone already has this terminal open: close that request first.
+	TerminalEnd_TERMINAL_END_ALREADY_OPEN TerminalEnd = 10
 )
 
 // Enum value maps for TerminalEnd.
 var (
 	TerminalEnd_name = map[int32]string{
-		0: "TERMINAL_END_UNSPECIFIED",
-		1: "TERMINAL_END_UNSHARED",
-		2: "TERMINAL_END_CLOSED",
-		3: "TERMINAL_END_STOPPED",
-		4: "TERMINAL_END_SLOW",
-		5: "TERMINAL_END_REVOKED",
+		0:  "TERMINAL_END_UNSPECIFIED",
+		1:  "TERMINAL_END_UNSHARED",
+		2:  "TERMINAL_END_CLOSED",
+		3:  "TERMINAL_END_STOPPED",
+		4:  "TERMINAL_END_SLOW",
+		5:  "TERMINAL_END_REVOKED",
+		6:  "TERMINAL_END_EXPIRED",
+		7:  "TERMINAL_END_DISABLED",
+		8:  "TERMINAL_END_PHONE_LIMIT",
+		9:  "TERMINAL_END_NETWORK_LIMIT",
+		10: "TERMINAL_END_ALREADY_OPEN",
 	}
 	TerminalEnd_value = map[string]int32{
-		"TERMINAL_END_UNSPECIFIED": 0,
-		"TERMINAL_END_UNSHARED":    1,
-		"TERMINAL_END_CLOSED":      2,
-		"TERMINAL_END_STOPPED":     3,
-		"TERMINAL_END_SLOW":        4,
-		"TERMINAL_END_REVOKED":     5,
+		"TERMINAL_END_UNSPECIFIED":   0,
+		"TERMINAL_END_UNSHARED":      1,
+		"TERMINAL_END_CLOSED":        2,
+		"TERMINAL_END_STOPPED":       3,
+		"TERMINAL_END_SLOW":          4,
+		"TERMINAL_END_REVOKED":       5,
+		"TERMINAL_END_EXPIRED":       6,
+		"TERMINAL_END_DISABLED":      7,
+		"TERMINAL_END_PHONE_LIMIT":   8,
+		"TERMINAL_END_NETWORK_LIMIT": 9,
+		"TERMINAL_END_ALREADY_OPEN":  10,
 	}
 )
 
@@ -3987,14 +4008,20 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\vPhoneSigner\x12\x1c\n" +
 	"\x18PHONE_SIGNER_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15PHONE_SIGNER_P256_RAW\x10\x01\x12\x19\n" +
-	"\x15PHONE_SIGNER_WEBAUTHN\x10\x02*\xaa\x01\n" +
+	"\x15PHONE_SIGNER_WEBAUTHN\x10\x02*\xbc\x02\n" +
 	"\vTerminalEnd\x12\x1c\n" +
 	"\x18TERMINAL_END_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15TERMINAL_END_UNSHARED\x10\x01\x12\x17\n" +
 	"\x13TERMINAL_END_CLOSED\x10\x02\x12\x18\n" +
 	"\x14TERMINAL_END_STOPPED\x10\x03\x12\x15\n" +
 	"\x11TERMINAL_END_SLOW\x10\x04\x12\x18\n" +
-	"\x14TERMINAL_END_REVOKED\x10\x05*\x86\x01\n" +
+	"\x14TERMINAL_END_REVOKED\x10\x05\x12\x18\n" +
+	"\x14TERMINAL_END_EXPIRED\x10\x06\x12\x19\n" +
+	"\x15TERMINAL_END_DISABLED\x10\a\x12\x1c\n" +
+	"\x18TERMINAL_END_PHONE_LIMIT\x10\b\x12\x1e\n" +
+	"\x1aTERMINAL_END_NETWORK_LIMIT\x10\t\x12\x1d\n" +
+	"\x19TERMINAL_END_ALREADY_OPEN\x10\n" +
+	"*\x86\x01\n" +
 	"\n" +
 	"AgentState\x12\x1b\n" +
 	"\x17AGENT_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
