@@ -22,8 +22,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// The phone.link grant (atlas/rfc/0047, atlas/rfc/0052, issue 1580): the five calls of
-// PhoneLinkService, met by its bit or by network.admin. read alone does not meet them, and
+// The phone.link grant (atlas/rfc/0047, atlas/rfc/0052, issue 1580): the calls of
+// PhoneLinkService (PublishAgents and PublishStatus are publisher calls like PublishItems), met by its bit or by network.admin. read alone does not meet them, and
 // nothing in P2PService or any other service is reachable by the bit.
 func TestPhoneLinkGrant(t *testing.T) {
 	f := newFixture(t)
@@ -32,8 +32,17 @@ func TestPhoneLinkGrant(t *testing.T) {
 	}
 	reader, phone, only, admin := sign("p1", RoleMember), sign("p2", RoleMember|RolePhoneLink), sign("p3", RolePhoneLink), sign("p4", RoleAdmin)
 	pl := p2pv1.File_ahto_p2p_v1_phonelink_proto.Services().ByName("PhoneLinkService").Methods()
-	if pl.Len() != 5 {
-		t.Fatalf("PhoneLinkService has %d methods, the grant was written for 5", pl.Len())
+	// Every call is a publisher or phone call and carries the one phone.link grant (the loop
+	// below asserts it per method); a new call must be added here on purpose, so it is
+	// never granted by accident.
+	want := []string{"ListPhones", "PublishAgents", "PublishDetail", "PublishItems", "PublishStatus", "ResolveAnswer", "WatchLink"}
+	var have []string
+	for i := 0; i < pl.Len(); i++ {
+		have = append(have, string(pl.Get(i).Name()))
+	}
+	slices.Sort(have)
+	if !slices.Equal(have, want) {
+		t.Fatalf("PhoneLinkService has %v, the grant was written for %v", have, want)
 	}
 	for i := 0; i < pl.Len(); i++ {
 		m := pl.Get(i)
@@ -106,7 +115,7 @@ func TestPhoneLinkGrant(t *testing.T) {
 	}
 }
 
-// phoneStub serves the five PhoneLinkService calls without a phone hub: WatchLink stays open
+// phoneStub serves the PhoneLinkService calls without a phone hub: WatchLink stays open
 // until its caller ends it, so a test sees only what the gateway does to the stream.
 type phoneStub struct {
 	p2pv1.UnimplementedPhoneLinkServiceServer

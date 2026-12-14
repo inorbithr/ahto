@@ -18,7 +18,7 @@ const (
 	SourceWrite  uint32 = 1 << 3 // source.write: adding and syncing repositories, functions, feeds
 	RunsDispatch uint32 = 1 << 4 // runs.dispatch: starting an agent run, and reading its own runs
 	NetworkRead  uint32 = 1 << 5 // network.read: the four listing calls of P2PService (networks, self, peers, members)
-	PhoneLink    uint32 = 1 << 6 // phone.link: the five calls of PhoneLinkService
+	PhoneLink    uint32 = 1 << 6 // phone.link: the calls of PhoneLinkService
 )
 
 // Row is one need. Bit is the grant's bit in the log, 0 for a need that is not a grant
