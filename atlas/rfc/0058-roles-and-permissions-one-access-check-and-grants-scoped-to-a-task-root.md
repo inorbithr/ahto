@@ -61,7 +61,7 @@ Read on origin/main at `1e8674e6`, 2026-12-14.
 | A root task is a project | `parent_id` empty, `AddTask` "without parent_id it is a new project" | `proto/ahto/task/v1/task.proto:5,51` |
 | Task ops are signed | the op log, RFC 0056 section 2 | `proto/ahto/task/v1/task.proto:393-415` |
 
-**Duplicates found (owner rule: fold them).** Five functions answer "may this caller" for a
+**Duplicates found (owner rule: fold them).** Several functions answer "may this caller" for a
 different slice, each with its own copy of the role arithmetic: `Hide` and `Holds` (MCP tool lists),
 `Grants` (GetInfo), `MayListRepositories` (build record names), `Standing` and `Recheck`
 (agent reads), plus `MayWriteTask` in PR 1693. The terminal app keeps two more copies of "is this
