@@ -14,7 +14,7 @@ import { makeWriteToken, writeToken } from "../src/write-token.ts";
 import { yamlOf } from "../src/settings-data.ts";
 import { writeHeader } from "../src/openapi.ts";
 
-const TOKEN = "tok-9f3a7c1e5b2d4a60-SECRET";
+const TOKEN = "this-tab-holds-a-test-token";
 const g = globalThis as Record<string, unknown>;
 
 /** A Storage stand-in that records every key written. */
