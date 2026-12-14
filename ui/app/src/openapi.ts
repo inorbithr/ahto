@@ -1,5 +1,6 @@
 // The API explorer's pure part (/docs/api): the gateway's OpenAPI document (src/protocol/openapi.go) as a
 // list of operations, each with its names, the URL a form makes and the code that sends the same request.
+import { WRITE_HEADER } from "./api.ts";
 
 /** The part of a JSON Schema the gateway writes. */
 export type Schema = {
@@ -263,7 +264,6 @@ export function gqlQuery(op: Operation, values: Values, body?: unknown): string 
  *  (`ahto write-token` prints it). Every sample reads the token from $AHTO_WRITE_TOKEN and never holds a
  *  real one. The spec does not say which rpc is read-only (a POST can be one), so every call that is not
  *  a GET carries the header; it does no harm on a read. */
-const WRITE_HEADER = "Ahto-Write";
 const WRITE_ENV = "AHTO_WRITE_TOKEN";
 /** The header as one curl or `claude mcp add` argument; the double quotes let the shell expand the variable. */
 export const writeHeader = `"${WRITE_HEADER}: $${WRITE_ENV}"`;

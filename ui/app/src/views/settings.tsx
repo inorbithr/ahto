@@ -9,10 +9,12 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bot, ChevronRight, CircleAlert, Cpu, FileCode, Globe, Info, Layers, ListChecks, Lock, Minus, Monitor, Plus, Search, Server as ServerIcon, Shield, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { Gateway } from "../api.ts";
+import type { Gateway, Info as ApiInfo } from "../api.ts";
 import { agentsOf, inCards, labelOf as agentName, listSettings, readOnlyReason, rowLock, saveSettings, serversOf, type Setting, unquote } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
-import { READ_ONLY, refusalReason, RPC, serverText, useLoad } from "../api.ts";
+import { READ_ONLY, refusalReason, RPC, serverText, useLoad, writesNeedToken } from "../api.ts";
+import { useWriteTokenHeld } from "../write-token.ts";
+import { WriteTokenField } from "../write-token-ui.tsx";
 import { bytesText, plural } from "../format.ts";
 import { type SettingsList } from "../agents-settings.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
@@ -418,6 +420,20 @@ const liveCard = (rows: ReactNode) => (
   </Card>
 );
 
+/** Security: the write token this browser tab holds (write-token-ui.tsx), next to the gateway's own `protocol.write_token`
+ *  row, which shows only that key's fingerprint. Offered when the gateway says its writes need the token (`writesNeedToken`)
+ *  or the tab already holds one; where the gateway gave this page its token, a line says so and there is no field. */
+function WriteTokenRow({ info }: { info?: ApiInfo }) {
+  const held = useWriteTokenHeld();
+  if (!info || info.public || (!writesNeedToken(info) && !held)) return null;
+  const given = !!(globalThis as { ahtoWriteToken?: string }).ahtoWriteToken;
+  return liveCard(
+    <Row stack label="Write token for this browser tab" desc={given ? "The gateway gave this page its token." : undefined}>
+      {given ? null : <WriteTokenField />}
+    </Row>,
+  );
+}
+
 const Value = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground truncate font-mono text-[12.5px]">{children}</span>;
 
 /** Shown above a pane's rows: what the gateway says now. */
@@ -450,6 +466,7 @@ function PaneExtra({ id, dev, list, pub, g, error, before }: { id: PaneId; dev: 
     if (id === "lake") return <LakePane />;
     if (id === "agents") return <AgentsPane />;
     if (id === "about") return <DeveloperPane list={list} pub={pub} />;
+    if (id === "security") return <WriteTokenRow info={g?.info} />;
     return null;
   }
   if (id === "about")

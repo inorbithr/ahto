@@ -205,7 +205,7 @@ test("a refused write says its cause from the ErrorInfo reason, never from the m
   const folder = syncRefusal(refused("any text", info("folder_on_remote")), true);
   assert.match(folder, /only on the machine the gateway runs on/);
   assert.match(folder, /Git URL/);
-  assert.match(syncRefusal(refused("any text", info("remote_write")), true), /open to the network and sign-in is off/);
+  assert.match(syncRefusal(refused("any text", info("remote_write")), true), /accepts remote clients and sign-in is off/);
   assert.match(syncRefusal(refused("any text", info("write_token_required")), false), /ahto write-token/);
   // The message does not matter: a folder text with the remote-write reason is the remote-write words.
   assert.equal(syncRefusal(refused("adding a folder on the server is off", info("remote_write")), true), refusalReason(refused("", info("remote_write"))));

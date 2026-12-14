@@ -7,11 +7,16 @@ import { useEffect, useRef, useState } from "react";
 import { perFrame } from "./frame.ts";
 import type { ParsedLanguage } from "./code-graph.ts";
 import { abortable } from "./abortable.ts";
+import { writeToken } from "./write-token.ts";
 import { gatewayDown, gatewayUp, holdForRetry, isRead, ReadTimedOut, retryable, timedSignal, useOutageEpoch, waitOutTick } from "./outage.ts";
 
 export const API = "/api";
 
 export type Health = { status: string };
+/** The header a write carries the gateway's write token in (src/protocol); on `/ws` it is the auth frame. The one
+ *  spelling: openapi.ts's samples read it too. */
+export const WRITE_HEADER = "Ahto-Write";
+
 /** GET /v1/base/info. Snake case, every field present (protojson with UseProtoNames and EmitUnpopulated).
  *  commit and build_time are empty when the build did not stamp them (scripts/build.sh, go run). */
 export type Info = {
@@ -35,6 +40,9 @@ export type Info = {
   /** The rpcs the gateway refuses, by full proto name (RPC below), sorted. The read-only demo refuses adding,
    *  syncing and removing repositories and functions. Older gateways leave it out: they refuse none. */
   denied_rpcs?: string[];
+  /** Every change needs the write token and the page is not handed it (allow_remote on, sign-in off, a token set).
+   *  Ask `writesNeedToken`, not this. Older gateways leave it out. */
+  writes_need_token?: boolean;
   /** The languages this build parses, each with its parser and extensions (".c", ".h"). Older gateways leave it out. */
   parsed_languages?: ParsedLanguage[];
 };
@@ -80,6 +88,8 @@ export class ApiError extends Error {
   readonly query?: QueryFault;
   /** The body's `details` as sent (google.rpc.Status: objects with an `@type`), [] when none. */
   readonly details: unknown[];
+  /** The page sent its write token on this call and the gateway refused it, so the page forgot it (write-token.ts). */
+  tokenForgotten = false;
   constructor(message: string, status: number, code = "", query?: QueryFault, details: unknown[] = []) {
     super(message);
     this.name = "ApiError";
@@ -149,19 +159,50 @@ export function errorReason(e: unknown): string {
   return "";
 }
 
+/** The refusal reasons that mean a write needs the gateway's write token (src/protocol/reason.go). */
+const TOKEN_REASONS = new Set(["remote_write", "write_token_required", "write_token_invalid"]);
+
+/** True when `e` is a refusal for want of the write token, so the page offers to take it (views of write-token-ui.tsx). */
+export const needsWriteToken = (e: unknown) => TOKEN_REASONS.has(errorReason(e));
+
+const TOKEN_HOW = "Run `ahto write-token` on the machine that runs the gateway to print";
+
 /** The one mapping from a refusal's reason to words (docs/gateway.md, "A refused write"): the cause and the next step. */
 const REFUSALS: ReadonlyMap<string, string> = new Map(Object.entries({
   folder_on_remote:
     "A folder can be added only on the machine the gateway runs on, and only while it does not accept remote clients (protocol.allow_remote): it would be read on the server's disk. Add a Git URL instead.",
-  remote_write:
-    "This gateway is open to the network and sign-in is off, so it refuses writes from other machines. Turn sign-in on, set protocol.write_token, or make the change from the machine that runs the gateway.",
-  write_token_required:
-    "This write needs the gateway's write token, and none was sent. Run `ahto write-token` on the machine that runs the gateway and send it in the Ahto-Write header.",
+  remote_write: `This gateway accepts remote clients and sign-in is off, so it takes a change only with its write token. ${TOKEN_HOW} it, then enter it here. Or turn sign-in on.`,
+  write_token_required: `This change needs the gateway's write token, and none was sent. ${TOKEN_HOW} it, then enter it here.`,
+  write_token_invalid: `The gateway did not accept this write token. It has been forgotten here. ${TOKEN_HOW} the current one, then enter it again.`,
 }));
+
+/** What a write refused for its token says when the token the page sent was not accepted (an older gateway gives
+ *  `remote_write` or `write_token_required` for a wrong token too). The value is never in it. */
+const FORGOTTEN = `The write token was not accepted and has been forgotten. ${TOKEN_HOW} it, then enter it again.`;
 
 /** What a refused write says in words of the page's own, from its reason; "" for no reason or one this page does not know,
  *  so the caller keeps its wording from before. */
-export const refusalReason = (e: unknown): string => REFUSALS.get(errorReason(e)) ?? "";
+export const refusalReason = (e: unknown): string => (e instanceof ApiError && e.tokenForgotten ? FORGOTTEN : REFUSALS.get(errorReason(e)) ?? "");
+
+/** Fired on window when a write is refused for want of the write token; `detail` is the words to show. */
+export const WRITE_TOKEN_EVENT = "ahto:write-token";
+
+/** Whether every change needs the write token and the page is not handed it: what the gateway says (`writes_need_token`),
+ *  or, for one that does not say, the guess that a gateway open to the network with no sign-in does. Public mode has
+ *  nothing a token could change. The one place that guess lives. */
+export const writesNeedToken = (info: Info): boolean => !info.public && (info.writes_need_token ?? (info.allow_remote && !info.local));
+
+/** After a refused call: when the page sent its token and the gateway refused it for the token, forget it; and tell the
+ *  shell to offer the entry. Returns `e` for `throw`. */
+function refusedWith(e: unknown, sent: boolean): unknown {
+  if (!(e instanceof ApiError) || !needsWriteToken(e)) return e;
+  if (sent) {
+    writeToken.clear();
+    e.tokenForgotten = true;
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(WRITE_TOKEN_EVENT, { detail: refusalReason(e) }));
+  return e;
+}
 
 /** The codes (and, with none, the statuses) of a failure a person can act on: the server's own line says what
  *  to change, as a write's refusal does (#1384). Every other failure of a read is the gateway's own trouble. */
@@ -214,6 +255,15 @@ export const SIGNIN_EVENT = "ahto:signin";
  *  the outage's one shared, capped, jittered wait (src/outage.ts) while the shell shows one "restarting" line; a write is never repeated.
  *  Only when the tries are spent does the caller see the failure, and its panel draw it. */
 async function send(path: string, init?: RequestInit): Promise<Response> {
+  // The write token goes in one place: the header of a call that is not a read, unless the caller set one.
+  let sent = false;
+  const token = isRead(init?.method) ? undefined : writeToken.get();
+  if (token && !new Headers(init?.headers).has(WRITE_HEADER)) {
+    const headers = new Headers(init?.headers);
+    headers.set(WRITE_HEADER, token);
+    init = { ...init, headers };
+    sent = true;
+  }
   // In an outage a new read waits for the shared tick rather than starting a schedule of its own.
   if (retryable(init?.method)) await waitOutTick(init?.signal ?? undefined);
   for (;;) {
@@ -244,7 +294,11 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
         continue;
       }
     } else gatewayUp();
-    return failOn(path, res);
+    try {
+      return await failOn(path, res);
+    } catch (e) {
+      throw refusedWith(e, sent);
+    }
   }
 }
 
@@ -606,7 +660,7 @@ export class StreamSocket {
     idleMs = 30_000,
     downMs = 30_000,
     now: () => number = Date.now,
-    token: () => string | undefined = () => (globalThis as { ahtoWriteToken?: string }).ahtoWriteToken,
+    token: () => string | undefined = () => writeToken.get() ?? (globalThis as { ahtoWriteToken?: string }).ahtoWriteToken,
   ) {
     this.token = token;
     this.make = make;
@@ -677,7 +731,7 @@ export class StreamSocket {
       this.calls.delete(f.id!);
       this.settle();
       if (f.type === "end") c.done();
-      else c.fail(problemError(f.error));
+      else c.fail(refusedWith(problemError(f.error), !!this.token()) as ApiError);
     }
   }
 
