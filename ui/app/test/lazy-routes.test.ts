@@ -3,6 +3,7 @@
 // bar's wordmark so the first paint is not a blank window. Reads the sources, as test/lake-read-on-demand.test.ts does.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createElement } from "react";
 import { prerender } from "react-dom/static";
@@ -56,4 +57,30 @@ test("a page whose code failed to load imports again on the next render, and ren
   const second = await html(); // what the boundary's "Try again" renders
   assert.equal(imports, 2, "the retry reused the rejected import");
   assert.match(second.text, /loaded/);
+});
+
+// The entry's static import graph from main.tsx (study 0073, follow-up 2026-12-14): `import()` is not followed, and a
+// type-only import or export is erased, so neither pulls a module into the entry chunk.
+function entryGraph(): Set<string> {
+  const seen = new Set<string>();
+  const walk = (f: string) => {
+    if (seen.has(f) || !/\.tsx?$/.test(f)) return;
+    seen.add(f);
+    const src = read(f).replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    for (const m of src.matchAll(/^(?:import|export)\s+(type\s+)?([^;]*?)\s*from\s*"(\.[^"]+)"/gms)) {
+      if (m[1]) continue; // `import type {…}` and `export type {…}` are erased
+      const named = m[2]!.match(/^\{([\s\S]*)\}$/);
+      if (named && named[1]!.split(",").every((n) => !n.trim() || n.trim().startsWith("type "))) continue; // every name is a type
+      walk(join(dirname(f), m[3]!).replaceAll("\\", "/"));
+    }
+  };
+  walk("main.tsx");
+  return seen;
+}
+
+test("the entry chunk does not statically import debug.ts, the security reads or the function client", () => {
+  const g = entryGraph();
+  assert.ok(g.has("app.tsx") && g.has("views/workbench.tsx") && g.has("views/code-file.tsx"), "the walk did not reach the shell");
+  for (const f of ["debug.ts", "security-source.ts", "security-data.ts", "functions.ts", "views/repo-probes.tsx", "views/code-probe.tsx"]) assert.ok(!g.has(f), `${f} is in the entry's static imports`);
+  for (const f of g) assert.doesNotMatch(f, /security_pb|function_pb|service_pb|debug_pb/, `${f} is generated code only a lazy page needs`);
 });
