@@ -9,6 +9,11 @@
 #   scripts/demo-server.sh root@<host>                  set up and (re)start
 #   DOMAIN=demo.example.org scripts/demo-server.sh root@<host>   Caddy gets a certificate for it
 #   scripts/demo-server.sh root@<host> --check --diff   show what would change, change nothing
+#   scripts/demo-server.sh root@<host> --tags ahto_config   only write /etc/ahto/ahto.yaml, restart ahto if it changed
+#
+# DOMAIN is required: the Caddyfile has a site block only for the domain, so a run without it
+# removes the host's certificate site (a dry run shows that as a diff). NO_DOMAIN=1 says the
+# host really has none (plain :80).
 #
 # Anything after the host goes to ansible-playbook (for example -e ahto_caddy_repo=true).
 # The host is an argument, never written in the repository.
@@ -18,6 +23,11 @@ target=${1:?usage: scripts/demo-server.sh <user@host> [ansible-playbook args]}
 shift
 command -v ansible-playbook >/dev/null || { echo "ansible-playbook is not installed (mise run deploy:ansible installs it)" >&2; exit 1; }
 cd "$(dirname "$0")/../deploy/ansible"
+
+if [[ -z ${DOMAIN:-} && -z ${NO_DOMAIN:-} ]]; then
+  echo "set DOMAIN=<the host's domain>, or NO_DOMAIN=1 if it has none: without a domain the Caddyfile loses its site block" >&2
+  exit 1
+fi
 
 host=${target#*@}
 user=root
