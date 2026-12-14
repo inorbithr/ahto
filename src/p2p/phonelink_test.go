@@ -1298,3 +1298,24 @@ func TestPhoneAnswerText(t *testing.T) {
 		t.Errorf("a plain deny: %q, %v", got, err)
 	}
 }
+
+func TestPhoneLanguage(t *testing.T) {
+	for in, want := range map[string]string{
+		"en": "en", "pt-BR": "pt-BR", "": "", "en_US": "", "h r": "", "hr\n": "", "é": "",
+		strings.Repeat("a", 35): strings.Repeat("a", 35), strings.Repeat("a", 36): "",
+	} {
+		if got := phoneLanguage(in); got != want {
+			t.Errorf("phoneLanguage(%q) = %q, want %q", in, got, want)
+		}
+	}
+	h := NewPhoneHub("n", "g")
+	c := &PhoneConn{}
+	h.SetLanguage(c, "hr")
+	if h.Language(c) != "hr" {
+		t.Fatal("a valid tag is kept")
+	}
+	h.SetLanguage(c, "bad tag")
+	if h.Language(c) != "" {
+		t.Fatal("an invalid tag becomes empty")
+	}
+}

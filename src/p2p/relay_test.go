@@ -862,9 +862,10 @@ func TestRelayPhoneProtocolCrossesCircuit(t *testing.T) {
 
 // No signing domain in the tree is a prefix of another: a signature under one cannot be
 // replayed as a signature over a message under another. The domains are read from the source
-// (every string constant named Domain...) plus the phone link's, which RFC 0052 names.
+// (every string constant named Domain... or ...Context, such as identity.SignContext) plus the phone link's, which RFC 0052 names.
+// DomainDigest has no length prefix, so this is what keeps it collision-free.
 func TestSigningDomainsArePrefixFree(t *testing.T) {
-	re := regexp.MustCompile(`(?m)^\s*(?:const\s+)?\w*[Dd]omain\w*\s*(?:string)?\s*=\s*"([^"]+)"`)
+	re := regexp.MustCompile(`(?m)^\s*(?:const\s+)?\w*(?:[Dd]omain|Context)\w*\s*(?:string)?\s*=\s*"([^"]+)"`)
 	doms := map[string]string{
 		"ahto-phone-answer-v1": "RFC 0052 answer", "ahto-phone-pair-v1": "RFC 0052 pair",
 	}
@@ -887,7 +888,7 @@ func TestSigningDomainsArePrefixFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ahto/p2p-pair/v1\n", "ahto/p2p-invite/v1\n", "ahto-ceremony-cred"} {
+	for _, want := range []string{"ahto/p2p-pair/v1\n", "ahto/p2p-invite/v1\n", "ahto-ceremony-cred", "ahto/signin/v2\n", domainApprove, domainRequest} {
 		if _, ok := doms[want]; !ok {
 			t.Fatalf("the scan missed %q", want)
 		}
