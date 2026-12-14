@@ -488,7 +488,7 @@ The maintainer approved this RFC on 2026-12-13 with these answers to the open de
 4. **Service:** off by default (the installer and Term offer it); port 8080 unless taken, then refuse and ask.
 5. **Architectures Term carries:** arm64 only; Intel Macs fetch online.
 6. **First install from Term:** the verified copy Term carries.
-7. **Names:** codesign identifier `hr.inorbit.ahto`, LaunchAgent label `dev.ahto.gateway`.
+7. **Names:** codesign identifier `hr.inorbit.ahto`, LaunchAgent label `dev.ahto.gateway`. **Amended by RFC 0055 (2026-12-13):** the label is `hr.inorbit.ahto.gateway` (and `hr.inorbit.ahto.gateway.dev`); PR 5 uses it.
 
 ## Open decisions for the maintainer (as asked)
 
@@ -556,3 +556,26 @@ Pending the maintainer's review. Nothing here is built.
 - 2026-12-13: revised after review: a signed statement with tag, channel and issued-at; one place
   for the first signature check; rollback verification; a revoked-key path; a release signature
   prefix; and the notes on service, PATH, version fields, folding scope and PR order.
+- 2026-12-13: PR 1 built (branch `feat/signed-release`): `ahto release sign` and a `sign` job in
+  `release.yml` (the `release` environment, the existing `AHTO_PUBLISH_KEY`, prefix
+  `ahto/release/v1`, one signer in `src/internal/sign` shared with the bundles); `ahto upgrade`
+  verifies prefix, key, revoked list, tag, channel, issued-at (floor = commit time of the build,
+  90-day window for the newest), sums hash, archive sum and the unpacked binary twice, keeps
+  `ahto.previous` with its statement, refuses a downgrade without `--allow-downgrade`, and adds
+  `--rollback`, `--verify-only`, `--verify-with <ahto>`; the leaked-key runbook is in
+  CREDENTIALS.md. Decided where the RFC was silent: a release without `RELEASE.txt` (v0.2.4 and
+  older) is refused with a message, `--force` does not bypass the signature; a build without a
+  compiled key cannot upgrade; `get.sh --verify-with` stays in PR 6. Benchmark in the PR body
+  (about +60 ms on a 50 MB archive, loopback). Not proven live: a real signed release.
+- 2026-12-13: PR 1 review round 2 (supervisor read of #1648). `ahto upgrade --rollback` is refused
+  beside `--verify-only`, `--check`, `--version`, `--from` and `--verify-with`; a build with a key
+  but no replay floor fails in `scripts/build.sh`, and a build that has none refuses a release
+  unless `--allow-downgrade` is given; the one revoked list (`src/internal/sign`, ids lower-cased
+  and checked as 16 hex characters) now applies to crawl bundles as well as releases, and the
+  leaked-key runbook says one thing (a leaked key is never trusted, even for one release; the
+  two-key overlap is for a planned change only); the old binary is kept before the last hash and
+  the move, and restored if the move fails; `sign.Verify` refuses a domain without a final
+  newline; the no-statement message no longer sends people to `get.sh`, which checks only the
+  checksum until PR 6; a throwaway-key rehearsal of the signing runs in `workflow_dispatch`.
+- 2026-12-13: PR 3 built (draft): `src/buildinfo` is the one place a binary's build data is read; `ahto version -o json` appends `channel`, `installed-by`, `build`, `signer`, `api-level` and `capabilities` after the old seven entries, and `GetInfo` fields 25 to 30 carry them (`buf breaking` passes). The range rule is in `docs/commands.md#ahto-version`. `capabilities` lists only what exists today (`upgrade`, `version-fields`); `service`, `upgrade-channels` and `path-install` are appended by their own PRs. Folded: `base.VCS`, the commit read in `base/update.go` and the cgo read in `cli/version.go` now come from `src/buildinfo`. The service label does not appear yet (PR 5 uses `hr.inorbit.ahto.gateway`, RFC 0055).
+- 2026-12-13: PR 3 review round 2 (supervisor read of #1655). `GetInfo` and `ahto version` read the filesystem once per process (`sync.OnceValue`; `GetInfo` 1.17 us before PR 3 and round 1: 33 us, now 1.32 us). Capabilities are what the running binary registers (`buildinfo.Declare` from package `cli`; the light build does not link it, so it no longer says `upgrade`; `mise run build:light` guards the link). The channel is read from the version string with `upgrade.IsRelease`, so `ahto upgrade` and `channel` cannot disagree, and `scripts/build.sh` no longer stamps it. Container detection adds Podman and Kubernetes and comes after the release check; Windows looks for `ahto.exe`; a dirty build says `-dirty`.

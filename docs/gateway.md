@@ -322,6 +322,8 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
   message never repeats the token that was sent. A client that sends wrong tokens too often is
   refused with `resource_exhausted` and when to retry (see below); a correct token is never limited.
 
+`GetInfo` also says which build answers: `channel`, `installed_by`, `build_origin`, `signer`, `api_level` and `capabilities` (the same values as `ahto version -o json`, with the range rule a client applies: [commands](commands.md#ahto-version)).
+
 `GetInfo.keeps_request_record` is true when the gateway keeps its idempotency record on disk (see "Idempotency keys"), so a client may send a keyed write again after a lost connection.
 
 `GetInfo.writes_need_token` is true when every change needs the write token: `protocol.allow_remote`

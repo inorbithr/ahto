@@ -5,7 +5,7 @@ title: Co-signed destructive actions
 status: proposed
 date: 2026-12-11
 public: false
-summary: "A destructive rpc on a members network runs only after k of n holders have each signed the exact operation with their own credential key (Ed25519, P-256 or ML-DSA-65, a passkey assertion on a phone), none of them the requester. Each signature is an entry on the membership log, so the log records who approved; the executor and every node's apply count distinct live holders' valid signatures against the threshold; use is recorded once in the log; expiry runs on log time (phase 2 step 1). The holder set and k are log state beside the guardian set. There is no group key, no distributed key generation, no resharing, and no share on any gateway or phone. This revision (owner decision 2026-12-12) replaces the threshold BLS design of 2026-12-11 with it; the spike src/p2p/threshold stays behind its tag, unused. The gate ships dark until an ordinary security read passes. No code of the gate until the owner approves the plan."
+summary: "A destructive rpc on a members network runs only after k of n holders have each signed the exact operation with their own credential key (Ed25519, P-256 or ML-DSA-65, a passkey or Face ID signature in the native phone app), none of them the requester. Each signature is an entry on the membership log, so the log records who approved; the executor and every node's apply count distinct live holders' valid signatures against the threshold; use is recorded once in the log; expiry runs on log time (phase 2 step 1). The holder set and k are log state beside the guardian set. There is no group key, no distributed key generation, no resharing, and no share on any gateway or phone. This revision (owner decision 2026-12-12) replaces the threshold BLS design of 2026-12-11 with it; the spike src/p2p/threshold stays behind its tag, unused. The gate ships dark until an ordinary security read passes. No code of the gate until the owner approves the plan."
 ---
 
 # Co-signed destructive actions
@@ -37,13 +37,13 @@ The repository records the questions, not the answers (the answers were given in
 
 | # | Question (short) | After 2026-12-12 |
 |---|---|---|
-| 1 | Where a share lives (gateway, workstation, phone app) | **Void**: there are no shares. The part that survives is the credential key's custody, answered by the keys that already exist (device key, passkey, offline key); a phone approves with a passkey assertion (step 5) |
+| 1 | Where a share lives (gateway, workstation, phone app) | **Void**: there are no shares. The part that survives is the credential key's custody, answered by the keys that already exist (device key, passkey, offline key); the phone app approves with its own credential key (step 5) |
 | 2 | The numbers: n 3 to 32, t > n/2, t + 1 distinct persons, one share per person, ceremony windows 24 h, approval expiry 24 h, caps 4 and 16 | **Stands in part.** Stand: n 3 to 32, k > n/2, at least k + 1 distinct persons, one holder key per person, approval expiry 24 h, caps 4 per requester and 16 in all. **Void:** ceremony windows (no ceremonies) and the robustness restatement (n-t-1) |
 | 3 | Require the log record of partials in addition to the group signature | **Void**: there is no group signature; the log entries are the approval |
 | 4 | Which code is the base (licensed implementation or kyber) | **Void**: no threshold code is used; the existing `VerifyKey` and `VerifyDomain` are the only verifiers |
 | 5 | Who arranges the independent review; ship dark until its report | **Changed**: the review is an ordinary security read (not a cryptographer's review); the gate still ships dark until it passes |
 | 6 | Which key encrypts DKG deals | **Void**: no deals |
-| 7 | May a passkey assertion approve class W rpcs | **Stands**: recommendation unchanged, class D by passkey, class W by the CLI or an offline key (a passkey is blind signing of the summary hash) |
+| 7 | May a passkey assertion approve class W rpcs | **Answered 2026-12-13**: a passkey or Face ID approval is made only in a native client that rebuilds the text itself (the ahto mobile app, Term on the Mac), never from the web page a gateway serves. In the native app it may approve class D and class W alike, because the app shows the text it built from the bytes it signs; the CLI and an offline key stay as they are. See "Decision, 2026-12-13" at the end |
 | 8 | Break-glass by one admin after a time lock | **Stands** (recommendation: not in phase 1) |
 | 9 | Guardian-path delay for replacing the holder set (and the group key) | **Stands for the holder set** (48 h default, 24 h minimum, holder veto); "and the group key" is void |
 | 10 | `storage gc` and the other CLI-only commands | **Stands** |
@@ -194,9 +194,9 @@ Anyone who can read the log sees who approved. That is the accountability the ow
 
 ### Keys: custody and the phone
 
-There is no share. A holder uses the credential key it already has: a device key on a workstation or gateway (the node's key store, unchanged), an offline key (`--print` and `--signature`, as guardians do), or a passkey on the phone.
+There is no share. A holder uses the credential key it already has: a device key on a workstation or gateway (the node's key store, unchanged), an offline key (`--print` and `--signature`, as guardians do), or the credential key of the native phone app (a passkey released by Face ID). A holder never approves from the web page a gateway serves (Decision, 2026-12-13).
 
-- **Phone, plainly.** The phone is the web app signed in with a passkey (RFC 0047, "Phone sign-in"). The approval signature is a WebAuthn assertion over an approval challenge (step 5). A passkey has no trusted display: the page that shows the text is served by a gateway that may be the compromised one, so a passkey approval is blind signing of the summary hash. The CLI or an offline key rebuilds the text itself. Whether a passkey may approve class W is question 7.
+- **Phone, plainly.** The approving phone client is the ahto mobile app, a native client, not the web app. It rebuilds the plain-language text itself from the exact payload bytes it is about to sign, shows that text, and signs after Face ID or the device passcode. A web page cannot do this safely: the page is served by a gateway that may be the compromised one, so it could show one text while the passkey signs another (blind signing of the summary hash). So the page never approves (Decision, 2026-12-13). A native client, the CLI, Term on the Mac and an offline key all rebuild the text from the signed bytes; that is the property that makes the approval mean what the holder read.
 - **A lost or stolen key.** Its credential is revoked in the log at once, which stops its approvals counting from that snapshot, including approvals it already gave to an open request (counted live at use). The holder set is changed without it by a `KindHolders` request completed by k other holders. A person who loses every key is a guardian-path matter.
 - **Loss of more than n - k holders.** Fewer than k live holders are left, so no approval can complete. The guardians replace the set after their delay. This is the cost of any k-of-n scheme and is the reason the guardians outrank the holders.
 
@@ -234,8 +234,8 @@ On a node with identity on (a log), **`allow_remote` or a non-loopback `listen` 
 
 - **Proto:** `needs_cosign` option; `QuorumRequest.Kind = KIND_ACTION`; fields `method`, `request_digest`, `summary`, `target` on `QuorumRequest` (output) and the approvers who signed; `approval_id` on the marked requests as an optional header or field set by the SDK; `GetHolders`. The holder entries are log entries written through `SignQuorumRequest`, not a parallel approve rpc. REST under `/v1/identity/holders` and `/v1/identity/approvals`. The generated SDKs follow `mise run proto:sdk`; this RFC changes no SDK by hand.
 - **CLI:** `ahto approvals list`, `show <id>` (method, the request in plain words, the digest, which holders approved), `sign <id>` (reuses `p2pGuardianSign`, `cli/p2p_guardian.go:277`; rebuilds the summary from the payload and signs with the holder's credential key; `--print` and `--signature` for offline keys), `cancel <id>`; a marked command prints "needs 2 of 3 holders: id ..." and with `--wait` runs when complete. `ahto p2p holders list|set|propose` (`set` is the guardian or CA path that writes the first set, the command the listen refusal names).
-- **UI:** an Approvals page, built in the UI task, not by hand here; the design is the owner's to review first.
-- **Phone:** step 5.
+- **UI:** an Approvals page, built in the UI task, not by hand here; the design is the owner's to review first. It lists, shows and may cancel; it has no approve control and calls no approving rpc (Decision, 2026-12-13).
+- **Phone:** step 5, the native ahto mobile app. Term on the Mac approves the same way.
 - **SDK, MCP:** the idempotency interceptor of RFC 0049 carries the `approval_id`; an agent over MCP gets `needs_cosign` as the error reason and the request id, and may never sign (a run credential is not a holder credential).
 
 ### Sequence
@@ -287,7 +287,7 @@ So the dropped design cost 2.3 ms per partial against 27.5 µs (Ed25519, 84 time
 | Ed25519 | 33 + 64 | 68 + 34 + 35 + 66 + 97 = 300 bytes | no |
 | P-256 | 66 + 64 | 68 + 34 + 68 + 66 + 97 = 333 bytes | no |
 | ML-DSA-65 | 1953 + 3309 | 68 + 34 + 1955 + 3311 + 97 = 5465 bytes | yes: needs the wide-entry reader that `mldsaReader` already gates (`logv2.go:146`) |
-| Passkey (ES256 assertion) | about 37 B authenticator data, about 130 B client data, up to 72 B signature, plus the 66-byte key | about 510 bytes (estimate, not measured) | no |
+| Native phone app key (ES256, assertion-shaped) | about 37 B authenticator data, about 130 B client data, up to 72 B signature, plus the 66-byte key | about 510 bytes (estimate, not measured) | no |
 
 Carrying the key by index in the set instead of by value would cut 33, 66 and 1953 bytes; the first build copies `KindQuorumSign` (key by value) and step 2 measures whether the saving is worth the shape change.
 
@@ -301,7 +301,7 @@ Carrying the key by index in the set instead of by value would cut 33, 66 and 19
 | 2 | `state.apply` (three new kinds), `append`, load and restore | `BenchmarkParseVerifyV2`, `BenchmarkParseVerifyMLDSA`, `BenchmarkAppendV2_100k`, `BenchmarkEncodeV2_100k`, `BenchmarkLoadV2_10k`, `BenchmarkLoadV2_100k`, `BenchmarkRestoreV2_10k`, `BenchmarkRestoreV2_100k`: must not move on logs with no approval entries (the new cases cost a table lookup for other kinds) | `BenchmarkApplyApproveV2` per key type (Ed25519, P-256, ML-DSA-65): ns/op, B/op, allocs/op and approvals per second for a request plus k approvals; and a 100k log with 1% approval traffic for the load numbers |
 | 3 | `authorize` (every call) | `BenchmarkAuthorize` (`src/identity/authorize_test.go:431`), `BenchmarkAuthorizeV2` and `BenchmarkAuthorizeV2_100k` (about 21 ns, 0 allocs today): must stay within noise and at 0 allocs; the marked bit is read once and checked first | the cost of a marked call without an approval (the `needs_cosign` refusal), reported once |
 | 4 | start and settings only | none; no hot path | none |
-| 5 | the passkey assertion verify in `apply` | `BenchmarkParseVerifyV2` as the unit of comparison | `BenchmarkVerifyApprovalAssertionV2` (one P-256 verify plus the SHA-256 of client data) |
+| 5 | the phone-app assertion verify in `apply` | `BenchmarkParseVerifyV2` as the unit of comparison | `BenchmarkVerifyApprovalAssertionV2` (one P-256 verify plus the SHA-256 of client data) |
 | 6 | none | none | none |
 
 **Hot paths and copies (owner rule of 2026-12-12).** The hot paths are `state.apply` and `LogV2.append` (every entry) and `authorize` (every call). The three new kinds add switch cases that are not reached by other kinds; the gate runs after the cheap checks (the grant, then one bit test of the method). No new lock, wall-clock read or allocation is added to them: `apply` reads the log time already in the entry, not the clock. The payload digest is hashed once when the request opens and stored in the request's state, so k approvals do not hash it k times; signatures are checked over that digest, not re-built. Fields are slices of the entry bytes (`ParseV2` copies nothing). The one copy left on the path: the holder's key (33 bytes for Ed25519) is copied into the request's approver list, as `Quorum.Signers` does, because snapshots outlive the entry buffer. Verified approvals are not verified again at use.
@@ -325,7 +325,7 @@ No group signature that a verifier outside the log can check alone; approvers ar
 |---|---|---|---|
 | **No group signature** | A verifier outside the log cannot check one object | ahto has none today (Study 0071 4.3); the log is the record | A future external verifier needs the log or a new scheme |
 | **Approvers are visible** | Anyone who reads the log sees who approved | Read access to the log is already a members-network matter; accountability is the aim | Privacy of who approved is given up |
-| **Holders sign blind** | A passkey has no trusted display; a lying gateway page can show another text | Summary hash in the payload; the CLI and offline signers rebuild the text; passkey only for class D (question 7) | A holder who signs without reading |
+| **Holders sign blind** | A passkey has no trusted display; a lying gateway page can show another text | Summary hash in the payload; approvals are made only by clients that rebuild the text from the signed bytes (the CLI, an offline key, Term, the native phone app); no approval from the web page (Decision, 2026-12-13) | A holder who signs without reading |
 | **A holder key is stolen** | One key approves | Distinct persons, k >= 2, requester excluded; credential revoked in the log at once, which stops its approvals counting, including earlier ones on open requests | A request the attacker opens and a second compromised holder completes |
 | **Holders lost or unreachable** | Fewer than k live holders: no approval can complete | Guardian path replaces the set after its delay; the rehearsal exercises it | No break-glass in phase 1 (question 8) |
 | **The log carries more** | k + 2 entries per approval | Entries are small (300 bytes for Ed25519); approvals leave the state at expiry; benchmarks in each step | ML-DSA-65 holders cost 5.4 KB per approval |
@@ -366,7 +366,7 @@ Rewritten 2026-12-12. Rows that applied only to the group key, ceremonies or sha
 1. **Phase 1, the spike (done 2026-12-11, void as a base).** The threshold BLS spike `src/p2p/threshold` ran; its results are below under "Phase 1 results" and are void as the base after 2026-12-12. The spike stays behind its tag, unused (question N1).
 2. **Phase 2, the gate.** Six steps (below), each one PR with its own tests, benchmarks and security read, the spec first (RFC 0036): `GuardianQuorum.tla` gains `ActionApproval` as a new kind with its own invariants (`NoQuorumOutlivesSet`, `GuardianQuorum.tla:281`, is false by design for it): `ActionNeedsKDistinctPersons`, `NoSelfApproval`, `ApprovalUsedOnce` (including after local state is lost), `OldSetApprovalDoesNotCount`, `RevokedHolderDoesNotCount`, `OnlyGuardiansOrHoldersChangeSet`, `GuardianPathDelayed`, `OldNodeBlocked`, with cfgs for the replay after a lake wipe, the downgrade, a set with fewer than k + 1 persons and a request flood (`Grants.oldnode.cfg` is the model for the old node). The `HolderCeremony.tla` model of the BLS design is not written (void). TLC checks the protocol, not the cryptography.
 3. **Phase 3, before the gate may be switched on:** the ordinary security read attached, the guardians' set-replacement rehearsal, the owner's go.
-4. **Later:** a native phone approval, push notification of a pending approval, and, only if a verifier outside the log appears, a scheme that gives one signature (the request, the payload and single use stay; only the check changes).
+4. **Later (the native phone app approval is step 5):** push notification of a pending approval, and, only if a verifier outside the log appears, a scheme that gives one signature (the request, the payload and single use stay; only the check changes).
 
 ## Phase 1 results (2026-12-11)
 
@@ -536,9 +536,9 @@ As planned, unchanged in substance. Add `bool needs_cosign = 51003` to `ahto.opt
 
 As planned. The first holder set is written by the CA key or by k guardians through the existing quorum (`CheckGuardians`' rule read over persons), as a `KindHolders` entry; enabling writes `KindMinReader` at the cosign reader first, and the entry is refused while a voter has not applied it (open question 11 decides how a non-voter's version is known: the reader version in the peer hello). `allow_remote` or a non-loopback `listen` without a holder set is refused at start (`protocol/config.go:294`) and in `UpdateSettings`, from the new reader on, naming `ahto p2p holders set` (open question 12). The guardian path replaces a lost set after its delay and voids open requests at the moment it takes effect. **Files:** `src/p2p/quorum.go`, `src/p2p/service.go`, `src/protocol/config.go`, `src/settings/settings.go`, `cli/p2p_guardian.go` (the `holders` commands reuse `p2pGuardianSign`), the policy service. **Tests:** enabling by CA and by k guardians; one admin session cannot enable; an old node blocked (the `Grants.oldnode.cfg` pattern as a Go test and in step 2's spec); the listen refusal with and without a set; a lost set replaced by the guardians. **Benchmarks:** none, no hot path. **Security read:** who may write the first set, the delayed fallback, the min-reader fence against a node that cannot parse the kinds. **Off:** still dark: the gate evaluates only on a network whose log holds the first set, and that entry is refused until step 6 attaches its read (open question 5).
 
-### Step 5, phone approval: a WebAuthn assertion over the approval challenge
+### Step 5, native phone approval: the ahto mobile app signs the approval challenge
 
-There is no share to store, so nothing is sealed on a gateway or a phone. The phone is the web app with a passkey (RFC 0047): its approval signature is a WebAuthn assertion over an **approval challenge**, the SHA-256 of the payload (which contains the plain-language summary hash, so the person's device asserts exactly what the CLI would have shown) with a purpose distinct from sign-in so a sign-in assertion cannot be replayed as an approval and the reverse. The assertion rides in `KindApprove` F2 (packed authenticator data, client data and signature, about 240 bytes; `Arg` 1 marks a passkey), the key being the passkey credential's P-256 key already in the log.
+There is no share to store, so nothing is sealed on a gateway or a phone. The approving phone client is the ahto mobile app, a native client (not the web app, see "Decision, 2026-12-13"). It fetches the request, rebuilds the plain-language text itself from the exact payload bytes (the summary hash in the payload is checked against the text it built), shows it, and after Face ID signs an **approval challenge**, the SHA-256 of the payload with a purpose distinct from sign-in so a sign-in assertion cannot be replayed as an approval and the reverse. The signing key is a credential key of the person already in the log (a passkey P-256 key, private half in the phone's secure hardware). The signature rides in `KindApprove` F2 (packed authenticator data, client data and signature, about 240 bytes; `Arg` 1 marks it). Whether the platform lets the app produce a WebAuthn-shaped assertion for the gateway's relying party, or the app signs the challenge as a plain P-256 signature checked with `VerifyDomain`, is a build detail of this step; both are checked by the one function below. The signing call is `SignQuorumRequest` with the request id and nothing else: the app's own session calls it, no web page does.
 
 **Reuse, no second verifier.** The existing assertion code of `src/identity/webauthn.go` (`parseAuthData` `:80`, `clientData` `:198`, `signed` `:240`, `Service.assert` `:267`) is the model and the source of the checks; step 5 factors its pure part (signature over authenticator data plus the hash of client data, with the key through `VerifyKey` for P-256, the challenge, the type, the user-presence and user-verification flags) into one function that both `Service.assert` and `apply` call, so there is one assertion check. **The constraint (question N4):** `apply` has no session and must replay identically on every node, so it may not read settings, the sign counter (`Service.counted`, `:324`) or the clock. The relying-party id, origin and sign counter are checked by the gateway that accepts the assertion, before it writes the entry; `apply` re-checks what the log can replay. A gateway that lies about those checks is a stated limit: the authenticator itself scopes a passkey to its relying party, so the assertion cannot have been produced for another site, and the challenge binds the purpose and payload. **Files:** `src/identity/webauthn.go` (the factored function and the approval challenge format beside `:201-208`), `src/p2p` (`KindApprove` with `Arg` 1), `cli/p2p_guardian.go` (`ahto approvals sign`). No `ui/` change: the Approvals page is a separate UI task the owner reviews first. **Tests:** the approval assertion cannot pass as a sign-in and the reverse, a wrong challenge, a wrong type, user-verification missing, a flipped bit in each field, the P-256 key tag, replay equality of an assertion entry over three replicas. **Benchmarks:** the step-5 row (`BenchmarkVerifyApprovalAssertionV2` next to `BenchmarkParseVerifyV2`). **Security read:** the challenge domain separation, what `apply` can and cannot check, the gateway-side checks. **Off:** dark.
 
@@ -562,7 +562,7 @@ An ordinary security read of steps 2 to 5 (an independent reader on the diffs, a
 | 2 | approval kinds in `apply` | `KindAction`, `KindApprove`, `KindApprovalUsed`, `KindHolders`, reader 9, `VerifyVersion` 6, one `VerifyDomain` helper, the guardian checks folded onto it, spec | off |
 | 3 | the gate | `needs_cosign`, `TestCosignMarked`, authorize and gateway-local flow | dark switch |
 | 4 | enabling | first set, listen refusal, fence | dark |
-| 5 | phone | WebAuthn assertion over the approval challenge, one assertion check | dark |
+| 5 | native clients | the ahto mobile app (Face ID) and Term on the Mac (Touch ID) sign the approval challenge, one assertion check; no web approve path; the co-sign calls on every API (2026-12-14) | dark |
 | 6 | ordinary security read | the read, rehearsal, owner's go | ships dark until it passes |
 
 ## Phase 2 step 1: built (2026-12-12)
@@ -596,7 +596,7 @@ The list is at the top of this document, after the decision of 2026-12-12.
 ## Not proven
 
 - Nothing of the k-of-n design ran. The apply rules, the sizes of the entries and the per-approval costs are from the code and from the existing numbers; the P-256 verify time (37.6 µs) is from a scratch run of 2026-12-12 on one Mac, not committed; the passkey entry size is an estimate; the ML-DSA-65 and P-256 entry sizes are computed from `ParseV2`'s layout, not from a built entry.
-- That a `KindApprove` entry for a passkey assertion can be checked deterministically in `apply` is expected from the shape of the assertion, not tried (question N4).
+- That a `KindApprove` entry for the native app's assertion-shaped signature can be checked deterministically in `apply` is expected from the shape of the assertion, not tried (question N4).
 - That a key-hash holder set of 32 hashes fits one field is arithmetic (32 x 32 = 1024 = `maxFieldV2`), not tried.
 - That `KindApprove` and `KindHolders` may be authored offline (in `OfflineKinds`, `snapshot.go:1146`, as `KindQuorumSign` is) is not checked.
 - That a gateway's log writer can be reached for the used entry from every node is not checked (`s.Writer`).
@@ -609,3 +609,173 @@ The list is at the top of this document, after the decision of 2026-12-12.
 ## Reuse and duplicates
 
 Reuses: `Quorum`, `Payload`/`ParseQuorum` style, `signQuorum`, `cancelQuorum`, `Guardian.SignQuorum`, `SignQuorumRequest`, `p2pGuardianSign`, `CheckGuardians`' majority rule (one shared count function), `VerifyKey` and `VerifyDomain` (the only signature check), `KindCredential` and `Snapshot.Credential`, `KindQuorumSign`'s field-carried-signature pattern, `KindMinReader`, the `needs` and `long_lived` option pattern, `TestLongLivedStreamsMarked`, the RFC 0049 request record, `Grants.oldnode.cfg`, the assertion code of `webauthn.go`. Duplicates found (Study 0071 section 6, re-read 2026-12-12 on origin/main 0fd81a5e): the three guardian signature checks (`quorum.go:420`, `quorum.go:561`, `identity/guardians.go:488`) are folded onto `VerifyKey` in step 2; `epoch.go:101` is a fourth, a bitmap form, listed as a follow-up; `Quorum.complete` (`quorum.go:460`) and `VerifyCert` count a threshold two ways; the passkey assertion check would be a second copy if `apply` had its own, so step 5 factors one. The new approval kind adds no signature check of its own.
+
+## 2026-12-12: a passkey step-up for dangerous writes by one admin (C2, Proposed)
+
+Status: Proposed, 2026-12-12. Design only: no code, no proto change, no log change. Study 0090
+holds the evidence.
+
+### Asked
+
+Three writes can end a network's safety if one admin session is stolen or one agent holds the
+node key: grant admin, remove a person, change the network policy. Today they need
+`NEED_ADMIN` and nothing more; only `AddCredential` checks that the sign-in is recent. Wanted:
+a Touch ID or passkey tap for these, bound to the exact action.
+
+### How it relates to the steps above
+
+This is one holder's proof of presence on that holder's own call. It is not the k-of-n
+approval of this RFC, which needs other holders and a log entry. It reuses step 5's work and
+adds nothing to the log.
+
+| Piece | State on 2026-12-12 |
+|---|---|
+| Passkey assertion check for sign-in | built: `Service.assert` (`src/identity/webauthn.go:267`) with `clientData` (`:198`), `parseAuthData` and `ad.check` (user presence and user verification both required, `:185-187`), `signed` (`:240`), the signature counter (`Service.counted`) |
+| The pure part of that check factored out for `apply` | missing (step 5): signature over authenticator data plus the hash of client data, with the key through `VerifyKey`, challenge, type and flags, in one function that `assert` and `apply` both call |
+| A challenge that names an action | missing: today the challenge is the sign-in nonce itself, so an assertion proves presence for a sign-in and nothing more |
+| A freshness check | built for `AddCredential` only (`invites.go:234`, five minutes) |
+
+This change is not an approval of a co-signed action and does not make the web page an approving client: the web page never signs a `KindApprove` (Decision, 2026-12-13, at the end). Step 5 and this change share the factored function; whichever builds first creates it, the
+other calls it. The action challenge below is a second format beside step 5's approval
+challenge, with its own purpose string, so none of the three can pass as another.
+
+### Which rpcs
+
+Read from `proto/ahto/identity/v1/identity.proto` (the `needs` option on each).
+
+| Rpc | Step-up when | Why |
+|---|---|---|
+| `GrantRole` (`:198`, `NEED_ADMIN`) | the grants named include `network.admin` (the `role` or `grants` field) | grants admin |
+| `CreateInvite` (`:167`, `NEED_ADMIN`) | the invite carries `network.admin` | the same grant through the front door |
+| `Revoke` (`:226`, `NEED_ADMIN`) | the target is `person_id` | removes a person (credential, workload and invite targets stay as they are) |
+| `SetNetworkPolicy` (`:244`, `NEED_ADMIN`) | always | changes policy |
+
+A new proto option on the rpc, `(ahto.options.v1.step_up)`, beside `needs`, marks the rpc;
+a small predicate per rpc decides whether this request is dangerous. The authorize hook reads
+the option, as RFC 0047 does for `needs`, and a test fails for an rpc that is not listed on
+purpose. Not included: `RevokeRole`, `RekeyCA`, the guardian calls, `UpdateSettings` (the
+approvals of this RFC or a later change cover them).
+
+### The calls and the challenge
+
+Three calls, so a client never has to marshal the request the way the server does.
+
+1. `PrepareStepUp(method, request)`: `NEED_SESSION`. The gateway checks the caller could make
+   that call, computes the digest, stores it with the person and a fresh nonce, and returns
+   `challenge` (32 bytes), `summary` (plain words: "Give admin to Alex"), `expires_at` (2 minutes).
+2. `ConfirmStepUp(assertion)`: `NEED_SESSION`, own origin and cookie session (the rules of
+   #1588 and #1590), same person as the prepare. The assertion is a WebAuthn assertion whose
+   client data challenge is `challenge`. The gateway looks the entry up by that challenge,
+   runs the factored check (type `webauthn.get`, the origin, the relying party, user presence
+   and verification, the signature against a live passkey of that person, the counter) and marks the entry confirmed.
+3. The dangerous call itself, with `step_up { challenge }` added to its request. The gateway
+   recomputes the digest from the request it received (deterministic marshal, `step_up`
+   cleared), requires a confirmed, unexpired entry of the same person, method and digest, and
+   spends it. A second use, another person, another method or any changed argument is refused.
+
+`challenge` = `SHA-256("ahto/stepup/v1\n" + network fingerprint + "\n" + full method name + "\n"
++ person id + "\n" + lowercase hex of the request digest + "\n" + lowercase hex of the nonce)`.
+The digest is `SHA-256` of the deterministic marshal of the request without `step_up`. The nonce
+is a spent-once value of the existing challenge store (`challenged`), so a challenge never
+repeats. The sign-in challenge is the raw nonce and the approval challenge of step 5 is a
+digest with another purpose string, so a step-up assertion cannot sign in and the reverse.
+The session is not part of the digest on purpose: the person is, so an assertion made in a
+browser can serve a call made by the terminal app (below).
+
+A passkey has no trusted display, so the tap is blind to a page that lies about `summary`
+(RFC 0050 states the same limit for approvals). The digest still binds the action: the page
+cannot get a tap for one request and use it for another.
+
+### A client with no passkey
+
+The call is refused `permission_denied` with the ErrorInfo reason `step_up_required` and
+metadata `method`, and `passkey` set to `none` (the person has no live passkey) or `available`.
+This covers a person with only a device key, an agent credential, and the node-key owner
+session that `ahto mcp-headers` signs in (which is the point: a process that reads the key
+file cannot tap). Where the network has no passkey policy, or the setting
+`step_up` is `off`, the rpcs behave as today. The setting is `off` by default for a network
+that exists and the owner turns it on; a new network may default to `on` (open question 1).
+The first admin cannot lock out the network by turning it on without a passkey: the setting
+change is itself a step-up call and so refused for a person with no passkey.
+
+### How the terminal app triggers it
+
+A native app cannot run WebAuthn for the gateway's relying party id (a loopback host name, or
+the gateway's host) without a web view on that origin: the platform asks for an associated
+domain the gateway does not own. What is possible:
+
+- **Relay through the browser page (proposed).** The app calls `PrepareStepUp` with its own
+  session, prints the summary and opens or shows the gateway's page `/step-up` for that
+  `challenge`; the owner, signed in there, taps; the page calls `ConfirmStepUp`; the app polls
+  the entry's state (`GetStepUp(challenge)`, own person) and then makes the call with
+  `step_up { challenge }`. The same three calls serve the browser's own writes, which call
+  prepare and confirm themselves.
+- **A web view of the gateway's page inside the app.** Possible, with the same page; it costs
+  an embedded browser and is not needed.
+- **Platform keys in the app** (a Secure Enclave key as a device key) prove the key, not a
+  tap, and a WebAuthn assertion is not what they sign; they are not a step-up here.
+
+The page for `/step-up` is a UI-lane task; the backend is ahto.
+
+### Journal
+
+Ids and hashes only. `step_up.confirm` (actor person and credential of the confirming
+session, target the method name and the first 8 bytes of the digest, hex), `step_up.use`
+(written with the action, same target), `step_up.expire` (node scope). A refusal is the existing
+`call.denied` with its reason. The action's own entry (`role.grant`, `person.revoke`,
+`policy.set`) is unchanged and its time sits beside `step_up.use`. No summary text, no
+assertion, no credential id of the passkey beyond the actor.
+
+### Tests (for the build)
+
+A step-up assertion fails as a sign-in and a sign-in fails as a step-up; a changed argument,
+another person, a used or expired entry and a foreign origin are each refused; a person with no
+passkey gets `step_up_required` with `passkey: none`; the node-key session is refused; the
+counter moves; with `step_up` off the four rpcs behave as before.
+
+### Open questions
+
+1. Default of `step_up` for a new network: `on` (recommended) or `off`.
+2. Add `RevokeRole` of admin and `RekeyCA` to the list now, or leave them to the approvals of this RFC?
+3. A person with only a device key and no passkey: refuse (proposed) or allow a fresh sign-in within 5 minutes as the weaker step-up?
+
+## Decision, 2026-12-13: no approval from the web page
+
+Approving a co-signed action from the web page (the UI a gateway serves) is not done and not supported.
+
+**Reason.** The page is served by the gateway. A compromised gateway can show one text and have the passkey sign another: the passkey has no trusted display, so the approval is blind signing of the summary hash (see "Keys: custody and the phone" and finding 11). Approving is only meaningful where the client rebuilds the text itself from the exact bytes being signed.
+
+**The three points.**
+
+1. **Where approvals happen.** Only in native clients that rebuild the text from the signed bytes: the ahto mobile app (passkey, Face ID) and Term on the Mac, plus the CLI (`ahto approvals sign`) and the offline key (`--print`, `--signature`), as before. Step 5 is the native phone app; no step approves from a page. The Approvals page lists, shows and may cancel; it has no approve control.
+2. **Question 7 is answered** (2026-12-13): a passkey or Face ID approval is allowed only in such a native client; the web page may not approve, for class D or class W.
+3. **How the rule is enforced, and what is not claimed.** The server cannot tell a native client's `KindApprove` from another client's: both are a valid signature by a live holder key over the payload, and `apply` checks that, not which program produced it. So refusing approve entries by origin is **not** claimed and not possible. The rule rests on two things: the product ships no web approve path (no button, no page call, no UI code that signs), and the gateway refuses the approving calls when they are made with a web UI session, that is a cookie session issued by the gateway's own page. The calls covered are `SignQuorumRequest` when it carries an approval for an action request (the one signing call of the surface, which writes `KindApprove`), its REST form under `/v1/identity/approvals`, and the same call reached through any other surface (gRPC, JSON-RPC, GraphQL, WebSocket, MCP) with a cookie session. A native client calls with its own credential session or signs offline and submits the entry. A person who lifts a cookie out of the page and replays it is refused the same way, and one who signs with a key outside the page is the CLI or an offline key, which is allowed. What this does not stop: a gateway that is itself compromised can still write entries or ignore its own refusal on that node, but it cannot produce a holder's signature, and holders only sign in clients that show the true text.
+
+**Built later, not here.** The refusal of approving calls under a web UI session, with a test per call above (a cookie session is refused with `permission_denied`, a credential session and an offline entry pass), belongs to step 3 or step 5. This change is design only.
+
+## Decision, 2026-12-14: co-signing on the Mac and the phone, and through every API
+
+**Two native clients.** Co-signing is supported in Term on the Mac (Touch ID) and in the ahto mobile app (Face ID). The holder key stays in the device's secure chip (Secure Enclave) and is released only by Touch ID or Face ID after a person's click. A Mac reuses Term's Secure Enclave person key with domain separation, so there is one enrolment per device. This extends "Decision, 2026-12-13: no approval from the web page"; the web page still does not approve.
+
+**Every surface carries the calls.** MCP, REST and gRPC, and the other surfaces the gateway serves, carry every co-sign call. The names are proposed for the build step:
+
+| Call | Purpose |
+|---|---|
+| `RequestCoSign` | open a request for a marked action |
+| `ListCoSigns` | list requests (a filter `holder = me` shows those the caller can sign) |
+| `GetCoSign` | one request: canonical payload bytes (base64), `summary_hash`, `k`, `n`, holders, signatures (signer and time), requester, created and expires |
+| `WatchCoSigns` | a stream of changes, like `WatchJoinRequests` |
+| `CancelCoSign` | cancel; the requester or an admin |
+| `SubmitCoSignature` | submit a holder's signature; the gateway checks that the signer is a current holder, is not the requester, and that the bytes match the request. The gateway never signs |
+
+**Agents.** An agent may request, list and show. It never produces a holder signature: the key is released only by a person's Touch ID or Face ID.
+
+**Signed bytes and rendering.** The signed bytes start with a fixed domain prefix (for example `ahto-cosign-v1`), and each marked rpc has a typed, versioned schema. A client renders the text itself from the bytes it signs, as in step 5; the gateway's text is never what is signed.
+
+**One person counts once.** A person who holds both a Mac key and a phone key counts as one approval. The RFC already counts distinct persons: see "The request kind and the approval kind" and "The holder set and the threshold, as log state".
+
+**Open for the build step.**
+
+- The expiry length of a request.
+- A `DeclineCoSign` call (a holder says no, so the requester sees it sooner than at expiry).
+- Showing the requester's agent identity beside the person (recommended: yes).

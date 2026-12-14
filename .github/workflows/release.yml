@@ -294,13 +294,117 @@ jobs:
       web-app: true
       version: ${{ needs.tag.outputs.tag }}
 
+  # The signed release statement (RFC 0054): RELEASE.txt (tag, channel, issued-at, the hash of
+  # SHA256SUMS, the hash of each unpacked binary) and RELEASE.txt.sig, signed under the prefix
+  # ahto/release/v1 by `ahto release sign` with AHTO_PUBLISH_KEY, the key that signs the crawl
+  # bundles (the same signing code, a different prefix). It runs in the `release` environment, on a tag, and
+  # only reads the key. A tag that cannot be signed fails here, before any release exists: a release
+  # without a statement is one `ahto upgrade` refuses. publish checks that the SHA256SUMS it
+  # writes is byte for byte the one signed here.
+  sign:
+    name: sign the release statement
+    needs: [build, build-windows]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ahto-*
+          path: dist
+          merge-multiple: true
+      - env:
+          TAG: ${{ github.ref_name }}
+          PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          scripts/decode-publish-key.sh "$work/publisher.key"
+          unset PUBLISH_KEY
+          export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"
+          . scripts/assets.txt
+          cp scripts/get.sh scripts/get.ps1 dist/
+          scripts/release-sums.sh dist skip # the full SHA256SUMS only; the statement covers that file
+          bin="dist/$asset_prefix-linux-amd64"
+          chmod +x "$bin"
+          "$bin" release sign --dir dist --tag "$TAG"
+          mkdir statement
+          cp "dist/$sums_name" dist/RELEASE.txt dist/RELEASE.txt.sig statement/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-statement # not ahto-*: no other job's pattern picks it up
+          path: statement/*
+          if-no-files-found: error
+
+  # The rehearsal of the signing (RFC 0054), by hand only: the `sign` job needs the real key and
+  # runs on a tag, so a bad secret would show only after the tag is spent. This job runs the
+  # same steps (decode-publish-key.sh, `ahto release sign`, the sums comparison publish makes)
+  # with a throwaway key it makes itself, then checks the result with `ahto upgrade
+  # --verify-only --from` of a test build that trusts that key alone. It has no environment and
+  # reads no secret: the real key is reachable only by the `sign` job on a pushed tag.
+  rehearse-sign:
+    name: rehearse the signing (throwaway key)
+    needs: [build, build-windows]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the test build's replay floor is its commit time
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ahto-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          . scripts/assets.txt
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          bin="dist/$asset_prefix-linux-amd64"
+          chmod +x "$bin"
+          # A throwaway key, made here; its public half is the only key the test build trusts.
+          pub="$(AHTO_PUBLISH_KEY_FILE="$work/throwaway.key" "$bin" bundle key)"
+          # The decode step of the real job, fed this key as the secret's one line of base64.
+          PUBLISH_KEY="$(base64 < "$work/throwaway.key" | tr -d '\n')" scripts/decode-publish-key.sh "$work/publisher.key"
+          export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"
+          cp scripts/get.sh scripts/get.ps1 dist/
+          scripts/release-sums.sh dist skip
+          cp "dist/$sums_name" "$work/signed-sums"
+          "$bin" release sign --dir dist --tag "$AHTO_VERSION"
+          # What publish does: the sums it writes again are the ones that were signed.
+          scripts/release-sums.sh dist skip
+          cmp "dist/$sums_name" "$work/signed-sums"
+          # A test build that trusts the throwaway key alone checks the signed files (the light
+          # build has no `upgrade`, so this is the full build, with the C toolchain of the runner).
+          AHTO_BUNDLE_KEY="$pub" AHTO_DIST="$work/trust" mise exec -- scripts/build.sh
+          "$work/trust/ahto" upgrade --verify-only --from dist
+          # A statement that was changed after it was signed is refused by the same build.
+          cp -r dist "$work/tampered"
+          printf 'x' >> "$work/tampered/RELEASE.txt"
+          if "$work/trust/ahto" upgrade --verify-only --from "$work/tampered"; then
+            echo "::error::a tampered statement was accepted"; exit 1
+          fi
+
   publish:
     name: publish
     # The light job may fail without stopping the release: publish runs when the full builds
     # succeeded. The light release is all or none: the light archives and SHA256SUMS-light are
     # attached only when every light leg succeeded.
-    needs: [build, build-windows, light]
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
+    needs: [build, build-windows, light, sign]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && needs.build-windows.result == 'success' && needs.sign.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release
@@ -321,6 +425,10 @@ jobs:
           pattern: light-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-statement
+          path: statement
       - env:
           LIGHT_RESULT: ${{ needs.light.result }}
         run: |
@@ -328,12 +436,17 @@ jobs:
           # The full and the light assets, and the two sums files, are named in scripts/assets.txt;
           # the light archives (#831) have their own sums file, so SHA256SUMS stays the full assets.
           scripts/release-sums.sh dist "$LIGHT_RESULT"
+          # The statement signed by the sign job covers this exact file: a difference stops the release.
+          . scripts/assets.txt
+          cmp "dist/$sums_name" "statement/$sums_name"
+          cp statement/RELEASE.txt statement/RELEASE.txt.sig dist/
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/ahto-*-*
             dist/get.sh
             dist/get.ps1
+            dist/RELEASE.txt
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -721,11 +834,8 @@ jobs:
         run: |
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
-          # The secret is the key file in base64 (one line): the file is binary, which a secret
-          # cannot hold. A decode failure names the secret and never its value.
-          ( umask 077; printf '%s' "$PUBLISH_KEY" | base64 -d >"$work/publisher.key" ) 2>/dev/null ||
-            { echo "::error::secret AHTO_PUBLISH_KEY is not valid base64 of the publisher key file: use one line of base64, no CRLF or spaces (docs/development.md)"; exit 1; }
-          chmod 600 "$work/publisher.key"
+          # The secret is the key file in base64 (one line); one decoder for every signing job.
+          scripts/decode-publish-key.sh "$work/publisher.key"
           unset PUBLISH_KEY
           export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"
           export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"

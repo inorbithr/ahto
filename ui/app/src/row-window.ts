@@ -83,6 +83,15 @@ export function noteHeight(h: Heights, key: string, px: number): void {
   h.at.set(key, px);
 }
 
+/** Whether the drawn row `i` (from 0, its `data-i`) has just come into the band: it was not inside the band `prev` drawn
+ *  before (from 1; null for none), so its height is read again, and a seen row that left and came back with another height
+ *  (a wrap, a font that loaded) is replaced by `noteHeight`. A row that stayed inside the band is not read. */
+export const entered = (prev: { from: number; to: number } | null, i: number) => !prev || i + 1 < prev.from || i + 1 > prev.to;
+
+/** Whether the drawn row `i` with `key` is read now: it entered the band, or its key has no height yet (a re-sort or a
+ *  filter that keeps the length puts new keys at the same indices, inside the band that did not move). */
+export const unread = (h: Heights, prev: { from: number; to: number } | null, i: number, key: string) => !h.at.has(key) || entered(prev, i);
+
 /** The mean height of the rows noted, or 0 when none is. */
 export const meanHeight = (h: Heights) => (h.at.size ? h.sum / h.at.size : 0);
 
@@ -213,18 +222,27 @@ export function useRowList<E extends HTMLElement = HTMLTableSectionElement>(o: {
     body.current?.querySelector<HTMLElement>(`[data-i="${lit}"]`)?.focus();
   }, [lit]);
   // The mean height of the rows seen stands for the rest, so the spacers and the scroll bar follow the real rows. A
-  // row's height is read once, when it first enters the band (a cache by row index, kept while the list and the
-  // width stay as they are): the effect runs when the band moves, not on every render, and reads no layout in the
+  // row's height is read when it enters the band, not while it stays in it (a cache by row key, kept while the list
+  // and the width stay as they are; a row that comes back into the band is read again, and `noteHeight` replaces
+  // the cached height when it changed by over 1 px): the effect runs when the band moves, not on every render, and reads no layout in the
   // scroll handler. Reading every drawn row on every render cost a forced layout per scroll step (study 0073, round 3).
   const heights = useRef(newHeights());
+  /** The band the last read of heights drew: only the rows that came into it since are read (`entered`). */
+  const drawn = useRef<{ from: number; to: number } | null>(null);
   useEffect(() => {
-    if (!windowed || !body.current) return;
+    if (!windowed || !body.current) {
+      drawn.current = null;
+      return;
+    }
     const h = heights.current;
-    syncHeights(h, n, width);
+    // The list or the width changed: every height is read anew, whichever band was drawn.
+    if (syncHeights(h, n, width)) drawn.current = null;
+    const prev = drawn.current;
+    drawn.current = { from: band.from, to: band.to };
     body.current.querySelectorAll<HTMLElement>(":scope > [data-i]").forEach((t) => {
-      const k = t.dataset.k ?? t.dataset.i!;
-      if (h.at.has(k)) return;
-      noteHeight(h, k, t.getBoundingClientRect().height);
+      const key = t.dataset.k ?? t.dataset.i!;
+      if (!unread(h, prev, Number(t.dataset.i), key)) return;
+      noteHeight(h, key, t.getBoundingClientRect().height);
     });
     const mean = meanHeight(h);
     if (mean > 8 && Math.abs(mean - px) > 0.75) setPx(mean);

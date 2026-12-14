@@ -287,6 +287,7 @@ func NewWithKey(s Settings, n Network, key crypto.PrivKey, extra ...libp2p.Optio
 	h, err := libp2p.New(append(opts, extra...)...)
 	if err == nil {
 		nd.hp.Store(&h)
+		h.Network().Notify(&network.NotifyBundle{DisconnectedF: func(_ network.Network, c network.Conn) { pair.gone(c) }})
 		if s.NAT.RelayService == RelayAlways {
 			// The hop at once: libp2p's own waits for AutoNAT to say public, which a
 			// firewalled VM that AutoNAT cannot confirm never gets.

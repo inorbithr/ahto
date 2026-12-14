@@ -2,22 +2,23 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"runtime"
-	"runtime/debug"
 	"strconv"
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/ui"
+	"github.com/inorbithr/ahto/src/upgrade"
 )
 
-// component is one line of `ahto version`.
-type component struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
+// component is one line of `ahto version`; buildinfo.Field is the same shape.
+type component = buildinfo.Field
 
 // VersionCommand returns the "version" command: ahto, Go, Git, the linked DuckDB, the
 // lake schema version and how the binary was built.
@@ -34,9 +35,31 @@ func VersionCommand() *ucli.Command {
 			for _, c := range cs {
 				t.Rows = append(t.Rows, []string{c.Name, c.Version})
 			}
-			return printRecords(cmd, cs, nil, t)
+			if err := printRecords(cmd, cs, nil, t); err != nil {
+				return err
+			}
+			warnSourceBuild(cmd.Root().ErrWriter, cmd.Root().Version, cmd.String("output"))
+			return nil
 		},
 	}
+}
+
+// warnSourceBuild writes the warning to w, the stderr of the command, when w is a terminal:
+// `ahto version > file` keeps it, `2> log` does not.
+func warnSourceBuild(w io.Writer, version, output string) {
+	if m := sourceBuildWarning(version, output, ui.Terminal(w) != nil); m != "" {
+		_, _ = fmt.Fprintln(w, m)
+	}
+}
+
+// sourceBuildWarning is the one line `ahto version` adds on a terminal when this ahto is a
+// build from source, not a release (#1642). terminal is whether stderr, where the line goes,
+// is one: empty for a release, for -o json and when stderr is a file or a pipe.
+func sourceBuildWarning(version, output string, terminal bool) string {
+	if upgrade.IsRelease(version) || output != "text" || !terminal {
+		return ""
+	}
+	return "warning: this ahto is a build from source (" + ui.Clean(version) + "); `ahto doctor` lists every ahto on PATH, `ahto update --force` installs the newest release"
 }
 
 func versions(ctx context.Context, ahto string, gs git.Settings) []component {
@@ -50,21 +73,16 @@ func versions(ctx context.Context, ahto string, gs git.Settings) []component {
 	if err != nil {
 		duckV = "error: " + err.Error()
 	}
-	cgo := "unknown"
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range bi.Settings {
-			if s.Key == "CGO_ENABLED" {
-				cgo = s.Value
-			}
-		}
+	cs := []component{
+		{Name: "ahto", Version: ahto},
+		{Name: "go", Version: runtime.Version()},
+		{Name: "git", Version: gitV},
+		{Name: "duckdb", Version: duckV},
+		{Name: "lake schema", Version: strconv.Itoa(lake.SchemaVersion)},
+		{Name: "platform", Version: runtime.GOOS + "/" + runtime.GOARCH},
+		{Name: "cgo", Version: buildinfo.CGO()},
 	}
-	return []component{
-		{"ahto", ahto},
-		{"go", runtime.Version()},
-		{"git", gitV},
-		{"duckdb", duckV},
-		{"lake schema", strconv.Itoa(lake.SchemaVersion)},
-		{"platform", runtime.GOOS + "/" + runtime.GOARCH},
-		{"cgo", cgo},
-	}
+	// RFC 0054: new entries go after the old ones, in the same shape, so a reader that looks
+	// an entry up by name, or reads the first seven, is unaffected.
+	return append(cs, buildinfo.Fields(ahto)...)
 }

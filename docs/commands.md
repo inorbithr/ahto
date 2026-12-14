@@ -81,9 +81,9 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 |---|---|
 | `doctor` | check Git, the lake, DuckDB and the Firecracker sandbox (KVM, CPU flag, cgroup v2, the files and ids a sandbox host uses; a warning unless `agents.dispatch` is set, and "not available" off Linux); with the `AHTO_PUBLISH_R2_API_TOKEN`, `_R2_ACCOUNT_ID` and `_S3_BUCKET` settings set, also that the publish bucket aborts incomplete multipart uploads ([development](development.md#expire-incomplete-multipart-uploads)) |
 | `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared; `--nightly` is the scheduled form, a no-op until `self_review.nightly` is true |
-| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
+| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema, then the channel, how it was installed, the build, the signer, the API level and the capabilities ([below](#ahto-version)) |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
-| `upgrade` (`update`) | replace this binary with the newest release archive, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given; per install method: [upgrading](getting-started.md#upgrading) |
+| `upgrade` (`update`) | replace this binary with the newest release archive. Before anything on disk changes it checks the release's signed statement (`RELEASE.txt` and `RELEASE.txt.sig`, RFC 0054: key, revoked list, tag, channel, issued-at, the hash of `SHA256SUMS`), then the archive, then the unpacked binary (twice: before it runs and just before the move), and a release with no signed statement (v0.2.4 and older) is not installed. The old binary is kept as `ahto.previous` with the statement it came under; `--rollback` checks that statement and puts it back. A release older than this ahto is refused unless `--allow-downgrade` is given. `--verify-only` checks the release files (with `--from <dir>`, every archive in it) and installs nothing; `--verify-with <ahto>` has another ahto you trust run that check first (a second opinion on one fetch: the install fetches again and checks its own files against the signed statement). `--rollback` stands alone: with `--verify-only`, `--check`, `--version`, `--from` or `--verify-with` it is refused. `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given; per install method: [upgrading](getting-started.md#upgrading) |
 
 ## Tools
 
@@ -110,3 +110,37 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `--progress` | `auto` (live spinner and bar on a terminal; plain lines when stderr is a pipe, `NO_COLOR` is set or `TERM=dumb`), `plain`, or `json` (one `{"event":"progress","v":1,...}` line per event, and a `phase_end` per phase, on stderr) |
 | `--idempotency-key <key>` | the `Idempotency-Key` every write to a gateway carries (`AHTO_IDEMPOTENCY_KEY`; 1 to 255 printable ASCII, refused before any call otherwise). Without it each write call makes its own random key, so a retry of that call is applied once. Set it from a script to send a command again after a restart and have it applied once; a command that makes several writes derives each write's key from yours and the write's position (the first sends it as given). See [idempotency keys](gateway.md#idempotency-keys) |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |
+
+## ahto version
+
+`ahto version -o json` is an array of `{"name", "version"}` entries. The first seven (`ahto`, `go`, `git`,
+`duckdb`, `lake schema`, `platform`, `cgo`) are unchanged; RFC 0054 appends these after them, so a reader that
+looks entries up by name, or reads a prefix, is not affected. None needs a network call, a config file or a
+command: they are stamped by `scripts/build.sh`, read from the version string, or read from the binary's own path
+(once per process, so a polled `GetInfo` does not touch the disk). The text output (`ahto version`, no `-o json`)
+has the same rows, but its first column is one character wider (`installed-by` is the longest name), so only the
+JSON is byte for byte what it was; read the JSON.
+
+| name | value |
+| --- | --- |
+| `channel` | read from the version string with the detector `ahto upgrade` uses (`upgrade.IsRelease`): `stable` for `vX.Y.Z`, `edge` for `vX.Y.Z-edge.N`, `source` for everything else (a `git describe` string, `-dirty`, `-rc.N`, `dev`). It is information: update logic reads the version, and the two cannot disagree |
+| `installed-by` | `homebrew` or `apt` (the path, as `ahto upgrade` decides it); else `source` (not a release, in a container or not); else `container` (a release, with `/.dockerenv`, `/run/.containerenv` or `KUBERNETES_SERVICE_HOST` present); else `script` (`~/.local/bin/ahto`, or `ahto.exe` on Windows, where `scripts/get.sh` puts it); else `manual` |
+| `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit; `<commit>-dirty` when a tracked file was changed at build time |
+| `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
+| `api-level` | one integer, `1` today; raised when behavior Term or another client can see changes, never for a new field or capability |
+| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); later changes append their own. A name never changes meaning once published |
+
+`GetInfo` carries the same values (`channel`, `installed_by`, `build_origin`, `signer`, `api_level`,
+`capabilities`; `commit` now also holds the stamped commit of a release build), so a running gateway answers
+the same question over its API. Both read `src/buildinfo`.
+
+**The range a client reads.** A client such as Ahto Term names the lowest and the highest `api-level` it was
+written for. Below the lowest it refuses the binary and says to update ahto. Above the highest it still runs and
+uses only the capabilities it knows: it ignores a name it does not know, and enables nothing a missing name would
+need. Within one level fields are only added, never removed or renamed. A gateway older than the fields answers
+`api_level` 0 and no capabilities, which is below any range.
+
+On the client side: `-o json` joins `capabilities` with commas, one string, while `GetInfo` carries a repeated
+string; split the first on `,`. If the version call itself fails (a binary so old it has no `-o json`, or none
+at all), treat the binary as `api-level` 0: below the range, so refuse it and say to update ahto. A binary that
+lists no `capabilities` entry is the same case.
