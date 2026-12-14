@@ -103,7 +103,7 @@ func (f *cosignFixture) requestDraft(t testing.TB, who, network, op string, expi
 
 func (f *cosignFixture) signRequest(who, network, op string, expires uint64) (Draft, error) {
 	d := sha256.Sum256([]byte(op))
-	sig, err := SignDomain(f.keys[who], domainRequest, RequestMessage(network, expires, d))
+	sig, err := SignDomain(f.keys[who], domainRequest, RequestMessage(network, expires, d, testExecutor))
 	return Draft{Kind: KindAction, Expires: expires, F: [][]byte{f.tagged[who], d[:], testExecutor, sig}}, err
 }
 
@@ -685,7 +685,7 @@ func TestCosignRequestIsSignedByRequester(t *testing.T) {
 	later.F[3] = valid.F[3]
 	refused("a signature lifted to another expiry", later)
 	d := [32]byte(op)
-	wrong, _ := SignDomain(f.keys["req"], domainApprove, RequestMessage("acme", f.exp, d))
+	wrong, _ := SignDomain(f.keys["req"], domainApprove, RequestMessage("acme", f.exp, d, testExecutor))
 	refused("another domain", withSig(wrong))
 	// The old form, with two fields, is not an action.
 	if _, err := f.log.Add(f.admin, Draft{Kind: KindAction, Expires: f.exp, F: [][]byte{f.tagged["req"], op}}); err == nil {
@@ -729,5 +729,34 @@ func TestCosignRequestIsSignedByRequester(t *testing.T) {
 	}
 	if got := f.count(t, own); got != 3 {
 		t.Errorf("k other holders' approvals count %d, want 3", got)
+	}
+}
+
+func TestCosignRequestBindsExecutor(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "remove repo X", f.exp)
+	d.F[2] = []byte("another-peer")
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("a request whose executor the requester did not sign was accepted")
+	}
+}
+
+func TestCosignRequestOpensOnce(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "remove repo X", f.exp)
+	if _, err := f.log.Add(f.admin, d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("the same signed request opened a second action")
+	}
+	if _, err := f.request("req", "another operation"); err != nil {
+		t.Fatalf("a replay cost the requester a slot: %v", err)
 	}
 }

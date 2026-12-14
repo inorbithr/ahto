@@ -46,21 +46,24 @@ import (
 // The request is an entry authored by the person who asks (RFC 0050 "The binding"): it
 // carries that person's own signature, under domainRequest, of
 //
-//	u8 len, network | u64 expires (unix s) | [32] operation digest
+//	u8 len, network | u64 expires (unix s) | [32] operation digest | u8 len, executor
 //
 // (RequestMessage), checked against the key the entry names, as an approval's is. The entry
 // is still written by an admin node, as an approval is; the signature is what makes the
 // request the requester's. It cannot name the action's id, which is the hash of the entry
-// that carries it; the network, the expiry and the operation are what it binds.
+// that carries it; the network, the expiry, the operation and the executor are what it
+// binds. A signed request opens at most one live action: a second entry with the same key,
+// operation, expiry and executor is refused while the first is open.
 const (
 	tagAction = "ahto-act"
-	// actionVersion is 2: version 1 had no requester hash or executor in the payload and its
-	// request carried no signature. No production log holds an action (maxReader stays
+	// actionVersion is 3: version 1 had no requester hash or executor in the payload and its
+	// request carried no signature; version 2's request signature did not cover the
+	// executor. No production log holds an action (maxReader stays
 	// below cosignReader), and the payload is rebuilt from fields, never read from a log, so
 	// there is nothing to read compatibly: a version 1 request is a two-field KindAction,
 	// which the entry parser refuses, and a signature over a version 1 payload does not
 	// verify.
-	actionVersion = 2
+	actionVersion = 3
 	// domainApprove is the SignDomain domain of an approval, so a sign-in, a guardian or any
 	// other signature of a credential key counts as none.
 	domainApprove = "ahto-approve-v1"
@@ -173,13 +176,14 @@ func ActionPayload(network string, id [32]byte, expires int64, digest, op, reque
 }
 
 // RequestMessage is what a requester signs under domainRequest to open an action: the
-// network, the expiry and the operation digest. A signer outside this package builds it
-// here.
-func RequestMessage(network string, expires uint64, op [32]byte) []byte {
-	b := make([]byte, 0, 1+len(network)+8+32)
+// network, the expiry, the operation digest and the executor. A signer outside this package
+// builds it here.
+func RequestMessage(network string, expires uint64, op [32]byte, executor []byte) []byte {
+	b := make([]byte, 0, 1+len(network)+8+32+1+len(executor))
 	b = append(append(b, byte(len(network))), network...)
 	b = binary.BigEndian.AppendUint64(b, expires)
-	return append(b, op[:]...)
+	b = append(b, op[:]...)
+	return append(append(b, byte(len(executor))), executor...)
 }
 
 // holdersDigest binds a payload to the set and k it was made under.
@@ -281,16 +285,20 @@ func (s *state) openAction(e EntryV2, h [32]byte) error {
 	as := liveAt(s.actions, e.Time)
 	mine := 0
 	for _, a := range as {
-		if a.Requester == who {
-			mine++
+		if a.Requester != who {
+			continue
+		}
+		mine++
+		if a.Expires == int64(e.Expires) && a.Op == [32]byte(op) && bytes.Equal(a.Key, key) && bytes.Equal(a.Executor, executor) {
+			return QuorumError("this signed request already opened an action that is still open")
 		}
 	}
 	if len(as) >= maxActions || mine >= maxActionsPerPerson {
 		return QuorumError(fmt.Sprintf("%d actions are open, %d of them this person's", len(as), mine))
 	}
 	// The requester's own signature last, as an approval's: refused entries stay cheap.
-	if !VerifyDomain(key, domainRequest, RequestMessage(s.network, e.Expires, [32]byte(op)), sig) {
-		return QuorumError("the request is not signed by the requester over this network, expiry and operation")
+	if !VerifyDomain(key, domainRequest, RequestMessage(s.network, e.Expires, [32]byte(op), executor), sig) {
+		return QuorumError("the request is not signed by the requester over this network, expiry, operation and executor")
 	}
 	a := &Action{ID: h, Requester: who, Key: bytes.Clone(key), Op: [32]byte(op), Executor: bytes.Clone(executor), Created: int64(e.Time), Expires: int64(e.Expires)}
 	a.payload = ActionPayload(s.network, h, a.Expires, s.holderDigest, a.Op, HolderHash(a.Key), a.Executor)
