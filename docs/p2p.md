@@ -73,17 +73,17 @@ The gate fails closed. A node with no `authority.member` has no network to ask, 
 dispatched run is denied, and an empty share list denies every one too.
 
 The second place is a member's reads. A person who is a member of the network (the member role,
-network-wide) reads a repository through the gateway only when the share list of that network
-gives it `read` (or `run`). The check runs on every call, for a signed-in caller that reaches the
-gateway from another machine:
+network-wide) reads the repositories the share list of that network gives `read` (or `run`), plus
+a short list of node-level reads that carry no repository data (`Ping`, `GetInfo`,
+`ListServices`, `WatchStatus` and `GetAuthorityStatus`). The check runs on every call, for a
+signed-in caller that reaches the gateway from another machine:
 
-- a call that names a repository (a `repo` or `repository` field) is allowed when the name
-  resolves to one repository and that repository is shared; otherwise it is refused with
-  `PERMISSION_DENIED`, "this repository is not shared with your network";
-- a call that spans repositories is refused for a member: `ListRepositories`, `RunQuery`,
-  `StreamQuery`, `ListFolders`, `WatchSnapshots`, and any call whose repository field is left
-  empty (for example `Search` or `ListSyncJobs` without a repo). Filtering their answers to the
-  shared set is not built yet; a member reads a shared repository by name;
+- a call that names repositories (`repo`, `repository`, `repository_id`, or every entry of
+  `repositories`) is allowed when each name resolves to one repository and each is shared;
+  otherwise it is refused with `PERMISSION_DENIED`, "this repository is not shared with your
+  network";
+- every other read is refused for a member until each service filters its answers to the shared
+  set; a member reads a shared repository by name;
 - not held to the list: an admin, a caller on this machine's own socket (loopback, the node's
   owner at `ahto ui`), and a member role scoped to a repository glob, which is an explicit grant
   for those repositories.

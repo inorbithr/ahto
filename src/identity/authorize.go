@@ -212,35 +212,71 @@ var spansRepos = map[protoreflect.FullName]bool{
 	"ahto.source.v1.SourceService.WatchSnapshots":   true,
 }
 
+// nodeReads names the reads a remote member may make without naming a repository: they answer
+// about the node itself and carry no repository data (RFC 0034). Every other read needs a
+// repository the node shares.
+var nodeReads = map[protoreflect.FullName]bool{
+	"ahto.base.v1.BaseService.Ping":                       true,
+	"ahto.base.v1.BaseService.GetInfo":                    true,
+	"ahto.base.v1.BaseService.ListServices":               true,
+	"ahto.base.v1.BaseService.WatchStatus":                true,
+	"ahto.identity.v1.IdentityService.GetAuthorityStatus": true,
+}
+
 // sharedRead says whether a member whose read rests on the network-wide member role alone may
-// make this call: it must name one repository that resolves to exactly one and that the node
-// shares with the network for read (Shares.Allows). A request with a repo or repository
-// field left empty spans repositories, as the calls of spansRepos always do, and is
-// refused. A call that names no repository field at all is unchanged. The repo field is
-// then set to the repository's id, as for a scoped role, so the call is served for the
-// repository that was checked.
+// make this call: it is one of nodeReads, or it names repositories (the repo, repository and
+// repository_id fields, and every entry of repositories) that each resolve to one repository
+// the node shares with the network for read (Shares.Allows). An empty naming field spans
+// repositories and a call that names none is refused. The fields are then set to the
+// repositories' ids, as for a scoped role, so the call is served for the repositories that
+// were checked.
 func (s *Service) sharedRead(m protoreflect.MethodDescriptor, req proto.Message) bool {
-	if spansRepos[m.FullName()] {
+	if nodeReads[m.FullName()] {
+		return true
+	}
+	if spansRepos[m.FullName()] || req == nil {
 		return false
 	}
-	for _, name := range [...]protoreflect.Name{"repo", "repository"} {
-		v, fd := fieldAt(req, name)
+	r := req.ProtoReflect()
+	named := false
+	for _, name := range [...]protoreflect.Name{"repo", "repository", "repository_id", "repositories"} {
+		fd := r.Descriptor().Fields().ByName(name)
 		if fd == nil || fd.Kind() != protoreflect.StringKind {
 			continue
 		}
-		if v.String() == "" {
-			return false
+		if fd.IsList() {
+			l := r.Get(fd).List()
+			for i := 0; i < l.Len(); i++ {
+				id, ok := s.shared(l.Get(i).String())
+				if !ok {
+					return false
+				}
+				l.Set(i, protoreflect.ValueOfString(id))
+				named = true
+			}
+			continue
 		}
-		if s.Resolve == nil {
-			return false
-		}
-		id, key, ok := s.Resolve(v.String())
-		if !ok || !s.Shares.Allows(s.Network, key, p2p.AccessRead) {
+		id, ok := s.shared(r.Get(fd).String())
+		if !ok {
 			return false
 		}
 		pin(req, name, id)
+		named = true
 	}
-	return true
+	return named
+}
+
+// shared resolves a repository name to its id when it resolves to one repository that the
+// node shares with the network for read.
+func (s *Service) shared(name string) (id string, ok bool) {
+	if name == "" || s.Resolve == nil {
+		return "", false
+	}
+	id, key, ok := s.Resolve(name)
+	if !ok || !s.Shares.Allows(s.Network, key, p2p.AccessRead) {
+		return "", false
+	}
+	return id, true
 }
 
 // relied is the grant an allowed write relied on: network.admin when the caller holds it,
