@@ -771,7 +771,8 @@ export const PhoneItemSchema: GenMessage<PhoneItem> = /*@__PURE__*/
  */
 export type PhoneAnswerOption = Message<"ahto.p2p.v1.PhoneAnswerOption"> & {
   /**
-   * The code, for example allow_once, deny, approve.
+   * The code, for example allow_once, deny, approve, deny_with_reason or reply. The last two
+   * carry the person's own text in the signed message's text key (RFC 0052).
    *
    * @generated from field: string code = 1;
    */
@@ -858,7 +859,8 @@ export type PhoneAnswer = Message<"ahto.p2p.v1.PhoneAnswer"> & {
   answerId: string;
 
   /**
-   * The signed message: canonical JSON, exactly as the phone signed it.
+   * The signed message: canonical JSON, exactly as the phone signed it. For the codes
+   * deny_with_reason and reply it holds the person's text (at most 500 characters) in its text key.
    *
    * @generated from field: bytes signed = 3;
    */

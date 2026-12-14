@@ -1222,3 +1222,54 @@ func TestPhoneHubWatchEndClearsTable(t *testing.T) {
 	watchApp(t, h).cancel()
 	noFrame(t, c)
 }
+
+// TestPhoneAnswerText is RFC 0052's text rule: the text sits inside the signed bytes, so the
+// device key covers it; the two codes take it, every other code refuses it.
+func TestPhoneAnswerText(t *testing.T) {
+	key, pub := phoneKey(t)
+	const none = "\x00none"
+	signedWith := func(code, text string) []byte {
+		if text == none {
+			return []byte(`{"code":"` + code + `","item":"a","v":1}`)
+		}
+		b, _ := json.Marshal(text)
+		return []byte(`{"code":"` + code + `","item":"a","text":` + string(b) + `,"v":1}`)
+	}
+	signed := signedWith("reply", "use the staging db, not prod")
+	sig := mustSign(t, key, PhoneAnswerDomain, signed)
+	if !VerifyPhoneAnswer(pub, signed, sig) {
+		t.Fatal("a signed answer with text does not verify")
+	}
+	if got, err := PhoneAnswerText(signed); err != nil || got != "use the staging db, not prod" {
+		t.Fatalf("text = %q, %v", got, err)
+	}
+	if VerifyPhoneAnswer(pub, signedWith("reply", "use the production db, not prod"), sig) {
+		t.Error("tampered text verified")
+	}
+	if got, err := PhoneAnswerText(signedWith("deny_with_reason", "Z\u00fcrich \u65e5\u672c\u8a9e \"quoted\" \\")); err != nil || got == "" {
+		t.Errorf("a deny_with_reason with unicode and escapes: %q, %v", got, err)
+	}
+	if _, err := PhoneAnswerText(signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText))); err != nil {
+		t.Errorf("500 characters (1000 bytes) refused: %v", err)
+	}
+	for name, s := range map[string][]byte{
+		"501 characters":     signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText+1)),
+		"a newline":          signedWith("deny_with_reason", "a\nb"),
+		"a tab":              signedWith("reply", "a\tb"),
+		"a bidi override":    signedWith("reply", "a\u202eb"),
+		"a line separator":   signedWith("reply", "a\u2028b"),
+		"text on deny":       signedWith("deny", "why"),
+		"text on allow_once": signedWith("allow_once", "x"),
+		"reply without text": signedWith("reply", none),
+		"empty reason text":  signedWith("deny_with_reason", ""),
+		"not JSON":           []byte("nope"),
+		"invalid UTF-8":      []byte("{\"code\":\"reply\",\"text\":\"a\xffb\"}"),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if got, err := PhoneAnswerText(signedWith("deny", none)); err != nil || got != "" {
+		t.Errorf("a plain deny: %q, %v", got, err)
+	}
+}
