@@ -88,8 +88,7 @@ gateway from another machine:
   owner at `ahto ui`), and a member role scoped to a repository glob, which is an explicit grant
   for those repositories.
 
-Not yet covered: task, monitor and function reads, and the built-in functions called through
-`function.Call`, which name a repository inside their arguments. A node with no `authority.member`
+A node with no `authority.member`
 has no sign-in, so there is no member to hold to the list.
 
 Nothing else leaves the node through a network yet except membership, so nothing else asks the
