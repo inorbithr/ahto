@@ -15,6 +15,7 @@ import { bytesText, dayText, plural } from "../format.ts";
 import { usePlay } from "../playback.ts";
 import { Avatar, Dot, GRID, Note, Panel, PersonName, TabNav, useHashQuery } from "../parts.tsx";
 import {
+  flawedDependencies,
   busFactor,
   changeMap,
   feedFailed,
@@ -138,7 +139,7 @@ export function SecuritySummary({ here, now }: { here: At; now: number }) {
     <div className="@container flex flex-col gap-3">
       {posture.error && !p ? <Note>{couldNot("check this commit", posture.error)}</Note> : null}
       <Verdict posture={p} view={view} base={base} />
-      <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
+      <PostureKpis posture={p} graded={graded.data ?? null} checks={view.checks} vulnDeps={flawedDependencies(vuln.data)} now={now} base={base} />
       <a href={base} className="hit text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
         Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
       </a>

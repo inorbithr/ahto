@@ -447,6 +447,13 @@ export function kindCounts(facets: readonly { value: string; count: bigint | str
   return out;
 }
 
+/** Dependencies with a known flaw that counts: ListDependencies vulnerable_only matches every package with a finding,
+ *  and `aside` is how many of those have only findings set aside (tests, examples, generated), which the findings,
+ *  the grade and "no known vulnerable version" leave out. So the overview's tile, the Dependencies tab and the
+ *  verdict count the same thing. A gateway that sends no `aside` is read as none set aside. */
+export const flawedDependencies = (r: { total: Count; aside?: Count } | null | undefined): number | null =>
+  r ? Math.max(0, int(r.total) - int(r.aside)) : null;
+
 /** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
   Math.max(0, int(p.findings) - (kindCounts(p.byKind).dangerous_call ?? 0));

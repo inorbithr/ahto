@@ -11,6 +11,7 @@ import { couldNot } from "../api.ts";
 import { withQuery } from "../code-route.ts";
 import { Note, Panel, useHashQuery } from "../parts.tsx";
 import {
+  flawedDependencies,
   advisoryDots,
   ageBands,
   CODE_KINDS,
@@ -82,7 +83,7 @@ export function OverviewTab({
   const fixable = int(graded?.fixable);
 
   const p = posture;
-  const vulnDeps = vuln.data ? int(vuln.data.total) : null;
+  const vulnDeps = flawedDependencies(vuln.data);
 
   if (postureError && !p) {
     return (
