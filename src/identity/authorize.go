@@ -469,8 +469,10 @@ func (s *Service) Grants(ctx context.Context) []string {
 
 // MayListRepositories says whether the caller of ctx may list repositories, as Authorize
 // decides ListRepositories (a read with no repository named): identity off, a public
-// gateway, or a live fresh session whose credential holds admin or member network-wide (a
-// scoped role alone does not, as no repository is named). It reads the log and journals
+// gateway, or a live fresh session whose credential holds admin network-wide, or holds
+// member network-wide on this machine's own socket (a member elsewhere reads only the
+// repositories the node shares, and a scoped role alone does not, as no repository is
+// named). It reads the log and journals
 // nothing: protocol.Options.NamesVisible uses it to leave repository names out of the build
 // record for an anonymous caller.
 func (s *Service) MayListRepositories(ctx context.Context) bool {
@@ -482,7 +484,10 @@ func (s *Service) MayListRepositories(ctx context.Context) bool {
 		return false
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
-	return ok && g.Roles&(RoleAdmin|RoleMember) != 0
+	if !ok {
+		return false
+	}
+	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).LocalSocket() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1")
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

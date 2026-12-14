@@ -899,3 +899,53 @@ func TestMemberReadFollowsShares(t *testing.T) {
 		}
 	}
 }
+
+// The repository names of the build record (GetInfo, WatchStatus, /healthz?verbose) need what
+// ListRepositories needs: an admin, or a member on this machine's own socket. A member from
+// another machine, a scoped role and a caller with no session see none.
+func TestBuildRecordNamesNeedListRepositories(t *testing.T) {
+	f := newFixture(t)
+	ctxOf := func(c *protocol.Caller, remote bool) context.Context {
+		x := *c
+		x.Loopback = !remote
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDSession, hex.EncodeToString(x.Session[:])))
+		return protocol.WithCaller(ctx, &x)
+	}
+	// A backend (GetInfo, WatchStatus) sees the caller as gateway metadata, not as a Caller.
+	meta := func(c *protocol.Caller, remote bool) context.Context {
+		kv := []string{protocol.MDSession, hex.EncodeToString(c.Session[:])}
+		if !remote {
+			kv = append(kv, protocol.MDLoopback, "1")
+		}
+		return metadata.NewIncomingContext(t.Context(), metadata.Pairs(kv...))
+	}
+	member := caller(t, f.session(t, f.person(t, "p1", RoleMember, "")))
+	admin := caller(t, f.session(t, f.person(t, "p2", RoleAdmin, "")))
+	scoped := caller(t, f.session(t, f.person(t, "p3", RoleMember, "github.com/acme/*")))
+	for _, c := range []struct {
+		name   string
+		who    *protocol.Caller
+		remote bool
+		want   bool
+	}{
+		{"admin remote", admin, true, true},
+		{"admin own socket", admin, false, true},
+		{"member own socket", member, false, true},
+		{"member remote", member, true, false},
+		{"scoped member remote", scoped, true, false},
+	} {
+		if got := f.svc.MayListRepositories(ctxOf(c.who, c.remote)); got != c.want {
+			t.Errorf("%s: names visible = %v, want %v", c.name, got, c.want)
+		}
+		if got := f.svc.MayListRepositories(meta(c.who, c.remote)); got != c.want {
+			t.Errorf("%s, backend metadata: names visible = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if f.svc.MayListRepositories(t.Context()) {
+		t.Error("no session: names visible")
+	}
+	f.svc.Public = true
+	if !f.svc.MayListRepositories(t.Context()) {
+		t.Error("public gateway: names hidden")
+	}
+}
