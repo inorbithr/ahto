@@ -124,6 +124,7 @@ type pairConn struct {
 	joining atomic.Bool // a join stream was opened: a second is refused
 	first   *time.Timer
 	life    *time.Timer
+	end     sync.Once // the connection closes once, whichever of finish, replace, timer or close ends it
 }
 
 func newPairing(networkID string) *pairing {
@@ -267,9 +268,11 @@ func (p *pairing) finish(pc *pairConn) {
 		p.conns.Store(int32(len(p.peers))) //nolint:gosec // at most MaxPairingConns
 	}
 	p.mu.Unlock()
-	pc.first.Stop()
-	pc.life.Stop()
-	_ = pc.conn.Close()
+	pc.end.Do(func() {
+		pc.first.Stop()
+		pc.life.Stop()
+		_ = pc.conn.Close()
+	})
 }
 
 // close ends every pairing connection and timer, for a node that closes.
