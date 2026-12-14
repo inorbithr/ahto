@@ -1,10 +1,13 @@
 {#
   ahto.yaml of the read-only demo (run by scripts/demo-server.sh). The values come from defaults/main.yml:
-  base, then the read-only denials, then ahto_config_overrides.
+  base, then the read-only denials, then the monitors, then ahto_config_overrides.
 #}
 {% set cfg = ahto_config_base %}
 {% if ahto_read_only %}
 {% set cfg = cfg | combine({'protocol': {'rpcs': {'deny': ahto_rpcs_deny}}}, recursive=True) %}
+{% endif %}
+{% if ahto_monitors %}
+{% set cfg = cfg | combine({'monitors': {'allow_private': ahto_monitors_allow_private, 'items': ahto_monitors}}, recursive=True) %}
 {% endif %}
 {% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}
 # Managed by Ansible (role ahto). Changes here are overwritten on the next run.

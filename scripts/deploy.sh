@@ -9,8 +9,6 @@
 #   UI=1 scripts/deploy.sh root@<host>    the built UI in ui/app/dist too
 #   UI=1 UI_DIST=<dir> scripts/deploy.sh root@<host>   a UI built elsewhere (for example from
 #                                         a clean export of the pushed commit)
-#   DEMO_MONITORS=1 scripts/deploy.sh root@<host>   the gateway also watches the public demo's
-#                                         sites (scripts/demo-monitors.sh); off for a self-hosted node
 set -euo pipefail
 
 host=${1:?usage: scripts/deploy.sh <user@host>}
@@ -40,5 +38,4 @@ mv /usr/local/bin/ahto.new /usr/local/bin/ahto
 rm -f /usr/local/bin/ahto-engine
 systemctl restart ahto
 AHTO=/usr/local/bin/ahto scripts/wait-ready.sh /etc/ahto/ahto.yaml
-if [ '${DEMO_MONITORS:-}' = 1 ]; then AHTO=/usr/local/bin/ahto scripts/demo-monitors.sh /etc/ahto/ahto.yaml; fi
 /usr/local/bin/ahto --version"

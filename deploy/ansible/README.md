@@ -45,6 +45,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_rpcs_deny` | the demo's list | rpcs denied when read-only |
 | `ahto_memory_max`, `ahto_cpu_weight`, `ahto_query_memory` | `10G`, `50`, `4GB` | limits of `ahto.service` and DuckDB |
 | `ahto_advisories_memory_max`, `ahto_speed_memory_max`, `ahto_bundle_memory_max` | `3G`, `5G`, `3G` | limits of the timer jobs |
+| `ahto_monitors`, `ahto_monitors_allow_private` | the demo's four checks, `true` | the `monitors:` section of `ahto.yaml`; `[]` for none (no section); `private: true` on an item reaches a loopback target |
 | `ahto_config_overrides` | `{}` | merged over `ahto_config_base` (nested dicts merge, lists are replaced) |
 | `ahto_binary_source` | `existing` | `existing` (already at `ahto_bin`), `apt`, `release` or `path` |
 | `ahto_version`, `ahto_release_url` | `latest`, GitHub releases | for `release`; the archive is checked against `SHA256SUMS` |
