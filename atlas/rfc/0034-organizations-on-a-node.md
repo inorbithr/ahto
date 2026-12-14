@@ -431,7 +431,5 @@ held to the list. The network is the one with `authority.member`, as for dispatc
 
 Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from the same
 `Shares` the P2PService reports), `sharedRead` in `src/identity/authorize.go`, and
-`TestMemberReadFollowsShares`. Study 0111 has the evidence.
+`TestMemberReadFollowsShares`.
 
-Left: task, monitor and function reads and the built-in functions, which name repositories
-inside their arguments, do not ask the list yet; filtering the list answers for a member.
