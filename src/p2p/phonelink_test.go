@@ -1269,6 +1269,31 @@ func TestPhoneAnswerText(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+	// The strict rules on the raw bytes: what encoding/json would read, the answer refuses.
+	raw := func(body string) []byte { return []byte(`{"code":"reply","item":"a",` + body + `,"v":1}`) }
+	for name, s := range map[string][]byte{
+		"a repeated text key": raw(`"text":"a","text":"b"`),
+		"a Text key":          raw(`"Text":"a"`),
+		"a CODE key":          []byte(`{"CODE":"reply","text":"a","v":1}`),
+		"a repeated code key": []byte(`{"code":"deny","code":"reply","text":"a","v":1}`),
+		"an unknown key":      raw(`"text":"a","extra":1`),
+		"a \\u000a escape":    raw(`"text":"a\u000ab"`),
+		"a \\/ escape":        raw(`"text":"a\/b"`),
+		"a \\u0041 escape":    raw(`"text":"\u0041"`),
+		"a lone surrogate":    raw(`"text":"\ud800"`),
+		"a zero width space":  raw("\"text\":\"a\u200bb\""),
+		"a byte order mark":   raw("\"text\":\"a\ufeffb\""),
+		"a tag character":     raw("\"text\":\"a\U000e0041b\""),
+		"a soft hyphen":       raw("\"text\":\"a\u00adb\""),
+		"trailing bytes":      append(raw(`"text":"a"`), '{'),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if got, err := PhoneAnswerText(raw(`"text":"say \"hi\" \\ ok"`)); err != nil || got != `say "hi" \ ok` {
+		t.Errorf("the two escapes: %q, %v", got, err)
+	}
 	if got, err := PhoneAnswerText(signedWith("deny", none)); err != nil || got != "" {
 		t.Errorf("a plain deny: %q, %v", got, err)
 	}

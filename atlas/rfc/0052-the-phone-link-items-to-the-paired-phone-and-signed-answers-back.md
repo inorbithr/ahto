@@ -211,7 +211,8 @@ not know. `item`, `hash`, `net`, `node`, `aud`, `code` and the rest are ASCII on
 string that may hold UTF-8 and the only one that reads escapes, and only two: `\"` and `\\`.
 Every other escape, a raw control character, a newline and a bidirectional control character
 (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) or a line or paragraph separator
-(U+2028, U+2029) is refused, and the text is never stripped or rewritten: the signed bytes are the truth. Test vectors with the bad cases go in step 3 and in the app.
+(U+2028, U+2029) is refused, and so is every Unicode format character (category Cf: zero width
+U+200B to U+200D, U+FEFF, U+2060 to U+2064, the soft hyphen, the tag block U+E0000 to U+E007F); the text is never stripped or rewritten: the signed bytes are the truth. Test vectors with the bad cases go in step 3 and in the app.
 `op` is SHA-256 (hex) of the canonical message with `op` removed (RFC 0049's way: the id is a
 content hash), so no field can change without changing `op`; the app recomputes it from the
 fields and refuses a mismatch.
@@ -222,7 +223,8 @@ answer to an agent's question). Both need `text` (1 to 500 characters); every ot
 `text` key. The limit is `PhoneMaxText` (500, runes) in `src/p2p/phonelink.go` next to the other
 limits, and `PhoneAnswerText(signed)` applies the whole rule (required or refused by code, length in
 runes, valid UTF-8, one paragraph) and returns a plain reason; it runs after `VerifyPhoneAnswer`
-over the same bytes. The gateway never reads the signed bytes (it relays and scans only the item
+over the same bytes and is strict on its own (a repeated, unknown or non-lower-case key, an escape in
+`text` other than `\"` and `\\`, checked on the raw bytes, and trailing bytes are refused). The gateway never reads the signed bytes (it relays and scans only the item
 and the id), so it does not call it: **Term must** call it (or the same rule) after the signature check
 and `op` check and refuse an answer with a bad text as `bad_text`, before anything reaches an
 agent. **The Mac masks secrets in the text before use** (Term's side, as it masks a detail's
@@ -239,7 +241,8 @@ keys sorted bytewise (UTF-8) at every depth, numbers as `serde_json` writes them
 (`float_roundtrip`), strings escaping only `"`, `\` and control characters, non-ASCII as raw UTF-8,
 `/` not escaped. It is not the raw bytes of the hook's line. Golden: tool `Bash`, input
 `{"command":"git push","description":"x"}` hashes the bytes
-`Bash\n{"command":"git push","description":"x"}`. Term computes it and the phone copies it; Go does
+`Bash\n{"command":"git push","description":"x"}`, whose SHA-256 (hex) is
+`f931a2d438401302b01dc26757b07a04d2a1e047d1ca08f84d998850e87900b7`. Term computes it and the phone copies it; Go does
 not compute or check it anywhere (the hub never reads the signed bytes), so the signer and
 verifier needed no change. If Go ever computes it: `encoding/json` escapes `<`, `>` and `&` by
 default (use an `Encoder` with `SetEscapeHTML(false)` and drop its trailing newline), a struct's
