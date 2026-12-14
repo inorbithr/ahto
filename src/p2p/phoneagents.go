@@ -131,6 +131,7 @@ func (h *PhoneHub) set(p *published, frame []byte, held bool) {
 func (h *PhoneHub) clearPublished() {
 	h.set(&h.agents, emptyAgentsFrame, false)
 	h.set(&h.state, emptyStatusFrame, false)
+	h.clearShares()
 }
 
 // Agents is how many agents the table holds. It decodes the held frame: for tests and probes.

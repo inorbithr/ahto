@@ -158,6 +158,17 @@ func (s *PhoneSession) GetDetail(requestID, itemID string) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: requestID, ItemId: itemID}}})
 }
 
+// OpenTerminal asks to watch a terminal the Mac shared. The answer is a TerminalFrame with the
+// snapshot, or one with end UNSHARED, from Recv. A phone has no way to type into one.
+func (s *PhoneSession) OpenTerminal(terminalID string) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: terminalID}}})
+}
+
+// CloseTerminal ends a view opened with OpenTerminal, by the request id of its frames.
+func (s *PhoneSession) CloseTerminal(requestID string) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalClose{TerminalClose: &p2pv1.TerminalClose{RequestId: requestID}}})
+}
+
 func (s *PhoneSession) send(f *p2pv1.PhoneFrame) error {
 	b, err := proto.Marshal(f)
 	if err != nil {

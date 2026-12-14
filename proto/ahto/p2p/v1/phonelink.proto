@@ -98,6 +98,36 @@ service PhoneLinkService {
       body: "*"
     };
   }
+  // Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
+  // and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
+  // share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
+  // counts as not shared. The list lives until the next call or the end of the publisher's
+  // WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text
+  // over its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;
+  // FAILED_PRECONDITION without an open WatchLink stream on the network or with
+  // p2p.phone.terminals off; NOT_FOUND for a network this node does not run.
+  rpc PublishShares(PublishSharesRequest) returns (PublishSharesResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/shares"
+      body: "*"
+    };
+  }
+  // Hands one batch of a shared terminal's output to the one phone the request belongs to
+  // (read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is
+  // single use; a frame for an unknown, ended or other terminal's request is dropped. The first
+  // frame of a request is the rendered screen (snapshot). accepted is false when the request is
+  // gone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in
+  // ended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty
+  // request_id, a terminal_id that differs from the frame's or data over 16 KiB;
+  // FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
+  rpc PushTerminalFrame(PushTerminalFrameRequest) returns (PushTerminalFrameResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/terminals/{terminal_id}/frames"
+      body: "*"
+    };
+  }
   // Lists the phones connected to the phone link now. No side effects.
   rpc ListPhones(ListPhonesRequest) returns (ListPhonesResponse) {
     option (ahto.options.v1.needs) = NEED_PHONE_LINK;
@@ -162,7 +192,31 @@ message WatchLinkResponse {
     AnswerReceived answer_received = 3;
     // A phone connected or went away.
     PhonePeerChanged peer_changed = 4;
+    // A paired phone opened a shared terminal: stream it with PushTerminalFrame (RFC 0052, step 9).
+    TerminalRequested terminal_requested = 5;
+    // The gateway ended a phone's terminal request: stop streaming it.
+    TerminalReleased terminal_released = 6;
   }
+}
+
+// TerminalRequested says a paired phone opened a terminal the app shared. The app may still
+// refuse it by pushing a frame with end UNSHARED for the request.
+message TerminalRequested {
+  // Single use: every frame for this phone carries it.
+  string request_id = 1;
+  // The shared terminal.
+  string terminal_id = 2;
+  // The phone, taken from the authenticated stream.
+  string from_peer = 3;
+  // The phone's name, for the line "watched by" on the tab.
+  string name = 4;
+}
+
+// TerminalReleased says a terminal request is over: the phone closed it, was revoked or left,
+// the stream was too slow, or the gateway ended it.
+message TerminalReleased {
+  string request_id = 1;
+  TerminalEnd end = 2;
 }
 
 // WatchLinkHello opens a WatchLink stream.
@@ -428,6 +482,98 @@ message PublishStatusRequest {
 // PublishStatusResponse is the output of PublishStatus.
 message PublishStatusResponse {}
 
+// PublishSharesRequest is the input of PublishShares.
+message PublishSharesRequest {
+  // The network id.
+  string network = 1;
+  // The whole list, at most 32 terminals.
+  repeated PhoneTerminal terminals = 2;
+}
+
+// PublishSharesResponse is the output of PublishShares.
+message PublishSharesResponse {}
+
+// PhoneTerminal is a terminal tab the person shared on the Mac. Titles are the person's data.
+message PhoneTerminal {
+  // The app's terminal id, at most 128 bytes.
+  string terminal_id = 1;
+  // A display title, at most 60 characters.
+  string title = 2;
+  // The agent running in the tab, as PhoneAgent.id; at most 128 bytes; may be empty.
+  string agent_id = 3;
+  // When the share ends, Unix milliseconds; 0 means the app ends it.
+  int64 expires_ms = 4;
+}
+
+// PushTerminalFrameRequest is the input of PushTerminalFrame.
+message PushTerminalFrameRequest {
+  // The network id.
+  string network = 1;
+  // The frame; its request_id says which phone gets it.
+  TerminalFrame frame = 2;
+  // Must equal frame.terminal_id (it is the REST path's id).
+  string terminal_id = 3;
+}
+
+// PushTerminalFrameResponse is the output of PushTerminalFrame.
+message PushTerminalFrameResponse {
+  // False: the request is gone (ended, revoked, unshared) or the phone is too slow; stop.
+  bool accepted = 1;
+  // Why, when accepted is false.
+  TerminalEnd ended = 2;
+}
+
+// TerminalFrame is one batch of a shared terminal's output for one request.
+message TerminalFrame {
+  string terminal_id = 1;
+  // From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
+  string request_id = 2;
+  // 0 for the snapshot, then +1 per frame of this request. A phone that sees a gap reopens.
+  uint64 seq = 3;
+  // The output, at most 16 KiB.
+  bytes data = 4;
+  // The first frame: the rendered visible screen at cols by rows.
+  bool snapshot = 5;
+  uint32 cols = 6;
+  uint32 rows = 7;
+  // Set on the last frame only.
+  TerminalEnd end = 8;
+}
+
+// TerminalEnd says why a terminal request ended.
+enum TerminalEnd {
+  // Not an end.
+  TERMINAL_END_UNSPECIFIED = 0;
+  // The terminal is not shared (any more), or the request was refused.
+  TERMINAL_END_UNSHARED = 1;
+  // The phone or the app closed it.
+  TERMINAL_END_CLOSED = 2;
+  // The publisher is gone.
+  TERMINAL_END_STOPPED = 3;
+  // The phone is too slow or over the rate.
+  TERMINAL_END_SLOW = 4;
+  // The phone is no longer paired.
+  TERMINAL_END_REVOKED = 5;
+}
+
+// TerminalOpen is the phone's request to watch a shared terminal.
+message TerminalOpen {
+  string terminal_id = 1;
+}
+
+// TerminalClose ends a request the phone opened.
+message TerminalClose {
+  string request_id = 1;
+}
+
+// PhoneTerminals is the shared list as the phone gets it: always the whole list.
+message PhoneTerminals {
+  // The shared terminals; empty when nothing is shared or the publisher is gone.
+  repeated PhoneTerminal terminals = 1;
+  // The gateway's peer id in the network: the publisher's Mac.
+  string publisher_peer_id = 2;
+}
+
 // PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
 // person's data: they go only to the phones the app pinned, never to a log or a metric.
 message PhoneAgent {
@@ -540,7 +686,14 @@ message PhoneFrame {
     PhonePing ping = 7;
     // The agents table, gateway to phone: on connect and on every change.
     AgentsUpdate agents = 8;
-    // Fields 9 to 12 are for the shared terminals (RFC 0052, step 9).
+    // The phone opens a shared terminal (RFC 0052, step 9). The only terminal calls it may send.
+    TerminalOpen terminal_open = 9;
+    // The phone closes a terminal request it opened.
+    TerminalClose terminal_close = 10;
+    // The shared terminals, gateway to phone: on connect and on every change.
+    PhoneTerminals terminals = 11;
+    // One batch of a shared terminal's output, gateway to phone, read-only.
+    TerminalFrame terminal_frame = 12;
     // The status value, gateway to phone: on connect and on every change.
     StatusUpdate status = 13;
   }

@@ -60,7 +60,7 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 	})
 	var once sync.Once
 	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
-		r.srv.WithPhone(p2p.NewPhoneLink(r.srv.Nodes()).WithAgents(cfg.P2P.Phone.Agents))
+		r.srv.WithPhone(p2p.NewPhoneLink(r.srv.Nodes()).WithAgents(cfg.P2P.Phone.Agents).WithTerminals(cfg.P2P.Phone.Terminals))
 	}
 	return r.m, r.srv, func() {
 		once.Do(func() {

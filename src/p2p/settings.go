@@ -82,6 +82,10 @@ type Phone struct {
 	// phones (PublishAgents, PublishStatus). They are names and projects, so it is its own
 	// switch beside Enabled. Default off.
 	Agents bool `yaml:"agents"`
+	// Terminals lets the terminal app share tabs read-only with the paired phones
+	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
+	// own switch. Default off.
+	Terminals bool `yaml:"terminals"`
 }
 
 // NAT says how a node gets through NAT.
@@ -604,6 +608,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Agents && !s.Phone.Enabled {
 		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Terminals && !s.Phone.Enabled {
+		bad("phone.terminals", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

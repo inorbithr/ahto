@@ -948,6 +948,27 @@ enum TerminalEnd {
    never in a log, metric or span. Benchmark: forwarding at 64 KiB/s to 16 phones. Soak: a slow
    phone, a redial every 9 minutes, a flood of `TerminalOpen`. Security read: share state, a stale
    request id, a revoked phone, a second person, a flood.
+   **Built 2026-12-14 (9a and 9b in one PR, setting `p2p.phone.terminals`, off by default, needs
+   `p2p.phone.enabled`).** `PublishShares`, `PushTerminalFrame`, `TerminalRequested`,
+   `TerminalReleased`, `PhoneFrame` 9 to 12 as written above, in `src/p2p/phoneterminals.go`. Bounds:
+   32 shared terminals, a title of 60 characters, 2 views per phone and 8 per network (a refusal
+   is an `UNSHARED` end frame and nothing for the app), 16 KiB of data per frame, 64 KiB/s per view
+   (16 KiB/s on a relayed phone, a one second bucket), at most 2 terminal frames queued for one
+   phone's writer (one per view at the two-view cap) before the view ends with `SLOW`. The hub keeps
+   no output: a frame is encoded once into the buffer the phone's queue holds (one allocation, no
+   second copy) and the count falls when the phone's writer has written it. State is two maps (the
+   list, at most 32; the requests, at most 8), emptied on close, unshare, phone drop (`CLOSED`, or
+   `REVOKED` when the app leaves the phone off `paired_peers`) and the end of the publisher's
+   `WatchLink` (`STOPPED`). `expires_ms` is honoured by the gateway (a share past it counts as
+   unshared); 0 means the app ends the share. The phone's only terminal messages are open and
+   close: the stream resets any other tag, so no input can be sent. Still open: the per-frame
+   check that a request's phone is on the list is made by ending the phone's requests as soon as
+   it leaves (not per frame); a frame for an ended request is answered `accepted = false` with
+   `CLOSED` whatever the real reason was (the app was told the reason by `TerminalReleased`); the
+   audit rows and the counter metric for dropped frames are a count in the hub (`TerminalDropped`)
+   and no audit row yet; the soak with a redial every 9 minutes and a flood of `TerminalOpen`
+   over a real relay, the pprof soak and the security read of the stream are not done; Term and
+   the phone adopt the calls.
 10. **Now from the gateway.** A separate section, later: the gateway's own machine and model
     figures, not relayed through Term.
 

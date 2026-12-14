@@ -218,3 +218,50 @@ func BenchmarkPhoneAttachWithAgents(b *testing.B) {
 		h.Detach(c)
 	}
 }
+
+// BenchmarkPhoneTerminalFrame is PushTerminalFrame to the phone's write (RFC 0052, step 9): the
+// lookup of the request, the checks, one encode of the frame into the one buffer the phone's
+// queue holds, the queue, and the writer's own framing copy (AppendFrame, as servePhone does).
+// The rate bucket is made large so the loop measures the path and not the limit; the data is
+// 1 KiB, a Term batch of 100 ms at a busy prompt.
+func BenchmarkPhoneTerminalFrame(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	h.terminals.Store(true)
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+		b.Fatal(err)
+	}
+	w := &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
+	h.watch = w
+	c, err := h.Attach("phone", "phone", "ios", false, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for len(c.out) > 0 {
+		<-c.out
+	}
+	if err := h.PublishShares([]*p2pv1.PhoneTerminal{{TerminalId: "t1"}}); err != nil {
+		b.Fatal(err)
+	}
+	<-c.out
+	open, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_TerminalOpen{TerminalOpen: &p2pv1.TerminalOpen{TerminalId: "t1"}}})
+	for len(w.ch) > 0 {
+		<-w.ch
+	}
+	h.HandleFrame(c, open)
+	req := (<-w.ch).GetTerminalRequested().GetRequestId()
+	h.reqs[req].rate, h.reqs[req].tokens = 1<<40, 1<<40
+	f := &p2pv1.TerminalFrame{TerminalId: "t1", RequestId: req, Data: make([]byte, 1<<10)}
+	var buf []byte
+	b.SetBytes(int64(len(f.Data)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		f.Seq = uint64(i)
+		if ok, _, err := h.PushTerminalFrame("t1", f); !ok || err != nil {
+			b.Fatal(ok, err)
+		}
+		out := <-c.out
+		c.termTaken(out)
+		buf = AppendFrame(buf[:0], out)
+	}
+}

@@ -789,7 +789,7 @@ pub struct WatchLinkRequest {
 /// WatchLinkResponse is one thing for the app to act on.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchLinkResponse {
-    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4")]
+    #[prost(oneof="watch_link_response::Event", tags="1, 2, 3, 4, 5, 6")]
     pub event: ::core::option::Option<watch_link_response::Event>,
 }
 /// Nested message and enum types in `WatchLinkResponse`.
@@ -808,7 +808,39 @@ pub mod watch_link_response {
         /// A phone connected or went away.
         #[prost(message, tag="4")]
         PeerChanged(super::PhonePeerChanged),
+        /// A paired phone opened a shared terminal: stream it with PushTerminalFrame (RFC 0052, step 9).
+        #[prost(message, tag="5")]
+        TerminalRequested(super::TerminalRequested),
+        /// The gateway ended a phone's terminal request: stop streaming it.
+        #[prost(message, tag="6")]
+        TerminalReleased(super::TerminalReleased),
     }
+}
+/// TerminalRequested says a paired phone opened a terminal the app shared. The app may still
+/// refuse it by pushing a frame with end UNSHARED for the request.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalRequested {
+    /// Single use: every frame for this phone carries it.
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    /// The shared terminal.
+    #[prost(string, tag="2")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// The phone, taken from the authenticated stream.
+    #[prost(string, tag="3")]
+    pub from_peer: ::prost::alloc::string::String,
+    /// The phone's name, for the line "watched by" on the tab.
+    #[prost(string, tag="4")]
+    pub name: ::prost::alloc::string::String,
+}
+/// TerminalReleased says a terminal request is over: the phone closed it, was revoked or left,
+/// the stream was too slow, or the gateway ended it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalReleased {
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(enumeration="TerminalEnd", tag="2")]
+    pub end: i32,
 }
 /// WatchLinkHello opens a WatchLink stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1120,6 +1152,106 @@ pub struct PublishStatusRequest {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PublishStatusResponse {
 }
+/// PublishSharesRequest is the input of PublishShares.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishSharesRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The whole list, at most 32 terminals.
+    #[prost(message, repeated, tag="2")]
+    pub terminals: ::prost::alloc::vec::Vec<PhoneTerminal>,
+}
+/// PublishSharesResponse is the output of PublishShares.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishSharesResponse {
+}
+/// PhoneTerminal is a terminal tab the person shared on the Mac. Titles are the person's data.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneTerminal {
+    /// The app's terminal id, at most 128 bytes.
+    #[prost(string, tag="1")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// A display title, at most 60 characters.
+    #[prost(string, tag="2")]
+    pub title: ::prost::alloc::string::String,
+    /// The agent running in the tab, as PhoneAgent.id; at most 128 bytes; may be empty.
+    #[prost(string, tag="3")]
+    pub agent_id: ::prost::alloc::string::String,
+    /// When the share ends, Unix milliseconds; 0 means the app ends it.
+    #[prost(int64, tag="4")]
+    pub expires_ms: i64,
+}
+/// PushTerminalFrameRequest is the input of PushTerminalFrame.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PushTerminalFrameRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The frame; its request_id says which phone gets it.
+    #[prost(message, optional, tag="2")]
+    pub frame: ::core::option::Option<TerminalFrame>,
+    /// Must equal frame.terminal_id (it is the REST path's id).
+    #[prost(string, tag="3")]
+    pub terminal_id: ::prost::alloc::string::String,
+}
+/// PushTerminalFrameResponse is the output of PushTerminalFrame.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PushTerminalFrameResponse {
+    /// False: the request is gone (ended, revoked, unshared) or the phone is too slow; stop.
+    #[prost(bool, tag="1")]
+    pub accepted: bool,
+    /// Why, when accepted is false.
+    #[prost(enumeration="TerminalEnd", tag="2")]
+    pub ended: i32,
+}
+/// TerminalFrame is one batch of a shared terminal's output for one request.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalFrame {
+    #[prost(string, tag="1")]
+    pub terminal_id: ::prost::alloc::string::String,
+    /// From TerminalRequested; single use. Empty on a refusal the gateway sends before a request.
+    #[prost(string, tag="2")]
+    pub request_id: ::prost::alloc::string::String,
+    /// 0 for the snapshot, then +1 per frame of this request. A phone that sees a gap reopens.
+    #[prost(uint64, tag="3")]
+    pub seq: u64,
+    /// The output, at most 16 KiB.
+    #[prost(bytes="vec", tag="4")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+    /// The first frame: the rendered visible screen at cols by rows.
+    #[prost(bool, tag="5")]
+    pub snapshot: bool,
+    #[prost(uint32, tag="6")]
+    pub cols: u32,
+    #[prost(uint32, tag="7")]
+    pub rows: u32,
+    /// Set on the last frame only.
+    #[prost(enumeration="TerminalEnd", tag="8")]
+    pub end: i32,
+}
+/// TerminalOpen is the phone's request to watch a shared terminal.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalOpen {
+    #[prost(string, tag="1")]
+    pub terminal_id: ::prost::alloc::string::String,
+}
+/// TerminalClose ends a request the phone opened.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalClose {
+    #[prost(string, tag="1")]
+    pub request_id: ::prost::alloc::string::String,
+}
+/// PhoneTerminals is the shared list as the phone gets it: always the whole list.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PhoneTerminals {
+    /// The shared terminals; empty when nothing is shared or the publisher is gone.
+    #[prost(message, repeated, tag="1")]
+    pub terminals: ::prost::alloc::vec::Vec<PhoneTerminal>,
+    /// The gateway's peer id in the network: the publisher's Mac.
+    #[prost(string, tag="2")]
+    pub publisher_peer_id: ::prost::alloc::string::String,
+}
 /// PhoneAgent is one agent the app holds: a tab with its state. Names and projects are the
 /// person's data: they go only to the phones the app pinned, never to a log or a metric.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1228,7 +1360,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 13")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1259,7 +1391,18 @@ pub mod phone_frame {
         /// The agents table, gateway to phone: on connect and on every change.
         #[prost(message, tag="8")]
         Agents(super::AgentsUpdate),
-        /// Fields 9 to 12 are for the shared terminals (RFC 0052, step 9).
+        /// The phone opens a shared terminal (RFC 0052, step 9). The only terminal calls it may send.
+        #[prost(message, tag="9")]
+        TerminalOpen(super::TerminalOpen),
+        /// The phone closes a terminal request it opened.
+        #[prost(message, tag="10")]
+        TerminalClose(super::TerminalClose),
+        /// The shared terminals, gateway to phone: on connect and on every change.
+        #[prost(message, tag="11")]
+        Terminals(super::PhoneTerminals),
+        /// One batch of a shared terminal's output, gateway to phone, read-only.
+        #[prost(message, tag="12")]
+        TerminalFrame(super::TerminalFrame),
         /// The status value, gateway to phone: on connect and on every change.
         #[prost(message, tag="13")]
         Status(super::StatusUpdate),
@@ -1391,6 +1534,51 @@ impl PhoneSigner {
             "PHONE_SIGNER_UNSPECIFIED" => Some(Self::Unspecified),
             "PHONE_SIGNER_P256_RAW" => Some(Self::P256Raw),
             "PHONE_SIGNER_WEBAUTHN" => Some(Self::Webauthn),
+            _ => None,
+        }
+    }
+}
+/// TerminalEnd says why a terminal request ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum TerminalEnd {
+    /// Not an end.
+    Unspecified = 0,
+    /// The terminal is not shared (any more), or the request was refused.
+    Unshared = 1,
+    /// The phone or the app closed it.
+    Closed = 2,
+    /// The publisher is gone.
+    Stopped = 3,
+    /// The phone is too slow or over the rate.
+    Slow = 4,
+    /// The phone is no longer paired.
+    Revoked = 5,
+}
+impl TerminalEnd {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "TERMINAL_END_UNSPECIFIED",
+            Self::Unshared => "TERMINAL_END_UNSHARED",
+            Self::Closed => "TERMINAL_END_CLOSED",
+            Self::Stopped => "TERMINAL_END_STOPPED",
+            Self::Slow => "TERMINAL_END_SLOW",
+            Self::Revoked => "TERMINAL_END_REVOKED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "TERMINAL_END_UNSPECIFIED" => Some(Self::Unspecified),
+            "TERMINAL_END_UNSHARED" => Some(Self::Unshared),
+            "TERMINAL_END_CLOSED" => Some(Self::Closed),
+            "TERMINAL_END_STOPPED" => Some(Self::Stopped),
+            "TERMINAL_END_SLOW" => Some(Self::Slow),
+            "TERMINAL_END_REVOKED" => Some(Self::Revoked),
             _ => None,
         }
     }

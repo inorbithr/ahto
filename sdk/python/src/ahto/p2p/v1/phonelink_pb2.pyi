@@ -32,6 +32,15 @@ class PhoneSigner(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PHONE_SIGNER_P256_RAW: _ClassVar[PhoneSigner]
     PHONE_SIGNER_WEBAUTHN: _ClassVar[PhoneSigner]
 
+class TerminalEnd(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TERMINAL_END_UNSPECIFIED: _ClassVar[TerminalEnd]
+    TERMINAL_END_UNSHARED: _ClassVar[TerminalEnd]
+    TERMINAL_END_CLOSED: _ClassVar[TerminalEnd]
+    TERMINAL_END_STOPPED: _ClassVar[TerminalEnd]
+    TERMINAL_END_SLOW: _ClassVar[TerminalEnd]
+    TERMINAL_END_REVOKED: _ClassVar[TerminalEnd]
+
 class AgentState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     AGENT_STATE_UNSPECIFIED: _ClassVar[AgentState]
@@ -49,6 +58,12 @@ PHONE_ANSWER_STATUS_REFUSED: PhoneAnswerStatus
 PHONE_SIGNER_UNSPECIFIED: PhoneSigner
 PHONE_SIGNER_P256_RAW: PhoneSigner
 PHONE_SIGNER_WEBAUTHN: PhoneSigner
+TERMINAL_END_UNSPECIFIED: TerminalEnd
+TERMINAL_END_UNSHARED: TerminalEnd
+TERMINAL_END_CLOSED: TerminalEnd
+TERMINAL_END_STOPPED: TerminalEnd
+TERMINAL_END_SLOW: TerminalEnd
+TERMINAL_END_REVOKED: TerminalEnd
 AGENT_STATE_UNSPECIFIED: AgentState
 AGENT_STATE_WORKING: AgentState
 AGENT_STATE_IDLE: AgentState
@@ -100,16 +115,40 @@ class WatchLinkRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., install_id: _Optional[str] = ..., version: _Optional[str] = ...) -> None: ...
 
 class WatchLinkResponse(_message.Message):
-    __slots__ = ("hello", "detail_requested", "answer_received", "peer_changed")
+    __slots__ = ("hello", "detail_requested", "answer_received", "peer_changed", "terminal_requested", "terminal_released")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     DETAIL_REQUESTED_FIELD_NUMBER: _ClassVar[int]
     ANSWER_RECEIVED_FIELD_NUMBER: _ClassVar[int]
     PEER_CHANGED_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_REQUESTED_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_RELEASED_FIELD_NUMBER: _ClassVar[int]
     hello: WatchLinkHello
     detail_requested: DetailRequested
     answer_received: AnswerReceived
     peer_changed: PhonePeerChanged
-    def __init__(self, hello: _Optional[_Union[WatchLinkHello, _Mapping]] = ..., detail_requested: _Optional[_Union[DetailRequested, _Mapping]] = ..., answer_received: _Optional[_Union[AnswerReceived, _Mapping]] = ..., peer_changed: _Optional[_Union[PhonePeerChanged, _Mapping]] = ...) -> None: ...
+    terminal_requested: TerminalRequested
+    terminal_released: TerminalReleased
+    def __init__(self, hello: _Optional[_Union[WatchLinkHello, _Mapping]] = ..., detail_requested: _Optional[_Union[DetailRequested, _Mapping]] = ..., answer_received: _Optional[_Union[AnswerReceived, _Mapping]] = ..., peer_changed: _Optional[_Union[PhonePeerChanged, _Mapping]] = ..., terminal_requested: _Optional[_Union[TerminalRequested, _Mapping]] = ..., terminal_released: _Optional[_Union[TerminalReleased, _Mapping]] = ...) -> None: ...
+
+class TerminalRequested(_message.Message):
+    __slots__ = ("request_id", "terminal_id", "from_peer", "name")
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
+    FROM_PEER_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    terminal_id: str
+    from_peer: str
+    name: str
+    def __init__(self, request_id: _Optional[str] = ..., terminal_id: _Optional[str] = ..., from_peer: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+
+class TerminalReleased(_message.Message):
+    __slots__ = ("request_id", "end")
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    end: TerminalEnd
+    def __init__(self, request_id: _Optional[str] = ..., end: _Optional[_Union[TerminalEnd, str]] = ...) -> None: ...
 
 class WatchLinkHello(_message.Message):
     __slots__ = ("gateway_peer_id", "network", "node_time")
@@ -329,6 +368,88 @@ class PublishStatusResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class PublishSharesRequest(_message.Message):
+    __slots__ = ("network", "terminals")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    TERMINALS_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    terminals: _containers.RepeatedCompositeFieldContainer[PhoneTerminal]
+    def __init__(self, network: _Optional[str] = ..., terminals: _Optional[_Iterable[_Union[PhoneTerminal, _Mapping]]] = ...) -> None: ...
+
+class PublishSharesResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class PhoneTerminal(_message.Message):
+    __slots__ = ("terminal_id", "title", "agent_id", "expires_ms")
+    TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    AGENT_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_MS_FIELD_NUMBER: _ClassVar[int]
+    terminal_id: str
+    title: str
+    agent_id: str
+    expires_ms: int
+    def __init__(self, terminal_id: _Optional[str] = ..., title: _Optional[str] = ..., agent_id: _Optional[str] = ..., expires_ms: _Optional[int] = ...) -> None: ...
+
+class PushTerminalFrameRequest(_message.Message):
+    __slots__ = ("network", "frame", "terminal_id")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    FRAME_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    frame: TerminalFrame
+    terminal_id: str
+    def __init__(self, network: _Optional[str] = ..., frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., terminal_id: _Optional[str] = ...) -> None: ...
+
+class PushTerminalFrameResponse(_message.Message):
+    __slots__ = ("accepted", "ended")
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ENDED_FIELD_NUMBER: _ClassVar[int]
+    accepted: bool
+    ended: TerminalEnd
+    def __init__(self, accepted: _Optional[bool] = ..., ended: _Optional[_Union[TerminalEnd, str]] = ...) -> None: ...
+
+class TerminalFrame(_message.Message):
+    __slots__ = ("terminal_id", "request_id", "seq", "data", "snapshot", "cols", "rows", "end")
+    TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    COLS_FIELD_NUMBER: _ClassVar[int]
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    terminal_id: str
+    request_id: str
+    seq: int
+    data: bytes
+    snapshot: bool
+    cols: int
+    rows: int
+    end: TerminalEnd
+    def __init__(self, terminal_id: _Optional[str] = ..., request_id: _Optional[str] = ..., seq: _Optional[int] = ..., data: _Optional[bytes] = ..., snapshot: _Optional[bool] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ..., end: _Optional[_Union[TerminalEnd, str]] = ...) -> None: ...
+
+class TerminalOpen(_message.Message):
+    __slots__ = ("terminal_id",)
+    TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
+    terminal_id: str
+    def __init__(self, terminal_id: _Optional[str] = ...) -> None: ...
+
+class TerminalClose(_message.Message):
+    __slots__ = ("request_id",)
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    def __init__(self, request_id: _Optional[str] = ...) -> None: ...
+
+class PhoneTerminals(_message.Message):
+    __slots__ = ("terminals", "publisher_peer_id")
+    TERMINALS_FIELD_NUMBER: _ClassVar[int]
+    PUBLISHER_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    terminals: _containers.RepeatedCompositeFieldContainer[PhoneTerminal]
+    publisher_peer_id: str
+    def __init__(self, terminals: _Optional[_Iterable[_Union[PhoneTerminal, _Mapping]]] = ..., publisher_peer_id: _Optional[str] = ...) -> None: ...
+
 class PhoneAgent(_message.Message):
     __slots__ = ("id", "name", "machine", "project", "state", "since_ms", "terminal_id", "harness", "model")
     ID_FIELD_NUMBER: _ClassVar[int]
@@ -406,7 +527,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "status")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -415,6 +536,10 @@ class PhoneFrame(_message.Message):
     RESULT_FIELD_NUMBER: _ClassVar[int]
     PING_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_OPEN_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_CLOSE_FIELD_NUMBER: _ClassVar[int]
+    TERMINALS_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_FRAME_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
@@ -424,8 +549,12 @@ class PhoneFrame(_message.Message):
     result: PhoneAnswerResult
     ping: PhonePing
     agents: AgentsUpdate
+    terminal_open: TerminalOpen
+    terminal_close: TerminalClose
+    terminals: PhoneTerminals
+    terminal_frame: TerminalFrame
     status: StatusUpdate
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ...) -> None: ...
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ...) -> None: ...
 
 class PhoneDetailGet(_message.Message):
     __slots__ = ("request_id", "item_id")

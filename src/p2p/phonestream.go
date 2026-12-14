@@ -149,7 +149,9 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				}
 				buf = AppendFrame(buf[:0], f)
 				_ = st.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
-				if _, err := checked.Write(buf); err != nil {
+				_, err := checked.Write(buf)
+				c.termTaken(f)
+				if err != nil {
 					_ = st.Reset()
 					return
 				}
@@ -194,7 +196,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				_ = st.Reset() // a flood
 				return
 			}
-		case tagDetail:
+		case tagDetail, tagTermOpen, tagTermClose: // the phone's only terminal messages; any other tag, a frame or input, resets
 			if n > phoneMaxSmall || !details.allowOne(now) {
 				_ = st.Reset()
 				return

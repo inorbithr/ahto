@@ -256,10 +256,11 @@ func TestPhoneStreamResetsBadFrames(t *testing.T) {
 	r := newPhoneRig(t)
 	big := binary.BigEndian.AppendUint32(nil, PhoneMaxFrame+1)
 	for name, b := range map[string][]byte{
-		"over 128 KiB":       big,
-		"a ping of 2 KiB":    append(binary.BigEndian.AppendUint32(nil, 2<<10), bytes.Repeat([]byte{tagPing, 0}, 1<<10)...),
-		"an unknown field":   AppendFrame(nil, []byte{0x42, 0x00}),
-		"a flood of answers": bytes.Repeat(AppendFrame(nil, mustMarshalAnswer(t)), 60),
+		"over 128 KiB":     big,
+		"a ping of 2 KiB":  append(binary.BigEndian.AppendUint32(nil, 2<<10), bytes.Repeat([]byte{tagPing, 0}, 1<<10)...),
+		"an unknown field": AppendFrame(nil, []byte{0x42, 0x00}),
+		"a terminal frame (input) from the phone": AppendFrame(nil, []byte{tagTermFrame, 0x00}),
+		"a flood of answers":                      bytes.Repeat(AppendFrame(nil, mustMarshalAnswer(t)), 60),
 	} {
 		st := r.rawPhone(t)
 		_, _ = st.Write(b)
