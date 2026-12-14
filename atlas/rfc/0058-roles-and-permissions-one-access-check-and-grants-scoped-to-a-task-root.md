@@ -250,7 +250,7 @@ that live in the terminal app and are decided there.
 
 ## Status log
 
-- 2026-12-14: written from the owner's correction (a project is a root task, groups are RFC 0047
+- 2026-12-14: written after the design review (a project is a root task, groups are RFC 0047
   departments), the terminal app's roles PRD and a read of `src/identity/authorize.go`, RFC 0047, RFC 0056
   and PR 1693. Docs only. Review notes applied the same day: preset and deny cites, `heldBy` reuse,
   per-function oracles, the not-found rule limited to root-scoped callers, `Export` and `PlanTasks`,

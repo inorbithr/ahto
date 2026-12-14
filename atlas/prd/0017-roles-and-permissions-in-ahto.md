@@ -18,7 +18,7 @@ in its own PRD 0009; this is the part ahto serves. Design: RFC 0058, on RFC 0047
 
 Full role-based access with resource scopes for the terminal app and ahto: who can do what, where, until
 when, given by whom. The terminal app also asked for departments and for projects as resources. The
-owner's correction of 2026-12-14: a project already exists (a root task), and groups are RFC 0047's
+design review of 2026-12-14: a project already exists (a root task), and groups are RFC 0047's
 departments; add neither a second project type nor a second group model.
 
 ## Who and what for
