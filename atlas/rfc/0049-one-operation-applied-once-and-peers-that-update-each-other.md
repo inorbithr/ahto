@@ -818,6 +818,11 @@ Operation sync between peers, tasks first: stream and cursor, member and signatu
 the apply order, per-peer limits, the warning of B2, the TLA+ model, the two-gateway tests.
 Finishes the open part of RFC 0020 (chunk 4). Cut into chunks in its own review.
 
+**Amended by RFC 0056 (2026-12-14).** Phase 2 applies to task trees marked as shared with the network
+and no others. B1's op hash v2 is replaced by v3 (adds `tree` and the author's `prev_hash` to
+`network`); the order of receipt gains the chain check and "the signer's right at the op's time"; the
+op's signature is checked on import as well as on sync. Phase 2 is cut into steps 9 to 12 of RFC 0056.
+
 ### Phases 3 and 4 (later)
 
 Phase 3 (lake files by hash between peers, signed manifests, the open part of RFC 0008) and
