@@ -10,10 +10,9 @@ summary: "One read API, CheckAccess and WhoCan, answers 'may this caller do X on
 
 # Roles and permissions, one access check and grants scoped to a task root
 
-PRD 0017. Extends RFC 0047 (grants, and its departments section G1 to G10), RFC 0020 (a root task is
-a project), RFC 0014 (the membership log) and RFC 0056 (step 14, "rights by person", is taken over
+PRD 0017. Extends RFC 0047 (grants, and its departments section G1 to G10), RFC 0014 (the membership log) and RFC 0056 (step 14, "rights by person", is taken over
 by step A3 here). Builds on PR 1693 (`identity.MayWriteTask`, open on 2026-12-14). ADR 0079 stands
-(history is private to its owner; nothing here grants it). Status: proposed; nothing is built.
+(history is private to its owner; nothing here grants it). A root task is a project (`proto/ahto/task/v1/task.proto:5`). Status: proposed; nothing is built.
 
 **In plain words.** Today a person can write tasks everywhere on a gateway, or only in the
 repositories a pattern names, or not at all. A team lead cannot say "this agent may change the
@@ -21,28 +20,28 @@ tasks of the Payments project and nothing else". And no screen can answer "why w
 "who may change this" without copying the rules. This RFC adds one question API, lets a grant name a
 project (a root task), and lets a group hold grants, all on the pieces that exist.
 
+## Decided in the design (engineering, not owner calls)
+
+- **Where a root scope lives in the log.** The existing grant entry's `glob` field carries
+  `task:<root id>` (a repository key always contains a slash, a root id never does), and the first such
+  entry writes `KindMinReader` as groups do (RFC 0047 G9). An old reader matches nothing for it, which is
+  less access, never more. A new entry kind would cost a spec change and a second table for no gain.
+- **Group admin** stays out, as RFC 0047 Q2 already decided (admin only in v1). Not asked again.
+
 ## Open questions for the owner
 
-1. Where does a root-task scope live in the log? Recommendation: the existing grant entry's `glob`
-   field carries `task:<root id>` (a root's id never contains a slash, a repository key always
-   does), and the first such entry writes `KindMinReader` as groups do (RFC 0047 G9). An old reader
-   then matches nothing for it, which is less access, never more. The alternative, a new entry kind,
-   costs a spec change for no gain.
-2. May a scoped-root holder create a new project (a root)? Recommendation: no; `AddTask` without a
-   parent and `MoveTask` to the top need a network-wide `tasks.write`, so a root grant cannot mint
-   scope for itself.
-3. Does a task-root grant also cover repositories? Recommendation: only when the grant says
-   `repos` (a flag in the scope string, `task:<root>+repos`), and only for the roles `read` and
-   `source.write` on the repositories that tasks under the root name by `repository_id` at call
-   time. Default off.
-4. Per-root reads in step A3, or writes only first? Recommendation: writes in A3.1, reads in A3.2,
-   because reads touch every list and watch call (section 4).
-5. Custom roles (a named set an admin defines) in this RFC, or only the built-in names? Recommendation:
-   built-in names now (section 2), custom roles as step 6 only if a real need shows up.
-6. Group admin (a lead who adds people to their own department): still no, as RFC 0047 Q2. Say so
-   again or lift it for step A1? Recommendation: keep admin only.
-7. May a caller ask `CheckAccess` about another person? Recommendation: admin only; `WhoCan` admin
-   only. A root's owner seeing who can reach their project waits for group admin.
+1. May a root-scoped holder create a new project (a root)? Recommendation: no. `AddTask` without a
+   parent and `MoveTask` to the top need a network-wide `tasks.write`, so a root grant cannot mint scope
+   for itself.
+2. Does a task-root grant also cover repositories? Recommendation: only when the grant says `repos`
+   (`task:<root>+repos`), only for `read` and `source.write`, on the repositories the root's tasks name
+   at call time. Default off, and step 6 only.
+3. Per-root reads with the first release of A3, or writes first? Recommendation: writes in step 3,
+   reads in step 4, because reads touch every list, export and watch call (section 3).
+4. Custom roles (a named set an admin defines) or only the built-in names? Recommendation: built-in names
+   now (section 2); custom roles as step 6 only if a real need shows up.
+5. May `CheckAccess` answer about another person, and `WhoCan`? Recommendation: admin only for both. A
+   root's owner seeing who can reach their project waits for group admin.
 
 ## 1. What exists, and what is reused
 
@@ -59,6 +58,7 @@ Read on origin/main at `1e8674e6`, 2026-12-14.
 | A task write check for another service | `identity.MayWriteTask` | PR 1693, open |
 | Departments | `KindGroup`, `KindGroupMember`, group grants, union, no deny, limits | RFC 0047 G1 to G10, proposed; no code on main (`KindGroup` is absent from `src/p2p/logv2.go`) |
 | A root task is a project | `parent_id` empty, `AddTask` "without parent_id it is a new project" | `proto/ahto/task/v1/task.proto:5,51` |
+| Held roles of a caller | `heldBy` (network-wide plus every scoped role), used by `Hide`, `Holds`, `Grants` | `authorize.go:312`; `Grants` repeats its loop at `:350` |
 | Task ops are signed | the op log, RFC 0056 section 2 | `proto/ahto/task/v1/task.proto:393-415` |
 
 **Duplicates found (owner rule: fold them).** Several functions answer "may this caller" for a
@@ -96,7 +96,7 @@ Answers that depend on time (a `ttl` end) carry `until`, the nearest end among t
 
 Roles are named sets of grant bits, shown by name and never stored as a new thing: `admin` is
 `network.admin`; `member` is `read`; `task editor` is `read` plus `tasks.write`; `repository editor`
-adds `source.write`; `agent runner` adds `runs.dispatch`; the agent presets of RFC 0047 (D5) are the
+adds `source.write`; `agent runner` adds `runs.dispatch`; the agent presets of RFC 0047 (the `--agent-role` list near its line 356) are the
 same names. `ListRoles` returns the table and each name's bits and the rpcs it opens (from the needs
 option), so a UI draws "what a role can do" from ahto, not from a copy. A scoped role is that name plus
 a scope (a glob today, a task root in step A3, both in a group). Custom roles are step 6, if wanted.
@@ -104,12 +104,12 @@ a scope (a glob today, a task root in step A3, both in a group). Custom roles ar
 One answer, three callers: the web UI's person page and the terminal app read `effective_grants`
 (RFC 0047 G7) and call `CheckAccess` for "why"; the CLI has `ahto access check` and `ahto access who`;
 MCP gets the two tools. The MCP `Hide` and `Holds` lists, `GetInfo.grants` and the three `May*` helpers
-are re-expressed over one `held(caller)` function that `authorize` also uses.
+are re-expressed over `heldBy`, which step 1 extends (it already serves `Hide`, `Holds` and `Grants`; the copy of its loop inside `Grants` at `authorize.go:350` is folded into it), and over one `decide` function that `authorize` also uses.
 
 ## 3. A3: a grant scoped to a task root
 
 A scope today is a repository glob. A scope can now also name a root task: the grant `tasks.write` on
-`task:<root id>` means "write the tasks in that root's tree". A root task is a project (RFC 0020), so
+`task:<root id>` means "write the tasks in that root's tree". A root task is a project (`proto/ahto/task/v1/task.proto:5`), so
 this is "a grant per project" with no new type.
 
 Decision, per touched task `t` of a request (the same list `scopedForTask` already collects: `id`,
@@ -134,7 +134,7 @@ same function, so this RFC extends it by one case and adds no second check. A re
 `g.Scoped` is the list the snapshot already holds; the entry parser reads the `task:` prefix.
 
 **Reads (A3.2).** Task reads (`GetTask`, `ListTasks`, `GetTree`, `GetChain`, `WatchTasks`, `ListNext`,
-`ListLate`, `ListHistory`) need `read` for the whole gateway today. A root-scoped `read` lets a caller
+`ListLate`, `ListHistory`, and `Export` and `PlanTasks`, both `read` in `docs/grants.md`) need `read` for the whole gateway today. A root-scoped `read` lets a caller
 see only the trees of its roots. The list calls filter in the query (a root id set added to the
 tree-order scan), so counts and pages never include what the caller cannot see; a watch filters before
 it sends. A caller holding whole-gateway `read` is untouched.
@@ -166,10 +166,14 @@ model; this RFC adds none. It states what A1 needs on top, nothing more:
 
 - Every existing grant entry keeps its meaning. A network that writes no root scope and no group keeps
   an unchanged log, and old nodes keep authorizing (RFC 0047 G9).
-- `CheckAccess` is new; no existing call changes its answer. The `Hide`, `Holds`, `Grants` and `May*`
+- `CheckAccess` is new; no existing call changes its answer, and no existing caller's refusal changes: only a root-scoped caller, which exists only after an admin writes a root scope, gets not found (section 6). The `Hide`, `Holds`, `Grants` and `May*`
   rewrites (step 1) are checked by a table test that runs both the old and the new function over every
   rpc for admin, member, scoped, network-wide and no-session callers and requires equal answers before the
-  old code is deleted.
+  old code is deleted. The oracle differs per function, because they differ today: `Hide`, `Holds` and
+  `Grants` are checked against the old `heldBy` (network-wide roles plus every scoped role);
+  `MayListRepositories` and `Standing` against the old network-wide-only reading (`g.Roles`, no scoped
+  roles); `authorize` against itself, since it uses neither (it adds scoped roles per touched
+  repository). The new code keeps each reading as a named mode, so no answer changes.
 - A root scope is only written by an admin, with `ahto setup --agent-role` or the grant call naming
   `--root`. The first one writes `KindMinReader`; the gateway refuses the write while a node reports a lower
   reader version, as G9 says.
@@ -184,7 +188,7 @@ model; this RFC adds none. It states what A1 needs on top, nothing more:
 | Privilege escalation by moving a task between roots (a scoped caller drags a foreign task into its root, or its own task out to read or write elsewhere) | A move needs a covered source and a covered destination, both read from the store, never from the request; the apply re-checks the signer's right on both roots at the op's time (RFC 0056 2.2 "the signer's right at that time"). A move to the top needs network-wide `tasks.write`. |
 | A task is reparented by `UpdateTask` or `AddTask` `parent_id` | `parent_id` is in the touched list already; the new parent's root must be covered. |
 | Escalation through a root scope minting scope (creating a root) | A root scope never creates a root (question 2). |
-| Leak through distinct refusal codes (told "exists but not yours" against "no such task") | The rule PR 1693 used: unreachable equals not found. A task outside the caller's roots answers NOT_FOUND with the reason an unknown id gets (`task_not_found`), on reads, writes, `CheckAccess` and `WhoCan`'s resource; one text, one code, same size and path. A refusal for a missing grant on a task the caller can reach still names the need (`needs tasks.write; you hold read`), as today. |
+| Leak through distinct refusal codes (told "exists but not yours" against "no such task") | The rule PR 1693 used for a run's `task_id`: unreachable equals not found (it maps an unknown id and a task the caller may not write to `task_not_found`). For a **root-scoped** caller this RFC applies it to reads, writes and `CheckAccess`: a task outside its roots answers NOT_FOUND with the unknown id's reason, one text, one code. **Glob-scoped** callers keep today's refusal (`needs tasks.write; you hold ...`, `authorize.go:162`), which names the need and not the task; a later step may move them to not found, and this RFC does not change it. A refusal on a task the caller can reach still names the need, as today. |
 | A list or count leaking what it hides | Filtering is in the query, so totals, pages and the cursor exclude hidden trees; a watch filters before it sends. |
 | `CheckAccess` as an oracle for probing another person's rights | Own person for any session; another person and `WhoCan` need `network.admin`. A caller asking about an unreachable resource gets the not-found answer. |
 | Time of check against time of use (a root changes between check and apply) | The check is pinned to the ids it resolved, as `pin(req, "repo", id)` pins today; the apply re-checks (as above); a stream calls `Reauthorize`. |
@@ -199,14 +203,14 @@ The check runs on every rpc. Hot paths touched: `Service.authorize` (every call)
 
 | Path | Target | Why it holds |
 | --- | --- | --- |
-| `authorize` for a caller with no scoped grant | no change: ns/op, B/op and allocs/op within 2% of main, 0 allocs | the new branch is behind `len(g.Scoped) > 0` as the repository one is; no lock, no clock read added |
-| `authorize` for a scoped task write | at most one added `root(t)` lookup per touched task; 0 extra allocations | `root(t)` is an in-memory map of task id to root id kept by the store beside `TaskRepo`; it changes on `MoveTask` and import only; scopes held per credential in the snapshot as a small sorted slice of root ids, compared by string |
+| `authorize` for a caller with no scoped grant | no change: ns/op, B/op and allocs/op within 2% of main (about 365 ns/op), no more than main's 4 B/op and 1 allocs/op | the new branch is behind `len(g.Scoped) > 0` as the repository one is; no lock, no clock read added |
+| `authorize` for a scoped task write | at most one added `root(t)` lookup per touched task; 0 extra allocations | `root(t)` is an in-memory map of task id to root id kept by the store beside `TaskRepo` (about 48 bytes a task: a 16-byte id key, a shared root id string header and map overhead, so about 5 MB at 100,000 tasks; rebuilt at boot in one pass over the task table, about the cost of the existing task load, and updated by `MoveTask`, `AddTask` and import only); it changes on `MoveTask` and import only; scopes held per credential in the snapshot as a small sorted slice of root ids, compared by string |
 | `CheckAccess` | one `authorize` plus building one small request; not on a hot path | the one function |
 | `WhoCan` | O(persons and groups) once per call, paged | off the hot path; read-only snapshot, no lock |
 | Task list with a root filter | the unfiltered scan unchanged; the filtered one adds an integer set test per row | the root ids are resolved to the store's integer keys once per call |
 | Snapshot rebuild at apply | reuse RFC 0047 G4 (one person's union per member change) | cost sits at apply |
 
-Benchmark plan, against main with the existing benchmark and no parallel harness: `BenchmarkAuthorize` in
+Baseline on main (`1e8674e6`, `go test -run x -bench BenchmarkAuthorize -benchmem -count=5 ./src/identity/`, 2026-12-14, Mac): 361.8 to 365.2 ns/op, 4 B/op, 1 allocs/op. The benchmark's own comment says it must not allocate, yet one allocation exists on main today, so the targets read "no more than main", and step 1 may name and remove it. Benchmark plan, against main with the existing benchmark and no parallel harness: `BenchmarkAuthorize` in
 `src/identity/authorize_test.go:431` (a member's read) run on main and on the branch with `-count=10`
 and `benchstat`; one added row in the same file for a scoped task write (glob scope, root scope, both),
 beside `BenchmarkSessionGet`; the task package's own list benchmark for A3.2 if one exists by then
@@ -219,7 +223,7 @@ strings already in hand; no decode and re-encode.
 
 | # | Step | Behaviour change | Proof |
 | --- | --- | --- | --- |
-| 1 | **One held function.** `held(caller)` and `decide(caller, rpc, req, journal)` factored out of `authorize`; `Hide`, `Holds`, `Grants`, `MayListRepositories`, `Standing` use it; the old-versus-new table test | none | table test equal; `BenchmarkAuthorize` unchanged |
+| 1 | **One held function.** `held(caller)` and `decide(caller, rpc, req, journal)` factored out of `authorize`; `Hide`, `Holds`, `Grants`, `MayListRepositories`, `Standing` use it; the old-versus-new table test | none | per-function table test (section 5); `BenchmarkAuthorize` unchanged |
 | 2 | **CheckAccess, WhoCan, ListRoles** (identity proto, REST, gRPC, MCP, CLI `ahto access`), with `docs/grants.md` generated | new reads only | own-person, admin, not-found parity tests |
 | 3 | **A3.1 root scope for task writes.** `task:<root>` in the grant, `root(t)`, the move rules, `MayWriteTask` extended, `KindMinReader` | none until a root scope is written | scoped write, move and escalation tests; benchmark row |
 | 4 | **A3.2 root-scoped reads.** Query filter, watch filter, unreachable equals not found | none until a root `read` is written | list count, page and cursor leak tests |
@@ -231,7 +235,7 @@ The terminal app's work (replace its admin copies and its fixture role table wit
 
 ## 9. Not in this RFC
 
-Deny rules (grants stay monotone, RFC 0047 G4), a second project type, a new entry kind for scopes, access
+Deny rules on grants (they stay monotone, RFC 0047 G4). RFC 0056 step 8 adds a `deny` op, a different thing: a record on a task that an action was refused, which the gateway checks so a refused action is refused again in another run of that task. It narrows what a run may do and adds no grant bit, so it is a limit on a run, not a deny rule on a person's grants; `CheckAccess` reports it as its own `via: deny` line and the union of grants is untouched. A second project type, a new entry kind for scopes, access
 requests routed to approvers, model spend limits, and the app-side resources (workflows, tunnels, tools)
 that live in the terminal app and are decided there.
 
@@ -243,3 +247,11 @@ that live in the terminal app and are decided there.
   scope matches by the id's current root, so it fails closed.
 - Per-root reads touch many calls; step 4 lists each rpc it covers in its PR and a test fails for a task
   read rpc that neither filters nor declares itself whole-gateway.
+
+## Status log
+
+- 2026-12-14: written from the owner's correction (a project is a root task, groups are RFC 0047
+  departments), the terminal app's roles PRD and a read of `src/identity/authorize.go`, RFC 0047, RFC 0056
+  and PR 1693. Docs only. Review notes applied the same day: preset and deny cites, `heldBy` reuse,
+  per-function oracles, the not-found rule limited to root-scoped callers, `Export` and `PlanTasks`,
+  the root map cost and main's benchmark baseline.
