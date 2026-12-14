@@ -128,6 +128,25 @@ pub struct RunRequest {
     /// Off, ending the call stops the run.
     #[prost(bool, tag="14")]
     pub keep_running: bool,
+    /// The task this run serves (RFC 0056). It must be a task of this server's task store:
+    /// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+    /// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+    /// this field and parent_run_id are ignored and the run is not tied to a task.
+    #[prost(string, tag="15")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+    /// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+    /// task_id empty the child takes the parent's task, with another task it is refused
+    /// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+    #[prost(string, tag="16")]
+    pub parent_run_id: ::prost::alloc::string::String,
+    /// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+    /// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+    #[prost(string, tag="17")]
+    pub harness: ::prost::alloc::string::String,
+    /// Where the run executes (a machine or sandbox label), for display; same rules as harness.
+    #[prost(string, tag="18")]
+    pub host: ::prost::alloc::string::String,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -214,6 +233,25 @@ pub struct AskRequest {
     /// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
     #[prost(bool, tag="13")]
     pub mcp: bool,
+    /// The task this run serves (RFC 0056). It must be a task of this server's task store:
+    /// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+    /// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+    /// this field and parent_run_id are ignored and the run is not tied to a task.
+    #[prost(string, tag="14")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+    /// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+    /// task_id empty the child takes the parent's task, with another task it is refused
+    /// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+    #[prost(string, tag="15")]
+    pub parent_run_id: ::prost::alloc::string::String,
+    /// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+    /// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+    #[prost(string, tag="16")]
+    pub harness: ::prost::alloc::string::String,
+    /// Where the run executes (a machine or sandbox label), for display; same rules as harness.
+    #[prost(string, tag="17")]
+    pub host: ::prost::alloc::string::String,
 }
 /// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -548,6 +586,17 @@ pub struct Run {
     /// field reads true when its cost_usd is above 0 and false otherwise.
     #[prost(bool, tag="30")]
     pub cost_known: bool,
+    /// The run that started it (a subagent's parent), on the same task; empty for none.
+    #[prost(string, tag="31")]
+    pub parent_run_id: ::prost::alloc::string::String,
+    /// The run record's plain labels (RFC 0056), opaque to ahto: the tool family, a node or tab
+    /// label for display, and the notification the run waits for a person on.
+    #[prost(string, tag="32")]
+    pub harness: ::prost::alloc::string::String,
+    #[prost(string, tag="33")]
+    pub host: ::prost::alloc::string::String,
+    #[prost(string, tag="34")]
+    pub waiting_on: ::prost::alloc::string::String,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -605,6 +654,13 @@ pub struct ListRunsRequest {
     /// Empty for all.
     #[prost(string, tag="5")]
     pub peer: ::prost::alloc::string::String,
+    /// Only the runs of this task: its run summary, oldest first by id. Each run's
+    /// parent_run_id places it in the task's tree of runs.
+    #[prost(string, tag="6")]
+    pub task_id: ::prost::alloc::string::String,
+    /// Only the runs started by this run.
+    #[prost(string, tag="7")]
+    pub parent_run_id: ::prost::alloc::string::String,
 }
 /// ListRunsResponse is the output of ListRuns.
 #[derive(Clone, PartialEq, ::prost::Message)]

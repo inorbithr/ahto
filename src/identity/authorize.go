@@ -7,6 +7,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -264,6 +265,28 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 		s.pinRepository(nestedMsg(req, "task"), "repository_id")
 	}
 	return common
+}
+
+// MayWriteTask says whether the caller of ctx may write the task id, by the rule the task
+// service's writes meet: admin, a network-wide tasks.write, or a scoped one whose glob
+// matches the task's repository (scopedForTask). With identity off every caller may. The
+// agent service asks it before it ties a run to a task.
+func (s *Service) MayWriteTask(ctx context.Context, id string) bool {
+	if !s.on() {
+		return true
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil || stale {
+		return false
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok {
+		return false
+	}
+	if g.Roles&(RoleAdmin|RoleTasksWrite) != 0 {
+		return true
+	}
+	return s.scopedForTask(g.Scoped, &taskv1.GetTaskRequest{Id: id})&RoleTasksWrite != 0
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the

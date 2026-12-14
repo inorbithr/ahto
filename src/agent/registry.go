@@ -33,6 +33,7 @@ type Registry struct {
 	dispatch Dispatch
 	// detach are the caps on detached runs (agents.max_detached_per_person, agents.max_detached).
 	detachPerson, detachGateway int
+	taskRuns                    bool                 // agents.task_runs
 	mcp                         map[string]MCPServer // every server of agents.mcp.servers, enabled or not
 }
 
@@ -76,7 +77,7 @@ func (r *Registry) Reload(s Settings) {
 	}
 	r.mu.Lock()
 	r.agents, r.order, r.fallback, r.dispatch, r.mcp = agents, order, s.Default, s.Dispatch, s.MCP.Servers
-	r.detachPerson, r.detachGateway = s.MaxDetachedPerPerson, s.MaxDetached
+	r.detachPerson, r.detachGateway, r.taskRuns = s.MaxDetachedPerPerson, s.MaxDetached, s.TaskRuns
 	r.mu.Unlock()
 }
 
@@ -91,6 +92,13 @@ func (r *Registry) api(name, kind string, cfg Config, claude string, mcp map[str
 	a := newChat(name, cfg, mcp, on, r.opts.HTTP, r.opts.Version)
 	a.kind = kind
 	return a
+}
+
+// TaskRuns is agents.task_runs in use.
+func (r *Registry) TaskRuns() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.taskRuns
 }
 
 // Dispatch is the dispatch settings in use (RFC 0030).

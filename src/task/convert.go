@@ -44,11 +44,28 @@ func opOf(s string) taskv1.OpKind {
 	return taskv1.OpKind(taskv1.OpKind_value["OP_KIND_"+strings.ToUpper(s)])
 }
 
+// AgentAssignee is the prefix of an assignee that names an agent, such as agent:reviewer
+// (RFC 0056). Any other assignee is a person, in any form the team uses. The prefix is
+// text; ahto never matches what follows it against a harness or model name.
+const AgentAssignee = "agent:"
+
+// AssigneeKind is "agent" for an assignee that starts with AgentAssignee, "person" for any
+// other, and "" for none.
+func AssigneeKind(assignee string) string {
+	switch {
+	case assignee == "":
+		return ""
+	case strings.HasPrefix(assignee, AgentAssignee):
+		return "agent"
+	}
+	return "person"
+}
+
 func (r *row) proto() *taskv1.Task {
 	return &taskv1.Task{
 		Id: r.ID, ParentId: r.ParentID, Rank: r.Rank, Title: r.Title, Body: r.Body,
 		State: stateOf(r.State), Size: r.Size, Hours: r.Hours, StartOn: r.StartOn,
-		DueOn: r.DueOn, Labels: r.Labels, Assignee: r.Assignee, RepositoryId: r.RepositoryID,
+		DueOn: r.DueOn, Labels: r.Labels, Assignee: r.Assignee, AssigneeKind: AssigneeKind(r.Assignee), RepositoryId: r.RepositoryID,
 		Acceptance: r.Acceptance, Evidence: r.Evidence, Pr: r.PR, Deleted: r.Deleted,
 		Version: r.Version, CreatedAt: timestamppb.New(r.CreatedAt), CreatedBy: r.CreatedBy,
 		UpdatedAt: timestamppb.New(r.UpdatedAt), Issue: issueRef(r.Issue),
