@@ -409,7 +409,7 @@ terminal app is always the client):
 | Kind | Name | Request fields | Response fields |
 | --- | --- | --- | --- |
 | rpc | `PublishItems(PublishItemsRequest) returns (PublishItemsResponse)` | `network`, `seq` (uint64), `snapshot` (bool: replace the whole table), `upserts` (repeated `PhoneItem`), `resolved_ids` (repeated string), `paired_peers` (repeated peer id: the only phones served) | `accepted_seq`, `phones_reached` (uint32), `refused` (repeated `RefusedItem`: `id`, `reason`; a row over 1 KiB is refused alone, the rest of the update is applied) |
-| rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool, `answer_id`), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `PHONE_STATE_DISCONNECTED` / `PHONE_STATE_REVOKED`, `relayed`) |
+| rpc, server stream, `long_lived` | `WatchLink(WatchLinkRequest) returns (stream WatchLinkResponse)` | `network`, `install_id`, `version` | `oneof event`: `hello` (`WatchLinkHello`: `gateway_peer_id`, `network`, `node_time`), `detail_requested` (`DetailRequested`: `request_id`, `item_id`, `from_peer`), `answer_received` (`AnswerReceived`: `from_peer`, `answer_frame` bytes holding a `PhoneAnswer` as received, `received` Timestamp, `relayed` bool, `answer_id`), `peer_changed` (`PhonePeerChanged`: `peer_id`, `name`, `state` enum `PHONE_STATE_CONNECTED` / `PHONE_STATE_DISCONNECTED` / `PHONE_STATE_REVOKED`, `relayed`, `language`: the phone's validated BCP 47 tag, empty when unknown; the connect event goes out at attach, so a phone whose hello names a language raises `CONNECTED` once more with it, and again if it changes) |
 | rpc | `PublishDetail(PublishDetailRequest) returns (PublishDetailResponse)` | `request_id`, `item_id`, `detail` (`PhoneDetail`) or `refused` (reason) | empty |
 | rpc | `ResolveAnswer(ResolveAnswerRequest) returns (ResolveAnswerResponse)` | `answer_id`, `status` enum `PHONE_ANSWER_STATUS_ACCEPTED` / `PHONE_ANSWER_STATUS_REFUSED`, `reason` (any snake case word, or empty; the set is open; in use: `bad_signature`, `unknown_device`, `device_revoked`, `replay`, `expired`, `clock`, `hash_changed`, `already_closed`, `not_allowed_remotely`, `too_large`, `busy`, `off`, `bad_frame`, `wrong_audience`, `wrong_network`, `wrong_node`, `request_mismatch`, `unknown_item`, `malformed`) | empty |
 | rpc | `ListPhones(ListPhonesRequest) returns (ListPhonesResponse)`, no side effects | `network` | repeated `PhonePeer`: `peer_id`, `name`, `device_kind`, `connected`, `relayed`, `rtt`, `last_seen` |
@@ -824,8 +824,16 @@ enum TerminalEnd {
   TERMINAL_END_STOPPED = 3;
   TERMINAL_END_SLOW = 4;
   TERMINAL_END_REVOKED = 5;
+  TERMINAL_END_EXPIRED = 6;        // the share ran out before the phone opened it
+  TERMINAL_END_DISABLED = 7;       // p2p.phone.terminals is off
+  TERMINAL_END_PHONE_LIMIT = 8;    // this phone has two views open
+  TERMINAL_END_NETWORK_LIMIT = 9;  // the network has eight views open
+  TERMINAL_END_ALREADY_OPEN = 10;  // this phone has this terminal open already
 }
 ```
+
+New reasons are only ever added at the end, never renumbered. A phone treats a `TerminalEnd` value
+it does not know as `CLOSED` (the view is over; it may open again).
 
 - `WatchLinkResponse` gains `TerminalRequested terminal_requested = 5` (`request_id`,
   `terminal_id`, the phone's peer id and name) and `TerminalReleased terminal_released = 6`
@@ -835,8 +843,12 @@ enum TerminalEnd {
   terminals = 11` (the shared list, sent on connect and on every `PublishShares`) and
   `TerminalFrame terminal_frame = 12`.
 - **Flow.** The phone sends `TerminalOpen`. The gateway checks that the phone is on the paired
-  list and that the id is in the current shared list; if not, it answers a `TerminalFrame` with
-  `end = UNSHARED`, sends Term nothing and stops. Otherwise it makes a new `request_id` and sends
+  list and that the id is in the current shared list; if not, it answers a `TerminalFrame` (with the
+  `terminal_id` the phone sent; there is no `request_id` yet) whose `end` says why, sends Term
+  nothing and stops: `DISABLED` (the setting is off), `STOPPED` (no app is publishing), `UNSHARED`
+  (the id is not on the list), `EXPIRED` (its `expires_ms` passed), `ALREADY_OPEN` (this phone has
+  this terminal open, a second view of it is refused until the first is closed), `PHONE_LIMIT` (two
+  views for this phone) or `NETWORK_LIMIT` (eight on the network), checked in that order. Otherwise it makes a new `request_id` and sends
   Term `TerminalRequested`. Term may still refuse (it answers with `TerminalFrame{end = UNSHARED}`
   for that request), even when the id is on the list. When it accepts, Term sends the snapshot
   first and the live output after it, each with `PushTerminalFrame`. The gateway forwards each
@@ -844,7 +856,10 @@ enum TerminalEnd {
 - **The first frame is the rendered screen.** `snapshot = true` carries Term's rendered visible
   screen: the text and attributes of the visible rows and the cursor position, at `cols` by `rows`.
   It is not a replay of raw history, and scrollback is never sent. Later frames carry the bytes as
-  the tab received them from that moment on.
+  the tab received them from that moment on. What the snapshot holds is Term's contract: the
+  gateway does not render, parse or rewrite anything, it forwards the `data` bytes of every frame
+  (the snapshot included) exactly as Term pushed them, and only checks the size (16 KiB), the
+  `seq` and the request.
 - **Seen on the Mac.** While a request is open, Term shows on the tab who is watching (the phone's
   name from `TerminalRequested`), one line per request, so two phones show as two watchers. The
   person can end any of them there.
@@ -948,6 +963,27 @@ enum TerminalEnd {
    never in a log, metric or span. Benchmark: forwarding at 64 KiB/s to 16 phones. Soak: a slow
    phone, a redial every 9 minutes, a flood of `TerminalOpen`. Security read: share state, a stale
    request id, a revoked phone, a second person, a flood.
+   **Built 2026-12-14 (9a and 9b in one PR, setting `p2p.phone.terminals`, off by default, needs
+   `p2p.phone.enabled`).** `PublishShares`, `PushTerminalFrame`, `TerminalRequested`,
+   `TerminalReleased`, `PhoneFrame` 9 to 12 as written above, in `src/p2p/phoneterminals.go`. Bounds:
+   32 shared terminals, a title of 60 characters, 2 views per phone and 8 per network (a refusal
+   is an `UNSHARED` end frame and nothing for the app), 16 KiB of data per frame, 64 KiB/s per view
+   (16 KiB/s on a relayed phone, a one second bucket), at most 2 terminal frames queued for one
+   phone's writer (one per view at the two-view cap) before the view ends with `SLOW`. The hub keeps
+   no output: a frame is encoded once into the buffer the phone's queue holds (one allocation, no
+   second copy) and the count falls when the phone's writer has written it. State is two maps (the
+   list, at most 32; the requests, at most 8), emptied on close, unshare, phone drop (`CLOSED`, or
+   `REVOKED` when the app leaves the phone off `paired_peers`) and the end of the publisher's
+   `WatchLink` (`STOPPED`). `expires_ms` is honoured by the gateway (a share past it counts as
+   unshared); 0 means the app ends the share. The phone's only terminal messages are open and
+   close: the stream resets any other tag, so no input can be sent. Still open: the per-frame
+   check that a request's phone is on the list is made by ending the phone's requests as soon as
+   it leaves (not per frame); a frame for an ended request is answered `accepted = false` with
+   `CLOSED` whatever the real reason was (the app was told the reason by `TerminalReleased`); the
+   audit rows and the counter metric for dropped frames are a count in the hub (`TerminalDropped`)
+   and no audit row yet; the soak with a redial every 9 minutes and a flood of `TerminalOpen`
+   over a real relay, the pprof soak and the security read of the stream are not done; Term and
+   the phone adopt the calls.
 10. **Now from the gateway.** A separate section, later: the gateway's own machine and model
     figures, not relayed through Term.
 

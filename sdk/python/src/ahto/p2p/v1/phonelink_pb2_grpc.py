@@ -45,6 +45,16 @@ class PhoneLinkServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusResponse.FromString,
                 _registered_method=True)
+        self.PublishShares = channel.unary_unary(
+                '/ahto.p2p.v1.PhoneLinkService/PublishShares',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesResponse.FromString,
+                _registered_method=True)
+        self.PushTerminalFrame = channel.unary_unary(
+                '/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameResponse.FromString,
+                _registered_method=True)
         self.ListPhones = channel.unary_unary(
                 '/ahto.p2p.v1.PhoneLinkService/ListPhones',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ListPhonesRequest.SerializeToString,
@@ -127,6 +137,34 @@ class PhoneLinkServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PublishShares(self, request, context):
+        """Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
+        and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
+        share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
+        counts as not shared. The list lives until the next call or the end of the publisher's
+        WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text
+        over its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;
+        FAILED_PRECONDITION without an open WatchLink stream on the network or with
+        p2p.phone.terminals off; NOT_FOUND for a network this node does not run.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PushTerminalFrame(self, request, context):
+        """Hands one batch of a shared terminal's output to the one phone the request belongs to
+        (read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is
+        single use; a frame for an unknown, ended or other terminal's request is dropped. The first
+        frame of a request is the rendered screen (snapshot). accepted is false when the request is
+        gone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in
+        ended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty
+        request_id, a terminal_id that differs from the frame's or data over 16 KiB;
+        FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListPhones(self, request, context):
         """Lists the phones connected to the phone link now. No side effects.
         """
@@ -166,6 +204,16 @@ def add_PhoneLinkServiceServicer_to_server(servicer, server):
                     servicer.PublishStatus,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusResponse.SerializeToString,
+            ),
+            'PublishShares': grpc.unary_unary_rpc_method_handler(
+                    servicer.PublishShares,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesResponse.SerializeToString,
+            ),
+            'PushTerminalFrame': grpc.unary_unary_rpc_method_handler(
+                    servicer.PushTerminalFrame,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameResponse.SerializeToString,
             ),
             'ListPhones': grpc.unary_unary_rpc_method_handler(
                     servicer.ListPhones,
@@ -336,6 +384,60 @@ class PhoneLinkService:
             '/ahto.p2p.v1.PhoneLinkService/PublishStatus',
             ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PublishShares(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.PhoneLinkService/PublishShares',
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PushTerminalFrame(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame',
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PushTerminalFrameResponse.FromString,
             options,
             channel_credentials,
             insecure,
