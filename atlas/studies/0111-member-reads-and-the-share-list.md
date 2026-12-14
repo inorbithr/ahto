@@ -1,11 +1,11 @@
 ---
 kind: study
 number: 111
-title: A member's reads ignored the share list
+title: Member reads and the share list
 status: built
 date: 2026-12-14
 public: true
-summary: "The authorizer let every session with the network-wide member role call every read rpc on every repository, so the share list (RFC 0034) held for dispatched runs only. A member read now asks Shares.Allows(network, repo, read) for the repository the request resolves to; calls that span repositories are refused for a member."
+summary: "A remote member's reads follow the node's share list (RFC 0034): a read asks Shares.Allows(network, repo, read) for the repository the request resolves to, and calls that span repositories are refused for a member until they can be filtered."
 ---
 
 # What was asked
