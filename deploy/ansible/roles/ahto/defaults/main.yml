@@ -5,7 +5,8 @@
 # --- site ---
 # A domain makes Caddy get a certificate for it and serve it on 443. Empty: plain :80 only.
 ahto_domain: ""
-# The loopback address ahto listens on. Only Caddy reaches it.
+# The loopback address ahto listens on. Only Caddy reaches it; it forwards the visitor's Host and
+# Origin, which the local-only guard would refuse (so ahto_allow_remote stays true).
 ahto_listen: 127.0.0.1:8080
 ahto_allow_remote: true
 
@@ -22,6 +23,7 @@ ahto_binary_path: ""  # path only
 ahto_apt_url: https://lake.ahto.dev/apt
 
 # --- read-only demo mode ---
+# The feeds (security.SyncAdvisories) download hundreds of MB; the advisories timer refreshes them, not visitors.
 # Every rpc that changes the lake or runs code is denied, so it does not exist on any surface.
 # The other writes are refused by public mode, and with allow_remote and sign-in off every
 # write also needs the write token the gateway mints under its data dir (atlas/adr/0071).
@@ -38,7 +40,9 @@ ahto_rpcs_deny:
 # --- limits (the demo's) ---
 ahto_memory_max: 10G
 ahto_cpu_weight: 50
-ahto_query_memory: 4GB  # DuckDB's share of ahto_memory_max
+# DuckDB's share of ahto_memory_max (the rest is git, parsing and the gateway).
+# 2026-12-08: 2GB for #1176, back to 3GB after the spill moved to disk (#1174).
+ahto_query_memory: 3GB
 ahto_advisories_memory_max: 3G
 ahto_speed_memory_max: 5G
 ahto_bundle_memory_max: 3G
@@ -55,6 +59,14 @@ ahto_config_base:
     dir: /var/lib/ahto/lake
     lock_timeout: 6h
     sync_interval: 1h
+    # 2026-12-07: syntax_nodes was 109G of the 190G lake and filled the disk during a 4.4M-blob parse.
+    parse:
+      syntax_nodes: false
+      # 2026-12-07: 4 parse workers (was GOMAXPROCS=4 in the unit); see #1118.
+      workers: 4
+    # The webhook's shared secret is in this file, placed by the owner, never in this repo.
+    webhook:
+      secret_file: /etc/ahto/webhook.secret
     limits:
       query_memory: "{{ ahto_query_memory }}"
     git:
