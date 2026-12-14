@@ -288,6 +288,7 @@ message RunRequest {
   // Plain labels for the run record (RFC 0056): the tool family and where it runs, for
   // display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
   string harness = 17;
+  // Where the run executes (a machine or sandbox label), for display; same rules as harness.
   string host = 18;
 }
 
@@ -367,6 +368,7 @@ message AskRequest {
   // Plain labels for the run record (RFC 0056): the tool family and where it runs, for
   // display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
   string harness = 16;
+  // Where the run executes (a machine or sandbox label), for display; same rules as harness.
   string host = 17;
 }
 

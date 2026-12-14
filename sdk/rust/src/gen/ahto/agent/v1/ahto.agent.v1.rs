@@ -144,6 +144,7 @@ pub struct RunRequest {
     /// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
     #[prost(string, tag="17")]
     pub harness: ::prost::alloc::string::String,
+    /// Where the run executes (a machine or sandbox label), for display; same rules as harness.
     #[prost(string, tag="18")]
     pub host: ::prost::alloc::string::String,
 }
@@ -248,6 +249,7 @@ pub struct AskRequest {
     /// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
     #[prost(string, tag="16")]
     pub harness: ::prost::alloc::string::String,
+    /// Where the run executes (a machine or sandbox label), for display; same rules as harness.
     #[prost(string, tag="17")]
     pub host: ::prost::alloc::string::String,
 }

@@ -428,7 +428,8 @@ type RunRequest struct {
 	ParentRunId string `protobuf:"bytes,16,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
 	// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
 	// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
-	Harness       string `protobuf:"bytes,17,opt,name=harness,proto3" json:"harness,omitempty"`
+	Harness string `protobuf:"bytes,17,opt,name=harness,proto3" json:"harness,omitempty"`
+	// Where the run executes (a machine or sandbox label), for display; same rules as harness.
 	Host          string `protobuf:"bytes,18,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -821,7 +822,8 @@ type AskRequest struct {
 	ParentRunId string `protobuf:"bytes,15,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
 	// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
 	// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
-	Harness       string `protobuf:"bytes,16,opt,name=harness,proto3" json:"harness,omitempty"`
+	Harness string `protobuf:"bytes,16,opt,name=harness,proto3" json:"harness,omitempty"`
+	// Where the run executes (a machine or sandbox label), for display; same rules as harness.
 	Host          string `protobuf:"bytes,17,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

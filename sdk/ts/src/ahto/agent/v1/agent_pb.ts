@@ -365,6 +365,8 @@ export type RunRequest = Message<"ahto.agent.v1.RunRequest"> & {
   harness: string;
 
   /**
+   * Where the run executes (a machine or sandbox label), for display; same rules as harness.
+   *
    * @generated from field: string host = 18;
    */
   host: string;
@@ -608,6 +610,8 @@ export type AskRequest = Message<"ahto.agent.v1.AskRequest"> & {
   harness: string;
 
   /**
+   * Where the run executes (a machine or sandbox label), for display; same rules as harness.
+   *
    * @generated from field: string host = 17;
    */
   host: string;
