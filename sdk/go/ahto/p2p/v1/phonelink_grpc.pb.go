@@ -35,6 +35,8 @@ const (
 	PhoneLinkService_WatchLink_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/WatchLink"
 	PhoneLinkService_PublishDetail_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/PublishDetail"
 	PhoneLinkService_ResolveAnswer_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/ResolveAnswer"
+	PhoneLinkService_PublishAgents_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/PublishAgents"
+	PhoneLinkService_PublishStatus_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/PublishStatus"
 	PhoneLinkService_ListPhones_FullMethodName    = "/ahto.p2p.v1.PhoneLinkService/ListPhones"
 )
 
@@ -72,6 +74,19 @@ type PhoneLinkServiceClient interface {
 	// result is information for the phone only: the app's own state is the truth. Errors:
 	// INVALID_ARGUMENT for an unknown answer or a status that is not set.
 	ResolveAnswer(ctx context.Context, in *ResolveAnswerRequest, opts ...grpc.CallOption) (*ResolveAnswerResponse, error)
+	// Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+	// paired phones only. The table is the last snapshot: a phone that connects later gets it
+	// after the hello. It lives until the next call or the end of the publisher's WatchLink
+	// stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+	// empty network, an empty or long id, a repeated id, a field over its length or a state that
+	// is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+	// FAILED_PRECONDITION without an open WatchLink stream on the network or with
+	// p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+	PublishAgents(ctx context.Context, in *PublishAgentsRequest, opts ...grpc.CallOption) (*PublishAgentsResponse, error)
+	// Keeps one status value, as the last value (like the item table), and sends it to the
+	// paired phones only. An unset or empty status clears it. The value lives until the next
+	// call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+	PublishStatus(ctx context.Context, in *PublishStatusRequest, opts ...grpc.CallOption) (*PublishStatusResponse, error)
 	// Lists the phones connected to the phone link now. No side effects.
 	ListPhones(ctx context.Context, in *ListPhonesRequest, opts ...grpc.CallOption) (*ListPhonesResponse, error)
 }
@@ -133,6 +148,26 @@ func (c *phoneLinkServiceClient) ResolveAnswer(ctx context.Context, in *ResolveA
 	return out, nil
 }
 
+func (c *phoneLinkServiceClient) PublishAgents(ctx context.Context, in *PublishAgentsRequest, opts ...grpc.CallOption) (*PublishAgentsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishAgentsResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishAgents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *phoneLinkServiceClient) PublishStatus(ctx context.Context, in *PublishStatusRequest, opts ...grpc.CallOption) (*PublishStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishStatusResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *phoneLinkServiceClient) ListPhones(ctx context.Context, in *ListPhonesRequest, opts ...grpc.CallOption) (*ListPhonesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListPhonesResponse)
@@ -177,6 +212,19 @@ type PhoneLinkServiceServer interface {
 	// result is information for the phone only: the app's own state is the truth. Errors:
 	// INVALID_ARGUMENT for an unknown answer or a status that is not set.
 	ResolveAnswer(context.Context, *ResolveAnswerRequest) (*ResolveAnswerResponse, error)
+	// Replaces the agents table with the snapshot and sends it, as one AgentsUpdate, to the
+	// paired phones only. The table is the last snapshot: a phone that connects later gets it
+	// after the hello. It lives until the next call or the end of the publisher's WatchLink
+	// stream, when each paired phone is sent an empty table. Errors: INVALID_ARGUMENT for an
+	// empty network, an empty or long id, a repeated id, a field over its length or a state that
+	// is not set; RESOURCE_EXHAUSTED for more than 256 agents or a snapshot over one frame;
+	// FAILED_PRECONDITION without an open WatchLink stream on the network or with
+	// p2p.phone.agents off; NOT_FOUND for a network this node does not run.
+	PublishAgents(context.Context, *PublishAgentsRequest) (*PublishAgentsResponse, error)
+	// Keeps one status value, as the last value (like the item table), and sends it to the
+	// paired phones only. An unset or empty status clears it. The value lives until the next
+	// call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
+	PublishStatus(context.Context, *PublishStatusRequest) (*PublishStatusResponse, error)
 	// Lists the phones connected to the phone link now. No side effects.
 	ListPhones(context.Context, *ListPhonesRequest) (*ListPhonesResponse, error)
 	mustEmbedUnimplementedPhoneLinkServiceServer()
@@ -200,6 +248,12 @@ func (UnimplementedPhoneLinkServiceServer) PublishDetail(context.Context, *Publi
 }
 func (UnimplementedPhoneLinkServiceServer) ResolveAnswer(context.Context, *ResolveAnswerRequest) (*ResolveAnswerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveAnswer not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishAgents(context.Context, *PublishAgentsRequest) (*PublishAgentsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishAgents not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishStatus(context.Context, *PublishStatusRequest) (*PublishStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishStatus not implemented")
 }
 func (UnimplementedPhoneLinkServiceServer) ListPhones(context.Context, *ListPhonesRequest) (*ListPhonesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPhones not implemented")
@@ -290,6 +344,42 @@ func _PhoneLinkService_ResolveAnswer_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PhoneLinkService_PublishAgents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishAgentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishAgents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishAgents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishAgents(ctx, req.(*PublishAgentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PhoneLinkService_PublishStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishStatus(ctx, req.(*PublishStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PhoneLinkService_ListPhones_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListPhonesRequest)
 	if err := dec(in); err != nil {
@@ -326,6 +416,14 @@ var PhoneLinkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveAnswer",
 			Handler:    _PhoneLinkService_ResolveAnswer_Handler,
+		},
+		{
+			MethodName: "PublishAgents",
+			Handler:    _PhoneLinkService_PublishAgents_Handler,
+		},
+		{
+			MethodName: "PublishStatus",
+			Handler:    _PhoneLinkService_PublishStatus_Handler,
 		},
 		{
 			MethodName: "ListPhones",

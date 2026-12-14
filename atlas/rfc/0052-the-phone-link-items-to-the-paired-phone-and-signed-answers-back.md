@@ -702,6 +702,34 @@ Phone Link). Off: Term does not call `PublishAgents`, and the phone's tab says a
 shared. `name` and `project` follow the masking rule of item lines (above): at most their length,
 control and bidirectional characters removed, never a path.
 
+### Status value (added 2026-12-14, step 8)
+
+**Asked.** 2026-12-14, by the phone app: it needs one status value from the Mac besides the
+agents table (the "Now" line of the Deck). Term's answer 3 above left the gateway's own machine
+figures to a later section (step 10); this is smaller and different: one value the **app** holds
+(a state word and one masked line), carried like the item table. It is a small addition in the
+same pattern as `ItemsUpdate`, not a new model.
+
+- **Same scoping.** One publisher per network (the open `WatchLink` stream), receivers only the
+  phones on that publisher's `paired_peers` list, the table dies with the stream, a publish
+  without a stream is `FAILED_PRECONDITION`. No call lists another person's status.
+- **Hop 1.** `rpc PublishStatus(PublishStatusRequest{network, PhoneStatus status})`, `NEED_PHONE_LINK`,
+  `POST /v1/phone/networks/{network}/status`. `PhoneStatus{state, line, since_ms}`: `state` is an
+  opaque snake case word (at most 32 bytes) the phone maps to a symbol and the gateway never reads,
+  `line` is one masked line of at most 160 characters (the masking rule of item lines), `since_ms`
+  is Unix milliseconds. An unset status, or one with an empty `state`, clears the value.
+- **Hop 2.** `PhoneFrame` gains `StatusUpdate status = 13` (`PhoneStatus status`, the publisher's
+  peer id): the last value, whole, sent on connect after `hello` and the agents table (when one is
+  held) and again on every change. Fields 9 to 12 stay free for the terminals above.
+- **Off by default.** The same setting as agents, `p2p.phone.agents` (needs `p2p.phone.enabled`):
+  the line is the person's data too. Off, `PublishAgents` and `PublishStatus` answer
+  `FAILED_PRECONDITION`.
+- **Names the phone's words map to.** The phone's `TerminalOpen`, `TerminalChunk` and
+  `TerminalClose` are this RFC's `TerminalOpen` (phone to gateway, `PhoneFrame` 9), `TerminalFrame`
+  (gateway to phone, 12; `data`, `seq`, `snapshot`) and `TerminalClose` (phone to gateway, 10); the
+  end of a stream is `TerminalFrame.end`. The Term-to-gateway call is `PushTerminalFrame`, a unary
+  call per batch, not a streaming `StreamTerminal`. The RFC's names are kept.
+
 ### Shared terminals, read-only
 
 Term owns the share state: its existing per-tab share switch, shown on the tab; there is no second
@@ -974,6 +1002,18 @@ Pending the owner's answers at the top. Nothing is built.
   stream (the same policy and under 1 s; the admit and read check went from 8 allocations and about 800 ns to 0 allocations, about 130 to 290 ns; the whole read with its per-frame body slice is about 165 ns and 1 allocation); the
   per-stream limiter is a one-slot `cellLimit`. Tests added for the open race on both caps, a peer
   that never reads, a relayed stream and the gateway id. No TLA+ spec models the phone stream.
+- 2026-12-14: step 8 built and the status value added (study 0109; PR on
+  `feat/phonelink-agents-status`), off by default (`p2p.phone.enabled` plus `p2p.phone.agents`).
+  `PublishAgents`, `PublishStatus`, `AgentsUpdate` (`PhoneFrame` 8), `StatusUpdate` (13),
+  `src/p2p/phoneagents.go`. Differences from the text above: (a) the status value is new (section
+  above); (b) the receivers are the hub's connected phones, which are exactly the paired ones
+  (`Attach` refuses a peer that is not on the list and `Publish` drops one removed from it), so
+  there is no second filter; (c) "the same caller" of the stream is the hub's one watcher: the hub
+  has one `WatchLink` per network, whoever opened it; (d) the gateway does not rate limit
+  `PublishAgents` (Term coalesces to one a second; an identical table is not sent twice); (e) a
+  snapshot over one 128 KiB frame is `RESOURCE_EXHAUSTED` and leaves the held table as it was;
+  (f) the takeover clears the table and status of the first publisher (the item table keeps its
+  old rule). Terminals (step 9) are not built.
 
 ## Term review, 2026-12-12
 

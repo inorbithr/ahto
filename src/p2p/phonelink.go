@@ -83,6 +83,9 @@ func (c *PhoneConn) close() { c.once.Do(func() { close(c.done) }) }
 
 // offer queues a frame for the phone without waiting; false when its queue is full.
 func (c *PhoneConn) offer(frame []byte) bool {
+	if frame == nil {
+		return true
+	}
 	select {
 	case c.out <- frame:
 		return true
@@ -141,6 +144,8 @@ type PhoneHub struct {
 	results map[answerKey]phoneResult
 	ring    []ringSlot // results in the order they were stored, a circle of PhoneMaxResults slots
 	rhead   int        // the oldest slot
+	agents  published  // the agents table as the phone gets it (RFC 0052, step 8)
+	state   published  // the status value
 }
 
 // ringSlot remembers when a key's result was stored, so evicting it never removes a newer
@@ -214,6 +219,8 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	if resume == 0 || resume != h.seq || epoch != h.epoch {
 		c.offer(h.snapshotFrame())
 	}
+	c.offer(h.agents.frame) // nil when none is held; offer skips it
+	c.offer(h.state.frame)
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed}}})
 	return c, nil
@@ -555,6 +562,7 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 	}
 	if old != nil { // what the old app was handed or never got will not be answered by this one
 		h.refuseInFlight(phoneReasonOff)
+		h.clearPublished() // the first publisher is gone before the second publishes anything
 	}
 	h.mu.Unlock()
 	if old != nil {
@@ -566,6 +574,7 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 			h.watch = nil
 			h.refuseInFlight(phoneReasonOff)
 			h.clearTable()
+			h.clearPublished()
 		}
 		h.mu.Unlock()
 	}()
@@ -933,7 +942,13 @@ type PhoneLink struct {
 	mu   sync.Mutex // Follow; the map itself is read without it
 	hubs atomic.Pointer[map[string]*PhoneHub]
 	off  bool // p2p.phone.enabled is off: every method answers phone_link_disabled
+	// agents is p2p.phone.agents: the agents table and the status value are carried.
+	agents bool
 }
+
+// WithAgents sets whether PublishAgents and PublishStatus are served (p2p.phone.agents) and
+// returns the service. Off, both answer FAILED_PRECONDITION.
+func (s *PhoneLink) WithAgents(on bool) *PhoneLink { s.agents = on; return s }
 
 // OffPhoneLink is the service a gateway with the phone link off serves, so a caller gets the
 // reason phone_link_disabled and not the not_found of a network the node is not in.
@@ -1056,4 +1071,34 @@ func (s *PhoneLink) ListPhones(_ context.Context, req *p2pv1.ListPhonesRequest) 
 		return nil, err
 	}
 	return &p2pv1.ListPhonesResponse{Phones: h.Phones()}, nil
+}
+
+// PublishAgents keeps the agents table and sends it to the paired phones.
+func (s *PhoneLink) PublishAgents(_ context.Context, req *p2pv1.PublishAgentsRequest) (*p2pv1.PublishAgentsResponse, error) {
+	h, err := s.hub(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	if !s.agents {
+		return nil, status.Error(codes.FailedPrecondition, "agents are off on this gateway (p2p.phone.agents)")
+	}
+	if err := h.PublishAgents(req.GetAgents()); err != nil {
+		return nil, err
+	}
+	return &p2pv1.PublishAgentsResponse{}, nil
+}
+
+// PublishStatus keeps the status value and sends it to the paired phones.
+func (s *PhoneLink) PublishStatus(_ context.Context, req *p2pv1.PublishStatusRequest) (*p2pv1.PublishStatusResponse, error) {
+	h, err := s.hub(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	if !s.agents {
+		return nil, status.Error(codes.FailedPrecondition, "the status is off on this gateway (p2p.phone.agents)")
+	}
+	if err := h.PublishStatus(req.GetStatus()); err != nil {
+		return nil, err
+	}
+	return &p2pv1.PublishStatusResponse{}, nil
 }
