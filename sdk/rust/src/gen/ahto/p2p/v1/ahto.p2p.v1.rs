@@ -903,6 +903,9 @@ pub struct PhonePeerChanged {
     /// True when the connection is relayed.
     #[prost(bool, tag="4")]
     pub relayed: bool,
+    /// The phone's language as a BCP 47 tag, as its hello gave it after validation; empty when unknown.
+    #[prost(string, tag="5")]
+    pub language: ::prost::alloc::string::String,
 }
 /// PublishDetailRequest is the input of PublishDetail.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

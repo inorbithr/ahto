@@ -1103,7 +1103,9 @@ type PhonePeerChanged struct {
 	// What happened.
 	State PhoneState `protobuf:"varint,3,opt,name=state,proto3,enum=ahto.p2p.v1.PhoneState" json:"state,omitempty"`
 	// True when the connection is relayed.
-	Relayed       bool `protobuf:"varint,4,opt,name=relayed,proto3" json:"relayed,omitempty"`
+	Relayed bool `protobuf:"varint,4,opt,name=relayed,proto3" json:"relayed,omitempty"`
+	// The phone's language as a BCP 47 tag, as its hello gave it after validation; empty when unknown.
+	Language      string `protobuf:"bytes,5,opt,name=language,proto3" json:"language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1164,6 +1166,13 @@ func (x *PhonePeerChanged) GetRelayed() bool {
 		return x.Relayed
 	}
 	return false
+}
+
+func (x *PhonePeerChanged) GetLanguage() string {
+	if x != nil {
+		return x.Language
+	}
+	return ""
 }
 
 // PublishDetailRequest is the input of PublishDetail.
@@ -3776,12 +3785,13 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\fanswer_frame\x18\x02 \x01(\fR\vanswerFrame\x126\n" +
 	"\breceived\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\breceived\x12\x18\n" +
 	"\arelayed\x18\x04 \x01(\bR\arelayed\x12\x1b\n" +
-	"\tanswer_id\x18\x05 \x01(\tR\banswerId\"\x88\x01\n" +
+	"\tanswer_id\x18\x05 \x01(\tR\banswerId\"\xa4\x01\n" +
 	"\x10PhonePeerChanged\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12-\n" +
 	"\x05state\x18\x03 \x01(\x0e2\x17.ahto.p2p.v1.PhoneStateR\x05state\x12\x18\n" +
-	"\arelayed\x18\x04 \x01(\bR\arelayed\"\xc2\x01\n" +
+	"\arelayed\x18\x04 \x01(\bR\arelayed\x12\x1a\n" +
+	"\blanguage\x18\x05 \x01(\tR\blanguage\"\xc2\x01\n" +
 	"\x14PublishDetailRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x1d\n" +
 	"\n" +

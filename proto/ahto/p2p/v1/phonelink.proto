@@ -264,6 +264,8 @@ message PhonePeerChanged {
   PhoneState state = 3;
   // True when the connection is relayed.
   bool relayed = 4;
+  // The phone's language as a BCP 47 tag, as its hello gave it after validation; empty when unknown.
+  string language = 5;
 }
 
 // PhoneState is what happened to a phone's connection.

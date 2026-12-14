@@ -185,16 +185,18 @@ class AnswerReceived(_message.Message):
     def __init__(self, from_peer: _Optional[str] = ..., answer_frame: _Optional[bytes] = ..., received: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., relayed: _Optional[bool] = ..., answer_id: _Optional[str] = ...) -> None: ...
 
 class PhonePeerChanged(_message.Message):
-    __slots__ = ("peer_id", "name", "state", "relayed")
+    __slots__ = ("peer_id", "name", "state", "relayed", "language")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     RELAYED_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     peer_id: str
     name: str
     state: PhoneState
     relayed: bool
-    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., state: _Optional[_Union[PhoneState, str]] = ..., relayed: _Optional[bool] = ...) -> None: ...
+    language: str
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., state: _Optional[_Union[PhoneState, str]] = ..., relayed: _Optional[bool] = ..., language: _Optional[str] = ...) -> None: ...
 
 class PublishDetailRequest(_message.Message):
     __slots__ = ("network", "request_id", "item_id", "detail", "refused")

@@ -1101,3 +1101,22 @@ func TestPhoneStreamLanguage(t *testing.T) {
 		})
 	}
 }
+
+// The terminal app's WatchLink sees the phone's language on its CONNECTED event.
+func TestPhoneStreamLanguageEvent(t *testing.T) {
+	r := newPhoneRig(t)
+	ctx, cancel := ctxTimeout(t, 5*time.Second)
+	defer cancel()
+	s, err := DialPhoneResume(ctx, r.kid.h, "acme", r.mac, "install-1", 0, 0, DialPhoneOpts{Language: "hr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	for range 4 {
+		ev := r.app.next(t).GetPeerChanged()
+		if ev.GetState() == p2pv1.PhoneState_PHONE_STATE_CONNECTED && ev.GetLanguage() == "hr" {
+			return
+		}
+	}
+	t.Fatal("no PhonePeerChanged{CONNECTED, hr}")
+}

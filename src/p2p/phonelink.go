@@ -101,11 +101,21 @@ func phoneLanguage(tag string) string {
 }
 
 // SetLanguage keeps the language the phone's hello named (empty when it is not a plain tag).
+// When it differs from what the hub held and the phone is attached, the app gets a
+// PhonePeerChanged{CONNECTED} again with the language (the connect event went out at Attach,
+// before the hello's language was read).
 func (h *PhoneHub) SetLanguage(c *PhoneConn, tag string) {
 	tag = phoneLanguage(tag)
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c.language == tag {
+		return
+	}
 	c.language = tag
-	h.mu.Unlock()
+	if _, ok := h.conns[c]; ok {
+		h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
+			PeerId: c.Peer, Name: c.Name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: c.Relayed, Language: tag}}})
+	}
 }
 
 // Language is the phone's validated language tag, or empty.
@@ -272,7 +282,7 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	c.offer(h.state.frame)
 	c.offer(h.shares.frame)
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
-		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed}}})
+		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed, Language: c.language}}})
 	return c, nil
 }
 
