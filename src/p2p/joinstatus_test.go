@@ -81,7 +81,10 @@ func TestJoinStatusDoesNotHoldLockDuringQuery(t *testing.T) {
 }
 
 // The query closes only connections with no stream but a finished join stream: a stream the
-// admin opened to this node for other work survives, and the query still gets its answer.
+// admin opened to this node for other work survives the query, and the query still gets its
+// answer. The check is made while the admin holds its answer back: once the answer is read, the
+// admin ends the exchange and closes its pairing connection (handleJoin's finish), which is the
+// admin's doing and no proof about the query, so a check made after JoinStatus returned raced it.
 func TestJoinStatusKeepsOtherStreamsToAdmin(t *testing.T) {
 	r := newPairRig(t)
 	r.live(t, iid(1), time.Hour)
@@ -89,6 +92,15 @@ func TestJoinStatusKeepsOtherStreamsToAdmin(t *testing.T) {
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	r.joiner.h.SetStreamHandler(keep, func(st network.Stream) { <-hold; _ = st.Reset() })
+	in, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.admin.h.SetStreamHandler(r.admin.pair.join, func(st network.Stream) {
+		defer func() { _ = st.Close() }()
+		_, _ = ReadFrame(st, JoinReadLimit)
+		once.Do(func() { close(in) })
+		<-release
+		_ = writeStatus(st, 0, []byte{byte(JoinExpired)}) // the admin lists no request of this joiner
+	})
 	r.noted(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -99,11 +111,18 @@ func TestJoinStatusKeepsOtherStreamsToAdmin(t *testing.T) {
 	_, _ = other.Write([]byte("x"))
 	conn := other.Conn()
 	testwaitConn(t, r.joiner, r.admin.ID(), keep)
-	st, _, _, _, _ := r.joiner.JoinStatus(ctx)
+	done := make(chan JoinState, 1)
+	go func() { st, _, _, _, _ := r.joiner.JoinStatus(ctx); done <- st }()
+	select {
+	case <-in: // the query has closed its idle connections and its stream reached the admin
+	case <-ctx.Done():
+		t.Fatal("the query never reached the admin")
+	}
 	if conn.IsClosed() {
 		t.Fatal("the query closed a connection that carries another stream")
 	}
-	if st != JoinExpired { // the admin lists no request of this joiner
+	close(release)
+	if st := <-done; st != JoinExpired {
 		t.Errorf("state %v, want expired from the admin's answer", st)
 	}
 }
