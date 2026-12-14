@@ -77,7 +77,42 @@ type PhoneConn struct {
 	done       chan struct{}
 	once       sync.Once
 	lastSeen   time.Time    // under the hub's lock
+	language   string       // the phone's hello language, validated (see phoneLanguage); under the hub's lock
 	termQueued atomic.Int32 // terminal frames queued and not yet written (phoneterminals.go)
+}
+
+// phoneLanguageMax is the longest BCP 47 tag kept (RFC 5646 advises 35 characters).
+const phoneLanguageMax = 35
+
+// phoneLanguage returns tag when it is at most 35 bytes of ASCII letters, digits and '-', else
+// empty: a bad value is dropped without an error and never logged.
+func phoneLanguage(tag string) string {
+	if len(tag) > phoneLanguageMax {
+		return ""
+	}
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (c < '0' || c > '9') && c != '-' {
+			return ""
+		}
+	}
+	return tag
+}
+
+// SetLanguage keeps the language the phone's hello named (empty when it is not a plain tag).
+func (h *PhoneHub) SetLanguage(c *PhoneConn, tag string) {
+	tag = phoneLanguage(tag)
+	h.mu.Lock()
+	c.language = tag
+	h.mu.Unlock()
+}
+
+// Language is the phone's validated language tag, or empty.
+func (h *PhoneHub) Language(c *PhoneConn) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return c.language
 }
 
 // Frames are the encoded PhoneFrames for the phone, in order. The slices are shared with

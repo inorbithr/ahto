@@ -499,7 +499,7 @@ class StatusUpdate(_message.Message):
     def __init__(self, status: _Optional[_Union[PhoneStatus, _Mapping]] = ..., publisher_peer_id: _Optional[str] = ...) -> None: ...
 
 class PhoneHello(_message.Message):
-    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch")
+    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch", "language")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     INSTALL_ID_FIELD_NUMBER: _ClassVar[int]
     NETWORK_FIELD_NUMBER: _ClassVar[int]
@@ -507,6 +507,7 @@ class PhoneHello(_message.Message):
     NODE_TIME_FIELD_NUMBER: _ClassVar[int]
     RESUME_SEQ_FIELD_NUMBER: _ClassVar[int]
     EPOCH_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     version: int
     install_id: str
     network: str
@@ -514,7 +515,8 @@ class PhoneHello(_message.Message):
     node_time: _timestamp_pb2.Timestamp
     resume_seq: int
     epoch: int
-    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ...) -> None: ...
+    language: str
+    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ..., language: _Optional[str] = ...) -> None: ...
 
 class PhoneAnswerResult(_message.Message):
     __slots__ = ("answer_id", "status", "reason")

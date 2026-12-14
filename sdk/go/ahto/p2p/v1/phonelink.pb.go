@@ -3134,7 +3134,9 @@ type PhoneHello struct {
 	ResumeSeq uint64 `protobuf:"varint,6,opt,name=resume_seq,json=resumeSeq,proto3" json:"resume_seq,omitempty"`
 	// The table epoch: random per hub. The gateway's hello carries its own; the phone's carries
 	// the epoch of the table it holds. A resume_seq counts only under the same epoch.
-	Epoch         uint64 `protobuf:"varint,7,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Epoch uint64 `protobuf:"varint,7,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// The phone's language as a BCP 47 tag ("en", "hr", "pt-BR"); empty when the app does not say. Only the phone's hello carries it; the gateway's leaves it empty.
+	Language      string `protobuf:"bytes,8,opt,name=language,proto3" json:"language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3216,6 +3218,13 @@ func (x *PhoneHello) GetEpoch() uint64 {
 		return x.Epoch
 	}
 	return 0
+}
+
+func (x *PhoneHello) GetLanguage() string {
+	if x != nil {
+		return x.Language
+	}
+	return ""
 }
 
 // PhoneAnswerResult is what happened to an answer, for the phone.
@@ -3909,7 +3918,7 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\"l\n" +
 	"\fStatusUpdate\x120\n" +
 	"\x06status\x18\x01 \x01(\v2\x18.ahto.p2p.v1.PhoneStatusR\x06status\x12*\n" +
-	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\"\xef\x01\n" +
+	"\x11publisher_peer_id\x18\x02 \x01(\tR\x0fpublisherPeerId\"\x8b\x02\n" +
 	"\n" +
 	"PhoneHello\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x1d\n" +
@@ -3921,7 +3930,8 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\tnode_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\bnodeTime\x12\x1d\n" +
 	"\n" +
 	"resume_seq\x18\x06 \x01(\x04R\tresumeSeq\x12\x14\n" +
-	"\x05epoch\x18\a \x01(\x04R\x05epoch\"\x80\x01\n" +
+	"\x05epoch\x18\a \x01(\x04R\x05epoch\x12\x1a\n" +
+	"\blanguage\x18\b \x01(\tR\blanguage\"\x80\x01\n" +
 	"\x11PhoneAnswerResult\x12\x1b\n" +
 	"\tanswer_id\x18\x01 \x01(\tR\banswerId\x126\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1e.ahto.p2p.v1.PhoneAnswerStatusR\x06status\x12\x16\n" +

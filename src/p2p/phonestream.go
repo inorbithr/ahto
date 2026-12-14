@@ -128,6 +128,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 		_ = st.Reset()
 		return
 	}
+	hub.SetLanguage(c, hello.GetHello().GetLanguage())
 	defer hub.Detach(c)
 
 	stop := make(chan struct{})
