@@ -18,14 +18,6 @@ import (
 const Name = "task"
 
 // Server is the task service (proto/ahto/task/v1) over a Store.
-// HasTask is Store.HasTask for the agent service, which asks it before it ties a run to a task.
-func (s *Server) HasTask(ctx context.Context, id string) (bool, error) {
-	if s.st == nil {
-		return false, s.down
-	}
-	return s.st.HasTask(ctx, id)
-}
-
 type Server struct {
 	taskv1.UnimplementedTaskServiceServer
 

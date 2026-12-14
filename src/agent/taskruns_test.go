@@ -12,6 +12,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"github.com/inorbithr/ahto/src/protocol"
+
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/runs"
@@ -39,7 +41,10 @@ func taskRunsServer(t *testing.T, on bool) (agentv1.AgentServiceClient, *tasks.S
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ts.Close() })
-	srv.SetTasks(ts.HasTask)
+	srv.SetTasks(func(ctx context.Context, id string) (bool, error) {
+		_, err := ts.GetTask(ctx, &taskv1.GetTaskRequest{Id: id})
+		return err == nil, nil
+	})
 	return dial(t, srv), ts
 }
 
@@ -126,6 +131,60 @@ func TestRunsRefuseUnknownTaskAndParent(t *testing.T) {
 	all, err := c.ListRuns(context.Background(), &agentv1.ListRunsRequest{})
 	if err != nil || len(all.GetRuns()) != 1 {
 		t.Errorf("runs after three refusals: %v, %v; want only the parent", all.GetRuns(), err)
+	}
+}
+
+// TestRunsTieNeedsWriteAndRead: a task the caller may not write is as missing as an unknown
+// one, and a parent run the caller may not read is as missing as an unknown one, so neither
+// refusal tells that the id exists (RFC 0056, RFC 0047).
+func TestRunsTieNeedsWriteAndRead(t *testing.T) {
+	const mine, also, theirs = "t-mine", "t-also", "t-theirs" // the caller may write the first two
+	s := testSettings(quickChat(t))
+	s.TaskRuns = true
+	srv := NewServer(NewRegistry(s, Options{Version: "test"}))
+	st := openRuns(t)
+	srv.SetRuns(Runs{Store: st, Peer: "p"})
+	srv.SetTasks(func(_ context.Context, id string) (bool, error) { return id == mine || id == also, nil })
+	srv.SetStanding(func(ctx context.Context) (string, bool, error) {
+		return protocol.FromGateway(ctx, protocol.MDPerson), false, nil
+	})
+	cl := dial(t, srv)
+	other, err := st.Create(context.Background(), runs.New{Agent: Ollama, StartedBy: "p2", TaskID: mine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := st.Create(context.Background(), runs.New{Agent: Ollama, StartedBy: "p1", TaskID: mine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(req *agentv1.AskRequest) error {
+		req.Prompt = "go"
+		_, err := cl.Ask(asPerson(context.Background(), "p1"), req)
+		return err
+	}
+	for _, tc := range []struct {
+		name   string
+		req    *agentv1.AskRequest
+		code   codes.Code
+		reason string
+	}{
+		{"task the caller may not write", &agentv1.AskRequest{TaskId: theirs}, codes.NotFound, ReasonTaskNotFound},
+		{"unknown task", &agentv1.AskRequest{TaskId: "no-such-task"}, codes.NotFound, ReasonTaskNotFound},
+		{"another person's run as parent", &agentv1.AskRequest{ParentRunId: other.ID}, codes.NotFound, ReasonParentRunNotFound},
+		{"unknown parent", &agentv1.AskRequest{ParentRunId: "no-such-run"}, codes.NotFound, ReasonParentRunNotFound},
+		{"readable parent on another task", &agentv1.AskRequest{TaskId: also, ParentRunId: own.ID}, codes.InvalidArgument, ReasonParentRunOtherTask},
+	} {
+		err := ask(tc.req)
+		got, _ := reason(t, err)
+		if code(err) != tc.code || got != tc.reason {
+			t.Errorf("%s: %v (reason %q), want %v %q", tc.name, err, got, tc.code, tc.reason)
+		}
+	}
+	if err := ask(&agentv1.AskRequest{TaskId: mine, ParentRunId: own.ID}); err != nil {
+		t.Errorf("own task and own parent: %v", err)
+	}
+	if err := ask(&agentv1.AskRequest{ParentRunId: own.ID}); err != nil {
+		t.Errorf("own parent hands its task down: %v", err)
 	}
 }
 

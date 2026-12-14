@@ -162,8 +162,9 @@ func (s *Server) label(req task) runs.New {
 	return runs.New{TaskID: req.GetTaskId(), ParentRunID: req.GetParentRunId(), Harness: req.GetHarness(), Host: req.GetHost()}
 }
 
-// tie is label after the checks a run started here needs: the task is one of this node's,
-// the parent run is in the run table and on the same task (a parent with no task_id given
+// tie is label after the checks a run started here needs: the task is one of this node's
+// that the caller may write (else it is as missing as an unknown one, so no answer tells
+// that it exists), the parent run is one the caller may read and on the same task (a parent with no task_id given
 // hands its task to the child), and the labels are short. A refusal names its reason.
 func (s *Server) tie(ctx context.Context, req task) (runs.New, error) {
 	n := s.label(req)
@@ -178,7 +179,14 @@ func (s *Server) tie(ctx context.Context, req task) (runs.New, error) {
 		if err != nil {
 			return n, err
 		}
+		own, err := s.ownerOnly(ctx)
+		if err != nil {
+			return n, err
+		}
 		p, err := st.Get(ctx, n.ParentRunID)
+		if err == nil && readable(own, n.ParentRunID, p) != nil {
+			err = runs.ErrNotFound // a run the caller may not read is as missing as one that is not there
+		}
 		switch {
 		case errors.Is(err, runs.ErrNotFound):
 			return n, protocol.ReasonStatus(codes.NotFound, ReasonParentRunNotFound, "parent_run_id "+n.ParentRunID+" is not a run of this server", nil)

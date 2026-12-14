@@ -52,7 +52,8 @@ type Server struct {
 	active activeRuns
 	// kept counts the runs that live on after their call (RunRequest.keep_running).
 	kept detached
-	// hasTask says whether a task of the task store exists (SetTasks); nil knows no task.
+	// hasTask says whether a task of the task store exists and the caller may write it
+	// (SetTasks); nil knows no task.
 	hasTask func(ctx context.Context, id string) (bool, error)
 	// lifeOf, when not 0, is the life of a kept run in place of runLife's (a test seam).
 	lifeOf time.Duration
@@ -62,8 +63,10 @@ type Server struct {
 func NewServer(reg *Registry) *Server { return &Server{reg: reg} }
 
 // SetTasks gives the server the check that a task_id names a task of this node's task
-// store (task.Server.HasTask), for agents.task_runs (RFC 0056). Without it a run that
-// names a task is refused.
+// store that the caller may write (task.Server.RepositoryOf for the task, and
+// identity.Service.MayWriteTask for the caller, as the task service authorizes a write),
+// for agents.task_runs (RFC 0056). A task that exists but is not the caller's to write
+// reads as missing. Without it a run that names a task is refused.
 func (s *Server) SetTasks(has func(ctx context.Context, id string) (bool, error)) { s.hasTask = has }
 
 // SetPublic turns public mode on or off.

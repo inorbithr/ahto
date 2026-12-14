@@ -137,14 +137,6 @@ func (st *Store) exists(ctx context.Context, id string) (bool, error) {
 	return n > 0, err
 }
 
-// HasTask says whether id is a task that was not removed: the check a run that names its
-// task passes (RFC 0056).
-func (st *Store) HasTask(ctx context.Context, id string) (bool, error) {
-	var n int
-	err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE id = ? AND NOT deleted`, id).Scan(&n)
-	return n > 0, err
-}
-
 func (st *Store) get(ctx context.Context, id string) (*row, error) {
 	r, err := scanRow(st.db.QueryRowContext(ctx, `SELECT `+rowColumns+` FROM tasks t WHERE t.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
