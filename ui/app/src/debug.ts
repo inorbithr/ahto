@@ -3,20 +3,17 @@
 // proto field names, every field present, int64 as a string, a Timestamp as RFC 3339), the way api.ts types
 // `Update`. Lists page by `page_size` and `page_token` (ADR 0004). The helpers below are pure, so
 // test/debug.test.ts checks them on their own.
-import { ApiError, call, serverText, unserved, type Info } from "./api.ts";
+import { ApiError, call, serverText, unserved } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 import { EMAIL_HIDDEN, hideEmails } from "./commit-message.ts";
 import catalog from "./api-catalog.json" with { type: "json" };
 import { escapeRe, oneLine } from "./format.ts";
-import { nameKey } from "./lake-data.ts";
+import { debuggerAt, debugOff, rowsMatching, siteProblem } from "./debug-lite.ts";
 import { snake } from "./openapi.ts";
 
-/** The Debugger's tabs, and the address of one with its filters. */
-export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents" | "tap";
-export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string> = {}) => {
-  const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
-  return `#/debugger${p ? `?${p}` : ""}`;
-};
+// The small parts the entry needs live in debug-lite.ts; they are re-exported so this module stays the one address.
+export { debuggerAt, debugOff, rowsMatching, siteProblem };
+export type { DebugTab } from "./debug-lite.ts";
 
 /** The address of a trace (and a span in it), of a crash group, or of one agent run. Home links to crashes
  *  and runs too, so they live here beside debuggerAt rather than in the Debugger page. */
@@ -25,11 +22,6 @@ export const turnAt = (id: string, view?: string) => `#/debugger/turn/${encodeUR
 export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
 export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
 export const agentSessionAt = (id: string, call?: number) => `#/debugger/agent/${encodeURIComponent(id)}${call ? `?call=${call}` : ""}`;
-
-/** Whether the Debugger is off on this gateway: on a public server, one open to other machines, or one that
- *  refuses its reads. Every page that offers a Debugger action asks this, so none offers what the gateway hides. */
-export const debugOff = (info: Pick<Info, "public" | "allow_remote" | "denied_rpcs">) =>
-  info.public || info.allow_remote || !!info.denied_rpcs?.includes("ahto.debug.v1.DebugService.ListTargets");
 
 /** Where a frame or a span is in the lake. An empty `repository`: the build is not in the lake. */
 export type CodeRef = { repository: string; commit: string; path: string; line: number; function: string; modified: boolean };
@@ -299,10 +291,6 @@ export async function probeSiteLines(b: { service: string; version: string }, fi
     throw e;
   }
 }
-/** Why `line` cannot be probed in a build whose site lines are `sites` (null: not known, any line), or "". */
-export const siteProblem = (sites: Set<number> | null | undefined, line: number): string =>
-  !sites || sites.has(line) ? "" : sites.size ? `The running build has no probe site on line ${line}. Pick a marked line.` : "The running build has no probe site in this file.";
-
 export const approveProbe = (id: string) => call<{ probe: Probe }>(`${probeAt(id)}:approve`, json("POST", {})).then((r) => r.probe);
 export const removeProbe = (id: string) => call<{ probe: Probe }>(probeAt(id), json("DELETE")).then((r) => r.probe);
 
@@ -366,15 +354,6 @@ export function probeText(p: Probe): string {
     personText(p.requested_by),
     personText(p.approved_by),
   ].join("\n");
-}
-
-/** The rows whose text (`text` of the row and its place in the list) has `typed` in it, any case and without accents
- *  (the key the people merge compares names by, `nameKey`: "jose" finds "José"); all of them when
- *  nothing is typed. Run on the whole list, before it is drawn as a window, so every match can be reached. The one
- *  matcher of the probe list and the hit list. */
-export function rowsMatching<T>(rows: T[], typed: string, text: (r: T, i: number) => string): T[] {
-  const t = nameKey(typed);
-  return t ? rows.filter((r, i) => nameKey(text(r, i)).includes(t)) : rows;
 }
 
 /** The probes whose row text has `typed` in it (`rowsMatching`). */
