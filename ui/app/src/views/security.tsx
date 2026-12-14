@@ -30,7 +30,8 @@ import {
   type Ecosystem,
   type Person,
 } from "../security-data.ts";
-import { getUpkeep, ms, streamActivity, type ActivityBucket, type GetSourcesResponse } from "../source.ts";
+import { getUpkeep, ms, streamActivity, type ActivityBucket } from "../source.ts";
+import { type GetSourcesResponse } from "../security-source.ts";
 import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month, type UpkeepState } from "../workbench-data.ts";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, useSources } from "./security-advisories.tsx";

@@ -12,18 +12,8 @@ import { formatCode, withQuery } from "../code-route.ts";
 import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, ScrollStrip, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import { useMore } from "../paging.ts";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
-import {
-  advisoriesAddress,
-  getAdvisory,
-  getSources,
-  ms,
-  searchAdvisories,
-  type Advisory,
-  type AdvisoryQuery,
-  type GetAdvisoryResponse,
-  type GetSourcesResponse,
-  type SearchAdvisoriesResponse,
-} from "../source.ts";
+import { ms } from "../source.ts";
+import { advisoriesAddress, getAdvisory, getSources, searchAdvisories, type Advisory, type AdvisoryQuery, type GetAdvisoryResponse, type GetSourcesResponse, type SearchAdvisoriesResponse } from "../security-source.ts";
 import { num } from "./lenses.tsx";
 import { Columns, HBars, LEVEL_COLOR, pctText, type HBar } from "../charts.tsx";
 import { Epss, Meter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";

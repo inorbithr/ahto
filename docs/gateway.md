@@ -617,7 +617,14 @@ gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without 
 as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
 container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
-the token and has no field to enter it, so with sign-in off a browser reads only.
+the token, so it asks for it: a refused write opens a small prompt with a password field (the
+refusal's words, "Use token", Cancel), and Settings > Security has a row "Write token for this
+browser tab" with the same field, "Held for this tab" or "None held", and "Forget". The token is
+kept for that tab only (tab memory and `sessionStorage`), so a reload keeps it, a new tab does not
+have it and closing the tab forgets it. It is sent only in the `Ahto-Write` header (the `/ws` auth
+frame for the socket) and is never shown, put in an address, `localStorage`, a log or the bug-report
+text. A token the gateway refuses is forgotten at once. The page does not repeat a refused write: enter
+the token, then repeat the change. The field is not offered on a public gateway.
 `function.Test` is read-only (it keeps nothing) but runs the module the caller sends, so on
 such a gateway it needs the token too; a public gateway refuses it either way.
 

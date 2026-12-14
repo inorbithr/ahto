@@ -34,7 +34,8 @@ import {
   type Level,
   type SeverityKey,
 } from "../security-data.ts";
-import { ms, type Finding, type GetPostureResponse, type ListFindingsResponse } from "../source.ts";
+import { ms } from "../source.ts";
+import { type Finding, type GetPostureResponse, type ListFindingsResponse } from "../security-source.ts";
 import { num } from "./lenses.tsx";
 import { AdvisoryRows, advisoryHref, KevMark, useAdvisories } from "./security-advisories.tsx";
 import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";

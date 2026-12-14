@@ -32,21 +32,8 @@ import {
   valueCounts,
   type SeverityKey,
 } from "../security-data.ts";
-import {
-  dependenciesAddress,
-  findingsAddress,
-  getPosture,
-  listDependencies,
-  listFindings,
-  postureAddress,
-  type Dependency,
-  type DependencyQuery,
-  type Finding,
-  type FindingQuery,
-  type GetPostureResponse,
-  type RepoAt,
-  ms,
-} from "../source.ts";
+import { ms } from "../source.ts";
+import { dependenciesAddress, findingsAddress, getPosture, listDependencies, listFindings, postureAddress, type Dependency, type DependencyQuery, type Finding, type FindingQuery, type GetPostureResponse, type RepoAt } from "../security-source.ts";
 import { blobHref, num } from "./lenses.tsx";
 import { Ids, KevMark, SEV_OPTIONS, advisoryHref, useRead, useSearchText } from "./security-advisories.tsx";
 import { useMore } from "../paging.ts";

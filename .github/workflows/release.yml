@@ -333,6 +333,10 @@ jobs:
           bin="dist/$asset_prefix-linux-amd64"
           chmod +x "$bin"
           "$bin" release sign --dir dist --tag "$TAG"
+          rm -f "$work/publisher.key" # the check below needs the public half only
+          unset AHTO_PUBLISH_KEY_FILE # it pointed at the file just removed
+          # The binary that ships embeds the public key: it must accept what the secret just signed.
+          scripts/verify-statement.sh "$bin" dist "$TAG"
           mkdir statement
           cp "dist/$sums_name" dist/RELEASE.txt dist/RELEASE.txt.sig statement/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -345,7 +349,7 @@ jobs:
   # runs on a tag, so a bad secret would show only after the tag is spent. This job runs the
   # same steps (decode-publish-key.sh, `ahto release sign`, the sums comparison publish makes)
   # with a throwaway key it makes itself, then checks the result with `ahto upgrade
-  # --verify-only --from` of a test build that trusts that key alone. It has no environment and
+  # --verify-only --from` (scripts/verify-statement.sh, the check `sign` makes too) of a test build that trusts that key alone. It has no environment and
   # reads no secret: the real key is reachable only by the `sign` job on a pushed tag.
   rehearse-sign:
     name: rehearse the signing (throwaway key)
@@ -390,12 +394,23 @@ jobs:
           # A test build that trusts the throwaway key alone checks the signed files (the light
           # build has no `upgrade`, so this is the full build, with the C toolchain of the runner).
           AHTO_BUNDLE_KEY="$pub" AHTO_DIST="$work/trust" mise exec -- scripts/build.sh
-          "$work/trust/ahto" upgrade --verify-only --from dist
+          scripts/verify-statement.sh "$work/trust/ahto" dist "$AHTO_VERSION"
           # A statement that was changed after it was signed is refused by the same build.
           cp -r dist "$work/tampered"
           printf 'x' >> "$work/tampered/RELEASE.txt"
           if "$work/trust/ahto" upgrade --verify-only --from "$work/tampered"; then
             echo "::error::a tampered statement was accepted"; exit 1
+          fi
+          # A wrong pair: a build that trusts key A refuses a statement signed with key B, and
+          # verify-statement.sh says so. This is the case the sign job's own check exists for.
+          wrong="$(AHTO_PUBLISH_KEY_FILE="$work/other.key" "$bin" bundle key)"
+          AHTO_BUNDLE_KEY="$wrong" AHTO_DIST="$work/wrong" mise exec -- scripts/build.sh
+          rc=0
+          scripts/verify-statement.sh "$work/wrong/ahto" dist "$AHTO_VERSION" 2>"$work/wrong.err" || rc=$?
+          # Exit 1 is the signature refusal (2 is "could not run"); the text has both halves:
+          # ahto's own refusal, and the script's verdict on the pair.
+          if [ "$rc" != 1 ] || ! grep -q 'is not from a key this ahto trusts' "$work/wrong.err" || ! grep -q 'not one pair' "$work/wrong.err"; then
+            echo "::error::the wrong pair was not refused as a wrong pair (exit $rc):"; cat "$work/wrong.err"; exit 1
           fi
 
   publish:
