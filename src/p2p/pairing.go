@@ -98,6 +98,9 @@ type pairing struct {
 	now  func() time.Time
 	// reqLife is JoinRequestLife; a test shortens it.
 	reqLife time.Duration
+	// redial is how long the joiner waits before it dials once more when a stream open found no
+	// connection (zero: it does not); newPairing sets PairingMinHold plus 100 ms.
+	redial time.Duration
 
 	lim *joinLimits // the rate limits of the join protocol
 
@@ -117,19 +120,27 @@ type liveInvite struct {
 	timer *time.Timer
 }
 
-// pairConn is one pairing connection.
+// pairConn is a peer's one pairing slot. It holds up to maxSlotConns live connections: the
+// joiner's dial can end with two (QUIC and TCP), and which one it opens the join stream on is not
+// the admin's to guess, so both are held until a join stream opens on one (handleJoin then closes
+// the rest). conns and n are guarded by pairing.mu.
 type pairConn struct {
-	conn    network.Conn
+	id      peer.ID
+	conns   [maxSlotConns]network.Conn
+	n       int
 	since   time.Time
 	joining atomic.Bool // a join stream was opened: a second is refused
 	first   *time.Timer
 	life    *time.Timer
-	end     sync.Once // the connection closes once, whichever of finish, replace, timer or close ends it
+	end     sync.Once // the slot's connections close once, whichever of finish, timer or close ends it
 }
+
+// maxSlotConns is the most live connections one pairing slot holds.
+const maxSlotConns = 2
 
 func newPairing(networkID string) *pairing {
 	return &pairing{
-		join: Proto(networkID, "join"), now: time.Now, lim: newJoinLimits(), reqLife: JoinRequestLife,
+		join: Proto(networkID, "join"), now: time.Now, lim: newJoinLimits(), reqLife: JoinRequestLife, redial: PairingMinHold + 100*time.Millisecond,
 		invites: map[string]*liveInvite{}, peers: map[peer.ID]*pairConn{}, changed: make(chan struct{}),
 	}
 }
@@ -194,32 +205,33 @@ func (p *pairing) revokeInvite(id string) int {
 	return 0
 }
 
-// register makes c a pairing connection. When MaxPairingConns are held it takes the slot of the
-// oldest connection that has opened no join stream and held its slot for PairingMinHold, and
-// refuses c when there is none: a stranger that holds a slot proves no invite, so a device
-// that is about to join outlasts it. It also refuses c when the same peer's pairing connection
-// carries a join in flight or has been held for less than PairingMinHold. It starts the
-// connection's two timers: it closes at 5 seconds with no join stream and at 30 seconds in any
-// case. The clock is read only when the table is full or the peer has a second connection.
+// register makes c a pairing connection. A peer holds one slot: a second live connection of the
+// same peer joins its slot (up to maxSlotConns; a third is refused) and is neither refused nor
+// does it replace the first, so the connection the joiner uses is never the one that is gated.
+// It is refused while the slot carries a join in flight, which a second connection must not
+// reset. When MaxPairingConns slots are held a newcomer takes the oldest slot that has opened no
+// join stream and held for PairingMinHold, and is refused when there is none: a stranger that
+// holds a slot proves no invite, so a device that is about to join outlasts it. The slot's
+// timers close it at 5 seconds with no join stream and at 30 seconds in any case. A closed
+// connection leaves its slot at once (gone). The clock is read only when the table is full.
 func (p *pairing) register(c network.Conn) bool {
 	p.mu.Lock()
-	id := c.RemotePeer()
-	old := p.peers[id] // the same peer dialing again: the new connection replaces an idle old one
-	if old != nil && (old.joining.Load() || p.now().Sub(old.since) < PairingMinHold) {
-		// A join is in flight on the old connection, or it is younger than PairingMinHold (the
-		// joiner's dial can end with two connections, QUIC and TCP, and its stream may be about to
-		// open on the first): keep it and refuse the newcomer (the gater closes only that one).
-		// Replacing it would reset the joiner's stream. The clock is read only for a second
-		// connection of one peer.
-		p.mu.Unlock()
-		return false
-	}
 	if p.closed {
 		p.mu.Unlock()
 		return false
 	}
+	id := c.RemotePeer()
+	if old := p.peers[id]; old != nil {
+		ok := old.n < maxSlotConns && !old.joining.Load()
+		if ok {
+			old.conns[old.n] = c
+			old.n++
+		}
+		p.mu.Unlock()
+		return ok
+	}
 	var evict *pairConn
-	if old == nil && len(p.peers) >= MaxPairingConns {
+	if len(p.peers) >= MaxPairingConns {
 		now := p.now()
 		for _, v := range p.peers {
 			if !v.joining.Load() && now.Sub(v.since) >= PairingMinHold && (evict == nil || v.since.Before(evict.since)) {
@@ -231,7 +243,8 @@ func (p *pairing) register(c network.Conn) bool {
 			return false
 		}
 	}
-	pc := &pairConn{conn: c, since: p.now()}
+	pc := &pairConn{id: id, since: p.now(), n: 1}
+	pc.conns[0] = c
 	pc.first = time.AfterFunc(PairingFirstMessage, func() {
 		if !pc.joining.Load() {
 			p.finish(pc)
@@ -239,18 +252,66 @@ func (p *pairing) register(c network.Conn) bool {
 	})
 	pc.life = time.AfterFunc(PairingLife, func() { p.finish(pc) })
 	if evict != nil { // leaves the table now, so the new peer fits
-		delete(p.peers, evict.conn.RemotePeer())
+		delete(p.peers, evict.id)
 	}
 	p.peers[id] = pc
 	p.conns.Store(int32(len(p.peers))) //nolint:gosec // at most MaxPairingConns
 	p.mu.Unlock()
-	if old != nil {
-		p.finish(old)
-	}
 	if evict != nil {
 		p.finish(evict)
 	}
 	return true
+}
+
+// gone takes a closed connection out of its slot at once, and ends the slot when it was the
+// last one: no dead entry holds the peer's slot until a timer. The network's Disconnected
+// notification calls it for every connection; with no slot it costs one atomic load.
+func (p *pairing) gone(c network.Conn) {
+	if p.conns.Load() == 0 {
+		return
+	}
+	p.mu.Lock()
+	pc := p.peers[c.RemotePeer()]
+	if pc == nil {
+		p.mu.Unlock()
+		return
+	}
+	for i := range pc.n {
+		if pc.conns[i] == c {
+			pc.n--
+			pc.conns[i], pc.conns[pc.n] = pc.conns[pc.n], nil
+			break
+		}
+	}
+	empty := pc.n == 0
+	if empty {
+		delete(p.peers, pc.id)
+		p.conns.Store(int32(len(p.peers))) //nolint:gosec // at most MaxPairingConns
+	}
+	p.mu.Unlock()
+	if empty {
+		pc.end.Do(func() {
+			pc.first.Stop()
+			pc.life.Stop()
+		})
+	}
+}
+
+// keep closes every connection of the slot but c, once a join stream opened on c.
+func (p *pairing) keep(pc *pairConn, c network.Conn) {
+	p.mu.Lock()
+	var rest [maxSlotConns]network.Conn
+	k := 0
+	for i := range pc.n {
+		if pc.conns[i] != c {
+			rest[k] = pc.conns[i]
+			k++
+		}
+	}
+	p.mu.Unlock()
+	for _, o := range rest[:k] {
+		_ = o.Close() // gone removes it from the slot
+	}
 }
 
 // lookup is the pairing connection of id, nil for a peer that has none.
@@ -260,18 +321,22 @@ func (p *pairing) lookup(id peer.ID) *pairConn {
 	return p.peers[id]
 }
 
-// finish ends a pairing connection: it leaves the set, its timers stop, the connection closes.
+// finish ends a pairing slot: it leaves the set, its timers stop, its connections close.
 func (p *pairing) finish(pc *pairConn) {
 	p.mu.Lock()
-	if id := pc.conn.RemotePeer(); p.peers[id] == pc {
-		delete(p.peers, id)
+	if p.peers[pc.id] == pc {
+		delete(p.peers, pc.id)
 		p.conns.Store(int32(len(p.peers))) //nolint:gosec // at most MaxPairingConns
 	}
+	conns := pc.conns // the array, copied under mu
+	k := pc.n
 	p.mu.Unlock()
 	pc.end.Do(func() {
 		pc.first.Stop()
 		pc.life.Stop()
-		_ = pc.conn.Close()
+		for _, c := range conns[:k] {
+			_ = c.Close()
+		}
 	})
 }
 
