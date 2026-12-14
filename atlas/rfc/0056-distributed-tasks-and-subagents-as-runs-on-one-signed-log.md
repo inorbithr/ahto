@@ -1,0 +1,503 @@
+---
+kind: rfc
+number: 56
+title: Distributed tasks, and subagents as runs on one signed log
+status: proposed
+date: 2026-12-14
+public: false
+summary: "A shared task tree syncs between the nodes of a network over the existing task op log, with each entry signed, chained to its author's previous entry, bound to one network and tree, and checked before apply (signature, the signer's right at that time, a bounded clock); tables are a view rebuilt from the log with a reported difference; two entries with one number from one author are kept as proof of a fork. Only trees marked as shared travel. An agent run is tied to its task, a subagent is an ordinary run on its parent's task under caps (depth, running at once, total, cost) and rate limits counted by the gateway, never holds more rights than its parent, returns its result as data from a named run, and runs on the person's own machines or a sandbox (another member's machine only with that person's signed approval). Fifteen numbered steps, one PR each, smallest first; step 1 on 2026-12-15. Implements PRD 0015. Amends PRD 0004, RFC 0020, ADR 0014 (status line) and RFC 0049 phase 2. Owner decisions 2026-12-13. Docs only; no code in this PR."
+---
+
+# Distributed tasks, and subagents as runs on one signed log
+
+PRD 0015. ADR 0014 stands. Amends RFC 0020, RFC 0049 phase 2 and PRD 0004 (see "What this amends,
+exactly"). Builds on RFC 0014 (membership log, and its 2026-12-14 section on lying writers with
+Study 0107), RFC 0030 (dispatch to a peer sandbox), RFC 0047 (grants), RFC 0050 (co-signing) and
+RFC 0052 (the phone link). Design only: no code until the owner accepts this document.
+
+## Asked
+
+2026-12-13: the owner approved making ahto's tasks distributed and making subagents visible and
+controllable, including starting to show subagents in the terminal app's Inspector now. The owner's
+decisions are recorded under "Decided", before any design.
+
+## What exists (read on origin/main at aea73b5e, 2026-12-14)
+
+| Piece | Where | State |
+|---|---|---|
+| A task is a node; a root task is a project | `proto/ahto/task/v1/task.proto`, RFC 0020 "What a task is" | built |
+| Every write is a signed op: `op_id`, `peer_id`, `seq`, `hlc`, `task_id`, `kind`, `body`, `sig` | `proto/ahto/task/v1/task.proto:393-415` | built |
+| Op id is sha256 of `peer, seq, hlc, task, kind, body`; it names no network and no previous op | `src/task/store.go:236` | built |
+| The node signs the op id when it has a p2p key | `src/task/store.go:290-302` | built |
+| Import checks hash and shape only; nothing verifies `sig` | `src/task/export.go:109`, `src/task/store.go:299` (`TODO(chunk 4)`) | gap |
+| Import moves the local clock to any well-formed reading | `src/task/export.go:88`, `src/task/ids.go:43` | gap |
+| Tables are the ops applied in (hlc, peer_id, seq) order; import is a full apply, about 130 ms for 10,110 ops | ADR 0014, consequences | built |
+| One live stream of raw ops with one filter | `src/task/query.go:518`, `src/task/service.go:196` | built, no snapshot, no cursor |
+| A run has `task_id` (always empty) | `proto/ahto/agent/v1/agent.proto:551`, `src/agent/runs.go:693` | field only |
+| Runs on a peer's sandbox, a per-peer count of runs at once | RFC 0030, `src/agent/dispatch.go:586-601` | built |
+| Grants: `tasks.write`, `runs.dispatch` | RFC 0047 P1 | built |
+| Co-signing by k of n holders' own signatures on the membership log | RFC 0050, `src/p2p/authority/cosign.go` | step 2 in review |
+| The phone link: items to the paired phone, signed answers back, agents table | RFC 0052 | in progress |
+| Peers exchanging ops | RFC 0049 phase 2 | written, not built |
+| The membership log is checked by every node; a lying writer is a design gap with five fixes | RFC 0014 section of 2026-12-14, Study 0107 | proposed |
+
+Nothing in the task package verifies a signature, orders by author, or moves data between nodes.
+
+## Decided (owner, 2026-12-13)
+
+D1. **Only trees marked as shared sync, with a network.** Private trees stay on the node.
+
+D2. **Nobody can tamper.** A node trusts only entries it verified. The tables are a view rebuilt
+from the log and a difference is reported. Each entry links to the hash of the author's previous
+entry. Signatures and the signer's right at that time are checked before apply, import included.
+Clocks are bounded. Two entries with one number from one author are kept as proof of a fork.
+
+D3. **The six subagent rules** (PRD 0015 lists them; section 4 gives each its
+mechanism).
+
+D4. **Recommended answers the owner approved:** last writer wins per field; the phone may start
+sandboxed runs with a fresh signed approval and a cost limit, never a terminal-tab run, and can
+always stop a run; one namespaced field per app on a task; local steps first, then sync, then a
+session for harnesses, then rights by person; authority checkpoints of the task log co-signed k of
+n as RFC 0050 does, once sync exists; a run's content readable only by its owner unless shared.
+
+**The rule for everything here (harness-neutral).** A task, a run and an app never branch on a
+model or harness name. They carry them as opaque text. Only the harness adapters at the edge
+(`src/agent/claude.go`, `src/agent/codex.go`) know a name. A test (step 1) fails the build if the
+task, run-record, caps, sync or phone-link code compares a string against a known harness or model
+name.
+
+## What this amends, exactly
+
+| Document | What stays | What changes |
+|---|---|---|
+| PRD 0004 | Goals, "out of scope: a hosted tree" | Chunk 4 ("Merging between peers") is defined by this RFC and applies only to trees marked as shared. One status-log line points here. |
+| RFC 0020 | The model, ops, the merge rule, guards | "Merging between peers" and "Continued in RFC 0049" gain a pointer here. The op gains `prev_hash`, `network` and `tree` in what is signed (v2), and a `run` op kind. |
+| ADR 0014 | Decisions 1 to 4 unchanged; no decision is reversed | One status-log line: only trees marked as shared travel between peers; what is signed gains network, tree and the author's previous hash. |
+| RFC 0049 phase 2 (B1 and "The clock bound") | Lane 1 as signed ops, symmetric cursor sync, idempotent receipt, limits table, the clock bound, B2 warning | (a) The op hash v2 is replaced by the one below (adds tree and previous hash). (b) The order of receipt gains "the signer's right at the op's time" and the fork check. (c) "Tasks first" is narrowed to trees marked as shared. (d) Phase 2 is cut into steps 9 to 12 below. (e) The op's `sig` is checked on import and sync, not only on sync. |
+
+The edits in this PR to those four documents are pointer lines only; the text above lives here.
+
+## Design
+
+### 1. What syncs: a tree marked as shared
+
+A project (root task) carries one field, `shared_with`, empty by default. It holds one network id
+when a person with `tasks.write` and the admin grant of that network marks the tree. It is
+changed by an ordinary signed op, so the marking is itself in the log, attributed and ordered.
+
+- A node sends a peer only ops whose tree is marked as shared with the network of that peer link
+  (RFC 0049's "share list", fixed here to this one rule). A receiver refuses an op for a tree it
+  does not know is shared with this network, with the reason `not_shared`.
+- **Starting to share.** Existing ops of a tree are v1 ops, which never travel (RFC 0049 B1). At
+  the marking, the node writes a baseline: one v2 `create` or `set` op per live task of the tree
+  and one per link, with the current values, authored by that node at the marking time. The tree's
+  older v1 history stays on the node and is labelled "before sharing". The shared history begins at
+  the baseline. No v1 op is rewritten or deleted.
+- **Stopping.** Clearing the field stops sending. A peer keeps what it holds: the log is append-only
+  and other work was built on it (RFC 0049 "A revoked member"). The docs say so at the toggle.
+- **A task cannot move between a shared and a private tree** (or between trees shared with two
+  networks): the move is refused with `tree_mismatch`. The person copies instead. This keeps "a
+  private tree never reaches a peer" checkable by one test, and keeps `tree` a fixed part of every
+  op.
+- A node in two networks holds a tree shared with one network at a time (v1).
+- Phones receive only what their node's person may see (step 6; rights by person is step 14).
+
+### 2. No tampering
+
+#### 2.1 What an entry is, and what it covers
+
+An entry is today's op plus three signed fields. The new hash, **op hash v3** (RFC 0049 B1 proposed
+v2; this replaces that proposal, nothing of v2 shipped):
+
+```
+op_id = sha256( "ahto-op-v3" \n network \n tree \n peer \n seq \n prev_hash \n hlc \n task \n kind \n body )
+```
+
+- `network`: the id of the network whose log the op belongs to (RFC 0014). An op valid in network A
+  fails the hash recomputation in network B.
+- `tree`: the id of the root task of the tree at write time. An op is valid in one tree only.
+- `prev_hash`: the `op_id` of the same author's previous op in this network and tree set. The
+  author is the origin node (`peer_id`); the first op of an author has `prev_hash` empty and
+  `seq` 1. The chain is per author across all that author's shared trees, so a dropped or
+  reordered entry anywhere breaks the next one.
+- The origin node signs `op_id` with its ed25519 key (as `sig` does today). When a signed-in person
+  made the change, the person's signature (RFC 0049 "Person signature") covers the same op id.
+- v1 ops keep their hash and stay local.
+
+#### 2.2 The checks, in order, before any state change
+
+Extends RFC 0049's order of receipt (steps 1 to 12 there stay; the new ones are marked). Every step
+runs for sync, for `Import`, and for rebuilding the view from a file. All happen before
+`clock.observe`.
+
+1. Size caps (RFC 0049 limits table).
+2. Hash equals id, shape (`checkOp`). A known id is skipped.
+3. Network and tree: equal to this network, and the tree is shared with it (`wrong_network`,
+   `not_shared`).
+4. **Chain (new).** For an author we hold: `seq` is the next number and `prev_hash` is the hash of
+   our last op from that author; or the op is a number we already hold with the same hash (skipped);
+   or a number we hold with a different hash, which is a **fork** (2.4). A gap (`seq` ahead) is not
+   applied; the receiver asks for the missing range (cursor sync) and holds nothing in the
+   meantime beyond the size caps.
+5. Live admission of the origin and the sending peer (RFC 0049 steps 4 and 5).
+6. Origin signature, strict verification (RFC 0049).
+7. Person credential live, person signature, strict verification (RFC 0049 steps 7 and 9).
+8. **The signer's right at that time (new, in place of "the grant permits" of RFC 0049 step 8).**
+   The grant must have been held by the signer (a `tasks.write` for any op other than `comment`,
+   which needs `read`; marking a tree as shared needs the admin grant) at the op's clock time, read
+   from the membership log at that time, and the credential must be live now (step 5 and 7 stay
+   live checks). Both: a later revoke does not void an old op (ops already held stay), and a revoked
+   member cannot deliver an op they had not yet delivered (RFC 0049 "A revoked member").
+9. The clock bound (2.3).
+10. Only then: store, observe, apply.
+
+Checks 4 to 9 are cheap compared with the signature work (see "Hot paths and cost targets"); the
+membership log is read once per batch into an immutable snapshot, not per op.
+
+#### 2.3 Clocks are bounded
+
+`p2p.sync.max_clock_skew` (RFC 0049, default 10 minutes) applies to sync and to `Import`: an op
+whose hlc is further ahead of the receiver's wall clock than the bound is not stored, not observed
+and not applied, and the sender is told `clock_too_far_ahead`. An op may never be older than the
+previous op in its author's chain (`clock_before_previous`). Backdating is bounded by the previous
+entry's clock and by the live admission check. The local clock reading is taken once per batch.
+
+#### 2.4 A fork is kept as proof
+
+Two entries with the same author and the same `seq` but different `op_id` are a fork. The receiver:
+
+1. keeps both, in a separate `task_forks` table (author, seq, both entries, both signatures, first
+   seen, from which peer), without applying the second;
+2. stops accepting anything further from that author for that tree and reports the fork, naming the
+   author, as an audit event and in the Notifications of the people who can see the tree;
+3. does not delete or hide the author's earlier entries (append-only).
+
+Peers compare, on each sync, the last `(seq, hash)` per author (the cursor message of RFC 0049 B1,
+extended by one 32-byte hash per entry) so a node shown a different history by two peers finds out
+when they meet. This reuses the shape of the `heads` stream proposed for the membership log in the
+2026-12-14 section of RFC 0014 (G2), not a second mechanism: one heads message carries both logs'
+last hashes. Detection, not prevention: a partition that outlasts a lease finds the fork when it
+ends, as that section says.
+
+#### 2.5 The tables are a view, rebuilt and compared
+
+The task tables are not an authority. The node rebuilds the view from the log it verified, on start
+and every `tasks.verify_every` (default 1 hour), into scratch tables, compares a per-task row hash
+of the scratch result with the live tables, and on a difference reports it (an audit event and a
+Notifications item, naming the task ids) and, by default, replaces the live rows with the rebuilt
+ones. The rebuild is read-mostly, off the write path, and holds no write lock beyond the final swap.
+A hand edit of the database changes one screen on one node, is reported, and is overwritten.
+
+#### 2.6 The tamper table
+
+| Attempt | What stops it | Where | Test (step) |
+|---|---|---|---|
+| Edit the tables by hand | The view is rebuilt from verified entries; a difference is reported | 2.5 | 3 |
+| Change, drop or reorder an old entry in your own log | `prev_hash` chain breaks; peers refuse the branch and report | 2.2 step 4 | 9 |
+| Add an entry through the API or an import as someone else | Origin and person signature, and the signer's right at that time, checked on import and sync | 2.2 steps 6 to 8 | 2 |
+| Backdate or postdate to win a conflict | Clock bound, not older than the previous entry, live admission | 2.3 | 2 |
+| Show two peers two histories | Last `(seq, hash)` per author compared; two hashes for one number are kept as proof | 2.4 | 9 and 10 |
+| Replay an entry into another network or tree | `network` and `tree` are inside the signed hash | 2.1 | 9 |
+| A revoked member delivers old work | Live admission at receive time | 2.2 step 5 | 10 |
+
+What this cannot do, stated plainly. A member with write rights can always add a new, correctly
+signed entry under their own name; that is an edit, attributed to them for good. On your own
+machine you can make your own screen show anything. What nobody can do is make another node accept
+a change not signed by a member allowed to make it, or remove the record that it happened. The
+last gap, a member who holds their own node and key presenting an older state as current to a
+newly joining peer, is closed by checkpoints (2.7).
+
+#### 2.7 Authority checkpoints (after sync exists)
+
+Reusing the k of n co-signing of RFC 0050 (distinct holders' own signatures, no group key, not the
+distributed key generation, which the owner set aside on 2026-12-12 with the measured 2.3 ms per
+partial signature against 27.5 microseconds for a plain one): once a shared tree exists, the
+holders co-sign, about once per `tasks.checkpoint_every` (default 1 hour, and on request), a
+checkpoint: the network, the tree, and a hash over the sorted last `(author, seq, hash)` vector. A
+joining or reconnecting node that holds a checkpoint refuses a peer's history that contradicts it.
+One small record per interval per shared tree. The record is an entry on the membership log
+(RFC 0050 step 2's co-sign entry shape), which adds one entry kind there; RFC 0050's text is not
+changed by this PR and its owner reviews the kind when step 15 comes. Compact group signature: not
+now.
+
+### 3. Runs belong to tasks
+
+- `Run.task_id` (`agent.proto:551`) is filled at start: `Run`, `Ask`, `Dispatch` and the local run
+  take an optional `task_id` (existing field name) and a `parent_run_id`.
+- The **run record** is a plain-string row a host can create and update for a run it hosts (the
+  terminal app for a tab): `run_id`, `task_id`, `parent_run_id`, `agent` (a name, opaque), `harness`,
+  `model`, `host` (a node or tab label, display only), `state` (starting, working, waiting for a
+  person, done, failed, stopped, refused), `cost` (integer micro-dollars, set by the gateway or
+  by a host that measured it, source named), `tokens`, `since`, `waiting_on` (a notification id). The
+  existing Run table is extended, not a second table; the host writes through the same
+  service as the gateway's own runs. `assignee` becomes a person id or an agent name, as plain
+  text with a kind (`person` or `agent`).
+- **The task shows its runs as a tree**, per run `parent_run_id`, by a read that takes a task id.
+- **A run summary is an op.** A new op kind `run` upserts the summary fields above for one
+  `run_id` (last writer wins per field, as everywhere), written only by the node that hosts the
+  run. It carries no prompt, answer or terminal content. On a shared tree the summary syncs; the run
+  record's content stays in the hosting node's run table, readable only by its owner unless shared
+  (D4). Summary writes are coalesced: one op per run at most every 5 seconds, cost at most every
+  10 seconds or on a 5 percent change, so an active run is not a flood.
+- **One namespaced field per app on a task**: a task has `ext.<app>` (a bounded JSON object, 4 KiB),
+  merged per field like any other. An app writes only its own namespace (checked from the op's
+  author credential's app label; an app name is a label, never a branch). Apps read all.
+
+### 4. Subagents as runs
+
+A subagent is an ordinary run with a `parent_run_id` on the parent's task. It can be on any
+harness and any model; ahto never treats it differently for its name.
+
+#### 4.1 The six rules, each with its mechanism
+
+| Rule (D3) | Mechanism |
+|---|---|
+| 1. No runaway spend | One `admit(task, parent, person, host)` function the gateway calls in every starter (local run, dispatch, sandboxed) before a run starts. Caps per task: depth, running at once per parent and per node, total runs, cost. Counted from the run records the gateway holds; counters in memory, rebuilt at boot from the runs table. At a cap the start is refused with the cap's name (`cap_depth`, `cap_running`, `cap_total`, `cap_cost`), one notification is raised for the person (deduplicated per task and cap), and no code path retries by itself (a test asserts no retry). Cost is the sum of `cost` over the task's runs. |
+| 2. Rights never exceed the parent; a denial follows the task | A child run's credential is minted with grants that are the intersection of: its role's grants, its owner's current grants (RFC 0047), and the parent run's effective grants. Effective grants are checked per call at the gateway, so a later revoke of the owner cuts the child. A denial is recorded on the task as an op (`deny`: action pattern, by whom, when). `deny` entries of a task and its ancestors are checked at the gateway before any action of any run of that task, whichever tab or harness asks, and are not removable by a run (only by a person with `tasks.write`, recorded). |
+| 3. A result returns as data from a named run | The gateway wraps a child's result as `{run_id, task_id, parent_run_id, agent, state, bytes, truncated, text}` with `text` at most 16 KiB, never as a person's message. Anything it asks the parent to do that needs approval goes through Notifications, not through the result. The parent harness receives the wrapped data on the request path (4.3). |
+| 4. Own machines or a sandbox; another member's machine only with that person's signed approval each time | `host` is a node of the starting person, or a sandbox (RFC 0030). Another member's node is refused unless an approval item (RFC 0052 item, signed answer) from that member names the task, the parent run, the requester, the host, a cost limit and an expiry, is signed fresh, and is single use. The approval is recorded as a `run` op field (`approved_by`). Never queued offline. |
+| 5. The task shows every run as one tree | Section 3. A start that bypasses the run record is a refused start. |
+| 6. Configurable rate limits | RFC 0049 A5's one limiter, extended with three scopes: per person, per task, per network. Starts per minute and per hour. Defaults (low, a setting under `agents.limits`, raising one is a recorded setting change): per person 6 a minute and 60 an hour, per task 20 an hour, per network 120 an hour. Sandbox outbound network use has its own limit in RFC 0030's settings. |
+
+Starting defaults for the caps (a proposal for the owner to set; the terminal app's code suggested
+the first three): depth 1 (a subagent starts no subagent), 4 running per parent, 8 per node, total 20
+per task, prompt 8 KiB, result 16 KiB, 10 minutes per subagent, cost cap per task set by the owner
+(see open point 2).
+
+**Distributed counting, said honestly.** A cap is enforced by the node that starts the run, from the
+run summaries it holds. Two nodes offline from each other can each start within the cap, so a
+task's total and cost can exceed the cap by at most one cap per extra node until they sync. When
+they sync, an over-cap is shown on the task and further starts are refused on every node. Depth and
+running-at-once per parent are exact, because a parent's children start where the parent runs.
+
+#### 4.2 The three levels, with the terminal app's corrections
+
+| Level | What a person gets | How | Terminal-app size |
+|---|---|---|---|
+| 1. See | A tree under each tab: every subagent with type, model, tokens, cost, duration, tool calls, state; its tool calls pass the parent's rules and the row says so | Cost comes from the terminal app's model gateway, which sees every request of the tab, subagents included, with model and usage (no agent id, so attribution is by time window). Starts and stops are paired by `agent_id`, not first-in first-out as today. The run record of section 3 is written by the host. | about 250 lines; the cost rows first |
+| 2. Tune | Rules on a subagent start: set or cap the model per agent type, swap the type, trim the prompt, hold it, refuse over a cap; the row shows from and to | The deny and rewrite the host already applies to tool calls, plus one new rule field that reads the subagent call's own input (no such field exists today). Claude only: another harness has no equivalent call | about 400 lines |
+| 3. Replace | The harness's own subagents switched off for a tab type; ours start in a real tab or a sandbox, on any harness | Starts inside the terminal app go through its existing request path (a blocking request from the tab, raised in Notifications, approved by the person, size-capped answer). The gateway holds the counts and refuses, and is the only place that can refuse an agent started outside the terminal app. Opening the tab needs one new entry point in that app | not sized |
+
+Corrections from the terminal app's two reads, kept: nothing outside the app can open a tab today,
+so "the gateway opens a tab" needs new code either way; its tool server cannot deliver a result
+later, so the answer returns on the request path, not as a deferred tool result; cost is better
+counted where requests pass than from the harness's own totals; the denial that follows the task
+must be kept by the gateway, because that app covers one harness fully, another for refusals only,
+and a plain command not at all; the floor is a per-pane overlay built from the parent's rules, with
+the parent's deny rules not removable.
+
+The terminal-app steps (T1 to T3 below) are in that app's repository. The owner chose to start
+showing subagents in its Inspector now: T1 and T2 run in parallel with ahto steps 1 to 5 and do not
+wait for them, because they write the run record only once step 1 exists.
+
+#### 4.3 A start and a result, in order
+
+```mermaid
+sequenceDiagram
+  participant P as Parent run (any harness)
+  participant T as Host (terminal app)
+  participant G as Gateway
+  participant S as Child run (own tab or sandbox)
+  participant N as Notifications
+  P->>T: request: start a child (task, prompt up to 8 KiB, type)
+  T->>G: admit(task, parent, person, host)
+  alt over a cap or a rate limit
+    G-->>T: refused: cap_depth / cap_running / cap_total / cap_cost / rate
+    G->>N: one notification, no retry
+    T-->>P: refused (reason as data)
+  else another member's machine
+    G->>N: approval item to that member, signed answer, single use
+    N-->>G: signed approval
+  end
+  G->>G: mint child credential, grants = parent's ∩ owner's ∩ role's
+  G->>S: start; run record + parent_run_id written
+  S->>G: events, cost (counted at the gateway)
+  S-->>G: result
+  G-->>T: {run_id, task_id, state, text up to 16 KiB} as data
+  T-->>P: reply on the request path, marked as data from a named run
+```
+
+#### 4.4 Honest limits
+
+- The hard stop on spend exists only where requests pass a model gateway: once a task is over its
+  cost cap, further requests are refused, and a reply already streaming finishes. A tab that does not
+  route through it is held only by the caps on count and depth. So "runaway spend cannot happen"
+  means agent tabs run with that routing on (open point 3).
+- Isolation on one Mac is partial. A child gets a clean environment and can get its own working
+  copy of the repository; it still shares the user account, the keychain, the SSH agent and local
+  services. Real isolation is a sandbox on another machine.
+- Rules are per tab type today and not inherited, so a looser child is possible until the floor is
+  built as an overlay (T3).
+- Not known until measured: whether the harness sends hook events for background subagents, whether
+  subagent lines reach the parent's transcript, and whether a separate config folder keeps the
+  sign-in. One measurement (open point 1) settles the first two.
+- The harness documents no per-subagent dollar budget; a per-run budget flag exists for headless
+  runs only. The caps here do not depend on either.
+
+### 5. The phone
+
+- Same contract and same task calls over the existing phone link (RFC 0052), acting as its person;
+  the phone never branches on a model or harness name (it receives the run summary as text).
+- **Starting a run from the phone**: only a sandboxed run, with a fresh signed approval naming the
+  task, the cost limit and the host, never queued offline. Never a run in a terminal tab on a Mac:
+  such runs start at the Mac. The phone can always stop a run (a fresh signed stop, no cost gate).
+- Offline: new task, comment, field edit and reorder queue and merge later (each is a signed op);
+  answering or approving, assigning to an agent, starting or stopping a run, and deleting a task are
+  never queued. A delete is a tombstone and online and admin only, as today.
+- Never from a phone: terminal input, admit or remove, key changes, secrets, another person's private
+  tasks, bulk delete.
+
+### 6. One contract for every app
+
+Snapshot first, then only deltas. Filters are applied at the gateway: mine, next, subtree, by run.
+A resume cursor (the node's per-author sequence vector, so a reconnect resumes), and a cheap
+"changed since" call (one integer compare against the node's change counter) for hosts on a tight
+idle budget (the terminal app: one call a minute). The existing `WatchTasks` (`query.go:518`)
+becomes the delta part; the snapshot is a paged `ListTasks` at a counter value. Identical on gRPC,
+REST, MCP, the CLI and the phone link (API parity); each app keeps its own views as filters on this
+one stream.
+
+### 7. Sessions for other harnesses and the ask call
+
+A session for a harness that takes only a fixed header or an environment value: short-lived (minutes),
+bound to one run id and one task id, refreshed by the gateway that starts the run, never a long-lived
+key, and no agent creates or stores one. It reuses the agent credential of ADR 0062 (the signed-in MCP
+connection for Claude Code) and extends it to a fixed-value form; it is not a new credential type.
+One `ask` call: the question becomes a Notifications item naming task and run; the task shows
+"waiting for a person" and a pointer to it; whoever answers first settles it; the answer on the
+phone is signed. No second answer surface on tasks.
+
+### 8. Rights by person
+
+A phone or a second Mac sees and changes what its person may, from the membership log's grants
+(RFC 0047), not per device. This section only states the invariant: effective rights of an agent are
+capped by its owner's rights and by its parent run's. The roles document must agree: an agent's
+rights are capped by its owner's. Per-tree read and write rights are step 14.
+
+## Hot paths and cost targets
+
+The owner's rule: name the hot paths, benchmark against main with the existing benchmarks, count
+allocations, and avoid copies. No benchmark for the task write, apply or import paths exists in
+`src/task` today (read 2026-12-14); step 2 adds the minimum, in that package, and each later step
+reruns it, so "before" is always main.
+
+| Hot path | Touched by step | Cost target | Zero-copy notes |
+|---|---|---|---|
+| Local task write (`newOp`, `src/task/store.go:290`) | 9 | at most 5% ns/op over main; 0 extra allocs; no extra query (the previous hash is held in memory per author) | the previous hash is already in hand from the last write; the signed bytes are hashed once |
+| Verify and apply a received op, per batch of 500 | 2, 9, 10 | at most 60 microseconds an op all-in; at least 10,000 ops/s sustained on one core; allocations only for the decoded op, none for the checks | verify against the received bytes, no decode-then-re-encode; the membership snapshot is one immutable value per batch, no per-op read; the clock is read once per batch |
+| Import of a file (10,110 ops, about 130 ms today) | 2 | under 450 ms with signature checks | one pass; the signature check dominates (a plain verify measured 27.5 microseconds, RFC 0050) |
+| Snapshot and delta stream per subscriber | 5 | 0 allocs per op per subscriber beyond the channel send; an op is encoded once and shared by all subscribers; the filter is compiled once per subscription and costs O(1) per op | slice the encoded op, no per-subscriber copy |
+| "Changed since" | 5 | one integer compare, no query, no allocation | |
+| Run admission `admit` | 7 | under 1 microsecond, 0 allocs; no store read on a start (counters in memory, rebuilt at boot) | counters keyed by interned task id |
+| Rate limiter | 7 | RFC 0049 A5's one limiter reused; one token-bucket step per scope, no new lock | |
+| Run summary ops | 1 | at most one op per run every 5 s; cost at most every 10 s or 5 percent | coalesced before signing |
+| View rebuild and compare | 3 | off the write path; at most one rebuild at a time; under 2 s per 10,000 ops; memory bounded to one row hash per task | streaming apply into scratch tables |
+| Fork heads exchange | 9, 10 | 2 frames per peer pair per 5 s, no signature check and no allocation on the match path | one 32-byte hash per author compared in place |
+| Phone link task frames | 6 | reuse RFC 0052's frame limits and rates; page of at most 200 tasks | |
+
+Every step's PR carries, in `## Proof`: ns/op, B/op and allocs/op before and after on the benchmark
+named for it, throughput where it applies, pprof heap (inuse and alloc) and CPU top entries, goroutine
+count and RSS where there are long-lived objects, and for network code a soak under `-race`.
+
+## Steps, one PR each, smallest first
+
+Each step is its own PR, behind a setting that is off by default where it changes behaviour, with
+its tests named. **Step 1 lands on 2026-12-15.** The next steps start when their predecessor is
+merged and the owner has accepted this document; no other dates are promised.
+
+| # | Step | Hot path | Benchmark | Soak or flood |
+|---|---|---|---|---|
+| 1 | **Runs tied to tasks.** `task_id` and `parent_run_id` accepted by `Run`, `Ask`, `Dispatch`; the run record fields of section 3 (plain strings, host-writable); `assignee` person or agent; the run summary read; the harness-neutral test | run start; summary coalescing | run start before/after | none (no network) |
+| 2 | **Import verifies.** Signature, the signer's right at that time, the clock bound, shape, for `Import` and file rebuild; refuses with plain reasons; the minimum task write, apply and import benchmarks | import, apply | import 10,110 ops: under 450 ms | none |
+| 3 | **View check.** Rebuild into scratch, compare row hashes, report the difference, replace on mismatch; `tasks.verify_every` | view rebuild | rebuild per 10,000 ops | goroutines and heap flat across 1,000 rebuilds |
+| 4 | **App namespaces.** `ext.<app>` field per task, writer check | task write | write | none |
+| 5 | **Snapshot, deltas, filters, resume cursor, "changed since".** | stream, changed-since | per-subscriber allocs; 1,000 subscribers | slow-subscriber and reconnect flood, `-race` |
+| 6 | **Tasks over the phone link.** Mine, next, task detail, comments, a task's runs; the offline table of section 5 | frames | 200-task page to 16 phones | slow phone, redial, flood |
+| 7 | **Caps and rate limits.** `admit` in every starter, the four caps, three rate scopes, one deduplicated notification, no retry; folds `hold` (`src/agent/dispatch.go:586`) into it | admit | admit | a flood of starts, goroutines back to baseline |
+| 8 | **Rights floor and results as data.** Child credential is the intersection; `deny` op and gateway check; result wrapper of 16 KiB | result wrap; deny check | deny lookup | none |
+| 9 | **The chain.** Op hash v3 (network, tree, `prev_hash`), the `task_forks` table, the fork rule, forbidden reuse of v1 ids on the wire; TLA+ model extended in `atlas/specs` | newOp; chain check | write before/after | forged, reordered and replayed ops |
+| 10 | **Sync, shared trees only** (RFC 0049 phase 2): the `shared_with` marking and baseline, the transport and cursor, all checks of 2.2, the heads exchange | verify and apply | batch of 500 ops | duplicated, reordered and dropped delivery; a forking peer; a flood past the limits; a crash between "applied" and "recorded"; `-race`; goroutines back to baseline, flat heap after GC |
+| 11 | **Run summaries on shared trees.** The `run` op kind syncs; the tree of runs across nodes; the distributed-count honesty line in the product text | summary ops | summary flood | as 10 |
+| 12 | **Another member's machine, and a phone-started sandbox run.** The signed single-use approval item (RFC 0052) with task, parent, host, cost limit and expiry; the phone start and always-available stop | approval check | none | replayed and expired approvals |
+| 13 | **A session for harnesses, and the ask call.** The fixed-value session (extends ADR 0062), the one ask call, the notification pointer | session mint | mint | session refresh flood |
+| 14 | **Rights by person.** Per-tree read and write by person; the phone's never-list enforced | authorize | authorize | none |
+| 15 | **Authority checkpoints.** k of n co-signed checkpoint per shared tree (RFC 0050's scheme); a joining node refuses a history that contradicts one | checkpoint verify | verify | one holder offline, one wrong |
+
+Terminal-app steps, in that app's repository, not PRs here (sizes are that app's):
+
+| # | Step | Size |
+|---|---|---|
+| T1 | Read the subagent transcript path and the Agent result's usage; subagent cost from its model gateway's rows; show tokens and cost on each subagent | about 250 lines with T2 |
+| T2 | Pair starts and stops by `agent_id`, link to the Agent call; a tree under each tab; the host writes the run record once step 1 exists | |
+| T3 | A rule field that reads the subagent call's input (level 2), then the request-path start and the per-pane floor (level 3) | about 400 lines for level 2 |
+
+Order of risk: steps 1 to 4 do not touch the wire; 5 and 6 add read paths; 7 and 8 limit what runs;
+9 changes what is signed; 10 is the first step that moves data between nodes and does not land before
+2, 3 and 9 are merged.
+
+## Tests promised
+
+- The tamper table's seven rows each with a test that fails without the check and passes with it.
+- No private tree: a test lists every op that crosses the link with one shared and two private trees.
+- Harness neutrality: a source scan test.
+- Caps: refused at depth, running, total and cost, with the named reason; no retry; one notification.
+- Rights: a child cannot be granted what its parent lacks; a revoke of the owner cuts the child at
+  its next call; a denial recorded in one run refuses the same action in another run of that task.
+- Result: 16 KiB cut with `truncated`; a result is never delivered as a person message.
+- Network: soak and flood as in step 10; the TLA+ model checks at-most-once apply, convergence of two
+  or three peers, and that a fork is never applied.
+- The security read of this document and of steps 2, 9, 10, 12 and 13 before they merge.
+
+## Risks and what stays unsolved
+
+- Two people editing one field while apart: the older edit is dropped from the task and kept in
+  history. That may surprise people on a shared task (D4 keeps the rule).
+- A fork is detected, not prevented (2.4); a member with write rights can add a correctly signed
+  entry (2.6).
+- Per-task caps are exact only per node until sync (4.1).
+- "At that time" needs the membership log to answer "which grants did this credential hold at time
+  T". The log is ordered with times on its entries; step 2 begins by checking that the lookup is a
+  cheap read and, if not, adds an index built at load, and reports the cost in its Proof.
+- A session for harnesses that take only a fixed value is delicate (section 7): short-lived, bound
+  to one run, never stored by an agent.
+- Cost counts are client-side estimates where a host reports them; the gateway's own count is the
+  authority where requests pass it.
+
+## Duplicates and reuse (owner rule)
+
+Reused, not rebuilt: the task op log and `checkOp` (`src/task/export.go:109`), `clock`
+(`src/task/ids.go`), `WatchTasks`, the Run table and `Run.task_id`, `AgentService.Dispatch` (RFC 0030),
+the agent credential (ADR 0062), the membership log and its grants (RFC 0014, 0047), the one limiter of
+RFC 0049 A5, the `heads` stream proposed in RFC 0014's 2026-12-14 section, the co-sign scheme of RFC 0050,
+the phone link frames and items (RFC 0052), Notifications.
+
+Duplicates found, to fold in the steps named: the per-peer running count `hold`
+(`src/agent/dispatch.go:586-601`) and any other running count of the local and sandboxed starters
+become one `admit` (step 7); the op's "network not in the hash" proposal of RFC 0049 B1 (v2) is
+replaced, not kept beside v3 (step 9); the share list of RFC 0049 and the `shared_with` field are one
+rule (step 10).
+
+## Open points for the owner, each with a recommendation
+
+1. **A small measurement of how Claude Code reports background subagents** (one real tab, one prompt
+   that starts a subagent, a read of the hook events and files written; spends a few tokens, needs
+   a real sign-in under a temporary home). Recommendation: yes, once, before T3 and before the level 2
+   design is fixed; it does not block steps 1 to 8.
+2. **Starting caps.** Recommendation: depth 1, 4 running per parent, 8 per node, 20 total per task,
+   prompt 8 KiB, result 16 KiB, 10 minutes each; for cost, the terminal app's code has no cap today, so
+   ask the person at 2 dollars per task and refuse at 5 until the owner sets the number. Rate limits as
+   in 4.1.
+3. **Do agent tabs route through the terminal app's model gateway by default?** Recommendation: yes,
+   because the hard stop on spend exists only there; a tab that opts out shows "count and depth caps
+   only" on its row.
+4. **A task cannot move between a shared and a private tree** (section 1). Recommendation: keep it
+   (refuse, copy instead) for v1.
+5. **The checkpoint as a new kind on the membership log** (2.7). Recommendation: yes, as RFC 0050
+   already records approvals there; settled in step 15's review with RFC 0050's owner.
+
+## Status log
+
+- 2026-12-14: written from the owner-approved proposal of 2026-12-13 and the terminal app's two read-only
+  studies of its code (2026-12-13). Docs only. Pointer lines added to PRD 0004, RFC 0020, ADR 0014
+  and RFC 0049.
