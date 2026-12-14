@@ -137,3 +137,70 @@ func BenchmarkPhoneOpenCount(b *testing.B) {
 		h.Opened(h.Open("phone", noEvict))
 	}
 }
+
+// BenchmarkPhoneAgentsFanout is a 256-row agents snapshot to 1, 4 and 16 phones (RFC 0052,
+// step 8): one encode, the same slice queued to every phone. The table changes each round (the
+// same table is not sent twice), by one row's since_ms.
+func BenchmarkPhoneAgentsFanout(b *testing.B) {
+	for _, n := range []int{1, 4, 16} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			h := NewPhoneHub("acme", "gw")
+			var peers []string
+			for i := 0; i < n; i++ {
+				peers = append(peers, fmt.Sprint("phone-", i))
+			}
+			if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: peers}); err != nil {
+				b.Fatal(err)
+			}
+			h.watch = &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
+			var conns []*PhoneConn
+			for _, p := range peers {
+				c, err := h.Attach(p, p, "ios", false, 0)
+				if err != nil {
+					b.Fatal(err)
+				}
+				for len(c.out) > 0 {
+					<-c.out
+				}
+				conns = append(conns, c)
+			}
+			agents := make([]*p2pv1.PhoneAgent, 256)
+			for i := range agents {
+				agents[i] = &p2pv1.PhoneAgent{Id: fmt.Sprintf("tab-%03d", i), Name: "builder", Machine: "mac", Project: "ahto",
+					State: p2pv1.AgentState_AGENT_STATE_WORKING, SinceMs: 1700000000000, Harness: "claude", Model: "sonnet"}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				agents[0].SinceMs = int64(i)
+				if err := h.PublishAgents(agents); err != nil {
+					b.Fatal(err)
+				}
+				for _, c := range conns {
+					<-c.out
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkPhoneAttachWithAgents is a phone's connect when a table and a status are held: the
+// two extra frames are the held slices, queued without a copy.
+func BenchmarkPhoneAttachWithAgents(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+		b.Fatal(err)
+	}
+	h.watch = &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
+	if err := h.PublishAgents([]*p2pv1.PhoneAgent{{Id: "a", State: 1}}); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		c, err := h.Attach("phone", "phone", "ios", false, 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		h.Detach(c)
+	}
+}

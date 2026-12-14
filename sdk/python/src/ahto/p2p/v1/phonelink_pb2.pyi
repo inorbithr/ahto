@@ -31,6 +31,14 @@ class PhoneSigner(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PHONE_SIGNER_UNSPECIFIED: _ClassVar[PhoneSigner]
     PHONE_SIGNER_P256_RAW: _ClassVar[PhoneSigner]
     PHONE_SIGNER_WEBAUTHN: _ClassVar[PhoneSigner]
+
+class AgentState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    AGENT_STATE_UNSPECIFIED: _ClassVar[AgentState]
+    AGENT_STATE_WORKING: _ClassVar[AgentState]
+    AGENT_STATE_IDLE: _ClassVar[AgentState]
+    AGENT_STATE_HELD: _ClassVar[AgentState]
+    AGENT_STATE_ASKING: _ClassVar[AgentState]
 PHONE_STATE_UNSPECIFIED: PhoneState
 PHONE_STATE_CONNECTED: PhoneState
 PHONE_STATE_DISCONNECTED: PhoneState
@@ -41,6 +49,11 @@ PHONE_ANSWER_STATUS_REFUSED: PhoneAnswerStatus
 PHONE_SIGNER_UNSPECIFIED: PhoneSigner
 PHONE_SIGNER_P256_RAW: PhoneSigner
 PHONE_SIGNER_WEBAUTHN: PhoneSigner
+AGENT_STATE_UNSPECIFIED: AgentState
+AGENT_STATE_WORKING: AgentState
+AGENT_STATE_IDLE: AgentState
+AGENT_STATE_HELD: AgentState
+AGENT_STATE_ASKING: AgentState
 
 class PublishItemsRequest(_message.Message):
     __slots__ = ("network", "seq", "snapshot", "upserts", "resolved_ids", "paired_peers")
@@ -292,6 +305,78 @@ class ItemsUpdate(_message.Message):
     resolved_ids: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class PublishAgentsRequest(_message.Message):
+    __slots__ = ("network", "agents")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    agents: _containers.RepeatedCompositeFieldContainer[PhoneAgent]
+    def __init__(self, network: _Optional[str] = ..., agents: _Optional[_Iterable[_Union[PhoneAgent, _Mapping]]] = ...) -> None: ...
+
+class PublishAgentsResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class PublishStatusRequest(_message.Message):
+    __slots__ = ("network", "status")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    status: PhoneStatus
+    def __init__(self, network: _Optional[str] = ..., status: _Optional[_Union[PhoneStatus, _Mapping]] = ...) -> None: ...
+
+class PublishStatusResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class PhoneAgent(_message.Message):
+    __slots__ = ("id", "name", "machine", "project", "state", "since_ms", "terminal_id", "harness", "model")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    SINCE_MS_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_ID_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    name: str
+    machine: str
+    project: str
+    state: AgentState
+    since_ms: int
+    terminal_id: str
+    harness: str
+    model: str
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., machine: _Optional[str] = ..., project: _Optional[str] = ..., state: _Optional[_Union[AgentState, str]] = ..., since_ms: _Optional[int] = ..., terminal_id: _Optional[str] = ..., harness: _Optional[str] = ..., model: _Optional[str] = ...) -> None: ...
+
+class PhoneStatus(_message.Message):
+    __slots__ = ("state", "line", "since_ms")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    LINE_FIELD_NUMBER: _ClassVar[int]
+    SINCE_MS_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    line: str
+    since_ms: int
+    def __init__(self, state: _Optional[str] = ..., line: _Optional[str] = ..., since_ms: _Optional[int] = ...) -> None: ...
+
+class AgentsUpdate(_message.Message):
+    __slots__ = ("agents", "publisher_peer_id")
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
+    PUBLISHER_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    agents: _containers.RepeatedCompositeFieldContainer[PhoneAgent]
+    publisher_peer_id: str
+    def __init__(self, agents: _Optional[_Iterable[_Union[PhoneAgent, _Mapping]]] = ..., publisher_peer_id: _Optional[str] = ...) -> None: ...
+
+class StatusUpdate(_message.Message):
+    __slots__ = ("status", "publisher_peer_id")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    PUBLISHER_PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    status: PhoneStatus
+    publisher_peer_id: str
+    def __init__(self, status: _Optional[_Union[PhoneStatus, _Mapping]] = ..., publisher_peer_id: _Optional[str] = ...) -> None: ...
+
 class PhoneHello(_message.Message):
     __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch")
     VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -321,7 +406,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "status")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -329,6 +414,8 @@ class PhoneFrame(_message.Message):
     ANSWER_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
     PING_FIELD_NUMBER: _ClassVar[int]
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
     detail_get: PhoneDetailGet
@@ -336,7 +423,9 @@ class PhoneFrame(_message.Message):
     answer: PhoneAnswer
     result: PhoneAnswerResult
     ping: PhonePing
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ...) -> None: ...
+    agents: AgentsUpdate
+    status: StatusUpdate
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ...) -> None: ...
 
 class PhoneDetailGet(_message.Message):
     __slots__ = ("request_id", "item_id")
