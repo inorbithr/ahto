@@ -22,7 +22,7 @@ import (
 
 const (
 	checkpointTag     = "ahCP"
-	checkpointVersion = 3
+	checkpointVersion = 4
 	checkpointHdr     = len(checkpointTag) + 1 + 8 + 32 + sha256.Size
 )
 
@@ -319,7 +319,9 @@ func (s *state) encode() []byte {
 		w.quorum(*s.rekey)
 	}
 	// The co-sign state (atlas/rfc/0050) is a trailer written only once a holder set exists,
-	// so the bytes of every state without one, and checkpointVersion, are unchanged.
+	// so the bytes of every state without one are unchanged. Version 4 added the used signed
+	// requests (and an action's executor) to it: a version 3 checkpoint is not read, and the
+	// restore replays the log, as for a format 1 one.
 	if s.holders != nil {
 		w.bs(s.holders)
 		w.u(uint64(s.holderK))
@@ -537,8 +539,14 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		}
 		if n := r.n(); n > 0 {
 			s.used = make([]usedRequest, n)
+			per := map[string]int{}
 			for i := range s.used {
 				s.used[i] = usedRequest{Who: r.s(), Digest: r.h(), Expires: r.i()}
+				// A checkpoint that holds more than the cap for one person is refused, not clamped.
+				if per[s.used[i].Who]++; per[s.used[i].Who] > maxUsedPerPerson {
+					r.fail(errors.New("a person has more used requests than the cap"))
+					break
+				}
 			}
 		}
 		if r.err == nil && len(s.holders) == 0 {

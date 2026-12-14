@@ -85,11 +85,11 @@ const (
 	maxActionsPerPerson = 4  // open actions one requester may have
 	// A signed request is used once until its signed expiry, even after its action was
 	// cancelled, voided or dropped by a new holder set. The used set is bounded: entries
-	// drop at their expiry, one person holds at most maxUsedPerPerson, the table maxUsed,
-	// and a full table refuses a new request rather than evicting one (an evicted request
-	// could be replayed), so a requester can only fill their own share.
+	// drop at their expiry and one person holds at most maxUsedPerPerson; a full share
+	// refuses a new request rather than evicting one (an evicted request could be
+	// replayed). There is no global cap: the persons are bounded by the membership, and a
+	// global one would let a few requesters lock everyone out for up to MaxActionAge.
 	maxUsedPerPerson = 4 * maxActionsPerPerson
-	maxUsed          = 4 * maxActions
 )
 
 // usedRequest is a signed request that has opened an action: the person and the SHA-256 of
@@ -324,7 +324,7 @@ func (s *state) openAction(e EntryV2, h [32]byte) error {
 		}
 		live++
 	}
-	if live >= maxUsed || theirs >= maxUsedPerPerson {
+	if theirs >= maxUsedPerPerson {
 		return QuorumError("too many signed requests of this person are still unexpired")
 	}
 	// The requester's own signature last, as an approval's: refused entries stay cheap.

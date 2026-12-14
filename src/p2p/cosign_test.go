@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -849,5 +850,62 @@ func TestCosignExecutorAtMost255Bytes(t *testing.T) {
 	d.F[2] = bytes.Repeat([]byte("e"), 256)
 	if _, err := f.log.Add(f.admin, d); err == nil {
 		t.Fatal("an executor of 256 bytes was accepted")
+	}
+}
+
+// A checkpoint of the older format (a holder trailer with no used set, version 3) is not
+// read as the current one: the restore replays the log and the state is the same.
+func TestCosignOldCheckpointTrailerFallsBackToReplay(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	body := f.log.st.encode()
+	if body[len(body)-1] != 0 {
+		t.Fatal("the used count is not the last byte")
+	}
+	old := sealCheckpoint(f.log.Len(), f.log.Head(), body[:len(body)-1])
+	old.Raw[len(checkpointTag)] = 3
+	if _, _, err := ParseCheckpoint(old.Raw); !errors.Is(err, ErrCheckpoint) {
+		t.Fatalf("a version 3 checkpoint parsed: %v", err)
+	}
+	got, err := restoreFrom(t, f.log.raws(), &Trust{N: old.N, Head: old.Head}, &old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Started() != 0 {
+		t.Fatalf("started at %d: the old checkpoint was used", got.Started())
+	}
+	sameState(t, "old trailer", got, f.log)
+}
+
+// A refused request leaves the used set empty; two persons signing the same message are
+// counted separately; a checkpoint with more used requests than the cap for one person is
+// refused.
+func TestCosignUsedSetPerPerson(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	bad := f.requestDraft(t, "req", "acme", "op", f.exp)
+	bad.F[3] = make([]byte, len(bad.F[3]))
+	if _, err := f.log.Add(f.admin, bad); err == nil || len(f.log.st.used) != 0 {
+		t.Fatalf("a refused request left %d used (err %v)", len(f.log.st.used), err)
+	}
+	for _, who := range []string{"req", "h1"} {
+		if _, err := f.log.Add(f.admin, f.requestDraft(t, who, "acme", "same op", f.exp)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.log.st.used) != 2 || f.log.st.used[0].Who == f.log.st.used[1].Who {
+		t.Fatalf("used %+v: two persons must count separately", f.log.st.used)
+	}
+	s := f.log.st
+	s.used = nil
+	for i := 0; i <= maxUsedPerPerson; i++ {
+		s.used = append(s.used, usedRequest{Who: "req", Digest: [32]byte{byte(i)}, Expires: int64(f.exp)})
+	}
+	if _, err := decodeState(s.encode(), "acme", nil); err == nil {
+		t.Fatal("a checkpoint over the per-person cap was read")
 	}
 }
