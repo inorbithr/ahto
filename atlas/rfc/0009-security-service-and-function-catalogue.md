@@ -1240,3 +1240,24 @@ release, a file ahead of the commit with no tag, a pre-release before its releas
 root file against another package's range, a distro range, a version from a tag with SEMVER and
 with ECOSYSTEM ranges, a tag that is no release; each makes an MCP `security_list_findings` call),
 `TestVersionFiles` and `TestCompareKernel`.
+
+## Addition (2026-12-14): the Flawed dependencies tile subtracts what is set aside (issue 1288)
+
+Asked: on golang/go the Security overview said "Flawed dependencies 5 of 42 (20 direct), 11.9%" with a red bar next to
+"Fixable by upgrading 0, no flawed dependency", "Looks safe" and "no known vulnerable version among 42 packages".
+
+Found (demo gateway read 2026-12-14, `ListDependencies` with `vulnerable_only` on golang/go: `total` 5, `aside` 5;
+`src/source/posture.go` `ListDependencies`): `vulnerable_only` keeps every package whose `Findings` is not 0, and
+`Package.Findings` counts findings set aside (see the 2026-12-08 addition above). The tile read `total`, so it counted
+the 5 packages whose only findings sit in tests, examples or generated folders, which the findings, the grade and the
+verdict leave out. Other demo repositories do not show it (`aside` is 0 on go-ethereum, node, ahto; rust has 49 with 4 set aside). The
+same `total` read was written in three places (the overview, the code lens summary, the Dependencies tab's "With a known flaw" row).
+
+Decided: this is a UI bug, not a gateway one (the gateway already sends `aside`, as decided on 2026-12-08), so the tile
+counts what the page counts: `total` minus `aside`. One helper, `flawedDependencies` in `ui/app/src/security-data.ts`,
+is read by all three places. The tile still opens the Dependencies tab filtered to "With a known flaw", whose rows carry
+their "set aside" tag, so a person can see the packages that were left out.
+
+Built: the helper and its use in `views/security-overview.tsx`, `views/security.tsx`, `views/security-findings.tsx`; test
+`flawedDependencies counts the dependencies the page counts...` in `ui/app/test/security-data.test.ts` (5 matching, 5 set aside gives 0).
+Golang/go on the demo through the dev server's proxy: 5 before, 0 after, at 390 and 1440 px, light and dark.
