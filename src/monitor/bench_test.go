@@ -73,7 +73,7 @@ func BenchmarkRingRecord(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer ring.Close()
+	defer func() { _ = ring.Close() }()
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = ring.Record(Sample{At: 1, LatencyMS: 9, Class: 2 << 4, Flags: 1})

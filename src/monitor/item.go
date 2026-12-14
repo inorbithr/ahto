@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -180,7 +179,7 @@ func tagText(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._:/-", r)) {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._:/-", r) {
 			return false
 		}
 	}
@@ -226,14 +225,4 @@ func specialHost(host string) string {
 		return egress.Special(a)
 	}
 	return ""
-}
-
-// editor helpers for the saved list ----------------------------------------------------
-
-// find is the index of the monitor with this id or name, or -1.
-func find(items []Item, idOrName string) int {
-	if i := slices.IndexFunc(items, func(it Item) bool { return it.ID == idOrName }); i >= 0 {
-		return i
-	}
-	return slices.IndexFunc(items, func(it Item) bool { return it.Name == idOrName })
 }

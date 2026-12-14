@@ -200,7 +200,7 @@ func TestRingRecoversSamplesAfterACrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	ss, _ := r.Samples(nil)
 	if len(ss) != 100 || ss[99].At != 649 {
 		t.Errorf("recovered %d samples ending at %d, want 100 ending at 649", len(ss), ss[len(ss)-1].At)
@@ -216,7 +216,7 @@ func TestRingWithAnotherCapacityStartsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	if r.Count() != 0 {
 		t.Errorf("count %d after a capacity change, want 0", r.Count())
 	}
