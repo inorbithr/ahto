@@ -707,6 +707,53 @@ func TestAuthorizeNonVoter(t *testing.T) {
 	}
 }
 
+// With allow_remote on, a member's read follows the node's share list unless the caller is
+// Loopback (the flag the write token hardens). A caller on this machine's socket without the
+// token (SocketLocal only) is held to the list, for a repository and for ListRepositories; the
+// same member with Loopback is not.
+func TestMemberReadsLocalSocketFollowShares(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "github.com/acme/*", Access: "read"}}}})
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc := func(name string) *transcode.Rpc {
+		return rpcOf(t, "source", src.ByName(protoreflect.Name(name)))
+	}
+	secret := f.session(t, f.person(t, "p1", RoleMember, ""))
+	socket := caller(t, secret)
+	socket.Loopback, socket.SocketLocal = false, true
+	token := caller(t, secret)
+	token.SocketLocal = true
+	for _, c := range []struct {
+		name string
+		who  *protocol.Caller
+		rpc  string
+		req  proto.Message
+		want codes.Code
+	}{
+		{"socket only, unshared repo", socket, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.PermissionDenied},
+		{"socket only, shared repo", socket, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}, codes.OK},
+		{"socket only, list repositories", socket, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.PermissionDenied},
+		{"with token, unshared repo", token, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.OK},
+		{"with token, list repositories", token, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.OK},
+	} {
+		if _, err := f.svc.Authorize(c.who, rpc(c.rpc), c.req); status.Code(err) != c.want {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+	ctxOf := func(c *protocol.Caller) context.Context {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDSession, hex.EncodeToString(c.Session[:])))
+		return protocol.WithCaller(ctx, c)
+	}
+	if f.svc.MayListRepositories(ctxOf(socket)) {
+		t.Error("socket only: names visible")
+	}
+	if !f.svc.MayListRepositories(ctxOf(token)) {
+		t.Error("with token: names hidden")
+	}
+}
+
 // The build record names repositories, so the names go only to a caller who may list them:
 // /healthz?verbose and GetInfo answer anonymous callers too. An anonymous caller of a
 // sign-in gateway, a signed-in caller with no read grant and one with a scoped grant only

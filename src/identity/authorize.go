@@ -191,9 +191,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 			return "", deny(m, g.Person, cur.cred, errYours)
 		}
 		// A member's read of a repository goes only as far as the node's share list (RFC 0034):
-		// a caller on this machine's socket, an admin (above) and a scoped member grant that
-		// covers the repository are not held to it.
-		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.LocalSocket() && !s.sharedRead(m, req) {
+		// a caller on this machine (with the write token
+		// when allow_remote is on), an admin (above) and a scoped member grant that covers the repository are not held to it.
+		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !s.sharedRead(m, req) {
 			return "", deny(m, g.Person, cur.cred, errNotShared)
 		}
 		return allow(g.Person, protocol.NeedName(need))
@@ -470,7 +470,7 @@ func (s *Service) Grants(ctx context.Context) []string {
 // MayListRepositories says whether the caller of ctx may list repositories, as Authorize
 // decides ListRepositories (a read with no repository named): identity off, a public
 // gateway, or a live fresh session whose credential holds admin network-wide, or holds
-// member network-wide on this machine's own socket (a member elsewhere reads only the
+// member network-wide on this machine with the write token (a member elsewhere reads only the
 // repositories the node shares, and a scoped role alone does not, as no repository is
 // named). It reads the log and journals
 // nothing: protocol.Options.NamesVisible uses it to leave repository names out of the build
@@ -487,7 +487,7 @@ func (s *Service) MayListRepositories(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).LocalSocket() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1")
+	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1")
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

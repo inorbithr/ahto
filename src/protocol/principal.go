@@ -67,6 +67,10 @@ type Caller struct {
 	w           http.ResponseWriter
 }
 
+// IsLoopback reports whether c is Loopback (on this machine, and with allow_remote on, with the
+// write token). False for nil.
+func (c *Caller) IsLoopback() bool { return c != nil && c.Loopback }
+
 // LocalSocket reports whether c came from this machine's socket with no proxy marking it
 // (SocketLocal), or is Loopback. False for nil.
 func (c *Caller) LocalSocket() bool { return c != nil && (c.Loopback || c.SocketLocal) }
