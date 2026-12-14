@@ -229,3 +229,39 @@ Nothing here is built or measured. The costs are counts from the code (frame siz
 2. Does a tombstone with no matching used entry stay until an admin purges it, with no automatic purge at all (proposed)?
 3. Is the leader mute (G1 step 4a) acceptable as a local, evidence-based action of an honest voter, or must a removal always go through the guardians?
 4. G2: fail closed on proof for every marked action and for `serve_last_verified` too (proposed), or only for marked actions?
+
+# G2 model run (2026-12-14)
+
+The first step of the order of work: a TLA+ model of G2, run before any code. File `atlas/specs/LeaderFork.tla`, checked with `mise run spec:check LeaderFork` (TLC 2.19, one worker, a Mac; 6 cfgs, about 15 s together). Read the header of the module for the abstractions (perfect signatures, one liar that is the leader, no colluding voters, a synchronous exchange round standing for the 5 s lease round).
+
+## Model
+
+A group of n voters (n = 3 and n = 5), one of them the leader. The leader signs answers `(epoch, index, head)`; a head covers its prefix, so a voter's log is a branch and a tip. A lying leader shows each voter only the branch that voter holds (the worst case for the fix). With the fix on, the honest voters swap their last answer once per round; two answers at one index with different heads, or one answer whose index a voter's log reaches and whose head is not the head of that log, are a proof; a voter with a proof, or shown one by a peer, drops its lease, stops accepting marked actions and mutes the leader.
+
+## Results
+
+| Cfg | Voters | Expect | Result | States generated / distinct | Time |
+|---|---|---|---|---|---|
+| `LeaderFork` | 3, 2 indexes, 4 rounds | invariants hold | ok | 486,993 / 43,296 | 3 s |
+| `LeaderFork.five` | 5, 1 index, 3 rounds | invariants hold | ok | 533,583 / 16,332 | 6 s |
+| `LeaderFork.honest` | 3, honest leader, 2 epochs | invariants hold | ok | 2,006 / 458 | 1 s |
+| `LeaderFork.off` | 3, exchange off | `NoSplitAccepting` violated | violated, 8 steps | 1,065 / 304 | 1 s |
+| `LeaderFork.norelay` | 5, 2 indexes, proof not shown to peers | `NoSplitAcceptingAny` violated | violated | 142,610 / 21,233 | 4 s |
+| `LeaderFork.uncommitted` | 3, honest leader signs an uncommitted head | `NoFalseProof` violated | violated | 553 / 244 | 1 s |
+
+The invariants (kept cfgs):
+
+1. Without the exchange a fork goes undetected (`LeaderFork.off`): the leader signs x and y at one index, shows x to one voter and y to the other; each is committed with the leader (a majority of 3), both accept marked actions for ever and no check ever compares them. This confirms the claim "one liar forks a Raft group of three" that the Study had only from the commit rule. For n = 5 a liar forks only with two honest voters on each branch (a branch needs a majority with the leader).
+2. With the exchange on, `NoSplitAccepting` (and the stronger `NoSplitAcceptingAny`, without the commit condition): from two rounds after the fork, no two honest voters accept marked actions on different heads at one index. Holds for n = 3 and n = 5 under the synchronous-round assumption.
+3. `NoFalseProof`, `NoFalseDead`, `NoFalseMute`, and with an honest leader `HonestLeaderNeverMuted`: a proof, a lease drop or a mute exists only if the leader really signed two heads that cannot both be applied. An honest leader over two epochs is never muted.
+
+## What the model changes in the G2 design
+
+1. **The proof must be shown to the peers, and it must be checkable without the receiver's own log.** `LeaderFork.norelay` finds that two voters at different log lengths do not detect the fork alike: the voter with the longer log compares the other's answer with its own entry chain and fails closed; the voter with the shorter log cannot compare an answer beyond its tip and never learns. Then a voter the leader feeds later accepts beside it. The fix: the voter that found the proof sends it on the heads stream (the answers plus the entries between the two indexes, small and verifiable by anyone with the certificate), and every voter that verifies it fails closed. Study step 4 said "fail closed on proof" for the finder only; it now says "and show the proof to the peers". Step 3 ("a mismatch is checked only against this node's `HeadAt`") also needs the second form: an answer at an index beyond the receiver's tip is not a mismatch, it is skipped.
+2. **A lease answer must name only an applied (committed) head.** `LeaderFork.uncommitted`: if an honest leader ever signs a head that Raft later replaces (a new epoch writes another head at that index), the comparison reads it as equivocation and honest voters fail closed and mute an honest leader. The code today signs the applied head (`lease.go`, "applied"); the build must keep a test that the answer never names an uncommitted tip. Adding the epoch to the proof does not help, because the replaced head belongs to an older epoch that the voter's chain also holds; only the applied rule does.
+3. **The guarantee is "within one exchange interval after the fork, plus the round it falls in".** The model counts two rounds; in the code that is two lease rounds (10 s at the default), not one. The claim assumes the exchange completes before the next round; an asynchronous or partitioned exchange widens it, as "What stays unsolved" already says.
+4. **Detection is by honest voters only.** The model has no colluding voter; with the liar's helpers a majority the honest voters can only alert (unchanged).
+
+## Not proven by the model
+
+Raft's own overwrite of a voter's uncommitted entries, lease expiry and renewal, message loss and delay, signature cost, and two or more leaders at once are not modelled. Five voters were checked with one index, three voters with two; a larger group and more indexes are not covered by the run. The model checks the design, not `src/p2p`: no test ties it to the code, which does not yet send heads.
