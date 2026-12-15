@@ -85,6 +85,10 @@ type Phone struct {
 	// Push sends a generic APNs alert to a paired phone that is away when an item is published
 	// (RFC 0052, step 10). Off by default.
 	Push PushSettings `yaml:"push"`
+	// Terminals lets the terminal app share tabs read-only with the paired phones
+	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
+	// own switch. Default off.
+	Terminals bool `yaml:"terminals"`
 }
 
 // NAT says how a node gets through NAT.
@@ -610,6 +614,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Push.Enabled && !s.Phone.Enabled {
 		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Terminals && !s.Phone.Enabled {
+		bad("phone.terminals", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

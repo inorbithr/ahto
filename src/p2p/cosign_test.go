@@ -1,12 +1,14 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -86,10 +88,33 @@ func (f *cosignFixture) setHolders() error {
 	return err
 }
 
+// testExecutor is the executor the fixture's requests name.
+var testExecutor = []byte("gateway-1")
+
+// requestDraft is the KindAction draft of person who for operation op on network, expiring at
+// expires, with the executor and the person's own signature of RequestMessage.
+func (f *cosignFixture) requestDraft(t testing.TB, who, network, op string, expires uint64) Draft {
+	t.Helper()
+	d, err := f.signRequest(who, network, op, expires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (f *cosignFixture) signRequest(who, network, op string, expires uint64) (Draft, error) {
+	d := sha256.Sum256([]byte(op))
+	sig, err := SignDomain(f.keys[who], domainRequest, RequestMessage(network, expires, d, testExecutor))
+	return Draft{Kind: KindAction, Expires: expires, F: [][]byte{f.tagged[who], d[:], testExecutor, sig}}, err
+}
+
 // request opens an action by person who for operation op and returns its id.
 func (f *cosignFixture) request(who, op string) ([32]byte, error) {
-	d := sha256.Sum256([]byte(op))
-	raw, err := f.log.Add(f.admin, Draft{Kind: KindAction, Expires: f.exp, F: [][]byte{f.tagged[who], d[:]}})
+	d, err := f.signRequest(who, "acme", op, f.exp)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	raw, err := f.log.Add(f.admin, d)
 	return sha256.Sum256(raw), err
 }
 
@@ -286,13 +311,20 @@ func TestCosignSetAndActionRules(t *testing.T) {
 	if err := set(f.ca, 2, append(hash("h1", "h2", "h3"), xh[:]...)); err == nil {
 		t.Error("two keys of one person were taken as holders")
 	}
-	d := sha256.Sum256([]byte("op"))
 	at := uint64(time.Now().Unix())
+	d := sha256.Sum256([]byte("op"))
+	short := f.requestDraft(t, "req", "acme", "op", f.exp)
+	short.F[1] = d[:5]
+	unknown := f.requestDraft(t, "req", "acme", "op", f.exp)
+	unknown.F[0] = append([]byte{KeyEd25519}, make([]byte, 32)...)
+	long := f.requestDraft(t, "req", "acme", "op", at+24*3600+60)
+	noExp := f.requestDraft(t, "req", "acme", "op", f.exp)
+	noExp.Expires = 0
 	for name, dr := range map[string]Draft{
-		"no expiry":      {Kind: KindAction, F: [][]byte{f.tagged["req"], d[:]}},
-		"over a day":     {Kind: KindAction, Expires: at + 24*3600 + 60, F: [][]byte{f.tagged["req"], d[:]}},
-		"a short digest": {Kind: KindAction, Expires: f.exp, F: [][]byte{f.tagged["req"], d[:5]}},
-		"an unknown key": {Kind: KindAction, Expires: f.exp, F: [][]byte{append([]byte{KeyEd25519}, make([]byte, 32)...), d[:]}},
+		"no expiry":      noExp,
+		"over a day":     long,
+		"a short digest": short,
+		"an unknown key": unknown,
 	} {
 		if _, err := f.log.Add(f.admin, dr); err == nil {
 			t.Errorf("%s: applied", name)
@@ -611,5 +643,269 @@ func TestCosignApproveOrderFree(t *testing.T) {
 	sig, _ := SignDomain(f.keys["h3"], domainApprove, f.action(t, id).Payload())
 	if _, err := f.log.Add(f.admin, Draft{Kind: KindApprove, Time: f.exp, F: [][]byte{id[:], f.tagged["h3"], sig}}); err == nil {
 		t.Fatal("the approval that would have completed the action applied at its expiry")
+	}
+}
+
+// The request is the requester's own entry (RFC 0050 "The binding"): an action naming a
+// person without that person's signature of its network, expiry and operation is refused; a
+// valid one is accepted and its payload names the requester and the executor; a signature
+// lifted from another request, or made over another network, expiry or operation, is
+// refused; and the requester's own approval still counts for nothing.
+func TestCosignRequestIsSignedByRequester(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(name string, d Draft) {
+		t.Helper()
+		if _, err := f.log.Add(f.admin, d); err == nil || !strings.Contains(err.Error(), "signed by the requester") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	valid := f.requestDraft(t, "req", "acme", "op", f.exp)
+	op := valid.F[1]
+	withSig := func(sig []byte) Draft {
+		d := valid
+		d.F = [][]byte{valid.F[0], valid.F[1], valid.F[2], sig}
+		return d
+	}
+	refused("no signature", withSig(nil))
+	refused("a garbled signature", withSig(bytes.Repeat([]byte{1}, len(valid.F[3]))))
+	refused("another person's signature", withSig(f.requestDraft(t, "out", "acme", "op", f.exp).F[3]))
+	// A signature of the right person over another network, expiry or operation; each differs
+	// from the entry only in what it signed, so all three are in the signed bytes.
+	refused("another network", withSig(f.requestDraft(t, "req", "other", "op", f.exp).F[3]))
+	refused("another expiry", withSig(f.requestDraft(t, "req", "acme", "op", f.exp+1).F[3]))
+	refused("another operation", withSig(f.requestDraft(t, "req", "acme", "elsewhere", f.exp).F[3]))
+	// The valid signature lifted onto an entry that is valid on its own for another operation
+	// and for a later expiry.
+	other := f.requestDraft(t, "req", "acme", "other op", f.exp)
+	other.F[3] = valid.F[3]
+	refused("a signature lifted to another operation", other)
+	later := f.requestDraft(t, "req", "acme", "op", f.exp+60)
+	later.F[3] = valid.F[3]
+	refused("a signature lifted to another expiry", later)
+	d := [32]byte(op)
+	wrong, _ := SignDomain(f.keys["req"], domainApprove, RequestMessage("acme", f.exp, d, testExecutor))
+	refused("another domain", withSig(wrong))
+	// The old form, with two fields, is not an action.
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindAction, Expires: f.exp, F: [][]byte{f.tagged["req"], op}}); err == nil {
+		t.Error("a two-field action (version 1) applied")
+	}
+	if n := len(f.log.Snapshot().Cosign().Open); n != 0 {
+		t.Fatalf("%d actions are open after refused requests", n)
+	}
+	// The valid one applies, and its payload names the requester and the executor.
+	raw, err := f.log.Add(f.admin, valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sha256.Sum256(raw)
+	a := f.action(t, id)
+	dig := f.log.Snapshot().Cosign().Digest
+	want := ActionPayload("acme", id, int64(f.exp), dig, d, HolderHash(f.tagged["req"]), testExecutor)
+	if !bytes.Equal(a.Payload(), want) || !bytes.Equal(a.Executor, testExecutor) || a.Payload()[len(tagAction)] != actionVersion {
+		t.Fatalf("payload %x, want %x", a.Payload(), want)
+	}
+	if bytes.Equal(want, ActionPayload("acme", id, int64(f.exp), dig, d, HolderHash(f.tagged["out"]), testExecutor)) ||
+		bytes.Equal(want, ActionPayload("acme", id, int64(f.exp), dig, d, HolderHash(f.tagged["req"]), []byte("gateway-2"))) {
+		t.Error("the payload does not bind the requester and the executor")
+	}
+	// With a valid request signature the requester's own approval counts for nothing, also
+	// when the requester is a holder.
+	own, err := f.request("h3", "holder's op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.approve(t, own, "h3"); err == nil || !strings.Contains(err.Error(), "requester") {
+		t.Errorf("the requester approved its own request: %v", err)
+	}
+	if got := f.count(t, own); got != 0 {
+		t.Errorf("the requester's own approval counts: %d", got)
+	}
+	for _, who := range []string{"h1", "h2", "h4"} {
+		if err := f.approve(t, own, who); err != nil {
+			t.Fatal(who, err)
+		}
+	}
+	if got := f.count(t, own); got != 3 {
+		t.Errorf("k other holders' approvals count %d, want 3", got)
+	}
+}
+
+func TestCosignRequestBindsExecutor(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "remove repo X", f.exp)
+	d.F[2] = []byte("another-peer")
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("a request whose executor the requester did not sign was accepted")
+	}
+}
+
+func TestCosignRequestOpensOnce(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "remove repo X", f.exp)
+	if _, err := f.log.Add(f.admin, d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("the same signed request opened a second action")
+	}
+	if _, err := f.request("req", "another operation"); err != nil {
+		t.Fatalf("a replay cost the requester a slot: %v", err)
+	}
+}
+
+// A signed request is used once until its signed expiry: a cancel, a new holder set or a
+// restart from a checkpoint does not make it open again, and the used set is bounded.
+func TestCosignSignedRequestUsedOnce(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "remove repo X", f.exp)
+	raw, err := f.log.Add(f.admin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sha256.Sum256(raw)
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, F: [][]byte{id[:]}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("a cancelled action's signed request opened again")
+	}
+	d2 := f.requestDraft(t, "req", "acme", "another operation", f.exp)
+	if _, err := f.log.Add(f.admin, d2); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.log.Snapshot().Cosign().Open); n != 0 {
+		t.Fatalf("%d actions open after a new holder set", n)
+	}
+	if _, err := f.log.Add(f.admin, d2); err == nil {
+		t.Fatal("a signed request opened again after a new holder set")
+	}
+	if got := decodeAgain(t, f.log); len(got.st.used) != 2 {
+		t.Fatalf("a checkpoint kept %d used requests, want 2", len(got.st.used))
+	} else if _, err := got.Add(f.admin, d2); err == nil {
+		t.Fatal("a signed request opened again after a restart from a checkpoint")
+	}
+}
+
+// The used set drops an entry at its signed expiry and refuses, rather than evicts, when a
+// person has too many unexpired ones.
+func TestCosignUsedSetIsBounded(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	now := uint64(time.Now().Unix())
+	short := f.requestDraft(t, "req", "acme", "short", now+60)
+	if _, err := f.log.Add(f.admin, short); err != nil {
+		t.Fatal(err)
+	}
+	later := f.requestDraft(t, "req", "acme", "later", now+3600)
+	later.Time = now + 61
+	if _, err := f.log.Add(f.admin, later); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.log.st.used); n != 1 {
+		t.Fatalf("%d used requests after the first expired, want 1", n)
+	}
+	// One person's unexpired requests are capped even when each action is cancelled.
+	for i := 0; ; i++ {
+		d := f.requestDraft(t, "h1", "acme", fmt.Sprintf("op %d", i), f.exp)
+		raw, err := f.log.Add(f.admin, d)
+		if err != nil {
+			if i != maxUsedPerPerson {
+				t.Fatalf("refused request %d: %v", i, err)
+			}
+			break
+		}
+		if i > maxUsedPerPerson {
+			t.Fatal("the used set grew past its cap")
+		}
+		id := sha256.Sum256(raw)
+		if _, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, F: [][]byte{id[:]}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCosignExecutorAtMost255Bytes(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	d := f.requestDraft(t, "req", "acme", "op", f.exp)
+	d.F[2] = bytes.Repeat([]byte("e"), 256)
+	if _, err := f.log.Add(f.admin, d); err == nil {
+		t.Fatal("an executor of 256 bytes was accepted")
+	}
+}
+
+// A checkpoint of the older format (a holder trailer with no used set, version 3) is not
+// read as the current one: the restore replays the log and the state is the same.
+func TestCosignOldCheckpointTrailerFallsBackToReplay(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	body := f.log.st.encode()
+	if body[len(body)-1] != 0 {
+		t.Fatal("the used count is not the last byte")
+	}
+	old := sealCheckpoint(f.log.Len(), f.log.Head(), body[:len(body)-1])
+	old.Raw[len(checkpointTag)] = 3
+	if _, _, err := ParseCheckpoint(old.Raw); !errors.Is(err, ErrCheckpoint) {
+		t.Fatalf("a version 3 checkpoint parsed: %v", err)
+	}
+	got, err := restoreFrom(t, f.log.raws(), &Trust{N: old.N, Head: old.Head}, &old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Started() != 0 {
+		t.Fatalf("started at %d: the old checkpoint was used", got.Started())
+	}
+	sameState(t, "old trailer", got, f.log)
+}
+
+// A refused request leaves the used set empty; two persons signing the same message are
+// counted separately; a checkpoint with more used requests than the cap for one person is
+// refused.
+func TestCosignUsedSetPerPerson(t *testing.T) {
+	f := newCosign(t)
+	if err := f.setHolders(); err != nil {
+		t.Fatal(err)
+	}
+	bad := f.requestDraft(t, "req", "acme", "op", f.exp)
+	bad.F[3] = make([]byte, len(bad.F[3]))
+	if _, err := f.log.Add(f.admin, bad); err == nil || len(f.log.st.used) != 0 {
+		t.Fatalf("a refused request left %d used (err %v)", len(f.log.st.used), err)
+	}
+	for _, who := range []string{"req", "h1"} {
+		if _, err := f.log.Add(f.admin, f.requestDraft(t, who, "acme", "same op", f.exp)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.log.st.used) != 2 || f.log.st.used[0].Who == f.log.st.used[1].Who {
+		t.Fatalf("used %+v: two persons must count separately", f.log.st.used)
+	}
+	s := f.log.st
+	s.used = nil
+	for i := 0; i <= maxUsedPerPerson; i++ {
+		s.used = append(s.used, usedRequest{Who: "req", Digest: [32]byte{byte(i)}, Expires: int64(f.exp)})
+	}
+	if _, err := decodeState(s.encode(), "acme", nil); err == nil {
+		t.Fatal("a checkpoint over the per-person cap was read")
 	}
 }

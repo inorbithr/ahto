@@ -35,17 +35,42 @@ import (
 // The payload a holder signs is
 //
 //	[8] "ahto-act" | u8 version | [32] id | u64 expires (unix s) | u8 len, network |
-//	[32] holder-set digest | [32] operation digest
+//	[32] holder-set digest | [32] operation digest | [32] requester key hash |
+//	u8 len, executor
 //
 // The id is the hash of the entry that opened the action, so a signature counts for that
 // action only; the digest of the set in force binds it to that set; the operation digest is
-// what the holder's signer rebuilt from the operation it showed.
+// what the holder's signer rebuilt from the operation it showed; the requester and the
+// executor are the ones the request names.
+//
+// The request is an entry authored by the person who asks (RFC 0050 "The binding"): it
+// carries that person's own signature, under domainRequest, of
+//
+//	u8 len, network | u64 expires (unix s) | [32] operation digest | u8 len, executor
+//
+// (RequestMessage), checked against the key the entry names, as an approval's is. The entry
+// is still written by an admin node, as an approval is; the signature is what makes the
+// request the requester's. It cannot name the action's id, which is the hash of the entry
+// that carries it; the network, the expiry, the operation and the executor are what it
+// binds. A signed request opens at most one action, ever, until its signed
+// expiry: the used set below outlives the action it opened.
 const (
-	tagAction     = "ahto-act"
-	actionVersion = 1
+	tagAction = "ahto-act"
+	// actionVersion is 3: version 1 had no requester hash or executor in the payload and its
+	// request carried no signature; version 2's request signature did not cover the
+	// executor. No production log holds an action (maxReader stays
+	// below cosignReader), and the payload is rebuilt from fields, never read from a log, so
+	// there is nothing to read compatibly: a version 1 request is a two-field KindAction,
+	// which the entry parser refuses, and a signature over a version 1 payload does not
+	// verify.
+	actionVersion = 3
 	// domainApprove is the SignDomain domain of an approval, so a sign-in, a guardian or any
 	// other signature of a credential key counts as none.
 	domainApprove = "ahto-approve-v1"
+	// domainRequest is the SignDomain domain of a request: the requester's own signature in
+	// a KindAction entry. No other domain is a prefix of it or has it as one (see
+	// TestSignDomainsArePrefixFree).
+	domainRequest = "ahto-request-v1"
 
 	// MaxActionAge is how long an action stays open at most: a day, so a forgotten request
 	// is not approved days later.
@@ -58,7 +83,22 @@ const (
 
 	maxActions          = 16 // open actions in all
 	maxActionsPerPerson = 4  // open actions one requester may have
+	// A signed request is used once until its signed expiry, even after its action was
+	// cancelled, voided or dropped by a new holder set. The used set is bounded: entries
+	// drop at their expiry and one person holds at most maxUsedPerPerson; a full share
+	// refuses a new request rather than evicting one (an evicted request could be
+	// replayed). There is no global cap: the persons are bounded by the membership, and a
+	// global one would let a few requesters lock everyone out for up to MaxActionAge.
+	maxUsedPerPerson = 4 * maxActionsPerPerson
 )
+
+// usedRequest is a signed request that has opened an action: the person and the SHA-256 of
+// the message they signed (network, expiry, operation, executor), kept until that expiry.
+type usedRequest struct {
+	Who     string
+	Digest  [32]byte
+	Expires int64
+}
 
 // The act-after window D (atlas/rfc/0014 "Ordering and checking the log against lying
 // writers", G3). After an action's approvals reach k, a cancel, a new holder set or a revoke
@@ -91,6 +131,7 @@ type Action struct {
 	Requester string   // the person who asked, from the log
 	Key       []byte   // the requester's tagged credential key
 	Op        [32]byte // the digest of the operation, as its holders rebuilt it
+	Executor  []byte   // the peer that carries the action out, "" for a log-applied one
 	Created   int64    // unix seconds, the opening entry's time
 	Expires   int64    // unix seconds; no approval counts from then on
 	Signers   []byte   // the approving holders' key hashes, 32 bytes each, in order
@@ -137,14 +178,27 @@ func (s *Snapshot) Cosign() Cosign {
 func HolderHash(key []byte) [32]byte { return sha256.Sum256(key) }
 
 // ActionPayload is the bytes a holder signs, from the fields every node holds.
-func ActionPayload(network string, id [32]byte, expires int64, digest, op [32]byte) []byte {
-	b := make([]byte, 0, len(tagAction)+1+32+8+1+len(network)+32+32)
+func ActionPayload(network string, id [32]byte, expires int64, digest, op, requester [32]byte, executor []byte) []byte {
+	b := make([]byte, 0, len(tagAction)+1+32+8+1+len(network)+32+32+32+1+len(executor))
 	b = append(append(b, tagAction...), actionVersion)
 	b = append(b, id[:]...)
 	b = binary.BigEndian.AppendUint64(b, uint64(expires))
 	b = append(append(b, byte(len(network))), network...)
 	b = append(b, digest[:]...)
-	return append(b, op[:]...)
+	b = append(b, op[:]...)
+	b = append(b, requester[:]...)
+	return append(append(b, byte(len(executor))), executor...)
+}
+
+// RequestMessage is what a requester signs under domainRequest to open an action: the
+// network, the expiry, the operation digest and the executor. A signer outside this package
+// builds it here.
+func RequestMessage(network string, expires uint64, op [32]byte, executor []byte) []byte {
+	b := make([]byte, 0, 1+len(network)+8+32+1+len(executor))
+	b = append(append(b, byte(len(network))), network...)
+	b = binary.BigEndian.AppendUint64(b, expires)
+	b = append(b, op[:]...)
+	return append(append(b, byte(len(executor))), executor...)
 }
 
 // holdersDigest binds a payload to the set and k it was made under.
@@ -223,12 +277,15 @@ func (s *state) setHolders(e EntryV2) error {
 // openAction applies a KindAction entry whose hash is h. It checks everything before it
 // changes anything.
 func (s *state) openAction(e EntryV2, h [32]byte) error {
-	key, op := e.F[0], e.F[1]
+	key, op, executor, sig := e.F[0], e.F[1], e.F[2], e.F[3]
 	if len(s.holders) == 0 {
 		return QuorumError("no holder set is in force")
 	}
 	if !validKey(key) || len(op) != sha256.Size {
 		return QuorumError("an action names the requester's credential key and a 32-byte operation digest")
+	}
+	if len(executor) > math.MaxUint8 {
+		return QuorumError("an action's executor is at most 255 bytes")
 	}
 	if e.Expires <= e.Time || e.Expires-e.Time > uint64(MaxActionAge/time.Second) {
 		return QuorumError(fmt.Sprintf("an action expires after its time and within %v", MaxActionAge))
@@ -250,9 +307,41 @@ func (s *state) openAction(e EntryV2, h [32]byte) error {
 	if len(as) >= maxActions || mine >= maxActionsPerPerson {
 		return QuorumError(fmt.Sprintf("%d actions are open, %d of them this person's", len(as), mine))
 	}
-	a := &Action{ID: h, Requester: who, Key: bytes.Clone(key), Op: [32]byte(op), Created: int64(e.Time), Expires: int64(e.Expires)}
-	a.payload = ActionPayload(s.network, h, a.Expires, s.holderDigest, a.Op)
+	// A signed request is used once until its expiry, whether or not its action is still
+	// open. The digest is of what the requester signed, so it needs no second encoding.
+	msg := RequestMessage(s.network, e.Expires, [32]byte(op), executor)
+	used := usedRequest{Who: who, Digest: sha256.Sum256(msg), Expires: int64(e.Expires)}
+	live, theirs := 0, 0
+	for _, u := range s.used {
+		if u.Expires <= int64(e.Time) {
+			continue
+		}
+		if u.Who == who {
+			if u.Digest == used.Digest {
+				return QuorumError("this signed request was already used")
+			}
+			theirs++
+		}
+		live++
+	}
+	if theirs >= maxUsedPerPerson {
+		return QuorumError("too many signed requests of this person are still unexpired")
+	}
+	// The requester's own signature last, as an approval's: refused entries stay cheap.
+	if !VerifyDomain(key, domainRequest, msg, sig) {
+		return QuorumError("the request is not signed by the requester over this network, expiry, operation and executor")
+	}
+	a := &Action{ID: h, Requester: who, Key: bytes.Clone(key), Op: [32]byte(op), Executor: bytes.Clone(executor), Created: int64(e.Time), Expires: int64(e.Expires)}
+	a.payload = ActionPayload(s.network, h, a.Expires, s.holderDigest, a.Op, HolderHash(a.Key), a.Executor)
 	s.actions = append(as[:len(as):len(as)], a)
+	// A fresh slice, since snapshots share the old one; the expired entries are left behind.
+	nu := make([]usedRequest, 0, live+1)
+	for _, u := range s.used {
+		if u.Expires > int64(e.Time) {
+			nu = append(nu, u)
+		}
+	}
+	s.used = append(nu, used)
 	return nil
 }
 
