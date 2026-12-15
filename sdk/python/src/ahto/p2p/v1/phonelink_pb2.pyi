@@ -541,7 +541,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -555,6 +555,7 @@ class PhoneFrame(_message.Message):
     TERMINALS_FIELD_NUMBER: _ClassVar[int]
     TERMINAL_FRAME_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
+    PUSH_TOKEN_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
     detail_get: PhoneDetailGet
@@ -568,7 +569,16 @@ class PhoneFrame(_message.Message):
     terminals: PhoneTerminals
     terminal_frame: TerminalFrame
     status: StatusUpdate
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ...) -> None: ...
+    push_token: PhonePushToken
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ...) -> None: ...
+
+class PhonePushToken(_message.Message):
+    __slots__ = ("token", "environment")
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_FIELD_NUMBER: _ClassVar[int]
+    token: bytes
+    environment: str
+    def __init__(self, token: _Optional[bytes] = ..., environment: _Optional[str] = ...) -> None: ...
 
 class PhoneDetailGet(_message.Message):
     __slots__ = ("request_id", "item_id")

@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -62,38 +63,72 @@ func BenchmarkPhoneAnswerForward(b *testing.B) {
 // slice queued to every phone, so the allocations do not grow with the phones.
 func BenchmarkPhoneItemsFanout(b *testing.B) {
 	for _, n := range []int{1, 4, 16} {
-		b.Run(fmt.Sprint(n), func(b *testing.B) {
-			h := NewPhoneHub("acme", "gw")
-			var peers []string
-			for i := 0; i < n; i++ {
-				peers = append(peers, fmt.Sprint("phone-", i))
-			}
-			req := &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("item-1")}, PairedPeers: peers}
-			if _, err := h.Publish(req); err != nil {
-				b.Fatal(err)
-			}
-			var conns []*PhoneConn
-			for _, p := range peers {
-				c, err := h.Attach(p, p, "ios", false, 0)
-				if err != nil {
-					b.Fatal(err)
-				}
-				for len(c.out) > 0 {
-					<-c.out
-				}
-				conns = append(conns, c)
-			}
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				if _, err := h.Publish(req); err != nil {
-					b.Fatal(err)
-				}
-				for _, c := range conns { // the phone stream's side: take the frame
-					<-c.out
-				}
-			}
-		})
+		for _, push := range []bool{false, true} { // push: p2p.phone.push on, every phone connected
+			b.Run(fmt.Sprint(n, map[bool]string{false: "", true: "/push"}[push]), func(b *testing.B) {
+				benchFanout(b, n, push)
+			})
+		}
+	}
+}
+
+// BenchmarkPhonePublishAway is a new item published while the paired phone is away and holds a
+// token: the cost of the wake (queue and rate gate), with the sender's worker stuck so no request is made.
+func BenchmarkPhonePublishAway(b *testing.B) {
+	s := newPushSender(nil, "k", "t", "topic", &http.Client{})
+	s.hosts = map[string]string{} // no host: the worker drops the one job it gets, no request leaves
+	b.Cleanup(s.Close)
+	h := NewPhoneHub("acme", "gw")
+	h.SetPush(s, "")
+	h.push.Load().tokens.set("p1", []byte{1}, pushEnvProd)
+	reqs := make([]*p2pv1.PublishItemsRequest, 2)
+	for i := range reqs {
+		reqs[i] = &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item(fmt.Sprint("i", i))}, PairedPeers: []string{"p1"}}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reqs[i&1].ResolvedIds = []string{fmt.Sprint("i", (i+1)&1)}
+		if _, err := h.Publish(reqs[i&1]); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func benchFanout(b *testing.B, n int, push bool) {
+	h := NewPhoneHub("acme", "gw")
+	if push {
+		s := newPushSender(nil, "k", "t", "topic", nil)
+		b.Cleanup(s.Close)
+		h.SetPush(s, "")
+	}
+	var peers []string
+	for i := 0; i < n; i++ {
+		peers = append(peers, fmt.Sprint("phone-", i))
+	}
+	req := &p2pv1.PublishItemsRequest{Upserts: []*p2pv1.PhoneItem{item("item-1")}, PairedPeers: peers}
+	if _, err := h.Publish(req); err != nil {
+		b.Fatal(err)
+	}
+	var conns []*PhoneConn
+	for _, p := range peers {
+		c, err := h.Attach(p, p, "ios", false, 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for len(c.out) > 0 {
+			<-c.out
+		}
+		conns = append(conns, c)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := h.Publish(req); err != nil {
+			b.Fatal(err)
+		}
+		for _, c := range conns { // the phone stream's side: take the frame
+			<-c.out
+		}
 	}
 }
 
