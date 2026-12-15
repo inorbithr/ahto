@@ -1102,6 +1102,19 @@ Pending the owner's answers at the top. Nothing is built.
   `src/p2p/phonelink.go`. Read on origin/main head 324eadb6: the gateway never parsed the signed JSON (it relays
   it and the terminal app verifies), so Term must call the text check; no Go signer or verifier
   changed.
+- 2026-12-15: a phone stand-in for live checks (PRD 0013, ADR 0008). Found: only a libp2p peer
+  calling `p2p.DialPhone` could send `TerminalOpen`/`TerminalClose` (the app's TerminalRequested and
+  TerminalReleased) or change the peer's language, so Term's live test faked that end. Decided: one
+  hidden command in the one binary, `ahto p2p phone-dial` (`cli/p2p_phonedial.go`), on the existing
+  client (`DialPhone`, `DialPhoneOpts{Language}`, `OpenTerminal`, `CloseTerminal`, `Recv`) and the
+  keys of `cli/p2p.go` (`--new-key` writes the key at 0600 and prints the peer id, to admit and pair
+  it first). It runs a dial-out-only client node on `--key`, prints one JSON line per received frame
+  (kind, terminal id, request id, seq, byte count, end; never the data), closes the views it opened
+  after `--for`, and exits non-zero when the gateway does not open the stream. It needs no new
+  setting, listens on nothing and does not redial (a run is shorter than the 9 minute circuit).
+  `PhoneSession` has no push-token sender on main, so the command has none either.
+  Tests: `TestP2PPhoneDial` (language on the app's watch stream, TerminalRequested, snapshot line
+  with its byte count, TerminalReleased) and `TestP2PPhoneDialNotPaired`, both in `cli`.
 
 ## Term review, 2026-12-12
 
