@@ -1115,6 +1115,13 @@ Pending the owner's answers at the top. Nothing is built.
   `PhoneSession` has no push-token sender on main, so the command has none either.
   Tests: `TestP2PPhoneDial` (language on the app's watch stream, TerminalRequested, snapshot line
   with its byte count, TerminalReleased) and `TestP2PPhoneDialNotPaired`, both in `cli`.
+  Live run, 2026-12-15: the terminal app's live test ran against a scratch gateway (main
+  d8eff036, phone, agents and terminals on, a CA network on loopback) with this command as the
+  phone. Agents, status, items, shares and frames were accepted; the snapshot (seq 0, 36 B) and
+  seq 1 to 3 arrived; TerminalReleased stopped the view; the app's labels switched to Croatian on
+  the PhonePeerChanged carrying `hr`; the command exited 0. Found on the way: a Personal network
+  (no CA) has no membership log, so a phone cannot be admitted to one; the live check needs a CA
+  network. A share's end time is checked against the gateway's clock.
 
 ## Term review, 2026-12-12
 
