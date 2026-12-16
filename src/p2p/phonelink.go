@@ -79,6 +79,7 @@ const (
 	phoneReasonNoApp       = "no_app"
 	phoneReasonRateLimited = "rate_limited"
 	phoneReasonExpired     = "expired"
+	phoneReasonTimeout     = "timeout"
 )
 
 // PhoneConn is one phone's stream as the hub sees it: the stream handler (RFC 0052 step 3)
@@ -957,8 +958,9 @@ func (h *PhoneHub) sweep(now time.Time) {
 		}
 	}
 	for k, p := range h.reqPending {
-		if now.Sub(p.at) >= phoneResultTTL { // past the 5 minutes a line may wait: the record goes, the Mac's state is the truth
+		if now.Sub(p.at) >= phoneResultTTL { // past the 11 minutes a result is kept (a line may wait 5 for its second result): the record goes, the Mac's state is the truth
 			h.closeReq(k)
+			p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonTimeout)) // never silence
 		}
 	}
 }

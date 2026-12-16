@@ -357,10 +357,18 @@ func TestPhoneRequestNoApp(t *testing.T) {
 
 // The app-bound queue is bounded: a full queue answers busy.
 func TestPhoneRequestBusy(t *testing.T) {
-	h, c, _ := requestHub(t, true)
+	h, c, app := requestHub(t, true)
 	h.mu.Lock()
-	for len(h.watch.ch) < cap(h.watch.ch) { // nobody reads the app's events
-		h.watch.ch <- &p2pv1.WatchLinkResponse{}
+	ch := h.watch.ch
+	h.mu.Unlock()
+	// The fake app reads the queue into its own buffer: fill that first, so it stops reading and
+	// the hub's queue stays full.
+	for range cap(app.events) + cap(ch) {
+		ch <- &p2pv1.WatchLinkResponse{}
+	}
+	h.mu.Lock()
+	for len(ch) < cap(ch) {
+		ch <- &p2pv1.WatchLinkResponse{}
 	}
 	h.mu.Unlock()
 	f, _ := requestFrame("over", "ls", 300)
@@ -525,8 +533,9 @@ func TestPhoneStreamRequests(t *testing.T) {
 	}
 }
 
-// The gateway's pre-filter on the signed expires_at: past is EXPIRED, over 60 s ahead or no number
-// is bad_request, and a refused request is not relayed or kept.
+// The gateway's pre-filter on the signed expires_at: more than the 2 minute clock skew past is
+// EXPIRED, more than 60 s plus the skew ahead or no number is bad_request, and a refused request is
+// not relayed or kept.
 func TestPhoneRequestExpiryPrefilter(t *testing.T) {
 	h, c, app := requestHub(t, true)
 	now := time.Now()
@@ -535,8 +544,8 @@ func TestPhoneRequestExpiryPrefilter(t *testing.T) {
 		st      p2pv1.PhoneRequestStatus
 		reason  string
 	}{
-		"past":          {now.Add(-time.Second).UnixMilli(), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, "expired"},
-		"61 s ahead":    {now.Add(61 * time.Second).UnixMilli(), stRefused, "bad_request"},
+		"3 min behind":  {now.Add(-3 * time.Minute).UnixMilli(), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, "expired"},
+		"3 min ahead":   {now.Add(phoneMaxAhead + 3*time.Minute).UnixMilli(), stRefused, "bad_request"},
 		"far ahead":     {now.Add(time.Hour).UnixMilli(), stRefused, "bad_request"},
 		"zero":          {0, stRefused, "bad_request"},
 		"over 16 digit": {12345678901234567, stRefused, "bad_request"},
@@ -564,6 +573,60 @@ func TestPhoneRequestExpiryPrefilter(t *testing.T) {
 	if app.next(t).GetRequestReceived() == nil {
 		t.Fatal("a request inside the window was not relayed")
 	}
+}
+
+// A phone whose clock is 90 s ahead or behind is taken (the app accepts 2 minutes of skew); 3
+// minutes either way is refused with the right code.
+func TestPhoneRequestExpirySkew(t *testing.T) {
+	h, c, app := requestHub(t, true)
+	for name, tc := range map[string]struct {
+		off    time.Duration // the signed expires_at, from the gateway's clock
+		status p2pv1.PhoneRequestStatus
+		reason string
+	}{
+		"90 s ahead":   {phoneMaxAhead + 90*time.Second, 0, ""},
+		"90 s behind":  {-90 * time.Second, 0, ""},
+		"3 min ahead":  {phoneMaxAhead + 3*time.Minute, stRefused, "bad_request"},
+		"3 min behind": {-3 * time.Minute, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, "expired"},
+	} {
+		id := "r-" + strings.ReplaceAll(name, " ", "-")
+		f, _ := requestFrameAt(id, "ls", 300, time.Now().Add(tc.off).UnixMilli())
+		h.HandleFrame(c, f)
+		if tc.reason == "" {
+			if app.next(t).GetRequestReceived().GetAnswerId() != id {
+				t.Errorf("%s: not relayed to the app", name)
+			}
+			noFrame(t, c)
+			continue
+		}
+		wantResult(t, c, id, tc.status, tc.reason)
+		noEvent(t, app)
+	}
+}
+
+// A request the app never settled is dropped by the sweep, and the phone is told it timed out
+// (EXPIRED, "timeout") instead of hearing nothing.
+func TestPhoneRequestSweepTellsPhone(t *testing.T) {
+	h, c, app := requestHub(t, true)
+	f, _ := requestFrame("stale", "ls", 300)
+	h.HandleFrame(c, f)
+	app.next(t)
+	h.mu.Lock()
+	h.sweep(time.Now().Add(phoneResultTTL / 2)) // too early: still open
+	open := len(h.reqPending)
+	h.mu.Unlock()
+	if open != 1 {
+		t.Fatalf("open = %d before the result's life is up", open)
+	}
+	noFrame(t, c)
+	h.mu.Lock()
+	h.sweep(time.Now().Add(phoneResultTTL + time.Second))
+	left, count := len(h.reqPending), len(h.reqOpen)
+	h.mu.Unlock()
+	if left != 0 || count != 0 {
+		t.Fatalf("after the sweep: %d open, %d counted", left, count)
+	}
+	wantResult(t, c, "stale", p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, "timeout")
 }
 
 // The flood limit is per phone, not per stream: a phone's streams share one budget.

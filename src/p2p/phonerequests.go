@@ -167,12 +167,15 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 		return
 	}
 	// A pre-filter on the expires_at the phone signed, read from the signed bytes without parsing
-	// them: the app verifies and checks it again against the Mac's clock (2 minutes of skew).
+	// them: the app verifies and checks it again against the Mac's clock. Both bounds allow the
+	// same 2 minutes of clock skew the app accepts, so a phone with a slightly wrong clock is
+	// never refused here for what the app would take.
+	nowMs := now.UnixMilli()
 	switch exp := signedExpiry(req); {
-	case exp <= 0 || exp > now.UnixMilli()+phoneMaxAhead.Milliseconds():
+	case exp <= 0 || exp > nowMs+(phoneMaxAhead+phoneClockSkew).Milliseconds():
 		refuse(phoneReasonBadRequest)
 		return
-	case exp < now.UnixMilli():
+	case exp < nowMs-phoneClockSkew.Milliseconds():
 		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonExpired))
 		return
 	}
@@ -201,6 +204,10 @@ func (h *PhoneHub) closeReq(k answerKey) {
 
 // phoneMaxAhead is how far past the gateway's clock a request's expires_at may be (RFC 0052).
 const phoneMaxAhead = 60 * time.Second
+
+// phoneClockSkew is the clock difference between a phone and the Mac that RFC 0052 accepts (2
+// minutes), here on both bounds of expires_at. The app applies the same number to its own clock.
+const phoneClockSkew = 2 * time.Minute
 
 var expiresKey = []byte(`"expires_at":`)
 
