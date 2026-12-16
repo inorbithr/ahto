@@ -296,7 +296,7 @@ pub struct FunctionInfo {
     pub module_bytes: i64,
     /// When it was added or last replaced.
     #[prost(message, optional, tag="15")]
-    pub added_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub added_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The input columns with their types, in order. A Call sends each column with this
     /// type. A manifest that lists names only (columns: \[blob_oid\]) makes each varchar.
     #[prost(message, repeated, tag="16")]
@@ -627,7 +627,7 @@ pub struct FunctionRun {
     pub cached: bool,
     /// When the run started, on the server.
     #[prost(message, optional, tag="10")]
-    pub started_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub started_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How long it took, in milliseconds.
     #[prost(int64, tag="11")]
     pub duration_ms: i64,

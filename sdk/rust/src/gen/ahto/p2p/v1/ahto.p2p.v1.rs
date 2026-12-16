@@ -203,7 +203,7 @@ pub struct Member {
     pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// When its admission ends. Unset when it never does.
     #[prost(message, optional, tag="4")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Whether the log revoked it.
     #[prost(bool, tag="5")]
     pub revoked: bool,
@@ -229,7 +229,7 @@ pub struct GetMemberAtRequest {
     pub peer_id: ::prost::alloc::string::String,
     /// The time to look at. Required.
     #[prost(message, optional, tag="3")]
-    pub at: ::core::option::Option<::prost_types::Timestamp>,
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// GetMemberAtResponse is what the log held about one peer at a time.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -251,7 +251,7 @@ pub struct GetMemberAtResponse {
     pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// When its admission ended, as the log then said. Unset when it never did.
     #[prost(message, optional, tag="6")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// CreateInviteRequest is the input of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -281,7 +281,7 @@ pub struct CreateInviteResponse {
     pub fingerprint: ::prost::alloc::string::String,
     /// When the invite stops being valid.
     #[prost(message, optional, tag="5")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// True when the network has a pre-shared key. The invite never carries it: the joining
     /// node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
     /// prints the key sealed to that node.
@@ -376,7 +376,7 @@ pub struct AdmitMemberRequest {
     pub invite_id: ::prost::alloc::string::String,
     /// When the membership ends. Unset is never.
     #[prost(message, optional, tag="6")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// For a network with a pre-shared key: the grant key JoinNetwork returned on the joining
     /// node. The key is sealed to that node.
     #[prost(string, tag="7")]
@@ -407,7 +407,7 @@ pub struct AdmitMemberResponse {
     pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The member's expiry after the entry. Unset when never.
     #[prost(message, optional, tag="5")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The log's length after the entry.
     #[prost(int64, tag="6")]
     pub log_entries: i64,
@@ -417,7 +417,7 @@ pub struct AdmitMemberResponse {
     pub grant: ::prost::alloc::string::String,
     /// When the grant stops opening. Unset without a grant.
     #[prost(message, optional, tag="8")]
-    pub grant_expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub grant_expires: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// PublishLogRequest is the input of PublishLog.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -490,7 +490,7 @@ pub struct RevokeInviteRequest {
     /// The invite's own expiry, when the caller knows it: the revoked id is dropped then. Unset,
     /// or later than 168 hours from now, it is 168 hours from now.
     #[prost(message, optional, tag="3")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// RevokeInviteResponse is the output of RevokeInvite.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -500,7 +500,7 @@ pub struct RevokeInviteResponse {
     pub pending_dropped: u32,
     /// When the node forgets the revoked id.
     #[prost(message, optional, tag="2")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -553,10 +553,10 @@ pub struct JoinRequest {
     pub compare_code: ::prost::alloc::string::String,
     /// When the request arrived.
     #[prost(message, optional, tag="6")]
-    pub received: ::core::option::Option<::prost_types::Timestamp>,
+    pub received: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it goes: its invite's expiry, or 10 minutes after it arrived, whichever is sooner.
     #[prost(message, optional, tag="7")]
-    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The device's answer key (a P-256 key, X9.63 uncompressed, base64url) when it sent one, with
     /// a proof that it holds it (RFC 0052). The compare code covers it. Empty for other devices.
     #[prost(string, tag="8")]
@@ -612,10 +612,10 @@ pub struct GetJoinStatusResponse {
     pub admin_peer_id: ::prost::alloc::string::String,
     /// When the request was sent.
     #[prost(message, optional, tag="4")]
-    pub announced: ::core::option::Option<::prost_types::Timestamp>,
+    pub announced: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the admin was last asked, unset when it was not.
     #[prost(message, optional, tag="5")]
-    pub checked: ::core::option::Option<::prost_types::Timestamp>,
+    pub checked: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ListJoinRequestsRequest is the input of ListJoinRequests.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -873,7 +873,7 @@ pub struct WatchLinkHello {
     pub network: ::prost::alloc::string::String,
     /// The gateway's clock.
     #[prost(message, optional, tag="3")]
-    pub node_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub node_time: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// DetailRequested says a phone wants the detail of an open item.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -899,7 +899,7 @@ pub struct AnswerReceived {
     pub answer_frame: ::prost::alloc::vec::Vec<u8>,
     /// When the gateway read it.
     #[prost(message, optional, tag="3")]
-    pub received: ::core::option::Option<::prost_types::Timestamp>,
+    pub received: ::core::option::Option<::pbjson_types::Timestamp>,
     /// True when it came over a relayed connection.
     #[prost(bool, tag="4")]
     pub relayed: bool,
@@ -1022,7 +1022,7 @@ pub struct PhonePeer {
     pub rtt_ms: u32,
     /// The last frame from it.
     #[prost(message, optional, tag="7")]
-    pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_seen: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// PhoneItem is one row of the list: a thing that waits for the person. It never carries
 /// content, only kind, names, counts, times and one masked line of at most 160 characters.
@@ -1053,13 +1053,13 @@ pub struct PhoneItem {
     pub line: ::prost::alloc::string::String,
     /// Since when it waits. A Timestamp: the only times on a row are Timestamps.
     #[prost(message, optional, tag="8")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many it stands for.
     #[prost(uint32, tag="9")]
     pub count: u32,
     /// When it stops waiting.
     #[prost(message, optional, tag="10")]
-    pub deadline: ::core::option::Option<::prost_types::Timestamp>,
+    pub deadline: ::core::option::Option<::pbjson_types::Timestamp>,
     /// What happens at the deadline: deny, ask_on_mac, or empty.
     #[prost(string, tag="11")]
     pub deadline_action: ::prost::alloc::string::String,
@@ -1365,7 +1365,7 @@ pub struct PhoneHello {
     pub node_peer_id: ::prost::alloc::string::String,
     /// The gateway's clock.
     #[prost(message, optional, tag="5")]
-    pub node_time: ::core::option::Option<::prost_types::Timestamp>,
+    pub node_time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The last item seq the phone has.
     #[prost(uint64, tag="6")]
     pub resume_seq: u64,

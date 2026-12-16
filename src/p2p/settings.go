@@ -91,6 +91,24 @@ type Phone struct {
 	Terminals bool `yaml:"terminals"`
 }
 
+// Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
+// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
+// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
+// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+func (s Settings) Capabilities() []string {
+	if !s.Enabled || !s.Phone.Enabled {
+		return nil
+	}
+	out := []string{"p2p.phone"}
+	if s.Phone.Agents {
+		out = append(out, "p2p.phone.agents")
+	}
+	if s.Phone.Terminals {
+		out = append(out, "p2p.phone.terminals")
+	}
+	return out
+}
+
 // NAT says how a node gets through NAT.
 type NAT struct {
 	// PortMap asks the router for a port with UPnP or NAT-PMP. Default on.
