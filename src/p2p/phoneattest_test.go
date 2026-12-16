@@ -554,7 +554,7 @@ func TestAttestCounterIsPersistedCoalesced(t *testing.T) {
 	}
 }
 
-// Without an Apple root built in, an app id (and a mode that is not off) is a startup error.
+// With no Apple root (rootPEM empty), an app id (and a mode that is not off) is a startup error.
 func TestAttestNeedsARootToStart(t *testing.T) {
 	f := newFakeApple(t)
 	rootPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.rder}))
@@ -575,8 +575,10 @@ func TestAttestNeedsARootToStart(t *testing.T) {
 	}
 	s := Settings{Enabled: true, Phone: Phone{Enabled: true, AttestAppID: testAppID}}
 	s.SetDefaults()
-	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "phone.attest_app_id") {
-		t.Fatalf("the settings with an app id and no root: %v", err)
+	// Apple's root is built in, so an app id is no startup error of its own (the settings may
+	// still fail for other reasons, as here, where no network is set).
+	if err := s.Validate(); err != nil && strings.Contains(err.Error(), "phone.attest_app_id") {
+		t.Fatalf("the settings with an app id and the built-in root: %v", err)
 	}
 }
 
