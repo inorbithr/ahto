@@ -2,7 +2,7 @@
 kind: rfc
 number: 59
 title: Sign in with Google or GitHub, and removing a person in one second
-status: proposed
+status: accepted
 date: 2026-12-16
 public: true
 summary: "A person proves who they are once with Google or GitHub, in a browser. The gateway on their own machine makes the PKCE verifier and serves the browser's return address; the network's authority checks the provider's answer itself, never hands a provider token to a client, and binds the person's device key (made in the Secure Enclave) to that person with one new log entry, KindLink. Network rules (allowed Google Workspace domains, a GitHub organisation or team to a role, admit by hand, re-sign-in every N days) are one signed log entry, KindSsoRules, and may never grant a gated role such as admin. Removing a person is the entry that already exists, KindRevokePerson, with one change: removing an ordinary member or one device needs one admin and takes about a second, while removing an admin or a holder, when the network has a holder set, first suspends the person at once and becomes final only after k holders approve (a suspension never turns into a removal by waiting). The rest of this RFC makes a removal end sessions and streams at once, gives the admin a receipt of which peers confirmed and which did not, and measures the one-second target for connected peers, naming every place it does not hold. Nothing is built by this document."
@@ -15,7 +15,7 @@ Extends RFC 0014 (identity and the membership log v2; its "Not in this plan" kep
 sign-in out of scope, this RFC takes the OIDC half of that and leaves SCIM out), RFC 0047
 (grants), RFC 0058 (roles, one access check), RFC 0034 (organizations on a node) and RFC 0050
 (co-signed destructive actions, one point of contact in D6). ADR: none yet, see "Decisions".
-Status: proposed; nothing is built. The terminal app's side (the sheets, the receipt page) is
+Status: accepted on 2026-12-16 by the owner; nothing is built. The terminal app's side (the sheets, the receipt page) is
 drawn in its own repository; this RFC owns the authority and gateway side and the calls the
 terminal app makes.
 
