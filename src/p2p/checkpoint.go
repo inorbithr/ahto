@@ -22,7 +22,7 @@ import (
 
 const (
 	checkpointTag     = "ahCP"
-	checkpointVersion = 4
+	checkpointVersion = 5
 	checkpointHdr     = len(checkpointTag) + 1 + 8 + 32 + sha256.Size
 )
 
@@ -318,13 +318,27 @@ func (s *state) encode() []byte {
 	if s.rekey != nil {
 		w.quorum(*s.rekey)
 	}
-	// The co-sign state (atlas/rfc/0050) is a trailer written only once a holder set exists,
-	// so the bytes of every state without one are unchanged. Version 4 added the used signed
-	// requests (and an action's executor) to it: a version 3 checkpoint is not read, and the
-	// restore replays the log, as for a format 1 one.
+	// The trailer is written only when a holder set or sign-in state exists, so the bytes of
+	// every other state are unchanged: one flag byte, bit 0 the co-sign state (atlas/rfc/0050;
+	// version 4 added the used signed requests and an action's executor), bit 1 the sign-in
+	// state (atlas/rfc/0059; version 5). An older version is not read: the restore replays the log.
+	var flags byte
 	if s.holders != nil {
+		flags |= 1
+	}
+	if s.links.len() > 0 || s.susp.len() > 0 || len(s.rules) > 0 || s.limAdmin != 0 || s.limNet != 0 || len(s.rate.net) > 0 {
+		flags |= 2
+	}
+	if flags != 0 {
+		w.u(uint64(flags))
+	}
+	if flags&1 != 0 {
 		w.bs(s.holders)
 		w.u(uint64(s.holderK))
+		w.u(uint64(len(s.holderWho)))
+		for _, v := range s.holderWho {
+			w.s(v)
+		}
 		w.u(uint64(len(s.actions)))
 		for _, a := range s.actions {
 			w.action(a)
@@ -335,6 +349,9 @@ func (s *state) encode() []byte {
 			w.h(u.Digest)
 			w.i(u.Expires)
 		}
+	}
+	if flags&2 != 0 {
+		s.encodeSSO(w, ids)
 	}
 	return w.b
 }
@@ -529,28 +546,43 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		s.rekey = &q
 	}
 	if len(r.b) > 0 && r.err == nil {
-		s.holders, s.holderK = r.bs(), int(r.u())
-		s.holderDigest = holdersDigest(s.holders, uint64(s.holderK))
-		if n := r.n(); n > 0 {
-			s.actions = make([]*Action, n)
-			for i := range s.actions {
-				s.actions[i] = r.action(network, s.holderDigest)
-			}
+		flags := r.u()
+		if flags == 0 || flags > 3 {
+			r.fail(errors.New("the trailer flags are not 1 to 3"))
 		}
-		if n := r.n(); n > 0 {
-			s.used = make([]usedRequest, n)
-			per := map[string]int{}
-			for i := range s.used {
-				s.used[i] = usedRequest{Who: r.s(), Digest: r.h(), Expires: r.i()}
-				// A checkpoint that holds more than the cap for one person is refused, not clamped.
-				if per[s.used[i].Who]++; per[s.used[i].Who] > maxUsedPerPerson {
-					r.fail(errors.New("a person has more used requests than the cap"))
-					break
+		if flags&1 != 0 && r.err == nil {
+			s.holders, s.holderK = r.bs(), int(r.u())
+			s.holderDigest = holdersDigest(s.holders, uint64(s.holderK))
+			if n := r.n(); n > 0 {
+				s.holderWho = make([]string, n)
+				for i := range s.holderWho {
+					s.holderWho[i] = r.s()
 				}
 			}
+			if n := r.n(); n > 0 {
+				s.actions = make([]*Action, n)
+				for i := range s.actions {
+					s.actions[i] = r.action(network, s.holderDigest)
+				}
+			}
+			if n := r.n(); n > 0 {
+				s.used = make([]usedRequest, n)
+				per := map[string]int{}
+				for i := range s.used {
+					s.used[i] = usedRequest{Who: r.s(), Digest: r.h(), Expires: r.i()}
+					// A checkpoint that holds more than the cap for one person is refused, not clamped.
+					if per[s.used[i].Who]++; per[s.used[i].Who] > maxUsedPerPerson {
+						r.fail(errors.New("a person has more used requests than the cap"))
+						break
+					}
+				}
+			}
+			if r.err == nil && len(s.holders) == 0 {
+				r.fail(errors.New("an empty holder trailer"))
+			}
 		}
-		if r.err == nil && len(s.holders) == 0 {
-			r.fail(errors.New("an empty holder trailer"))
+		if flags&2 != 0 && r.err == nil {
+			s.decodeSSO(r, ps)
 		}
 	}
 	if r.err == nil && ca != nil && string(s.genesisCA) != string(ca) {
@@ -706,4 +738,130 @@ func (r *cpr) action(network string, digest [32]byte) *Action {
 	}
 	a.payload = ActionPayload(network, a.ID, a.Expires, digest, a.Op, HolderHash(a.Key), a.Executor)
 	return a
+}
+
+// encodeSSO writes the sign-in state: the links, the subject owners, the suspensions, the
+// rules and the hour's removals. A principal is written by its number in the checkpoint
+// (ids); a row of a principal the checkpoint does not hold is dead and is left out.
+func (s *state) encodeSSO(w *cpw, ids map[uint32]int) {
+	n := 0
+	for _, r := range inOrder(s.links) {
+		if _, ok := ids[r.gen]; ok {
+			n++
+		}
+	}
+	w.u(uint64(n))
+	for k, r := range inOrder(s.links) {
+		if i, ok := ids[r.gen]; ok {
+			w.s(k)
+			w.b = append(w.b, r.sub[:]...)
+			w.u(r.at)
+			w.u(uint64(i))
+		}
+	}
+	n = 0
+	for _, o := range inOrder(s.subs) {
+		if _, ok := ids[o.gen]; ok {
+			n++
+		}
+	}
+	w.u(uint64(n))
+	for k, o := range inOrder(s.subs) {
+		if i, ok := ids[o.gen]; ok {
+			w.s(k)
+			w.s(o.who)
+			w.u(uint64(i))
+		}
+	}
+	w.u(uint64(s.susp.len()))
+	for k, r := range inOrder(s.susp) {
+		w.s(k)
+		w.h(r.adm)
+		w.h(r.entry)
+		w.u(r.at)
+		w.u(uint64(r.state))
+	}
+	w.bs(s.rules)
+	w.u(uint64(s.limAdmin))
+	w.u(uint64(s.limNet))
+	w.u(uint64(len(s.rate.net)))
+	for _, t := range s.rate.net {
+		w.u(t)
+	}
+	w.u(uint64(len(s.rate.per)))
+	for _, k := range sortedKeys(s.rate.per) {
+		w.s(k)
+		w.u(uint64(len(s.rate.per[k])))
+		for _, t := range s.rate.per[k] {
+			w.u(t)
+		}
+	}
+}
+
+// decodeSSO reads what encodeSSO wrote; ps are the principals, whose gen is their number plus one.
+func (s *state) decodeSSO(r *cpr, ps []principal) {
+	pick := func() uint32 {
+		i := r.u()
+		if i >= uint64(len(ps)) {
+			r.fail(errors.New("a link names no principal"))
+			return 0
+		}
+		return ps[i].gen
+	}
+	links := strs[string, linkRow](r.n(), 0)
+	for range cap(links.vals) {
+		k := r.s()
+		var v linkRow
+		copy(v.sub[:], r.raw1(subjectLen))
+		v.at, v.gen = r.u(), pick()
+		appendSorted(r, links, k, v)
+	}
+	s.links.base = links.seal()
+	subs := strs[string, subOwner](r.n(), 0)
+	for range cap(subs.vals) {
+		k := r.s()
+		who := s.keys.of(r.raw())
+		appendSorted(r, subs, k, subOwner{who: who, gen: pick()})
+	}
+	s.subs.base = subs.seal()
+	susp := strs[string, suspRow](r.n(), 0)
+	for range cap(susp.vals) {
+		k := r.s()
+		v := suspRow{adm: r.h(), entry: r.h(), at: r.u(), state: byte(r.u())}
+		if v.state < suspended || v.state > removed {
+			r.fail(errors.New("a suspension is in no state"))
+		}
+		appendSorted(r, susp, k, v)
+	}
+	s.susp.base = susp.seal()
+	s.rules = r.bs()
+	s.limAdmin, s.limNet = int(r.u()), int(r.u())
+	if n := r.n(); n > 0 {
+		s.rate.net = make([]uint64, n)
+		for i := range s.rate.net {
+			s.rate.net[i] = r.u()
+		}
+	}
+	if n := r.n(); n > 0 {
+		s.rate.per = make(map[string][]uint64, n)
+		for range n {
+			k := r.s()
+			ts := make([]uint64, r.n())
+			for i := range ts {
+				ts[i] = r.u()
+			}
+			s.rate.per[k] = ts
+		}
+	}
+}
+
+// raw1 is the next n bytes, or zeros after an error.
+func (r *cpr) raw1(n int) []byte {
+	if len(r.b) < n {
+		r.fail(errShort)
+		return make([]byte, n)
+	}
+	v := r.b[:n]
+	r.b = r.b[n:]
+	return v
 }

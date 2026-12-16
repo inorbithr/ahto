@@ -46,6 +46,12 @@ class OutagePolicy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     OUTAGE_POLICY_UNSPECIFIED: _ClassVar[OutagePolicy]
     OUTAGE_POLICY_FAIL_CLOSED: _ClassVar[OutagePolicy]
     OUTAGE_POLICY_SERVE_LAST_VERIFIED: _ClassVar[OutagePolicy]
+
+class Provider(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PROVIDER_UNSPECIFIED: _ClassVar[Provider]
+    PROVIDER_GOOGLE: _ClassVar[Provider]
+    PROVIDER_GITHUB: _ClassVar[Provider]
 KEY_TYPE_UNSPECIFIED: KeyType
 KEY_TYPE_ED25519: KeyType
 KEY_TYPE_P256: KeyType
@@ -65,6 +71,9 @@ STATE_EXPIRED: State
 OUTAGE_POLICY_UNSPECIFIED: OutagePolicy
 OUTAGE_POLICY_FAIL_CLOSED: OutagePolicy
 OUTAGE_POLICY_SERVE_LAST_VERIFIED: OutagePolicy
+PROVIDER_UNSPECIFIED: Provider
+PROVIDER_GOOGLE: Provider
+PROVIDER_GITHUB: Provider
 
 class CreateSignInChallengeRequest(_message.Message):
     __slots__ = ()
@@ -952,3 +961,55 @@ class ExportAuditEventsResponse(_message.Message):
     EVENT_FIELD_NUMBER: _ClassVar[int]
     event: AuditEvent
     def __init__(self, event: _Optional[_Union[AuditEvent, _Mapping]] = ...) -> None: ...
+
+class ProviderConfig(_message.Message):
+    __slots__ = ("provider", "client_id", "mobile_client_id", "mobile_redirect_uri")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    MOBILE_CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    MOBILE_REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    provider: Provider
+    client_id: str
+    mobile_client_id: str
+    mobile_redirect_uri: str
+    def __init__(self, provider: _Optional[_Union[Provider, str]] = ..., client_id: _Optional[str] = ..., mobile_client_id: _Optional[str] = ..., mobile_redirect_uri: _Optional[str] = ...) -> None: ...
+
+class OrgRule(_message.Message):
+    __slots__ = ("org", "team", "grants")
+    ORG_FIELD_NUMBER: _ClassVar[int]
+    TEAM_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    org: str
+    team: str
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, org: _Optional[str] = ..., team: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SignInRules(_message.Message):
+    __slots__ = ("providers", "allowed_domains", "org_rules", "admit_by_hand", "resign_days", "check_every", "resign_grace", "default_grants", "remove_when_gone", "unknown_cap", "gone_min_gap", "removals_per_admin_hour", "removals_per_network_hour")
+    PROVIDERS_FIELD_NUMBER: _ClassVar[int]
+    ALLOWED_DOMAINS_FIELD_NUMBER: _ClassVar[int]
+    ORG_RULES_FIELD_NUMBER: _ClassVar[int]
+    ADMIT_BY_HAND_FIELD_NUMBER: _ClassVar[int]
+    RESIGN_DAYS_FIELD_NUMBER: _ClassVar[int]
+    CHECK_EVERY_FIELD_NUMBER: _ClassVar[int]
+    RESIGN_GRACE_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_GRANTS_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_WHEN_GONE_FIELD_NUMBER: _ClassVar[int]
+    UNKNOWN_CAP_FIELD_NUMBER: _ClassVar[int]
+    GONE_MIN_GAP_FIELD_NUMBER: _ClassVar[int]
+    REMOVALS_PER_ADMIN_HOUR_FIELD_NUMBER: _ClassVar[int]
+    REMOVALS_PER_NETWORK_HOUR_FIELD_NUMBER: _ClassVar[int]
+    providers: _containers.RepeatedCompositeFieldContainer[ProviderConfig]
+    allowed_domains: _containers.RepeatedScalarFieldContainer[str]
+    org_rules: _containers.RepeatedCompositeFieldContainer[OrgRule]
+    admit_by_hand: bool
+    resign_days: int
+    check_every: _duration_pb2.Duration
+    resign_grace: _duration_pb2.Duration
+    default_grants: _containers.RepeatedScalarFieldContainer[str]
+    remove_when_gone: bool
+    unknown_cap: _duration_pb2.Duration
+    gone_min_gap: _duration_pb2.Duration
+    removals_per_admin_hour: int
+    removals_per_network_hour: int
+    def __init__(self, providers: _Optional[_Iterable[_Union[ProviderConfig, _Mapping]]] = ..., allowed_domains: _Optional[_Iterable[str]] = ..., org_rules: _Optional[_Iterable[_Union[OrgRule, _Mapping]]] = ..., admit_by_hand: _Optional[bool] = ..., resign_days: _Optional[int] = ..., check_every: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., resign_grace: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., default_grants: _Optional[_Iterable[str]] = ..., remove_when_gone: _Optional[bool] = ..., unknown_cap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., gone_min_gap: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., removals_per_admin_hour: _Optional[int] = ..., removals_per_network_hour: _Optional[int] = ...) -> None: ...

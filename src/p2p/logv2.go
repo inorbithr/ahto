@@ -67,6 +67,10 @@ const (
 	KindHolders          = 27 // F0 the SHA-256 hashes of the holders' tagged credential keys, 32 bytes each; arg k; the CA's alone; needs cosignReader; never non-critical
 	KindAction           = 28 // F0 the requester's tagged credential key, F1 the 32-byte digest of the operation, F2 the executor (peer id, "" for a log-applied action), F3 the requester's own signature of RequestMessage under ahto-request-v1; expires required; needs cosignReader; never non-critical
 	KindApprove          = 29 // F0 an open action's id, F1 a holder's tagged credential key, F2 its signature of the action's payload; needs cosignReader; never non-critical
+	KindLink             = 30 // F0 person id, F1 provider ("google", "github": 1 to 16 bytes of a-z), F2 the 33-byte subject hash; arg the unix seconds of the provider check; needs ssoReader; never non-critical
+	KindSsoRules         = 31 // F0 the rules, a proto of ahto.identity.v1.SignInRules of at most 4096 bytes; arg its schema version (1); needs ssoReader; never non-critical; class D
+	KindSuspend          = 32 // F0 person id, F1 hash of the admission it suspends; needs ssoReader; never non-critical; no time in it: it ends by KindLift or a final KindRevokePerson
+	KindLift             = 33 // F0 person id, F1 hash of the admission, F2 the lifting holder's tagged credential key, F3 its signature of LiftPayload; ends a suspension; needs ssoReader; never non-critical
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -89,12 +93,12 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = cosignReader
+const ReaderVersion = ssoReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
 // the first start after such an upgrade checks every entry again.
-const VerifyVersion = 6
+const VerifyVersion = 7
 
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3
@@ -111,6 +115,14 @@ const RekeyReader = rekeyReader
 const rekeyReader = 4
 
 var maxReader uint64 = expiryReader
+
+// AllowReaderForTest lets a test in another package write KindMinReader up to ReaderVersion,
+// which no service writes yet. The returned func puts the limit back.
+func AllowReaderForTest() (restore func()) {
+	was := maxReader
+	maxReader = ReaderVersion
+	return func() { maxReader = was }
+}
 
 // admitReader is the reader version from which apply refuses an admit with no person for a
 // peer that is live already (#571). Logs written before it hold such admits, so the rule
@@ -177,6 +189,7 @@ var fieldCount = [...]int{
 	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
 	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1, KindAttestation: 5,
 	KindRekey: 1, KindRekeyProof: 2, KindHolders: 1, KindAction: 4, KindApprove: 3,
+	KindLink: 3, KindSsoRules: 1, KindSuspend: 2, KindLift: 4,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it

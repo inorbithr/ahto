@@ -16,7 +16,9 @@ import (
 // Revoke ends a person, a credential, a workload or an open invite. A revoked person's or
 // credential's sessions end at their next call. The reason is kept in the log for good, so
 // it carries no names or personal data, and is at most p2p.MaxNote bytes. Revoking the
-// last admin, or the gateway's own node key, is refused. The gateway lets only an admin call it.
+// last admin, or the gateway's own node key, is refused. An admin or a holder is suspended,
+// not removed, while the network has a holder set (RFC 0059, D6). The gateway lets only an
+// admin call it.
 func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*identityv1.RevokeResponse, error) {
 	cur, err := s.signedIn(ctx)
 	if err != nil {
@@ -50,6 +52,12 @@ func (s *Service) revoke(req *identityv1.RevokeRequest) (p2p.Draft, error) {
 	switch t := req.GetTarget().(type) {
 	case *identityv1.RevokeRequest_PersonId:
 		id, kind = []byte(t.PersonId), p2p.KindRevokePerson
+		// An admin or a holder, while the network has a holder set, is suspended at once; the
+		// final removal needs k approvals (RFC 0059, D6). The log decides it by the same
+		// predicate on every node, so the entry written here is the one apply takes.
+		if snap.PersonRemoval(t.PersonId) == p2p.RemovalSuspend {
+			kind = p2p.KindSuspend
+		}
 		match = func(e p2p.EntryV2) bool {
 			return e.Kind == p2p.KindPerson && bytes.Equal(e.F[0], id) || e.Kind == p2p.KindJoin && bytes.Equal(e.F[1], id)
 		}

@@ -1326,3 +1326,67 @@ message ExportAuditEventsResponse {
   // One audit event; the stream sends the oldest first.
   AuditEvent event = 1;
 }
+
+// Provider is an outside account that may sign people in (atlas/rfc/0059).
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_GOOGLE = 1;
+  PROVIDER_GITHUB = 2;
+}
+
+// ProviderConfig is one provider the network's sign-in rules turn on.
+message ProviderConfig {
+  Provider provider = 1;
+  // The public client id of the network's app at the provider. The client secret is a
+  // setting of the authority node and never goes in the log.
+  string client_id = 2;
+  // A second public client for the phone app: its app-link redirect. Empty: the phone does
+  // not sign in with this provider.
+  string mobile_client_id = 3;
+  string mobile_redirect_uri = 4;
+}
+
+// OrgRule maps a GitHub organisation, and optionally one team, to the grants a person gets.
+message OrgRule {
+  string org = 1;
+  // Empty means every member of the organisation.
+  string team = 2;
+  // Grants by name, as an invite takes them (read, tasks.write). network.admin is refused
+  // when the rules are written and again when the log applies them.
+  repeated string grants = 3;
+}
+
+// SignInRules is the network's sign-in rules, signed into the membership log as one
+// KindSsoRules entry (at most 4096 bytes, schema version 1). A missing entry means no
+// provider is on. The log applies the rules that need no provider: no gated grant, the
+// limits, and the admission by hand while a holder set stands.
+message SignInRules {
+  // Which providers may sign people in. Empty: none.
+  repeated ProviderConfig providers = 1;
+  // Google Workspace domains whose accounts may join, matched only against the verified
+  // hd claim, never an email suffix.
+  repeated string allowed_domains = 2;
+  // GitHub organisation (and optional team) to the grants a person gets. The first match
+  // wins.
+  repeated OrgRule org_rules = 3;
+  // A newcomer waits for an admin even when the rules let them in.
+  bool admit_by_hand = 4;
+  // A linked person signs in with the provider again after this many days; 0 means never.
+  int32 resign_days = 5;
+  // How often the authority asks the provider; 0 means one hour, otherwise at least 5 minutes.
+  google.protobuf.Duration check_every = 6;
+  // How long a lost provider session waits for a new sign-in before it suspends the person.
+  google.protobuf.Duration resign_grace = 7;
+  // The grants a newcomer gets when only a domain rule matched.
+  repeated string default_grants = 8;
+  // Suspend, and on the second look remove, a person when the provider says gone.
+  bool remove_when_gone = 9;
+  // The longest the checker lives on unknown answers for one person.
+  google.protobuf.Duration unknown_cap = 10;
+  // The least time between the two gone answers that finish a removal.
+  google.protobuf.Duration gone_min_gap = 11;
+  // Ungated removals and suspensions one signer may make per hour of log time (0 means 5),
+  // and all signers together (0 means 10).
+  int32 removals_per_admin_hour = 12;
+  int32 removals_per_network_hour = 13;
+}

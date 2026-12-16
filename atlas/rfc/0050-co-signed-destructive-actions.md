@@ -591,6 +591,10 @@ Built as the plan's step 1, in one PR (branch `feat/log-bounded-time`), nothing 
 
 **Second read, 2026-12-12 (F1, F2, ledger).** F1: the writer refuses `KindMinReader` 8 when the log's last entry time is past `clock() + WallSkew` (`seal`, error names the gap), and `seal` refuses any stamp past the bound, so a node cannot make an entry its own append then refuses; test `TestFenceOverFarAheadLog`. F2: `maxReader` is now a variable that stays at 7 (`expiryReader`) in production, so a node refuses a `KindMinReader` 8 entry ("above 7, the newest there is") until the service that writes it exists; tests set it to 8 through `allowTimeReader`, the one switch; `TestProductionRefusesReader8`. The switch is an unexported package variable, assigned only from `_test.go` (`allowTimeReader`); no rpc, setting, log entry or environment read reaches it, so a running gateway cannot enable reader 8. Ledger: on a log below reader 8 a far-ahead entry moves the spike ledger's clock with no cap (the old `maxSkew` is gone); the spike is tagged `threshold_spike` and unused, so no code change.
 
+## Class D in the log, by target (2026-12-16, RFC 0059 PR 2)
+
+Behind reader 10 (`ssoReader`) `apply` itself holds the class D check for the removals RFC 0059 D6 names, with the gate of step 3 still unbuilt: with a holder set in force, a revoke of a person who holds `network.admin` or a holder key, a revoke of a holder's credential, an ungrant that takes `network.admin` away and `KindSsoRules` apply only with an open action with no executor that k holders approved for `p2p.OpDigest(kind, fields)`, ActWindowD (60 s) after the k-th approval, with k of its approvers still live; the entry spends the action. Step 3's `KindApprovalUsed` keeps the same digest. Everything else is ungated, counted per signer and per network over an hour of log time (`ErrRateLimited`). Below reader 10 nothing changes.
+
 ## Where the open questions are
 
 The list is at the top of this document, after the decision of 2026-12-12.
