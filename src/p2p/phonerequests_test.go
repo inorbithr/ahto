@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math/big"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,10 +160,23 @@ func TestPhoneRequestSignedRefusals(t *testing.T) {
 	}
 }
 
-// requestFrame is a whole PhoneFrame holding a request, and the request itself.
+// signedExpiring is stand-in signed bytes of size bytes (at least the key) whose expires_at is ms.
+func signedExpiring(ms int64, size int) []byte {
+	b := []byte(`{"expires_at":` + strconv.FormatInt(ms, 10) + `}`)
+	for len(b) < size {
+		b = append(b, ' ')
+	}
+	return b
+}
+
+// requestFrame is a whole PhoneFrame holding a request that expires in 30 s, and the request itself.
 func requestFrame(id, text string, signed int) (frame []byte, req *p2pv1.PhoneRequest) {
+	return requestFrameAt(id, text, signed, time.Now().Add(30*time.Second).UnixMilli())
+}
+
+func requestFrameAt(id, text string, signed int, expires int64) (frame []byte, req *p2pv1.PhoneRequest) {
 	req = &p2pv1.PhoneRequest{Id: id, Kind: p2pv1.PhoneRequestKind_PHONE_REQUEST_KIND_SEND_TEXT, Target: "t-1", TargetKind: "terminal",
-		Text: text, Signed: make([]byte, signed), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}
+		Text: text, Signed: signedExpiring(expires, signed), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}
 	frame, _ = proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: req}})
 	return frame, req
 }
@@ -344,10 +358,11 @@ func TestPhoneRequestNoApp(t *testing.T) {
 // The app-bound queue is bounded: a full queue answers busy.
 func TestPhoneRequestBusy(t *testing.T) {
 	h, c, _ := requestHub(t, true)
-	for i := 0; i < phoneWatchQueue; i++ { // nobody reads the app's events
-		f, _ := requestFrame(string(rune('A'+i/26))+string(rune('a'+i%26)), "ls", 300)
-		h.HandleFrame(c, f)
+	h.mu.Lock()
+	for len(h.watch.ch) < cap(h.watch.ch) { // nobody reads the app's events
+		h.watch.ch <- &p2pv1.WatchLinkResponse{}
 	}
+	h.mu.Unlock()
 	f, _ := requestFrame("over", "ls", 300)
 	h.HandleFrame(c, f)
 	wantResult(t, c, "over", stRefused, "busy")
@@ -460,7 +475,7 @@ func TestPhoneStreamRequests(t *testing.T) {
 	r.app.next(t)  // peer changed
 
 	req := &p2pv1.PhoneRequest{Id: "AAECAwQFBgcICQoLDA0ODw", Kind: p2pv1.PhoneRequestKind_PHONE_REQUEST_KIND_START_WORKFLOW, Name: "wf", Project: "p",
-		Signed: []byte(`{}`), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}
+		Signed: signedExpiring(time.Now().Add(30*time.Second).UnixMilli(), 0), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}
 	if err := s.SendRequest(req); err != nil { // the gateway's switch is off by default
 		t.Fatal(err)
 	}
@@ -507,5 +522,132 @@ func TestPhoneStreamRequests(t *testing.T) {
 	}
 	if limited == 0 {
 		t.Fatal("no request was told rate_limited")
+	}
+}
+
+// The gateway's pre-filter on the signed expires_at: past is EXPIRED, over 60 s ahead or no number
+// is bad_request, and a refused request is not relayed or kept.
+func TestPhoneRequestExpiryPrefilter(t *testing.T) {
+	h, c, app := requestHub(t, true)
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		expires int64
+		st      p2pv1.PhoneRequestStatus
+		reason  string
+	}{
+		"past":          {now.Add(-time.Second).UnixMilli(), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, "expired"},
+		"61 s ahead":    {now.Add(61 * time.Second).UnixMilli(), stRefused, "bad_request"},
+		"far ahead":     {now.Add(time.Hour).UnixMilli(), stRefused, "bad_request"},
+		"zero":          {0, stRefused, "bad_request"},
+		"over 16 digit": {12345678901234567, stRefused, "bad_request"},
+	} {
+		f, _ := requestFrameAt("r-"+strings.ReplaceAll(name, " ", "-"), "ls", 300, tc.expires)
+		h.HandleFrame(c, f)
+		r := phoneFrameOf(t, c).GetRequestResult()
+		if r.GetStatus() != tc.st || r.GetReason() != tc.reason {
+			t.Errorf("%s: result = %v, want %v %q", name, r, tc.st, tc.reason)
+		}
+	}
+	// No expires_at at all.
+	_, req := requestFrame("none", "ls", 0)
+	req.Signed = []byte(`{"v":1}`)
+	f, _ := proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: req}})
+	h.HandleFrame(c, f)
+	wantResult(t, c, "none", stRefused, "bad_request")
+	noEvent(t, app)
+	if len(h.reqPending) != 0 || len(h.results) != 0 {
+		t.Fatal("a refused request left state behind")
+	}
+	// 59 s ahead is relayed.
+	f, _ = requestFrameAt("ok", "ls", 300, time.Now().Add(59*time.Second).UnixMilli())
+	h.HandleFrame(c, f)
+	if app.next(t).GetRequestReceived() == nil {
+		t.Fatal("a request inside the window was not relayed")
+	}
+}
+
+// The flood limit is per phone, not per stream: a phone's streams share one budget.
+func TestPhoneStreamRequestFloodIsPerPeer(t *testing.T) {
+	r := newPhoneRig(t)
+	r.link.WithRequests(true)
+	a := r.mustDial(t, 0)
+	b := r.mustDial(t, 0)
+	mustRecv(t, a)
+	mustRecv(t, b)
+	exp := time.Now().Add(30 * time.Second).UnixMilli()
+	// 15 each: under the burst of 20 on either stream alone, over it together.
+	for i := 0; i < 15; i++ {
+		for n, s := range []*PhoneSession{a, b} {
+			q := &p2pv1.PhoneRequest{Id: "flood-" + string(rune('a'+n)) + string(rune('a'+i)), Kind: p2pv1.PhoneRequestKind_PHONE_REQUEST_KIND_START_WORKFLOW,
+				Name: "wf", Project: "p", Signed: signedExpiring(exp, 0), Signature: make([]byte, 64)}
+			if err := s.SendRequest(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	limited := 0
+	for _, s := range []*PhoneSession{a, b} {
+		for {
+			f, err := recv(s, 500*time.Millisecond)
+			if err != nil {
+				break
+			}
+			if f.GetRequestResult().GetReason() == "rate_limited" {
+				limited++
+			}
+		}
+	}
+	if limited == 0 {
+		t.Fatal("two streams of one phone got a budget each")
+	}
+	// A third stream of the same phone is refused outright: the cap is two streams per phone.
+	if c, err := r.dial(t, r.kid, 0); err == nil {
+		_, rerr := recv(c, time.Second)
+		if rerr == nil {
+			t.Fatal("a third stream stayed open")
+		}
+		_ = c.Close()
+	}
+}
+
+// One phone cannot hold every pending slot: past its own cap it is told busy, and another phone
+// still gets through.
+func TestPhoneRequestPerPeerCap(t *testing.T) {
+	h, c, app := requestHub(t, true)
+	h.mu.Lock()
+	h.paired["other"] = struct{}{}
+	h.mu.Unlock()
+	o, err := h.Attach("other", "Other", "ios", false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.next(t) // the other phone's connect
+	for i := 0; i < phoneMaxReqPerPeer; i++ {
+		f, _ := requestFrame("p"+strconv.Itoa(i), "ls", 300)
+		h.HandleFrame(c, f)
+		if app.next(t).GetRequestReceived() == nil {
+			t.Fatalf("request %d was not relayed", i)
+		}
+	}
+	f, _ := requestFrame("over", "ls", 300)
+	h.HandleFrame(c, f)
+	wantResult(t, c, "over", stRefused, "busy")
+	for len(o.out) > 0 {
+		<-o.out
+	}
+	f, _ = requestFrame("theirs", "ls", 300)
+	h.HandleFrame(o, f)
+	if app.next(t).GetRequestReceived() == nil {
+		t.Fatal("another phone was shut out")
+	}
+	// A slot frees when the app settles one.
+	if err := h.ResolveRequest(&p2pv1.ResolvePhoneRequestRequest{RequestId: "p0", FromPeer: "phone", Status: stDone}); err != nil {
+		t.Fatal(err)
+	}
+	phoneFrameOf(t, c)
+	f, _ = requestFrame("again", "ls", 300)
+	h.HandleFrame(c, f)
+	if app.next(t).GetRequestReceived() == nil {
+		t.Fatal("a freed slot was not usable")
 	}
 }

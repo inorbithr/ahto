@@ -302,11 +302,13 @@ func BenchmarkPhoneTerminalFrame(b *testing.B) {
 }
 
 // BenchmarkPhoneRequestForward is a phone's request frame in and the app's RequestReceived queued
-// out (RFC 0052): the same path as BenchmarkPhoneAnswerForward, so the two are comparable. Every 64
-// frames (the hub's cap on requests waiting) the timer stops and the app's side is cleared.
+// out (RFC 0052): the same path as BenchmarkPhoneAnswerForward, so the two are comparable. Every 8
+// frames (the hub's cap on one phone's open requests) the timer stops and the app's side is cleared.
 func BenchmarkPhoneRequestForward(b *testing.B) {
 	h := NewPhoneHub("acme", "gw")
 	h.requests.Store(true)
+	at := time.Now()
+	h.now = func() time.Time { return at } // the frames expire 30 s after this
 	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"phone"}}); err != nil {
 		b.Fatal(err)
 	}
@@ -322,11 +324,11 @@ func BenchmarkPhoneRequestForward(b *testing.B) {
 	for len(w.ch) > 0 {
 		<-w.ch
 	}
-	frames := make([][]byte, phoneMaxPendingReq)
+	frames := make([][]byte, phoneMaxReqPerPeer) // one phone may have 8 open
 	for i := range frames {
 		frames[i], _ = proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: &p2pv1.PhoneRequest{
 			Id: fmt.Sprintf("%022x", i), Kind: p2pv1.PhoneRequestKind_PHONE_REQUEST_KIND_SEND_TEXT, Target: "t-7f3a91c2", TargetKind: "terminal",
-			Text: "go test ./src/p2p -run TestPhone", Submit: true, Signed: make([]byte, 372), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}}})
+			Text: "go test ./src/p2p -run TestPhone", Submit: true, Signed: signedExpiring(at.Add(30*time.Second).UnixMilli(), 372), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}}})
 	}
 	b.SetBytes(int64(len(frames[0])))
 	b.ReportAllocs()
@@ -335,6 +337,7 @@ func BenchmarkPhoneRequestForward(b *testing.B) {
 		if i%len(frames) == 0 && i > 0 {
 			b.StopTimer()
 			clear(h.reqPending)
+			clear(h.reqOpen)
 			for len(w.ch) > 0 {
 				<-w.ch
 			}

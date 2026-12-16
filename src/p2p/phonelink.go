@@ -57,6 +57,7 @@ const (
 	PhoneMaxOffers      = 64       // ids in one list of PhoneOffers
 	phoneMaxPending     = 64       // answers handed to the app and not resolved
 	phoneMaxPendingReq  = 64       // requests handed to the app and not settled (a QUEUED one stays open)
+	phoneMaxReqPerPeer  = 8        // of them, for one phone: one phone cannot hold every slot
 	phoneMaxPerItem     = 4        // of them, for one item
 	phoneMaxDetails     = 64       // detail requests handed to the app and not answered
 	phoneMaxPeers       = 64       // phones the app may pair
@@ -77,6 +78,7 @@ const (
 	phoneReasonBadRequest  = "bad_request"
 	phoneReasonNoApp       = "no_app"
 	phoneReasonRateLimited = "rate_limited"
+	phoneReasonExpired     = "expired"
 )
 
 // PhoneConn is one phone's stream as the hub sees it: the stream handler (RFC 0052 step 3)
@@ -211,6 +213,7 @@ type PhoneHub struct {
 	watch       *phoneWatcher
 	install     string // the app's install id from its last WatchLink: the phone's aud (RFC 0052)
 	pending     map[answerKey]pendingAnswer
+	reqOpen     map[string]int              // open requests per phone, the sum of reqPending by peer
 	reqPending  map[answerKey]pendingAnswer // requests the app has not settled: the phone's stream, and when it was taken
 	perItem     map[string]int
 	details     map[string]pendingDetail
@@ -222,6 +225,7 @@ type PhoneHub struct {
 	state       published     // the status value
 	offers      published     // what the Mac allows the phone to start (RFC 0052, "The phone may start work")
 	requests    atomic.Bool   // p2p.phone.requests
+	reqRate     *cellLimit    // requests per phone, over every stream it has open (the RFC's flood limit)
 	reqDropped  atomic.Uint64 // results the app sent for a request that was not open
 	shares      published     // the shared terminals list (step 9)
 	shared      map[string]*p2pv1.PhoneTerminal
@@ -243,7 +247,7 @@ func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
 		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
-		conns: map[*PhoneConn]struct{}{}, opening: map[string][]*openSlot{}, pending: map[answerKey]pendingAnswer{}, reqPending: map[answerKey]pendingAnswer{},
+		conns: map[*PhoneConn]struct{}{}, opening: map[string][]*openSlot{}, pending: map[answerKey]pendingAnswer{}, reqPending: map[answerKey]pendingAnswer{}, reqOpen: map[string]int{}, reqRate: newPhoneRate(phoneAnswerRate, phoneAnswerBurst, phoneRateSlots),
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 		shared: map[string]*p2pv1.PhoneTerminal{}, reqs: map[string]*termReq{},
 	}
@@ -758,7 +762,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 		d.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: d.phoneID, Refused: reason}}}))
 	}
 	for k, p := range h.reqPending { // a request the app never settled: the Mac's own state is the truth, so tell the phone nothing was done
-		delete(h.reqPending, k)
+		h.closeReq(k)
 		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp))
 	}
 }
@@ -954,7 +958,7 @@ func (h *PhoneHub) sweep(now time.Time) {
 	}
 	for k, p := range h.reqPending {
 		if now.Sub(p.at) >= phoneResultTTL { // past the 5 minutes a line may wait: the record goes, the Mac's state is the truth
-			delete(h.reqPending, k)
+			h.closeReq(k)
 		}
 	}
 }

@@ -1194,7 +1194,8 @@ relays and the app decides, because only the app holds the pinned key.
 | the sender is a paired phone (the peer is on the app's `paired_peers` list, stream authenticated) | yes | yes (the key is pinned to that peer id) |
 | frame size (`text` at most 1 KiB, the whole request at most 4 KiB), one line | size only: `too_large` | line and rules below |
 | `expires_at` not past and at most 60 s ahead of the gateway's clock | yes: `expired` or `bad_request` | yes, against the Mac's clock (2 minutes of skew, as for answers) |
-| a coarse flood limit per peer (the answer bucket: 10 per second, burst 20) | yes: `rate_limited` | n/a |
+| a coarse flood limit per peer, over all its streams (the answer bucket: 10 per second, burst 20), and at most 8 requests open at the app per phone (`busy`) | yes: `rate_limited`, `busy` | n/a |
+| a repeat of a request id | yes, on the unsigned `id` only: the stored result is returned and the app is not told twice. The gateway cannot tell a replay from a retry, and an `id` is only as good as the phone's word | yes: the replay defence rests here (`id` equal to the signed `nonce`, `expires_at` against the Mac's own clock, and a nonce store kept at least the lookahead plus skew) |
 | signature, low `s`, domain, `aud`/`net`/`node`, `device_id`, copies equal the signed bytes, `text_sha256` equals the hash of `text` | no | yes: `bad_signature`, `unknown_device` |
 | nonce single use (kept in the pin file, see "Nonce retention" below); once the signature has verified, the nonce is recorded as used here, before every check below | no | yes: `replay` |
 | the kind is switched on, the id is in the offers | no | yes: `switched_off`, `not_offered` |
@@ -1568,10 +1569,13 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   `answer_frame`, the request id in `answer_id`), one event builder for both; (b) the app answers
   through a new `ResolvePhoneRequest` rpc (the answer's `ResolveAnswer` has two states, a request has
   four and a second result) and publishes through `PublishOffers`; (c) the gateway's expiry check
-  (`expired`, `bad_request` for an `expires_at` over 60 s ahead) is left to the app, which has to do
-  it against the Mac's clock anyway: reading `expires_at` would mean parsing the signed bytes the
-  gateway otherwise never reads, so a gateway result is kept for 11 minutes (the answer's life,
-  longer than the 5 minutes a line may be queued) and not to `expires_at` plus 60 s; (d)
+  (`expired`; `bad_request` for an `expires_at` over 60 s ahead or none) reads the signed
+  `expires_at` out of the signed bytes with a key search and a digit read, not a parse (a request
+  has no unsigned copy of it; the app still verifies it and checks it against the Mac's clock), a
+  gateway result is kept for 11 minutes (the answer's life, longer than the 5 minutes a line may be
+  queued) and not to `expires_at` plus 60 s, and the flood limit is one bucket per phone over all
+  its streams (a fixed hashed table on the hub, `reqRate`; a phone already holds at most two
+  streams) and at most 8 requests open at the app per phone, so one phone cannot fill the 64 slots; (d)
   `PhoneOffers` is empty while the switch is off because `PublishOffers` then relays an empty value
   whatever it is given. Duplicates found and folded: `VerifyPhoneAnswer`'s body is now
   `verifyPhoneSigned(domain, ...)` shared with `VerifyPhoneRequest`; the answer's two-field scan is

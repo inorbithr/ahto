@@ -166,8 +166,11 @@ class PhoneLinkServiceServicer:
         The gateway keeps the last result, so a phone that sends the same request again gets it and the
         app is not told twice; QUEUED keeps the request open for its second result. A result for a
         request that is not open is dropped and counted. The result is information for the phone only:
-        the app's own state is the truth. Errors: INVALID_ARGUMENT for an unknown request or a status
-        that is not set.
+        the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+        same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+        unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+        expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+        Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

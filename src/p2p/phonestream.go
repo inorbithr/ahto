@@ -51,9 +51,22 @@ var (
 // newPhoneRate is one stream's limiter: the node's cellLimit (connrate.go) over a single slot,
 // perSecond charges a second with burst of them at once. One goroutine owns it, so the slot is
 // never contended.
-func newPhoneRate(perSecond, burst int) *cellLimit {
+func newPhoneRate(perSecond, burst int, slots ...int) *cellLimit {
 	i := time.Second / time.Duration(perSecond)
-	return newCellLimit(i, i*time.Duration(burst), 1)
+	n := 1
+	if len(slots) > 0 {
+		n = slots[0]
+	}
+	return newCellLimit(i, i*time.Duration(burst), n)
+}
+
+// phoneRateSlots sizes the hub's per-phone limiter: keys share slots by a seeded hash, so it is
+// fixed whatever peers there are (at most phoneMaxPeers paired).
+const phoneRateSlots = 256
+
+// requestAllowed charges one request to the phone's budget, shared by all its streams.
+func (h *PhoneHub) requestAllowed(peer string) bool {
+	return h.reqRate.allow(h.reqRate.str(peer), int64(time.Since(h.reqRate.start)))
 }
 
 // phoneAdmit is one stream's admission: a live member of any role the log gives (client or
@@ -171,7 +184,6 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	defer func() { close(stop); wg.Wait(); _ = st.Close() }()
 
 	answers, details, frames := newPhoneRate(phoneAnswerRate, phoneAnswerBurst), newPhoneRate(phoneDetailRate, phoneDetailBurst), newPhoneRate(phoneFrameRate, phoneFrameBurst)
-	requests := newPhoneRate(phoneAnswerRate, phoneAnswerBurst) // a request is as rare as an answer
 	start := time.Now()
 	var hdr [4]byte // one for the stream: declared in the loop it escapes through io.ReadFull, an allocation a frame
 	for {
@@ -207,7 +219,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 				_ = st.Reset()
 				return
 			}
-			if !requests.allowOne(now) { // over the flood limit: told, and no queue slot is used
+			if !hub.requestAllowed(c.Peer) { // over the phone's flood limit, all its streams together: told, and no queue slot is used
 				hub.RefuseRequest(c, frame, phoneReasonRateLimited)
 				continue
 			}

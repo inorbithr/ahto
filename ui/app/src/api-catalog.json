@@ -855,7 +855,7 @@
     "name": "ResolvePhoneRequest",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/requests:resolve",
-    "description": "Tells the phone what the app did with a request it was handed (a RequestReceived event of\nWatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.\nThe gateway keeps the last result, so a phone that sends the same request again gets it and the\napp is not told twice; QUEUED keeps the request open for its second result. A result for a\nrequest that is not open is dropped and counted. The result is information for the phone only:\nthe app's own state is the truth. Errors: INVALID_ARGUMENT for an unknown request or a status\nthat is not set."
+    "description": "Tells the phone what the app did with a request it was handed (a RequestReceived event of\nWatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.\nThe gateway keeps the last result, so a phone that sends the same request again gets it and the\napp is not told twice; QUEUED keeps the request open for its second result. A result for a\nrequest that is not open is dropped and counted. The result is information for the phone only:\nthe app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the\nsame model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the\nunsigned request id only; replay defence rests on the app (id equal to the signed nonce,\nexpires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).\nErrors: INVALID_ARGUMENT for an unknown request or a status that is not set."
   },
   {
     "tag": "p2p",

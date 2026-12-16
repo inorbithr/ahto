@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -165,6 +166,16 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 		c.offer(r.frame)
 		return
 	}
+	// A pre-filter on the expires_at the phone signed, read from the signed bytes without parsing
+	// them: the app verifies and checks it again against the Mac's clock (2 minutes of skew).
+	switch exp := signedExpiry(req); {
+	case exp <= 0 || exp > now.UnixMilli()+phoneMaxAhead.Milliseconds():
+		refuse(phoneReasonBadRequest)
+		return
+	case exp < now.UnixMilli():
+		c.offer(requestResultFrame(string(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonExpired))
+		return
+	}
 	if h.watch == nil {
 		refuse(phoneReasonNoApp)
 		return
@@ -172,11 +183,48 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 	if len(h.reqPending) >= phoneMaxPendingReq {
 		h.sweep(now)
 	}
-	if len(h.reqPending) >= phoneMaxPendingReq || !h.event(newAnswerEvent(c, key.id, req, now, true)) {
+	if h.reqOpen[c.Peer] >= phoneMaxReqPerPeer || len(h.reqPending) >= phoneMaxPendingReq || !h.event(newAnswerEvent(c, key.id, req, now, true)) {
 		refuse(phoneReasonBusy)
 		return
 	}
 	h.reqPending[key] = pendingAnswer{conn: c, at: now}
+	h.reqOpen[c.Peer]++
+}
+
+// closeReq forgets an open request and gives its place back to its phone. Under h.mu.
+func (h *PhoneHub) closeReq(k answerKey) {
+	delete(h.reqPending, k)
+	if h.reqOpen[k.peer]--; h.reqOpen[k.peer] <= 0 {
+		delete(h.reqOpen, k.peer)
+	}
+}
+
+// phoneMaxAhead is how far past the gateway's clock a request's expires_at may be (RFC 0052).
+const phoneMaxAhead = 60 * time.Second
+
+var expiresKey = []byte(`"expires_at":`)
+
+// signedExpiry reads expires_at (Unix milliseconds) from the signed bytes of the PhoneRequest in
+// req, 0 when there is none or it is not plain digits. It finds the key and reads digits: the
+// signed form is canonical, and the app, which verifies, parses it properly.
+func signedExpiry(req []byte) int64 {
+	signed, _, _ := scanFields(req, 8, 8)
+	i := bytes.Index(signed, expiresKey)
+	if i < 0 {
+		return 0
+	}
+	var n int64
+	d := 0
+	for _, c := range signed[i+len(expiresKey):] {
+		if c < '0' || c > '9' {
+			break
+		}
+		if d++; d > 16 {
+			return 0
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n
 }
 
 // RefuseRequest answers the PhoneRequest in frame (a whole PhoneFrame) with reason and relays
@@ -212,7 +260,7 @@ func (h *PhoneHub) ResolveRequest(req *p2pv1.ResolvePhoneRequestRequest) error {
 		return status.Error(codes.InvalidArgument, "no such request is open")
 	}
 	if st != p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_QUEUED {
-		delete(h.reqPending, key)
+		h.closeReq(key)
 	}
 	frame := requestResultFrame(key.id, st, req.GetReason())
 	h.storeResult(key, phoneResult{frame: frame, at: now})
