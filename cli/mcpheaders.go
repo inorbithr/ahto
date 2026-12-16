@@ -236,6 +236,41 @@ func sessionIdle(s *identityv1.Session, now time.Time) bool {
 // admitted again, since that would undo the removal: the error says so. "" means identity
 // is off, or the gateway is not on this machine.
 func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
+	s, err := memberSessionOf(ctx, cfg, cc, addr, keyPath, g)
+	if err != nil || s == "" {
+		return s, err
+	}
+	// The agent reads from the host through the gateway's published port, so the gateway sees
+	// no caller on its own machine; the owner's grant on every repository is what lets it read
+	// across them (identity.readsAll). A new session is the moment to make sure it is there.
+	if err := readAllRepos(ctx, cfg, cc, addr, s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+// readAllRepos has the owner give the person behind session member on every repository
+// (identity.AllRepos), beside the network-wide read the credential joined with.
+func readAllRepos(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, session string) error {
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return cmp.Or(err, errNoSignIn(addr))
+	}
+	who, err := identityv1.NewIdentityServiceClient(cc).GetSession(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.GetSessionRequest{})
+	if err != nil {
+		return fmt.Errorf("could not read the agent credential's person: %w", plain(err))
+	}
+	_, err = identityv1.NewIdentityServiceClient(cc).GrantRole(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner),
+		&identityv1.GrantRoleRequest{PrincipalId: who.GetPerson().GetId(), Role: identityv1.Role_ROLE_MEMBER, Resource: identity.AllRepos})
+	if err != nil {
+		return fmt.Errorf("could not grant the agent credential its reads: %w", plain(err))
+	}
+	return nil
+}
+
+func memberSessionOf(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
 	if !protocol.LoopbackAddr(addr) || keyPath == "" {
 		return "", nil
 	}

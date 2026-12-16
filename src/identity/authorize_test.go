@@ -996,3 +996,64 @@ func TestBuildRecordNamesNeedListRepositories(t *testing.T) {
 		t.Error("public gateway: names hidden")
 	}
 }
+
+// The agent credential `ahto mcp-headers` admits reaches the gateway from a container's
+// published port, so from no loopback address. Its owner-written grant of member on every
+// repository lets it read across repositories; a member another owner admitted, on the same
+// transport address, still follows the share list, and nothing a caller sends changes that.
+func TestAgentCredentialReadsAcrossRepositories(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "github.com/acme/*", Access: "read"}}}})
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc := func(name string) *transcode.Rpc {
+		return rpcOf(t, "source", src.ByName(protoreflect.Name(name)))
+	}
+	// Both come in over the published port: no loopback, no socket marking.
+	remote := func(secret string) *protocol.Caller {
+		c := caller(t, secret)
+		c.Loopback, c.SocketLocal = false, false
+		return c
+	}
+	agentKey := f.person(t, "agent", RoleMember, "")
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(RoleMember), F: [][]byte{[]byte("agent"), []byte(AllRepos)}})
+	agent := remote(f.session(t, agentKey))
+	other := remote(f.session(t, f.person(t, "other", RoleMember, "")))
+	// A forged header or metadata names a caller on this machine; the caller flags decide.
+	forged := remote(f.session(t, f.person(t, "forger", RoleMember, "")))
+	forged.WriteToken, forged.Origin, forged.Client = "forged", "http://127.0.0.1", "ahto-loopback=1"
+	for _, c := range []struct {
+		name string
+		who  *protocol.Caller
+		rpc  string
+		req  proto.Message
+		want codes.Code
+	}{
+		{"agent lists repositories", agent, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.OK},
+		{"agent reads an unshared repository", agent, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.OK},
+		{"remote member lists repositories", other, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.PermissionDenied},
+		{"remote member, unshared repository", other, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.PermissionDenied},
+		{"remote member, shared repository", other, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/acme/x"}, codes.OK},
+		{"forged headers, list repositories", forged, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, codes.PermissionDenied},
+		{"forged headers, unshared repository", forged, "GetTree", &sourcev1.GetTreeRequest{Repo: "github.com/other/secret"}, codes.PermissionDenied},
+	} {
+		if _, err := f.svc.Authorize(c.who, rpc(c.rpc), c.req); status.Code(err) != c.want {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+		// A stream that is open is held to the same rule.
+		if err := f.svc.Reauthorize(c.who, rpc(c.rpc), c.req); status.Code(err) != c.want {
+			t.Errorf("%s, reauthorize: %v, want %v", c.name, err, c.want)
+		}
+	}
+	ctxOf := func(c *protocol.Caller) context.Context {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDSession, hex.EncodeToString(c.Session[:])))
+		return protocol.WithCaller(ctx, c)
+	}
+	if !f.svc.MayListRepositories(ctxOf(agent)) {
+		t.Error("agent: names hidden")
+	}
+	if f.svc.MayListRepositories(ctxOf(other)) || f.svc.MayListRepositories(ctxOf(forged)) {
+		t.Error("remote member: names visible")
+	}
+}

@@ -358,3 +358,14 @@ on it takes the same stdio proxy entry as Cursor through `registerProxy`, `write
 Not verified live: the app has not been opened here, so the file path is from the docs, not from
 a first run; with identity off the plain entry (`serverUrl` and `headers`) is written from the
 docs' remote format and its `headers` key is unconfirmed.
+
+## 2026-12-16: the agent credential's reads across repositories (issue 1719, study 0115)
+
+Since #1701 a member reads only what the node's share list shares unless the caller is on
+the node's own socket. The agent credential of this ADR reaches a containerized gateway
+through its published port, so it is no local caller and `source_list_repositories` was
+refused. When `memberSession` makes a session it now has the owner grant the credential
+member on every repository (`repoglob.All`, `identity.AllRepos`); the authorizer reads that
+grant (`readsAll`) in Authorize, Reauthorize and MayListRepositories. A member admitted by
+another owner holds no such grant and still follows the share list. A session kept from
+before has no grant until it is replaced.

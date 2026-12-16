@@ -46,3 +46,16 @@ func TestSyntax(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchAll(t *testing.T) {
+	for key, want := range map[string]bool{
+		"example.com/acme/app": true, "gitlab.example/a/b/c/d": true, "": false,
+	} {
+		if got := Match(All, key); got != want {
+			t.Errorf("%q: %v, want %v", key, got, want)
+		}
+	}
+	if !Valid(All) {
+		t.Error("All is not a valid glob")
+	}
+}

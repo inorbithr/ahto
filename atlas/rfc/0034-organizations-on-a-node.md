@@ -428,3 +428,8 @@ to the list. The network is the one with `authority.member`, as for dispatch.
 Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from the same
 `Shares` the P2PService reports), `sharedRead` and `nodeReads` in `src/identity/authorize.go`,
 and `TestMemberReadFollowsShares`.
+
+Amendment 2026-12-16 (issue 1719): a member holding the grant member on every repository
+(`repoglob.All`, written by the node's owner for the agent credential of ADR 0062) is not
+held to the share list, as a scoped member is not on the repository its glob covers. No
+other member's rule changes. See study 0115.

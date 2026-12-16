@@ -192,13 +192,31 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		}
 		// A member's read of a repository goes only as far as the node's share list (RFC 0034):
 		// a caller on this machine (with the write token
-		// when allow_remote is on), an admin (above) and a scoped member grant that covers the repository are not held to it.
-		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !s.sharedRead(m, req) {
+		// when allow_remote is on), an admin (above), a scoped member grant that covers the repository and a
+		// member grant on every repository (readsAll) are not held to it.
+		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !readsAll(g.Scoped) && !s.sharedRead(m, req) {
 			return "", deny(m, g.Person, cur.cred, errNotShared)
 		}
 		return allow(g.Person, protocol.NeedName(need))
 	}
 	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
+}
+
+// AllRepos is the scope of a grant on every repository (repoglob.All).
+const AllRepos = repoglob.All
+
+// readsAll says whether a scoped grant gives member on every repository (repoglob.All). The
+// node's owner writes it to the log for the agent credential `ahto mcp-headers` admits (ADR
+// 0062), whose calls reach the gateway from the container's published port and so from no
+// loopback address. It rests on the credential's grant in the log alone, and a member another
+// machine's owner admitted does not hold it unless an admin grants it.
+func readsAll(scoped []p2p.Scope) bool {
+	for _, sc := range scoped {
+		if sc.Glob == repoglob.All && sc.Roles&RoleMember != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // spansRepos names the reads that answer across repositories whatever their request says: the
@@ -487,7 +505,7 @@ func (s *Service) MayListRepositories(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1")
+	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1" || readsAll(g.Scoped))
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

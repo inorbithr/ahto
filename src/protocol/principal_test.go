@@ -115,6 +115,24 @@ func TestCallerLoopbackMetadata(t *testing.T) {
 	}
 }
 
+// A request that carries the gateway's own metadata names as headers (a client of another
+// machine can send any header) does not make its caller a loopback one: the backend's metadata
+// is built from the Caller the gateway derived from the socket, and the client's headers are
+// not copied into it.
+func TestForgedLoopbackHeaderIgnored(t *testing.T) {
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/x", nil)
+	r.Header.Set(MDLoopback, "1")
+	r.Header.Set(MDPerson, "p1")
+	c := callerOf(httptest.NewRecorder(), r, false)
+	md, _ := metadata.FromOutgoingContext(c.outgoing(r.Context(), "", SurfaceREST))
+	if got := md.Get(MDLoopback); len(got) != 0 {
+		t.Errorf("forged loopback header reached the backend: %q", got)
+	}
+	if got := md.Get(MDPerson); len(got) != 1 || got[0] != "" {
+		t.Errorf("forged person header reached the backend: %q", got)
+	}
+}
+
 // TestSessionWriteOwnOrigin: a state-changing request authenticated by the session cookie must name the
 // gateway's own origin (or Sec-Fetch-Site same-origin or none when it sends no Origin). A session in the
 // header, a read, and a request with no browser headers are not held to it.
