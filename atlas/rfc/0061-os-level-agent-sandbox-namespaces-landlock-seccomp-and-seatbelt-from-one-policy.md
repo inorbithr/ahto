@@ -153,8 +153,8 @@ the worktree, `.git` included, gets full rights and `Hide` is not enforced: the 
 cannot be renamed or removed while mounted), and Seatbelt by a `deny` placed after the allows.
 The report names which providers enforce it (`agent-sandbox.hide`). This loosens section 11 item
 3 on the landlock provider only; the narrowest compensation is a check at run end (item 3) that
-reports a changed hook or a denied config key as an event and restores it. `mode: require` on a
-gateway that serves other people refuses `hide: partial` and points to the namespace provider.
+rebuilds the config from an allow-list and restores the hooks folder, behind `safeGit` and a crash-safe check, and alerts the owner. `mode: require` on a
+gateway that serves other people refuses `hide: partial` and points to the namespace provider. A non-isolated run on the owner's own checkout under the landlock provider cannot keep its config read only: it reports `hide: partial` and the run page says the config may change during the run.
 
 Where it lives in settings (`src/agent/settings.go`, with a line each in `.env.example`, which the
 existing `TestEnvExampleMatchesCode` checks):
@@ -198,13 +198,27 @@ never applies on a gateway that serves other people (identity on, or more than o
 there an unusable provider means the run is refused, exactly as `require`. So `auto` can run
 unsandboxed only on a single-owner machine, and only with the loud event.
 
+**Model route: its authentication.** The model route is the only way model traffic leaves the
+sandbox, so its own rules are part of this design (the model route RFC, to follow, must carry
+them and must land before Phase 2):
+
+- It is a route on the sandbox listener, separate from the gateway API, with its own per-run
+  token. The key the program starts with is that token; the listener checks it on all three
+  routes (model, MCP, CONNECT) and swaps in the caller's login only on the gateway side. The
+  provider login never enters the run.
+- A path allow-list: only the model API's message paths, no other RPC of the gateway or of the
+  upstream; a fixed upstream host; the client's own auth headers removed; redirects to another host
+  not followed.
+- A per-run budget, in tokens or requests; a request past it is refused and the run's event says
+  so.
+
 **Default toolchain hosts.** A policy that reaches the model route only breaks `npm install`,
 `go mod download`, `pip install`, `git fetch` and WebFetch. `toolchain_hosts: [default]` names
 a list, on port 443, that the CONNECT gate allows: `registry.npmjs.org`, `proxy.golang.org`,
 `sum.golang.org`, `pypi.org`, `files.pythonhosted.org`, `index.crates.io`, `static.crates.io`,
-`github.com`, `codeload.github.com`, `objects.githubusercontent.com` and
+`github.com`, `api.github.com` (for `gh`), `codeload.github.com`, `objects.githubusercontent.com` and
 `raw.githubusercontent.com`. The owner may empty or extend it, and `egress_hosts` adds to it.
-Any other host (a WebFetch to a site not named) is refused by the gate, and the run's event says
+Any other host is refused by the gate, plainly including a WebFetch to a site not named, and the run's event says
 which host. Phase 0 must pass its toolchain fetch steps (below) with this list before `auto`
 becomes the default. Git over ssh needs port 22, which the gate does not carry; remotes are
 https in v1, and a push needs a credential the sandbox does not hold (Follow-ups).
@@ -548,14 +562,14 @@ A policy that is too tight breaks the agent and teaches people to turn it off, s
 
 | Need | Linux | macOS (Seatbelt) |
 |---|---|---|
-| Process info | `/proc/self`, `/proc/meminfo`, `/proc/cpuinfo` and `/proc/stat` (read only; no other `/proc` entry on the Docker provider) (a new `/proc` on the namespace provider; Landlock cannot hide other pids, so the Docker provider relies on the kernel denying other users') | `sysctl-read` on a named list |
+| Process info | `/proc/self`, `/proc/meminfo`, `/proc/cpuinfo` and `/proc/stat` (read only, provided by the provider's own `/proc` mount or a narrow Landlock rule on the Docker provider; `Validate` refuses `/proc` as a policy path, so these are never policy entries) (a new `/proc` on the namespace provider; Landlock cannot hide other pids, so the Docker provider relies on the kernel denying other users') | `sysctl-read` on a named list |
 | Devices | `/dev/null`, `zero`, `full`, `random`, `urandom`, `/dev/pts` for the run's pty, and on the namespace provider a private tmpfs `/dev/shm` of the run's own (browser tests need it); the Docker provider and Seatbelt do not provide one, since `/dev/shm` is shared there, and report `shm: none` | `/dev/null`, `/dev/urandom`, `/dev/tty*` |
 | Identity and name files | `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/ssl/certs`, `/etc/gitconfig` read only; not `/etc/shadow`, not `/etc/resolv.conf` (names resolve at the gate) | `/etc` read, `/private/etc/ssl` |
 | The claude and node install | the CLI's install dir and the node runtime read and execute; the CLI's config dir (`CLAUDE_CONFIG_DIR`, in the run user's home) write | the same; `/usr/local` and `/opt/homebrew` read for a Homebrew toolchain |
 | Caches | `~/.cache`, `~/.npm`, `GOCACHE`, `GOMODCACHE` in the run's own home or a policy path; a shared cache read only | the same, plus the run user's `~/Library/Caches` |
 | Git | worktree, the git binary and its exec path, `/etc/gitconfig`, the user's `.gitconfig` read; `.git` as in "Who enforces Hide" | the same |
 | Toolchains | `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/opt` entries named by the owner | `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew` |
-| Sign-in store | none; the program holds no model credential (the gateway adds the caller's own login on the model route) | Keychain not allowed. The claude program signs in through the Keychain today, so the sandboxed run does not sign in at all: it starts with a placeholder key and the model route as its base URL, the same as on Linux. Phase 0 checks that the program starts and answers that way under the Seatbelt profile; if it does not, the macOS provider reports `broken` and `securityd` stays out of the profile. If TLS verification needs it, `com.apple.trustd` alone is listed (it does not read keychain items) |
+| Sign-in store | none; the program holds no model credential (the gateway adds the caller's own login on the model route) | Keychain not allowed. The claude program signs in through the Keychain today, so the sandboxed run does not sign in at all: it starts with the per-run token as its key and the model route as its base URL, the same as on Linux. Phase 0 checks that the program starts and answers that way under the Seatbelt profile; if it does not, the macOS provider reports `broken` and `securityd` stays out of the profile. If TLS verification needs it, `com.apple.trustd` alone is listed (it does not read keychain items) |
 | Temp | the run's own `TMPDIR` | the same |
 
 **Phase 0 acceptance run, per OS.** For Linux (the namespace and landlock providers, in and out
@@ -591,7 +605,7 @@ What each layer is meant to stop, and what stays open. "Run user" is layer 1; "L
 | Gateway API on loopback | | stops: its own net ns | ABI 4 stops by port | | stops by deny | no ABI 4 and no netns (Docker on an old kernel): open, reported `advisory` |
 | Direct internet, a reverse shell, a raw socket | | stops: no route, only the bridge | ABI 4 stops by port | raw and netlink sockets denied | stops | residual noted for the Docker provider above |
 | DNS | | stops: no resolver in the namespace; names are resolved by the gate on the host (or, for the model API, by the model route), which refuses private and own addresses (`src/egress/public.go`) | | without a net namespace seccomp refuses `AF_INET` and `AF_INET6` `SOCK_DGRAM` and `SOCK_RAW`, so no UDP resolver (section 11 item 4) | Seatbelt denies | in the advisory case a program that ignores the proxy can still resolve names over TCP to a resolver it can reach |
-| Data out through an allowed host | | | | | | the model route and the allowed hosts carry whatever the agent sends; the sandbox does not read content (the model route's WASM filters, designed in its own RFC, may). The gate's per-run token and host list control the CONNECT path |
+| Data out through an allowed host | | | | | | the model route and the allowed hosts carry whatever the agent sends; the sandbox does not read content (the model route's WASM filters, designed in its own RFC, may). The gate's per-run token and host list control the CONNECT path. Content also comes in through allowed hosts (a package from `toolchain_hosts` may be hostile); the exec log is the record |
 | Fork bomb, memory or disk exhaustion | | | | `RLIMIT_NPROC`, `RLIMIT_FSIZE` | cgroup where delegated | memory is unbounded without cgroup delegation; tmpfs size is bounded |
 | Side channels, speculative execution, a kernel exploit | | | | | | not in scope: same kernel; Firecracker (RFC 0028) is the answer for hostile code |
 | The agent edits the shim or the binary | stops: not writable, not in `Write` | stops | stops | | | |
@@ -686,23 +700,49 @@ These are requirements on the design above; each has a test in the test plan.
    `/dev/tty` is never bound; seccomp denies `ioctl` with `TIOCSTI` and `TIOCLINUX` by argument (the
    request number is in a register, so this is filterable). macOS: a fresh pty and `setsid`, and
    the profile denies `file-ioctl` on terminal devices other than the run's own.
-3. **Git hooks are read only wherever the provider can enforce it, and git config is checked.** Not
-   only for an isolated task, and not "hidden". On the namespace provider and Seatbelt, bind
-   or deny-write `<gitdir>/hooks`, `<commondir>/hooks` and `<commondir>/info`; `objects`, `refs`,
-   the index and HEAD stay writable. The config files (`<commondir>/config`,
-   `<gitdir>/config.worktree`) stay writable, because `git branch -u`, `git push -u` and `git remote
-   add` write them (by a lock file and a rename, which a bind-mounted file does not allow); instead
-   the parent snapshots them at run start and at run end removes the keys that run code
-   (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `core.pager`, `core.editor`, `alias.*`,
-   `include.path` and `includeIf.*`, `credential.helper`, `gpg.program`, diff, merge and filter
-   driver commands) and records each as an event. This loosens the first form of this item
-   (config read only) to the narrowest form that keeps git working; the hooks stay read only. On
-   the landlock provider the hooks cannot be protected (see "Who enforces Hide"); the same run-end
-   check also compares the hook files to their start digests and restores them.
-   A linked worktree's common directory sits outside the worktree and gets the same treatment, so
-   the policy resolves `git rev-parse --git-dir` and `--git-common-dir` once at policy time.
-   Residual, stated: build files (`Makefile`, package scripts), `.envrc` and editor task files in the
-   worktree stay writable and run later with the owner's rights; the exec log is the record.
+3. **Git hooks and config: read only where it can be enforced, otherwise rebuilt from an
+   allow-list, with no outside git running meanwhile.**
+   - *Read only.* On the namespace provider and Seatbelt, bind or deny-write `<gitdir>/hooks`,
+     `<commondir>/hooks`, `<commondir>/info` and, for each submodule, `.git/modules/*/hooks`;
+     `objects`, `refs`, the index and HEAD stay writable. A run that is not isolated, on the
+     owner's own checkout, also keeps `<commondir>/config`, `<gitdir>/config.worktree` and
+     `.git/modules/*/config` read only; `git branch -u`, `git push -u` and `git remote add` then fail
+     there, which is the price of the owner's own checkout (use an isolated worktree for them).
+     An isolated linked worktree may write its config (the git commands above write it by lock
+     file and rename, which a bind-mounted file does not allow).
+   - *Allow-list rebuild.* For a config that may be written, the parent snapshots it at run start;
+     at run end it rebuilds the file as the snapshot plus only these changes:
+     `branch.<name>.remote`, `.merge`, `.rebase`; `remote.<name>.url`, `.fetch`, `.pushurl` (https
+     only); and `push.default`. Every other key returns to its snapshot value (this covers filters,
+     diff and merge drivers, textconv, `sequence.editor`, `core.attributesFile`, `protocol.ext`,
+     `uploadpack`/`receivepack` commands, `alias.*` and `core.hooksPath`, which a deny-list would
+     miss), key and section names are compared case-insensitively, and an `include` or `includeIf`
+     is refused. Each dropped key becomes an event. Repository attribute files that name a driver
+     (`.gitattributes`) are worktree content like a Makefile: not rebuilt, listed in the residual.
+   - *Hooks on the landlock provider* cannot be made read only (see "Who enforces Hide"). The run
+     start records the whole hooks folder in a snapshot kept in the run folder (listing, file
+     types, modes and digests); the run-end check removes extra files and restores modes and
+     contents.
+   - *Parsing, not running git.* The strip and the restore read and write the files themselves and
+     never run git. The restore never follows a symlink: it compares the git directory's device
+     and inode with the start stat and refuses if they changed, and it writes by temp file and
+     rename inside a directory descriptor opened with `openat2` (`RESOLVE_NO_SYMLINKS`) under the
+     run user's fsuid, as in item 5.
+   - *Every exit path, and a crash.* The check runs on every way a run ends (finish, cancel,
+     error, kill) and, at gateway start-up, for every run folder whose snapshot says it did not end
+     cleanly. A detection raises an alert to the owner, not only a run event.
+   - *No outside git meanwhile.* Between run start and a clean check, git run by anyone else in the
+     run's worktree could execute a config key or a hook the run planted. So every git call the
+     gateway or the terminal app makes on a run's worktree goes through one `safeGit`: `-c
+     core.fsmonitor=false -c core.hooksPath=/dev/null`, no pager, no external diff or textconv,
+     `GIT_CONFIG_NOSYSTEM=1`, and no `GIT_EXTERNAL_DIFF`; or through a library that never executes
+     anything. `safeGit` refuses a worktree whose check is still pending (a worktree lock in the
+     run folder). The run page tells the owner not to run git in this worktree until the run ends,
+     because a git the owner starts by hand is outside `safeGit`.
+   - Residual, stated: build files (`Makefile`, package scripts), `.envrc`, `.gitattributes`
+     drivers and editor task files in the worktree stay writable and run later with the owner's
+     rights; the exec log is the record. Hook installers (`husky`, `pre-commit install`) fail on
+     the namespace provider, by design.
 4. **Network without a net namespace is port-limited, so close the rest.** Landlock's TCP rule is
    by port only and has no UDP or ICMP rule. In every mode without a net namespace seccomp
    refuses `SOCK_DGRAM` and `SOCK_RAW` for `AF_INET` and `AF_INET6` and the ICMP ping sockets
@@ -734,7 +774,7 @@ These are requirements on the design above; each has a test in the test plan.
    the run's own children. No allowed rule, including anything `system.sb` imports, may reach
    `launchservicesd`, `lsd`, the Apple-events service, the pasteboard service, `SecurityServer` or
    `securityd`; this tightens the table in "What a normal run needs": the Keychain row becomes
-   "not allowed", and the CLI's token lives in a file in the run's folder. The start-up self-test
+   "not allowed" (the run holds no credential at all, see "Model route"). The start-up self-test
    checks that these fail: reading the user's ssh folder, a socket to a public address, a UDP
    send, `open -a`, `osascript` talking to Terminal, a pasteboard write, a signal to another
    process; and that a write inside the worktree succeeds.
@@ -789,7 +829,7 @@ These are requirements on the design above; each has a test in the test plan.
 1. **Policy and settings.** `sandbox.Policy`, `DefaultPolicy`, `agents.os_sandbox`, `.env.example`,
    the GetInfo names (after PR 1730 merges), the `exec` event kind with the agent-reported source
    (works on every OS, no sandbox needed).
-2. **Landlock, seccomp and the run user (Linux, Docker default).** The `landlock` provider and the
+2. **Landlock, seccomp and the run user (Linux, Docker default).** Needs the model route RFC to have landed. The `landlock` provider and the
    shim; `no_new_privs`; the exec user-notification log.
 3. **Namespaces (Linux native).** Mounts, net namespace, the bridge, cgroup limits.
 4. **Seatbelt (macOS).** Profile generator, self-test, the tool-call exec log.
@@ -835,6 +875,14 @@ Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
   `clone3` returns `ENOSYS` and `clone` still works; swapping a policy path for a symlink between
   policy time and mount time fails the run; every downgrade appears in the first event and
   GetInfo; a connection to the gateway's unix socket from a run uid is refused by `SO_PEERCRED`.
+- Egress: a CONNECT to the gateway's own address (every interface address) and to 169.254.169.254
+  is refused by the gate; the model route refuses a missing or another run's token, a path outside its
+  allow-list, a request past the budget and a redirect to another host.
+- Git: `safeGit` run against a worktree whose check is pending is refused; with a planted
+  `core.fsmonitor`, `core.hooksPath`, a filter and a textconv driver, none runs under `safeGit`; the
+  allow-list rebuild keeps a `branch -u` and drops everything else (mixed-case key names, `include`);
+  a symlink swapped in for the git directory refuses the restore; a killed run and a gateway
+  restart leave the hooks folder restored (extra hook removed, mode restored) and an alert raised.
 - MCP route: a request through the bridge whose path is `..`-prefixed, percent-encoded
   (`%2e%2e`, `%2f`), doubly encoded, on another route (the model route or the gate's own paths), or
   with another `Host`, reaches nothing but the MCP handler or is refused.
