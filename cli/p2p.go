@@ -393,6 +393,7 @@ func P2PCommand() *ucli.Command {
 			p2pPublishCommand(network),
 			p2pPSKCommand(network),
 			p2pStatusCommand(),
+			p2pPhoneDialCommand(network),
 		},
 	}
 }
