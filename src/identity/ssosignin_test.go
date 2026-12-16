@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -593,11 +594,14 @@ func TestSignInExpires(t *testing.T) {
 	old := signInTick
 	signInTick = 5 * time.Millisecond
 	defer func() { signInTick = old }()
+	var clk atomic.Int64
+	clk.Store(f.clock.Unix())
+	f.svc.now = func() time.Time { return time.Unix(clk.Load(), 0) }
 	s = f.start(t, identityv1.Provider_PROVIDER_GOOGLE, newDevice(t))
 	done := make(chan *identityv1.SignInEvent, 1)
 	go func() { done <- f.watch(t, s.resp.GetSignInId(), identityv1.SignInEvent_STATE_EXPIRED) }()
 	time.Sleep(50 * time.Millisecond)
-	f.clock = f.clock.Add(signInLife + time.Second)
+	clk.Add(int64((signInLife + time.Second).Seconds()))
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

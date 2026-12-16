@@ -1445,10 +1445,12 @@ message SignInRules {
 
 // StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
 message StartProviderSignInRequest {
+  // The outside account that signs the person in: google or github, as the network's rules turn on.
   Provider provider = 1;
   // Set only by a gateway that forwards for a client to a remote authority; an app leaves
   // both empty, and a request from an app with either set is INVALID_ARGUMENT.
   string redirect_uri = 2;
+  // base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
   string code_challenge = 3;
   // What the device is called ("Anna's MacBook"), for the admin's pending list.
   string device_label = 4;
@@ -1481,7 +1483,9 @@ message StartProviderSignInResponse {
 }
 
 message CompleteSignInRequest {
+  // The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
   string state = 1;
+  // The authorization code the provider's redirect carried. Never logged.
   string code = 2;
   // The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
   // leaves the state usable.
@@ -1491,6 +1495,7 @@ message CompleteSignInRequest {
 message CompleteSignInResponse {}
 
 message WatchSignInRequest {
+  // The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
   string sign_in_id = 1;
 }
 
@@ -1525,6 +1530,7 @@ message SignInEvent {
 
 // FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
 message FinishProviderSignInRequest {
+  // The state of the sign-in the callback belongs to.
   string state = 1;
   // The authorization code the callback received. The provider's token is never in a request.
   string code = 2;
@@ -1561,6 +1567,7 @@ message FinishProviderSignInResponse {
 }
 
 message BindDeviceKeyRequest {
+  // The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
   string binding_token = 1;
   // The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
   // derived from the binding token.

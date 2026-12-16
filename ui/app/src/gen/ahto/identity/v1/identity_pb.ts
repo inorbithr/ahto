@@ -3465,6 +3465,8 @@ export const SignInRulesSchema: GenMessage<SignInRules> = /*@__PURE__*/
  */
 export type StartProviderSignInRequest = Message<"ahto.identity.v1.StartProviderSignInRequest"> & {
   /**
+   * The outside account that signs the person in: google or github, as the network's rules turn on.
+   *
    * @generated from field: ahto.identity.v1.Provider provider = 1;
    */
   provider: Provider;
@@ -3478,6 +3480,8 @@ export type StartProviderSignInRequest = Message<"ahto.identity.v1.StartProvider
   redirectUri: string;
 
   /**
+   * base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
+   *
    * @generated from field: string code_challenge = 3;
    */
   codeChallenge: string;
@@ -3581,11 +3585,15 @@ export const StartProviderSignInResponseSchema: GenMessage<StartProviderSignInRe
  */
 export type CompleteSignInRequest = Message<"ahto.identity.v1.CompleteSignInRequest"> & {
   /**
+   * The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
+   *
    * @generated from field: string state = 1;
    */
   state: string;
 
   /**
+   * The authorization code the provider's redirect carried. Never logged.
+   *
    * @generated from field: string code = 2;
    */
   code: string;
@@ -3624,6 +3632,8 @@ export const CompleteSignInResponseSchema: GenMessage<CompleteSignInResponse> = 
  */
 export type WatchSignInRequest = Message<"ahto.identity.v1.WatchSignInRequest"> & {
   /**
+   * The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
+   *
    * @generated from field: string sign_in_id = 1;
    */
   signInId: string;
@@ -3767,6 +3777,8 @@ export const SignInEvent_StateSchema: GenEnum<SignInEvent_State> = /*@__PURE__*/
  */
 export type FinishProviderSignInRequest = Message<"ahto.identity.v1.FinishProviderSignInRequest"> & {
   /**
+   * The state of the sign-in the callback belongs to.
+   *
    * @generated from field: string state = 1;
    */
   state: string;
@@ -3907,6 +3919,8 @@ export const FinishProviderSignInResponse_OutcomeSchema: GenEnum<FinishProviderS
  */
 export type BindDeviceKeyRequest = Message<"ahto.identity.v1.BindDeviceKeyRequest"> & {
   /**
+   * The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
+   *
    * @generated from field: string binding_token = 1;
    */
   bindingToken: string;

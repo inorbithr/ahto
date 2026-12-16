@@ -6440,11 +6440,13 @@ func (x *SignInRules) GetRemovalsPerNetworkHour() int32 {
 
 // StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
 type StartProviderSignInRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Provider Provider               `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The outside account that signs the person in: google or github, as the network's rules turn on.
+	Provider Provider `protobuf:"varint,1,opt,name=provider,proto3,enum=ahto.identity.v1.Provider" json:"provider,omitempty"`
 	// Set only by a gateway that forwards for a client to a remote authority; an app leaves
 	// both empty, and a request from an app with either set is INVALID_ARGUMENT.
-	RedirectUri   string `protobuf:"bytes,2,opt,name=redirect_uri,json=redirectUri,proto3" json:"redirect_uri,omitempty"`
+	RedirectUri string `protobuf:"bytes,2,opt,name=redirect_uri,json=redirectUri,proto3" json:"redirect_uri,omitempty"`
+	// base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
 	CodeChallenge string `protobuf:"bytes,3,opt,name=code_challenge,json=codeChallenge,proto3" json:"code_challenge,omitempty"`
 	// What the device is called ("Anna's MacBook"), for the admin's pending list.
 	DeviceLabel string `protobuf:"bytes,4,opt,name=device_label,json=deviceLabel,proto3" json:"device_label,omitempty"`
@@ -6634,8 +6636,10 @@ func (x *StartProviderSignInResponse) GetBeginUrl() string {
 
 type CompleteSignInRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	State string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
-	Code  string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// The authorization code the provider's redirect carried. Never logged.
+	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	// The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
 	// leaves the state usable.
 	CompletionKey []byte `protobuf:"bytes,3,opt,name=completion_key,json=completionKey,proto3" json:"completion_key,omitempty"`
@@ -6731,8 +6735,9 @@ func (*CompleteSignInResponse) Descriptor() ([]byte, []int) {
 }
 
 type WatchSignInRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SignInId      string                 `protobuf:"bytes,1,opt,name=sign_in_id,json=signInId,proto3" json:"sign_in_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
+	SignInId      string `protobuf:"bytes,1,opt,name=sign_in_id,json=signInId,proto3" json:"sign_in_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6889,7 +6894,8 @@ func (x *SignInEvent) GetNetworkName() string {
 // FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
 type FinishProviderSignInRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	State string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// The state of the sign-in the callback belongs to.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
 	// The authorization code the callback received. The provider's token is never in a request.
 	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	// The PKCE verifier whose hash was the challenge.
@@ -7065,8 +7071,9 @@ func (x *FinishProviderSignInResponse) GetNetworkName() string {
 }
 
 type BindDeviceKeyRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	BindingToken string                 `protobuf:"bytes,1,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
+	BindingToken string `protobuf:"bytes,1,opt,name=binding_token,json=bindingToken,proto3" json:"binding_token,omitempty"`
 	// The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
 	// derived from the binding token.
 	Nonce []byte `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`

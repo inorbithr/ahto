@@ -1502,12 +1502,14 @@ pub struct SignInRules {
 /// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StartProviderSignInRequest {
+    /// The outside account that signs the person in: google or github, as the network's rules turn on.
     #[prost(enumeration="Provider", tag="1")]
     pub provider: i32,
     /// Set only by a gateway that forwards for a client to a remote authority; an app leaves
     /// both empty, and a request from an app with either set is INVALID_ARGUMENT.
     #[prost(string, tag="2")]
     pub redirect_uri: ::prost::alloc::string::String,
+    /// base64url SHA-256 of the gateway's PKCE verifier (S256), set only by a gateway that forwards.
     #[prost(string, tag="3")]
     pub code_challenge: ::prost::alloc::string::String,
     /// What the device is called ("Anna's MacBook"), for the admin's pending list.
@@ -1551,8 +1553,10 @@ pub struct StartProviderSignInResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CompleteSignInRequest {
+    /// The state the provider's redirect carried (the authority made it; the app never saw it in a URL it opened).
     #[prost(string, tag="1")]
     pub state: ::prost::alloc::string::String,
+    /// The authorization code the provider's redirect carried. Never logged.
     #[prost(string, tag="2")]
     pub code: ::prost::alloc::string::String,
     /// The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
@@ -1565,6 +1569,7 @@ pub struct CompleteSignInResponse {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchSignInRequest {
+    /// The sign_in_id StartProviderSignIn gave: 256 random bits, the capability to watch that one sign-in.
     #[prost(string, tag="1")]
     pub sign_in_id: ::prost::alloc::string::String,
 }
@@ -1644,6 +1649,7 @@ pub mod sign_in_event {
 /// FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FinishProviderSignInRequest {
+    /// The state of the sign-in the callback belongs to.
     #[prost(string, tag="1")]
     pub state: ::prost::alloc::string::String,
     /// The authorization code the callback received. The provider's token is never in a request.
@@ -1721,6 +1727,7 @@ pub mod finish_provider_sign_in_response {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct BindDeviceKeyRequest {
+    /// The binding token the watch gave: 256 random bits, five minutes, spent by one bind.
     #[prost(string, tag="1")]
     pub binding_token: ::prost::alloc::string::String,
     /// The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
