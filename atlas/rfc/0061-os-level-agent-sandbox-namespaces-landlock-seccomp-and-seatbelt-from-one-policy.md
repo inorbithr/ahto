@@ -109,9 +109,10 @@ New in `src/sandbox` (no new package; `Spec` and `Provider` stay as they are):
 ```go
 // Policy is what a sandboxed program may do. Everything not listed is denied.
 type Policy struct {
+	Version  int      // 1; a provider refuses a version it does not know, and a stored policy is never read as a newer one
 	Read     []string // absolute paths, read only: the toolchain, system libraries, the CA bundle
 	Write    []string // absolute paths, read and write: the worktree, the run's own TMPDIR and HOME
-	Hide     []string // paths inside Read or Write that stay unreadable (the worktree's .git/hooks, the user's ssh folder)
+	Hide     []string // paths inside Read or Write that stay unreadable; see "Who enforces Hide"
 	Egress   []string // hosts the gate allows besides the model API, as in Spec.Egress (RFC 0028)
 	Ports    []uint16 // gate ports; empty is 443
 	Gateway  bool     // the run may reach the gateway's MCP route (the run's own credential); never the API
@@ -134,9 +135,21 @@ func (p Policy) Validate() error // absolute, clean (CleanPath), no overlap Hide
   `Write` is `Task.Dir` (the worktree), `<run>/tmp` and `<run>/home`; `Read` is the toolchain
   (`/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/etc/ssl/certs`, `/etc/resolv.conf` is not
   included, `/opt` entries named in settings) and, on macOS, `/System`, `/Library`, `/usr`,
-  `/bin`, `/private/etc/ssl`. `Hide` always holds `<worktree>/.git/hooks` and `.git/config` when
-  `Task.Isolated` is set, because an agent that writes a hook can make the owner's later git
-  commands run its code outside any sandbox.
+  `/bin`, `/private/etc/ssl`. `.git/hooks` and `.git/config` are hidden when `Task.Isolated` is set, because an
+  agent that writes a hook can make the owner's later git commands run its code outside any
+  sandbox (enforced as below).
+
+**Who enforces Hide.** Landlock only allows: a rule can grant a subtree but cannot carve a
+hole out of one it granted. So on the `landlock` provider (Docker default) `Hide` is not a deny
+rule. The provider builds the worktree grant from the worktree's children one by one: each
+child of the worktree root other than `.git` gets a read and write rule; `.git` is granted
+entry by entry, read only, with `hooks` and `config` left out of every rule; and the worktree
+root itself gets a rule for creating new entries only. An existing child is never re-granted.
+Where `Hide` cannot be expressed this way (a hidden path in the middle of a granted tree), the
+provider refuses the policy under `require` and reports `hide: partial` otherwise. The
+`namespace` provider enforces `Hide` by mounts (an empty read-only bind over the path), and
+Seatbelt by a `deny` placed after the allows. The report names which providers enforce it
+(`agent-sandbox.hide`).
 
 Where it lives in settings (`src/agent/settings.go`, with a line each in `.env.example`, which the
 existing `TestEnvExampleMatchesCode` checks):
@@ -149,6 +162,9 @@ agents:
     read: []            # extra read-only paths, besides the defaults
     write: []           # extra writable paths
     egress_hosts: []    # extra hosts through the gate; empty is the model API only
+    net: gate           # gate | none (none: no network at all; a claude run on the model API cannot work)
+    extra_write: []     # owner-only, see "Owner override"
+    extra_read: []
     # AHTO_AGENTS_OS_SANDBOX_MODE, AHTO_AGENTS_OS_SANDBOX_PROVIDER, ...
 ```
 
@@ -158,6 +174,22 @@ refuses a run when none can run (never falls back silently), and is what a gatew
 people should set. A task may ask for less than the settings allow (a smaller `Read`/`Write`, fewer
 hosts), never more, the same rule `agents.dispatch.egress_hosts` already applies to a dispatched
 run (`egressAllowed`).
+
+**Owner override.** The policy defaults are not widened by a task, a peer or a caller of the
+API. Only the owner of this machine (a caller on this machine, the rule `src/agent/service.go`
+already applies to a local run) may widen it, in two ways: the settings keys `extra_read` and
+`extra_write`, or per run with `ahto agent run --allow-write <path>` and `--allow-read <path>`.
+Each is checked by `Validate` like any path (so it can never name the gateway's folders or `/`).
+Every widening is logged twice: in the run's first event (the full policy after widening, each
+extra path marked `owner`) and in an audit row of the identity audit log (who, which run, which
+path, when). A run that carries a widening is marked in the run table (`policy_widened`).
+
+**An `auto` mode that finds no provider is loud.** If `mode: auto` and no provider can run,
+the gateway emits an `agent-sandbox: none` event as the first event of the run, logs a warning at
+start-up and at each run, and the `agent_sandbox_active` monitor (section 9) goes red. `auto`
+never applies on a gateway that serves other people (identity on, or more than one member):
+there an unusable provider means the run is refused, exactly as `require`. So `auto` can run
+unsandboxed only on a single-owner machine, and only with the loud event.
 
 ### 3. Linux, native: namespaces, Landlock, seccomp
 
@@ -234,10 +266,52 @@ The shim exists to make steps 1 to 6 happen in the child, in one place, before a
 runs: Go cannot run code between `fork` and `exec` safely, which is why the shim is a re-exec and
 not a `SysProcAttr` hook.
 
+**The setcap binary, groups and `no_new_privs`.** In the claude image (PR 1411) the ahto binary is
+`root:ahto 0750` with file capabilities `cap_setuid,cap_setgid,cap_chown`, and the agent user is
+not in group `ahto`. Each of the following is a test in phase 2. The binary's path is not in
+`Read` or `Write`, so the sandboxed program cannot execute it (it cannot start the shim again or
+any `ahto` command). The parent, which holds the file capabilities, starts the shim as the run
+user: it forks with `Credential{Uid, Gid}` set to the run user and runs the same binary image
+through a descriptor opened before the switch (`fexecve`), because the run user cannot open the
+file by path. A user namespace `uid_map` for a uid other than the writer's own needs
+`CAP_SETUID` in the parent namespace: the parent has it as a file capability, the shim does not,
+and the parent writes `/proc/<pid>/uid_map` for the run user to itself only after the child is
+cloned. Where the parent lacks that capability the namespace provider is `unavailable` and the
+landlock provider is used. `no_new_privs` makes file capabilities inert for every program the
+shim execs, so the program cannot regain `setuid` through the binary or any other file; the shim
+sets it after the mounts and before the program, not before its own setup. With the container's
+`no-new-privileges` the parent's own file capabilities are already inert and layer 1 refuses
+runs (Study 0065); the sandbox adds no new failure mode there.
+
 What the parent still does: starts the shim, holds the gate, collects events, reads the exit
 status, and tracks the tree through the pid namespace (a `kill` of the shim, which is PID 1,
 takes the whole namespace; no pid is ever signalled by number, the same rule RFC 0028 follows with
 cgroups). `procgroup` is the fallback where the user namespace cannot be created.
+
+#### How the agent reaches the gateway's MCP
+
+The per-run credential that limits an MCP route to one repository already exists:
+`runCredential` in `cli/mcpheaders.go` mints a session for the run, readable on one repo, with a
+ttl and a revoke func; `src/agent/sandboxed.go` (`mcpRoute`, `egress.Mux`) already puts it behind
+a host-side route for a microVM run, so the credential never enters the guest. The sandbox does
+the same and invents nothing new:
+
+- The MCP route is the `egress.Mux(route, mcpPrefix, mcp)` handler the parent already builds,
+  served through the same bridge: the agent's MCP config points at
+  `http://127.0.0.1:3128/<mcpPrefix>` and the host-side handler adds the run's credential. The
+  token is not in the sandbox's environment, an argument, a file or an inherited descriptor;
+  nothing inside needs it. The shim's environment holds only the gate token for `HTTPS_PROXY`,
+  which opens the gate and nothing else.
+- Through the net namespace this is one more path on the one bridge port. On the Docker provider
+  the route is on the gate's loopback port (the one port Landlock ABI 4 allows).
+- A local run that uses the owner's saved MCP servers (today `privateMCPConfig` in
+  `src/agent/claude.go`) loses them under the sandbox: only ahto's own MCP, read on the run's
+  repository, is configured, unless the owner widens the policy and names the servers.
+- Tests (`_linux_test.go`, inside the sandbox as the run user): the environment, `/proc/self/environ`,
+  argv and every readable file contain no run credential, no `--member` value, no node key bytes,
+  no write token and no owner session; a connection to the gateway's API port fails; a call on a
+  second repo through the MCP route is refused (the credential reads one); the node key and the
+  owner session paths give `ENOENT` or `EACCES`.
 
 ### 4. Linux inside Docker, the common gateway deployment
 
@@ -395,15 +469,25 @@ started by a program is not seen at all. The log is extended, not replaced:
   distinction `sandbox.Event.Source` already makes for guest versus host).
 - **Linux providers.** The seccomp filter returns `SECCOMP_RET_USER_NOTIF` for `execve` and
   `execveat` only (every other allowed syscall stays at `RET_ALLOW`, so the cost is on `exec`, not
-  on the hot syscalls). The shim, which holds the notification descriptor (passed up to the parent
-  with `SCM_RIGHTS` after the filter is loaded), reads the target's `argv` and `exe` from
-  `/proc/<pid>/mem` (pid translated through the namespace), hashes the script file by opening it
-  through `/proc/<pid>/root` at the notified time, validates the notification id before and after
-  (`SECCOMP_IOCTL_NOTIF_ID_VALID`), and answers `CONTINUE`. A multi-threaded program can change its
-  `argv` between the read and the continue; that is a known limit of user notification (it is a log,
-  not an access decision, and every `exec` is also decided by Landlock and the mounts regardless).
-  The log says the content is "what the supervisor read at the time of the call". The notification
-  descriptor needs `no_new_privs` and works without `CAP_SYS_ADMIN`, so it works in Docker.
+  on the hot syscalls). The supervisor is the parent (the gateway side), never the shim: a shim
+  that supervises its own tree would block on its own `execve`. The shim loads the filter with
+  `SECCOMP_FILTER_FLAG_NEW_LISTENER` and sends the listener descriptor to the parent over a unix
+  socketpair with `SCM_RIGHTS` before it execs; the parent runs one goroutine per run that reads
+  notifications. A notification's pid is in the listener's pid namespace, which is the parent's
+  own, so the parent sees the program's host pid and reads `/proc/<pid>/mem` and
+  `/proc/<pid>/root` on the host `/proc`; no translation is needed (the `NSpid` line is read only
+  to log the in-sandbox pid). Reading another process's memory needs `PTRACE_MODE_ATTACH`
+  access: allowed because the target runs as the run user and the parent holds the capabilities
+  that created its namespace; `no_new_privs` on the target limits the target, not who may read
+  it. Under Yama `ptrace_scope` 3, or where the parent is not the target's ancestor with scope 1,
+  the read fails and the event is logged with `source: agent` and `content: unavailable`, not
+  dropped. The parent checks the notification id before and after
+  (`SECCOMP_IOCTL_NOTIF_ID_VALID`) and answers `CONTINUE`. A multi-threaded program can change its
+  `argv` between the read and the continue; that is a known limit of user notification (it is a
+  log, not an access decision, and every `exec` is also decided by Landlock and the mounts
+  regardless). The log says the content is "what the supervisor read at the time of the call".
+  The notification descriptor needs `no_new_privs` and no `CAP_SYS_ADMIN`, so it works in Docker
+  (to be proven, see Not proven live).
 - **macOS.** Seatbelt cannot log allowed operations. The Mac log is built from the agent's own tool
   events: the existing `tool_call` for `Bash`, `Write` and `Edit` is parsed in
   `src/agent/sandboxed.go` today only for Bash command text (`p.commands`). That code moves to a
@@ -425,6 +509,35 @@ started by a program is not seen at all. The log is extended, not replaced:
   rows; the Ahto Term run page lists them under the tool calls, with the hash and the text. A person
   can answer "what exactly ran" by reading the row, and "did the same script run twice" by the hash.
 
+#### What a normal run needs
+
+A policy that is too tight breaks the agent and teaches people to turn it off, so the default
+`Read` and `Write` are derived from this table and the phase 0 run below checks each row.
+
+| Need | Linux | macOS (Seatbelt) |
+|---|---|---|
+| Process info | `/proc/self` (a new `/proc` on the namespace provider; Landlock cannot hide other pids, so the Docker provider relies on the kernel denying other users') | `sysctl-read` on a named list |
+| Devices | `/dev/null`, `zero`, `full`, `random`, `urandom`, `tty`, `/dev/pts` for a pty | `/dev/null`, `/dev/urandom`, `/dev/tty*` |
+| Identity and name files | `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/ssl/certs`, `/etc/gitconfig` read only; not `/etc/shadow`, not `/etc/resolv.conf` (names resolve at the gate) | `/etc` read, `/private/etc/ssl` |
+| The claude and node install | the CLI's install dir and the node runtime read and execute; the CLI's config dir (`CLAUDE_CONFIG_DIR`, in the run user's home) write | the same; `/usr/local` and `/opt/homebrew` read for a Homebrew toolchain |
+| Caches | `~/.cache`, `~/.npm`, `GOCACHE`, `GOMODCACHE` in the run's own home or a policy path; a shared cache read only | the same, plus the run user's `~/Library/Caches` |
+| Git | worktree, the git binary and its exec path, `/etc/gitconfig`, the user's `.gitconfig` read; `.git` as in "Who enforces Hide" | the same |
+| Toolchains | `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/opt` entries named by the owner | `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew` |
+| Sign-in store | none; sign-in is in the run user's home | Keychain: Mach lookups of `com.apple.securityd`, `com.apple.SecurityServer`, `com.apple.trustd` are in the named allowed list, and the report says `keychain: allowed` (allowing securityd lets the process ask for any item the session allows; see Follow-ups) |
+| Temp | the run's own `TMPDIR` | the same |
+
+**Phase 0 acceptance run, per OS.** For Linux (the namespace and landlock providers, in and out
+of Docker) and macOS, the phase 0 PR runs the real programs inside the candidate policy: the
+claude program doing a read and an edit in a throwaway repository, `git status` and `git
+commit`, `go build ./...` on this repository, and `npm test` on a small project. It fails
+loudly: a step that fails prints the path or syscall that was denied (the probe runs the step
+with a debug flag that logs the `EPERM` and `EACCES` the shim and the notification path can
+see), the probe result says `fails: <step>`, and the provider reports `broken` instead of running
+with a policy that does not work. The phase does not close until all four steps pass on every
+row of the matrix. `io_uring` is denied, so the phase also checks that node (libuv) falls back
+to its thread pool when `io_uring_setup` returns `EPERM` (to be confirmed against the node
+versions the CLI ships; libuv is believed to use io_uring only when asked).
+
 ### 9. Threat model
 
 What each layer is meant to stop, and what stays open. "Run user" is layer 1; "Landlock", "mounts",
@@ -435,7 +548,7 @@ What each layer is meant to stop, and what stays open. "Run user" is layer 1; "L
 | Read the node key, write token, sessions, other users' files | stops, by file mode | stops: not mounted | stops | | | a mode mistake on a path in `Read` or `Write`; `Validate` refuses the gateway's folders |
 | Write outside the worktree | | stops | stops | | | the worktree itself and the run's TMPDIR are writable by design |
 | Symlink in the worktree to `/etc`, `~/.ssh`, `/data` | | the link resolves inside the new root, where the target is absent or read-only | Landlock checks the resolved file, not the link, so it is denied | | | a link to something in `Read` is readable (it already was) |
-| `.git/hooks` or `.git/config` written by the agent, run later by the owner's git outside the sandbox | | | | | | open unless `Hide` is on; on by default for isolated runs; the owner's commit still runs it otherwise. The log shows the write |
+| `.git/hooks` or `.git/config` written by the agent, run later by the owner's git outside the sandbox | | | | | | enforced by mounts and Seatbelt; on Landlock only by the entry-by-entry grant in "Who enforces Hide", else `hide: partial`; the owner's later commit still runs a hook an unhidden run wrote. The log shows the write |
 | `/proc/<pid>/mem`, `/proc/self/root`, `/proc/<pid>/environ` of the gateway | stops (other uid) | stops: new pid namespace, new `/proc` | `/proc` not in `Read` for the Docker provider | | | in the Docker (no pid ns) provider the process list is visible; environ of other uids is denied by the kernel, of the same uid is not (so layer 1 matters) |
 | `ptrace` another process of the same user | | stops: pid ns | | stops (denied) | | the macOS provider has no pid namespace: a process can signal the user's other processes. Run user helps there |
 | Mount tricks: bind a path back, `mount` a new fs, `open_by_handle_at` to reach a file outside | | stops (private mount propagation; mounting needs a capability the shim dropped) | | stops (`mount`, `open_by_handle_at`, `fsopen` denied) | | a kernel bug in a syscall the filter allows |
@@ -469,6 +582,26 @@ fails when it breaks):
   every denial; say so in the dashboard);
 - exec events per run and the largest script size, so a run that suddenly starts hundreds of
   programs is visible.
+
+**Seccomp default action.** The filter is an allow-list: the default action is
+`SECCOMP_RET_ERRNO(EPERM)`, so a syscall the table does not name is denied and a new kernel
+syscall stays denied until it is added. `KILL_PROCESS` is used only for the escape list
+(`ptrace`, `mount`, `setns`, `unshare` and the others named above) and for a foreign
+architecture. The table is per architecture (amd64 and arm64) and is data in one file.
+
+**Shared code with the Firecracker provider.** `src/sandbox/firecracker/jail_linux.go` has
+helpers the namespace provider needs: `TrustedPath` (already exported; it checks the toolchain
+paths and the shim's own path are not writable by others), and `cgroupPIDs` and `procStatus`
+(track and kill a tree by cgroup). The provider imports `TrustedPath` and moves `cgroupPIDs` and
+`procStatus` into `src/internal/cgroup2`, which Firecracker then calls too: one implementation,
+no copy.
+
+**CI runners.** The existing `ci.yml` jobs run on `ubuntu-latest`. Landlock, user namespaces and
+seccomp notification on that runner are not proven; the Linux tests that need them run on a
+Linux host (the repository's heavy-test rule), and a CI job is added only once phase 0 shows the
+runner supports them, with a skip that names the missing feature (never a silent pass). macOS
+tests need a `macos-latest` job, a workflow change that goes through its own audit PR; until
+then they run on a Mac by hand and the PR says so.
 
 ### 10. Rollout, performance, benchmark
 
@@ -523,7 +656,7 @@ If a number misses its target the decision here is revisited before the default 
 
 ## Phases
 
-0. **Probe.** `src/sandbox` probe (kernel, Landlock ABI via `landlock_create_ruleset`, seccomp,
+0. **Probe and acceptance run.** `src/sandbox` probe (kernel, Landlock ABI via `landlock_create_ruleset`, seccomp,
    user namespace, cgroup delegation, the macOS self-test) with no behaviour change, its result
    in the run's first event and the capabilities. Run on the Docker versions we support to settle
    the Landlock-in-Docker question in the table above.
@@ -566,6 +699,17 @@ Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
 - Performance and memory: the benchmarks above, with pprof heap (inuse and alloc) and CPU
   tops and the soak under `-race` in the implementing PR's Proof.
 
+## Open questions for the owner
+
+These are proposals, not decisions:
+
+1. Keep `mode` at `off` by default until phases 1 to 3 are proven, then move to `auto`
+   (proposed).
+2. Accept an advisory network (proxy variables only, reported as `advisory`) as the default
+   inside a default Docker container on a kernel without Landlock ABI 4, with
+   `os_sandbox.net: none` as the strict option (proposed).
+3. The seccomp allow table is a design draft; a reviewed table comes with phase 2.
+
 ## Not proven live
 
 Nothing in this RFC has been built or run. Specifically unproven: that Landlock's three syscalls are
@@ -580,6 +724,7 @@ list: phase 2's PR carries the reviewed table.
 
 ## Follow-ups
 
+- macOS: keep the CLI's token in a file under the run folder instead of the Keychain, so the securityd lookups can be dropped from the profile.
 - Resolve the residual of the Docker provider's port-only TCP rule (a per-run gate on a unix
   socket needs a Landlock ABI that covers pathname socket connects, or a netns).
 - A container provider (an agent container beside the gateway, Study 0065 option 2) behind the same

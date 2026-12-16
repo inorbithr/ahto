@@ -35,6 +35,14 @@ and writes everything its user can and reaches the whole network (Study 0065). T
    does not have.
 8. Every program an agent runs is a run-table event with the interpreter, the script path, its
    sha256 and its text.
+9. Widening the policy is owner-only and logged in the run's first event and an audit row; `auto`
+   with no usable provider is loud (an `agent-sandbox: none` event and a monitor) and never
+   applies on a gateway that serves other people; Landlock cannot hide a path, so `Hide` is
+   enforced by mounts and Seatbelt, and by entry-by-entry grants on the Landlock provider.
+
+Proposed, open for the owner (RFC 0061, "Open questions for the owner"): default `mode` `off`
+until phases 1 to 3 are proven; an advisory network as the default in a default Docker container,
+with `os_sandbox.net: none` as the strict option.
 
 ## Alternatives rejected
 
