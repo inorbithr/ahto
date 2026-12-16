@@ -35,7 +35,7 @@ func TestPhoneLinkGrant(t *testing.T) {
 	// Every call is a publisher or phone call and carries the one phone.link grant (the loop
 	// below asserts it per method); a new call must be added here on purpose, so it is
 	// never granted by accident.
-	want := []string{"ListPhones", "PublishAgents", "PublishDetail", "PublishItems", "PublishShares", "PublishStatus", "PushTerminalFrame", "ResolveAnswer", "WatchLink"}
+	want := []string{"ListPhones", "PublishAgents", "PublishDetail", "PublishItems", "PublishOffers", "PublishShares", "PublishStatus", "PushTerminalFrame", "ResolveAnswer", "ResolvePhoneRequest", "WatchLink"}
 	var have []string
 	for i := 0; i < pl.Len(); i++ {
 		have = append(have, string(pl.Get(i).Name()))

@@ -89,6 +89,10 @@ type Phone struct {
 	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
 	// own switch. Default off.
 	Terminals bool `yaml:"terminals"`
+	// Requests lets a paired phone's signed request to start work (a workflow, a new agent tab, a
+	// line of text) reach the terminal app, which verifies and decides (RFC 0052, "The phone may start
+	// work on the Mac"). It is the gateway's second lock: the app has its own switch. Default off.
+	Requests bool `yaml:"requests"`
 }
 
 // Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
@@ -641,6 +645,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Terminals && !s.Phone.Enabled {
 		bad("phone.terminals", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Requests && !s.Phone.Enabled {
+		bad("phone.requests", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")
