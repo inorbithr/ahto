@@ -1198,3 +1198,70 @@ func TestNeverShareEmptyRepoReads(t *testing.T) {
 		}
 	}
 }
+
+// Task reads follow the repository of the task (review of #1732, round 2): a request that names a
+// task of a barred repository is refused, a tree, a late list and a history are filtered by the
+// task a row holds or names, and a watch of every task, which has nothing to filter, is refused.
+func TestNeverShareTaskReads(t *testing.T) {
+	f, _, admin, owner, _ := neverFixture(t)
+	repoOf := map[string]string{"t1": "1", "t3": "3", "t0": ""} // task id -> repository id
+	f.svc.TaskRepo = func(id string) (string, bool) { r, ok := repoOf[id]; return r, ok }
+	tm := taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService").Methods()
+	rpc := func(name string) *transcode.Rpc {
+		r := rpcOf(t, "task", tm.ByName(protoreflect.Name(name)))
+		r.Bindings = []transcode.Binding{{Verb: http.MethodGet}}
+		return r
+	}
+	code := func(c *protocol.Caller, m string, req proto.Message) codes.Code {
+		_, err := f.svc.Authorize(c, rpc(m), req)
+		return status.Code(err)
+	}
+	for m, req := range map[string]proto.Message{
+		"GetTask":     &taskv1.GetTaskRequest{Id: "t3"},
+		"GetTree":     &taskv1.GetTreeRequest{Id: "t3"},
+		"ListHistory": &taskv1.ListHistoryRequest{TaskId: "t3"},
+		"ListLate":    &taskv1.ListLateRequest{RootId: "t3"},
+		"WatchTasks":  &taskv1.WatchTasksRequest{TaskId: "t3"},
+	} {
+		if got := code(admin, m, req); got != codes.PermissionDenied {
+			t.Errorf("%s of a barred task: %v", m, got)
+		}
+		if got := code(owner, m, req); got != codes.OK {
+			t.Errorf("%s of a barred task by the owner: %v", m, got)
+		}
+	}
+	if got := code(admin, "GetTask", &taskv1.GetTaskRequest{Id: "t1"}); got != codes.OK {
+		t.Errorf("GetTask of an allowed task: %v", got)
+	}
+	if got := code(admin, "GetTask", &taskv1.GetTaskRequest{Id: "t0"}); got != codes.OK {
+		t.Errorf("GetTask of a task with no repository: %v", got)
+	}
+	// Whole-tree reads are served and filtered; a watch of every task cannot be filtered.
+	for _, m := range []string{"GetTree", "ListLate"} {
+		if got := code(admin, m, map[string]proto.Message{"GetTree": &taskv1.GetTreeRequest{}, "ListLate": &taskv1.ListLateRequest{}}[m]); got != codes.OK {
+			t.Errorf("%s from the root: %v", m, got)
+		}
+	}
+	if got := code(admin, "ListHistory", &taskv1.ListHistoryRequest{}); got != codes.OK {
+		t.Errorf("ListHistory of everything: %v", got)
+	}
+	if got := code(admin, "WatchTasks", &taskv1.WatchTasksRequest{}); got != codes.PermissionDenied {
+		t.Errorf("WatchTasks of every task: %v", got)
+	}
+	tree := &taskv1.GetTreeResponse{Nodes: []*taskv1.TreeNode{
+		{Task: &taskv1.Task{Id: "t1", RepositoryId: "1"}}, {Task: &taskv1.Task{Id: "t3", RepositoryId: "3"}}, {Task: &taskv1.Task{Id: "t0"}}}}
+	f.svc.Redact(admin, rpc("GetTree"))(tree)
+	if len(tree.Nodes) != 2 || tree.Nodes[0].Task.Id != "t1" || tree.Nodes[1].Task.Id != "t0" {
+		t.Errorf("tree kept %v", tree.Nodes)
+	}
+	late := &taskv1.ListLateResponse{Tasks: []*taskv1.Miss{{Task: &taskv1.Task{Id: "t3", RepositoryId: "3"}}, {Task: &taskv1.Task{Id: "t1", RepositoryId: "1"}}}}
+	f.svc.Redact(admin, rpc("ListLate"))(late)
+	if len(late.Tasks) != 1 || late.Tasks[0].Task.Id != "t1" {
+		t.Errorf("late kept %v", late.Tasks)
+	}
+	hist := &taskv1.ListHistoryResponse{Ops: []*taskv1.Op{{TaskId: "t3"}, {TaskId: "t1"}}}
+	f.svc.Redact(admin, rpc("ListHistory"))(hist)
+	if len(hist.Ops) != 1 || hist.Ops[0].TaskId != "t1" {
+		t.Errorf("history kept %v", hist.Ops)
+	}
+}

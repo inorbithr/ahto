@@ -249,7 +249,40 @@ func (s *Service) barredCall(c *protocol.Caller, cred []byte, rpc *transcode.Rpc
 			return true
 		}
 	}
+	if m.Parent().FullName() == taskService && s.TaskRepo != nil {
+		for _, fd := range taskFields(r.Descriptor()) {
+			if id := r.Get(fd).String(); id == "" {
+				spans = true
+			} else if s.barredTask(id) {
+				return true
+			}
+		}
+	}
 	return spans && !filterable(m.Output()) && protocol.ChangesNothing(rpc, req, s.Builtin) && s.holdsBarred()
+}
+
+// taskService is TaskService's full name: its requests name tasks, and a task has a repository.
+const taskService protoreflect.FullName = "ahto.task.v1.TaskService"
+
+// taskFields are the string fields of a task request that name a task.
+func taskFields(d protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+	var out []protoreflect.FieldDescriptor
+	for _, name := range [...]protoreflect.Name{"id", "task_id", "root_id", "parent_id"} {
+		if fd := d.Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+			out = append(out, fd)
+		}
+	}
+	return out
+}
+
+// barredTask says whether a task belongs to a barred repository, as scopedForTask finds a task's
+// repository: TaskRepo, then Resolve. An unknown task or one with no repository is not barred.
+func (s *Service) barredTask(id string) bool {
+	if s.TaskRepo == nil {
+		return false
+	}
+	r, ok := s.TaskRepo(id)
+	return ok && r != "" && s.barredName(r)
 }
 
 // ownerCall says whether the call is the node's own owner: a caller on this machine, or a
@@ -326,14 +359,24 @@ func (s *Service) scrub(m protoreflect.Message, seen map[string]bool) {
 	})
 	for _, fd := range lists {
 		l := m.Get(fd).List()
-		kept := make([]protoreflect.Value, 0, l.Len())
+		var kept []protoreflect.Value // allocated at the first drop
 		for i := 0; i < l.Len(); i++ {
-			if e := l.Get(i); !s.barredRow(e.Message(), seen) {
-				s.scrub(e.Message(), seen)
+			e := l.Get(i)
+			if s.barredRow(e.Message(), seen) {
+				if kept == nil {
+					kept = make([]protoreflect.Value, 0, l.Len()-1)
+					for j := 0; j < i; j++ {
+						kept = append(kept, l.Get(j))
+					}
+				}
+				continue
+			}
+			s.scrub(e.Message(), seen)
+			if kept != nil {
 				kept = append(kept, e)
 			}
 		}
-		if len(kept) < l.Len() {
+		if kept != nil {
 			out := m.Mutable(fd).List()
 			out.Truncate(0)
 			for _, e := range kept {
@@ -343,29 +386,52 @@ func (s *Service) scrub(m protoreflect.Message, seen map[string]bool) {
 	}
 }
 
-// barredRow says whether a list element is about a barred repository: its identity_key is on the
-// list, or its repo, repository or repository_id (a name or an id) resolves to one that is.
+// barredRow says whether a list element is about a barred repository: the element itself, or a
+// message it holds one level down (the task of a TreeNode or a Miss), carries one (rowBarred).
 func (s *Service) barredRow(e protoreflect.Message, seen map[string]bool) bool {
+	if s.rowBarred(e, seen) {
+		return true
+	}
+	barred := false
+	e.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() && s.rowBarred(v.Message(), seen) {
+			barred = true
+		}
+		return !barred
+	})
+	return barred
+}
+
+// rowBarred says whether the fields of one message put it in a barred repository: its
+// identity_key is on the list, its repo, repository or repository_id (a name or an id) resolves to
+// one that is, or its task_id is a task of one.
+func (s *Service) rowBarred(e protoreflect.Message, seen map[string]bool) bool {
 	d := e.Descriptor()
 	if fd := d.Fields().ByName("identity_key"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
 		if s.Shares.Barred(e.Get(fd).String()) {
 			return true
 		}
 	}
-	for _, fd := range repoFields(d) {
-		if fd.IsList() {
-			continue
+	check := func(key string, barred func(string) bool) bool {
+		if key == "" {
+			return false
 		}
-		name := e.Get(fd).String()
-		if name == "" {
-			continue
-		}
-		b, ok := seen[name]
+		b, ok := seen[key]
 		if !ok {
-			b = s.barredName(name)
-			seen[name] = b
+			b = barred(key[1:])
+			seen[key] = b
 		}
-		if b {
+		return b
+	}
+	for _, fd := range repoFields(d) {
+		if !fd.IsList() {
+			if v := e.Get(fd).String(); check("r"+v, s.barredName) && v != "" {
+				return true
+			}
+		}
+	}
+	if fd := d.Fields().ByName("task_id"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		if v := e.Get(fd).String(); v != "" && check("t"+v, s.barredTask) {
 			return true
 		}
 	}
@@ -387,6 +453,23 @@ func filterable(d protoreflect.MessageDescriptor) bool {
 
 var filterableCache sync.Map // protoreflect.FullName -> bool
 
+// rowCarries says whether the rows of a list of d are told apart by repository: d, or a message
+// it holds one level down, has an identity_key, a repo field (repoFields) or a task_id.
+func rowCarries(d protoreflect.MessageDescriptor) bool {
+	flat := func(d protoreflect.MessageDescriptor) bool {
+		return len(repoFields(d)) > 0 || d.Fields().ByName("identity_key") != nil || d.Fields().ByName("task_id") != nil
+	}
+	if flat(d) {
+		return true
+	}
+	for i := 0; i < d.Fields().Len(); i++ {
+		if fd := d.Fields().Get(i); fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() && flat(fd.Message()) {
+			return true
+		}
+	}
+	return false
+}
+
 func carriesRepos(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
 	if seen[d.FullName()] {
 		return false
@@ -398,7 +481,7 @@ func carriesRepos(d protoreflect.MessageDescriptor, seen map[protoreflect.FullNa
 			continue
 		}
 		e := fd.Message()
-		if fd.IsList() && (len(repoFields(e)) > 0 || e.Fields().ByName("identity_key") != nil) {
+		if fd.IsList() && rowCarries(e) {
 			return true
 		}
 		if carriesRepos(e, seen) {

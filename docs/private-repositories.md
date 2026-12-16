@@ -90,6 +90,8 @@ never_share:
   listed repository (removed ones count until a gc), and served them as before when it holds none.
   Totals that a call summed over every repository, such as `total_size` of `ListRepositories`, are
   not recomputed.
+- `never_share` needs sign-in on a gateway others reach: with `public` or `protocol.allow_remote`
+  and no authority member the node refuses to start, because it could not tell a caller from you.
 - You, on this machine, read them as before.
 - Put the entry in before you crawl the repository; data already published is not recalled.
   See [RFC 0062](../atlas/rfc/0062-a-never-share-list-keeps-private-repositories-off-every-way-out.md).

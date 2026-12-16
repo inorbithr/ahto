@@ -85,11 +85,15 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
 6. **Filter, refuse only where filtering is impossible** (review of #1732, 2026-12-16). While the
    list is set, a caller off this machine who is not on the agent list:
    - is refused, `PERMISSION_DENIED` "private to this node", a call that names a barred repository
-     in `repo`, `repository`, `repository_id` or `repositories`, whatever the role;
+     in `repo`, `repository`, `repository_id` or `repositories`, or a task of one in the `id`,
+     `task_id`, `root_id` or `parent_id` of a task request (`TaskRepo`, then `Resolve`, as
+     `scopedForTask` does), whatever the role;
    - is served the calls that answer across repositories, with the barred ones taken out of the
      answer by `identity.Service.Redact` (`protocol.Options.Redact`, applied in `Stream.Recv`, so
      every surface, unary and stream, gets it): the elements of any list whose rows carry an
-     `identity_key`, `repo`, `repository` or `repository_id` that resolves to a barred repository.
+     `identity_key`, `repo`, `repository` or `repository_id` that resolves to a barred repository,
+     or whose `task_id` is a task of one, judged on the element or on a message it holds one level
+     down (the task of a tree node or of a late task).
      That covers `ListRepositories`, `WatchSnapshots`, `Search` (a read with an empty `repo` means
      every repository, and was the leak of the first draft) and the lists of tasks and activity.
      `ListFolders` lists folders of the file system, not repositories, and is served as before;
@@ -102,11 +106,12 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
 
 ## Limits, said plainly
 
-- A remote call that reads without a repository field (for example a task read by task id, or a
-  function call whose input names repositories) is not caught by `barredCall`; only a share-gated
-  member is. A list of tasks is filtered by its rows; one task by id is not. Closing it needs the
-  repository of a task and of a function's input resolved on the way in. Filed as a follow-up and a
-  red-team re-test.
+- A function call whose input names repositories is not caught by `barredCall`; only a
+  share-gated member is. Closing it needs a function's input resolved on the way in. Filed as a
+  follow-up and a red-team re-test. Task reads are covered (round 2 of the review of #1732): a task
+  named in a request is resolved to its repository, lists are filtered by the task a row holds or
+  names, and a watch of every task (`WatchTasks` with no `task_id`), which has no list to filter,
+  is refused while the lake holds a barred repository.
 - Totals a backend summed over every repository (`total_size`, `ok_count` of `ListRepositories`, a
   `total` of a search group) are not recomputed after rows are dropped, so a count can include a
   barred repository.
@@ -118,7 +123,9 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
   a function's input is the follow-up above. The two source routes need the gateway to run
   `Authorize` for a surface, a larger change than this list; filed as a follow-up.
 - With identity off (no `p2p` authority member) the gateway has no way to tell its caller from
-  the owner, so `never_share` is not enforced on reads; keep such a gateway on loopback.
+  the owner, so `never_share` would bar nothing on reads. `Settings.Validate` therefore refuses
+  `never_share` on a gateway others reach (`public` or `protocol.allow_remote`) with sign-in off; a
+  loopback-only gateway is the owner's and is fine.
 - The list is matched on the repository's identity key. Two clones of one private repository under
   different keys need two entries.
 - Data already published, or already fetched by a peer, is not recalled (RFC 0034, "Shared once is

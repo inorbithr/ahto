@@ -136,7 +136,21 @@ func (s *Settings) SetDefaults(env config.Environment) {
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn())
+}
+
+// neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
+// with sign-in off: without identity it cannot tell a remote caller from the owner, so the list
+// would bar nothing there (atlas/rfc/0062). Sign-in is on when p2p runs a network whose
+// authority member this node is.
+func (s Settings) neverNeedsSignIn() error {
+	if len(s.NeverShare) == 0 || (!s.Public && !s.Protocol.AllowRemote) {
+		return nil
+	}
+	if s.P2P.Enabled && slices.ContainsFunc(s.P2P.Networks, func(n p2p.Network) bool { return n.Authority.Member }) {
+		return nil
+	}
+	return errors.New("never_share is set on a gateway others reach (public or protocol.allow_remote) with sign-in off, where it would bar nothing: turn sign-in on (p2p authority member) or keep the gateway on loopback")
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
