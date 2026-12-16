@@ -54,3 +54,16 @@ A node whose key was already revoked on a running deployment was not recovered l
 the recovery was proven on a throwaway authority member in the test. The entries file is a
 cache a gateway empties on start, so the cause line is only given while the file holds the
 revoke.
+
+## After the merge: one identity section (2026-12-16)
+
+The fix merged right after RFC 0059's first step (#1739), which had added its own `identity`
+section to the node's settings (`identity.Settings`, the providers' secret files). Each PR
+passed on its own; together the command line's settings declared `Identity` twice and main
+did not build. `identity.owner_key_file` now lives in `identity.Settings` next to
+`identity.sso`, so there is one `identity` section with one type. The setting's name,
+its environment variable (`AHTO_IDENTITY_OWNER_KEY_FILE`) and its behaviour are unchanged.
+
+Lesson: two PRs that each add a settings section under the same YAML key do not conflict
+in git; only a build of the merged tree shows it. Stacked merges are followed by main's run,
+which caught it within minutes.
