@@ -301,7 +301,7 @@ class PhonePeer(_message.Message):
     def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., device_kind: _Optional[str] = ..., connected: _Optional[bool] = ..., relayed: _Optional[bool] = ..., rtt_ms: _Optional[int] = ..., last_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class PhoneItem(_message.Message):
-    __slots__ = ("id", "kind", "level", "project", "tab", "title", "line", "since", "count", "deadline", "deadline_action", "answers", "has_detail", "machine", "agent")
+    __slots__ = ("id", "kind", "level", "project", "tab", "title", "line", "since", "count", "deadline", "deadline_action", "answers", "has_detail", "machine", "agent", "agent_id")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     LEVEL_FIELD_NUMBER: _ClassVar[int]
@@ -317,6 +317,7 @@ class PhoneItem(_message.Message):
     HAS_DETAIL_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
+    AGENT_ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     level: str
@@ -332,7 +333,8 @@ class PhoneItem(_message.Message):
     has_detail: bool
     machine: str
     agent: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., level: _Optional[str] = ..., project: _Optional[str] = ..., tab: _Optional[str] = ..., title: _Optional[str] = ..., line: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., count: _Optional[int] = ..., deadline: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., deadline_action: _Optional[str] = ..., answers: _Optional[_Iterable[_Union[PhoneAnswerOption, _Mapping]]] = ..., has_detail: _Optional[bool] = ..., machine: _Optional[str] = ..., agent: _Optional[str] = ...) -> None: ...
+    agent_id: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., level: _Optional[str] = ..., project: _Optional[str] = ..., tab: _Optional[str] = ..., title: _Optional[str] = ..., line: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., count: _Optional[int] = ..., deadline: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., deadline_action: _Optional[str] = ..., answers: _Optional[_Iterable[_Union[PhoneAnswerOption, _Mapping]]] = ..., has_detail: _Optional[bool] = ..., machine: _Optional[str] = ..., agent: _Optional[str] = ..., agent_id: _Optional[str] = ...) -> None: ...
 
 class PhoneAnswerOption(_message.Message):
     __slots__ = ("code", "label")

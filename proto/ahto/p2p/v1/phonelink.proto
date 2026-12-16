@@ -430,6 +430,9 @@ message PhoneItem {
   string machine = 14;
   // The agent it belongs to.
   string agent = 15;
+  // The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+  // bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+  string agent_id = 16;
 }
 
 // PhoneAnswerOption is an answer a row allows.
