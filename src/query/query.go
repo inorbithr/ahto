@@ -85,6 +85,13 @@ type Engine struct {
 	headWalks  int                 // repositories whose graph was walked, not reused
 	argFilled  map[string]bool     // the names repo_arg has been asked for
 
+	// keptTmpOnce removes the temporary files an earlier crash left in warm/, once
+	// (keptfile.go). rustDerives counts the Rust row derivations (rustAll), rustFiles the kept
+	// files read instead (WarmRust).
+	keptTmpOnce sync.Once
+	rustDerives atomic.Int64
+	rustFiles   atomic.Int64
+
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.
 	l      *lake.Lake

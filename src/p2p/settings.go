@@ -89,10 +89,24 @@ type Phone struct {
 	// (PublishShares, PushTerminalFrame). Terminal output is the person's data, so it is its
 	// own switch. Default off.
 	Terminals bool `yaml:"terminals"`
+	// Attest is the App Attest mode: off (no challenge, nothing checked), warn (checked, a failure is
+	// logged and counted, the answer goes on) or require (an answer without a valid assertion is
+	// refused). Empty means warn. It takes effect only with AttestAppID set.
+	Attest string `yaml:"attest"`
+	// AttestAppID is the app App Attest must name: "<team id>.<bundle id>". Empty leaves App Attest off.
+	AttestAppID string `yaml:"attest_app_id"`
 	// Requests lets a paired phone's signed request to start work (a workflow, a new agent tab, a
 	// line of text) reach the terminal app, which verifies and decides (RFC 0052, "The phone may start
 	// work on the Mac"). It is the gateway's second lock: the app has its own switch. Default off.
 	Requests bool `yaml:"requests"`
+}
+
+// AttestMode is the effective App Attest mode: the setting, warn when empty.
+func (p Phone) AttestMode() string {
+	if p.Attest == "" {
+		return AttestWarn
+	}
+	return p.Attest
 }
 
 // Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
@@ -639,6 +653,22 @@ func (s Settings) Validate() error {
 	}
 	if s.Phone.Agents && !s.Phone.Enabled {
 		bad("phone.agents", "needs p2p.phone.enabled: true")
+	}
+	switch s.Phone.Attest {
+	case "", AttestOff, AttestWarn, AttestRequire:
+	default:
+		bad("phone.attest", "is off, warn or require")
+	}
+	if s.Phone.Attest != "" && !s.Phone.Enabled {
+		bad("phone.attest", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.AttestAppID != "" && !s.Phone.Enabled {
+		bad("phone.attest_app_id", "needs p2p.phone.enabled: true")
+	}
+	if s.Phone.Enabled {
+		if err := attestRootsError(s.Phone.AttestAppID, s.Phone.AttestMode(), appleAppAttestRootPEM); err != nil {
+			bad("phone.attest_app_id", "%s", err)
+		}
 	}
 	if s.Phone.Push.Enabled && !s.Phone.Enabled {
 		bad("phone.push.enabled", "needs p2p.phone.enabled: true")

@@ -65,6 +65,12 @@ type Settings struct {
 	// default; AHTO_PUBLIC turns it on.
 	Public bool `yaml:"public"`
 
+	// NeverShare are repository identity-key globs (host/path) that no share glob, scoped
+	// grant, dispatch list, bundle publish or peer fetch may let out of this node, kept apart
+	// from the membership log because it describes this node's own data (atlas/rfc/0062). The
+	// owner on this machine still reads them. Empty by default; a change is taken on a reload (SIGHUP) and is checked by Validate first.
+	NeverShare []string `yaml:"never_share"`
+
 	// Protocol is the gateway.
 	Protocol protocol.Settings `yaml:"protocol"`
 
@@ -130,7 +136,21 @@ func (s *Settings) SetDefaults(env config.Environment) {
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos), s.neverNeedsSignIn())
+}
+
+// neverNeedsSignIn refuses never_share on a gateway others reach (public, or protocol.allow_remote)
+// with sign-in off: without identity it cannot tell a remote caller from the owner, so the list
+// would bar nothing there (atlas/rfc/0062). Sign-in is on when p2p runs a network whose
+// authority member this node is.
+func (s Settings) neverNeedsSignIn() error {
+	if len(s.NeverShare) == 0 || (!s.Public && !s.Protocol.AllowRemote) {
+		return nil
+	}
+	if s.P2P.Enabled && slices.ContainsFunc(s.P2P.Networks, func(n p2p.Network) bool { return n.Authority.Member }) {
+		return nil
+	}
+	return errors.New("never_share is set on a gateway others reach (public or protocol.allow_remote) with sign-in off, where it would bar nothing: turn sign-in on (p2p authority member) or keep the gateway on loopback")
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
@@ -325,12 +345,13 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
 		m.svc.Builtin = fns.IsBuiltin
+		m.svc.AnyRepoKey = src.AnyRepoKey
 		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to
 		m.svc.Shares, m.svc.Network = net.Shares(), m.network // a member reads what the share list gives its network
 		m.svc.TaskRepo = ts.RepositoryOf                      // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
-		opts.NamesVisible = m.svc.MayListRepositories
+		opts.NamesVisible, opts.Redact = m.svc.MayListRepositories, m.svc.Redact
 	}
 	opts.Local = local
 	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for

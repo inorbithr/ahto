@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -65,6 +66,34 @@ func TestAuthorizeCaller(t *testing.T) {
 			t.Errorf("%s: caller %+v", tc.name, c)
 		}
 		mu.Unlock()
+	}
+}
+
+// Options.Redact is asked once for each call Authorize let through and edits the answer every
+// surface sends; a call it returns nil for is answered as the backend sent it.
+func TestRedactEditsAnswers(t *testing.T) {
+	asked := 0
+	_, url := serveWith(t, Settings{}, Options{
+		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
+		Redact: func(_ *Caller, rpc *transcode.Rpc) func(proto.Message) {
+			asked++
+			if rpc.Short != "base.Ping" {
+				return nil
+			}
+			return func(m proto.Message) {
+				r := m.ProtoReflect()
+				r.Set(r.Descriptor().Fields().ByName("message"), protoreflect.ValueOfString("redacted"))
+			}
+		},
+	})
+	if _, body := do(t, "GET", url+"/v1/base/ping?message=hi", ""); !strings.Contains(body, "redacted") || strings.Contains(body, "hi") {
+		t.Errorf("the answer was not edited: %s", body)
+	}
+	if _, body := do(t, "GET", url+"/v1/base/info", ""); strings.Contains(body, "redacted") {
+		t.Errorf("a call Redact declined was edited: %s", body)
+	}
+	if asked != 2 {
+		t.Errorf("Redact asked %d times for 2 calls", asked)
 	}
 }
 
