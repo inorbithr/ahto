@@ -257,7 +257,7 @@ Term enforces this.
 **What the person read is what is hashed.** `hash` is SHA-256 of `canonical`, and `canonical` is
 the exact rendering the phone draws (the masked, truncated text with control and bidirectional
 characters removed by the app before it hashes): the phone renders from `canonical` and from nothing else, and
-recomputes the hash itself. There is no `sections`: the detail has `canonical` and nothing else to draw from. The terminal app builds `canonical` and its hash, so a gateway that shows the
+recomputes the hash itself. There is no `sections` in the proto: the detail has `canonical` and nothing else to draw from (the terminal app writes its own sections inside `canonical`, and a section of kind `visual` holds a picture, see RFC 0060). The terminal app builds `canonical` and its hash, so a gateway that shows the
 phone other text breaks the hash at the app. For a permission prompt `request_hash` is the hash of
 the real tool name and input (bytes as above); the phone cannot recompute it (it shows a rendering), so it only
 copies it, and it binds the answer to one call, not to the display. Therefore an allow is offered
@@ -1378,6 +1378,15 @@ A red-team read of this section is a step before any code (see the steps below).
 
 Pending the owner's answers at the top. Nothing is built.
 
+## Pictures in a detail (RFC 0060, 2026-12-16)
+
+A section of kind `visual` inside `canonical` has a picture as its `body` (the closed JSON format of
+RFC 0060: sequence, diagram, chart, table, page, text). `PublishDetail` runs `picture.CheckDetail`
+on every canonical before it forwards it: a visual section that breaks the format refuses the whole
+detail, the phone gets `refused: bad_picture` and the app gets `InvalidArgument` with the reason.
+The picture is inside the hash like any section. A `page` picture's images still have to fit the
+64 KiB detail; carrying them by hash in their own frames is issue 1723, not built.
+
 ## Status log
 
 - 2026-12-12: proposed. Facts read on origin/main head 6c19ee91 (the relay step of RFC 0051 is
@@ -1508,6 +1517,8 @@ Pending the owner's answers at the top. Nothing is built.
   adds per request, and that biometry per use is a phone flag the Mac cannot verify; (10) nonce
   retention is expiry plus skew plus a 1 minute margin; (11) offers are an allowlist enforced at
   execution.
+- 2026-12-16: pictures in a detail (RFC 0060): `picture.CheckDetail` in `PublishDetail`, `bad_picture`
+  refusal; `src/picture` is the one copy of the format (ADR 0081).
 
 ## Term review, 2026-12-12
 

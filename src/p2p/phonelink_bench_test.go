@@ -300,3 +300,41 @@ func BenchmarkPhoneTerminalFrame(b *testing.B) {
 		buf = AppendFrame(buf[:0], out)
 	}
 }
+
+// BenchmarkPhonePublishDetail is the app's detail handed to the phone that asked (RFC 0052),
+// with the picture check of RFC 0060 on its visual sections: a detail of text sections, one
+// with a backslash in it (a quoted command), and one with a picture.
+func BenchmarkPhonePublishDetail(b *testing.B) {
+	picBody := `{\"kind\":\"sequence\",\"participants\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}],\"steps\":[{\"from\":\"a\",\"to\":\"b\",\"text\":\"hi\"}]}`
+	for _, c := range []struct{ name, canonical string }{
+		{"text", `{"id":"a","kind":"agent_ask","sections":[{"body":"Should the gateway refresh the token before it expires?","title":"Ask"}]}`},
+		{"quoted", `{"id":"a","kind":"permission_prompt","sections":[{"body":"go test \"./...\"","kind":"call","title":"Command"}]}`},
+		{"picture", `{"id":"a","kind":"agent_ask","sections":[{"body":"words","title":"Ask"},{"body":"` + picBody + `","kind":"visual","title":"Flow"}]}`},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			h := NewPhoneHub("acme", "gw")
+			if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, PairedPeers: []string{"phone"}}); err != nil {
+				b.Fatal(err)
+			}
+			conn, err := h.Attach("phone", "phone", "ios", false, 0)
+			if err != nil {
+				b.Fatal(err)
+			}
+			req := &p2pv1.PublishDetailRequest{RequestId: "r", Result: &p2pv1.PublishDetailRequest_Detail{Detail: &p2pv1.PhoneDetail{ItemId: "a", Hash: "h", Canonical: []byte(c.canonical)}}}
+			b.SetBytes(int64(len(c.canonical)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				h.mu.Lock()
+				h.details["r"] = pendingDetail{conn: conn, phoneID: "p"}
+				h.mu.Unlock()
+				if err := h.PublishDetail(req); err != nil {
+					b.Fatal(err)
+				}
+				for len(conn.out) > 0 {
+					<-conn.out
+				}
+			}
+		})
+	}
+}
