@@ -113,9 +113,9 @@ Two caller kinds, one check:
 
 | Requirement | How the route meets it | Proof planned |
 |---|---|---|
-| A per-run token that is the program's key, checked on every route | the token is checked in the first step of every request, before the path is read; the model, MCP and CONNECT routes of the sandbox listener share one check (`egress.tokenOK`, constant time) | a missing, wrong or another run's token gets 401 with no upstream connection, on each of the three routes |
+| A per-run token that is the program's key, checked on every route | the token is checked in the first step of every request, before the path is read; the model, MCP and CONNECT routes of the sandbox listener share one check (`egress.tokenOK`, constant time) | a missing, wrong or another run's token is refused (403) with no upstream connection, on each of the three routes |
 | Swapped for the login only on the gateway side | the upstream request is built from the run's login by the gateway; the client's `Authorization`, `x-api-key`, `Proxy-Authorization` and cookies are removed first (the removal list of RFC 0022) | a fake upstream sees the login and none of the client's headers |
-| Path allow-list | per provider a list of message paths (Anthropic: `/v1/messages`, `/v1/messages/count_tokens`, `/v1/models`); any other path 403. Percent-encoded dots and slashes are refused as in the Route's prefix check | table test of allowed, refused, encoded and doubled paths |
+| Path allow-list | per provider a list of message paths (Anthropic: `/v1/messages`, `/v1/messages/count_tokens`, `/v1/models` and `/v1/models/{id}`; out of scope and refused: batches, files and every other path); any other path 403. Percent-encoded dots and slashes are refused as in the Route's prefix check | table test of allowed, refused, encoded and doubled paths |
 | Fixed upstream host | set in settings per provider; a request cannot name a host, absolute-URL targets are refused | a request with an absolute target or a `Host` of another name never reaches another host |
 | Client auth headers removed | as above, for sandboxed callers; for panes the client's own login passes on purpose | both cases tested |
 | No redirect to another host | the transport does not follow redirects; a 3xx is returned to the caller as is, and the route never re-sends the login to a `Location` | a fake upstream redirects to a second host that records nothing |
@@ -146,11 +146,11 @@ Six limits, each with warn and hold: cost per task, per pane per day, all panes 
 folder, agents per pane, subagents per task. All off by default. At a hold the owner is asked through the
 existing approval path of the app that started the pane (the route emits a `hold` event with the reason
 and three answers: continue once, raise to a suggested value, stop). Stop, no answer in 120 s, the agent
-gone or no asker mean not sent: the caller gets a 403 `permission_error` in the provider's error shape
+gone or no asker mean not sent (a refusal): the caller gets a 403 `permission_error` in the provider's error shape
 with the reason. A held request never blocks other callers (one goroutine per request). Cost uses the
-tap's usage fields and a price table by longest model-name prefix; an unpriced model shows tokens and
-the total reads "at least". Limits live in settings (`models.limits`), global, per layout or per pane
-type, the stricter winning, warn at most hold.
+tap's usage fields and a price table by longest model-name prefix (see "Measurement"); an unpriced model shows tokens and
+the total reads "at least". Limits live in a limits file beside the prices file (`models.limits`), global, per layout or per pane
+type, the stricter winning; warn is at most hold and a cost limit is at most $100,000.
 
 ### Secret guard
 
@@ -181,7 +181,9 @@ rule, 1000 patch edits, text over 4 MB is not searched. Hard rules: a message wi
 thinking is frozen; removing a tool the conversation already called needs `force`; a tool result without
 its call, an empty text block, no messages, an unknown role or a request ending on the model's turn is
 refused; a change may not alter `stream`; cache marks are never edited, and each edit is flagged "breaks
-the prompt cache" when it touches the cached prefix. A body that is not UTF-8, not JSON or not the
+the prompt cache" when it touches the cached prefix (Anthropic: tools, then system, then messages up to the last
+mark; OpenAI: everything except a message added at the end). A changed model, `tool_choice` or thinking
+setting also counts as touching the cache. A body that is not UTF-8, not JSON or not the
 provider's shape passes unchanged. A rule that fails or times out (250 ms) sends the original bytes
 (fail open). Nothing is dropped or swapped on its own: no rule, no change.
 
@@ -210,18 +212,17 @@ the old gateway's "fuel" limits become deadlines).
 
 | Hook | Sees | Verdicts | Limits |
 |---|---|---|---|
-| `request.before` | the declared `reads` of the neutral request shape (Anthropic Messages, OpenAI Responses and Chat read into one shape) | continue; modify (a patch within `changes`, plus header edits limited to `anthropic-beta`, `anthropic-version` and non-credential `x-` headers, at most 16 edits of 1024 characters); refuse (403); hold; reroute (to a named, approved target) | 250 ms, 8 MB in, 1 MB out |
-| `response.head` | status and headers | continue; header change; refuse (502); retry (the same bytes after max(delay, `retry-after`), at most 10 s, at most twice, optionally to an approved fallback; never after a body byte left) | 50 ms, 64 KB out |
-| `response.body` | a non-streamed, uncompressed body up to 8 MB | continue; replace whole text blocks or tool-call input; refuse | 250 ms, 1 MB out |
-| `stream` | text in pieces, each tool call whole | continue; replace text, drop a piece, replace tool input; refuse (an error event, then the stream ends); hold only at a whole tool call | 20 ms per batch |
+| `request.before` | the declared `reads` of the neutral request shape (Anthropic Messages, OpenAI Responses and Chat read into one shape) | continue; modify (a patch within `changes`, plus header edits limited to `anthropic-beta`, `anthropic-version` and non-credential `x-` headers, at most 16 edits of 1024 characters); refuse (403); hold; reroute (to a named, approved target) | 250 ms, 8 MB in, 1 MB out; memory 32 or 64 MB |
+| `response.head` | status and headers | continue; header change; refuse (502); retry (the same bytes after max(delay, `retry-after`), at most 10 s, at most twice, optionally to an approved fallback; never after a body byte left) | 50 ms, 64 KB out; memory 16 MB |
+| `response.body` | a non-streamed, uncompressed body up to 8 MB | continue; replace whole text blocks or tool-call input; refuse | 250 ms, 1 MB out; memory 64 MB |
+| `stream` | text in pieces, each tool call whole | continue; replace text, drop a piece, replace tool input; refuse (an error event, then the stream ends); hold only at a whole tool call | 20 ms per batch, one total deadline per stream; 256 KB in and out; memory 16 MB |
 
 - A filter sees only its declared `reads`; credentials and masked values are never shown.
 - Thinking, pings and start and end events pass untouched. Compressed streams are not filtered.
 - After the filters the hard rules and the guard run again, so a filter cannot undo a refusal.
 - Failure policy per workflow: `stop` (the default, fail closed) or `pass` (amber). Guards and filters
-  fail closed; declarative changes fail open (a known inconsistency of the old gateway, kept so the
-  default behaves the same; owner question 5).
-- Reroute: names only, resolved by the gateway. A target must be approved and reachable. All credential
+  fail closed; declarative changes fail open (an inconsistency of the existing gateway; see "Changes from the existing gateway"; owner question 4).
+- Reroute: names only, resolved by the gateway. A target must be approved and reachable. A pane may also choose its upstream from the approved targets: Anthropic, a local server (an Anthropic-compatible local endpoint with a placeholder token) or an approved tunnel. All credential
   headers are dropped on a reroute to another provider and a placeholder bearer is sent; guards run again
   with everything counted as new; a non-Anthropic pane cannot reroute to Anthropic.
 - One module per function, a fresh instance per request, head and body call, as RFC 0007 decided
@@ -242,18 +243,17 @@ patches. It sends nothing. There is no dry run for response filters.
 
 Nothing acts until the owner approves exactly that set. A set is the rules plus, for each filter, its
 function version (the sha256 of the module, RFC 0007) and its manifest grant (hooks, reads, changes,
-verdicts, reroutes). The set and the approved hashes are stored in settings (`models.workflows`,
+verdicts, reroutes). The rules are in settings (`models.workflows`); the approved hashes are kept in the gateway's own state, not in settings (
 `models.approved`); the route loads a set only if its hash equals the approved one. A changed file or
 module asks again: an acting filter (one that may modify, refuse, hold or reroute) stays off until the
-owner approves it; a read-only filter reloads with a notice. Approving is a settings change by the owner
+owner approves it; a read-only filter also asks again when its module changes (the hardening requirements). Approving is a settings change by the owner
 through the existing owner-only path; it reaches the owner as an ask in the app that started the pane.
-Filters load only from the owner's own functions folder (RFC 0007). Whether an acting filter needs a
-fresh sign-in (a step-up) is owner question 4.
+Filters load only from the owner's own functions folder (RFC 0007). An acting filter needs a fresh sign-in (step-up, as the terminal app already asks), see the hardening requirements.
 
 ### Reroute
 
-A reroute names a target defined in settings (`models.targets`, at most 8): a local model server on
-loopback or an approved ahto peer. The route resolves the name; the request never names a host. The
+A reroute names a target defined in the gateway's own state (`models.targets`, at most 8): a local model
+server on loopback or an approved tunnel. A route to a peer's gateway is not built and is not a target. The route resolves the name; the request never names a host. The
 route does not store keys for other providers: a reroute carries no credential beyond the target's own
 placeholder, which is why a reroute to another hosted provider is a later phase.
 
@@ -339,20 +339,159 @@ per-request cost of a filter, separately.
   gateway the tap listener is not started (RFC 0045), and the sandbox listener serves only tokens.
 - Redirects are never followed, so a login cannot be sent to another host.
 
-## Tests to copy from the old gateway (each is a test of this route)
+## Behaviour the tests must cover
 
 - Pass-through: byte-exact streams; a caller's cancel closes the upstream within about 200 ms; each
   compression kind passes unchanged and decodes for display with bounds; a 429's headers are kept; an
   SSE error event marks the exchange failed.
-- Local safety: wrong token or host gives 403/401 with no upstream connection; CONNECT, upgrade, absolute
+- Local safety: wrong token or host gives 403 with no upstream connection; CONNECT, upgrade, absolute
   targets, `//` paths, content-length with chunked, HTTP/1.0 and odd codings are refused; a self-signed
   upstream is refused before any request byte; no credential in any packet at any depth.
 - Failures: a brief offline moment is retried inside 20 s and then 503 with a retry header; 50 concurrent
   requests leave no connection or goroutine behind.
-- Changes, guards, limit holds, filters, dry run, prices: the cases listed in the old gateway's tests
-  (no rule means identical bytes; fail-open and fail-closed as above; hostile filters fail closed under
+- Changes, guards, limit holds, filters, dry run, prices: no rule means identical bytes; fail-open and fail-closed as above; hostile filters fail closed under
   `stop` and change nothing under `pass`; every verdict per hook; retry limits; stream state kept across
-  batches; every reroute rule; the dry run sends nothing).
+  batches; every reroute rule; the dry run sends nothing; a no-op stream filter over 2,000 events stays inside its
+  time budget.
+
+## Measurement
+
+The route writes the tap's packet and adds no second row or table. Fields:
+
+- Tokens come from `usage`; on a stream the usage fields of the events are merged. Cache read is
+  `cache_read_input_tokens` plus `cached_input_tokens`; cache write is `cache_creation_input_tokens`;
+  total in is input plus cache read plus cache write.
+- Cost is dollars per million tokens, matched by the longest model-name prefix, cache read and the
+  5-minute cache write as their own columns, and long-prompt rates past a threshold where a model has
+  them. Fast, batch and regional multipliers are not applied. An owner prices file beside the limits file
+  overrides the built-in table; when the agent's own record has a cost, that wins. An unpriced model shows
+  tokens and the total reads "at least". Measurement off shows "not measured", never 0. No hit rate or
+  savings figure is computed.
+- The tap's packet is checked in phase 1 for what the old per-request row had: status, time to first byte,
+  total time, stop reason, event count, request and response bytes, and the timing split (TCP, TLS, send,
+  wait) and how many request parts were new. Any field the packet lacks is added to the packet, once.
+
+## Changes from the existing gateway
+
+The route keeps the existing gateway's behaviour except where a review required otherwise or where it is
+new. Each is a change, not an accident:
+
+| Change | Existing gateway | This route | Why |
+|---|---|---|---|
+| Guards, `never_share` and filters named as controls fail closed on every error, panic and timeout | rewrites failed open (the original bytes, after 250 ms plus 100 ms grace) | closed for controls; only declarative changes may fail open, if the owner keeps that split (question 4) | a control that fails open is no control (review) |
+| Compressed request bodies | never changed or guarded | refused, or decoded within size and ratio bounds before scanning | a guard must not read compressed bytes as plain |
+| Bodies over the scan cap | passed | held or refused when any guard or `never_share` is on | padding past the cap hid a secret |
+| Bad token or Host | 403 | 403 with no upstream connection (CONNECT and upgrade 501, bad framing 400, a send failure 502 with no retry header) | unchanged |
+| Path allow-list | other paths passed unchanged | only the provider's message paths; any other path 403 | a sandboxed caller must not use the route as a general proxy |
+| Per-run token and budget | one pane token | a token table, a budget (requests and tokens, 429), revocation at run end, a reservation at the start | sandbox requirement |
+| Sandbox login swap | the client's login passed | for a sandboxed caller the client's credential headers are stripped and the gateway sets the login | sandbox requirement |
+| Redirects | not specified | never followed | a login must not go to another host |
+| Paths | one route | `/model/<provider>/...` with the pipeline on; `/tap/<provider>/...` pipeline off, and closed once the route is on for a caller | no way around the guard |
+| Filters | process pool with fuel | one wazero instance per call, one per stream, never cached, a context deadline, capped instances and memory | RFC 0007 runtime |
+| Upstream connection | a full TLS handshake per request | a pooled transport (`Passthrough`) | speed |
+| Never-send list | its own list | the one `never_share` list, matched by repository association (the caller's repository and absolute paths in tool calls), not by content | one list (PR 1732) |
+| Per-request rows, limits and prices | its own copies | the tap's packet, cost and price table; the terminal app drops its copy once the route lands | one implementation |
+
+## Hardening requirements (review round, 2026-12-16)
+
+These are requirements of the design, each with a test in the phase that builds it.
+
+### Where approvals and limits live (never editable by the agent)
+
+Settings files are editable by any program running as the owner's user, including an agent. So:
+
+- Approvals of filter sets and module hashes, raised limits, a guard turned off and new reroute targets
+  are accepted only as a record signed with the owner's credential through the owner-only path, and
+  are kept in the gateway's own state, not in settings. A direct file edit can only tighten (a lower
+  limit, a guard turned on, a target removed); a loosening edit in a file is ignored and reported.
+- A fresh sign-in (step-up) is required for approving an acting filter, adding a target and any
+  loosening. The terminal app already asks for it for acting filters. Read-only filters need the owner's
+  approval but no step-up.
+- Any change of a module hash needs approval, read-only filters included. Filter logs and notices are
+  captured traffic: in memory, owner-only, never in synced function logs.
+- On a shared gateway, a run uses its own person's login and budget. Logins are per person, sealed, and
+  not in settings; a run without its person's login is refused. Budgets are per person as well as per run.
+  The tap ring and the dry run are owner or admin only; a person sees only their own runs.
+
+### Tokens
+
+- Not one static token per handler: a token table. A token is minted per run (or per pane), scoped to
+  that run and to the model route (a token for the MCP route is another token), carries its budget, and is
+  revoked when the run ends (a later request is refused). `egress.tokenOK` stays the constant-time
+  compare; the lookup is new and small.
+- A token goes in the key header, not in the path. Where a client can only use a base URL (a pane), the
+  path form is allowed and the path token is never written to a log, the ring or an error text.
+- Test: a revoked, another run's, another route's and a missing token are each refused (403, as the
+  existing gateway) with no upstream connection.
+
+### Credentials
+
+- `Passthrough` today strips only `Proxy-Authorization` (`src/egress/passthrough.go`), because a pane's
+  own login passes on purpose. For a sandboxed caller the route is a different mode: it strips
+  `Authorization`, `x-api-key`, `Cookie` and `Proxy-Authorization` from the client, then sets the login
+  from a named store held by the gateway. The login is never in logs, the tap, a filter's input or an
+  error (`src/internal/redact` is the one masker). RFC 0022's `Route` credential path is reused for the
+  swap, so one place sets an upstream credential. RFC 0061 (PR 1731) says `egress.Route` is not the
+  model path; it means the per-run, key-adding proxy is not the pane path, and this mode takes only its
+  swap. Test: a fake upstream sees the login and none of the client's four headers; a filter and a log
+  capture contain neither.
+- A filter's header edits are an allow-list: `anthropic-beta`, `anthropic-version`, and named
+  non-credential `x-` headers. `Authorization`, `x-api-key`, `Cookie` and `Proxy-Authorization` are denied
+  by name, and so is any header whose name contains `key`, `token`, `secret` or `auth`. Test: each denied
+  name in a modify verdict is refused.
+- Claude Code with a subscription sign-in is a pane mode: the client's own login passes to the fixed
+  upstream, and the profile and sign-in paths that program uses are outside the messages allow-list and
+  are not forwarded by the route. Whether the program works with that path list is checked in the phase 1
+  smoke test (SSE, tool use and an `anthropic-beta` header, through a real program on a scratch gateway).
+
+### Scanning is fail closed
+
+- The guard scans at most 4 MB and the route takes 64 MB. With any guard or `never_share` on, a body over
+  the scan cap is held or refused, never passed.
+- A request with `Content-Encoding` is refused, or decoded within size and ratio bounds before it is
+  scanned; compressed bytes are never scanned as if plain.
+- With any response filter named, the route sends `Accept-Encoding: identity` upstream (or decodes within
+  bounds); it never skips the filter.
+- A deadline or memory hit in a filter under a guard is a refusal, whatever the failure policy.
+- What the guard cannot stop: values in base64, hex, split or reversed; image and PDF blocks; relative
+  paths or a command with no path; a file copied out of a barred repository (association is by repository,
+  not by content). The guard prevents accidents, not a hostile agent; the sandbox's read policy is the
+  boundary.
+- A value counts as "seen" only when it went out unmasked under an allow or an explicit send; a hash per
+  caller is stored. A refused or masked value stays new.
+
+### Only the pipeline's paths
+
+- The sandbox listener mounts only `/model/`, with the pipeline forced on; `/tap/<provider>/` is never
+  served there.
+- On the tap listener, `/tap/` runs the same stages whenever any guard or limit applies to that caller,
+  and is closed for that caller once the route is on for it.
+
+### Budget and holds
+
+- Reserve at the start of a request (an estimate of the input plus `max_tokens`) and settle on usage.
+  Usage arrives at the end of a stream, so a stream cut early keeps its reservation. At most 4 concurrent
+  requests per token. Request counts reuse the gateway's rate limits (`protocol.limits`, RFC 0032); only
+  the token count is new, because that code has none.
+- At most 3 holds per caller in 10 minutes; past that a request is refused without asking. A hold with no
+  answer in 120 s is a refusal (403 `permission_error`), as is a stop.
+
+### Filter resources
+
+- The deadline is a context deadline (wazero `WithCloseOnContextDone`, `src/function/function.go`), not
+  instruction counting.
+- Concurrent filter instances are capped (request and head calls together at most 16, stream instances at
+  most 16) and so is their total memory (a ceiling in settings, default 1 GiB); 64 instances of 64 MiB
+  would be 4 GiB. A call over the cap follows the failure policy, never queued without bound.
+- A fallback retry after `response.head` follows the reroute rules: credentials dropped, guards run again,
+  approved targets only.
+- A hostile-filter test set runs in every phase that has filters: an infinite loop, a memory blow-up, a
+  patch outside `changes`, a credential header edit, an undeclared verdict, non-JSON output and many
+  instances at once. Each fails closed under `stop`, changes nothing under `pass`, and releases its memory.
+
+### The metric that decides it
+
+Time to first token against a direct call is the headline number of the benchmark plan, beside ns/op.
 
 ## Not decided here
 
@@ -361,26 +500,20 @@ per-request cost of a filter, separately.
 
 ## Open questions for the owner
 
-1. The decision says "the gateway's HTTP server". RFC 0045 keeps the tap on its own loopback listener so
-   a public front cannot forward it. This RFC serves the route there and on the sandbox listener, in the
-   gateway process, and not on the main API mux. Is that the intended reading, or should it also be a
+Settled by the review and now requirements above (not open): step-up for loosening and acting filters;
+approvals, limits and targets only through the owner-only path; settings owner-only in version 1; a hold
+with no answer is a refusal.
+
+1. The decision says "the gateway's HTTP server". RFC 0045 keeps the tap on its own loopback listener so a
+   public front cannot forward it. This RFC serves the route there and on the sandbox listener, in the
+   gateway process, not on the main API mux. Is that the intended reading, or should it also be a
    surface on the API mux behind the gateway's sign-in?
-2. Should `models.*` settings and filter approvals be owner-only on every gateway, or may an admin of a
-   shared gateway set limits for other people's panes?
+2. On a shared gateway, may an admin set limits for other people's panes?
 3. May the owner name literal secret values (not repositories) that must never be sent? RFC 0061 in PR
-   1732 forbids a second store; the options are a `never_send_values` field of the same `never_share`
-   setting, or detectors only.
-4. Does an acting filter or a raised limit need a fresh sign-in (step-up) on top of the owner's approval?
-5. Keep the old gateway's split (changes fail open, guards and filters fail closed), or make changes fail
-   closed too?
-6. When a limit hold gets no answer in 120 s: 403 (as the old gateway) or 429 with a retry header?
-
-## Numbers
-
-Checked 2026-12-16 against main (1acfbba6) and every open PR's changed files. RFC: main ends at 0059;
-PR 1728 takes 0060; PRs 1731 and 1732 both take 0061 (a clash for their authors); 0062 is reserved. This
-RFC is 0063. ADR: main ends at 0082 (api level); PR 1728 takes 0081, PR 1732 takes 0082 (a clash with
-main), PR 1731 takes 0083, 0084 is reserved. This ADR is 0085.
+   1732 forbids a second store; the options are a field of the same `never_share` setting, or detectors
+   only until that PR lands.
+4. Keep the existing split (declarative changes fail open; guards, `never_share` and filters fail
+   closed), or make declarative changes fail closed too?
 
 ## Proof plan
 
