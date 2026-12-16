@@ -62,6 +62,9 @@ type Ops struct {
 	Admit   func(context.Context, *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error)
 	Publish func(context.Context, *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error)
 	Finish  func(context.Context, *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error)
+	// Revoke signs the revoke entry of peer id into the network's log: what DeclineJoinRequest
+	// does to a waiting request, and what `ahto p2p revoke` does. It answers the entry's index.
+	Revoke func(ctx context.Context, network string, id peer.ID) (index int64, err error)
 	// Saved reads the saved settings again, for ListNetworks to list a network that is
 	// saved and not running. Unset, only the running networks are listed.
 	Saved func(context.Context) (Settings, error)

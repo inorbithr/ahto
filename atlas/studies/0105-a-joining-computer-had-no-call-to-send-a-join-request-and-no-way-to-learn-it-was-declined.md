@@ -68,3 +68,15 @@ Numbers on loopback (Apple M-series, 14 cores, `-benchtime=200x`): `BenchmarkAnn
 - Fix (test only, no product change): the admin's join handler in the test holds its answer back; the test checks the connection while the query is in flight (after `closeIdleConns` and the new join stream reached the admin), then releases the answer and checks the state. A mutant of `closeIdleConns` that closes every connection fails the new test 5 of 5, so it still guards the rule. New test: 50 runs `-race -count=50 GOMAXPROCS=2` pass, and 6 parallel processes x 50 plus the package run pass.
 - Not changed: the admin closes a pairing peer's other connections when a join exchange ends. A pairing peer is no member and gets no other service from the admin, so nothing live is cut; stated here so it is not mistaken for the cause.
 - Open PR #1678 (pairing.go keep/gone/register and pairslots_test.go) touches no file of this change; it does not alter `finish` timing at the end of the exchange, so it needs no rebase onto this.
+
+# Decline and re-announce (issue 1650, 2026-12-16)
+
+Read on main `06d29de5`. Two gaps a desktop client found: the admin could only admit (declining meant `ahto p2p revoke` by hand), and a joiner that restarted lost its record and was refused `join_rate_limited` for 10 s when it announced the same request again.
+
+Found: `answerJoinQuery` (`src/p2p/join.go`) already reads a revoked peer as declined, and `signEntry` (`cli/p2p_members.go`) is the one implementation of admit and revoke, so a decline is a revoke through the existing code plus dropping the request. The limit sits in `joinExchange` before the invite is opened.
+
+Decided and built: `DeclineJoinRequest` (proto, `src/p2p/joinservice.go`) calls the new `Ops.Revoke`, which the gateway fills with `signEntry` (`cli/p2p_invite.go`). The announce limit is kept for every peer without a waiting request under the same name (a map read, before any signature check); a peer with one passes the limit, and the invite id must also match once the invite is opened. The new exchange replaces the waiting request through `pairing.add`, so the admin lists one request and both sides show the new compare code. The issue asked for the same code: that is not possible without keeping the joiner's nonce, so the request is replaced instead. Flood limits for new requests and the failed-check buckets are unchanged.
+
+Tests: `src/p2p/joindecline_test.go` (decline end to end to the joiner reading declined, typed refusals, re-announce replaces the request, another name or invite stays limited); `TestJoinPeerRate` now uses another name for its second announce.
+
+Not proven live; not built: the optional file that keeps the joiner's record across a restart.

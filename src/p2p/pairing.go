@@ -50,7 +50,11 @@ const (
 	ReasonJoinFrameRefused = "join_message_refused"
 	// ReasonAlreadyMember, ReasonNetworkNotRunning and ReasonAdminUnreachable are the joiner's own
 	// refusals of AnnounceJoin: its log names it, its node is not started, no admin answered.
-	ReasonAlreadyMember     = "already_member"
+	ReasonAlreadyMember = "already_member"
+	// ReasonJoinRequestUnknown: DeclineJoinRequest of a peer with no waiting request (NOT_FOUND).
+	ReasonJoinRequestUnknown = "join_request_unknown"
+	// ReasonNotAdmin: DeclineJoinRequest on a node without the network's CA key (FAILED_PRECONDITION).
+	ReasonNotAdmin          = "not_admin"
 	ReasonNetworkNotRunning = "network_not_running"
 	ReasonAdminUnreachable  = "admin_unreachable"
 	errPairingRefusedString = "p2p: pairing peers may open join and identify only"
@@ -480,6 +484,13 @@ func (p *pairing) pending(peerID, invite string) (JoinRequest, bool) {
 		}
 	}
 	return JoinRequest{}, false
+}
+
+// waiting reports whether peer has an unexpired request under this name (and under invite,
+// when invite is not empty).
+func (p *pairing) waiting(id peer.ID, invite, name string) bool {
+	r, ok := p.pending(id.String(), invite)
+	return ok && r.Name == name
 }
 
 // drop removes the peer's request under the invite and wakes the watchers: it is admitted, and
