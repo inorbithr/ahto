@@ -1050,7 +1050,7 @@ separate, signed request, never as a frame of that stream.
 | Switch | Where | Default | Effect when off |
 | --- | --- | --- | --- |
 | `p2p.phone.requests` | the gateway (needs `p2p.phone.enabled`; startup refuses it otherwise, like `phone.agents`) | off | a `PhoneRequest` is answered `refused: gateway_off` and never forwarded; `PhoneOffers` is empty |
-| the terminal app's own "phone may start work" switch (with a per-kind choice: workflow, new agent, send text) | the terminal app | off | the app answers `refused: switched_off`; its `PhoneOffers` lists no kind as on |
+| the terminal app's own "phone may start work" switch (with a per-kind choice: workflow, new agent, text to an agent, text typed into a terminal; typing into a terminal is remote command running, so it has its own switch and can stay off while text to agents is on) | the terminal app | off | the app answers `refused: switched_off`; its `PhoneOffers` lists no kind as on |
 
 The Mac's switch is the one that counts: the gateway's is a second lock, and it cannot turn a
 Mac's off switch on. Turning either off ends the offers at once (an empty `PhoneOffers`); a request
@@ -1093,7 +1093,8 @@ message PhoneOffers {
   repeated PhoneOffer projects = 3;
   bool start_workflow = 4;             // which kinds the terminal app has switched on
   bool new_agent = 5;
-  bool send_text = 6;
+  bool send_text_agent = 6;            // SEND_TEXT to an agent (a line delivered at its idle wait)
+  bool send_text_terminal = 7;         // SEND_TEXT typed into a terminal: remote command running, its own switch
 }
 ```
 
@@ -1227,7 +1228,7 @@ the shell does not run it as keystrokes with an Enter inside), and Enter is pres
 | `busy` | gateway | the app-bound queue is full |
 | `bad_signature`, `unknown_device` | app | the signature fails, or the key is not pinned or was revoked |
 | `replay` | app | the nonce was used |
-| `switched_off` | app | the Mac's switch, or that kind's switch, is off |
+| `switched_off` | app | the Mac's switch, or that kind's switch, is off (for `send_text`, the agent or the terminal switch, by the target) |
 | `not_offered` | app | the workflow, tool or project id is not in the current offers |
 | `no_such_target` | app | the terminal or agent is gone or is not shared |
 | `mac_locked` | app | the Mac is locked or asleep: nothing is typed into a locked Mac |
@@ -1368,6 +1369,10 @@ Pending the owner's answers at the top. Nothing is built.
   refusals, threats, steps. Amends "never send input" here and in docs/p2p.md. Issue #1711.
   Design only; nothing built. No ADR is reversed (grep of atlas/adr for send-input and phone rules
   found none; the rule lived in this RFC and docs/p2p.md).
+- 2026-12-16: phone requests: `PhoneOffers` splits the text switch into `send_text_agent` and
+  `send_text_terminal` (the terminal app's lead and the mobile lead agreed): typing into a shell is
+  remote command running and stays off on its own. One `SEND_TEXT` kind; the target picks the switch.
+  A line to a busy agent waits for its idle wait, so there is no `not_idle` refusal.
 
 ## Term review, 2026-12-12
 
