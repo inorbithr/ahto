@@ -1032,7 +1032,7 @@ wait for Term.
    (caller, `install_id`), each publisher with its own tables, and a test that one never
    overwrites the other.
 
-## The phone may start work on the Mac (decided 2026-12-16, issue #1711, not built)
+## The phone may start work on the Mac (decided 2026-12-16, issue #1711; the gateway side is built, the app and the phone are not)
 
 **What changed.** Until now the phone answered what waited for it and could open and close a
 view of a shared terminal; it never started anything and never sent input. On 2026-12-16 the
@@ -1193,8 +1193,9 @@ relays and the app decides, because only the app holds the pinned key.
 | `p2p.phone.requests` on | yes: else `gateway_off` | n/a |
 | the sender is a paired phone (the peer is on the app's `paired_peers` list, stream authenticated) | yes | yes (the key is pinned to that peer id) |
 | frame size (`text` at most 1 KiB, the whole request at most 4 KiB), one line | size only: `too_large` | line and rules below |
-| `expires_at` not past and at most 60 s ahead of the gateway's clock | yes: `expired` or `bad_request` | yes, against the Mac's clock (2 minutes of skew, as for answers) |
-| a coarse flood limit per peer (the answer bucket: 10 per second, burst 20) | yes: `rate_limited` | n/a |
+| `expires_at` not more than 2 minutes past and at most 60 s plus 2 minutes ahead of the gateway's clock (the same 2 minutes of skew the app accepts) | yes: `expired` or `bad_request` | yes, against the Mac's clock (2 minutes of skew, as for answers) |
+| a coarse flood limit per peer, over all its streams (the answer bucket: 10 per second, burst 20), and at most 8 requests open at the app per phone (`busy`) | yes: `rate_limited`, `busy` | n/a |
+| a repeat of a request id | yes, on the unsigned `id` only: the stored result is returned and the app is not told twice. The gateway cannot tell a replay from a retry, and an `id` is only as good as the phone's word | yes: the replay defence rests here (`id` equal to the signed `nonce`, `expires_at` against the Mac's own clock, and a nonce store kept at least the lookahead plus skew) |
 | signature, low `s`, domain, `aud`/`net`/`node`, `device_id`, copies equal the signed bytes, `text_sha256` equals the hash of `text` | no | yes: `bad_signature`, `unknown_device` |
 | nonce single use (kept in the pin file, see "Nonce retention" below); once the signature has verified, the nonce is recorded as used here, before every check below | no | yes: `replay` |
 | the kind is switched on, the id is in the offers | no | yes: `switched_off`, `not_offered` |
@@ -1315,7 +1316,7 @@ a terminal at once.
 | `gateway_off` | gateway | `p2p.phone.requests` is off |
 | `not_paired` | gateway | the sender is not on the paired list |
 | `too_large` | gateway | the frame or `text` is over the limit |
-| `bad_request` | gateway or app | malformed, an unknown kind, an `expires_at` more than 60 s ahead, copies (or `id` and `nonce`) that disagree with `signed`, a missing or unknown `target_kind`, or `submit` true on an agent target |
+| `bad_request` | gateway or app | malformed, an unknown kind, an `expires_at` more than 60 s (plus the 2 minutes of skew, at the gateway) ahead, copies (or `id` and `nonce`) that disagree with `signed`, a missing or unknown `target_kind`, or `submit` true on an agent target |
 | `expired` | gateway or app (status `EXPIRED`) | `expires_at` is past |
 | `rate_limited` | gateway (flood) or app (the per-device, per-kind and queued caps; also covers `QUEUED`) | too many |
 | `not_idle` | app | `send_text` to an agent that stayed busy for 5 minutes after `QUEUED` (the line is dropped), or to a terminal whose input line is not known to be empty (no prompt marks, or text already on the line; terminals never queue) |
@@ -1467,6 +1468,26 @@ Pending the owner's answers at the top. Nothing is built.
   `src/p2p/phonelink.go`. Read on origin/main head 324eadb6: the gateway never parsed the signed JSON (it relays
   it and the terminal app verifies), so Term must call the text check; no Go signer or verifier
   changed.
+- 2026-12-15: a phone stand-in for live checks (PRD 0013, ADR 0008). Found: only a libp2p peer
+  calling `p2p.DialPhone` could send `TerminalOpen`/`TerminalClose` (the app's TerminalRequested and
+  TerminalReleased) or change the peer's language, so Term's live test faked that end. Decided: one
+  hidden command in the one binary, `ahto p2p phone-dial` (`cli/p2p_phonedial.go`), on the existing
+  client (`DialPhone`, `DialPhoneOpts{Language}`, `OpenTerminal`, `CloseTerminal`, `Recv`) and the
+  keys of `cli/p2p.go` (`--new-key` writes the key at 0600 and prints the peer id, to admit and pair
+  it first). It runs a dial-out-only client node on `--key`, prints one JSON line per received frame
+  (kind, terminal id, request id, seq, byte count, end; never the data), closes the views it opened
+  after `--for`, and exits non-zero when the gateway does not open the stream. It needs no new
+  setting, listens on nothing and does not redial (a run is shorter than the 9 minute circuit).
+  `PhoneSession` has no push-token sender on main, so the command has none either.
+  Tests: `TestP2PPhoneDial` (language on the app's watch stream, TerminalRequested, snapshot line
+  with its byte count, TerminalReleased) and `TestP2PPhoneDialNotPaired`, both in `cli`.
+  Live run, 2026-12-15: the terminal app's live test ran against a scratch gateway (main
+  d8eff036, phone, agents and terminals on, a CA network on loopback) with this command as the
+  phone. Agents, status, items, shares and frames were accepted; the snapshot (seq 0, 36 B) and
+  seq 1 to 3 arrived; TerminalReleased stopped the view; the app's labels switched to Croatian on
+  the PhonePeerChanged carrying `hr`; the command exited 0. Found on the way: a Personal network
+  (no CA) has no membership log, so a phone cannot be admitted to one; the live check needs a CA
+  network. A share's end time is checked against the gateway's clock.
 - 2026-12-16: the owner decided the paired phone may start work on the Mac (four buttons: start a
   workflow, new agent tab, ask to type, tell the agent to run it), behind Face ID and two switches
   off by default. New section "The phone may start work on the Mac": `PhoneRequest` (17),
@@ -1559,3 +1580,33 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
 - 2026-12-14: step 10 built (PR `feat/phone-push`): the generic push above. The sender is the standard
   library only (crypto/ecdsa, net/http over HTTP/2, a minimal JWT). Tests use an in-process HTTP/2 TLS
   server in place of APNs and a key made in memory.
+- 2026-12-16: step 2 of "The phone may start work on the Mac" built (issue #1711, branch
+  `feat/phone-requests-1711`), the gateway side only, off by default (`p2p.phone.requests`, refused at
+  startup without `p2p.phone.enabled`). `PhoneRequest` 17, `PhoneRequestResult` 18, `PhoneOffers` 19
+  as in the section; `PhoneRequestKind` and `PhoneRequestStatus` enums, `PhoneOffer`. Differences from
+  the text, forced by the code: (a) the app-bound event is `WatchLinkResponse.request_received`
+  (field 7) and it reuses the `AnswerReceived` message (the phone's own `PhoneRequest` bytes in
+  `answer_frame`, the request id in `answer_id`), one event builder for both; (b) the app answers
+  through a new `ResolvePhoneRequest` rpc (the answer's `ResolveAnswer` has two states, a request has
+  four and a second result) and publishes through `PublishOffers`; (c) the gateway's expiry check
+  (`expired`; `bad_request` for an `expires_at` over 60 s ahead or none) reads the signed
+  `expires_at` out of the signed bytes with a key search and a digit read, not a parse (a request
+  has no unsigned copy of it; the app still verifies it and checks it against the Mac's clock), a
+  gateway result is kept for 11 minutes (the answer's life, longer than the 5 minutes a line may be
+  queued) and not to `expires_at` plus 60 s, and the flood limit is one bucket per phone over all
+  its streams (a fixed hashed table on the hub, `reqRate`; a phone already holds at most two
+  streams) and at most 8 requests open at the app per phone, so one phone cannot fill the 64 slots; (d)
+  `PhoneOffers` is empty while the switch is off because `PublishOffers` then relays an empty value
+  whatever it is given. Duplicates found and folded: `VerifyPhoneAnswer`'s body is now
+  `verifyPhoneSigned(domain, ...)` shared with `VerifyPhoneRequest`; the answer's two-field scan is
+  `scanFields`, shared with the request; the answer's event builder carries both; the test helper
+  `noEvent` already existed (phoneterminals_test.go) and is reused. There was no canonical-JSON
+  builder for answers to reuse (the answer's signed bytes are written by the phone and by hand in
+  tests), so `PhoneRequestSigned.Bytes` is the first one. Both fixtures verify byte for byte
+  (`TestPhoneRequestFixtures`). Not built: the terminal app's checks, the offers it publishes and the
+  phone's buttons (steps 3 and 4).
+- 2026-12-16, review folds on the gateway step: the expiry pre-filter allows the same 2 minutes of
+  clock skew as the app on both bounds (`phoneClockSkew`; past by more than 2 minutes is `expired`,
+  ahead by more than 60 s plus 2 minutes is `bad_request`), so a phone with a clock 90 s off is no
+  longer refused for what the app accepts. A request the sweep drops after the result's life (11
+  minutes) is answered with `EXPIRED` and the reason `timeout` instead of silence.

@@ -45,6 +45,16 @@ class PhoneLinkServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusResponse.FromString,
                 _registered_method=True)
+        self.PublishOffers = channel.unary_unary(
+                '/ahto.p2p.v1.PhoneLinkService/PublishOffers',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishOffersRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishOffersResponse.FromString,
+                _registered_method=True)
+        self.ResolvePhoneRequest = channel.unary_unary(
+                '/ahto.p2p.v1.PhoneLinkService/ResolvePhoneRequest',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ResolvePhoneRequestRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ResolvePhoneRequestResponse.FromString,
+                _registered_method=True)
         self.PublishShares = channel.unary_unary(
                 '/ahto.p2p.v1.PhoneLinkService/PublishShares',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishSharesRequest.SerializeToString,
@@ -137,6 +147,35 @@ class PhoneLinkServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PublishOffers(self, request, context):
+        """Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+        Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+        p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+        whatever was given. The value lives until the next call or the end of the publisher's
+        WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+        label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+        without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ResolvePhoneRequest(self, request, context):
+        """Tells the phone what the app did with a request it was handed (a RequestReceived event of
+        WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+        The gateway keeps the last result, so a phone that sends the same request again gets it and the
+        app is not told twice; QUEUED keeps the request open for its second result. A result for a
+        request that is not open is dropped and counted. The result is information for the phone only:
+        the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+        same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+        unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+        expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+        Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def PublishShares(self, request, context):
         """Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
         and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
@@ -204,6 +243,16 @@ def add_PhoneLinkServiceServicer_to_server(servicer, server):
                     servicer.PublishStatus,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusResponse.SerializeToString,
+            ),
+            'PublishOffers': grpc.unary_unary_rpc_method_handler(
+                    servicer.PublishOffers,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishOffersRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishOffersResponse.SerializeToString,
+            ),
+            'ResolvePhoneRequest': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResolvePhoneRequest,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ResolvePhoneRequestRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ResolvePhoneRequestResponse.SerializeToString,
             ),
             'PublishShares': grpc.unary_unary_rpc_method_handler(
                     servicer.PublishShares,
@@ -384,6 +433,60 @@ class PhoneLinkService:
             '/ahto.p2p.v1.PhoneLinkService/PublishStatus',
             ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishStatusResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PublishOffers(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.PhoneLinkService/PublishOffers',
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishOffersRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.PublishOffersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ResolvePhoneRequest(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.PhoneLinkService/ResolvePhoneRequest',
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ResolvePhoneRequestRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_phonelink__pb2.ResolvePhoneRequestResponse.FromString,
             options,
             channel_credentials,
             insecure,

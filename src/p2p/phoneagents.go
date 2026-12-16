@@ -131,6 +131,7 @@ func (h *PhoneHub) set(p *published, frame []byte, held bool) {
 func (h *PhoneHub) clearPublished() {
 	h.set(&h.agents, emptyAgentsFrame, false)
 	h.set(&h.state, emptyStatusFrame, false)
+	h.set(&h.offers, emptyOffersFrame, false)
 	h.clearShares()
 }
 
