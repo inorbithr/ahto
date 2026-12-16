@@ -19,6 +19,8 @@ A local agent run started the CLI with the gateway's uid, so the program could r
 3. The image gets two extra targets, `claude-release` and `claude-source`, with the vendor program pinned by version and SHA-256 and its self-update off. The default and `release` targets are unchanged.
 4. Folding the switch into a smaller helper, and closing the loopback route to the gateway API, are open for the owner (Study 0065, options 1 and 2); nothing of them is in this change.
 
+The binary that holds the capabilities is `root:ahto 0750` and the agent user is outside group ahto, so the agent cannot start it; `/data` is 0711. A test reads the Dockerfile for both (`src/agent/image_test.go`).
+
 ## Alternatives rejected
 
 - bubblewrap around the program: needs user namespaces, refused by the default container profile.

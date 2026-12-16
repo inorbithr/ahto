@@ -59,7 +59,7 @@ LABEL org.opencontainers.image.title="ahto" \
 RUN apk add --no-cache git ca-certificates tini=0.19.0-r3 \
 	&& addgroup -S -g 10001 ahto \
 	&& adduser -S -u 10001 -G ahto -h /data -s /sbin/nologin ahto \
-	&& install -d -o ahto -g ahto /data
+	&& install -d -o ahto -g ahto -m 0711 /data
 # The stages below add the binary, the only thing that differs between the targets.
 # Everything ahto writes (the lake, settings, keys) is under /data, one volume. The gateway
 # listens on all addresses of the container; the network it is published to decides who
@@ -121,7 +121,7 @@ RUN set -eu; \
 	echo "${sum}  /claude" | sha256sum -c -; \
 	chmod 0755 /claude
 
-# The agent user: the claude program runs as it, never as ahto (agents.run_as, RFC 0016).
+# The agent user: the claude program runs as it, never as ahto (agents.run_as, RFC 0028).
 # ahto owns the node key, the write token and the sessions in /data; this user cannot read
 # them, and its home, /data/agent, on the same volume, holds the sign-in. The image makes the
 # home here, as root, owned by agent, 0700 (a new volume copies it); the gateway never makes,
@@ -143,26 +143,31 @@ COPY --from=claude-dl /claude /usr/local/bin/claude
 ENV AHTO_AGENTS_RUN_AS=agent
 
 # The ahto binary carries the capabilities, set in a stage of its own so the binary is not
-# copied into a second layer (BuildKit keeps the file capability through COPY --from).
+# copied into a second layer (BuildKit keeps the file capability through COPY --from). It is
+# root:ahto 0750: the agent user is outside the group ahto, so it cannot start the binary and
+# never holds the capabilities. Ownership and mode are set before setcap (a chown drops file
+# capabilities) and given again, with the same flags, in the final COPY.
 FROM base AS claude-cap-release
 ARG TARGETARCH
 USER root
 RUN apk add --no-cache libcap-setcap
 COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
-RUN setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
+RUN chown root:ahto /usr/local/bin/ahto && chmod 0750 /usr/local/bin/ahto \
+	&& setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
 
 FROM base AS claude-cap-source
 USER root
 RUN apk add --no-cache libcap-setcap
 COPY --from=build /src/dist/ahto /usr/local/bin/ahto
-RUN setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
+RUN chown root:ahto /usr/local/bin/ahto && chmod 0750 /usr/local/bin/ahto \
+	&& setcap cap_setuid,cap_setgid,cap_chown+ep /usr/local/bin/ahto
 
 FROM claude-agent AS claude-release
-COPY --from=claude-cap-release /usr/local/bin/ahto /usr/local/bin/ahto
+COPY --from=claude-cap-release --chown=root:ahto --chmod=0750 /usr/local/bin/ahto /usr/local/bin/ahto
 USER ahto
 
 FROM claude-agent AS claude-source
-COPY --from=claude-cap-source /usr/local/bin/ahto /usr/local/bin/ahto
+COPY --from=claude-cap-source --chown=root:ahto --chmod=0750 /usr/local/bin/ahto /usr/local/bin/ahto
 USER ahto
 
 # Target source, the default and the last stage: the binary built above.
