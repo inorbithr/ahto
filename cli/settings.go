@@ -85,6 +85,9 @@ type Settings struct {
 	// package p2p and atlas/rfc/0008.
 	P2P p2p.Settings `yaml:"p2p"`
 
+	// Identity is the command line's own sign-in as the owner; see ownerKey and ADR 0087.
+	Identity IdentitySettings `yaml:"identity"`
+
 	// Agents are the coding agents the gateway runs for loopback clients; see package
 	// agent and atlas/rfc/0016. A key comes from the environment, for example
 	// AHTO_AGENTS_DEEPSEEK_API_KEY, or AHTO_AGENTS_MY_LLM_API_KEY for agents.custom.my-llm.
@@ -344,10 +347,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		},
 	}
 	if m != nil {
+		opts.NodeCredential = func() string { return hex.EncodeToString(m.owner) }
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
-		if !cfg.Protocol.AllowRemote {
-			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
-		}
+		m.svc.Owner, m.svc.Remote = m.owner, cfg.Protocol.AllowRemote // a gateway open to remote callers mints no one-time code
 		m.svc.Builtin = fns.IsBuiltin
 		m.svc.AnyRepoKey = src.AnyRepoKey
 		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to

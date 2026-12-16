@@ -174,6 +174,57 @@ revoked.** It signs in as the owner and carries every grant the owner has, with 
 back, revoke the credential as an admin: `POST /v1/identity/revoke` with the credential's id (the key
 id in hex; `GET /v1/identity/credentials` lists them), which signs out its sessions and stops it
 signing in.
+### Locked out of the CLI
+
+Every `ahto` command that talks to a gateway on this machine (`ahto ui`, `ahto p2p status`,
+`ahto identity add-key`, the agent and MCP header commands) signs in as the owner with this node's
+key, as a credential in the membership log. If that credential is revoked, each of them is refused
+with "the signature does not sign this challenge with a live credential". A revoked key can never be
+bound again, so the node key cannot come back; the way in is another key.
+
+Since this fix the gateway refuses to revoke its own node key (`Revoke` answers FAILED_PRECONDITION,
+reason `own_node_key`; revoke the person or rotate the node instead), and `GetInfo` names it in
+`node_credential_id` so a client can mark it "this gateway's key". A node whose key was revoked
+earlier, or by a gateway from before the guard, is recovered like this:
+
+1. **Read the cause.** When the node's log is on this machine, the refusal says it: "this node's key
+   was revoked at entry N on <time>; set identity.owner_key_file to another bound key". Only the
+   command line says it; the gateway's own refusal is one text for every cause.
+2. **Make a key and print its proof**, on the machine of the gateway:
+
+   ```
+   ahto identity add-key --new-key ~/.config/ahto/owner.key
+   ```
+
+   It makes an Ed25519 key file (mode 0600, the node key's format; an existing file is reused) and
+   prints one block. The private key is never printed. The block is `name: value` lines, every value
+   lowercase hex except `expires`, `owner_key_file` and the last line (a hint):
+
+   ```
+   credential_id: <66 hex: the type byte 01, then the 32-byte public key>
+   nonce: <64 hex>
+   signature: <128 hex: Ed25519 over SHA-256(PossessionText), 64 bytes>
+   network_fingerprint: <hex>
+   expires: <RFC 3339, five minutes from now>
+   owner_key_file: <absolute path>
+   ```
+
+   `signature` is the possession proof of RFC 0014: Ed25519 over `SHA-256("ahto-poc" || fingerprint
+   bytes || nonce || credential_id)` (`identity.PossessionText`). The nonce comes from
+   `CreateSignInChallenge`, lives five minutes and works once. Run the command again for a fresh one.
+3. **Bind it with an admin client that is still signed in** (the terminal app with its own device
+   key, or any admin credential). The client signs in again so the sign-in is under five minutes
+   old, then calls `AddCredential` (`POST /v1/identity/credentials`) with exactly those three
+   values: `nonce`, and `credential.device_key` with `key_type` = 1 (Ed25519), `public_key` =
+   `credential_id` without its first byte, and `signature` (bytes are base64 in JSON). The new key is
+   a credential of the person that client signed in as, with their grants.
+4. **Tell the command line to use it.** Set `identity.owner_key_file` (`AHTO_IDENTITY_OWNER_KEY_FILE`)
+   to the file. `ahto ui`, `p2p status`, `identity add-key` and the rest sign in with it from then on;
+   empty, the node key signs in.
+
+If no admin credential is left at all, the network is recovered by its guardians (see Recovery).
+Keep the key file as private as the node key: it signs in as the owner.
+
 ## Bring someone in
 
 An admin creates an invite; the person accepts it with their own device key or a passkey and
