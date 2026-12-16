@@ -68,7 +68,7 @@ type Settings struct {
 	// NeverShare are repository identity-key globs (host/path) that no share glob, scoped
 	// grant, dispatch list, bundle publish or peer fetch may let out of this node, kept apart
 	// from the membership log because it describes this node's own data (atlas/rfc/0062). The
-	// owner on this machine still reads them. Empty by default; a change needs a restart.
+	// owner on this machine still reads them. Empty by default; a change is taken on a reload (SIGHUP) and is checked by Validate first.
 	NeverShare []string `yaml:"never_share"`
 
 	// Protocol is the gateway.
@@ -331,12 +331,13 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
 		m.svc.Builtin = fns.IsBuiltin
+		m.svc.AnyRepoKey = src.AnyRepoKey
 		m.svc.Resolve = opts.ResolveRepo                      // a scoped role holds for the repository a call resolves to
 		m.svc.Shares, m.svc.Network = net.Shares(), m.network // a member reads what the share list gives its network
 		m.svc.TaskRepo = ts.RepositoryOf                      // and a scoped tasks.write for the tasks of the repositories its glob matches
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
-		opts.NamesVisible = m.svc.MayListRepositories
+		opts.NamesVisible, opts.Redact = m.svc.MayListRepositories, m.svc.Redact
 	}
 	opts.Local = local
 	// Only `ahto serve` keeps the request record in a file (it holds the file lock, as for

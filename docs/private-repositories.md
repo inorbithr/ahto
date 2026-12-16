@@ -78,9 +78,18 @@ never_share:
 ```
 
 - No `share` glob, scoped grant, remote admin, `agents.dispatch.repos` entry or bundle publish
-  reaches a listed repository, and a remote call that names one or lists across repositories gets
-  `PERMISSION_DENIED`. A share or dispatch entry that names a listed repository outright stops the
-  node starting; a wildcard entry is allowed and leaves the listed repositories out.
+  reaches a listed repository. A remote call that names one gets `PERMISSION_DENIED`. A call that
+  lists or searches across repositories (`ListRepositories`, `WatchSnapshots`, `Search`, task and
+  activity lists) is still served, with the listed repositories taken out of the answer. A node
+  that restarts or reloads with a bad entry keeps the list it had. A share or dispatch entry that
+  names a listed repository outright stops the node starting; a wildcard entry is allowed and
+  leaves the listed repositories out.
+- **Refused, not filtered.** Free SQL (`RunQuery`, `StreamQuery`) cannot be narrowed to some
+  repositories, and a read with an empty repository that returns counts or authors (such as
+  `ListAuthors`) has no rows to filter. A remote caller is refused these while the lake holds a
+  listed repository (removed ones count until a gc), and served them as before when it holds none.
+  Totals that a call summed over every repository, such as `total_size` of `ListRepositories`, are
+  not recomputed.
 - You, on this machine, read them as before.
 - Put the entry in before you crawl the repository; data already published is not recalled.
   See [RFC 0062](../atlas/rfc/0062-a-never-share-list-keeps-private-repositories-off-every-way-out.md).

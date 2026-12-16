@@ -3,6 +3,7 @@ package p2p
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -92,16 +93,28 @@ func (s *Shares) Set(networks []Network) {
 }
 
 // SetNever replaces the never_share list: globs over repository identity keys that no share,
-// grant, dispatch list or bundle may let out of this node (RFC 0062). An entry repoglob does
-// not accept is dropped (Settings.Validate refuses it first). It is swapped whole, like Set.
-func (s *Shares) SetNever(globs []string) {
-	kept := make([]string, 0, len(globs))
-	for _, g := range globs {
-		if repoglob.Valid(g) {
-			kept = append(kept, g)
+// grant, dispatch list or bundle may let out of this node (RFC 0062). It is swapped whole, like
+// Set. An entry repoglob does not accept refuses the whole list and leaves the one in force
+// untouched, so a bad edit never drops a bar (Settings.Validate refuses it first, at start and
+// on every reload).
+func (s *Shares) SetNever(globs []string) error {
+	if err := errors.Join(badNeverGlobs(globs)...); err != nil {
+		return err
+	}
+	kept := slices.Clone(globs)
+	s.never.Store(&kept)
+	return nil
+}
+
+// badNeverGlobs is one error for each never_share entry that is not a repository glob, the one
+// check SetNever and CheckNeverShare share.
+func badNeverGlobs(globs []string) (errs []error) {
+	for i, g := range globs {
+		if !repoglob.Valid(g) {
+			errs = append(errs, fmt.Errorf("never_share[%d]: %q is not a repository glob such as github.com/acme/*", i, g))
 		}
 	}
-	s.never.Store(&kept)
+	return errs
 }
 
 // Barring reports whether any repository is barred, so a caller can skip work that only
@@ -132,12 +145,7 @@ func CheckNeverShare(never []string, networks []Network, dispatchRepos []string)
 	if len(never) == 0 {
 		return nil
 	}
-	var errs []error
-	for i, g := range never {
-		if !repoglob.Valid(g) {
-			errs = append(errs, fmt.Errorf("never_share[%d]: %q is not a repository glob such as github.com/acme/*", i, g))
-		}
-	}
+	errs := badNeverGlobs(never)
 	named := func(where, entry string) {
 		if !strings.ContainsAny(entry, `*?[\`) && repoglob.Any(never, entry) {
 			errs = append(errs, fmt.Errorf("%s: %q is on never_share; take it off one of the two lists", where, entry))

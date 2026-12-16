@@ -859,6 +859,22 @@ func (s *Server) ResolveRepo(name string) (id, key string, ok bool) {
 	return row.RepoID, row.IdentityKey, true
 }
 
+// AnyRepoKey says whether some repository of the catalog, removed ones included (their rows stay
+// until a gc), has an identity key that match accepts. It allocates nothing.
+func (s *Server) AnyRepoKey(match func(key string) bool) bool {
+	st, done, err := s.acquire(context.Background())
+	if err != nil {
+		return true // closed: the lake cannot be read, so it may hold one
+	}
+	defer done()
+	for _, r := range st.catalog.Repos() {
+		if match(r.IdentityKey) {
+			return true
+		}
+	}
+	return false
+}
+
 // repo is the repository a request names, or the only one when name is empty.
 func (st *state) repo(name string) (*query.Repo, error) {
 	row, err := st.catalog.Select(name, "repo")

@@ -284,7 +284,9 @@ func refuseBarred(ctx context.Context, l *lake.Lake) error {
 		return nil
 	}
 	never := p2p.NewShares(nil)
-	never.SetNever(cfg.NeverShare)
+	if err := never.SetNever(cfg.NeverShare); err != nil {
+		return err
+	}
 	c, err := crawl.LoadCatalog(l)
 	if err != nil {
 		return err

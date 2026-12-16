@@ -1024,7 +1024,9 @@ func TestNeverShareHoldsForEveryRole(t *testing.T) {
 			t.Fatalf("setup: %s reads the repository with no list: %v", name, got)
 		}
 	}
-	f.svc.Shares.SetNever([]string{"github.com/other/*"})
+	if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]*protocol.Caller{"member": member, "admin": admin, "scoped": scoped} {
 		if got := read(c, secret); got != codes.PermissionDenied {
 			t.Errorf("%s reads a never_share repository: %v", name, got)
@@ -1037,16 +1039,9 @@ func TestNeverShareHoldsForEveryRole(t *testing.T) {
 	if got := read(admin, "other/secret"); got != codes.PermissionDenied {
 		t.Errorf("admin, by a short name: %v", got)
 	}
-	// A call that spans repositories is refused to a remote admin while the list is set.
-	if _, err := f.svc.Authorize(admin, rpc("ListRepositories"), &sourcev1.ListRepositoriesRequest{}); status.Code(err) != codes.PermissionDenied {
-		t.Errorf("admin, list repositories: %v", err)
-	}
 	// The owner on this machine still reads it.
 	if got := read(owner, secret); got != codes.OK {
 		t.Errorf("owner on loopback: %v", got)
-	}
-	if _, err := f.svc.Authorize(owner, rpc("ListRepositories"), &sourcev1.ListRepositoriesRequest{}); err != nil {
-		t.Errorf("owner on loopback, list repositories: %v", err)
 	}
 	// A public visitor is held to the list too.
 	f.svc.Public = true
@@ -1062,5 +1057,144 @@ func TestNeverShareHoldsForEveryRole(t *testing.T) {
 	}
 	if got := pub("github.com/acme/x"); got != codes.OK {
 		t.Errorf("public visitor, repository off the list: %v", got)
+	}
+}
+
+// neverFixture is a gateway whose lake holds the test catalog and bars github.com/other/*.
+func neverFixture(t *testing.T) (f *fixture, rpc func(string) *transcode.Rpc, admin, owner, visitor *protocol.Caller) {
+	t.Helper()
+	f = newFixture(t)
+	cat := scopeCatalog()
+	f.svc.Resolve = cat.resolve
+	f.svc.AnyRepoKey = func(match func(string) bool) bool {
+		for _, r := range cat.c.Repos() {
+			if match(r.IdentityKey) {
+				return true
+			}
+		}
+		return false
+	}
+	f.svc.Network = "acme"
+	f.svc.Shares = p2p.NewShares(nil)
+	if err := f.svc.Shares.SetNever([]string{"github.com/other/*"}); err != nil {
+		t.Fatal(err)
+	}
+	src := sourcev1.File_ahto_source_v1_source_proto.Services().ByName("SourceService").Methods()
+	rpc = func(name string) *transcode.Rpc {
+		r := rpcOf(t, "source", src.ByName(protoreflect.Name(name)))
+		r.Bindings = []transcode.Binding{{Verb: http.MethodGet}}
+		return r
+	}
+	x := *caller(t, f.session(t, f.person(t, "p2", RoleAdmin, "")))
+	x.Loopback = false
+	admin = &x
+	owner = caller(t, f.session(t, f.person(t, "p4", RoleMember, "")))
+	visitor = &protocol.Caller{SocketLocal: true}
+	return f, rpc, admin, owner, visitor
+}
+
+// The calls that answer across repositories are served to a remote admin, the phone and a public
+// visitor while a never_share list is set, with the barred repositories taken out of the answer
+// (atlas/rfc/0062, M2 of the review of #1732): one entry must not break the list, the snapshots
+// feed or a search. The owner on this machine gets the whole answer.
+func TestNeverShareFiltersAnswers(t *testing.T) {
+	f, rpc, admin, owner, visitor := neverFixture(t)
+	f.svc.Public = true
+	repos := func() *sourcev1.ListRepositoriesResponse {
+		return &sourcev1.ListRepositoriesResponse{Repositories: []*sourcev1.Repository{
+			{Id: "1", IdentityKey: "github.com/acme/x"}, {Id: "3", IdentityKey: "github.com/other/secret"}, {Id: "2", IdentityKey: "github.com/acme/api"}}}
+	}
+	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		for _, m := range []string{"ListRepositories", "WatchSnapshots", "ListFolders", "Search"} {
+			var req proto.Message
+			switch m {
+			case "ListRepositories":
+				req = &sourcev1.ListRepositoriesRequest{}
+			case "WatchSnapshots":
+				req = &sourcev1.WatchSnapshotsRequest{}
+			case "ListFolders":
+				req = &sourcev1.ListFoldersRequest{}
+			case "Search":
+				req = &sourcev1.SearchRequest{Text: "main"}
+			}
+			if _, err := f.svc.Authorize(c, rpc(m), req); err != nil {
+				t.Errorf("%s: %s is refused while a never_share list is set: %v", name, m, err)
+			}
+		}
+		out := repos()
+		redact := f.svc.Redact(c, rpc("ListRepositories"))
+		if redact == nil {
+			t.Fatalf("%s: no redaction for a call off this machine", name)
+		}
+		redact(out)
+		if len(out.Repositories) != 2 || out.Repositories[0].Id != "1" || out.Repositories[1].Id != "2" {
+			t.Errorf("%s: list repositories kept %v, want ids 1 and 2", name, out.Repositories)
+		}
+		snaps := &sourcev1.WatchSnapshotsResponse{Repositories: []*sourcev1.RepositorySnapshot{{Repo: "3", Snapshot: "a"}, {Repo: "1", Snapshot: "b"}}}
+		f.svc.Redact(c, rpc("WatchSnapshots"))(snaps)
+		if len(snaps.Repositories) != 1 || snaps.Repositories[0].Repo != "1" {
+			t.Errorf("%s: snapshots kept %v", name, snaps.Repositories)
+		}
+		found := &sourcev1.SearchResponse{Groups: []*sourcev1.SearchGroup{{Hits: []*sourcev1.SearchHit{
+			{Repo: "github.com/other/secret"}, {Repo: "github.com/acme/x"}}}}}
+		f.svc.Redact(c, rpc("Search"))(found)
+		if hits := found.Groups[0].Hits; len(hits) != 1 || hits[0].Repo != "github.com/acme/x" {
+			t.Errorf("%s: search kept %v", name, hits)
+		}
+	}
+	if f.svc.Redact(owner, rpc("ListRepositories")) != nil {
+		t.Error("the owner on loopback is redacted")
+	}
+	if _, err := f.svc.Authorize(owner, rpc("RunQuery"), &sourcev1.RunQueryRequest{Sql: "select 1"}); err != nil {
+		t.Errorf("owner on loopback, RunQuery: %v", err)
+	}
+	// No list, no redaction, and the answer is not touched.
+	if err := f.svc.Shares.SetNever(nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.svc.Redact(admin, rpc("ListRepositories")) != nil {
+		t.Error("redaction with no list")
+	}
+}
+
+// A read that leaves its repository empty means every repository (atlas/rfc/0062, M1 of the review
+// of #1732): Search and its kin must not reach a barred one, and a free SQL query cannot be
+// narrowed, so it is refused, but only while the lake holds a barred repository.
+func TestNeverShareEmptyRepoReads(t *testing.T) {
+	f, rpc, admin, _, visitor := neverFixture(t)
+	f.svc.Public = true
+	code := func(c *protocol.Caller, m string, req proto.Message) codes.Code {
+		_, err := f.svc.Authorize(c, rpc(m), req)
+		return status.Code(err)
+	}
+	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		for m, req := range map[string]proto.Message{
+			"RunQuery":    &sourcev1.RunQueryRequest{Sql: "select 1"},
+			"StreamQuery": &sourcev1.StreamQueryRequest{Sql: "select 1"},
+			"ListAuthors": &sourcev1.ListAuthorsRequest{}, // an answer with no repository to filter
+			"GetActivity": &sourcev1.GetActivityRequest{},
+		} {
+			if got := code(c, m, req); got != codes.PermissionDenied {
+				t.Errorf("%s: %s with no repository while the lake holds a barred one: %v", name, m, got)
+			}
+		}
+		if got := code(c, "ListAuthors", &sourcev1.ListAuthorsRequest{Repo: "github.com/acme/x"}); got != codes.OK {
+			t.Errorf("%s: ListAuthors of an allowed repository: %v", name, got)
+		}
+		if got := code(c, "ListAuthors", &sourcev1.ListAuthorsRequest{Repo: "github.com/other/secret"}); got != codes.PermissionDenied {
+			t.Errorf("%s: ListAuthors of a barred repository: %v", name, got)
+		}
+	}
+	// The same entry with nothing barred in the lake costs a caller nothing.
+	f.svc.AnyRepoKey = func(func(string) bool) bool { return false }
+	for name, c := range map[string]*protocol.Caller{"admin": admin, "visitor": visitor} {
+		for m, req := range map[string]proto.Message{
+			"RunQuery":    &sourcev1.RunQueryRequest{Sql: "select 1"},
+			"ListAuthors": &sourcev1.ListAuthorsRequest{},
+		} {
+			if got := code(c, m, req); got != codes.OK {
+				t.Errorf("%s: %s with a list that bars nothing in the lake: %v", name, m, got)
+			}
+		}
 	}
 }

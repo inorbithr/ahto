@@ -84,7 +84,9 @@ func TestSharesNeverBarsWideGlob(t *testing.T) {
 	if !s.Allows("acme", private, AccessRead) {
 		t.Fatal("setup: the wide glob shares nothing")
 	}
-	s.SetNever([]string{"example.com/acme/private", "example.com/closed/*", "bad[glob"})
+	if err := s.SetNever([]string{"example.com/acme/private", "example.com/closed/*"}); err != nil {
+		t.Fatal(err)
+	}
 	for repo, want := range map[string]bool{
 		private:                      false,
 		"example.com/closed/app":     false,
@@ -102,7 +104,14 @@ func TestSharesNeverBarsWideGlob(t *testing.T) {
 	if !s.Barring() {
 		t.Error("Barring is false with a list")
 	}
-	s.SetNever(nil)
+	// A bad entry fails closed: the list in force stays, nothing is dropped (RFC 0062).
+	if err := s.SetNever([]string{"example.com/acme/private", "bad[glob"}); err == nil {
+		t.Error("a list with a bad glob was taken")
+	}
+	if !s.Barred(private) || !s.Barred("example.com/closed/app") {
+		t.Error("a refused list changed the list in force")
+	}
+	_ = s.SetNever(nil)
 	if s.Barring() || !s.Allows("acme", private, AccessRead) {
 		t.Error("an emptied list still bars")
 	}
@@ -145,7 +154,7 @@ func BenchmarkSharesAllowsNever(b *testing.B) {
 		{Repo: "example.com/acme/*", Access: "read"},
 		{Repo: "example.com/team/*", Access: "run"},
 	}}})
-	s.SetNever([]string{"example.com/closed/*", "example.com/private/app"})
+	_ = s.SetNever([]string{"example.com/closed/*", "example.com/private/app"})
 	b.ReportAllocs()
 	for b.Loop() {
 		if !s.Allows("acme", "example.com/team/app", AccessRun) {
