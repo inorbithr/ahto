@@ -309,8 +309,8 @@ func (h *PhoneHub) PublishOffers(offers *p2pv1.PhoneOffers) error {
 		return status.Error(codes.FailedPrecondition, "no app is watching the phone link")
 	}
 	frame := emptyOffersFrame
-	if h.requests.Load() && (offers.GetWorkflows() != nil || offers.GetTools() != nil || offers.GetProjects() != nil ||
-		offers.GetStartWorkflow() || offers.GetNewAgent() || offers.GetSendTextAgent() || offers.GetSendTextTerminal()) {
+	if h.requests.Load() {
+		offers.RequestsOn = true // the gateway's own switch, whatever the app sent
 		frame = phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Offers{Offers: offers}})
 		if len(frame) > PhoneMaxFrame {
 			return status.Errorf(codes.ResourceExhausted, "the offers would not fit one %d byte frame", PhoneMaxFrame)

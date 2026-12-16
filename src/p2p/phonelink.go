@@ -1455,7 +1455,7 @@ func (s *PhoneLink) PublishOffers(_ context.Context, req *p2pv1.PublishOffersReq
 	if err := h.PublishOffers(req.GetOffers()); err != nil {
 		return nil, err
 	}
-	return &p2pv1.PublishOffersResponse{}, nil
+	return &p2pv1.PublishOffersResponse{RequestsOn: h.requests.Load()}, nil
 }
 
 // ResolvePhoneRequest tells the phone what the app did with a request.

@@ -384,7 +384,7 @@ func TestPhoneOffersRelay(t *testing.T) {
 	if err := h.PublishOffers(offers); err != nil {
 		t.Fatal(err)
 	}
-	if got := phoneFrameOf(t, c).GetOffers(); !proto.Equal(got, offers) {
+	if got := phoneFrameOf(t, c).GetOffers(); !proto.Equal(got, offers) || !got.GetRequestsOn() {
 		t.Fatalf("offers = %v", got)
 	}
 	if err := h.PublishOffers(offers); err != nil { // the same value again is not sent again
@@ -412,7 +412,7 @@ func TestPhoneOffersRelay(t *testing.T) {
 	if err := h.PublishOffers(&p2pv1.PhoneOffers{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := phoneFrameOf(t, c).GetOffers(); got == nil || len(got.GetWorkflows()) != 0 || got.GetStartWorkflow() {
+	if got := phoneFrameOf(t, c).GetOffers(); got == nil || len(got.GetWorkflows()) != 0 || got.GetStartWorkflow() || !got.GetRequestsOn() {
 		t.Fatalf("empty offers = %v", got)
 	}
 	// The publisher going away empties them again.
@@ -435,8 +435,30 @@ func TestPhoneOffersEmptyWhenOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := phoneFrameOf(t, c).GetOffers()
-	if got == nil || len(got.GetWorkflows()) != 0 || got.GetStartWorkflow() {
+	if got == nil || len(got.GetWorkflows()) != 0 || got.GetStartWorkflow() || got.GetRequestsOn() {
 		t.Fatalf("offers with requests off = %v", got)
+	}
+}
+
+// PublishOffersResponse.requests_on and the phone's requests_on follow p2p.phone.requests, also
+// when it changes at runtime: the next offers sent carry the new value.
+func TestPhoneOffersRequestsOn(t *testing.T) {
+	h, c, _ := requestHub(t, false)
+	s := newPhoneLink(h)
+	ctx := t.Context()
+	offers := &p2pv1.PhoneOffers{Workflows: []*p2pv1.PhoneOffer{{Id: "wf"}}, StartWorkflow: true}
+	for _, on := range []bool{false, true, false} {
+		s.WithRequests(on)
+		res, err := s.PublishOffers(ctx, &p2pv1.PublishOffersRequest{Network: "acme", Offers: proto.Clone(offers).(*p2pv1.PhoneOffers)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.GetRequestsOn() != on {
+			t.Fatalf("response requests_on = %v, want %v", res.GetRequestsOn(), on)
+		}
+		if got := phoneFrameOf(t, c).GetOffers(); got.GetRequestsOn() != on {
+			t.Fatalf("phone frame requests_on = %v, want %v", got.GetRequestsOn(), on)
+		}
 	}
 }
 

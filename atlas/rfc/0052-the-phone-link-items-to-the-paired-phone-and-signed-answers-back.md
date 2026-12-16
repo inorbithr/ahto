@@ -1677,3 +1677,14 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   ahead by more than 60 s plus 2 minutes is `bad_request`), so a phone with a clock 90 s off is no
   longer refused for what the app accepts. A request the sweep drops after the result's life (11
   minutes) is answered with `EXPIRED` and the reason `timeout` instead of silence.
+- 2026-12-16, the app and the phone can see whether phone requests are on: the phone only learned
+  `gateway_off` after the user had signed with Face ID. `PublishOffersResponse` now carries
+  `requests_on` (field 1) and `PhoneOffers` carries `requests_on` (field 8), both read from the
+  existing `requests` atomic on the hub (no new state). The gateway sets the phone's value itself
+  and replaces whatever the app sent; with the switch off the phones still get the empty
+  `PhoneOffers`, now with `requests_on` false, and with it on they always get the offers frame
+  (also when nothing is offered) with `requests_on` true. The value is that of the moment offers
+  are sent: a runtime change of `p2p.phone.requests` shows on the next `PublishOffers`; the stored
+  last value is not re-sent by the toggle itself. Tests: `TestPhoneOffersRequestsOn` and the
+  relay and off tests. Bench `PhoneItemsFanout` main vs branch unchanged (the offers path has no
+  bench of its own and is not a hot path).
