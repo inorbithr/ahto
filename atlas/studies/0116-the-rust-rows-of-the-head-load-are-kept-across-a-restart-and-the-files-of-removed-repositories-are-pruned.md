@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 103
+number: 116
 title: The Rust rows of the head load are kept across a restart and the kept files of removed repositories are pruned
 status: built
 date: 2026-12-13
