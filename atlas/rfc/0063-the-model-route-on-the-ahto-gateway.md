@@ -414,15 +414,25 @@ Settings files are editable by any program running as the owner's user, includin
   that same user, so neither can be the proof. The narrow rule:
   - (a) A loosening record (an approval, a raised limit, a guard turned off, a new target) is valid
     only when signed by a key that needs the person present: the terminal app's Secure Enclave key, or
-    the device key of RFC 0059 under biometrics, pinned in the gateway's state at first run. The write
-    token alone can only tighten.
+    the device key of RFC 0059 under biometrics. The public key is pinned where the agents' user cannot
+    write it (see the pin below). The write token alone can only tighten.
   - (b) The route verifies that signature every time it loads a record. Trust comes from the signature,
     not from the record sitting in the state file, so a hand-edited state file loosens nothing.
   - (c) Where no such key exists (headless Linux with identity off), loosening needs identity on, or is
     refused with a clear message. Tightening stays open to the write token everywhere.
+  - The pin. The state file is writable by the agents' user, so the pin cannot live there: an agent could
+    swap in its own key. It lives in a place that user cannot write: on macOS a Keychain item with
+    user-presence access control; on Linux a file owned by root or by the gateway's own user, outside
+    the run user's reach (`agents.run_as`, ADR 0080). Any re-pin needs a signature from the currently
+    pinned key. A missing or changed pin means tighten-only for every record, plus an alert to the owner.
+    The first pinning happens only in the terminal app, with the person present, never by RPC with the
+    write token.
   - Test: an agent process holding the write token cannot approve a filter, raise a limit or add a
     target, either by RPC or by editing the state file; the same edits signed by the pinned key work;
-    a record signed by another key, or with a changed byte, is ignored and reported.
+    a record signed by another key, or with a changed byte, is ignored and reported. Two more cases: a
+    swapped pin (the pin location edited, or a re-pin signed by another key) is refused and the gateway
+    stays tighten-only with an alert; a missing pin leaves the gateway tighten-only with an alert, and
+    a first pin requested over RPC with the write token is refused.
 - On a shared gateway, a run uses its own person's login and budget. Logins are per person, sealed, and
   not in settings; a run without its person's login is refused. Budgets are per person as well as per run.
   The tap ring and the dry run are owner or admin only; a person sees only their own runs.
