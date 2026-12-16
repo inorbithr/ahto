@@ -298,8 +298,15 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Binary:          src.Binaries(),
 		UI:              webApp(cmd),
 		Calls:           calls,
-		Builtin:         fns.IsBuiltin,
-		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
+		Features: func() []string { // what the settings switch on, for GetInfo capabilities
+			out := cfg.P2P.Capabilities()
+			if m != nil {
+				out = append(out, "identity")
+			}
+			return out
+		},
+		Builtin:     fns.IsBuiltin,
+		ResolveRepo: src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
 		NotReady: func() (string, string) { // the heads first, then the authority (sign-in needs its genesis)
 			if r := src.Loading(); r != "" {
 				return source.Name, r

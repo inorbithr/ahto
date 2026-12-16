@@ -177,9 +177,9 @@ run = [
 ]
 
 [tasks."proto:sdk"]
-description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry)"
+description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry); sdk/rust/descriptor.binpb is the descriptor set its build.rs turns into serde impls"
 dir = "proto"
-run = "buf generate --template buf.gen.sdk.yaml"
+run = ["buf generate --template buf.gen.sdk.yaml", "buf build --exclude-source-info -o ../sdk/rust/descriptor.binpb"]
 
 [tasks."sdk:ts:test"]
 description = "Type-check sdk/ts and run the TypeScript client's idempotency tests (retry, key, keeps_request_record, RetryInfo) against an in-memory gateway stub"

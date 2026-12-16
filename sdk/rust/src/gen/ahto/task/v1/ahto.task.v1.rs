@@ -64,13 +64,13 @@ pub struct Task {
     pub version: ::prost::alloc::string::String,
     /// When it was added.
     #[prost(message, optional, tag="19")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The peer id of the node that added it.
     #[prost(string, tag="20")]
     pub created_by: ::prost::alloc::string::String,
     /// When the last op changed it.
     #[prost(message, optional, tag="21")]
-    pub updated_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub updated_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
     #[prost(message, optional, tag="22")]
     pub issue: ::core::option::Option<IssueRef>,
@@ -107,10 +107,10 @@ pub struct IssueObserved {
     pub pr: ::prost::alloc::string::String,
     /// When the issue was last read.
     #[prost(message, optional, tag="3")]
-    pub read_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub read_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the last pass that reached the forge ended.
     #[prost(message, optional, tag="4")]
-    pub synced_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub synced_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Why the last pass failed, in words that carry no secret. Empty when it worked.
     #[prost(string, tag="5")]
     pub last_error: ::prost::alloc::string::String,
@@ -183,7 +183,7 @@ pub struct Op {
     pub sig: ::prost::alloc::vec::Vec<u8>,
     /// When it was written, from hlc.
     #[prost(message, optional, tag="9")]
-    pub at: ::core::option::Option<::prost_types::Timestamp>,
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
     /// otherwise.
     #[prost(string, tag="10")]
@@ -437,7 +437,7 @@ pub struct UpdateTaskRequest {
     /// The fields to change: title, body, size, hours, start_on, due_on, labels,
     /// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
     #[prost(message, optional, tag="4")]
-    pub update_mask: ::core::option::Option<::prost_types::FieldMask>,
+    pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
 }
 /// UpdateTaskResponse is the output of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -872,7 +872,7 @@ pub struct TaskExport {
     pub peer_id: ::prost::alloc::string::String,
     /// When it was exported.
     #[prost(message, optional, tag="3")]
-    pub exported_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub exported_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Every op, oldest first.
     #[prost(message, repeated, tag="4")]
     pub ops: ::prost::alloc::vec::Vec<Op>,
