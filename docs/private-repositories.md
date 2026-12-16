@@ -83,4 +83,4 @@ never_share:
   node starting; a wildcard entry is allowed and leaves the listed repositories out.
 - You, on this machine, read them as before.
 - Put the entry in before you crawl the repository; data already published is not recalled.
-  See [RFC 0061](../atlas/rfc/0061-a-never-share-list-keeps-private-repositories-off-every-way-out.md).
+  See [RFC 0062](../atlas/rfc/0062-a-never-share-list-keeps-private-repositories-off-every-way-out.md).

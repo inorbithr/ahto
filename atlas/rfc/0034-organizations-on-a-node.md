@@ -49,7 +49,7 @@ session while this session builds the backend.
   Both are about people and runs on this node, not about what leaves it.
 - **Repositories carry no owner, visibility or network** (`source.proto`, `Repository`). Since
   2026-12-16 a node can still name repositories that never leave it: the node-local `never_share`
-  list (RFC 0061), asked inside `Shares.Allows`.
+  list (RFC 0062), asked inside `Shares.Allows`.
   `lake.locations` says where a repository's files live; it is not an access list.
 - **The demo server runs `public: true`** with no `p2p` section (`scripts/demo-server.sh`).
   Public mode lets anyone read through the gateway without a session.
@@ -439,7 +439,7 @@ and so does the same credential on another node. See study 0115.
 ## Update 2026-12-16: a never-share list beats every share
 
 A node may hold repositories that must stay on it (private code on the owner's own devices). A wide
-`share` glob, a scoped grant, a remote admin and a bundle publish could have let one out. RFC 0061
+`share` glob, a scoped grant, a remote admin and a bundle publish could have let one out. RFC 0062
 adds the node-local `never_share` list. `Shares.Allows` returns false for a listed repository
 before it reads any `share` entry, so no glob shares one; a `share` entry that names one outright
-refuses the config. The rest of this document stands. See RFC 0061 and ADR 0082.
+refuses the config. The rest of this document stands. See RFC 0062 and ADR 0084.

@@ -67,7 +67,7 @@ type Settings struct {
 
 	// NeverShare are repository identity-key globs (host/path) that no share glob, scoped
 	// grant, dispatch list, bundle publish or peer fetch may let out of this node, kept apart
-	// from the membership log because it describes this node's own data (atlas/rfc/0061). The
+	// from the membership log because it describes this node's own data (atlas/rfc/0062). The
 	// owner on this machine still reads them. Empty by default; a change needs a restart.
 	NeverShare []string `yaml:"never_share"`
 

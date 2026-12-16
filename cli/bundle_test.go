@@ -229,7 +229,7 @@ func TestBundleUploadAPT(t *testing.T) {
 }
 
 // A lake that holds a repository on never_share is not published, dry run or not, and the same
-// lake publishes once the entry is gone (RFC 0061).
+// lake publishes once the entry is gone (RFC 0062).
 func TestBundlePublishRefusesNeverShare(t *testing.T) {
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "a.txt", "one\n", "one")
@@ -265,7 +265,7 @@ func TestBundlePublishRefusesNeverShare(t *testing.T) {
 }
 
 // A config that shares a never_share repository by name does not load, so the node does not
-// start (RFC 0061); the same config with a wide share does, and Allows leaves the repository out.
+// start (RFC 0062); the same config with a wide share does, and Allows leaves the repository out.
 func TestConfigRefusesSharedNeverShare(t *testing.T) {
 	lakeDir := filepath.Join(t.TempDir(), "lake")
 	cfg := func(share string) string {

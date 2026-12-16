@@ -76,7 +76,7 @@ func TestSharesNilAllowsNothing(t *testing.T) {
 	}
 }
 
-// A never_share entry beats every share glob, however wide (RFC 0061), and a share or dispatch
+// A never_share entry beats every share glob, however wide (RFC 0062), and a share or dispatch
 // entry that names a barred repository outright refuses the config.
 func TestSharesNeverBarsWideGlob(t *testing.T) {
 	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "*/*/*", Access: "run"}}}})

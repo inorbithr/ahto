@@ -495,7 +495,7 @@ become one `admit` (step 7); the op's "network not in the hash" proposal of RFC 
 replaced, not kept beside v3 (step 9); the share list of RFC 0049 and the `shared_with` field are one
 rule (step 10).
 
-Amended 2026-12-16 (RFC 0061): that one rule is `p2p.Shares`, which now also holds the node-local
+Amended 2026-12-16 (RFC 0062): that one rule is `p2p.Shares`, which now also holds the node-local
 `never_share` list. `Allows` refuses a listed repository before any share entry, and every path that
 lets data out of the node asks it: the member read, the dispatched run, a bundle publish, a scoped
 grant and a remote admin (through `Barred`), and step 10's `shared_with` check and the peer fetch

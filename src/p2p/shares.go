@@ -59,7 +59,7 @@ type rule struct {
 // member's read of a repository (identity.Service.Authorize) needs AccessRead. The paths
 // that carry repositories (RFC 0008 chunk 5) will ask it too.
 //
-// It is also the one place that says a repository may never leave this node (RFC 0061): the
+// It is also the one place that says a repository may never leave this node (RFC 0062): the
 // node-local never_share list. Barred answers it for the paths that are not a share (a bundle
 // publish, a scoped grant, a remote admin's read), and Allows asks it before any share glob, so
 // no glob, however wide, shares a barred repository.
@@ -92,7 +92,7 @@ func (s *Shares) Set(networks []Network) {
 }
 
 // SetNever replaces the never_share list: globs over repository identity keys that no share,
-// grant, dispatch list or bundle may let out of this node (RFC 0061). An entry repoglob does
+// grant, dispatch list or bundle may let out of this node (RFC 0062). An entry repoglob does
 // not accept is dropped (Settings.Validate refuses it first). It is swapped whole, like Set.
 func (s *Shares) SetNever(globs []string) {
 	kept := make([]string, 0, len(globs))
@@ -124,7 +124,7 @@ func (s *Shares) Barred(repo string) bool {
 	return n != nil && repoglob.Any(*n, repo)
 }
 
-// CheckNeverShare is the startup refusal of RFC 0061: a never_share entry must be a repository
+// CheckNeverShare is the startup refusal of RFC 0062: a never_share entry must be a repository
 // glob, and a share entry or an agents.dispatch.repos entry that names a barred repository
 // outright (no wildcard) is a mistake the node will not start with. A wildcard entry is fine:
 // Allows leaves the barred repositories out when it is asked.

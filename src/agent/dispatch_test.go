@@ -1765,7 +1765,7 @@ func TestSandboxMCPSetting(t *testing.T) {
 }
 
 // TestDispatchRefusesNeverShare: a repository on never_share is refused to a dispatching peer
-// even when agents.dispatch.repos and a wide run share both name it (RFC 0061), with no row and
+// even when agents.dispatch.repos and a wide run share both name it (RFC 0062), with no row and
 // no sandbox.
 func TestDispatchRefusesNeverShare(t *testing.T) {
 	box := &fakeBox{}

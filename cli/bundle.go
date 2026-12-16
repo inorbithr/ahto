@@ -275,7 +275,7 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	return state.Save(statePath)
 }
 
-// refuseBarred is the bundle's way out through the one exposure rule (atlas/rfc/0061): a lake
+// refuseBarred is the bundle's way out through the one exposure rule (atlas/rfc/0062): a lake
 // that holds a repository on never_share, removed or not (its rows stay until a gc), is not
 // published. The error names the repository on the owner's own terminal and nothing leaves.
 func refuseBarred(ctx context.Context, l *lake.Lake) error {
@@ -291,7 +291,7 @@ func refuseBarred(ctx context.Context, l *lake.Lake) error {
 	}
 	for _, r := range c.Repos() {
 		if never.Barred(r.IdentityKey) {
-			return fmt.Errorf("bundle: the lake holds %s, which is on never_share: it is not published (atlas/rfc/0061)", r.IdentityKey)
+			return fmt.Errorf("bundle: the lake holds %s, which is on never_share: it is not published (atlas/rfc/0062)", r.IdentityKey)
 		}
 	}
 	return nil

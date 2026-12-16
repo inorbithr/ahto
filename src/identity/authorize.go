@@ -35,7 +35,7 @@ var (
 	// (RFC 0034), or of a call that spans repositories the node may not share.
 	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
 	// errNeverShared is a call from off this machine that reaches a repository on the node's
-	// never_share list, whatever role the caller holds (RFC 0061).
+	// never_share list, whatever role the caller holds (RFC 0062).
 	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers")
 )
 
@@ -142,7 +142,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, "session")
 	}
 	// A repository on the never_share list leaves this node by no role: not a scoped grant, not a
-	// remote admin, not a member (atlas/rfc/0061). The owner on this machine is not held to it.
+	// remote admin, not a member (atlas/rfc/0062). The owner on this machine is not held to it.
 	if !own && s.barredCall(c, cur.cred, m, req) {
 		return "", deny(m, g.Person, cur.cred, errNeverShared)
 	}
@@ -214,7 +214,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 }
 
 // barredCall says whether a call that the node's own owner does not make would reach a
-// repository on the never_share list (atlas/rfc/0061): it is one of spansRepos, which answers
+// repository on the never_share list (atlas/rfc/0062): it is one of spansRepos, which answers
 // across repositories, or it names a barred repository in the fields sharedRead reads. A caller
 // on this machine (Loopback) and a credential on this node's own agent list are the owner and are
 // not held to it. With no list it costs one atomic load.

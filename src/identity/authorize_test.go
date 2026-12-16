@@ -997,7 +997,7 @@ func TestBuildRecordNamesNeedListRepositories(t *testing.T) {
 	}
 }
 
-// A repository on never_share leaves the node by no role (RFC 0061): a wide share, a scoped grant
+// A repository on never_share leaves the node by no role (RFC 0062): a wide share, a scoped grant
 // whose glob matches it, a remote admin and a public visitor are all refused it, and the calls
 // that span repositories with it. The owner on this machine reads it, and a repository off the
 // list still follows the rules it did.
