@@ -509,6 +509,9 @@ shell, for a gateway in a container: `--headers-helper 'docker exec -u ahto ahto
 mcp-headers --listen 127.0.0.1:8088'`), `--client <label>` (the User-Agent, shown in the
 gateway's call log), and `--status-file <path>` (`{url, state, since, why, last_ok, pid,
 client}`, state `up`, `down` or `signing-in`, rewritten on each change and removed at exit).
+The proxy handles one message at a time, so a call that waits for a gateway that is down
+also holds up the messages behind it (a ping, a cancel) for up to 20 seconds. A call answered
+502 is not repeated, as it may have run.
 Headers stay in memory: never in an argument, a file, stderr or a log.
 A machine that cannot sign in (the gateway runs in a container and this host has no network
 key) is told so: `ahto mcp-headers` and `ahto mcp-proxy` ask the gateway whether it wants a

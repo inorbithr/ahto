@@ -261,8 +261,11 @@ func (p *mcpProxy) exchange(ctx context.Context, msg []byte, out io.Writer) erro
 			return httpDown(req.URL.Host, err)
 		}
 		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable {
-			_ = resp.Body.Close() // a proxy in front of a gateway that is not there (yet): not delivered
-			return &gatewayDown{err: fmt.Errorf("the gateway at %s answered %s", req.URL.Host, resp.Status), why: resp.Status}
+			_ = resp.Body.Close()
+			// 503: a proxy in front of a gateway that is not there (yet), not delivered. 502: the
+			// proxy may have passed the call on and lost the answer, so it may have run (no
+			// Idempotency-Key here to make a repeat safe).
+			return &gatewayDown{err: fmt.Errorf("the gateway at %s answered %s", req.URL.Host, resp.Status), why: resp.Status, sent: resp.StatusCode == http.StatusBadGateway}
 		}
 		p.markUp()
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound) && try == 0 {

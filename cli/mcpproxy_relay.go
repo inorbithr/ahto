@@ -251,7 +251,7 @@ func (p *mcpProxy) cachedList() json.RawMessage {
 	if p.cacheFile == "" {
 		return nil
 	}
-	b, err := os.ReadFile(p.cacheFile)
+	b, err := lakedir.ReadRegular(p.cacheFile)
 	if err != nil || !json.Valid(b) {
 		return nil
 	}

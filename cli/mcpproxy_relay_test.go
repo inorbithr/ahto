@@ -482,3 +482,54 @@ func BenchmarkMCPProxyCall(b *testing.B) {
 		}
 	}
 }
+
+// A call answered 502 may have run behind a proxy that lost the answer, so it is not repeated;
+// a 503 was not delivered and is waited out; a symlink in place of the cache is not read.
+func TestMCPProxyBadGatewayIsNotRepeated(t *testing.T) {
+	for code, repeated := range map[int]bool{http.StatusBadGateway: false, http.StatusServiceUnavailable: true} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(code)
+		}))
+		p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return map[string]string{}, nil })
+		p.wait = 600 * time.Millisecond
+		var out bytes.Buffer
+		if err := p.serve(t.Context(), strings.NewReader(proxyCall), &out); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if got := calls.Load() > 1; got != repeated {
+			t.Errorf("status %d: %d gateway calls, repeated %v, want %v", code, calls.Load(), got, repeated)
+		}
+		if strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), `"error"`) {
+			t.Errorf("status %d: out %q", code, out.String())
+		}
+	}
+}
+
+func TestMCPProxyCacheRefusesASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "other.json")
+	if err := os.WriteFile(target, []byte(`{"tools":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "tools.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	p, _ := newMCPProxy("http://127.0.0.1:1", nil)
+	p.cacheFile = link
+	if p.cachedList() != nil {
+		t.Error("a symlink was read as the cache")
+	}
+	sub := filepath.Join(dir, "d")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.cacheFile = filepath.Join(sub, "c.json")
+	p.saveList([]byte(`{}`))
+	if fi, _ := os.Stat(sub); fi.Mode().Perm() != 0o700 {
+		t.Errorf("the cache folder is %v, want 0700", fi.Mode().Perm())
+	}
+}

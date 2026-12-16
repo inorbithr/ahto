@@ -104,10 +104,27 @@ func MCPProxyCache(key string) string { return datadir.Join("mcp-proxy", "tools-
 // WriteAtomic replaces path with b (0600) so a reader never sees half of it; the folder is
 // made when it is missing.
 func WriteAtomic(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder needs the execute bit; // MkdirAll leaves an existing folder's mode as it was
 		return err
 	}
 	return atomicfile.Write(path, b)
+}
+
+// ReadRegular reads path unless it is a symlink or another file that is not a regular one, so
+// a link planted in a folder cannot make a cache read another file.
+func ReadRegular(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.ReadFile(path)
 }
 
 // DefaultAgentKey is the device key of the member credential coding agents sign in with
