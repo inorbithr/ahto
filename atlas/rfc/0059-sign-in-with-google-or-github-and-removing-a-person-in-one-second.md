@@ -855,6 +855,10 @@ message RevokeResponse {
   }
   Outcome outcome = 4;
   google.protobuf.Duration retry_after = 5;        // WAIT only
+  // SUSPENDED and NEEDS_APPROVAL: how many holder approvals the final removal (or the quorum path) needs,
+  // and how many are in the log now. The terminal app shows "2 of 3".
+  int32 approvals_needed = 6;
+  int32 approvals_have = 7;
 }
 
 // Any other live, non-suspended holder (not the target; no admin role needed) lifts a suspension; written as KindLift, signed by the holder's own credential.
@@ -931,6 +935,8 @@ message RemovalReceipt {
   repeated string offline_peers = 9;
   repeated string unconfirmed_peers = 10;  // connected at commit, no ack by the cap; shown red
   bool partial = 11;                       // true when the last event is DONE_PARTIAL
+  // Set while the person is suspended (and kept after a lift, with lifted_at); empty for a removal.
+  Suspension suspension = 12;
 }
 message ConfirmRemovalStepRequest {
   string removal_id = 1;
@@ -950,6 +956,34 @@ accepts it only from a peer the log names live, keeps it for the receipt and wri
 audit line (`person.removed`, with the slowest time) into the existing journal. No ack is
 written to the membership log: a log entry per peer per removal would grow the log by the
 size of the network for a fact that is only a receipt.
+
+### 6.1 Additions to existing messages, for the terminal app
+
+One read tells the app a person is suspended, so no screen has to infer it from a failed call.
+`Person` (identity.proto:611, last field 6) gains one field and one message:
+
+```proto
+message Person {
+  // ... fields 1 to 6 unchanged ...
+  // Set while the person is suspended (KindSuspend applied, no KindLift or final removal yet).
+  // state stays what it is today; a suspended person reads as not in force for access, and this
+  // says why. Absent for everyone else.
+  Suspension suspended = 7;
+}
+message Suspension {
+  google.protobuf.Timestamp since = 1;   // the log time of the KindSuspend
+  string by = 2;                         // the suspending admin's person id, or "sso" for the checker
+  string removal_id = 3;                 // the receipt of that suspension (GetRemoval)
+  int32 approvals_needed = 4;            // k, for the final removal
+  int32 approvals_have = 5;              // approvals in the log now
+  google.protobuf.Timestamp lifted_at = 6;   // set in a receipt after a KindLift; never set on Person
+}
+```
+
+`GetRemoval` carries the same `Suspension` in `RemovalReceipt.suspension` (field 12), so the
+receipt page of a suspension shows who, since when and "2 of 3 approvals" without a second call.
+`ListPersons` and `GetPerson` return the new field with the rest of `Person`; no new rpc reads
+it. The additions are all new field numbers on existing messages, so older clients ignore them.
 
 ## 7. The one-second target, and how it is measured
 
