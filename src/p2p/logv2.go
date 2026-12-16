@@ -65,7 +65,7 @@ const (
 	KindRekey            = 25 // F0 a new CA's tagged key; opens the one rekey request, needs minReader 4; expires required; never non-critical
 	KindRekeyProof       = 26 // F0 the rekey request's id, F1 the new key's signature of its payload; never non-critical
 	KindHolders          = 27 // F0 the SHA-256 hashes of the holders' tagged credential keys, 32 bytes each; arg k; the CA's alone; needs cosignReader; never non-critical
-	KindAction           = 28 // F0 the requester's tagged credential key, F1 the 32-byte digest of the operation; expires required; needs cosignReader; never non-critical
+	KindAction           = 28 // F0 the requester's tagged credential key, F1 the 32-byte digest of the operation, F2 the executor (peer id, "" for a log-applied action), F3 the requester's own signature of RequestMessage under ahto-request-v1; expires required; needs cosignReader; never non-critical
 	KindApprove          = 29 // F0 an open action's id, F1 a holder's tagged credential key, F2 its signature of the action's payload; needs cosignReader; never non-critical
 )
 
@@ -176,7 +176,7 @@ var fieldCount = [...]int{
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
 	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1, KindAttestation: 5,
-	KindRekey: 1, KindRekeyProof: 2, KindHolders: 1, KindAction: 2, KindApprove: 3,
+	KindRekey: 1, KindRekeyProof: 2, KindHolders: 1, KindAction: 4, KindApprove: 3,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it

@@ -810,10 +810,24 @@
   },
   {
     "tag": "p2p",
+    "name": "PublishShares",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/shares",
+    "description": "Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)\nand sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every\nshare and every open terminal request with UNSHARED. A terminal whose expires_ms has passed\ncounts as not shared. The list lives until the next call or the end of the publisher's\nWatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id, a text\nover its length or a negative expires_ms; RESOURCE_EXHAUSTED for more than 32 terminals;\nFAILED_PRECONDITION without an open WatchLink stream on the network or with\np2p.phone.terminals off; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "PublishStatus",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/status",
     "description": "Keeps one status value, as the last value (like the item table), and sends it to the\npaired phones only. An unset or empty status clears it. The value lives until the next\ncall or the end of the publisher's WatchLink stream. Errors as PublishAgents."
+  },
+  {
+    "tag": "p2p",
+    "name": "PushTerminalFrame",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/terminals/{terminal_id}/frames",
+    "description": "Hands one batch of a shared terminal's output to the one phone the request belongs to\n(read-only: nothing flows back). The frame's request_id comes from TerminalRequested and is\nsingle use; a frame for an unknown, ended or other terminal's request is dropped. The first\nframe of a request is the rendered screen (snapshot). accepted is false when the request is\ngone (ended, revoked, unshared) or the phone is too slow: stop sending, and read why in\nended. A frame with end set is the last one. Errors: INVALID_ARGUMENT for an empty\nrequest_id, a terminal_id that differs from the frame's or data over 16 KiB;\nFAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off."
   },
   {
     "tag": "p2p",
