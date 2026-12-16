@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 81
+number: 82
 title: api_level rises on a visible break, and capabilities name what the settings switch on
 status: accepted
 date: 2026-12-16

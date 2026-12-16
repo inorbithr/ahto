@@ -597,5 +597,5 @@ Pending the maintainer's review. Nothing here is built.
   `AHTO_PUBLISH_KEY_FILE` is unset before the check. `TestVerifyOnlyWrongKey` (cli) proves the real
   `runUpgrade --verify-only` returns that refusal for a release signed with key A and trusted key B.
 - 2026-12-16: capabilities now also follow the settings (`identity`, `p2p.phone`, `p2p.phone.agents`,
-  `p2p.phone.terminals`), and the Rust SDK reads and writes the proto JSON: ADR 0081 holds the rule
+  `p2p.phone.terminals`), and the Rust SDK reads and writes the proto JSON: ADR 0082 holds the rule
   for when `api_level` rises. Built in the branch `feat/getinfo-api-level`.
