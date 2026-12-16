@@ -10,6 +10,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -20,8 +21,9 @@ import (
 // Revoke ends a person, a credential, a workload or an open invite. A revoked person's or
 // credential's sessions end at their next call. The reason is kept in the log for good, so
 // it carries no names or personal data, and is at most p2p.MaxNote bytes. Revoking the
-// last admin is refused. An admin or a holder is suspended, not removed, while the network
-// has a holder set (RFC 0059, D6). The gateway lets only an admin call it.
+// last admin, or the gateway's own node key, is refused. An admin or a holder is suspended,
+// not removed, while the network has a holder set (RFC 0059, D6). The gateway lets only an
+// admin call it.
 func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*identityv1.RevokeResponse, error) {
 	cur, err := s.signedIn(ctx)
 	if err != nil {
@@ -125,6 +127,10 @@ func (s *Service) revoke(req *identityv1.RevokeRequest) (p2p.Draft, error) {
 		}
 	case *identityv1.RevokeRequest_CredentialId:
 		id, _ = hex.DecodeString(t.CredentialId)
+		if s.Owner != nil && bytes.Equal(id, s.Owner) {
+			return p2p.Draft{}, protocol.ReasonStatus(codes.FailedPrecondition, ReasonOwnNodeKey,
+				"this credential is the gateway's own node key, which the command line signs in with, and a revoked key can never be bound again: revoke the person, or rotate the node, instead", nil)
+		}
 		kind = p2p.KindRevokeCredential
 		match = func(e p2p.EntryV2) bool {
 			return e.Kind == p2p.KindCredential && bytes.Equal(e.F[1], id) || e.Kind == p2p.KindJoin && bytes.Equal(e.F[2], id)

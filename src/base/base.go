@@ -67,6 +67,9 @@ type Service struct {
 	// ("identity", "p2p.phone"); GetInfo merges them into capabilities with the ones the
 	// binary registers (buildinfo.Capabilities). Nil means none.
 	Features func() []string
+	// NodeCredential is the gateway's own node key as a credential id in hex
+	// (identity.Service.Owner), for GetInfo. Nil, or "", leaves it out.
+	NodeCredential func() string
 	// Builds is the record of background builds and warm-ups, and SpillHits the spill cap
 	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
 	Builds    func() []*basev1.BuildHealth
@@ -135,6 +138,9 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 		out.Capabilities = append(out.Capabilities, s.Features()...)
 		slices.Sort(out.Capabilities)
 		out.Capabilities = slices.Compact(out.Capabilities)
+	}
+	if s.NodeCredential != nil {
+		out.NodeCredentialId = s.NodeCredential()
 	}
 	if s.Surfaces != nil {
 		out.Surfaces = s.Surfaces()

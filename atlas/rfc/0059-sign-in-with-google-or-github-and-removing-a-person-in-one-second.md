@@ -1245,4 +1245,28 @@ the contract.
   of section 7; provider checks (`hd`, two looks, UNKNOWN cap, 403 and 429); `provider_resign_required` only for a linked
   person; sealing and HMAC keys named (D12); PKCE and the callback moved into the local gateway (D11);
   `SetSignInRules` class D with no gated roles; `DONE_PARTIAL`.
+- 2026-12-16: PR 1 built (`src/identity/provider`, against `a3683ab5`): `Provider{Start, Exchange, Check}`, Google
+  (ID token through `go-oidc` v3.22.0 with a fixed key set, RS256 only; `iss`, `aud`, `exp`, then the nonce and
+  `email_verified` read here), GitHub (`oauth2` exchange, `forge.GetJSON` for `/user`, `/user/emails` and the
+  organisation membership), PKCE S256 helpers on `oauth2`'s, `providertest` (a fake Google and GitHub in one HTTP
+  server that plays the browser's step and checks the client secret, the redirect and the verifier), and the
+  settings `identity.sso.google.client_secret_file` and `identity.sso.github.client_secret_file`
+  (`AHTO_IDENTITY_SSO_*`, read with `adapters.Secret`, so no third copy of "read a secret file"). Decisions taken
+  while building, for the review to challenge:
+  1. `forge.secret` became `forge.Secret` (exported, `Reveal`) and `forge.StatusError` carries the status code of
+     any other non-2xx answer: the checker must tell GitHub's 401 (LOST) from a 5xx (UNKNOWN), and `GetJSON` gave
+     only text. The text of every error is unchanged.
+  2. A GitHub account whose primary email is not verified (or that has none) is refused at `Exchange`, as Google's
+     `email_verified` false is: the same rule for both providers, though GitHub's email is not the subject.
+  3. The two-look rule is data: `Outcome.Final` (true only when the organisation check also says "not a member")
+     and `TwoLook{MinGap}.Confirms(first, second)` with `DefaultGoneMinGap` 6 hours; the checker (PR 6) owns the
+     counters and the clock.
+  4. Google's `Check` is the refresh grant only (`invalid_grant` is LOST, anything else UNKNOWN). The Directory API
+     check that turns a suspended Workspace account into GONE is not built (PR 6).
+  5. The redirect allow list is not checked by `Start` (it checks only that the address is http or https): it
+     belongs to PR 3 with the callback. Every request goes through `redirect.Policy`, so a redirect to another
+     host is refused and the token stays on the host it was built for.
+  6. Duplicates: none new. `adapters.Secret` (read a secret from a file) and `forge.Secret` (prints ***) are reused.
+     `source.readHookSecret` (`lake.webhook.secret_file`) is a second reader of the same thing beside
+     `adapters.Secret.Read`; folding it is left as a follow-up.
 - 2026-12-16 (PR 5 built, `feat(identity): a removal ends sessions and streams at once, with a receipt`, ADR 0088): `OnChange` is a list; `Gateway.Kick`; one cutting goroutine per node; the receipt in memory; the removal ack stream (peers that are authority voters ack, others are a follow-up); `Revoke` answers with outcome, removal id and approvals; `LiftSuspension` gained a draft step and a signature field (the lift entry carries the holder's signature); a revoke of an already suspended person writes the final removal. Not done here: the cut bounds for the phone stream, the relay reservation and a real-host run (rehearsal, PR 7).
