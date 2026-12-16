@@ -4378,3 +4378,13 @@ G1: a leader that is the only voter reached, or a majority of colluding voters; 
 ### Order
 
 G2 first, after a TLA+ run of a leader that signs two heads; G3 into step 2's apply rules while step 2 is open; G4's tombstone helper and journal head; G1's receipt, forward and mute, then the writer-set request; G5's notice and rate alert.
+
+## 2026-12-16: the gateway's own node key is not revoked by accident, and the command line can sign in with another owner key
+
+Decided (ADR 0087, study 0119): `Revoke` refuses the credential that is the serving gateway's
+own node key (reason `own_node_key`), `GetInfo.node_credential_id` names it, and the setting
+`identity.owner_key_file` lets the command line sign in as the owner with another key the owner
+bound. `ahto identity add-key --new-key <file>` makes that key and prints the possession proof
+(`credential_id`, `nonce`, `signature`) an admin client passes to `AddCredential`. The command
+line, not the gateway, says why a refused sign-in was refused, from the node's own entries file.
+Steps: `docs/identity.md#locked-out-of-the-cli`.
