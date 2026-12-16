@@ -1,6 +1,9 @@
 package p2p
 
 import (
+	"errors"
+	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/inorbithr/ahto/src/internal/repoglob"
@@ -55,8 +58,14 @@ type rule struct {
 // do: a run dispatched here by a peer (agent.Server.Dispatch) needs AccessRun, and a
 // member's read of a repository (identity.Service.Authorize) needs AccessRead. The paths
 // that carry repositories (RFC 0008 chunk 5) will ask it too.
+//
+// It is also the one place that says a repository may never leave this node (RFC 0061): the
+// node-local never_share list. Barred answers it for the paths that are not a share (a bundle
+// publish, a scoped grant, a remote admin's read), and Allows asks it before any share glob, so
+// no glob, however wide, shares a barred repository.
 type Shares struct {
 	rules atomic.Pointer[map[string][]rule]
+	never atomic.Pointer[[]string]
 }
 
 // NewShares compiles the networks' share lists.
@@ -82,6 +91,69 @@ func (s *Shares) Set(networks []Network) {
 	s.rules.Store(&m)
 }
 
+// SetNever replaces the never_share list: globs over repository identity keys that no share,
+// grant, dispatch list or bundle may let out of this node (RFC 0061). An entry repoglob does
+// not accept is dropped (Settings.Validate refuses it first). It is swapped whole, like Set.
+func (s *Shares) SetNever(globs []string) {
+	kept := make([]string, 0, len(globs))
+	for _, g := range globs {
+		if repoglob.Valid(g) {
+			kept = append(kept, g)
+		}
+	}
+	s.never.Store(&kept)
+}
+
+// Barring reports whether any repository is barred, so a caller can skip work that only
+// matters then. False for a nil Shares. It takes no lock and allocates nothing.
+func (s *Shares) Barring() bool {
+	if s == nil {
+		return false
+	}
+	n := s.never.Load()
+	return n != nil && len(*n) > 0
+}
+
+// Barred reports whether repo, an identity key, is on the never_share list. A nil Shares and an
+// empty list bar nothing. It takes no lock and allocates nothing.
+func (s *Shares) Barred(repo string) bool {
+	if s == nil {
+		return false
+	}
+	n := s.never.Load()
+	return n != nil && repoglob.Any(*n, repo)
+}
+
+// CheckNeverShare is the startup refusal of RFC 0061: a never_share entry must be a repository
+// glob, and a share entry or an agents.dispatch.repos entry that names a barred repository
+// outright (no wildcard) is a mistake the node will not start with. A wildcard entry is fine:
+// Allows leaves the barred repositories out when it is asked.
+func CheckNeverShare(never []string, networks []Network, dispatchRepos []string) error {
+	if len(never) == 0 {
+		return nil
+	}
+	var errs []error
+	for i, g := range never {
+		if !repoglob.Valid(g) {
+			errs = append(errs, fmt.Errorf("never_share[%d]: %q is not a repository glob such as github.com/acme/*", i, g))
+		}
+	}
+	named := func(where, entry string) {
+		if !strings.ContainsAny(entry, `*?[\`) && repoglob.Any(never, entry) {
+			errs = append(errs, fmt.Errorf("%s: %q is on never_share; take it off one of the two lists", where, entry))
+		}
+	}
+	for _, n := range networks {
+		for j, sh := range n.Share {
+			named(fmt.Sprintf("p2p.networks[%s].share[%d].repo", n.ID, j), sh.Repo)
+		}
+	}
+	for i, r := range dispatchRepos {
+		named(fmt.Sprintf("agents.dispatch.repos[%d]", i), r)
+	}
+	return errors.Join(errs...)
+}
+
 // List is network's share list as Allows enforces it: the entries Set kept, in settings
 // order, with their access spelled out. Nil for an unknown network or one sharing nothing.
 func (s *Shares) List(network string) []Share {
@@ -101,10 +173,11 @@ func (s *Shares) List(network string) []Share {
 }
 
 // Allows reports whether network may have access a to repo, a repository identity key.
-// A nil Shares, an unknown network, an empty repo and AccessNone are refused. It takes no lock and
+// A nil Shares, an unknown network, an empty repo, AccessNone and a repository on the never_share
+// list are refused. It takes no lock and
 // allocates nothing.
 func (s *Shares) Allows(network, repo string, a Access) bool {
-	if s == nil || a == AccessNone || repo == "" {
+	if s == nil || a == AccessNone || repo == "" || s.Barred(repo) {
 		return false
 	}
 	m := s.rules.Load()

@@ -12,6 +12,8 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/bundle"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/objstore"
@@ -206,6 +208,9 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	defer func() { _ = l.Close() }()
+	if err := refuseBarred(ctx, l); err != nil {
+		return err
+	}
 	version := cmd.String("ahto-version")
 	if version == "" {
 		version = cmd.Root().Version
@@ -268,6 +273,28 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		_, _ = fmt.Fprintln(out, "prune failed, will retry next run: "+err.Error())
 	}
 	return state.Save(statePath)
+}
+
+// refuseBarred is the bundle's way out through the one exposure rule (atlas/rfc/0061): a lake
+// that holds a repository on never_share, removed or not (its rows stay until a gc), is not
+// published. The error names the repository on the owner's own terminal and nothing leaves.
+func refuseBarred(ctx context.Context, l *lake.Lake) error {
+	cfg, _ := config.FromContext[Settings](ctx)
+	if len(cfg.NeverShare) == 0 {
+		return nil
+	}
+	never := p2p.NewShares(nil)
+	never.SetNever(cfg.NeverShare)
+	c, err := crawl.LoadCatalog(l)
+	if err != nil {
+		return err
+	}
+	for _, r := range c.Repos() {
+		if never.Barred(r.IdentityKey) {
+			return fmt.Errorf("bundle: the lake holds %s, which is on never_share: it is not published (atlas/rfc/0061)", r.IdentityKey)
+		}
+	}
+	return nil
 }
 
 // errNoBundleKey is the one "nothing to trust" case, apart from a key that does not parse.

@@ -34,6 +34,9 @@ var (
 	// errNotShared is a member's read of a repository the node does not share with the network
 	// (RFC 0034), or of a call that spans repositories the node may not share.
 	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
+	// errNeverShared is a call from off this machine that reaches a repository on the node's
+	// never_share list, whatever role the caller holds (RFC 0061).
+	errNeverShared = status.Error(codes.PermissionDenied, "this repository is private to this node (never_share); it is not served to other callers")
 )
 
 // Local is the service as the gateway serves it in-process (protocol.Options.Local), under
@@ -115,6 +118,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if cur == nil {
 		// A visitor of a public gateway may call what only reads and needs only read.
 		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
+			if s.barredCall(c, nil, m, req) {
+				return "", deny(m, "", nil, errNeverShared)
+			}
 			return allow("", "public")
 		}
 		return "", errNoSession
@@ -134,6 +140,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		// The guardian's signature is the authority, checked by the log against the set in
 		// force; the caller only hands it in, so any live session may.
 		return allow(g.Person, "session")
+	}
+	// A repository on the never_share list leaves this node by no role: not a scoped grant, not a
+	// remote admin, not a member (atlas/rfc/0061). The owner on this machine is not held to it.
+	if !own && s.barredCall(c, cur.cred, m, req) {
+		return "", deny(m, g.Person, cur.cred, errNeverShared)
 	}
 	roles := g.Roles
 	scopedMember := false // a scoped grant of member covers the repository the call reaches
@@ -200,6 +211,50 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, protocol.NeedName(need))
 	}
 	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
+}
+
+// barredCall says whether a call that the node's own owner does not make would reach a
+// repository on the never_share list (atlas/rfc/0061): it is one of spansRepos, which answers
+// across repositories, or it names a barred repository in the fields sharedRead reads. A caller
+// on this machine (Loopback) and a credential on this node's own agent list are the owner and are
+// not held to it. With no list it costs one atomic load.
+func (s *Service) barredCall(c *protocol.Caller, cred []byte, m protoreflect.MethodDescriptor, req proto.Message) bool {
+	if !s.Shares.Barring() || c.IsLoopback() || (cred != nil && s.LocalAgents.Has(cred)) {
+		return false
+	}
+	if spansRepos[m.FullName()] {
+		return true
+	}
+	if req == nil || s.Resolve == nil {
+		return false
+	}
+	r := req.ProtoReflect()
+	for _, name := range [...]protoreflect.Name{"repo", "repository", "repository_id", "repositories"} {
+		fd := r.Descriptor().Fields().ByName(name)
+		if fd == nil || fd.Kind() != protoreflect.StringKind {
+			continue
+		}
+		if fd.IsList() {
+			l := r.Get(fd).List()
+			for i := 0; i < l.Len(); i++ {
+				if s.barredName(l.Get(i).String()) {
+					return true
+				}
+			}
+		} else if s.barredName(r.Get(fd).String()) {
+			return true
+		}
+	}
+	return false
+}
+
+// barredName says whether a repository name resolves to one on the never_share list.
+func (s *Service) barredName(name string) bool {
+	if name == "" {
+		return false
+	}
+	_, key, ok := s.Resolve(name)
+	return ok && s.Shares.Barred(key)
 }
 
 // spansRepos names the reads that answer across repositories whatever their request says: the

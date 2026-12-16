@@ -65,6 +65,12 @@ type Settings struct {
 	// default; AHTO_PUBLIC turns it on.
 	Public bool `yaml:"public"`
 
+	// NeverShare are repository identity-key globs (host/path) that no share glob, scoped
+	// grant, dispatch list, bundle publish or peer fetch may let out of this node, kept apart
+	// from the membership log because it describes this node's own data (atlas/rfc/0061). The
+	// owner on this machine still reads them. Empty by default; a change needs a restart.
+	NeverShare []string `yaml:"never_share"`
+
 	// Protocol is the gateway.
 	Protocol protocol.Settings `yaml:"protocol"`
 
@@ -130,7 +136,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir), s.Monitors.Validate(), p2p.CheckNeverShare(s.NeverShare, s.P2P.Networks, s.Agents.Dispatch.Repos))
 }
 
 // debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only

@@ -572,6 +572,9 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 // shareErr is nil when this node shares repo (an identity key) with the dispatch network
 // for run access. Dispatch asks it before the run starts and the fetch asks it again.
 func (s *Server) shareErr(repo string) error {
+	if s.dispatch.Shares.Barred(repo) {
+		return status.Errorf(codes.PermissionDenied, "repository %s is private to this node (never_share)", repo)
+	}
 	if s.dispatch.Shares.Allows(s.dispatch.Network, repo, p2p.AccessRun) {
 		return nil
 	}

@@ -64,3 +64,23 @@ wants the token authorized for it.
 - A remote URL is never written to a log or the lake with its password or token in it.
 - ahto keeps a token only when you run `ahto login --with-token`, and then in your own
   credential helper.
+
+## Keeping them on this node
+
+A repository you crawl is not shared with anyone until a `share` entry says so, but one wide glob
+(or a bundle publish, or a broad grant) could let it out. `never_share` is a list of repository
+globs (`host/path`, as in `share`) that nothing may let out of this node:
+
+```yaml
+never_share:
+  - github.com/acme/closed-app
+  - git.example.com/private/*
+```
+
+- No `share` glob, scoped grant, remote admin, `agents.dispatch.repos` entry or bundle publish
+  reaches a listed repository, and a remote call that names one or lists across repositories gets
+  `PERMISSION_DENIED`. A share or dispatch entry that names a listed repository outright stops the
+  node starting; a wildcard entry is allowed and leaves the listed repositories out.
+- You, on this machine, read them as before.
+- Put the entry in before you crawl the repository; data already published is not recalled.
+  See [RFC 0061](../atlas/rfc/0061-a-never-share-list-keeps-private-repositories-off-every-way-out.md).

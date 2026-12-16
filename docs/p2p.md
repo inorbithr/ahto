@@ -59,6 +59,10 @@ a network shares nothing until you add an entry.
 shared with acme is not shared with beta. Edit the list and send SIGHUP, or restart, to apply
 it.
 
+A repository on the node's `never_share` list ([private repositories](private-repositories.md)) is
+never shared: it beats every `share` glob, however wide, and a `share` entry that names one outright
+stops the node starting.
+
 What `share` does today: the node loads it, validates it (each error names the field, such
 as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in two
 places: a run another peer dispatches here and a member's reads. The node takes that run only when the repository is

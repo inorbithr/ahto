@@ -299,6 +299,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 		r.run = append(r.run, sl.runningNode)
 	}
 	r.shares.Set(s.Networks)
+	r.shares.SetNever(cfg.NeverShare)
 	r.srv.Swap(live())
 	return restartErr
 }
