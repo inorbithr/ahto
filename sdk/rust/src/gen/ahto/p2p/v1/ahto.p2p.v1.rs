@@ -1056,6 +1056,10 @@ pub struct PhoneItem {
     /// The agent it belongs to.
     #[prost(string, tag="15")]
     pub agent: ::prost::alloc::string::String,
+    /// The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+    /// bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+    #[prost(string, tag="16")]
+    pub agent_id: ::prost::alloc::string::String,
 }
 /// PhoneAnswerOption is an answer a row allows.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1369,7 +1373,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1415,7 +1419,22 @@ pub mod phone_frame {
         /// The status value, gateway to phone: on connect and on every change.
         #[prost(message, tag="13")]
         Status(super::StatusUpdate),
+        /// The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
+        #[prost(message, tag="14")]
+        PushToken(super::PhonePushToken),
     }
+}
+/// PhonePushToken is the phone's APNs device token. The gateway keeps it for the phone's peer
+/// id and, when an item is published while that phone is not connected, sends one generic alert
+/// to it (p2p.phone.push). A new one replaces the old. It is never logged or sent to the app.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhonePushToken {
+    /// The device token, 1 to 100 bytes.
+    #[prost(bytes="vec", tag="1")]
+    pub token: ::prost::alloc::vec::Vec<u8>,
+    /// "production" or "development": which APNs host the token belongs to. Anything else is refused.
+    #[prost(string, tag="2")]
+    pub environment: ::prost::alloc::string::String,
 }
 /// PhoneDetailGet asks for the detail of an item.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
