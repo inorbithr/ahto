@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 112
+number: 113
 title: The CLI session helper ends the idle session it replaces
 status: done
 date: 2026-12-16
@@ -29,3 +29,14 @@ Keep the id from the GetSession answer in the idle branch, and after the new ses
 ## Not done
 
 The client label (issue 1636, item 2) and the piles from missing or foreign-address caches stay open.
+
+## 2026-12-16: a later report of "sign in first", and why this change is not the cause
+
+A gateway container updated to a build with this change, and an MCP session then got Unauthenticated "sign in first" on a read. Checked in code and in read-only gateway logs the same day.
+
+- The helper replaces and ends a session only when GetSession answers OK for it and it is idle (`NeedsReauth`, or the idle expiry passed). That happens only under a profile with a session life (enterprise). Under the personal profile an idle session is ended by the store itself (`store.get`, `over`), GetSession then fails with Unauthenticated, and no id is known to end. An idle session of the first kind could already make only GetSession and SignOut (`idleOK`), so ending it changes its error, not whether it works.
+- Two helpers on one cache file: a helper that reads the cache after another wrote a new session sees a live session and keeps it; one that read the old id earlier ends only that old id. A fresh sign-in after a gateway restart, or an old cache, fails GetSession, so nothing is ended.
+- The gateway logs showed unauthenticated MCP calls with no person and no revoke line (revokes are journaled, not logged), so they neither confirm nor refute the helper. They fit a session the gateway no longer knows.
+- The gap found: `mcpProxy.forward` fetched fresh headers only on HTTP 401 or 403. A call refused for an unknown session is a tool result (`isError`, HTTP 200; `protocol.toolError`), so a long-lived proxy kept the dead session id for every later call, after a container swap or a CA rekey, while a fresh `ahto mcp-headers` signed in again.
+- Decided: when a forwarded call's answer is an unauthenticated tool result, drop the kept headers, fetch fresh ones by the same path as the 401/403 retry, and repeat the call once, only when the fresh headers differ from the refused ones (the gateway refused the call before it ran, and the same session would be refused again). The refusal is otherwise returned as it came. Tests: `TestMCPProxySignsInAgainOnUnauthenticatedResult`, `TestMCPProxyUnauthenticatedResultRetriesOnce`.
+- Not proven live: against a real gateway after a container swap. A batch answer (JSON array) is not inspected.
