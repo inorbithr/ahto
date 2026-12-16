@@ -402,9 +402,11 @@ func TestPairingHoldsBothConnectionsUntilJoinOpens(t *testing.T) {
 			testwait.Eventually(t, "the admin closes the other connection", func() bool {
 				return other.h.Network().Connectedness(r.admin.ID()) != network.Connected
 			})
-			if n := r.admin.pair.slotConns(pc); n != 1 {
-				t.Fatalf("the slot holds %d connections after the join opened, want 1", n)
-			}
+			// The slot drops a connection on the network's Disconnected notice, which can land
+			// after the peer sees the close: wait for the count to settle instead of reading it once.
+			testwait.Eventually(t, "the slot holds only the join's connection", func() bool {
+				return r.admin.pair.slotConns(pc) == 1
+			})
 			if _, err := st.Write(AppendFrame(nil, nj)); err != nil {
 				t.Fatal(err)
 			}
