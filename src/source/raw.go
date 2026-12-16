@@ -19,7 +19,9 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -27,43 +29,62 @@ import (
 // rawPath is where the raw surface is mounted unless the config says otherwise.
 const rawPath = "/raw/v1/"
 
-// immutable is the Cache-Control of an answer that never changes: it is named by object
-// or commit id.
-const immutable = "public, max-age=31536000, immutable"
-
 // rawSurface serves the bytes of a blob: GET /raw/v1/<repo>/blob/<oid>[?path=<path>].
 // The path only picks the content type.
+//
+// It reads a blob as GetFile does, so with sign-in on the gateway authorizes GetFile of the
+// repository in the path before the handler runs.
 func (s *Server) rawSurface() protocol.Surface {
-	return protocol.NewSurface("raw", rawPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.raw) })
+	return protocol.NewRoutedSurface("raw", rawPath, rawRoute, func(g *protocol.Gateway) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.raw(g, w, r) })
+	})
 }
 
-func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
+// rawRoute is the rpc a /raw request reads, GetFile of the repository in the path.
+func rawRoute(r *http.Request) (string, proto.Message, error) {
+	repo, _, err := rawTarget(r)
+	if err != nil {
+		return "", nil, err
+	}
+	return Name + ".GetFile", &sourcev1.GetFileRequest{Repo: repo}, nil
+}
+
+// rawTarget is the repository and the blob a /raw path names. The handler sees
+// <repo>/blob/<oid>, with or without the leading slash.
+func rawTarget(r *http.Request) (string, git.OID, error) {
+	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/")
+	i := strings.LastIndex(rest, "/blob/")
+	if i <= 0 {
+		return "", "", status.Error(codes.NotFound, "the path is not /raw/v1/<repo>/blob/<oid>")
+	}
+	repo, err := url.PathUnescape(rest[:i])
+	if err != nil {
+		return "", "", status.Error(codes.InvalidArgument, "the repository in the path is not escaped right")
+	}
+	oid, _, err := git.ParseOID(rest[i+len("/blob/"):])
+	if err != nil {
+		return "", "", status.Errorf(codes.InvalidArgument, "the blob in the path is not a full object id: %v", err)
+	}
+	return repo, oid, nil
+}
+
+func (s *Server) raw(g *protocol.Gateway, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
 		return
 	}
-	// The handler sees <repo>/blob/<oid>, with or without the leading slash.
-	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/")
-	i := strings.LastIndex(rest, "/blob/")
-	if i <= 0 {
-		protocol.FromError(status.Error(codes.NotFound, "the path is not /raw/v1/<repo>/blob/<oid>")).Write(w)
-		return
-	}
-	repo, err := url.PathUnescape(rest[:i])
+	repo, oid, err := rawTarget(r)
 	if err != nil {
-		protocol.FromError(status.Error(codes.InvalidArgument, "the repository in the path is not escaped right")).Write(w)
+		protocol.FromError(err).Write(w)
 		return
 	}
-	oid, _, err := git.ParseOID(rest[i+len("/blob/"):])
-	if err != nil {
-		protocol.FromError(status.Errorf(codes.InvalidArgument, "the blob in the path is not a full object id: %v", err)).Write(w)
-		return
-	}
+	// With sign-in on the repository is the one the grant was checked for.
+	repo = pinnedRepo(r, repo)
 	etag := `"` + string(oid) + `"`
 	if matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", immutable)
+		g.SetImmutable(w.Header())
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -76,9 +97,18 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", contentType(r.URL.Query().Get("path"), data))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("Cache-Control", immutable)
+	g.SetImmutable(h)
 	h.Set("ETag", etag)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// pinnedRepo is the repository a request is served for: the one the gateway authorized, as the
+// id its decision pinned, and the one the path names when sign-in is off.
+func pinnedRepo(r *http.Request, repo string) string {
+	if m, ok := protocol.Authorized(r.Context()).(interface{ GetRepo() string }); ok {
+		return m.GetRepo()
+	}
+	return repo
 }
 
 // maxText and maxLines are the most text GetFile puts in an answer; the rest is at

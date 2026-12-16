@@ -13,7 +13,9 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -69,20 +71,57 @@ const queryRoute = "query"
 // GET /arrow/v1/<repo>/stats?commit=<id>&path=<path> and /arrow/v1/<repo>/query (see
 // arrowQuery). All but query take a commit as the rpcs do; given a full commit id they
 // carry the immutable cache headers and an ETag as /raw does.
+//
+// Each route reads as the rpc it streams, so with sign-in on the gateway authorizes that rpc
+// of the repository in the path before the handler runs (arrowRoute).
 func (s *Server) arrowSurface() protocol.Surface {
-	return protocol.NewSurface("arrow", arrowPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.arrow) })
+	return protocol.NewRoutedSurface("arrow", arrowPath, arrowRoute, func(g *protocol.Gateway) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.arrow(g, w, r) })
+	})
 }
 
-func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
-	// The handler sees <repo>/<route>, with or without the leading slash.
+// arrowTarget is the repository and the route name of an /arrow path, the handler seeing
+// <repo>/<route>, with or without the leading slash.
+func arrowTarget(r *http.Request) (repo, name string, err error) {
 	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/")
 	i := strings.LastIndex(rest, "/")
-	name := rest[i+1:]
-	route, ok := arrowRoutes[name]
-	if i <= 0 || (!ok && name != queryRoute) {
-		protocol.FromError(status.Error(codes.NotFound, "the path is not /arrow/v1/<repo>/ and one of files, activity, stats or query")).Write(w)
+	name = rest[i+1:]
+	if _, ok := arrowRoutes[name]; i <= 0 || (!ok && name != queryRoute) {
+		return "", "", status.Error(codes.NotFound, "the path is not /arrow/v1/<repo>/ and one of files, activity, stats or query")
+	}
+	repo, err = url.PathUnescape(rest[:i])
+	if err != nil {
+		return "", "", status.Error(codes.InvalidArgument, "the repository in the path is not escaped right")
+	}
+	return repo, name, nil
+}
+
+// arrowRoute is the rpc an /arrow request reads and its request: the repository and the
+// commit it names, or none for the free query, which spans repositories.
+func arrowRoute(r *http.Request) (string, proto.Message, error) {
+	repo, name, err := arrowTarget(r)
+	if err != nil {
+		return "", nil, err
+	}
+	commit := r.URL.Query().Get("commit")
+	switch name {
+	case "files":
+		return Name + ".FindFiles", &sourcev1.FindFilesRequest{Repo: repo, Commit: commit}, nil
+	case "activity":
+		return Name + ".GetActivity", &sourcev1.GetActivityRequest{Repo: repo, Commit: commit}, nil
+	case "stats":
+		return Name + ".ListFileStats", &sourcev1.ListFileStatsRequest{Repo: repo, Commit: commit}, nil
+	}
+	return Name + ".RunQuery", &sourcev1.RunQueryRequest{}, nil
+}
+
+func (s *Server) arrow(g *protocol.Gateway, w http.ResponseWriter, r *http.Request) {
+	repo, name, err := arrowTarget(r)
+	if err != nil {
+		protocol.FromError(err).Write(w)
 		return
 	}
+	route := arrowRoutes[name]
 	allow := []string{http.MethodGet, http.MethodHead}
 	if name == queryRoute {
 		allow = append(allow, http.MethodPost)
@@ -90,11 +129,6 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(allow, r.Method) {
 		w.Header().Set("Allow", strings.Join(allow, ", "))
 		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
-		return
-	}
-	repo, err := url.PathUnescape(rest[:i])
-	if err != nil {
-		protocol.FromError(status.Error(codes.InvalidArgument, "the repository in the path is not escaped right")).Write(w)
 		return
 	}
 	if name == queryRoute {
@@ -113,7 +147,7 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	}
 	if etag != "" && matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", immutable)
+		g.SetImmutable(w.Header())
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -124,7 +158,8 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	repoQ, err := st.repo(repo)
+	// With sign-in on the repository is the one the grant was checked for.
+	repoQ, err := st.repo(pinnedRepo(r, repo))
 	if err != nil {
 		protocol.FromError(err).Write(w)
 		return
@@ -133,7 +168,7 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	// The answer of a route never changes for one state, as the rpcs' answers in cached().
 	// q.Encode sorts the parameters, so their order makes no second entry.
 	key := name + "\x00" + repoQ.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + q.Encode()
-	cw := &cacheWriter{ResponseWriter: ew, etag: etag}
+	cw := &cacheWriter{ResponseWriter: ew, g: g, etag: etag}
 	if v, ok := st.arrows.get(key); ok {
 		protocol.ArrowHeaders(w)
 		_, _ = cw.Write(v.([]byte))

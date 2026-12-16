@@ -103,8 +103,10 @@ var immutableRoutes = map[string]bool{
 
 // restSurface is the gateway's REST surface with the immutable cache headers and an
 // ETag on the answers of immutableRoutes.
+//
+// With sign-in on, a conditional request goes through the call.
 func (s *Server) restSurface() protocol.Surface {
-	return protocol.NewSurface(protocol.SurfaceREST, "/", func(g *protocol.Gateway) http.Handler {
+	return protocol.NewInvokingSurface(protocol.SurfaceREST, "/", func(g *protocol.Gateway) http.Handler {
 		next := g.RESTHandler()
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || !immutableRoutes[r.URL.Path] || !fixedCommit(r.URL.Query()) {
@@ -112,13 +114,13 @@ func (s *Server) restSurface() protocol.Surface {
 				return
 			}
 			etag := s.etag(r)
-			if matchETag(r.Header.Get("If-None-Match"), etag) {
+			if !g.Authorizing() && matchETag(r.Header.Get("If-None-Match"), etag) {
 				w.Header().Set("ETag", etag)
-				w.Header().Set("Cache-Control", immutable)
+				g.SetImmutable(w.Header())
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
-			next.ServeHTTP(&cacheWriter{ResponseWriter: w, etag: etag}, r)
+			next.ServeHTTP(&cacheWriter{ResponseWriter: w, g: g, etag: etag}, r)
 		})
 	})
 }
@@ -151,6 +153,7 @@ func (s *Server) etag(r *http.Request) string {
 // and none when etag is empty.
 type cacheWriter struct {
 	http.ResponseWriter
+	g     *protocol.Gateway
 	etag  string
 	wrote bool
 }
@@ -159,7 +162,7 @@ func (c *cacheWriter) WriteHeader(code int) {
 	if !c.wrote {
 		c.wrote = true
 		if code == http.StatusOK && c.etag != "" {
-			c.Header().Set("Cache-Control", immutable)
+			c.g.SetImmutable(c.Header())
 			c.Header().Set("ETag", c.etag)
 		}
 	}
