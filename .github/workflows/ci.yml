@@ -55,6 +55,7 @@ jobs:
       - if: github.event_name == 'pull_request'
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
+          github_token: ${{ github.token }}
           install_args: go node pnpm gitleaks
           cache: false
       # The actionlint check (no_image) runs here when only workflows change, and auto-install
