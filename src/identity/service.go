@@ -65,8 +65,11 @@ type Service struct {
 	// visitor or a member may call them; nil makes every function Call a write.
 	Builtin func(name string) bool
 	// Owner is the node's own key, tagged as the log keeps it: the one key that may mint
-	// the one-time code of `ahto ui`. Nil (no codes) whenever allow_remote is true.
+	// the one-time code of `ahto ui`, and the one credential Revoke refuses to end
+	// (ReasonOwnNodeKey). Nil only where there is no such key.
 	Owner []byte
+	// Remote is allow_remote: a gateway open to remote callers mints no one-time code.
+	Remote bool
 	// Writer commits the entries invites write, signed with Key, the node's admin key: the
 	// authority group of a node that founded the network. Nil, invites are refused.
 	Writer Writer
@@ -341,6 +344,11 @@ const (
 	// ReasonCredentialOrSignature: the credential is not live here or its signature does not
 	// sign this challenge (text layout, audience, origin and hash included).
 	ReasonCredentialOrSignature = "credential_or_signature" //nolint:gosec // a reason code, not a credential
+	// ReasonOwnNodeKey: Revoke named the credential that is the serving gateway's own node
+	// key. It is refused, FAILED_PRECONDITION, because every `ahto` command signs in with it
+	// unless identity.owner_key_file names another bound key, and a revoked key can never be
+	// bound again.
+	ReasonOwnNodeKey = "own_node_key"
 )
 
 // VerifySignIn signs a person in with a device key's signature or a passkey's assertion
@@ -453,7 +461,7 @@ func (s *Service) CreateOneTimeCode(ctx context.Context, req *identityv1.CreateO
 	if !s.on() {
 		return nil, errOff
 	}
-	if s.Owner == nil {
+	if s.Owner == nil || s.Remote {
 		return nil, errNoCode
 	}
 	now := s.now()
@@ -482,7 +490,7 @@ var errNoCode = status.Error(codes.FailedPrecondition, "one-time codes are off: 
 // redeem signs the caller in as the node owner with a live one-time code. A right code is
 // spent; a wrong one spends them all, so none is ever guessed twice.
 func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySignInResponse, error) {
-	if s.Owner == nil {
+	if s.Owner == nil || s.Remote {
 		return nil, errNoCode
 	}
 	if cur, _ := s.current(ctx); cur != nil {

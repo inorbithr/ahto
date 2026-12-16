@@ -267,9 +267,14 @@ type GetInfoResponse struct {
 	ApiLevel int32 `protobuf:"varint,29,opt,name=api_level,json=apiLevel,proto3" json:"api_level,omitempty"`
 	// The optional things this build does, sorted ("upgrade", "version-fields"). A client
 	// enables only what it finds here and ignores a name it does not know.
-	Capabilities  []string `protobuf:"bytes,30,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Capabilities []string `protobuf:"bytes,30,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// The serving gateway's own node key as a credential id: hex, the type byte (01 for
+	// Ed25519) then the public key, the form ListCredentials and Revoke use. A client marks
+	// that credential "this gateway's key" and does not offer to remove it: Revoke refuses it
+	// (reason own_node_key). Empty when the gateway serves no identity.
+	NodeCredentialId string `protobuf:"bytes,31,opt,name=node_credential_id,json=nodeCredentialId,proto3" json:"node_credential_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -510,6 +515,13 @@ func (x *GetInfoResponse) GetCapabilities() []string {
 		return x.Capabilities
 	}
 	return nil
+}
+
+func (x *GetInfoResponse) GetNodeCredentialId() string {
+	if x != nil {
+		return x.NodeCredentialId
+	}
+	return ""
 }
 
 // BuildHealth is what one kind of background build (a search index, a code index, a
@@ -1280,7 +1292,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\x93\b\n" +
+	"\x0eGetInfoRequest\"\xc1\b\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1316,7 +1328,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fbuild_origin\x18\x1b \x01(\tR\vbuildOrigin\x12\x16\n" +
 	"\x06signer\x18\x1c \x01(\tR\x06signer\x12\x1b\n" +
 	"\tapi_level\x18\x1d \x01(\x05R\bapiLevel\x12\"\n" +
-	"\fcapabilities\x18\x1e \x03(\tR\fcapabilities\"\xf9\x01\n" +
+	"\fcapabilities\x18\x1e \x03(\tR\fcapabilities\x12,\n" +
+	"\x12node_credential_id\x18\x1f \x01(\tR\x10nodeCredentialId\"\xf9\x01\n" +
 	"\vBuildHealth\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x120\n" +
