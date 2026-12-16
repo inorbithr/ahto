@@ -1,0 +1,595 @@
+---
+kind: rfc
+number: 61
+title: An OS-level agent sandbox, namespaces with Landlock and seccomp on Linux and Seatbelt on macOS, from one policy
+status: draft
+date: 2026-12-16
+public: false
+summary: "Extends RFC 0028. A local agent run (the claude and codex programs started on the machine that serves the request) gets two layers: layer 1 is the separate Unix user of ADR 0080 (agents.run_as, PR 1411); layer 2 is an OS sandbox the ahto binary sets up itself. On Linux that is user, mount, pid, net, ipc and uts namespaces, Landlock for the file system (the worktree read and write, the toolchain read only, nothing else), a seccomp filter and no_new_privs, with the network namespace reaching the world only through the egress gate in src/egress. Inside Docker without extra privileges the namespaces are not available, so the default there is Landlock, seccomp, no_new_privs and the run user; what it cannot do is listed. On macOS a per-run Seatbelt profile (sandbox-exec) is generated from the same policy. Windows has no native sandbox and runs agents on a Linux peer. One sandbox.Policy type feeds every provider (namespace, seatbelt, the existing Firecracker), is set under agents.os_sandbox, and GetInfo names the active sandbox as a capability. Every program an agent runs is written to the run table as an exec event with the interpreter, the script path, its sha256 and its content. Decided 2026-12-16: the namespace provider is the default local provider, Firecracker stays the choice for code that must be treated as hostile."
+---
+
+## Problem
+
+RFC 0028 gave ahto one sandbox interface and one provider, a Firecracker microVM. It needs Linux
+with KVM and a root-run sandbox host, so it cannot serve the places agents run most:
+
+- a gateway in a container (no `/dev/kvm`, no root, no jailer);
+- the desktop apps, which run the claude and codex programs on the owner's own Mac;
+- a laptop without KVM.
+
+There a run is still a local child process (RFC 0028 "Update 2026-12-16", ADR 0080): it can read
+every file its user can, reach every address the machine reaches, and start any program. PR 1411
+fixes the first half of that for files the gateway owns (a separate user, so the gateway's node
+key, write token and sessions are out of reach). Study 0065 (2026-12-09, in PR 1411) lists what it
+leaves open: the agent still reads and writes everything its own user can, it still reaches the
+gateway API on loopback as a trusted caller, and it reaches the whole internet. The Claude CLI has
+a sandbox of its own for its Bash tool (`Task.Sandboxed`, `src/agent/claude.go`); it covers one
+program's one tool and not codex, not hooks, not MCP servers and not what a script spawns, and
+ahto cannot observe or report it.
+
+This RFC adds the missing middle: an OS sandbox ahto builds around the whole agent process
+tree, with no dependency beyond the one binary (ADR 0008), the same policy on every OS, and a
+log of everything the agent ran.
+
+## What exists, and what this reuses
+
+| Existing | Where | Used for |
+|---|---|---|
+| `sandbox.Provider`, `Sandbox`, `Capabilities`, `Spec`, `ExecRequest`, `Event`, `Env`, `CleanPath` | `src/sandbox/sandbox.go`, `src/sandbox/env.go` | the interface the new providers implement; nothing is renamed |
+| Firecracker provider, guest agent, jailer launcher, uid range, cgroup tracking | `src/sandbox/firecracker`, `src/sandbox/guest` | stays the provider for hostile code; its `Spec.Egress` becomes part of the policy |
+| `egress.Gate` (CONNECT proxy, per-run token, host and port allow list, public addresses only), `egress.Route` and `NewHandler` (credential proxy), `egress.Mux`, `egress.Passthrough` | `src/egress/gate.go`, `egress.go`, `public.go`, `passthrough.go` | the only way out of the sandbox, unchanged |
+| `src/vsock` forwarder | `src/vsock` | the microVM's route to the gate; the namespace provider uses a unix socket instead (below) |
+| Run user (`agents.run_as`) | PR 1411: `src/agent/runas*.go`, `src/internal/procgroup/runas_unix.go` | layer 1; the sandbox starts the program as this user |
+| Run table and events, `runs.Patch.Commands` | `src/runs`, `src/agent/sandboxed.go` (the `Bash` command list, `maxCommands`) | the activity log below extends them |
+| `childenv` allow-list environment | `src/internal/childenv` | the sandboxed program's whole environment |
+| `agents.dispatch.egress_hosts`, `egressName` | `src/agent/settings.go`, `src/agent/dispatch.go` | the host list of the policy |
+| `buildinfo.Declare`, `Capabilities`, and PR 1730 (`protocol.Options.Features`, ADR 0082) | `src/buildinfo`, `cli/settings.go` | how GetInfo names the active sandbox |
+| `procgroup`, `cgroup2` | `src/internal/procgroup`, `src/internal/cgroup2` | process-group kill and, where writable, cgroup limits |
+
+Overlap found while writing this (to be resolved, not duplicated):
+
+- `Task.Sandboxed` and `sandboxSettings` in `src/agent/claude.go` turn on the Claude CLI's own
+  sandbox. Under this RFC `Task.Sandboxed` stays as it is for the CLI's tool-level sandbox; it is
+  not a provider. When the OS sandbox is active the CLI's own sandbox is left off (running one
+  inside the other fails on the CLI's own namespace use and adds nothing ahto can report).
+- `localrun.go` (`LocalSandbox`, `NewLocalRunner`, `ErrNoSandbox`) runs a local run in the
+  Firecracker provider. It is the same path with a different provider; the new providers plug
+  into `sandbox.Provider` and `LocalRunner` is reused, not copied.
+- PR 1411 edits this RFC's parent (RFC 0028) with a short run-user section. This RFC links it and
+  does not repeat it.
+- No other open PR on 2026-12-16 designs an OS sandbox, Landlock, seccomp or Seatbelt (checked
+  against every open PR's changed files and titles).
+
+## Decision (2026-12-16)
+
+1. Two layers. Layer 1: the run user (ADR 0080), built on, not redesigned. Layer 2: an OS
+   sandbox, chosen per host by the policy's `provider` (default `auto`).
+2. The namespace provider is the default local provider on Linux, Seatbelt on macOS.
+   Firecracker (RFC 0028) stays for dispatch to a peer and for code that must be treated as
+   hostile. The namespace provider is a boundary against a mistaken or prompt-injected agent and
+   its tools, not against a kernel exploit; this RFC says so wherever it matters.
+3. One `sandbox.Policy`, one place in settings, one report in GetInfo.
+4. Everything an agent executes is logged with the script's hash and content.
+5. No new dependency: syscalls through `golang.org/x/sys/unix` and BPF assembled with
+   `golang.org/x/net/bpf`, both already in `go.mod`; no bubblewrap, no libseccomp, no cgo.
+
+## Design
+
+### 1. The layers
+
+```mermaid
+flowchart TB
+  subgraph Host["the machine or container that serves the request"]
+    G["gateway: node key, write token, sessions, API"]
+    GT["egress gate: per-run token, host allow list, public addresses only"]
+    subgraph L1["layer 1: its own Unix user (ADR 0080, agents.run_as)"]
+      subgraph L2["layer 2: OS sandbox (this RFC)"]
+        A["agent program and everything it starts"]
+      end
+    end
+  end
+  A -- "only socket it can reach" --> GT
+  GT -- "allowed hosts" --> Net[("internet")]
+  G -. "no path from the sandbox" .-x A
+```
+
+Layer 1 is what PR 1411 builds: `agents.run_as` resolves a user, refuses root and the gateway's
+own uid and gid, gives it its own HOME, TMPDIR and `CLAUDE_CONFIG_DIR`, and refuses the run when
+the switch fails. The sandbox starts the program as that user; it never starts it as the gateway's
+user when the setting is set. Layer 2 is independent: with `run_as` empty it still works (on a
+desktop the user is the owner's own, and the sandbox then is the only boundary, which the report
+says), and layer 1 still works without layer 2 as today. Setting `os_sandbox.mode: require` with
+`run_as` empty on a gateway that serves other people is refused at start-up (a run user is
+required there, same reason as ADR 0080).
+
+### 2. The policy: one type for every provider
+
+New in `src/sandbox` (no new package; `Spec` and `Provider` stay as they are):
+
+```go
+// Policy is what a sandboxed program may do. Everything not listed is denied.
+type Policy struct {
+	Read     []string // absolute paths, read only: the toolchain, system libraries, the CA bundle
+	Write    []string // absolute paths, read and write: the worktree, the run's own TMPDIR and HOME
+	Hide     []string // paths inside Read or Write that stay unreadable (the worktree's .git/hooks, the user's ssh folder)
+	Egress   []string // hosts the gate allows besides the model API, as in Spec.Egress (RFC 0028)
+	Ports    []uint16 // gate ports; empty is 443
+	Gateway  bool     // the run may reach the gateway's MCP route (the run's own credential); never the API
+	Procs    int      // most processes and threads, 0 is the provider's default
+	MemoryMB int      // 0 is no limit where the provider cannot enforce one
+	WallSec  int      // run time bound, 0 is the run's own
+}
+func (p Policy) Validate() error // absolute, clean (CleanPath), no overlap Hide and Write that widens, no "/" in Write
+```
+
+- A path is checked with `sandbox.CleanPath`; a symlink is resolved once when the policy is built
+  (`filepath.EvalSymlinks`) and the resolved path is the one that is allowed, so a policy can never
+  name a link that later points elsewhere. A path that does not exist is refused, not created.
+- `Validate` refuses `/` and the user's whole home in `Write`, any path under the gateway's data
+  folder and under the node key's folder (the layer 1 files), and a `Read` that contains `/proc`
+  or `/sys` wholesale (see "Escapes").
+- `Spec` (RFC 0028) gains `Policy *Policy`. The Firecracker provider reads `Egress` from it and
+  ignores the path lists (the microVM has its own disk); that keeps one source for the host list.
+- Defaults come from one function, `DefaultPolicy(task Task, goos string)`, in `src/agent`:
+  `Write` is `Task.Dir` (the worktree), `<run>/tmp` and `<run>/home`; `Read` is the toolchain
+  (`/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/etc/ssl/certs`, `/etc/resolv.conf` is not
+  included, `/opt` entries named in settings) and, on macOS, `/System`, `/Library`, `/usr`,
+  `/bin`, `/private/etc/ssl`. `Hide` always holds `<worktree>/.git/hooks` and `.git/config` when
+  `Task.Isolated` is set, because an agent that writes a hook can make the owner's later git
+  commands run its code outside any sandbox.
+
+Where it lives in settings (`src/agent/settings.go`, with a line each in `.env.example`, which the
+existing `TestEnvExampleMatchesCode` checks):
+
+```yaml
+agents:
+  os_sandbox:
+    mode: auto          # off | auto | require; default off in phase 1, auto from phase 4
+    provider: auto      # auto | namespace | seatbelt | firecracker
+    read: []            # extra read-only paths, besides the defaults
+    write: []           # extra writable paths
+    egress_hosts: []    # extra hosts through the gate; empty is the model API only
+    # AHTO_AGENTS_OS_SANDBOX_MODE, AHTO_AGENTS_OS_SANDBOX_PROVIDER, ...
+```
+
+`off` changes nothing for existing installs (the same rule PR 1411 follows). `auto` uses the best
+provider the host can run and says which in GetInfo and in the run's first event. `require`
+refuses a run when none can run (never falls back silently), and is what a gateway serving other
+people should set. A task may ask for less than the settings allow (a smaller `Read`/`Write`, fewer
+hosts), never more, the same rule `agents.dispatch.egress_hosts` already applies to a dispatched
+run (`egressAllowed`).
+
+### 3. Linux, native: namespaces, Landlock, seccomp
+
+The ahto binary re-executes itself as a hidden shim, `ahto agent-shim` (not in `--help`, not in
+docs/commands.md; refuses to run unless its first argument is a one-time token the parent put in
+the environment and an inherited file descriptor holds the policy). One binary, ADR 0008: nothing
+else is installed. The parent starts the shim with `exec.Cmd` and `SysProcAttr.Cloneflags`:
+
+```
+CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS
+```
+
+with uid and gid maps that map the run user (layer 1) to itself, and `GidMappingsEnableSetgroups`
+false. The shim, which is PID 1 of the new pid namespace and so also the init that reaps, does in
+this order, and exits with a non-zero status that the parent reports as `sandbox_setup_failed` if
+any step fails (never runs the program half-confined):
+
+1. **Mounts.** `mount(MS_REC|MS_PRIVATE)` on `/` so nothing propagates out. Build a new root in a
+   tmpfs: bind each `Read` path read only (`MS_BIND|MS_RDONLY|MS_NOSUID|MS_NODEV`, remounted to
+   apply the flags), each `Write` path read and write with `MS_NOSUID|MS_NODEV`, a fresh `/tmp`
+   (tmpfs, size from the policy), a minimal `/dev` (null, zero, full, random, urandom, tty bound
+   from the host; no `/dev/shm` shared with the host), and a new `/proc` mounted in the new pid
+   namespace with `hidepid=2` where allowed. Then `pivot_root` and unmount the old root. A path
+   in `Hide` is replaced by an empty read-only bind of `/dev/null` (file) or an empty tmpfs (folder).
+2. **Network.** The new net namespace has only `lo`, brought up by `ioctl(SIOCSIFFLAGS)`. The
+   shim starts the egress bridge here: a goroutine that listens on `127.0.0.1:3128` inside the
+   namespace and copies each connection to the gate through a unix socket the parent passed as an
+   inherited descriptor (the descriptor is the path; there is no file name in the sandbox to
+   connect to). The parent runs the per-run `egress.Gate` exactly as `src/agent/sandboxed.go`
+   does today, with a `Listen` on a unix socket instead of a vsock forwarder, and the run's
+   `HTTPS_PROXY`/`HTTP_PROXY` is `http://ahto:<token>@127.0.0.1:3128` as in RFC 0028. The model
+   API credential never enters: the claude and codex base URLs point at the `egress.Route`
+   handler behind the same bridge (`egress.Mux`), as the microVM path already does. This is a
+   unix-socket sibling of the vsock design, not a second egress implementation: the bridge is the
+   guest agent's 3128 listener moved into the shim (the two share one function in
+   `src/sandbox/guest`, moved to `src/sandbox` so both use it).
+3. **Process limits.** `prctl(PR_SET_NO_NEW_PRIVS, 1)`, `prctl(PR_SET_DUMPABLE, 0)`,
+   `RLIMIT_NPROC`, `RLIMIT_CORE=0`, `RLIMIT_FSIZE` from the policy, and when cgroup v2 delegation
+   exists for the user (`src/internal/cgroup2` already finds the writable subtree), a cgroup with
+   `memory.max`, `pids.max` and `cpu.max`. Without delegation these are not claimed: the report
+   says `limits: rlimit`.
+4. **Landlock.** `landlock_create_ruleset` with the highest ABI the kernel reports (queried with
+   `LANDLOCK_CREATE_RULESET_VERSION`), handling every file access right the ABI knows, then one
+   rule per `Read` path (read, execute where it holds programs) and per `Write` path (read, write,
+   remove, make, truncate), `landlock_restrict_self`. With ABI 4 or newer (Linux 6.7) it also
+   handles `CONNECT_TCP` and `BIND_TCP` and allows connect only to the bridge port; with ABI 6
+   (Linux 6.12) the abstract unix socket and signal scopes. The ABI reached is part of the report.
+   Landlock inside a user and mount namespace is belt and braces: the mounts remove what the
+   program should not see, Landlock stops it from re-mounting or reaching what is left. A kernel
+   without Landlock still gets the mounts; the report says `fs: mount-ns` and not `landlock`.
+5. **seccomp.** A filter built with `golang.org/x/net/bpf` and loaded with
+   `seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC)`; the architecture is checked in
+   the first instruction and anything but the native ABI (x32, ia32 compat) is killed. Default
+   action `SECCOMP_RET_ERRNO(EPERM)` for the denied list, `KILL_PROCESS` for the escape list.
+   Allowed is "what a build tool needs" (the list is a Go table in the one file
+   `src/sandbox/seccomp_linux.go`, kept as data with a test that every entry is a known
+   syscall for the architecture). Denied or killed: `ptrace`, `process_vm_readv/writev`, `kexec_*`,
+   `mount`, `umount2`, `pivot_root`, `chroot`, `setns`, `unshare` and `clone`/`clone3` with a
+   namespace flag, `open_by_handle_at`, `name_to_handle_at`, `bpf`, `perf_event_open`,
+   `userfaultfd`, `keyctl`, `add_key`, `request_key`, `io_uring_*`, `personality`, `reboot`,
+   `swapon/off`, `init_module`, `finit_module`, `delete_module`, `acct`, `quotactl`, `settimeofday`,
+   `clock_settime`, `ioperm`, `iopl`, `lookup_dcookie`, `fanotify_init`, `mount_setattr`,
+   `move_mount`, `open_tree`, `fsopen`, `fsconfig`, `fsmount`, `fspick`; `socket` is allowed for
+   `AF_UNIX` (inside the namespace only), `AF_INET`, `AF_INET6` stream and datagram, and denied
+   for `AF_NETLINK` except `NETLINK_ROUTE` read, `AF_PACKET`, `AF_VSOCK`, `AF_ALG`, `AF_KEY`,
+   `AF_RDS`, `AF_TIPC` and raw sockets. `io_uring` is denied on purpose: it bypasses
+   per-syscall filters and has been the source of many kernel bugs.
+6. **Drop and run.** Close every descriptor but 0, 1, 2 and the bridge's; clear the ambient and
+   bounding capability sets (the user namespace makes the run user root in its own namespace only
+   so it can mount; this step drops the capabilities before the program starts, and `no_new_privs`
+   keeps them from coming back); `execve` the target with the env from `childenv`.
+
+The shim exists to make steps 1 to 6 happen in the child, in one place, before any agent code
+runs: Go cannot run code between `fork` and `exec` safely, which is why the shim is a re-exec and
+not a `SysProcAttr` hook.
+
+What the parent still does: starts the shim, holds the gate, collects events, reads the exit
+status, and tracks the tree through the pid namespace (a `kill` of the shim, which is PID 1,
+takes the whole namespace; no pid is ever signalled by number, the same rule RFC 0028 follows with
+cgroups). `procgroup` is the fallback where the user namespace cannot be created.
+
+### 4. Linux inside Docker, the common gateway deployment
+
+Docker's default profile refuses what steps 1 and 2 need: `unshare`, `clone` with `CLONE_NEW*` and
+`mount` need `CAP_SYS_ADMIN`, which the default capability set withholds, and `no-new-privileges`
+or a user-namespace-restricted host blocks the rest. The default therefore must not need
+`--privileged`, `--cap-add SYS_ADMIN` or a custom seccomp profile. The provider probes at start-up
+and uses the strongest set that works:
+
+| Layer | Works in a default Docker container? | Needs |
+|---|---|---|
+| Run user (ADR 0080) | yes | file capabilities `cap_setuid,cap_setgid,cap_chown` on the binary, as PR 1411 builds; fails closed under `--cap-drop ALL` or `no-new-privileges` (Study 0065) |
+| `no_new_privs`, `RLIMIT_*`, `PR_SET_DUMPABLE` | yes | nothing |
+| Landlock file system (ABI 1, Linux 5.13) | yes, if the host kernel has it and Docker's seccomp profile allows the three `landlock_*` syscalls | to be verified in phase 0 on the Docker versions we support; if blocked, the probe reports it and the only fix is a profile entry, which is the one allowed extra |
+| Landlock TCP connect rule (ABI 4, Linux 6.7) | yes, same conditions | host kernel 6.7 or newer |
+| seccomp filter (self-applied) | yes: a process can add a filter to itself, and a second filter only narrows | nothing; it stacks on Docker's own |
+| User, mount, pid, net, ipc, uts namespaces | no | `CAP_SYS_ADMIN` or an unconfined seccomp profile. Offered as an opt-in (`provider: namespace` with the container started with `--cap-add SYS_ADMIN --security-opt seccomp=<ahto profile>`), never the default |
+| cgroup limits | only with delegation | `--cgroupns=private` and a writable subtree; else rlimits only |
+
+So in a default container the provider is called `landlock` and it provides: the run user, the
+file system limited to the policy by Landlock (the worktree read and write, the toolchain read
+only, everything else, including `/data`, the node key, the other users' homes and `/proc/<other>`
+of other users, denied by the kernel), `no_new_privs`, and the seccomp deny list. The network is
+the part that is weaker, and the RFC says exactly how:
+
+- With Landlock ABI 4 or newer, TCP `connect` is allowed only to the bridge port on loopback.
+  Because the sandbox has no network namespace the bridge is the gateway-side egress gate itself,
+  listening on a loopback port that is not the gateway's API port. The sandbox cannot reach the
+  gateway's API port or any other port: this closes the loopback hole of Study 0065 for the run
+  (a gateway with sign-in off still treats a loopback socket as the machine, the sandbox just
+  cannot open one to that port). Residual: another process in the container that listens on the
+  gate's port number on another address is reachable, and a TCP connection on the allowed port to
+  an address that is not the gate goes through (the rule is by port, not address). The gate's port is
+  chosen at random per run and listens on one address; the residual is a service on the same port
+  number on a non-loopback address of the host, which the egress gate's own public-address check
+  does not cover because the connection never reaches it. Reported, not fixed (Follow-ups).
+- With Landlock before ABI 4 (a kernel older than 6.7) the kernel cannot restrict the network. The
+  filter cannot read a `sockaddr` (BPF cannot dereference the pointer), so seccomp cannot do
+  it either. In that case the provider offers two choices through `os_sandbox.net`: `gate`
+  (default; the run gets the proxy variables and the filesystem limits, and GetInfo says
+  `net: advisory`, so a program that ignores the proxy still reaches the network and the gateway's
+  loopback), or `none` (seccomp denies `socket(AF_INET*)`; the program cannot call a model API, so
+  only the egress-route-backed claude run fails, which is why it is not the default). Honest
+  consequence: on an old kernel in a default container the network is not contained, and the
+  report says so.
+- Pathname unix sockets are open to `connect` under every Landlock ABI released at the time of
+  writing for sockets the user can open by permission; abstract sockets need the scope of ABI 6.
+  The container's own sockets (the Docker socket, if mounted) are protected by file permission
+  and by not being mounted; a deployment that mounts the Docker socket into the gateway is
+  outside what any sandbox here can help with, and the documentation says so.
+
+### 5. macOS: Seatbelt
+
+Desktop apps run the agent programs natively on the owner's Mac. The provider `seatbelt`
+generates a profile string per run from the same `Policy` and starts the program with
+`/usr/bin/sandbox-exec -p <profile> -D WORKTREE=... -- <program>` (the profile on the command
+line, not a file, so nothing is left on disk and nothing can be swapped between write and use):
+
+```scheme
+(version 1)
+(deny default)
+(import "system.sb")                         ; the minimum a process needs to run
+(allow process-exec* (subpath "/usr/bin") ...)            ; from Policy.Read where it holds programs
+(allow file-read* (subpath "/System") (subpath "/Library") (subpath "/usr") (subpath "/bin") ...)
+(allow file-read* file-write* (subpath (param "WORKTREE")) (subpath (param "RUN_TMP")))
+(deny  file-read* file-write* (subpath (param "HIDE_0")) ...)   ; Policy.Hide, after the allows
+(deny  network*)
+(allow network-outbound (remote ip "localhost:<gate port>"))     ; the gate; nothing else
+(allow network-outbound (literal "/<gate unix socket>"))
+(allow sysctl-read) (allow mach-lookup (global-name "com.apple.system.logger")) ; named, not "allow all"
+```
+
+- Deny by default; worktree read and write; the system read only; network only to the gate, which
+  is the one place the gateway's own address and the model API host are reachable (the gate's
+  allow list holds the model API host; the gateway is reached through the run's MCP route, not by
+  address). Hosts come from the policy, as on Linux; Seatbelt filters IP and port, not names, so
+  names are enforced by the gate and Seatbelt only by "the gate's port".
+- Paths are resolved with `EvalSymlinks` and given to the profile as parameters (`-D`), never
+  pasted into the profile text, so a path with a quote or a paren cannot change the profile. Each
+  value is `Validate`d as in section 2.
+- macOS has no pid or mount namespace, no seccomp and no Landlock: a process the sandbox allowed
+  can `ps` the machine and can send signals to the owner's other processes of the same user. The
+  report says `fs: seatbelt, net: seatbelt, proc: none`. The run user (layer 1) is optional on a
+  Mac; with `agents.run_as` empty the profile is the only boundary, and a process inside it can
+  still use any Mach service the profile allows, which is why the Mach lookups are a named list.
+- **Deprecation, honestly.** Apple's man page marks `sandbox-exec` deprecated (not removed); the underlying Seatbelt/SBPL mechanism is what App Sandbox and
+  Apple's own daemons use, is unchanged through the macOS versions we run, and Apple ships
+  `sandbox-exec` in the base system. There is no public replacement for a command-line, per-process
+  profile: App Sandbox needs a signed app with entitlements, not an arbitrary child. So we use it
+  and plan for it to break: (1) the provider runs a self-test at start-up and per macOS
+  version (a profile that denies a write, and one that allows it) and reports `seatbelt: broken`
+  instead of running unsandboxed; (2) `mode: require` then refuses runs; (3) the fallback is a
+  Linux peer: the agent run is dispatched over the ahto P2P network to a peer with the namespace or
+  Firecracker provider (RFC 0030), which already exists; (4) the app can also offer a Docker
+  Desktop or Linux VM path later (Follow-ups). The profile language is documented only by
+  examples in Apple's own system profiles (`/System/Library/Sandbox/Profiles`); the generator
+  uses only constructs those profiles use, and the self-test is the guard against a change.
+  This deprecation status was not re-checked against a macOS release on 2026-12-16 beyond the
+  facts above; see Not proven live.
+
+### 6. Windows
+
+No native equivalent is built. There is no unprivileged per-process file system and network
+boundary comparable to namespaces or Seatbelt that the single binary can set up (AppContainer
+needs package identity and a capability SID set per process, and a restricted token does not
+confine the network). An agent for a Windows user runs on a Linux machine, the owner's or a
+teammate's, reached over the ahto P2P network with the existing dispatch (RFC 0030): the desktop
+app on Windows sends the run to a peer, the peer's provider is namespace or Firecracker, and the
+run table on the caller shows it. `mode: require` on Windows therefore means "dispatch only";
+a local run is refused with a message that names the setting and the peer option.
+
+### 7. How GetInfo says which sandbox is active
+
+PR 1730 (ADR 0082) already makes `capabilities` the sorted union of `buildinfo.Capabilities()`
+and `protocol.Options.Features`, filled in `cli/settings.go` from the same `Settings` value the
+gateway is built from. This RFC adds names to that list and nothing else (a capability is never
+removed or re-meant, ADR 0082):
+
+- `agent-sandbox` is present when a provider is active and would be used for a run now.
+- `agent-sandbox.<provider>`: `namespace`, `landlock`, `seatbelt` or `firecracker`.
+- `agent-sandbox.fs.<kind>`: `landlock-abi<N>`, `mount-ns`, `seatbelt`, `none`.
+- `agent-sandbox.net.<kind>`: `netns-gate`, `landlock-gate`, `seatbelt-gate`, `advisory`, `none`.
+- `agent-sandbox.user` when layer 1 is active.
+- `agent-sandbox.require` when `mode` is `require`.
+
+They are words of letters, digits, `-` and `.`; the first set follows the existing capability
+syntax (`p2p.phone` already uses a dot), so no rule changes. The names are computed once at
+start-up by the provider's probe (the same probe that decides `auto`), not on each call, so
+`GetInfo` stays at its current cost and no hot path changes. An app that wants a sentence reads
+the same names; the run's first event (`runs.KindState`, phase `starting`) carries the full probe
+result (kernel, Landlock ABI, which steps failed and why) so a user can see why a run is `advisory`.
+A gateway that cannot run any provider and has `mode: require` names none and refuses runs; it
+does not claim a sandbox it does not have.
+
+### 8. The activity log: every script an agent runs
+
+Today the run table keeps, for a sandboxed run, a list of at most 200 Bash command strings clipped to
+`maxCommand` (`runs.Patch.Commands`, built from the `tool_call` events in
+`src/agent/sandboxed.go`). That says what the agent asked a tool to do, not what ran: a
+`python -c "<body>"` is clipped, `python build.py` does not say what `build.py` held, and a program
+started by a program is not seen at all. The log is extended, not replaced:
+
+- **A new run event kind `exec`** (`runs.KindExec`, next to `KindPatch` and `KindState` in
+  `src/runs`), one row per program the sandbox saw start, in order, with `seq` as every event has.
+  Its fields are in the existing event JSON (no new table, so RFC 0033's `run_events` view shows it
+  with no change):
+  `pid` (inside the sandbox), `ppid`, `cwd`, `argv` (each element clipped to 4 KiB, at most 64
+  elements), `exe` (the resolved path), `interp` (the interpreter when `exe` is one of the known
+  interpreters `python*`, `node`, `bun`, `deno`, `ruby`, `perl`, `sh`, `bash`, `zsh`, `lua`, `php`),
+  `script` (the path when the first non-option argument is a file), `inline` (the body when the
+  interpreter's `-c`, `-e` or `--eval` flag, or stdin from `-`, gave it), `sha256` (of the
+  script file's bytes, or of the inline body), `size`, `content` (the script text, UTF-8 only, up to
+  64 KiB; longer keeps the first 64 KiB with `truncated: true` and the hash of the whole), and
+  `source` (`sandbox` when the provider saw it start, `agent` when only a tool_call said so, the same
+  distinction `sandbox.Event.Source` already makes for guest versus host).
+- **Linux providers.** The seccomp filter returns `SECCOMP_RET_USER_NOTIF` for `execve` and
+  `execveat` only (every other allowed syscall stays at `RET_ALLOW`, so the cost is on `exec`, not
+  on the hot syscalls). The shim, which holds the notification descriptor (passed up to the parent
+  with `SCM_RIGHTS` after the filter is loaded), reads the target's `argv` and `exe` from
+  `/proc/<pid>/mem` (pid translated through the namespace), hashes the script file by opening it
+  through `/proc/<pid>/root` at the notified time, validates the notification id before and after
+  (`SECCOMP_IOCTL_NOTIF_ID_VALID`), and answers `CONTINUE`. A multi-threaded program can change its
+  `argv` between the read and the continue; that is a known limit of user notification (it is a log,
+  not an access decision, and every `exec` is also decided by Landlock and the mounts regardless).
+  The log says the content is "what the supervisor read at the time of the call". The notification
+  descriptor needs `no_new_privs` and works without `CAP_SYS_ADMIN`, so it works in Docker.
+- **macOS.** Seatbelt cannot log allowed operations. The Mac log is built from the agent's own tool
+  events: the existing `tool_call` for `Bash`, `Write` and `Edit` is parsed in
+  `src/agent/sandboxed.go` today only for Bash command text (`p.commands`). That code moves to a
+  small function that both the Linux and macOS paths call, and it extends to: an inline body is
+  logged in full (up to 64 KiB, not clipped to `maxCommand`); a command that starts an
+  interpreter on a path inside `Policy.Write` gets that file read and hashed when the `tool_call`
+  arrives (event `source: agent`); the `Write` tool's content is hashed and kept by path, so a later
+  `python x.py` links to the content last written to `x.py`. A program started by a program on a
+  Mac is not seen; the report says `exec-log: tool-calls`. (EndpointSecurity would see it and
+  needs a signed system extension with an Apple entitlement; out of scope.)
+- **Secrets.** The content passes the existing scrubber (`sandboxRun.scrub`, the one used for tool
+  output) before it is stored, and the event says `scrubbed: n` when it changed anything. A script
+  that holds a secret the scrubber misses is stored as the agent wrote it: the log is as private as
+  the run table, which is the admin-only view of RFC 0033.
+- **Storage.** Events in the run table as now; a script body over 64 KiB is not kept, only hashed.
+  Identical scripts are one hash many times (the hash is the key a person searches by). No new
+  store, no second log.
+- **Reading it.** `ahto agent runs <id> --execs` and the `run_events` SQL view (RFC 0033) show the
+  rows; the Ahto Term run page lists them under the tool calls, with the hash and the text. A person
+  can answer "what exactly ran" by reading the row, and "did the same script run twice" by the hash.
+
+### 9. Threat model
+
+What each layer is meant to stop, and what stays open. "Run user" is layer 1; "Landlock", "mounts",
+"netns" and "seccomp" are the parts of layer 2.
+
+| Escape or abuse | Run user | Mounts (netns provider) | Landlock | seccomp | netns or Seatbelt net | What stays open |
+|---|---|---|---|---|---|---|
+| Read the node key, write token, sessions, other users' files | stops, by file mode | stops: not mounted | stops | | | a mode mistake on a path in `Read` or `Write`; `Validate` refuses the gateway's folders |
+| Write outside the worktree | | stops | stops | | | the worktree itself and the run's TMPDIR are writable by design |
+| Symlink in the worktree to `/etc`, `~/.ssh`, `/data` | | the link resolves inside the new root, where the target is absent or read-only | Landlock checks the resolved file, not the link, so it is denied | | | a link to something in `Read` is readable (it already was) |
+| `.git/hooks` or `.git/config` written by the agent, run later by the owner's git outside the sandbox | | | | | | open unless `Hide` is on; on by default for isolated runs; the owner's commit still runs it otherwise. The log shows the write |
+| `/proc/<pid>/mem`, `/proc/self/root`, `/proc/<pid>/environ` of the gateway | stops (other uid) | stops: new pid namespace, new `/proc` | `/proc` not in `Read` for the Docker provider | | | in the Docker (no pid ns) provider the process list is visible; environ of other uids is denied by the kernel, of the same uid is not (so layer 1 matters) |
+| `ptrace` another process of the same user | | stops: pid ns | | stops (denied) | | the macOS provider has no pid namespace: a process can signal the user's other processes. Run user helps there |
+| Mount tricks: bind a path back, `mount` a new fs, `open_by_handle_at` to reach a file outside | | stops (private mount propagation; mounting needs a capability the shim dropped) | | stops (`mount`, `open_by_handle_at`, `fsopen` denied) | | a kernel bug in a syscall the filter allows |
+| New user namespace inside to get capabilities again | | | | stops: `unshare`/`clone` with `CLONE_NEWUSER` denied; `no_new_privs` | | |
+| Unix socket to the gateway or a sibling (a pathname socket, the Docker socket) | file mode | stops: not mounted | pathname connect is not covered by Landlock before newer ABIs; the mount is what stops it on the netns provider | | Seatbelt denies unlisted `network*` | on the Docker provider, a socket the user may open and that is reachable at a path in `Read` or `Write` stays reachable; do not put one there. Abstract sockets: ABI 6 scope, else open |
+| Gateway API on loopback | | stops: its own net ns | ABI 4 stops by port | | stops by deny | no ABI 4 and no netns (Docker on an old kernel): open, reported `advisory` |
+| Direct internet, a reverse shell, a raw socket | | stops: no route, only the bridge | ABI 4 stops by port | raw and netlink sockets denied | stops | residual noted for the Docker provider above |
+| DNS | | stops: no resolver in the namespace; names are resolved by the gate on the host, which refuses private and own addresses (`src/egress/public.go`) | | UDP to port 53 not stoppable by seccomp | Seatbelt denies | in the advisory case DNS over UDP is open (a covert channel, not code execution) |
+| Data out through an allowed host | | | | | | the model API and `egress_hosts` carry whatever the agent sends; the sandbox does not read content. The gate's per-run token and host list are the control |
+| Fork bomb, memory or disk exhaustion | | | | `RLIMIT_NPROC`, `RLIMIT_FSIZE` | cgroup where delegated | memory is unbounded without cgroup delegation; tmpfs size is bounded |
+| Side channels, speculative execution, a kernel exploit | | | | | | not in scope: same kernel; Firecracker (RFC 0028) is the answer for hostile code |
+| The agent edits the shim or the binary | stops: not writable, not in `Write` | stops | stops | | | |
+| A TOCTOU on `exec` content in the log | | | | | | the log is a record of what the supervisor read; known limit |
+
+Principles the table follows, each tied to something already in the code: the policy resolves
+symlinks once and allows the resolved path; paths are `CleanPath`ed; the environment is the whole
+`childenv` list, nothing inherited; a failed setup step refuses the run, as `agents.run_as` does;
+and the report names what is not enforced instead of claiming it.
+
+**Monitors the built thing needs** (to be defined in the implementation PRs, each with a test that
+fails when it breaks):
+
+- `agent_sandbox_setup_failed_total{provider,step}` and a check that it is zero in steady state;
+- `agent_sandbox_active` gauge per provider, and a monitor that fires when the provider that
+  `mode: require` named is not the one running;
+- the probe result as a monitor: Landlock ABI below the minimum the policy needs, seccomp load
+  failure, a missing delegated cgroup, Seatbelt self-test failing;
+- `agent_sandbox_denied_total{kind}` from the shim: Landlock and seccomp denials where the kernel
+  reports them (audit is not available in a container; the shim counts `EPERM` returns it can see
+  through the notification path only for exec, so the monitor covers exec denials and setup, not
+  every denial; say so in the dashboard);
+- exec events per run and the largest script size, so a run that suddenly starts hundreds of
+  programs is visible.
+
+### 10. Rollout, performance, benchmark
+
+**Order.** Linux first (the gateway and the Docker image), then macOS, then the Windows-to-peer
+message. Default `off` until phases 1 to 3 are proven, then `auto`; `require` is a setting for a
+gateway that serves other people from the day it exists.
+
+**Cost.** Targets: sandbox setup under 5 ms for the namespace provider and under 2 ms for the
+Landlock-only provider over a plain `fork`+`exec` (no image to boot, unlike the microVM's 209 ms),
+no measurable cost on the program's syscalls except `execve` (one notification round trip, target
+under 50 microseconds each), and no cost on file reads and writes (Landlock is a per-open check, a
+few percent of an `open` and none on `read`/`write`; seccomp is a short BPF program, tens of
+nanoseconds a syscall). Memory: the shim's resident size, which is the gateway binary's pages
+(shared with the parent, copy on write) plus the bridge's two buffers; target under 20 MiB RSS each,
+measured. A gateway with many runs holds one shim per run.
+
+**How it is benchmarked** (all on a Linux host, not the Mac, per the repository's rule for heavy
+tests; the macOS provider on a Mac for the numbers that apply to it):
+
+- a Go benchmark in `src/sandbox` over the existing `Provider` interface, `Create` plus `Exec` of
+  `/bin/true` for: no sandbox, `run_as` only, landlock, namespace; ns/op, B/op, allocs/op
+  against the same benchmark on main;
+- a syscall microbenchmark inside the sandbox (a tight loop of `getpid`, `open`+`close` of a
+  worktree file, `read` of 1 MiB, `fork`+`exec` of `/bin/true`) against the same run outside:
+  ns per call, with seccomp on and off to separate its cost;
+- an end-to-end build task (`go build ./src/...` in the worktree) wall time and CPU, sandbox
+  against none, five runs, median and spread;
+- the exec-log cost: a script that starts 1000 children, with and without `USER_NOTIF`;
+- RSS and goroutine count per shim, and a soak under `-race` that starts and stops 200 runs and
+  shows goroutines and heap back to baseline (the owner's rule for anything with a data path).
+
+If a number misses its target the decision here is revisited before the default changes from `off`.
+
+## Alternatives considered
+
+- **bubblewrap or firejail.** Rejected: an external dependency, which the one-binary rule (ADR
+  0008) forbids, and bubblewrap itself needs unprivileged user namespaces that Docker's default
+  profile denies (Study 0065 rejected it for the same reason).
+- **Only Landlock and seccomp everywhere, no namespaces.** Simpler, works in Docker, but cannot
+  hide `/proc`, cannot give the network a place that has no route, and on kernels before 6.7 cannot
+  restrict TCP at all. Kept as the Docker default, not the whole design.
+- **Always a Firecracker microVM.** The strongest boundary, already built, but needs KVM and a
+  root host; not available in the common container or on a Mac (Study 0065). It stays the answer
+  for hostile code.
+- **A container per run.** Needs the Docker socket or a second container (Study 0065, option 2),
+  which hands the gateway the power to start anything. Not rejected for good: it is the "agent in a
+  second container" route and fits the same `Provider` interface later.
+- **Rely on the CLI's own sandbox (`Task.Sandboxed`).** One program, one tool, not observable,
+  not for codex. Kept as it is, left off when the OS sandbox is on.
+- **gVisor.** A second large dependency and runtime, needs the same privileges for its default
+  platform in a container. Not worth it for a local run.
+
+## Phases
+
+0. **Probe.** `src/sandbox` probe (kernel, Landlock ABI via `landlock_create_ruleset`, seccomp,
+   user namespace, cgroup delegation, the macOS self-test) with no behaviour change, its result
+   in the run's first event and the capabilities. Run on the Docker versions we support to settle
+   the Landlock-in-Docker question in the table above.
+1. **Policy and settings.** `sandbox.Policy`, `DefaultPolicy`, `agents.os_sandbox`, `.env.example`,
+   the GetInfo names (after PR 1730 merges), the `exec` event kind with the agent-reported source
+   (works on every OS, no sandbox needed).
+2. **Landlock, seccomp and the run user (Linux, Docker default).** The `landlock` provider and the
+   shim; `no_new_privs`; the exec user-notification log.
+3. **Namespaces (Linux native).** Mounts, net namespace, the bridge, cgroup limits.
+4. **Seatbelt (macOS).** Profile generator, self-test, the tool-call exec log.
+5. **Default `auto`**, docs, the Windows-to-peer message.
+
+## Test plan
+
+Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
+
+- Policy: table tests for `Validate` (relative path, `..`, symlink target outside, `/`, gateway
+  folder, overlap), `DefaultPolicy` per OS and per task, a fuzz test for the profile generator
+  (any path text yields a profile that parses and never changes shape), a golden test for the
+  Seatbelt profile.
+- Linux, each as a `_linux_test.go` run as the run user: write outside the worktree fails; read of
+  `/data`, the node key and another user's file fails; a symlink to `/etc/shadow` and to the
+  gateway folder fails; `ptrace` of a sibling fails; `mount`, `unshare`, `open_by_handle_at`,
+  `io_uring_setup` return `EPERM`; a new user namespace fails; `/proc/1/environ` of the gateway is
+  not readable; connect to the gateway's API port fails (ABI 4 and netns variants); a connect to
+  the bridge works and a connect through it to a host outside the list is refused by the gate; DNS
+  from inside fails; a fork bomb stops at `RLIMIT_NPROC`; a setup step that fails (policy names a
+  missing path, Landlock unavailable under `require`) refuses the run and starts nothing.
+- Docker: the same tests inside a throwaway container with the default capabilities and default
+  seccomp profile, for Landlock-only; the result table in Study form with the Docker and kernel
+  versions; and the same container with `--cap-drop ALL` and `no-new-privileges` to check the
+  failure is closed.
+- Exec log: `python -c`, `python x.py`, `sh -c`, a script that spawns a script; the row has the
+  right hash and content, an oversize script is hashed only, a script with a planted secret is
+  scrubbed, and a shebang script names its interpreter. On macOS: the tool-call path.
+- macOS: the self-test, a profile that denies a write outside the worktree, allows the
+  worktree, denies a connection to the gateway port, allows the gate's.
+- Capabilities: `GetInfo` names for each provider and for `off`, and a settings test that a
+  capability is absent when the sandbox cannot run (the check PR 1730 adds).
+- Performance and memory: the benchmarks above, with pprof heap (inuse and alloc) and CPU
+  tops and the soak under `-race` in the implementing PR's Proof.
+
+## Not proven live
+
+Nothing in this RFC has been built or run. Specifically unproven: that Landlock's three syscalls are
+allowed by the default seccomp profile of the Docker versions in use, and from which kernel; that the
+`exec` user notification works under a default Docker profile as the table says; that a user namespace
+plus Landlock stack as described loads in that order on the supported kernels; the cost numbers
+(they are targets); the current deprecation status and behaviour of `sandbox-exec` on the macOS
+release in use (the text above is from Apple's published man page and system profiles as known on
+2026-12-16 and was not re-run on a Mac for this RFC); Docker Desktop on a Mac (a Linux VM, so it is the
+Docker provider there, not Seatbelt). The seccomp allow and deny lists are the design, not a reviewed
+list: phase 2's PR carries the reviewed table.
+
+## Follow-ups
+
+- Resolve the residual of the Docker provider's port-only TCP rule (a per-run gate on a unix
+  socket needs a Landlock ABI that covers pathname socket connects, or a netns).
+- A container provider (an agent container beside the gateway, Study 0065 option 2) behind the same
+  `Provider` interface.
+- A Docker Desktop or Linux VM path for the Mac app if `sandbox-exec` stops working.
+- EndpointSecurity-based exec log on macOS, if the app is ever signed with the entitlement.
+- Windows: re-check AppContainer when the single binary can carry a package identity.
+- Move the guest agent's 3128 bridge function into `src/sandbox` (phase 3) and delete the copy in
+  `src/sandbox/guest`; report any other duplicate of the proxy bridge found on the way.
+- Record the allowed and denied syscalls and the Landlock ABI as docs in `docs/agents.md` when
+  phase 2 ships.
+- After PR 1411 merges, link this RFC from its RFC 0028 section; after PR 1730 merges, add the
+  capability names to `docs/commands.md`.
