@@ -33,10 +33,10 @@ type Surface interface {
 type authKind uint8
 
 const (
-	// authNone is a surface that did not say: NewSurface.
-	authNone authKind = iota
+	// The zero value is a surface that did not say: NewSurface.
+	//
 	// authInvokes: every call it makes goes through Gateway.Call or Invoke, which authorize.
-	authInvokes
+	authInvokes authKind = iota + 1
 	// authPublic: it answers nothing a session guards, or proves the caller itself.
 	authPublic
 	// authRoutes: the gateway authorizes each request as the rpc its route names, before
