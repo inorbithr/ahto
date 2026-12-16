@@ -31,15 +31,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PhoneLinkService_PublishItems_FullMethodName      = "/ahto.p2p.v1.PhoneLinkService/PublishItems"
-	PhoneLinkService_WatchLink_FullMethodName         = "/ahto.p2p.v1.PhoneLinkService/WatchLink"
-	PhoneLinkService_PublishDetail_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishDetail"
-	PhoneLinkService_ResolveAnswer_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/ResolveAnswer"
-	PhoneLinkService_PublishAgents_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishAgents"
-	PhoneLinkService_PublishStatus_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishStatus"
-	PhoneLinkService_PublishShares_FullMethodName     = "/ahto.p2p.v1.PhoneLinkService/PublishShares"
-	PhoneLinkService_PushTerminalFrame_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame"
-	PhoneLinkService_ListPhones_FullMethodName        = "/ahto.p2p.v1.PhoneLinkService/ListPhones"
+	PhoneLinkService_PublishItems_FullMethodName        = "/ahto.p2p.v1.PhoneLinkService/PublishItems"
+	PhoneLinkService_WatchLink_FullMethodName           = "/ahto.p2p.v1.PhoneLinkService/WatchLink"
+	PhoneLinkService_PublishDetail_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/PublishDetail"
+	PhoneLinkService_ResolveAnswer_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/ResolveAnswer"
+	PhoneLinkService_PublishAgents_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/PublishAgents"
+	PhoneLinkService_PublishStatus_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/PublishStatus"
+	PhoneLinkService_PublishOffers_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/PublishOffers"
+	PhoneLinkService_ResolvePhoneRequest_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/ResolvePhoneRequest"
+	PhoneLinkService_PublishShares_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/PublishShares"
+	PhoneLinkService_PushTerminalFrame_FullMethodName   = "/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame"
+	PhoneLinkService_ListPhones_FullMethodName          = "/ahto.p2p.v1.PhoneLinkService/ListPhones"
 )
 
 // PhoneLinkServiceClient is the client API for PhoneLinkService service.
@@ -89,6 +91,25 @@ type PhoneLinkServiceClient interface {
 	// paired phones only. An unset or empty status clears it. The value lives until the next
 	// call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
 	PublishStatus(ctx context.Context, in *PublishStatusRequest, opts ...grpc.CallOption) (*PublishStatusResponse, error)
+	// Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+	// Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+	// p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+	// whatever was given. The value lives until the next call or the end of the publisher's
+	// WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+	// label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+	// without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+	PublishOffers(ctx context.Context, in *PublishOffersRequest, opts ...grpc.CallOption) (*PublishOffersResponse, error)
+	// Tells the phone what the app did with a request it was handed (a RequestReceived event of
+	// WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+	// The gateway keeps the last result, so a phone that sends the same request again gets it and the
+	// app is not told twice; QUEUED keeps the request open for its second result. A result for a
+	// request that is not open is dropped and counted. The result is information for the phone only:
+	// the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+	// same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+	// unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+	// expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+	// Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+	ResolvePhoneRequest(ctx context.Context, in *ResolvePhoneRequestRequest, opts ...grpc.CallOption) (*ResolvePhoneRequestResponse, error)
 	// Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
 	// and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
 	// share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
@@ -188,6 +209,26 @@ func (c *phoneLinkServiceClient) PublishStatus(ctx context.Context, in *PublishS
 	return out, nil
 }
 
+func (c *phoneLinkServiceClient) PublishOffers(ctx context.Context, in *PublishOffersRequest, opts ...grpc.CallOption) (*PublishOffersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishOffersResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishOffers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *phoneLinkServiceClient) ResolvePhoneRequest(ctx context.Context, in *ResolvePhoneRequestRequest, opts ...grpc.CallOption) (*ResolvePhoneRequestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolvePhoneRequestResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_ResolvePhoneRequest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *phoneLinkServiceClient) PublishShares(ctx context.Context, in *PublishSharesRequest, opts ...grpc.CallOption) (*PublishSharesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PublishSharesResponse)
@@ -265,6 +306,25 @@ type PhoneLinkServiceServer interface {
 	// paired phones only. An unset or empty status clears it. The value lives until the next
 	// call or the end of the publisher's WatchLink stream. Errors as PublishAgents.
 	PublishStatus(context.Context, *PublishStatusRequest) (*PublishStatusResponse, error)
+	// Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+	// Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+	// p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+	// whatever was given. The value lives until the next call or the end of the publisher's
+	// WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+	// label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+	// without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+	PublishOffers(context.Context, *PublishOffersRequest) (*PublishOffersResponse, error)
+	// Tells the phone what the app did with a request it was handed (a RequestReceived event of
+	// WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+	// The gateway keeps the last result, so a phone that sends the same request again gets it and the
+	// app is not told twice; QUEUED keeps the request open for its second result. A result for a
+	// request that is not open is dropped and counted. The result is information for the phone only:
+	// the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+	// same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+	// unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+	// expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+	// Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+	ResolvePhoneRequest(context.Context, *ResolvePhoneRequestRequest) (*ResolvePhoneRequestResponse, error)
 	// Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
 	// and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
 	// share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
@@ -312,6 +372,12 @@ func (UnimplementedPhoneLinkServiceServer) PublishAgents(context.Context, *Publi
 }
 func (UnimplementedPhoneLinkServiceServer) PublishStatus(context.Context, *PublishStatusRequest) (*PublishStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishStatus not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishOffers(context.Context, *PublishOffersRequest) (*PublishOffersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishOffers not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) ResolvePhoneRequest(context.Context, *ResolvePhoneRequestRequest) (*ResolvePhoneRequestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolvePhoneRequest not implemented")
 }
 func (UnimplementedPhoneLinkServiceServer) PublishShares(context.Context, *PublishSharesRequest) (*PublishSharesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishShares not implemented")
@@ -444,6 +510,42 @@ func _PhoneLinkService_PublishStatus_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PhoneLinkService_PublishOffers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishOffersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishOffers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishOffers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishOffers(ctx, req.(*PublishOffersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PhoneLinkService_ResolvePhoneRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolvePhoneRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).ResolvePhoneRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_ResolvePhoneRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).ResolvePhoneRequest(ctx, req.(*ResolvePhoneRequestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PhoneLinkService_PublishShares_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PublishSharesRequest)
 	if err := dec(in); err != nil {
@@ -524,6 +626,14 @@ var PhoneLinkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PublishStatus",
 			Handler:    _PhoneLinkService_PublishStatus_Handler,
+		},
+		{
+			MethodName: "PublishOffers",
+			Handler:    _PhoneLinkService_PublishOffers_Handler,
+		},
+		{
+			MethodName: "ResolvePhoneRequest",
+			Handler:    _PhoneLinkService_ResolvePhoneRequest_Handler,
 		},
 		{
 			MethodName: "PublishShares",

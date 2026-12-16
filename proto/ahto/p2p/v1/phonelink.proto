@@ -98,6 +98,37 @@ service PhoneLinkService {
       body: "*"
     };
   }
+  // Keeps what the Mac allows the phone to start (RFC 0052, "The phone may start work on the
+  // Mac"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With
+  // p2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,
+  // whatever was given. The value lives until the next call or the end of the publisher's
+  // WatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a
+  // label over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION
+  // without an open WatchLink stream on the network; NOT_FOUND for a network this node does not run.
+  rpc PublishOffers(PublishOffersRequest) returns (PublishOffersResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/offers"
+      body: "*"
+    };
+  }
+  // Tells the phone what the app did with a request it was handed (a RequestReceived event of
+  // WatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.
+  // The gateway keeps the last result, so a phone that sends the same request again gets it and the
+  // app is not told twice; QUEUED keeps the request open for its second result. A result for a
+  // request that is not open is dropped and counted. The result is information for the phone only:
+  // the app's own state is the truth. Any caller with NEED_PHONE_LINK may resolve a request, the
+  // same model as ResolveAnswer: the phone link grant is the app's. The gateway dedupes on the
+  // unsigned request id only; replay defence rests on the app (id equal to the signed nonce,
+  // expires_at against its own clock, and a nonce store kept for at least the lookahead plus skew).
+  // Errors: INVALID_ARGUMENT for an unknown request or a status that is not set.
+  rpc ResolvePhoneRequest(ResolvePhoneRequestRequest) returns (ResolvePhoneRequestResponse) {
+    option (ahto.options.v1.needs) = NEED_PHONE_LINK;
+    option (google.api.http) = {
+      post: "/v1/phone/networks/{network}/requests:resolve"
+      body: "*"
+    };
+  }
   // Replaces the list of shared terminals (the tabs the person shared on the Mac, at most 32)
   // and sends it, as one PhoneTerminals, to the paired phones only. An empty list ends every
   // share and every open terminal request with UNSHARED. A terminal whose expires_ms has passed
@@ -196,6 +227,9 @@ message WatchLinkResponse {
     TerminalRequested terminal_requested = 5;
     // The gateway ended a phone's terminal request: stop streaming it.
     TerminalReleased terminal_released = 6;
+    // A phone sent a signed request to start work (RFC 0052). Its answer_frame is a PhoneRequest exactly as the
+    // phone sent it and answer_id is the request id: resolve it with ResolvePhoneRequest.
+    AnswerReceived request_received = 7;
   }
 }
 
@@ -719,6 +753,12 @@ message PhoneFrame {
     StatusUpdate status = 13;
     // The phone's APNs device token, phone to gateway, after the hello (RFC 0052, step 10).
     PhonePushToken push_token = 14;
+    // The phone asks the Mac to start work, phone to gateway (RFC 0052). Fields 15 and 16 are kept for the App Attest change.
+    PhoneRequest request = 17;
+    // What happened to a request, gateway to phone: one result, or two (QUEUED, then the last).
+    PhoneRequestResult request_result = 18;
+    // What the Mac allows, gateway to phone: on connect and on every change.
+    PhoneOffers offers = 19;
   }
 }
 
@@ -752,3 +792,122 @@ message PhoneDetailReply {
 
 // PhonePing keeps the stream awake.
 message PhonePing {}
+
+// PublishOffersRequest is the input of PublishOffers.
+message PublishOffersRequest {
+  // The network id.
+  string network = 1;
+  // What the Mac allows; an empty message turns every offer off.
+  PhoneOffers offers = 2;
+}
+
+// PublishOffersResponse is the output of PublishOffers.
+message PublishOffersResponse {}
+
+// ResolvePhoneRequestRequest is the input of ResolvePhoneRequest.
+message ResolvePhoneRequestRequest {
+  // The network id.
+  string network = 1;
+  // The request's id (RequestReceived.answer_id).
+  string request_id = 2;
+  // The phone the request came from (RequestReceived.from_peer).
+  string from_peer = 3;
+  // What the app did: QUEUED, DONE, REFUSED or EXPIRED.
+  PhoneRequestStatus status = 4;
+  // Why: any snake case word (as ResolveAnswerRequest.reason), or empty for DONE and QUEUED.
+  string reason = 5;
+}
+
+// ResolvePhoneRequestResponse is the output of ResolvePhoneRequest.
+message ResolvePhoneRequestResponse {}
+
+// PhoneRequestKind is what a request asks the Mac to do.
+enum PhoneRequestKind {
+  // Not set.
+  PHONE_REQUEST_KIND_UNSPECIFIED = 0;
+  // Start a workflow from the offers.
+  PHONE_REQUEST_KIND_START_WORKFLOW = 1;
+  // Open a new agent tab with a tool from the offers.
+  PHONE_REQUEST_KIND_NEW_AGENT = 2;
+  // Send one line of text to an agent or a shared terminal.
+  PHONE_REQUEST_KIND_SEND_TEXT = 3;
+}
+
+// PhoneRequestStatus is the outcome the phone is told.
+enum PhoneRequestStatus {
+  // Not set.
+  PHONE_REQUEST_STATUS_UNSPECIFIED = 0;
+  // The app accepted it and will deliver it at the agent's next idle wait; a second result follows.
+  PHONE_REQUEST_STATUS_QUEUED = 1;
+  // The app did the thing.
+  PHONE_REQUEST_STATUS_DONE = 2;
+  // The app or the gateway refused it; reason says why.
+  PHONE_REQUEST_STATUS_REFUSED = 3;
+  // expires_at was past.
+  PHONE_REQUEST_STATUS_EXPIRED = 4;
+}
+
+// PhoneRequest is the phone asking the Mac to start something, phone to gateway. The gateway
+// relays it untouched: the terminal app verifies the signature and decides.
+message PhoneRequest {
+  // Equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result.
+  string id = 1;
+  // START_WORKFLOW, NEW_AGENT or SEND_TEXT.
+  PhoneRequestKind kind = 2;
+  // SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise.
+  string target = 3;
+  // An id from PhoneOffers: a workflow, or an agent tool for NEW_AGENT.
+  string name = 4;
+  // An id from PhoneOffers; empty for SEND_TEXT.
+  string project = 5;
+  // SEND_TEXT: one line, at most 1 KiB (1024 bytes); empty otherwise.
+  string text = 6;
+  // SEND_TEXT to a terminal only: press Enter after the text.
+  bool submit = 7;
+  // The canonical JSON the phone signed, exactly as signed.
+  bytes signed = 8;
+  // 64 bytes r || s, low s.
+  bytes signature = 9;
+  // How it was signed, as PhoneAnswer.
+  PhoneSigner signer = 10;
+  // SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind.
+  string target_kind = 11;
+}
+
+// PhoneRequestResult is the outcome of a request, gateway to phone (the app's answer is carried
+// back like an answer's result).
+message PhoneRequestResult {
+  // The request's id.
+  string id = 1;
+  // QUEUED, DONE, REFUSED or EXPIRED.
+  PhoneRequestStatus status = 2;
+  // A code from the refusal table of RFC 0052; empty for DONE.
+  string reason = 3;
+}
+
+// PhoneOffer is one id the phone may name in a request, with a short label.
+message PhoneOffer {
+  // The id a request carries (at most 128 bytes).
+  string id = 1;
+  // A short label for the phone's screen (at most 60 characters).
+  string label = 2;
+}
+
+// PhoneOffers is what the Mac allows, gateway to phone: on connect and on every change (last
+// value, like StatusUpdate). Empty lists and no kind on while a switch is off.
+message PhoneOffers {
+  // Workflows the phone may start.
+  repeated PhoneOffer workflows = 1;
+  // Agent tools for NEW_AGENT.
+  repeated PhoneOffer tools = 2;
+  // Projects.
+  repeated PhoneOffer projects = 3;
+  // The app has switched on START_WORKFLOW.
+  bool start_workflow = 4;
+  // The app has switched on NEW_AGENT.
+  bool new_agent = 5;
+  // SEND_TEXT to an agent (a line delivered at its idle wait).
+  bool send_text_agent = 6;
+  // SEND_TEXT typed into a terminal: remote command running, its own switch.
+  bool send_text_terminal = 7;
+}
