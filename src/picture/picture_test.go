@@ -5,7 +5,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/inorbithr/ahto/src/internal/redact"
 )
+
+// testMask is the gateway's own masker, as the picture service gives it to Make.
+func testMask(s string) string { return redact.Text(s, MaxText) }
 
 // pngHead is a PNG's first twelve bytes, in standard base64.
 const pngHead = "iVBORw0KGgoAAAAN"
@@ -73,7 +78,7 @@ func TestEachKindIsTakenWithItsTextForm(t *testing.T) {
 	for _, v := range allKinds {
 		var k struct{ Kind string }
 		_ = json.Unmarshal([]byte(v), &k)
-		m, err := Make(v, "")
+		m, err := Make(v, "", testMask)
 		if err != nil {
 			t.Fatalf("%s: %v", k.Kind, err)
 		}
@@ -88,11 +93,11 @@ func TestEachKindIsTakenWithItsTextForm(t *testing.T) {
 		}
 	}
 	// The text rules: one numbered line per step; one line per node, then per edge.
-	s, _ := Make(seqJSON, "")
+	s, _ := Make(seqJSON, "", testMask)
 	if want := "1. App → Gateway: GET /invoices\n2. Gateway → App (reply): 401 expired (error)\n3. Gateway → Auth: refresh (asked)\n2–3: on 401"; s.Picture.Text != want {
 		t.Errorf("sequence text:\n%q\nwant\n%q", s.Picture.Text, want)
 	}
-	d, _ := Make(diagJSON, "")
+	d, _ := Make(diagJSON, "", testMask)
 	if want := "Client\nGateway (edge) (new): Checks the token\nClient → Gateway: calls (changed)"; d.Picture.Text != want {
 		t.Errorf("diagram text:\n%q\nwant\n%q", d.Picture.Text, want)
 	}
@@ -101,7 +106,7 @@ func TestEachKindIsTakenWithItsTextForm(t *testing.T) {
 		t.Errorf("board %v x %v, want 346 x 86", d.Picture.Width, d.Picture.Height)
 	}
 	// An agent's own words come first, then the rule's.
-	own, err := Make(mut(t, seqJSON, func(m map[string]any) { m["text"] = "The refresh is what changes." }), "")
+	own, err := Make(mut(t, seqJSON, func(m map[string]any) { m["text"] = "The refresh is what changes." }), "", testMask)
 	if err != nil || !strings.HasPrefix(own.Picture.Text, "The refresh is what changes.\n\n1. App") {
 		t.Errorf("own words: %v %q", err, own.Picture.Text)
 	}
@@ -111,7 +116,7 @@ func TestEachKindIsTakenWithItsTextForm(t *testing.T) {
 		{tableJSON, "Service | State\nGateway | moved (changed)\nAuth | 2"},
 		{pageJSON, "localhost:5173/pricing\nPicture 1: phone (390 wide)\n- New plan row"},
 	} {
-		m, err := Make(c.in, "")
+		m, err := Make(c.in, "", testMask)
 		if err != nil || m.Picture.Text != c.want {
 			t.Errorf("text rule: %v\n%q\nwant\n%q", err, m.Picture.Text, c.want)
 		}
@@ -187,7 +192,7 @@ func TestEveryRuleRefusesTheWholePicture(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			in := mut(t, c.base, c.f)
-			_, err := Make(in, "")
+			_, err := Make(in, "", testMask)
 			r := AsRefusal(err)
 			if r == nil {
 				t.Fatalf("not refused: %v", err)
@@ -205,7 +210,7 @@ func TestEveryRuleRefusesTheWholePicture(t *testing.T) {
 			t.Errorf("%q passes", in)
 		}
 	}
-	if _, err := Make("[1]", ""); err == nil {
+	if _, err := Make("[1]", "", testMask); err == nil {
 		t.Error("a list is a picture")
 	}
 	if r := AsRefusal(Check(make([]byte, MaxBytes+1))); r == nil || r.Code != CodeTooBig {
@@ -214,25 +219,25 @@ func TestEveryRuleRefusesTheWholePicture(t *testing.T) {
 }
 
 func TestAnOptionsPictureKeepsItsForAndAWrongOneIsRefused(t *testing.T) {
-	m, err := Make(diagJSON, "option_two")
+	m, err := Make(diagJSON, "option_two", testMask)
 	if err != nil || m.Picture.For != "option_two" {
 		t.Fatalf("%v %+v", err, m)
 	}
-	_, err = Make(mut(t, diagJSON, func(m map[string]any) { m["for"] = "option_one" }), "option_two")
+	_, err = Make(mut(t, diagJSON, func(m map[string]any) { m["for"] = "option_one" }), "option_two", testMask)
 	if err == nil || !strings.Contains(err.Error(), "belongs to option_two") {
 		t.Errorf("wrong for: %v", err)
 	}
 	// Mermaid sent as text keeps it too.
-	tx, err := Make("pie title Pets\n \"Dogs\" : 3", "option_three")
+	tx, err := Make("pie title Pets\n \"Dogs\" : 3", "option_three", testMask)
 	if err != nil || tx.From != MadeText || tx.Picture.For != "option_three" {
 		t.Errorf("%v %+v", err, tx)
 	}
 }
 
 func TestSecretsAreMaskedWordByWordAndTheJSONStaysWhole(t *testing.T) {
-	secret := "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz"
+	secret := "sk-ant-" + "abcdefghij1234567890" // short and made up: no secret rule knows it, the cautious mask does
 	in := mut(t, seqJSON, func(m map[string]any) { set(m, "refresh with key="+secret, "steps", 2, "text") })
-	m, err := Make(in, "")
+	m, err := Make(in, "", testMask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,24 +248,24 @@ func TestSecretsAreMaskedWordByWordAndTheJSONStaysWhole(t *testing.T) {
 		t.Error(err)
 	}
 	// The book masks again and keeps a picture a picture; anything else is not one.
-	again, ok := Reseal(in)
+	again, ok := Reseal(in, testMask)
 	if !ok || strings.Contains(again, secret) {
 		t.Errorf("reseal: %v %s", ok, again)
 	}
-	if _, ok := Reseal(`{"kind":"canvas","x":"` + secret + `"}`); ok {
+	if _, ok := Reseal(`{"kind":"canvas","x":"`+secret+`"}`, testMask); ok {
 		t.Error("a canvas resealed")
 	}
-	if _, ok := Reseal("not json"); ok {
+	if _, ok := Reseal("not json", testMask); ok {
 		t.Error("text resealed")
 	}
 	// Names from closed lists are never masked, so a masked word cannot break them.
-	if sealed, ok := Reseal(diagJSON); !ok || !strings.Contains(sealed, `"kind":"gateway"`) {
+	if sealed, ok := Reseal(diagJSON, testMask); !ok || !strings.Contains(sealed, `"kind":"gateway"`) {
 		t.Errorf("closed names: %v %s", ok, sealed)
 	}
 }
 
 func TestMadeJSONIsInSortedKeyOrder(t *testing.T) {
-	m, err := Make(diagJSON, "")
+	m, err := Make(diagJSON, "", testMask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,35 +289,76 @@ func TestCheckDetailRefusesABadVisualAndPassesTheRest(t *testing.T) {
 	}
 	good := sec("visual", seqJSON)
 	for name, in := range map[string][]byte{
-		"no sections":         []byte(`{"id":"i","kind":"agent_ask","sections":[]}`),
-		"not JSON":            []byte("plain words with a \\ and visual"),
-		"a text section":      detail(sec("text", `{"kind":"canvas"}`)),
-		"a good picture":      detail(sec("text", "hi"), good),
-		"visual in a title":   []byte(`{"sections":[{"body":"x","title":"visual"}]}`),
-		"escaped kind passes": detail(strings.Replace(sec("text", "hi"), `"text"`, `"visual"`, 1)),
+		"no sections":       []byte(`{"id":"i","kind":"agent_ask","sections":[]}`),
+		"plain text":        []byte("plain words with a \\ and visual"),
+		"a text section":    detail(sec("text", `{"kind":"canvas"}`)),
+		"a good picture":    detail(sec("text", "hi"), good),
+		"visual in a title": []byte(`{"sections":[{"body":"x","title":"visual"}]}`),
+		"no hint at all":    []byte(`{"sections":[{"body":"x","title":"t"}]}`),
+		"a quoted command":  []byte(`{"sections":[{"body":"go test \"./...\"","kind":"call"}]}`),
 	} {
-		_ = name
-		err := CheckDetail(in)
-		if name == "escaped kind passes" { // its body "hi" is no picture: refused
-			if AsRefusal(err) == nil {
-				t.Errorf("%s: the escaped kind got past", name)
-			}
-			continue
-		}
-		if err != nil {
+		if err := CheckDetail(in); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	deep := strings.Repeat("[", 100) + strings.Repeat("]", 100)
 	for name, in := range map[string][]byte{
-		"a canvas":       detail(good, sec("visual", `{"kind":"canvas"}`)),
-		"not JSON body":  detail(sec("visual", "text")),
-		"a link as shot": detail(sec("visual", strings.Replace(pageJSON, pngHead, "https://example.com/a.png", 1))),
-		"no body":        []byte(`{"sections":[{"kind":"visual","title":"t"}]}`),
+		"a canvas":             detail(good, sec("visual", `{"kind":"canvas"}`)),
+		"not JSON body":        detail(sec("visual", "text")),
+		"a link as shot":       detail(sec("visual", strings.Replace(pageJSON, pngHead, "https://example.com/a.png", 1))),
+		"no body":              []byte(`{"sections":[{"kind":"visual","title":"t"}]}`),
+		"a null body":          []byte(`{"sections":[{"body":null,"kind":"visual"}]}`),
+		"a number body":        []byte(`{"sections":[{"body":1,"kind":"visual"}]}`),
+		"escaped kind":         detail(strings.Replace(sec("text", "hi"), `"text"`, `"\u0076isual"`, 1)),
+		"kind twice":           []byte(`{"sections":[{"kind":"text","body":"x","kind":"visual"}]}`),
+		"kind twice, bad last": []byte(`{"sections":[{"kind":"visual","body":"{\"kind\":\"canvas\"}","kind":"text"}]}`),
+		"body twice":           []byte(`{"sections":[{"body":"x","body":"y","kind":"visual"}]}`),
+		"sections twice":       []byte(`{"sections":[],"sections":[{"kind":"visual"}]}`),
+		"deep value before":    []byte(`{"a":` + deep + `,"sections":[{"body":"{\"kind\":\"canvas\"}","kind":"visual"}]}`),
+		"broken before":        []byte(`{"a":tru,"sections":[{"body":"{}","kind":"visual"}]}`),
+		"bytes after":          append(detail(good), " x"...),
+		"unclosed":             []byte(`{"sections":[{"body":"{}","kind":"visual"}]`),
 	} {
 		r := AsRefusal(CheckDetail(in))
-		if r == nil || !strings.Contains(r.Msg, "visual section") {
-			t.Errorf("%s: %v", name, r)
+		if r == nil {
+			t.Errorf("%s: passes", name)
 		}
+	}
+	// A deep value that is fine does not hide a good picture, nor refuse it.
+	if err := CheckDetail([]byte(`{"a":` + deep + `,"sections":[` + good + `]}`)); err != nil {
+		t.Errorf("deep and good: %v", err)
+	}
+	if r := AsRefusal(CheckDetail(detail(good, sec("visual", "text")))); r == nil || !strings.Contains(r.Msg, "visual section 2") {
+		t.Errorf("which section: %v", r)
+	}
+}
+
+// The claims of the benchmarks, held as tests: a picture that passes and a detail that has
+// none allocate nothing.
+func TestCheckAllocatesNothingWhenItPasses(t *testing.T) {
+	if raceOn {
+		t.Skip("the race detector makes sync.Pool drop items")
+	}
+	d := []byte(`{"id":"i","kind":"permission_prompt","sections":[{"body":"go test \"./...\"","kind":"call"}]}`)
+	plain := []byte(`{"id":"i","kind":"agent_ask","sections":[{"body":"Should the gateway refresh the token?","title":"Ask"}]}`)
+	body, _ := json.Marshal(seqJSON)
+	withPicture := []byte(`{"sections":[{"body":` + string(body) + `,"kind":"visual"}]}`)
+	seq, diag, table := []byte(seqJSON), []byte(diagJSON), []byte(tableJSON)
+	for name, f := range map[string]func(){
+		"Check sequence": func() { _ = Check(seq) },
+		"Check diagram":  func() { _ = Check(diag) },
+		"Check table":    func() { _ = Check(table) },
+		"detail quoted":  func() { _ = CheckDetail(d) },
+		"detail plain":   func() { _ = CheckDetail(plain) },
+		"detail picture": func() { _ = CheckDetail(withPicture) },
+	} {
+		f() // warm the pool
+		if n := testing.AllocsPerRun(100, f); n != 0 {
+			t.Errorf("%s allocates %v", name, n)
+		}
+	}
+	if err := CheckDetail(withPicture); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -1,0 +1,106 @@
+syntax = "proto3";
+
+// The picture service: the one maker and checker of the pictures an owner's ask carries to
+// the phone (atlas/rfc/0060-one-picture-format-with-a-strict-checker-and-a-mermaid-subset.md).
+//
+// The terminal app calls it on its own gateway over loopback; it keeps no copy of the format.
+// Both calls are pure: they read what they are given, keep nothing and touch nothing. They
+// need a network admin while identity is on, and a gateway that is public or open to remote
+// callers without sign-in does not serve them. A picture that breaks a rule is refused whole:
+// the answer carries the refusals and no picture.
+package ahto.picture.v1;
+
+import "ahto/options/v1/options.proto";
+import "google/api/annotations.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/picture/v1;picturev1";
+
+// PictureService makes and checks pictures.
+service PictureService {
+  // Makes one picture from what an agent gave: a view tree (JSON that starts with an
+  // object) or Mermaid text. It checks strictly, masks the secrets in every word, checks
+  // again, fills a diagram's board and writes the text form. Mermaid outside the supported
+  // subset comes back as a text picture of its source, with the reason. A picture that
+  // breaks a rule, or is over max_bytes, is refused whole: picture is empty and refusals
+  // says why (an answer, not an error). Errors: INVALID_ARGUMENT for a source over 1 MiB.
+  rpc Make(MakeRequest) returns (MakeResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {
+      post: "/v1/pictures/make"
+      body: "*"
+    };
+  }
+  // Checks a picture strictly and masks nothing. ok is true when it is a picture of the
+  // format; otherwise refusals says why. Errors: INVALID_ARGUMENT for a picture over 1 MiB.
+  rpc Check(CheckRequest) returns (CheckResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {
+      post: "/v1/pictures/check"
+      body: "*"
+    };
+  }
+}
+
+// MakeRequest is what an agent gave.
+message MakeRequest {
+  // A view tree as JSON text (it starts with an object), or Mermaid text.
+  string source = 1;
+  // The answer code of the option the picture belongs to, option_one to option_four; empty
+  // for the ask's own picture. A picture that names another option is refused.
+  string for = 2;
+  // The most bytes the made picture may be as JSON; 0 is 64 KiB, the detail budget (the
+  // gateway checks the whole detail against 64 KiB again when it forwards it). At most 1 MiB.
+  int32 max_bytes = 3;
+}
+
+// How a picture was made.
+enum MadeBy {
+  MADE_BY_UNSPECIFIED = 0;
+  // A view tree the agent gave.
+  MADE_BY_VIEW = 1;
+  // Mermaid converted to a picture.
+  MADE_BY_MERMAID = 2;
+  // Mermaid outside the subset, sent as its text; reason says why.
+  MADE_BY_TEXT = 3;
+}
+
+// Refusal is one reason a picture was refused.
+message Refusal {
+  // A short name: not_json, too_big, not_object, unknown_kind, unknown_key, duplicate_key,
+  // bad_type, too_long, too_many, missing, bad_id, dangling, bad_value, bad_image,
+  // too_many_units, bad_for or bad_input.
+  string code = 1;
+  // The key the refusal is about, when it has one.
+  string path = 2;
+  // The words for a person.
+  string message = 3;
+}
+
+// MakeResponse is the made picture, or why there is none.
+message MakeResponse {
+  // The picture as compact JSON with its keys in sorted order: what travels in a visual
+  // section. Empty when refused.
+  bytes picture = 1;
+  // The picture's text form, for a screen that cannot draw it. Empty when refused.
+  string text = 2;
+  MadeBy made_by = 3;
+  // Why Mermaid was sent as text.
+  string reason = 4;
+  // Why the picture was refused; empty when it was made.
+  repeated Refusal refusals = 5;
+}
+
+// CheckRequest is a picture to check.
+message CheckRequest {
+  // The picture as JSON.
+  bytes picture = 1;
+}
+
+// CheckResponse is the verdict.
+message CheckResponse {
+  bool ok = 1;
+  // Why it is not a picture; empty when ok.
+  repeated Refusal refusals = 2;
+}

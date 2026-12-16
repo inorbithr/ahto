@@ -95,7 +95,8 @@ const (
 	CodeBadValue     Code = "bad_value"     // outside a closed list or outside its range
 	CodeBadImage     Code = "bad_image"     // a page's picture is not a PNG or JPEG in standard base64
 	CodeTooManyUnits Code = "too_many_units"
-	CodeBadFor       Code = "bad_for" // a for that is not option_one to option_four
+	CodeBadFor       Code = "bad_for"   // a for that is not option_one to option_four
+	CodeBadInput     Code = "bad_input" // what Make was given is empty or not a view tree or Mermaid text
 )
 
 // Refusal is the typed error of [Check]: a code for a program, a message for a person.

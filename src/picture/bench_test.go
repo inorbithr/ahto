@@ -119,7 +119,7 @@ func BenchmarkFromMermaidSequence(b *testing.B) {
 func BenchmarkMakeFlowchart(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Make(benchFlow, ""); err != nil {
+		if _, err := Make(benchFlow, "", testMask); err != nil {
 			b.Fatal(err)
 		}
 	}

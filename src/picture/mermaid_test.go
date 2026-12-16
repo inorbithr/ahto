@@ -8,7 +8,7 @@ import (
 
 func TestAMermaidFlowchartBecomesALaidOutDiagram(t *testing.T) {
 	src := "---\ntitle: Sign in\n---\nflowchart LR\n  %% a comment\n  app[Phone app] -->|token| gw{{Gateway}}\n  gw -.-> auth([Auth])\n  gw --> db[(Users)] & cache\n  subgraph core [Core services]\n    auth\n    db\n  end\n  db -- fails --x gw\n  classDef hot fill:#f00\n"
-	m, err := Make(src, "")
+	m, err := Make(src, "", testMask)
 	if err != nil || m.From != MadeMermaid {
 		t.Fatalf("%v from %q: %s", err, m.From, m.Why)
 	}
@@ -42,7 +42,7 @@ func TestAMermaidFlowchartBecomesALaidOutDiagram(t *testing.T) {
 		t.Errorf("text %q", p.Text)
 	}
 	// Top-down, the layers go down, and a cycle still lays out.
-	td, err := Make("graph TD\nA-->B\nB-->C\nC-->A", "")
+	td, err := Make("graph TD\nA-->B\nB-->C\nC-->A", "", testMask)
 	if err != nil || td.From != MadeMermaid {
 		t.Fatalf("%v %s", err, td.Why)
 	}
@@ -71,7 +71,7 @@ func TestAMermaidFlowchartBecomesALaidOutDiagram(t *testing.T) {
 
 func TestAMermaidSequenceBecomesASequence(t *testing.T) {
 	src := "sequenceDiagram\n  title Refresh\n  actor U as Owner\n  participant G as Gateway\n  U->>+G: GET /invoices\n  alt expired\n    G-->>U: 401\n  else fresh\n    G-->>U: 200\n  end\n  G-xA: refresh fails\n  Note over A: retries once\n"
-	m, err := Make(src, "")
+	m, err := Make(src, "", testMask)
 	if err != nil || m.From != MadeMermaid {
 		t.Fatalf("%v from %q: %s", err, m.From, m.Why)
 	}
@@ -109,7 +109,7 @@ func TestMermaidOutsideTheSubsetIsSentAsItsText(t *testing.T) {
 		"flowchart TD\n subgraph s\n A-->B",
 		"flowchart TD\n A ~~~ B",
 	} {
-		m, err := Make(src, "")
+		m, err := Make(src, "", testMask)
 		if err != nil {
 			t.Errorf("%q: %v", src, err)
 			continue
@@ -127,11 +127,11 @@ func TestMermaidOutsideTheSubsetIsSentAsItsText(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		nine.WriteString("p" + string(rune('0'+i)) + "->>p" + string(rune('1'+i)) + ": x\n")
 	}
-	if m, err := Make(nine.String(), ""); err != nil || m.From != MadeText {
+	if m, err := Make(nine.String(), "", testMask); err != nil || m.From != MadeText {
 		t.Errorf("nine participants: %v %v", err, m)
 	}
 	// Mermaid over 64 KB is refused, not cut.
-	if _, err := Make("graph TD\n"+strings.Repeat("A-->B\n", 12_000), ""); err == nil {
+	if _, err := Make("graph TD\n"+strings.Repeat("A-->B\n", 12_000), "", testMask); err == nil {
 		t.Error("over 64 KB taken")
 	}
 	// A flowchart too large for 4000 points is text, not a cut diagram.
@@ -140,7 +140,7 @@ func TestMermaidOutsideTheSubsetIsSentAsItsText(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		wide.WriteString(" --> N" + string(rune('a'+i%26)) + string(rune('a'+i/26)))
 	}
-	if m, err := Make(wide.String(), ""); err != nil || m.From != MadeText {
+	if m, err := Make(wide.String(), "", testMask); err != nil || m.From != MadeText {
 		t.Errorf("wide: %v %+v", err, m)
 	}
 }

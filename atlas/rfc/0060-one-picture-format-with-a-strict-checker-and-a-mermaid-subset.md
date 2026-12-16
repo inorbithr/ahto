@@ -33,9 +33,10 @@ picture that breaks one rule is refused whole, with the reason.
   picture that passes allocates nothing (numbers in the Proof). A typed `Picture` exists for
   making, masking and the text form; the typed value is written back through the same checker
   (`Make` checks what it writes), so there is no second set of rules.
-- **make, mask and reseal stay in the shared core.** Masking uses the gateway's own
-  `internal/redact` (secret rules, control characters), so the terminal app does not carry a masker
-  for pictures.
+- **make, mask and reseal stay in the shared core.** Masking is the gateway's own
+  `internal/redact` (secret rules, control characters), given to them as a `Masker` by the picture
+  service, so the terminal app does not carry a masker for pictures and the phone hub does not link
+  the secret rules.
 - **Where a picture travels.** A detail's `canonical` (RFC 0052) is the JSON of the terminal app's
   detail builder: `{id, kind, sections: [{title, body, kind?}], answers, ...}`. A section of kind
   `visual` has the picture's JSON as its `body`. The section sits inside `canonical`, so the hash
@@ -120,14 +121,57 @@ keeps it as text).
 `PhoneHub.PublishDetail` (the one place a detail passes from the app to the phone) calls
 `picture.CheckDetail(canonical)` before it forwards. A detail whose visual section is not a picture
 is refused whole: the phone gets `refused: bad_picture` and the app gets `InvalidArgument` with the
-reason. A canonical with no visual section, or that is not sections JSON (plain text), passes as
-before. No second validator: the size cap and the snake-case rule that were there stay, and this is
+reason. No second validator: the size cap and the snake-case rule that were there stay, and this is
 one more check beside them.
+
+**Fail closed.** A canonical that cannot hold a picture (it has neither the word `visual` nor a
+`\u` escape) or that does not start with an object (plain text) passes as before. One that starts
+with an object and might hold one is read to its end at any depth: a value that does not parse, a
+key twice in the detail's `sections` or in one section (a first-key parser and a last-key parser
+would read two pictures), a visual section whose `body` is not a text, or bytes after the object
+refuse the detail. A phone's own JSON reader may accept what this one cannot, so what cannot be read
+is not forwarded.
+
+**Size.** The 64 KiB detail budget is enforced at the hub, on the whole detail: `PublishDetail`
+refuses a `canonical` over 64 KiB (`ResourceExhausted`) before it looks at pictures, so the pictures,
+their text forms and the other sections share that budget. `Make`'s `max_bytes` caps the picture
+alone (default 64 KiB, at most 1 MiB).
+
+**Who masks.** The gateway does not mask a detail, and cannot: the hash covers `canonical`, so a
+changed byte breaks the hash the phone recomputes. The app that builds the detail masks, as it does
+for plain section text. For pictures the app gets the masker from `PictureService.Make`, which masks
+every word with the gateway's own rules before it returns the picture. `CheckDetail` checks the
+format, not that a word was masked; checking masking at the hub is a follow-up if the owner wants it.
+
+**Older apps.** A section of kind `visual` was introduced with this format: the terminal app on its
+main branch has no such kind (its section kinds are `effects asked who call code facts diff text`)
+and the phone app's tests send `visual` only with a picture body (a body that is not a picture is
+kept as text there). No shipped sender is known to use `visual` for prose, so refusing one is not
+refusing an existing use.
+
+## The picture service
+
+`PictureService` (gRPC and REST, `proto/ahto/picture/v1`) is the terminal app's loopback channel to
+this package; the app keeps no copy of the format.
+
+- `Make{source, for, max_bytes}` returns `{picture, text, made_by (VIEW, MERMAID, TEXT), reason,
+  refusals[{code, path, message}]}`. It is whole or refused: on a refusal the answer carries the
+  refusals and no picture or text (an answer, not an error). `Check{picture}` returns `{ok,
+  refusals}` and masks nothing. Both are pure.
+- Who may call: the same rule as the phone link. Both need `network.admin` while sign-in is on; a
+  gateway that is public, or open to remote callers without sign-in, does not serve them
+  (`picture.*` is denied). They are not MCP tools (`picture.*` is on the MCP deny list): an agent
+  sends its picture through `ahto_ask` in the terminal app, which calls this service.
+- The masker is passed to `picture.Make`, `Mask` and `Reseal` by the caller (the service passes
+  `internal/redact`), so the checker and the phone hub do not link the secret rules.
+- Masking is cautious beyond the secret rules: `internal/redact` also masks any `sk-ant-` followed
+  by 8 or more of `[A-Za-z0-9_-]`, so a short or cut key is not left in text that is kept or shown.
 
 ## Performance (hot path: a detail forwarded to a phone)
 
 `Check` allocates nothing on a picture that passes. `CheckDetail` first looks for the word `visual`
-and for a `\u` escape (the only other way to write it); a detail with neither is not walked.
+and, only when the detail has a backslash, for a `\u` escape (the only other way to write it); a
+detail with neither is not walked.
 Numbers are in the pull request that adds this document.
 
 ## Reuse, and the duplicates found
@@ -160,11 +204,13 @@ Numbers are in the pull request that adds this document.
 
 - Page images beyond the detail cap, carried by hash in their own frames (issue 1723). Until then a
   `page` picture must fit the 64 KiB detail.
-- Drawing a picture on the Mac, and any RPC or MCP surface that exposes `Make` to the terminal app.
-  The terminal app calls the package through whatever surface the owner chooses next.
+- Drawing a picture on the Mac.
 
 ## Status log
 
 - 2026-12-16: proposed and built. Sources: the terminal app's RFC 0021 at its commit c80c03a (the two
   sections named above), its unbuilt Rust (the checker, `make`, the Mermaid reader and 240 lines of
   cases, ported to Go table tests), RFC 0052 on origin/main e5c28c14, issue 1723.
+- 2026-12-16 (later): follow-up in the same PR. `PictureService` (Make, Check), the cautious `sk-ant-`
+  mask in `internal/redact`, the masker passed in instead of imported, and `CheckDetail` made fail
+  closed (a key twice, a value that does not parse at any depth, a visual section with no text body).

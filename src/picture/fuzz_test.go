@@ -55,7 +55,7 @@ func FuzzFromMermaid(f *testing.F) {
 		if len(src) > MaxText {
 			return
 		}
-		if m, err := Make(src, ""); err == nil {
+		if m, err := Make(src, "", testMask); err == nil {
 			if err := Check(m.JSON); err != nil {
 				t.Fatalf("Make made what Check refuses: %v\n%s", err, m.JSON)
 			}

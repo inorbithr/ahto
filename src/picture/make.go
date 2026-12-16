@@ -3,10 +3,7 @@ package picture
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"math"
-
-	"github.com/inorbithr/ahto/src/internal/redact"
 )
 
 // How a picture was made (Made.From).
@@ -15,6 +12,11 @@ const (
 	MadeMermaid = "mermaid" // Mermaid converted by [FromMermaid]
 	MadeText    = "text"    // Mermaid outside the subset, sent as its text
 )
+
+// Masker cleans one word of a picture: control characters out, secrets masked. It is given
+// by the caller (the gateway's picture service passes internal/redact), so the checker and
+// the gateway hub that import this package do not carry the secret rules.
+type Masker func(word string) string
 
 // Made is what [Make] made.
 type Made struct {
@@ -35,13 +37,16 @@ type Made struct {
 // every word, checks again, fills a diagram's board, and writes the picture's text form, so
 // nothing is only in the picture. Mermaid outside the subset becomes a text picture of its
 // source; Mermaid over MaxText bytes is refused.
-func Make(input string, forCode string) (*Made, error) {
+func Make(input string, forCode string, mask Masker) (*Made, error) {
+	if mask == nil {
+		return nil, ref(CodeBadInput, "", "Make needs a masker")
+	}
 	t := bytes.TrimSpace([]byte(input))
 	var p *Picture
 	made := &Made{From: MadeView}
 	switch {
 	case len(t) == 0:
-		return nil, errors.New("the picture is empty")
+		return nil, ref(CodeBadInput, "", "the picture is empty")
 	case t[0] == '{':
 		if err := Check(t); err != nil {
 			return nil, err
@@ -51,10 +56,10 @@ func Make(input string, forCode string) (*Made, error) {
 			return nil, err
 		}
 	case t[0] == '[' || t[0] == '"':
-		return nil, errors.New("the picture is a view tree (an object) or Mermaid text")
+		return nil, ref(CodeBadInput, "", "the picture is a view tree (an object) or Mermaid text")
 	default:
 		if len(t) > MaxText {
-			return nil, errors.New("the picture's Mermaid is longer than the 64 KB allowed")
+			return nil, ref(CodeTooLong, "", "the picture's Mermaid is longer than the 64 KB allowed")
 		}
 		var err error
 		if p, err = FromMermaid(string(t)); err == nil {
@@ -67,16 +72,20 @@ func Make(input string, forCode string) (*Made, error) {
 	}
 	if forCode != "" {
 		if p.For != "" && p.For != forCode {
-			return nil, errors.New("the option's picture says for " + p.For + ", but it belongs to " + forCode)
+			return nil, ref(CodeBadFor, "for", "the option's picture says for %s, but it belongs to %s", p.For, forCode)
 		}
 		p.For = forCode
 	}
 	if err := checkPicture(p); err != nil {
 		return nil, err
 	}
-	Mask(p)
+	Mask(p, mask)
 	if err := checkPicture(p); err != nil {
-		return nil, errors.New("the picture no longer holds together once its secrets are masked: " + err.Error())
+		r := AsRefusal(err)
+		if r == nil {
+			return nil, err
+		}
+		return nil, ref(r.Code, r.Field, "the picture no longer holds together once its secrets are masked: %s", r.Msg)
 	}
 	if p.Kind == KindDiagram {
 		board(p)
@@ -126,8 +135,8 @@ func board(p *Picture) {
 // output is masked. The names from closed lists (kind, icon, style, state, mark, type, for)
 // and the image bytes are left alone: masking cannot hide a secret in them, and the checker
 // refuses anything outside the list.
-func Mask(p *Picture) {
-	w := func(s *string) { *s = redact.Text(*s, MaxText) }
+func Mask(p *Picture, mask Masker) {
+	w := func(s *string) { *s = mask(*s) }
 	w(&p.Address)
 	w(&p.ID)
 	w(&p.Title)
@@ -182,7 +191,7 @@ func Mask(p *Picture) {
 // Reseal is what the phone's book does with a visual section's body: the picture's compact
 // JSON, checked and masked again. ok is false when the body is not a picture (the book then
 // keeps it as text).
-func Reseal(body string) (sealed string, ok bool) {
+func Reseal(body string, mask Masker) (sealed string, ok bool) {
 	b := []byte(body)
 	if Check(b) != nil {
 		return "", false
@@ -191,7 +200,7 @@ func Reseal(body string) (sealed string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	Mask(p)
+	Mask(p, mask)
 	out, err := json.Marshal(p)
 	if err != nil || Check(out) != nil {
 		return "", false

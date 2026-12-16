@@ -11,12 +11,20 @@ import (
 // levels; a deeper value sits under a key the checker only skips to find its end.
 const maxDepth = 32
 
-// scan reads JSON in place. It builds no values: a string is a view of the input (or of arena
+// scan reads JSON in place. It is its own scanner and not encoding/json (Decoder.Token
+// allocates a string per key and value, and a decode builds values), nor src/internal/jsonmask
+// (which masks values and builds them with a Decoder, and neither refuses a repeated key nor
+// names where a value broke): the checker has to refuse a key twice, view every string in the
+// input without a copy, and allocate nothing when a picture passes, which BenchmarkCheck* and
+// the AllocsPerRun test hold. encoding/json/jsontext was not measured against it. It builds no values: a string is a view of the input (or of arena
 // when it had escapes), a number is parsed where it is needed and skipped where it is not.
 type scan struct {
 	b     []byte
 	i     int
 	arena []byte
+	// max is how deep skip may nest; 0 is maxDepth. CheckDetail sets it past the size of the
+	// detail (which is at most 64 KiB), so no depth hides a picture from it.
+	max int
 }
 
 func ref(code Code, field, format string, args ...any) *Refusal {
@@ -271,8 +279,12 @@ func (s *scan) boolean(field string) (bool, *Refusal) {
 func (s *scan) skip(depth int) (start, end int, rf *Refusal) {
 	s.ws()
 	start = s.i
-	if depth > maxDepth {
-		return 0, 0, ref(CodeNotJSON, "", "the picture nests deeper than %d levels", maxDepth)
+	limit := s.max
+	if limit == 0 {
+		limit = maxDepth
+	}
+	if depth > limit {
+		return 0, 0, ref(CodeNotJSON, "", "the picture nests deeper than %d levels", limit)
 	}
 	switch s.peek() {
 	case '"':
