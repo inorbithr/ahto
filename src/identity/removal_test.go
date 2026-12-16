@@ -351,7 +351,10 @@ func TestRemovalSoak(t *testing.T) {
 			t.Fatal(err)
 		}
 		select {
-		case <-end:
+		case err := <-end:
+			if err == nil {
+				t.Fatal("the stream ended with no status")
+			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("the stream stayed open")
 		}
@@ -403,7 +406,9 @@ func TestRemovalCutBound(t *testing.T) {
 		if _, err := h.client.Revoke(as, revokePerson(id)); err != nil {
 			t.Fatal(err)
 		}
-		_ = <-end
+		if err := <-end; err == nil {
+			t.Fatal("the stream ended with no status")
+		}
 		lat = append(lat, time.Since(t0))
 		s.Close()
 	}
