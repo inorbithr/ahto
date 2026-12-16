@@ -53,6 +53,7 @@ func TestJoinPeerRate(t *testing.T) {
 	if _, err := r.announce(t, text, id); err != nil {
 		t.Fatal(err)
 	}
+	r.name = "Another name" // the same name again is answered from the waiting request (TestReannounceSameRequest)
 	_, err := r.announce(t, text, id)
 	if err == nil || !strings.Contains(err.Error(), ReasonJoinRateLimited) {
 		t.Fatalf("a second announce within 10 s: %v, want %s", err, ReasonJoinRateLimited)
