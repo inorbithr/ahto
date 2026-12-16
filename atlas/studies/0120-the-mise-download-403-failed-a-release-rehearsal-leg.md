@@ -5,7 +5,7 @@ title: The mise download answered 403 and failed one release rehearsal leg
 status: done
 date: 2026-12-16
 public: true
-summary: "The v0.2.5 rehearsal lost the light linux-amd64 leg because jdx/mise-action could not download the mise binary (HTTP 403 from github.com). Every mise-action step now passes github_token explicitly. Reading the pinned action shows the token is already its default and is not used for the binary download, so this does not remove the cause; the cause and the options that would are recorded here."
+summary: "The v0.2.5 rehearsal lost the light linux-amd64 leg because jdx/mise-action could not download the mise binary (HTTP 403 from github.com). The pinned action already defaults github_token to the automatic token and fetches the binary with a curl that carries no token, never retries a 403, and has its CDN fallback off. The cause and the options that would remove it are recorded here; the fix is open in #1743."
 ---
 
 ## What was asked
@@ -29,20 +29,18 @@ every `jdx/mise-action` step (RFC 0054, ADR 0008: the release is one binary buil
   `minimum_release_age` is off. The input defaults to `24h`, so with our steps (no `version`, no
   `minimum_release_age`) the fallback is not eligible and the 403 is final.
 
-## What was decided and built
+## What was decided
 
-The brief asked for the explicit token, so all 12 mise-action steps in ci.yml, release.yml (6),
-windows.yml, ops-check.yml, helm-kind.yml, sandbox.yml and agent-path.yml pass
-`github_token: ${{ github.token }}`. Every one of those jobs already holds `contents: read`;
-no permission was widened and no pin changed. The explicit line documents the intent and
-survives a change of the action's default.
+The explicit `github_token` lines (12 steps) were tried and reverted: they change nothing, since
+the token is the default and the failing request carries none. No workflow changes in this
+pull request. The fix stays open in #1743.
 
-## Not decided here (options that would remove the cause)
+## Options that would remove the cause (open in #1743)
 
 1. `minimum_release_age: 0s` on the steps: makes the checksum-verified CDN fallback eligible, at
    the price of dropping the 24 h delay before a new mise release is used. A supply-chain
    trade-off for the owner.
-2. Cache the mise binary with actions/cache keyed by version (needs `version` pinned).
+2. Cache the binary by its pinned version in a shared `.github/actions/mise`, which also removes the 12 repeated blocks.
 3. Re-run only the failed leg (a rehearsal retry), which cleared the same kind of error before.
 
 ## Duplicates seen
