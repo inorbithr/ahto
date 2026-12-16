@@ -1245,3 +1245,4 @@ the contract.
   of section 7; provider checks (`hd`, two looks, UNKNOWN cap, 403 and 429); `provider_resign_required` only for a linked
   person; sealing and HMAC keys named (D12); PKCE and the callback moved into the local gateway (D11);
   `SetSignInRules` class D with no gated roles; `DONE_PARTIAL`.
+- 2026-12-16 (PR 5 built, `feat(identity): a removal ends sessions and streams at once, with a receipt`, ADR 0088): `OnChange` is a list; `Gateway.Kick`; one cutting goroutine per node; the receipt in memory; the removal ack stream (peers that are authority voters ack, others are a follow-up); `Revoke` answers with outcome, removal id and approvals; `LiftSuspension` gained a draft step and a signature field (the lift entry carries the holder's signature); a revoke of an already suspended person writes the final removal. Not done here: the cut bounds for the phone stream, the relay reservation and a real-host run (rehearsal, PR 7).
