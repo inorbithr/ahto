@@ -1032,7 +1032,7 @@ wait for Term.
    (caller, `install_id`), each publisher with its own tables, and a test that one never
    overwrites the other.
 
-## The phone may start work on the Mac (decided 2026-12-16, issue #1711, not built)
+## The phone may start work on the Mac (decided 2026-12-16, issue #1711; the gateway side is built, the app and the phone are not)
 
 **What changed.** Until now the phone answered what waited for it and could open and close a
 view of a shared terminal; it never started anything and never sent input. On 2026-12-16 the
@@ -1559,3 +1559,25 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
 - 2026-12-14: step 10 built (PR `feat/phone-push`): the generic push above. The sender is the standard
   library only (crypto/ecdsa, net/http over HTTP/2, a minimal JWT). Tests use an in-process HTTP/2 TLS
   server in place of APNs and a key made in memory.
+- 2026-12-16: step 2 of "The phone may start work on the Mac" built (issue #1711, branch
+  `feat/phone-requests-1711`), the gateway side only, off by default (`p2p.phone.requests`, refused at
+  startup without `p2p.phone.enabled`). `PhoneRequest` 17, `PhoneRequestResult` 18, `PhoneOffers` 19
+  as in the section; `PhoneRequestKind` and `PhoneRequestStatus` enums, `PhoneOffer`. Differences from
+  the text, forced by the code: (a) the app-bound event is `WatchLinkResponse.request_received`
+  (field 7) and it reuses the `AnswerReceived` message (the phone's own `PhoneRequest` bytes in
+  `answer_frame`, the request id in `answer_id`), one event builder for both; (b) the app answers
+  through a new `ResolvePhoneRequest` rpc (the answer's `ResolveAnswer` has two states, a request has
+  four and a second result) and publishes through `PublishOffers`; (c) the gateway's expiry check
+  (`expired`, `bad_request` for an `expires_at` over 60 s ahead) is left to the app, which has to do
+  it against the Mac's clock anyway: reading `expires_at` would mean parsing the signed bytes the
+  gateway otherwise never reads, so a gateway result is kept for 11 minutes (the answer's life,
+  longer than the 5 minutes a line may be queued) and not to `expires_at` plus 60 s; (d)
+  `PhoneOffers` is empty while the switch is off because `PublishOffers` then relays an empty value
+  whatever it is given. Duplicates found and folded: `VerifyPhoneAnswer`'s body is now
+  `verifyPhoneSigned(domain, ...)` shared with `VerifyPhoneRequest`; the answer's two-field scan is
+  `scanFields`, shared with the request; the answer's event builder carries both; the test helper
+  `noEvent` already existed (phoneterminals_test.go) and is reused. There was no canonical-JSON
+  builder for answers to reuse (the answer's signed bytes are written by the phone and by hand in
+  tests), so `PhoneRequestSigned.Bytes` is the first one. Both fixtures verify byte for byte
+  (`TestPhoneRequestFixtures`). Not built: the terminal app's checks, the offers it publishes and the
+  phone's buttons (steps 3 and 4).

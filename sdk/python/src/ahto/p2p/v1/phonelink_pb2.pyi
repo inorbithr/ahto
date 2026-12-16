@@ -53,6 +53,21 @@ class AgentState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     AGENT_STATE_IDLE: _ClassVar[AgentState]
     AGENT_STATE_HELD: _ClassVar[AgentState]
     AGENT_STATE_ASKING: _ClassVar[AgentState]
+
+class PhoneRequestKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PHONE_REQUEST_KIND_UNSPECIFIED: _ClassVar[PhoneRequestKind]
+    PHONE_REQUEST_KIND_START_WORKFLOW: _ClassVar[PhoneRequestKind]
+    PHONE_REQUEST_KIND_NEW_AGENT: _ClassVar[PhoneRequestKind]
+    PHONE_REQUEST_KIND_SEND_TEXT: _ClassVar[PhoneRequestKind]
+
+class PhoneRequestStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PHONE_REQUEST_STATUS_UNSPECIFIED: _ClassVar[PhoneRequestStatus]
+    PHONE_REQUEST_STATUS_QUEUED: _ClassVar[PhoneRequestStatus]
+    PHONE_REQUEST_STATUS_DONE: _ClassVar[PhoneRequestStatus]
+    PHONE_REQUEST_STATUS_REFUSED: _ClassVar[PhoneRequestStatus]
+    PHONE_REQUEST_STATUS_EXPIRED: _ClassVar[PhoneRequestStatus]
 PHONE_STATE_UNSPECIFIED: PhoneState
 PHONE_STATE_CONNECTED: PhoneState
 PHONE_STATE_DISCONNECTED: PhoneState
@@ -79,6 +94,15 @@ AGENT_STATE_WORKING: AgentState
 AGENT_STATE_IDLE: AgentState
 AGENT_STATE_HELD: AgentState
 AGENT_STATE_ASKING: AgentState
+PHONE_REQUEST_KIND_UNSPECIFIED: PhoneRequestKind
+PHONE_REQUEST_KIND_START_WORKFLOW: PhoneRequestKind
+PHONE_REQUEST_KIND_NEW_AGENT: PhoneRequestKind
+PHONE_REQUEST_KIND_SEND_TEXT: PhoneRequestKind
+PHONE_REQUEST_STATUS_UNSPECIFIED: PhoneRequestStatus
+PHONE_REQUEST_STATUS_QUEUED: PhoneRequestStatus
+PHONE_REQUEST_STATUS_DONE: PhoneRequestStatus
+PHONE_REQUEST_STATUS_REFUSED: PhoneRequestStatus
+PHONE_REQUEST_STATUS_EXPIRED: PhoneRequestStatus
 
 class PublishItemsRequest(_message.Message):
     __slots__ = ("network", "seq", "snapshot", "upserts", "resolved_ids", "paired_peers")
@@ -125,20 +149,22 @@ class WatchLinkRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., install_id: _Optional[str] = ..., version: _Optional[str] = ...) -> None: ...
 
 class WatchLinkResponse(_message.Message):
-    __slots__ = ("hello", "detail_requested", "answer_received", "peer_changed", "terminal_requested", "terminal_released")
+    __slots__ = ("hello", "detail_requested", "answer_received", "peer_changed", "terminal_requested", "terminal_released", "request_received")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     DETAIL_REQUESTED_FIELD_NUMBER: _ClassVar[int]
     ANSWER_RECEIVED_FIELD_NUMBER: _ClassVar[int]
     PEER_CHANGED_FIELD_NUMBER: _ClassVar[int]
     TERMINAL_REQUESTED_FIELD_NUMBER: _ClassVar[int]
     TERMINAL_RELEASED_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_RECEIVED_FIELD_NUMBER: _ClassVar[int]
     hello: WatchLinkHello
     detail_requested: DetailRequested
     answer_received: AnswerReceived
     peer_changed: PhonePeerChanged
     terminal_requested: TerminalRequested
     terminal_released: TerminalReleased
-    def __init__(self, hello: _Optional[_Union[WatchLinkHello, _Mapping]] = ..., detail_requested: _Optional[_Union[DetailRequested, _Mapping]] = ..., answer_received: _Optional[_Union[AnswerReceived, _Mapping]] = ..., peer_changed: _Optional[_Union[PhonePeerChanged, _Mapping]] = ..., terminal_requested: _Optional[_Union[TerminalRequested, _Mapping]] = ..., terminal_released: _Optional[_Union[TerminalReleased, _Mapping]] = ...) -> None: ...
+    request_received: AnswerReceived
+    def __init__(self, hello: _Optional[_Union[WatchLinkHello, _Mapping]] = ..., detail_requested: _Optional[_Union[DetailRequested, _Mapping]] = ..., answer_received: _Optional[_Union[AnswerReceived, _Mapping]] = ..., peer_changed: _Optional[_Union[PhonePeerChanged, _Mapping]] = ..., terminal_requested: _Optional[_Union[TerminalRequested, _Mapping]] = ..., terminal_released: _Optional[_Union[TerminalReleased, _Mapping]] = ..., request_received: _Optional[_Union[AnswerReceived, _Mapping]] = ...) -> None: ...
 
 class TerminalRequested(_message.Message):
     __slots__ = ("request_id", "terminal_id", "from_peer", "name")
@@ -541,7 +567,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token", "request", "request_result", "offers")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -556,6 +582,9 @@ class PhoneFrame(_message.Message):
     TERMINAL_FRAME_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     PUSH_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_RESULT_FIELD_NUMBER: _ClassVar[int]
+    OFFERS_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
     detail_get: PhoneDetailGet
@@ -570,7 +599,10 @@ class PhoneFrame(_message.Message):
     terminal_frame: TerminalFrame
     status: StatusUpdate
     push_token: PhonePushToken
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ...) -> None: ...
+    request: PhoneRequest
+    request_result: PhoneRequestResult
+    offers: PhoneOffers
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ..., request: _Optional[_Union[PhoneRequest, _Mapping]] = ..., request_result: _Optional[_Union[PhoneRequestResult, _Mapping]] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ...) -> None: ...
 
 class PhonePushToken(_message.Message):
     __slots__ = ("token", "environment")
@@ -601,3 +633,95 @@ class PhoneDetailReply(_message.Message):
 class PhonePing(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class PublishOffersRequest(_message.Message):
+    __slots__ = ("network", "offers")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    OFFERS_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    offers: PhoneOffers
+    def __init__(self, network: _Optional[str] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ...) -> None: ...
+
+class PublishOffersResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ResolvePhoneRequestRequest(_message.Message):
+    __slots__ = ("network", "request_id", "from_peer", "status", "reason")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    FROM_PEER_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    request_id: str
+    from_peer: str
+    status: PhoneRequestStatus
+    reason: str
+    def __init__(self, network: _Optional[str] = ..., request_id: _Optional[str] = ..., from_peer: _Optional[str] = ..., status: _Optional[_Union[PhoneRequestStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class ResolvePhoneRequestResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class PhoneRequest(_message.Message):
+    __slots__ = ("id", "kind", "target", "name", "project", "text", "submit", "signed", "signature", "signer", "target_kind")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    SUBMIT_FIELD_NUMBER: _ClassVar[int]
+    SIGNED_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    SIGNER_FIELD_NUMBER: _ClassVar[int]
+    TARGET_KIND_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    kind: PhoneRequestKind
+    target: str
+    name: str
+    project: str
+    text: str
+    submit: bool
+    signed: bytes
+    signature: bytes
+    signer: PhoneSigner
+    target_kind: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[PhoneRequestKind, str]] = ..., target: _Optional[str] = ..., name: _Optional[str] = ..., project: _Optional[str] = ..., text: _Optional[str] = ..., submit: _Optional[bool] = ..., signed: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., signer: _Optional[_Union[PhoneSigner, str]] = ..., target_kind: _Optional[str] = ...) -> None: ...
+
+class PhoneRequestResult(_message.Message):
+    __slots__ = ("id", "status", "reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    status: PhoneRequestStatus
+    reason: str
+    def __init__(self, id: _Optional[str] = ..., status: _Optional[_Union[PhoneRequestStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class PhoneOffer(_message.Message):
+    __slots__ = ("id", "label")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    label: str
+    def __init__(self, id: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+
+class PhoneOffers(_message.Message):
+    __slots__ = ("workflows", "tools", "projects", "start_workflow", "new_agent", "send_text_agent", "send_text_terminal")
+    WORKFLOWS_FIELD_NUMBER: _ClassVar[int]
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
+    PROJECTS_FIELD_NUMBER: _ClassVar[int]
+    START_WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    NEW_AGENT_FIELD_NUMBER: _ClassVar[int]
+    SEND_TEXT_AGENT_FIELD_NUMBER: _ClassVar[int]
+    SEND_TEXT_TERMINAL_FIELD_NUMBER: _ClassVar[int]
+    workflows: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
+    tools: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
+    projects: _containers.RepeatedCompositeFieldContainer[PhoneOffer]
+    start_workflow: bool
+    new_agent: bool
+    send_text_agent: bool
+    send_text_terminal: bool
+    def __init__(self, workflows: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., tools: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., projects: _Optional[_Iterable[_Union[PhoneOffer, _Mapping]]] = ..., start_workflow: _Optional[bool] = ..., new_agent: _Optional[bool] = ..., send_text_agent: _Optional[bool] = ..., send_text_terminal: _Optional[bool] = ...) -> None: ...

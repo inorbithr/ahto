@@ -431,7 +431,7 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	_, f := answerBytes(t, &p2pv1.PhoneAnswer{ItemId: "i20", AnswerId: "over"})
 	h.HandleFrame(c, f)
 	h.mu.Lock()
-	if _, ok := h.pending[answerKey{"p1", "over"}]; ok {
+	if _, ok := h.pending[answerKey{"p1", "over", false}]; ok {
 		t.Fatal("the 65th answer was queued")
 	}
 	h.mu.Unlock()
@@ -458,10 +458,10 @@ func TestPhoneHubPendingAndResultBounds(t *testing.T) {
 	if len(h.results) != PhoneMaxResults || len(h.ring) != PhoneMaxResults {
 		t.Fatalf("results = %d, ring = %d", len(h.results), len(h.ring))
 	}
-	if _, ok := h.results[answerKey{"p1", "r0"}]; ok {
+	if _, ok := h.results[answerKey{"p1", "r0", false}]; ok {
 		t.Error("the oldest result is kept")
 	}
-	if _, ok := h.results[answerKey{"p1", fmt.Sprint("r", PhoneMaxResults+75-n)}]; !ok {
+	if _, ok := h.results[answerKey{"p1", fmt.Sprint("r", PhoneMaxResults+75-n), false}]; !ok {
 		t.Error("the newest result is gone")
 	}
 }
@@ -835,16 +835,16 @@ func TestPhoneHubResultRingKeepsNewer(t *testing.T) {
 	h := NewPhoneHub("acme", "gw")
 	now := time.Unix(1000, 0)
 	h.now = func() time.Time { return now }
-	k := answerKey{"p1", "same"}
+	k := answerKey{"p1", "same", false}
 	h.storeResult(k, phoneResult{frame: []byte("old"), at: now})
 	now = now.Add(time.Hour)
 	h.storeResult(k, phoneResult{frame: []byte("new"), at: now})
 	for i := 0; i < PhoneMaxResults-2; i++ { // the next store evicts the older slot of k
 		now = now.Add(time.Second)
-		h.storeResult(answerKey{"p1", strconv.Itoa(i)}, phoneResult{at: now})
+		h.storeResult(answerKey{"p1", strconv.Itoa(i), false}, phoneResult{at: now})
 	}
 	now = now.Add(time.Second)
-	h.storeResult(answerKey{"p1", "last"}, phoneResult{at: now})
+	h.storeResult(answerKey{"p1", "last", false}, phoneResult{at: now})
 	if r, ok := h.results[k]; !ok || string(r.frame) != "new" {
 		t.Fatalf("the newer result was evicted: %v %v", ok, r)
 	}

@@ -300,3 +300,46 @@ func BenchmarkPhoneTerminalFrame(b *testing.B) {
 		buf = AppendFrame(buf[:0], out)
 	}
 }
+
+// BenchmarkPhoneRequestForward is a phone's request frame in and the app's RequestReceived queued
+// out (RFC 0052): the same path as BenchmarkPhoneAnswerForward, so the two are comparable. Every 64
+// frames (the hub's cap on requests waiting) the timer stops and the app's side is cleared.
+func BenchmarkPhoneRequestForward(b *testing.B) {
+	h := NewPhoneHub("acme", "gw")
+	h.requests.Store(true)
+	if _, err := h.Publish(&p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"phone"}}); err != nil {
+		b.Fatal(err)
+	}
+	w := &phoneWatcher{ch: make(chan *p2pv1.WatchLinkResponse, phoneWatchQueue), taken: make(chan struct{})}
+	h.watch = w
+	c, err := h.Attach("phone", "phone", "ios", false, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for len(c.out) > 0 {
+		<-c.out
+	}
+	for len(w.ch) > 0 {
+		<-w.ch
+	}
+	frames := make([][]byte, phoneMaxPendingReq)
+	for i := range frames {
+		frames[i], _ = proto.Marshal(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: &p2pv1.PhoneRequest{
+			Id: fmt.Sprintf("%022x", i), Kind: p2pv1.PhoneRequestKind_PHONE_REQUEST_KIND_SEND_TEXT, Target: "t-7f3a91c2", TargetKind: "terminal",
+			Text: "go test ./src/p2p -run TestPhone", Submit: true, Signed: make([]byte, 372), Signature: make([]byte, 64), Signer: p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW}}})
+	}
+	b.SetBytes(int64(len(frames[0])))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i%len(frames) == 0 && i > 0 {
+			b.StopTimer()
+			clear(h.reqPending)
+			for len(w.ch) > 0 {
+				<-w.ch
+			}
+			b.StartTimer()
+		}
+		h.HandleFrame(c, frames[i%len(frames)])
+	}
+}

@@ -817,6 +817,13 @@
   },
   {
     "tag": "p2p",
+    "name": "PublishOffers",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/offers",
+    "description": "Keeps what the Mac allows the phone to start (RFC 0052, \"The phone may start work on the\nMac\"), as the last value, and sends it to the paired phones only, as one PhoneOffers. With\np2p.phone.requests off the call is accepted and the phones are sent an empty PhoneOffers,\nwhatever was given. The value lives until the next call or the end of the publisher's\nWatchLink stream. Errors: INVALID_ARGUMENT for an empty or long id, a repeated id in a list or a\nlabel over its length; RESOURCE_EXHAUSTED for more than 64 offers in a list; FAILED_PRECONDITION\nwithout an open WatchLink stream on the network; NOT_FOUND for a network this node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "PublishShares",
     "method": "POST",
     "path": "/v1/phone/networks/{network}/shares",
@@ -842,6 +849,13 @@
     "method": "POST",
     "path": "/v1/phone/networks/{network}/answers:resolve",
     "description": "Tells the phone what the app did with an answer it verified, and keeps the result so a\nphone that sends the same answer again gets it without the app hearing of it twice. The\nresult is information for the phone only: the app's own state is the truth. Errors:\nINVALID_ARGUMENT for an unknown answer or a status that is not set."
+  },
+  {
+    "tag": "p2p",
+    "name": "ResolvePhoneRequest",
+    "method": "POST",
+    "path": "/v1/phone/networks/{network}/requests:resolve",
+    "description": "Tells the phone what the app did with a request it was handed (a RequestReceived event of\nWatchLink): QUEUED, then later DONE, REFUSED or EXPIRED, or one of the last three at once.\nThe gateway keeps the last result, so a phone that sends the same request again gets it and the\napp is not told twice; QUEUED keeps the request open for its second result. A result for a\nrequest that is not open is dropped and counted. The result is information for the phone only:\nthe app's own state is the truth. Errors: INVALID_ARGUMENT for an unknown request or a status\nthat is not set."
   },
   {
     "tag": "p2p",

@@ -36,6 +36,9 @@ const (
 	tagAnswer = 5<<3 | 2
 	tagPing   = 7<<3 | 2
 	tagPush   = 14<<3 | 2 // the phone's APNs token (RFC 0052, step 10)
+	// A request is field 17: its tag is the varint 0x8a 0x01 (a field over 15 takes two bytes).
+	tagRequest  = 0x8a
+	tagRequest2 = 0x01
 )
 
 // Variables so a test can shorten them.
@@ -168,6 +171,7 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 	defer func() { close(stop); wg.Wait(); _ = st.Close() }()
 
 	answers, details, frames := newPhoneRate(phoneAnswerRate, phoneAnswerBurst), newPhoneRate(phoneDetailRate, phoneDetailBurst), newPhoneRate(phoneFrameRate, phoneFrameBurst)
+	requests := newPhoneRate(phoneAnswerRate, phoneAnswerBurst) // a request is as rare as an answer
 	start := time.Now()
 	var hdr [4]byte // one for the stream: declared in the loop it escapes through io.ReadFull, an allocation a frame
 	for {
@@ -197,6 +201,15 @@ func (nd *Node) servePhone(hub *PhoneHub, st network.Stream) {
 			if !answers.allowOne(now) {
 				_ = st.Reset() // a flood
 				return
+			}
+		case tagRequest:
+			if n < 2 || frame[1] != tagRequest2 { // field 17 and no other
+				_ = st.Reset()
+				return
+			}
+			if !requests.allowOne(now) { // over the flood limit: told, and no queue slot is used
+				hub.RefuseRequest(c, frame, phoneReasonRateLimited)
+				continue
 			}
 		case tagPush:
 			if n > phoneMaxSmall || !details.allowOne(now) {
