@@ -25,6 +25,7 @@ export const keyedMethods: ReadonlySet<string> = new Set([
   "/ahto.monitor.v1.MonitorService/AddMonitor",
   "/ahto.monitor.v1.MonitorService/RemoveMonitor",
   "/ahto.p2p.v1.P2PService/CreateNetwork",
+  "/ahto.p2p.v1.P2PService/DeclineJoinRequest",
   "/ahto.p2p.v1.P2PService/LeaveNetwork",
   "/ahto.p2p.v1.P2PService/PublishLog",
   "/ahto.p2p.v1.P2PService/RevokeInvite",

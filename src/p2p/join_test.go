@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p"
+	lcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -66,12 +67,15 @@ func iid(i int) string {
 type pairRig struct {
 	skew   atomic.Int64  // ns the admin's join limits' clock is ahead; announce moves it past the per-peer interval
 	hold   bool          // announce does not move the clock
+	name   string        // the joiner's name in announce, "Ada's phone" when empty
 	key    crypto.Signer // the joiner's answer key, nil for none
 	admin  *Node
 	srv    *Server
 	joiner *Node
 	ca     string
 	sj     Settings // the joiner's settings and network, for a second node under the same identity
+	sa     Settings // the admin's settings, and the CA key its log is signed with
+	cakey  lcrypto.PrivKey
 	jn     Network
 }
 
@@ -104,7 +108,7 @@ func newPairRig(t *testing.T) *pairRig {
 	jn := net
 	jn.Bootstrap = []string{addr(t, admin, "tcp")}
 	joiner := start(t, sj, jn)
-	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca, sj: sj, jn: jn}
+	r := &pairRig{admin: admin, srv: srv, joiner: joiner, ca: ca, sj: sj, jn: jn, sa: sa, cakey: key}
 	admin.pair.lim.now = func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) }
 	return r
 }
@@ -171,7 +175,11 @@ func (r *pairRig) announce(t *testing.T, text, id string) (JoinResult, error) {
 	if err := r.joiner.h.Connect(ctx, peer.AddrInfo{ID: r.admin.ID(), Addrs: r.admin.h.Addrs()}); err != nil {
 		return JoinResult{}, err
 	}
-	return r.joiner.Announce(ctx, r.admin.ID(), text, id, "Ada's phone", 1, r.key)
+	name := r.name
+	if name == "" {
+		name = "Ada's phone"
+	}
+	return r.joiner.Announce(ctx, r.admin.ID(), text, id, name, 1, r.key)
 }
 
 // With no live invite a stranger is refused at the gater as before: no pairing connection,
