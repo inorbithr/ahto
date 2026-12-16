@@ -73,7 +73,7 @@ const queryRoute = "query"
 // carry the immutable cache headers and an ETag as /raw does.
 //
 // Each route reads as the rpc it streams, so with sign-in on the gateway authorizes that rpc
-// of the repository in the path before anything is answered (arrowRoute).
+// of the repository in the path before the handler runs (arrowRoute).
 func (s *Server) arrowSurface() protocol.Surface {
 	return protocol.NewRoutedSurface("arrow", arrowPath, arrowRoute, func(g *protocol.Gateway) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.arrow(g, w, r) })

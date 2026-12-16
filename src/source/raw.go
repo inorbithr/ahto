@@ -33,7 +33,7 @@ const rawPath = "/raw/v1/"
 // The path only picks the content type.
 //
 // It reads a blob as GetFile does, so with sign-in on the gateway authorizes GetFile of the
-// repository in the path before anything is answered, 304 included.
+// repository in the path before the handler runs.
 func (s *Server) rawSurface() protocol.Surface {
 	return protocol.NewRoutedSurface("raw", rawPath, rawRoute, func(g *protocol.Gateway) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.raw(g, w, r) })

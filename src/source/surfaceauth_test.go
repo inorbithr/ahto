@@ -234,8 +234,8 @@ func TestSurfaceFollowsScopedGrant(t *testing.T) {
 	check("member", member, b, all(http.StatusForbidden))
 }
 
-// A request that names the blob it has gets no 304 before it is let in.
-func TestRaw304NeedsAuth(t *testing.T) {
+// A conditional request for a blob is decided after the grant check.
+func TestRawConditionalRequest(t *testing.T) {
 	s, dirs := twoRepos(t)
 	srv, local := startServer(t, s)
 	a := repoOf(t, srv, dirs[0])

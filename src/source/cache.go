@@ -104,8 +104,7 @@ var immutableRoutes = map[string]bool{
 // restSurface is the gateway's REST surface with the immutable cache headers and an
 // ETag on the answers of immutableRoutes.
 //
-// With sign-in on, a 304 waits for the call: it is answered by the rpc's own check, never
-// ahead of it.
+// With sign-in on, a conditional request goes through the call.
 func (s *Server) restSurface() protocol.Surface {
 	return protocol.NewInvokingSurface(protocol.SurfaceREST, "/", func(g *protocol.Gateway) http.Handler {
 		next := g.RESTHandler()

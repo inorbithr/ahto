@@ -5,14 +5,12 @@ title: A surface that reads without a call is authorized as the rpc it reads, an
 status: accepted
 date: 2026-12-16
 public: true
-summary: "With sign-in on, a surface that does not call an rpc through Invoke declares the rpc each of its routes reads (protocol.NewRoutedSurface); the gateway runs Options.Authorize for that rpc, with the Caller the REST path builds, before the handler, and the handler serves the repository the decision pinned. A surface that declares nothing is not served while sign-in is on; the public ones are named. Answers carry private caching."
+summary: "A surface that does not call an rpc through Invoke declares the rpc each of its routes reads (protocol.NewRoutedSurface); the gateway applies the rpc policy and Options.Authorize for that rpc, with the Caller the REST path builds, before the handler. A surface that declares nothing is not served while sign-in is on; the public ones are named."
 ---
 
 ## Context
 
-`protocol.Options.Authorize` ran inside `Invoke`, so a surface was checked only if its
-handler called an rpc. `/raw/v1` and the Arrow routes of `/arrow/v1` read the lake without
-one, and the surface list had no way to say which surfaces authorize. See study 0118.
+Surfaces that read without Invoke had no declared authorization; this makes it explicit.
 
 ## Decision
 
@@ -24,7 +22,7 @@ one, and the surface list had no way to say which surfaces authorize. See study 
    without `Invoke` is mounted. `route` maps a request to an rpc and its request (raw to
    `GetFile`; Arrow files, activity, stats and query to `FindFiles`, `GetActivity`,
    `ListFileStats` and `RunQuery`; the built-in function surface to `Call`). The gateway
-   authorizes before the handler runs, so nothing is answered first, a 304 included. The
+   authorizes before the handler runs. The
    handler reads the request the decision pinned (`protocol.Authorized`).
 3. `NewSurface` alone declares nothing. While `Options.Authorize` is set, `Gateway.mount`
    serves such a surface as 403 and logs it. `NewInvokingSurface` marks a surface whose calls
@@ -34,9 +32,7 @@ one, and the surface list had no way to say which surfaces authorize. See study 
    readiness are not surfaces.
 4. With sign-in on, an answer named by object or commit id is
    `Cache-Control: private, max-age=31536000, immutable` with `Vary: Cookie, Authorization,
-   Ahto-Session`, never `public` (`Gateway.SetImmutable`). With sign-in off nothing changes.
-5. The REST wrapper of the source service does not answer 304 ahead of the call while sign-in
-   is on.
+   Ahto-Session`, `Gateway.SetImmutable`. With sign-in off nothing changes.
 
 ## Consequences
 
