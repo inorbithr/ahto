@@ -104,6 +104,10 @@ type Settings struct {
 	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
 	SelfReview selfreview.Settings `yaml:"self_review"`
 
+	// Identity is the node's sign-in setting; only the company sign-in providers' client secret
+	// files so far, see package identity and atlas/rfc/0059.
+	Identity identity.Settings `yaml:"identity"`
+
 	// Monitors are the checks the gateway runs on a timer and keeps a series of; see
 	// package monitor and atlas/rfc/0057. With none, nothing runs and no file is made.
 	Monitors monitor.Settings `yaml:"monitors"`
