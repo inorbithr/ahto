@@ -65,6 +65,10 @@ type State struct {
 	UserID int64
 	Login  string
 	Emails []Email
+	// EmailsPerPage caps the page of GET /user/emails (0 is 100); the next page is in a Link header.
+	EmailsPerPage int
+	// KeysPad pads the JWKS answer with this many bytes of space (a key set that is too long).
+	KeysPad int
 	// UserStatus answers GET /user with this status when set (401, 403, 500).
 	UserStatus int
 	// PublicStatus answers GET /user/{id} with this status when set (404, 403, 429, 500).
@@ -330,7 +334,11 @@ func (s *Server) idToken(st State, nonce string) string {
 func (s *Server) certs(w http.ResponseWriter, r *http.Request) {
 	s.note(r)
 	pub := s.key.PublicKey
-	writeJSON(w, http.StatusOK, map[string]any{"keys": []map[string]string{{
+	w.Header().Set("Content-Type", "application/json")
+	for n := s.state().KeysPad; n > 0; n -= 1024 {
+		_, _ = w.Write([]byte(strings.Repeat(" ", min(n, 1024))))
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 		"kty": "RSA", "alg": "RS256", "use": "sig", "kid": keyID,
 		"n": b64(pub.N.Bytes()), "e": b64(big.NewInt(int64(pub.E)).Bytes()),
 	}}})
@@ -386,7 +394,18 @@ func (s *Server) emails(w http.ResponseWriter, r *http.Request) {
 	if !s.authed(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.state().Emails)
+	st := s.state()
+	size := st.EmailsPerPage
+	if size <= 0 {
+		size = 100
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	page = max(page, 1)
+	lo, hi := min((page-1)*size, len(st.Emails)), min(page*size, len(st.Emails))
+	if hi < len(st.Emails) {
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s/api/user/emails?per_page=100&page=%d>; rel="next"`, r.Host, page+1))
+	}
+	writeJSON(w, http.StatusOK, st.Emails[lo:hi])
 }
 
 func (s *Server) publicUser(w http.ResponseWriter, r *http.Request) {

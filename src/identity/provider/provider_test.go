@@ -321,6 +321,33 @@ func TestGitHubVerifiedPrimaryEmailOnly(t *testing.T) {
 	}
 }
 
+// GET /user/emails is paged: a verified primary on a later page is found.
+func TestGitHubEmailsArePaged(t *testing.T) {
+	fake := providertest.New(t)
+	fake.Update(func(s *providertest.State) {
+		s.EmailsPerPage = 1
+		s.Emails = []providertest.Email{{Email: "a@old.example", Verified: true}, {Email: "b@old.example", Verified: true}, {Email: "ana@corp.example", Primary: true, Verified: true}}
+	})
+	id, err := signIn(t, fake, provider.NewGitHub(fake.GitHubConfig()))
+	if err != nil || id.Email != "ana@corp.example" {
+		t.Fatalf("the primary on page 3: %+v, %v", id, err)
+	}
+	pages := 0
+	for _, c := range fake.Calls() {
+		if c == "GET /api/user/emails" {
+			pages++
+		}
+	}
+	if pages != 3 {
+		t.Errorf("emails asked %d times, want 3", pages)
+	}
+	// An unverified primary on a later page is still refused.
+	fake.Update(func(s *providertest.State) { s.Emails[2].Verified = false })
+	if _, err := signIn(t, fake, provider.NewGitHub(fake.GitHubConfig())); !errors.Is(err, provider.ErrEmailUnverified) {
+		t.Errorf("an unverified primary on page 3: %v", err)
+	}
+}
+
 func TestGitHubRefusesAnUnusableAccount(t *testing.T) {
 	fake := providertest.New(t)
 	gh := provider.NewGitHub(fake.GitHubConfig())
@@ -459,5 +486,15 @@ func TestConfigPrintsNoSecret(t *testing.T) {
 		if strings.Contains(s, providertest.ClientSecret) {
 			t.Errorf("config prints the secret: %s", s)
 		}
+	}
+}
+
+// A key set longer than the cap reads as broken: no key, so no token verifies.
+func TestGoogleKeySetIsCapped(t *testing.T) {
+	fake := providertest.New(t)
+	fake.Update(func(s *providertest.State) { s.KeysPad = 2 << 20 })
+	_, err := signIn(t, fake, provider.NewGoogle(fake.GoogleConfig()))
+	if !errors.Is(err, provider.ErrIDToken) {
+		t.Errorf("a 2 MiB key set: %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"golang.org/x/oauth2"
 
@@ -105,8 +106,8 @@ func (g *GitHub) Exchange(ctx context.Context, p ExchangeParams) (*Identity, err
 	if u.ID <= 0 {
 		return nil, fail(NameGitHub, ErrAccount, "GET /user has no id")
 	}
-	var emails []ghEmail
-	if err := g.get(ctx, "/user/emails", access, &emails); err != nil {
+	emails, err := g.emails(ctx, access)
+	if err != nil {
 		return nil, fail(NameGitHub, ErrAccount, "GET /user/emails: "+err.Error(), secrets...)
 	}
 	for _, e := range emails {
@@ -121,6 +122,31 @@ func (g *GitHub) Exchange(ctx context.Context, p ExchangeParams) (*Identity, err
 		}
 	}
 	return nil, fail(NameGitHub, ErrEmailUnverified, "the account has no primary email")
+}
+
+// maxEmailPages bounds the paging of GET /user/emails: 100 a page, so 1000 addresses.
+const maxEmailPages = 10
+
+// emails reads every page of GET /user/emails (30 a page by default, so the primary may be on
+// a later one), following the Link header, which must stay on the API root.
+func (g *GitHub) emails(ctx context.Context, tok forge.Secret) ([]ghEmail, error) {
+	var all []ghEmail
+	next := g.ep.API + "/user/emails?per_page=100"
+	for range maxEmailPages {
+		var page []ghEmail
+		var err error
+		if next, err = forge.GetJSON(ctx, g.cfg.client(), next, tok.Reveal(), &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if next == "" {
+			return all, nil
+		}
+		if !strings.HasPrefix(next, g.ep.API+"/") {
+			return nil, errors.New("the next page is not on the API host")
+		}
+	}
+	return nil, errors.New("too many pages")
 }
 
 // orgName is what GitHub allows in an organisation name; anything else never reaches a path.

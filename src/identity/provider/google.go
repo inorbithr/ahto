@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -19,6 +21,36 @@ const (
 	googleKeys     = "https://www.googleapis.com/oauth2/v3/certs"
 	googleIssuer   = "https://accounts.google.com"
 )
+
+// maxKeysBody caps the key set Google's endpoint may answer with (the real one is about 1 KiB).
+const maxKeysBody = 1 << 20
+
+// capBodies is c with every answer cut at max bytes: a longer one reads as a broken document.
+func capBodies(c *http.Client, max int64) *http.Client {
+	n := *c
+	base := n.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	n.Transport = capTransport{base, max}
+	return &n
+}
+
+type capTransport struct {
+	http.RoundTripper
+	max int64
+}
+
+func (t capTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(r)
+	if err == nil {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(resp.Body, t.max), resp.Body}
+	}
+	return resp, err
+}
 
 // Google is OpenID Connect with the authorization code and PKCE. Identity is proven by the
 // ID token: its signature against Google's published keys (RS256 only), iss, aud (our client
@@ -40,7 +72,9 @@ func NewGoogle(cfg Config) *Google {
 	}}
 	// The key set outlives one request, so it takes a context that is not one caller's (its
 	// fetches are bounded by the client's timeout).
-	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), cfg.client()), g.ep.Keys)
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), capBodies(cfg.client(), maxKeysBody)), g.ep.Keys)
+	// go-oidc checks neither azp nor iat. That is enough for Google: its tokens carry one
+	// audience (our client id), so azp adds nothing, and exp bounds the token's life.
 	g.verifier = oidc.NewVerifier(g.ep.Issuer, keys, &oidc.Config{
 		ClientID:             cfg.ClientID,
 		SupportedSigningAlgs: []string{oidc.RS256},
