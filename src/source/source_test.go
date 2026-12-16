@@ -172,6 +172,19 @@ func serveSettings(t *testing.T, w string, s lake.Settings) *fixtureServer {
 // service, made by with from the source server.
 func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]protocol.Local, []protocol.Surface)) *fixtureServer {
 	t.Helper()
+	srv, local := startServer(t, s)
+	locals, surfaces := []protocol.Local{local}, srv.Surfaces()
+	if with != nil {
+		more, moreSurfaces := with(srv)
+		locals, surfaces = append(locals, more...), append(surfaces, moreSurfaces...)
+	}
+	hs := gatewayURL(t, "test", locals, surfaces)
+	return &fixtureServer{w: w, s: s, srv: srv, url: hs}
+}
+
+// startServer opens the server over the lake of s and waits for its heads.
+func startServer(t *testing.T, s lake.Settings) (*Server, protocol.Local) {
+	t.Helper()
 	srv, err := New(s, "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
@@ -185,21 +198,21 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	locals, surfaces := []protocol.Local{local}, srv.Surfaces()
-	if with != nil {
-		more, moreSurfaces := with(srv)
-		locals, surfaces = append(locals, more...), append(surfaces, moreSurfaces...)
-	}
-	hs := gatewayURL(t, "test", locals, surfaces)
-	return &fixtureServer{w: w, s: s, srv: srv, url: hs}
+	return srv, local
 }
 
 // gatewayURL serves a gateway over the local services and surfaces and answers its URL.
 // It is the one place the source tests, and the MCP benchmark, build a gateway.
 func gatewayURL(t testing.TB, version string, locals []protocol.Local, surfaces []protocol.Surface) string {
 	t.Helper()
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: version, Logger: zerolog.Nop(),
-		Local: locals, Surfaces: surfaces})
+	return gatewayWith(t, protocol.Settings{}, protocol.Options{Version: version, Local: locals, Surfaces: surfaces})
+}
+
+// gatewayWith is gatewayURL for a gateway with its own settings and options (Authorize, for one).
+func gatewayWith(t testing.TB, s protocol.Settings, o protocol.Options) string {
+	t.Helper()
+	o.Logger = zerolog.Nop()
+	g, err := protocol.New(t.Context(), s, o)
 	if err != nil {
 		t.Fatal(err)
 	}
