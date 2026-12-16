@@ -39,6 +39,11 @@ const PhoneLinkName = "phonelink"
 // the tree is a prefix of it, or it of another.
 const PhoneAnswerDomain = "ahto-phone-answer-v1"
 
+// PhoneRequestDomain is the signing domain of a phone's request to start work on the Mac (RFC 0052,
+// "The phone may start work on the Mac"). It is not a prefix of PhoneAnswerDomain or of any other
+// domain, and none is a prefix of it (TestSigningDomainsArePrefixFree).
+const PhoneRequestDomain = "ahto-phone-request-v1"
+
 // The phone link's bounds (RFC 0052, "What the phone link is" and "Replay, a stolen phone"):
 // what a gateway holds for the phone, whatever the app or a phone sends.
 const (
@@ -48,7 +53,12 @@ const (
 	PhoneMaxAnswer      = 72 << 10 // one PhoneAnswer as the phone sent it
 	PhoneMaxResults     = 1024     // answer results kept for a phone that retries
 	PhoneMaxStreams     = 16       // phones connected at once
+	PhoneMaxRequest     = 4 << 10  // one PhoneRequest as the phone sent it
+	PhoneMaxRequestText = 1 << 10  // its text, in bytes
+	PhoneMaxOffers      = 64       // ids in one list of PhoneOffers
 	phoneMaxPending     = 64       // answers handed to the app and not resolved
+	phoneMaxPendingReq  = 64       // requests handed to the app and not settled (a QUEUED one stays open)
+	phoneMaxReqPerPeer  = 8        // of them, for one phone: one phone cannot hold every slot
 	phoneMaxPerItem     = 4        // of them, for one item
 	phoneMaxDetails     = 64       // detail requests handed to the app and not answered
 	phoneMaxPeers       = 64       // phones the app may pair
@@ -64,6 +74,13 @@ const (
 	phoneReasonClosed   = "already_closed"
 	phoneReasonTooLarge = "too_large"
 	phoneReasonBadFrame = "bad_frame"
+	// The refusals of a request (RFC 0052, "Refusals"): the gateway's own.
+	phoneReasonGatewayOff  = "gateway_off"
+	phoneReasonBadRequest  = "bad_request"
+	phoneReasonNoApp       = "no_app"
+	phoneReasonRateLimited = "rate_limited"
+	phoneReasonExpired     = "expired"
+	phoneReasonTimeout     = "timeout"
 )
 
 // PhoneConn is one phone's stream as the hub sees it: the stream handler (RFC 0052 step 3)
@@ -149,7 +166,12 @@ func (c *PhoneConn) offer(frame []byte) bool {
 	}
 }
 
-type answerKey struct{ peer, id string }
+// answerKey names an answer, or a request when req is set: an answer's op and a request's nonce
+// are different strings in practice, but one id must never settle the other.
+type answerKey struct {
+	peer, id string
+	req      bool
+}
 
 type pendingAnswer struct {
 	item string
@@ -193,15 +215,21 @@ type PhoneHub struct {
 	watch       *phoneWatcher
 	install     string // the app's install id from its last WatchLink: the phone's aud (RFC 0052)
 	pending     map[answerKey]pendingAnswer
+	reqOpen     map[string]int              // open requests per phone, the sum of reqPending by peer
+	reqPending  map[answerKey]pendingAnswer // requests the app has not settled: the phone's stream, and when it was taken
 	perItem     map[string]int
 	details     map[string]pendingDetail
 	detSeq      uint64
 	results     map[answerKey]phoneResult
-	ring        []ringSlot // results in the order they were stored, a circle of PhoneMaxResults slots
-	rhead       int        // the oldest slot
-	agents      published  // the agents table as the phone gets it (RFC 0052, step 8)
-	state       published  // the status value
-	shares      published  // the shared terminals list (step 9)
+	ring        []ringSlot    // results in the order they were stored, a circle of PhoneMaxResults slots
+	rhead       int           // the oldest slot
+	agents      published     // the agents table as the phone gets it (RFC 0052, step 8)
+	state       published     // the status value
+	offers      published     // what the Mac allows the phone to start (RFC 0052, "The phone may start work")
+	requests    atomic.Bool   // p2p.phone.requests
+	reqRate     *cellLimit    // requests per phone, over every stream it has open (the RFC's flood limit)
+	reqDropped  atomic.Uint64 // results the app sent for a request that was not open
+	shares      published     // the shared terminals list (step 9)
 	shared      map[string]*p2pv1.PhoneTerminal
 	reqs        map[string]*termReq // open terminal requests by request id, at most phoneMaxTermsPerNet
 	terminals   atomic.Bool         // p2p.phone.terminals
@@ -221,7 +249,7 @@ func NewPhoneHub(network, gateway string) *PhoneHub {
 	return &PhoneHub{
 		network: network, gateway: gateway, now: time.Now, epoch: newEpoch(),
 		items: map[string]*p2pv1.PhoneItem{}, paired: map[string]struct{}{},
-		conns: map[*PhoneConn]struct{}{}, opening: map[string][]*openSlot{}, pending: map[answerKey]pendingAnswer{},
+		conns: map[*PhoneConn]struct{}{}, opening: map[string][]*openSlot{}, pending: map[answerKey]pendingAnswer{}, reqPending: map[answerKey]pendingAnswer{}, reqOpen: map[string]int{}, reqRate: newPhoneRate(phoneAnswerRate, phoneAnswerBurst, phoneRateSlots),
 		perItem: map[string]int{}, details: map[string]pendingDetail{}, results: map[answerKey]phoneResult{},
 		shared: map[string]*p2pv1.PhoneTerminal{}, reqs: map[string]*termReq{},
 	}
@@ -283,6 +311,7 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	}
 	c.offer(h.agents.frame) // nil when none is held; offer skips it
 	c.offer(h.state.frame)
+	c.offer(h.offers.frame)
 	c.offer(h.shares.frame)
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed, Language: c.language}}})
@@ -734,6 +763,10 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 		delete(h.details, k)
 		d.conn.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Detail{Detail: &p2pv1.PhoneDetailReply{RequestId: d.phoneID, Refused: reason}}}))
 	}
+	for k, p := range h.reqPending { // a request the app never settled: the Mac's own state is the truth, so tell the phone nothing was done
+		h.closeReq(k)
+		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp))
+	}
 }
 
 // HandleFrame takes one frame a phone sent (without its length prefix). The hub keeps a
@@ -741,7 +774,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 // The only decoding of an answer is a scan for its item id and answer id: the bytes the
 // app gets are the bytes the phone sent.
 func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
-	var answer, push []byte
+	var answer, push, request []byte
 	var detail, open, closing []byte
 	for b := frame; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -772,6 +805,8 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 			open = v
 		case 10:
 			closing = v
+		case 17:
+			request = v
 		}
 	}
 	if push != nil {
@@ -788,6 +823,8 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 	switch {
 	case answer != nil:
 		h.answer(c, answer, now)
+	case request != nil:
+		h.request(c, request, now)
 	case detail != nil:
 		h.detailGet(c, detail, now)
 	case open != nil:
@@ -802,34 +839,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	// The whole answer is scanned: protobuf takes the last value of a repeated field, so a
 	// frame that names an item or an id twice is refused rather than read one way here and
 	// another way by the app.
-	var item, id []byte
-	var repeated bool
-	for b := ans; len(b) > 0; {
-		num, typ, n := protowire.ConsumeTag(b)
-		if n < 0 {
-			break
-		}
-		b = b[n:]
-		if typ == protowire.BytesType && (num == 1 || num == 2) {
-			v, n := protowire.ConsumeBytes(b)
-			if n < 0 {
-				break
-			}
-			b = b[n:]
-			if num == 1 {
-				repeated = repeated || item != nil
-				item = v
-			} else {
-				repeated = repeated || id != nil
-				id = v
-			}
-			continue
-		}
-		if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
-			break
-		}
-		b = b[n:]
-	}
+	item, id, repeated := scanFields(ans, 1, 2)
 	refuse := func(reason string) {
 		if len(id) > phoneMaxID { // the id is echoed, so it is capped
 			id = id[:phoneMaxID]
@@ -844,7 +854,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		refuse(phoneReasonBadFrame)
 		return
 	}
-	key := answerKey{c.Peer, string(id)}
+	key := answerKey{c.Peer, string(id), false}
 	if r, ok := h.results[key]; ok && now.Sub(r.at) < phoneResultTTL { // a retry after a cut: the same result, the app is not told again
 		c.offer(r.frame)
 		return
@@ -870,7 +880,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		refuse(phoneReasonBusy)
 		return
 	}
-	if !h.event(newAnswerEvent(c, key.id, ans, now)) {
+	if !h.event(newAnswerEvent(c, key.id, ans, now, false)) {
 		refuse(phoneReasonBusy)
 		return
 	}
@@ -878,22 +888,62 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	h.perItem[it.Id]++
 }
 
-// answerEvent is the AnswerReceived event and everything it points to in one allocation.
+// answerEvent is the AnswerReceived event and everything it points to in one allocation. A
+// request travels in the same message (the event's arm says which): there is one builder.
 type answerEvent struct {
 	resp p2pv1.WatchLinkResponse
 	wrap p2pv1.WatchLinkResponse_AnswerReceived
+	reqw p2pv1.WatchLinkResponse_RequestReceived
 	ans  p2pv1.AnswerReceived
 	ts   timestamppb.Timestamp
 }
 
-// newAnswerEvent holds ans, the answer as the phone sent it, without copying it.
-func newAnswerEvent(c *PhoneConn, id string, ans []byte, now time.Time) *p2pv1.WatchLinkResponse {
+// newAnswerEvent holds ans, the answer (or, with req, the PhoneRequest) as the phone sent it,
+// without copying it.
+func newAnswerEvent(c *PhoneConn, id string, ans []byte, now time.Time, req bool) *p2pv1.WatchLinkResponse {
 	e := new(answerEvent)
 	e.ts.Seconds, e.ts.Nanos = now.Unix(), int32(now.Nanosecond())
 	e.ans.FromPeer, e.ans.AnswerFrame, e.ans.Received, e.ans.Relayed, e.ans.AnswerId = c.Peer, ans, &e.ts, c.Relayed, id
-	e.wrap.AnswerReceived = &e.ans
-	e.resp.Event = &e.wrap
+	if req {
+		e.reqw.RequestReceived = &e.ans
+		e.resp.Event = &e.reqw
+	} else {
+		e.wrap.AnswerReceived = &e.ans
+		e.resp.Event = &e.wrap
+	}
 	return &e.resp
+}
+
+// scanFields returns the last values of the bytes fields a and b of the encoded message m, and
+// whether either one appears twice. It stops at the first malformed field and keeps what it read.
+func scanFields(m []byte, a, b protowire.Number) (av, bv []byte, repeated bool) {
+	for len(m) > 0 {
+		num, typ, n := protowire.ConsumeTag(m)
+		if n < 0 {
+			break
+		}
+		m = m[n:]
+		if typ == protowire.BytesType && (num == a || num == b) {
+			v, n := protowire.ConsumeBytes(m)
+			if n < 0 {
+				break
+			}
+			m = m[n:]
+			if num == a {
+				repeated = repeated || av != nil
+				av = v
+			} else {
+				repeated = repeated || bv != nil
+				bv = v
+			}
+			continue
+		}
+		if n = protowire.ConsumeFieldValue(num, typ, m); n < 0 {
+			break
+		}
+		m = m[n:]
+	}
+	return av, bv, repeated
 }
 
 // sweep forgets what the app never answered or resolved within a result's life.
@@ -906,6 +956,12 @@ func (h *PhoneHub) sweep(now time.Time) {
 	for k, d := range h.details {
 		if now.Sub(d.at) >= phoneResultTTL {
 			delete(h.details, k)
+		}
+	}
+	for k, p := range h.reqPending {
+		if now.Sub(p.at) >= phoneResultTTL { // past the 11 minutes a result is kept (a line may wait 5 for its second result): the record goes, the Mac's state is the truth
+			h.closeReq(k)
+			p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_EXPIRED, phoneReasonTimeout)) // never silence
 		}
 	}
 }
@@ -1014,7 +1070,7 @@ func (h *PhoneHub) Resolve(req *p2pv1.ResolveAnswerRequest) error {
 		return status.Error(codes.InvalidArgument, "reason is snake case, at most 64 bytes")
 	}
 	now := h.now()
-	key := answerKey{req.GetFromPeer(), req.GetAnswerId()}
+	key := answerKey{req.GetFromPeer(), req.GetAnswerId(), false}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p, ok := h.pending[key]
@@ -1070,9 +1126,15 @@ func (h *PhoneHub) Items() int {
 // signed). Only the terminal app calls it; the hub does not (RFC 0052 question 3). VerifyKey
 // takes either s, so the low-s rule is checked here.
 func VerifyPhoneAnswer(key, signed, sig []byte) bool {
+	return verifyPhoneSigned(PhoneAnswerDomain, key, signed, sig)
+}
+
+// verifyPhoneSigned is the one check behind VerifyPhoneAnswer and VerifyPhoneRequest: a P-256 key
+// in KeyV2's form, r || s, the low s, over DomainDigest(domain, signed).
+func verifyPhoneSigned(domain string, key, signed, sig []byte) bool {
 	return len(key) > 0 && key[0] == KeyP256 && len(sig) == 64 &&
 		new(big.Int).SetBytes(sig[32:]).Cmp(p256HalfN) <= 0 &&
-		VerifyDomain(key, PhoneAnswerDomain, signed, sig)
+		VerifyDomain(key, domain, signed, sig)
 }
 
 // The answer codes that carry the person's own text in the signed message's text key.
@@ -1183,6 +1245,8 @@ type PhoneLink struct {
 	agents bool
 	// terminals is p2p.phone.terminals: shared terminals are carried.
 	terminals bool
+	// requests is p2p.phone.requests: a phone's request to start work is relayed to the app.
+	requests bool
 	// push is the sender of p2p.phone.push, nil when it is off; dir is where each hub keeps its tokens.
 	push *PushSender
 	dir  string
@@ -1249,6 +1313,7 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key
 		}
 		h.terminals.Store(s.terminals)
+		h.requests.Store(s.requests)
 		next[nd.n.ID] = h
 		nd.h.SetStreamHandler(Proto(nd.n.ID, PhoneProtoName), func(st network.Stream) { nd.servePhone(h, st) })
 	}
@@ -1359,4 +1424,40 @@ func (s *PhoneLink) PublishStatus(_ context.Context, req *p2pv1.PublishStatusReq
 		return nil, err
 	}
 	return &p2pv1.PublishStatusResponse{}, nil
+}
+
+// PublishOffers keeps what the Mac allows the phone to start as the last value and sends it to the
+// paired phones only. With p2p.phone.requests off the value is empty whatever was given.
+func (s *PhoneLink) PublishOffers(_ context.Context, req *p2pv1.PublishOffersRequest) (*p2pv1.PublishOffersResponse, error) {
+	h, err := s.hub(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	if err := h.PublishOffers(req.GetOffers()); err != nil {
+		return nil, err
+	}
+	return &p2pv1.PublishOffersResponse{}, nil
+}
+
+// ResolvePhoneRequest tells the phone what the app did with a request.
+func (s *PhoneLink) ResolvePhoneRequest(_ context.Context, req *p2pv1.ResolvePhoneRequestRequest) (*p2pv1.ResolvePhoneRequestResponse, error) {
+	h, err := s.hub(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	if err := h.ResolveRequest(req); err != nil {
+		return nil, err
+	}
+	return &p2pv1.ResolvePhoneRequestResponse{}, nil
+}
+
+// WithRequests sets whether a phone's request to start work is relayed to the app
+// (p2p.phone.requests) and returns the service. Off, a request is answered gateway_off and never
+// forwarded, and PublishOffers sends the phones an empty PhoneOffers.
+func (s *PhoneLink) WithRequests(on bool) *PhoneLink {
+	s.requests = on
+	for _, h := range *s.hubs.Load() {
+		h.requests.Store(on)
+	}
+	return s
 }
