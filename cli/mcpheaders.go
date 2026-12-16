@@ -240,34 +240,37 @@ func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 	if err != nil || s == "" {
 		return s, err
 	}
-	// The agent reads from the host through the gateway's published port, so the gateway sees
-	// no caller on its own machine; the owner's grant on every repository is what lets it read
-	// across them (identity.readsAll). A new session is the moment to make sure it is there.
-	if err := readAllRepos(ctx, cfg, cc, addr, s); err != nil {
+	// The agent reaches a gateway in a container through its published port, so the gateway
+	// sees no caller on its own machine. This node's own list of agent credentials, which the
+	// gateway reads, says this one is the node's own agent (identity.LocalAgents, study 0115).
+	if err := listLocalAgent(ctx, cfg, cc, addr, keyPath); err != nil {
 		return "", err
 	}
 	return s, nil
 }
 
-// readAllRepos has the owner give the person behind session member on every repository
-// (identity.AllRepos), beside the network-wide read the credential joined with.
-func readAllRepos(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, session string) error {
+// listLocalAgent puts the agent credential at keyPath on this node's own list, under the
+// name of its key file, so a credential it replaced is dropped. It is done by the process
+// that holds the node's key and files, after the owner's sign-in here succeeded; the gateway
+// has no call that adds to the list.
+func listLocalAgent(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string) error {
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return fmt.Errorf("the node's own agent list cannot be placed: %w", err)
+	}
 	owner, err := localSession(ctx, cfg, cc, addr)
 	if err != nil || owner == "" {
-		return cmp.Or(err, errNoSignIn(addr))
+		return plain(fmt.Errorf("the agent credential is not on this node's own agent list: the node owner could not sign in here (%w)", cmp.Or(err, errNoSignIn(addr))))
 	}
-	who, err := identityv1.NewIdentityServiceClient(cc).GetSession(
-		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.GetSessionRequest{})
+	k, _, err := p2p.LoadEd25519(keyPath, false)
 	if err != nil {
-		return fmt.Errorf("could not read the agent credential's person: %w", plain(err))
+		return fmt.Errorf("the agent credential is not on this node's own agent list: its key cannot be read: %w", err)
 	}
-	_, err = identityv1.NewIdentityServiceClient(cc).GrantRole(
-		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner),
-		&identityv1.GrantRoleRequest{PrincipalId: who.GetPerson().GetId(), Role: identityv1.Role_ROLE_MEMBER, Resource: identity.AllRepos})
+	cred, err := p2p.KeyV2(k)
 	if err != nil {
-		return fmt.Errorf("could not grant the agent credential its reads: %w", plain(err))
+		return err
 	}
-	return nil
+	return identity.SetLocalAgent(ctx, cfg.P2P.LocalAgentsPath(n), filepath.Base(keyPath), cred)
 }
 
 func memberSessionOf(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {

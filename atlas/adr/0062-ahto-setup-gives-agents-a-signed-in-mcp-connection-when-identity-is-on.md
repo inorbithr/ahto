@@ -359,13 +359,14 @@ Not verified live: the app has not been opened here, so the file path is from th
 a first run; with identity off the plain entry (`serverUrl` and `headers`) is written from the
 docs' remote format and its `headers` key is unconfirmed.
 
-## 2026-12-16: the agent credential's reads across repositories (issue 1719, study 0115)
+## 2026-12-16: the node's own agent list (issue 1719, study 0115)
 
-Since #1701 a member reads only what the node's share list shares unless the caller is on
-the node's own socket. The agent credential of this ADR reaches a containerized gateway
-through its published port, so it is no local caller and `source_list_repositories` was
-refused. When `memberSession` makes a session it now has the owner grant the credential
-member on every repository (`repoglob.All`, `identity.AllRepos`); the authorizer reads that
-grant (`readsAll`) in Authorize, Reauthorize and MayListRepositories. A member admitted by
-another owner holds no such grant and still follows the share list. A session kept from
-before has no grant until it is replaced.
+Since #1701 a member reads only what the share list shares unless the caller is on the
+node's own socket. The agent credential of this ADR reaches a containerized gateway through
+its published port, so it is no local caller and `source_list_repositories` was refused.
+`ahto mcp-headers` now records the credential it makes a session for in the node's own
+agent list (`local-agents` in the authority folder, `identity.LocalAgents`), after the
+owner's sign-in on this machine; a credential found in the log and on that list reads as a
+local caller does, reads only, on this node only. The list is not in the membership log,
+which every node replays; another node that does not list the credential keeps the share
+list rule. A credential the key file's name replaces is dropped from the list.

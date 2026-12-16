@@ -429,7 +429,7 @@ Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from t
 `Shares` the P2PService reports), `sharedRead` and `nodeReads` in `src/identity/authorize.go`,
 and `TestMemberReadFollowsShares`.
 
-Amendment 2026-12-16 (issue 1719): a member holding the grant member on every repository
-(`repoglob.All`, written by the node's owner for the agent credential of ADR 0062) is not
-held to the share list, as a scoped member is not on the repository its glob covers. No
-other member's rule changes. See study 0115.
+Amendment 2026-12-16 (issue 1719): a credential on the node's own agent list
+(`identity.LocalAgents`, a file of this node, not an entry of the membership log) is not held
+to the share list for reads, as a caller on this machine is not. Other members keep the rule,
+and so does the same credential on another node. See study 0115.

@@ -89,6 +89,10 @@ type Service struct {
 	// A nil Shares shares nothing, so a remote member reads no repository.
 	Shares  *p2p.Shares
 	Network string
+	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
+	// and never in the membership log, which every node of the network replays. A credential on
+	// it reads as a caller on this machine does (Authorize), on this node only. Nil: none.
+	LocalAgents *LocalAgents
 	// TaskRepo is the repository id of a task, "" for none, false when there is no such task
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).

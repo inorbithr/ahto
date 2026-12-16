@@ -2,18 +2,13 @@
 // github.com/acme/app), against path.Match globs. agents.dispatch.repos and p2p shares use it,
 // so a glob means the same in both. It is also the one place that calls path.Match: crawl ref
 // globs, function manifest paths, rpc policy globs and p2p grant scopes go through Match and
-// Syntax, so none of them has its own loop. path.Match has no "**"; All is the one glob this
-// package adds, and it means every repository.
+// Syntax, so none of them has its own loop. None of them supports "**"; nor does path.Match.
 package repoglob
 
 import (
 	"path"
 	"strings"
 )
-
-// All is the glob that matches every repository key, whatever its depth. A key always holds a
-// "/", which "*" does not cross, so no other glob says "all".
-const All = "**"
 
 // Valid reports whether g is a host/path glob: not empty, accepted by path.Match, and with no
 // scheme. A glob with a scheme would never match an IdentityKey.
@@ -33,9 +28,6 @@ func Syntax(g string) error {
 func Match(g, key string) bool {
 	if key == "" {
 		return false
-	}
-	if g == All {
-		return true
 	}
 	ok, err := path.Match(g, key)
 	return err == nil && ok
