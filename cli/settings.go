@@ -308,6 +308,15 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		}
 		local = append(local, one)
 	}
+	surfaces := append(src.Surfaces(), fns.Surfaces()...)
+	if m != nil { // the browser's two routes of the provider sign-in, on the one mux (RFC 0059)
+		sf, err := wireSignIn(cfg, m, ph)
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		surfaces = append(surfaces, sf)
+	}
 	opts := protocol.Options{
 		Version:         cmd.Root().Version,
 		Environment:     string(cfg.Env),
@@ -318,7 +327,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		LastUncleanStop: restartsFrom(ctx).LastUncleanText(),
 		Builds:          src.BuildLog().Builds,
 		SpillHits:       src.BuildLog().SpillCapHits,
-		Surfaces:        append(src.Surfaces(), fns.Surfaces()...),
+		Surfaces:        surfaces,
 		Binary:          src.Binaries(),
 		UI:              webApp(cmd),
 		Calls:           calls,

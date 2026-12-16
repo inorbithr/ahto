@@ -1499,6 +1499,254 @@ pub struct SignInRules {
     #[prost(int32, tag="13")]
     pub removals_per_network_hour: i32,
 }
+/// StartProviderSignInRequest starts a sign-in with an outside account (atlas/rfc/0059, 4.1).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StartProviderSignInRequest {
+    #[prost(enumeration="Provider", tag="1")]
+    pub provider: i32,
+    /// Set only by a gateway that forwards for a client to a remote authority; an app leaves
+    /// both empty, and a request from an app with either set is INVALID_ARGUMENT.
+    #[prost(string, tag="2")]
+    pub redirect_uri: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub code_challenge: ::prost::alloc::string::String,
+    /// What the device is called ("Anna's MacBook"), for the admin's pending list.
+    #[prost(string, tag="4")]
+    pub device_label: ::prost::alloc::string::String,
+    /// True when the sign-in is for the phone app: the provider's mobile client and its app
+    /// link are used (ProviderConfig), and the phone relays the browser's answer to its Mac.
+    #[prost(bool, tag="5")]
+    pub mobile: bool,
+    /// SHA-256 of the key the app will bind, as the log keeps it: the key type byte, then the
+    /// public key. BindDeviceKey refuses any other key. Required.
+    #[prost(bytes="vec", tag="6")]
+    pub device_key_hash: ::prost::alloc::vec::Vec<u8>,
+    /// The port of a one-shot listener the app opens on 127.0.0.1 for /signin/callback (1024 to
+    /// 65535), when its loopback is not the gateway's. 0 is the gateway's own route.
+    #[prost(int32, tag="7")]
+    pub callback_port: i32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StartProviderSignInResponse {
+    /// The provider's page. Set in an answer to a gateway, never to an app, which opens
+    /// begin_url: the begin route sets the cookie the callback needs and then redirects here.
+    #[prost(string, tag="1")]
+    pub authorization_url: ::prost::alloc::string::String,
+    /// The unguessable value that ties the callback to this start. Never sent to an app.
+    #[prost(string, tag="2")]
+    pub state: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="3")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// What the app passes to WatchSignIn. Random, not the state, and never in a URL.
+    #[prost(string, tag="4")]
+    pub sign_in_id: ::prost::alloc::string::String,
+    /// 256 random bits for the starting caller only. CompleteSignIn must carry it; the
+    /// gateway's own loopback route does not need it. Never in a URL, a log line or argv.
+    #[prost(bytes="vec", tag="5")]
+    pub completion_key: ::prost::alloc::vec::Vec<u8>,
+    /// <http://127.0.0.1:<port>/signin/begin/<single-use> nonce>: what the app opens in the
+    /// browser.
+    #[prost(string, tag="6")]
+    pub begin_url: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CompleteSignInRequest {
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub code: ::prost::alloc::string::String,
+    /// The completion_key of StartProviderSignIn. A wrong or missing one is state_unknown and
+    /// leaves the state usable.
+    #[prost(bytes="vec", tag="3")]
+    pub completion_key: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CompleteSignInResponse {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchSignInRequest {
+    #[prost(string, tag="1")]
+    pub sign_in_id: ::prost::alloc::string::String,
+}
+/// SignInEvent is one step of a provider sign-in.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SignInEvent {
+    #[prost(enumeration="sign_in_event::State", tag="1")]
+    pub state: i32,
+    #[prost(string, tag="2")]
+    pub binding_token: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="3")]
+    pub binding_expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(string, tag="4")]
+    pub request_id: ::prost::alloc::string::String,
+    /// One of the reasons of FinishProviderSignInResponse.
+    #[prost(string, tag="5")]
+    pub reason: ::prost::alloc::string::String,
+    /// What the provider told the authority, so the person sees which account signed in.
+    #[prost(string, tag="6")]
+    pub account_label: ::prost::alloc::string::String,
+    /// For the welcome screen; any may be empty.
+    #[prost(string, tag="7")]
+    pub person_name: ::prost::alloc::string::String,
+    #[prost(string, tag="8")]
+    pub role: ::prost::alloc::string::String,
+    #[prost(string, tag="9")]
+    pub network_name: ::prost::alloc::string::String,
+}
+/// Nested message and enum types in `SignInEvent`.
+pub mod sign_in_event {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum State {
+        Unspecified = 0,
+        WaitingBrowser = 1,
+        /// The gateway has the code, the authority is checking.
+        Exchanging = 2,
+        /// binding_token is set.
+        BindDevice = 3,
+        /// request_id is set; the watch stays open until an admin decides.
+        PendingApproval = 4,
+        /// reason is set.
+        Refused = 5,
+        Expired = 6,
+    }
+    impl State {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "STATE_UNSPECIFIED",
+                Self::WaitingBrowser => "STATE_WAITING_BROWSER",
+                Self::Exchanging => "STATE_EXCHANGING",
+                Self::BindDevice => "STATE_BIND_DEVICE",
+                Self::PendingApproval => "STATE_PENDING_APPROVAL",
+                Self::Refused => "STATE_REFUSED",
+                Self::Expired => "STATE_EXPIRED",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "STATE_UNSPECIFIED" => Some(Self::Unspecified),
+                "STATE_WAITING_BROWSER" => Some(Self::WaitingBrowser),
+                "STATE_EXCHANGING" => Some(Self::Exchanging),
+                "STATE_BIND_DEVICE" => Some(Self::BindDevice),
+                "STATE_PENDING_APPROVAL" => Some(Self::PendingApproval),
+                "STATE_REFUSED" => Some(Self::Refused),
+                "STATE_EXPIRED" => Some(Self::Expired),
+                _ => None,
+            }
+        }
+    }
+}
+/// FinishProviderSignInRequest is the gateway's to the authority; no app calls it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FinishProviderSignInRequest {
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// The authorization code the callback received. The provider's token is never in a request.
+    #[prost(string, tag="2")]
+    pub code: ::prost::alloc::string::String,
+    /// The PKCE verifier whose hash was the challenge.
+    #[prost(string, tag="3")]
+    pub code_verifier: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FinishProviderSignInResponse {
+    #[prost(enumeration="finish_provider_sign_in_response::Outcome", tag="1")]
+    pub outcome: i32,
+    /// For BIND_DEVICE: 256 random bits the authority made, good for five minutes. Not a
+    /// provider token.
+    #[prost(string, tag="2")]
+    pub binding_token: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="3")]
+    pub binding_expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(string, tag="4")]
+    pub request_id: ::prost::alloc::string::String,
+    /// For REFUSED: one of domain_not_allowed, org_or_team_required, email_not_verified,
+    /// provider_not_enabled, person_removed, person_suspended, role_not_allowed, state_unknown,
+    /// state_expired, code_refused, provider_unavailable, secret_missing.
+    #[prost(string, tag="5")]
+    pub reason: ::prost::alloc::string::String,
+    /// "ana@acme.example", "github: ana-dev": shown to the person who signed in and to admins,
+    /// never written to the log.
+    #[prost(string, tag="6")]
+    pub account_label: ::prost::alloc::string::String,
+    #[prost(string, tag="7")]
+    pub person_name: ::prost::alloc::string::String,
+    #[prost(string, tag="8")]
+    pub role: ::prost::alloc::string::String,
+    #[prost(string, tag="9")]
+    pub network_name: ::prost::alloc::string::String,
+}
+/// Nested message and enum types in `FinishProviderSignInResponse`.
+pub mod finish_provider_sign_in_response {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum Outcome {
+        Unspecified = 0,
+        /// Bind a device key now with BindDeviceKey.
+        BindDevice = 1,
+        /// An admin must approve first.
+        PendingApproval = 2,
+        /// The rules refuse; reason says why in words that name no one else.
+        Refused = 3,
+    }
+    impl Outcome {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "OUTCOME_UNSPECIFIED",
+                Self::BindDevice => "OUTCOME_BIND_DEVICE",
+                Self::PendingApproval => "OUTCOME_PENDING_APPROVAL",
+                Self::Refused => "OUTCOME_REFUSED",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "OUTCOME_UNSPECIFIED" => Some(Self::Unspecified),
+                "OUTCOME_BIND_DEVICE" => Some(Self::BindDevice),
+                "OUTCOME_PENDING_APPROVAL" => Some(Self::PendingApproval),
+                "OUTCOME_REFUSED" => Some(Self::Refused),
+                _ => None,
+            }
+        }
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BindDeviceKeyRequest {
+    #[prost(string, tag="1")]
+    pub binding_token: ::prost::alloc::string::String,
+    /// The nonce of CreateSignInChallenge that the new key signed (PossessionText), never
+    /// derived from the binding token.
+    #[prost(bytes="vec", tag="2")]
+    pub nonce: ::prost::alloc::vec::Vec<u8>,
+    /// A new person's display name, as the names policy allows.
+    #[prost(string, tag="3")]
+    pub display_name: ::prost::alloc::string::String,
+    /// The device key (a P-256 key from the Secure Enclave, or any KeyType) and its proof.
+    #[prost(message, optional, tag="4")]
+    pub credential: ::core::option::Option<NewCredential>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BindDeviceKeyResponse {
+    #[prost(message, optional, tag="1")]
+    pub person: ::core::option::Option<Person>,
+    /// The secret is a cookie, never here, as for VerifySignIn.
+    #[prost(message, optional, tag="2")]
+    pub session: ::core::option::Option<Session>,
+    #[prost(message, optional, tag="3")]
+    pub credential: ::core::option::Option<Credential>,
+    /// False when the key was bound already (a re-sign-in).
+    #[prost(bool, tag="4")]
+    pub added: bool,
+}
 /// The signature algorithm of a key. The numbers are the key-type tag of the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]

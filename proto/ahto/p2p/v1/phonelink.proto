@@ -767,7 +767,32 @@ message PhoneFrame {
     PhoneRequestResult request_result = 18;
     // What the Mac allows, gateway to phone: on connect and on every change.
     PhoneOffers offers = 19;
+    // The browser's answer to a sign-in the phone started (atlas/rfc/0059, 4.1), phone to
+    // gateway: the code and state its app link received, and the completion key the start gave.
+    PhoneSignIn sign_in = 20;
+    // What happened to it, gateway to phone.
+    PhoneSignInResult sign_in_result = 21;
   }
+}
+
+// PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
+// holds the PKCE verifier. The phone never holds the verifier, so a code lifted from it is
+// useless. It is never logged.
+message PhoneSignIn {
+  // The state the app link carried.
+  string state = 1;
+  // The authorization code the app link carried.
+  string code = 2;
+  // The completion key the Mac's StartProviderSignIn gave this phone's app.
+  bytes completion_key = 3;
+}
+
+// PhoneSignInResult says whether the Mac took the relayed answer.
+message PhoneSignInResult {
+  // True when the sign-in goes on; the app watches it on the Mac as for any sign-in.
+  bool ok = 1;
+  // Why not, one of the reasons of FinishProviderSignInResponse (state_unknown, state_expired).
+  string reason = 2;
 }
 
 // PhoneAttestChallenge is the gateway's single-use App Attest challenge for one phone stream.
