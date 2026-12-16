@@ -16,15 +16,6 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
-// IdentitySettings are the settings of the command line's own sign-in (RFC 0014, ADR 0087).
-type IdentitySettings struct {
-	// OwnerKeyFile names an Ed25519 key file (the format of the node key, mode 0600) that
-	// the owner bound to the node's owner as a credential. The command line signs in with
-	// it instead of the node key (ownerSignIn), so a node key that was revoked locks
-	// nobody out. Empty, the node key signs in. `ahto identity add-key --new-key <file>` makes the file.
-	OwnerKeyFile string `yaml:"owner_key_file"`
-}
-
 // ownerKey is the key the command line signs in as the owner with, and the peer id of the
 // gateway it signs for (the audience of its challenges, always the node's own): the key in
 // identity.owner_key_file when that is set, else the node key.

@@ -13,6 +13,12 @@ type Settings struct {
 	// SSO is the company sign-in providers. Everything else about them (the client ids, the
 	// allowed domains, the organisation rules) is signed into the network's log, not set here.
 	SSO SSO `yaml:"sso"`
+
+	// OwnerKeyFile names an Ed25519 key file (the format of the node key, mode 0600) that
+	// the owner bound to the node's owner as a credential. The command line signs in with
+	// it instead of the node key, so a node key that was revoked locks nobody out (ADR 0087).
+	// Empty, the node key signs in. `ahto identity add-key --new-key <file>` makes the file.
+	OwnerKeyFile string `yaml:"owner_key_file"`
 }
 
 // SSO is identity.sso: one entry per provider, off until its secret file is set.
