@@ -64,3 +64,34 @@ wants the token authorized for it.
 - A remote URL is never written to a log or the lake with its password or token in it.
 - ahto keeps a token only when you run `ahto login --with-token`, and then in your own
   credential helper.
+
+## Keeping them on this node
+
+A repository you crawl is not shared with anyone until a `share` entry says so, but one wide glob
+(or a bundle publish, or a broad grant) could let it out. `never_share` is a list of repository
+globs (`host/path`, as in `share`) that nothing may let out of this node:
+
+```yaml
+never_share:
+  - github.com/acme/closed-app
+  - git.example.com/private/*
+```
+
+- No `share` glob, scoped grant, remote admin, `agents.dispatch.repos` entry or bundle publish
+  reaches a listed repository. A remote call that names one gets `PERMISSION_DENIED`. A call that
+  lists or searches across repositories (`ListRepositories`, `WatchSnapshots`, `Search`, task and
+  activity lists) is still served, with the listed repositories taken out of the answer. A node
+  that restarts or reloads with a bad entry keeps the list it had. A share or dispatch entry that
+  names a listed repository outright stops the node starting; a wildcard entry is allowed and
+  leaves the listed repositories out.
+- **Refused, not filtered.** Free SQL (`RunQuery`, `StreamQuery`) cannot be narrowed to some
+  repositories, and a read with an empty repository that returns counts or authors (such as
+  `ListAuthors`) has no rows to filter. A remote caller is refused these while the lake holds a
+  listed repository (removed ones count until a gc), and served them as before when it holds none.
+  Totals that a call summed over every repository, such as `total_size` of `ListRepositories`, are
+  not recomputed.
+- `never_share` needs sign-in on a gateway others reach: with `public` or `protocol.allow_remote`
+  and no authority member the node refuses to start, because it could not tell a caller from you.
+- You, on this machine, read them as before.
+- Put the entry in before you crawl the repository; data already published is not recalled.
+  See [RFC 0062](../atlas/rfc/0062-a-never-share-list-keeps-private-repositories-off-every-way-out.md).

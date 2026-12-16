@@ -299,6 +299,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 		r.run = append(r.run, sl.runningNode)
 	}
 	r.shares.Set(s.Networks)
+	if err := r.shares.SetNever(cfg.NeverShare); err != nil { // Validate refused it already: kept as a second guard
+		restartErr = errors.Join(restartErr, err)
+	}
 	r.srv.Swap(live())
 	return restartErr
 }
