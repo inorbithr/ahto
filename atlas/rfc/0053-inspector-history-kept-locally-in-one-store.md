@@ -518,11 +518,22 @@ them by design.
 
 - **History key (HK).** A random 256-bit key per person, made on the first device that turns
   history on. It never leaves a device unwrapped.
-- **Part keys.** Each part is sealed with AEAD (XChaCha20-Poly1305) under a key derived from HK
-  with HKDF over a context of `owner, session id, digest`. The digest stays the sha256 of the
-  masked plaintext as sent today, so the client's id rules and idempotency are unchanged. Per
-  owner dedupe still works (same plaintext, same digest, same ciphertext slot), which means the
-  server can tell that two parts of one owner are equal; that is accepted and stated below.
+- **Session key.** HKDF over HK with the context `owner, session id`. One per session. It seals
+  the session's title and line, and it is the root of that session's part keys. It is the only
+  key a share hands over (see Sharing below).
+- **Part keys.** Each part is sealed with AEAD (XChaCha20-Poly1305) under a key derived from the
+  session key with HKDF over the part's digest. So the hierarchy has two levels, HK, then
+  session key, then part key, and whoever holds a session key can open every part of that
+  session and nothing outside it.
+- **Digest.** The stored digest is keyed: HMAC-SHA256, with a digest key derived from HK (HKDF,
+  context `owner, digest`), over the masked plaintext. It is not the plain sha256, because a
+  plain hash lets the server confirm a guess (hash a known file or secret, compare it to the
+  stored digests). The client's id rules and idempotency are unchanged, since the digest is
+  still a stable 32 byte value per part. Per owner dedupe still works (same plaintext, same
+  digest, same ciphertext slot), which means the server can tell that two parts of one owner are
+  equal; that is accepted and stated below. A recipient of a share cannot recompute digests
+  (it has no digest key), and does not need to: it reads the stored digest and derives the part
+  key from it. Without HK the server cannot test a guessed plaintext against a digest.
 - **Device wrapping.** HK is stored as a set of wrapped copies, one per device: wrapped to the
   device's non-exportable key (a Secure Enclave P-256 key agreement key in the terminal app) or,
   for the web, to a key derived from the passkey PRF extension output. The gateway stores the
@@ -542,7 +553,7 @@ them by design.
 ### What the server can still see
 
 Counts, times, ids, kinds, sources, durations, token counts, the sizes of ciphertext parts (a
-few bytes more than plaintext), the digest of each part, the position and link graph, the owner,
+few bytes more than plaintext), the keyed digest of each part (equality only, no confirmation of a guess without HK), the position and link graph, the owner,
 the visibility, who shared with whom, and which parts of one owner repeat. It cannot see
 content, title or line. Sizes and times reveal activity patterns (when someone works, how long a
 turn was); that is stated to the person, not hidden.
@@ -557,10 +568,11 @@ index size. Filtering by metadata (client, time, kind, tokens) still works on th
 
 ### Sharing with an admin when the person chooses
 
-Sharing a session wraps that session's key, not HK, to the recipient's published public key
+Sharing a session wraps that session's session key, not HK, to the recipient's published public key
 (each person publishes one history-sharing public key; a changed key is shown to the owner
-before the next share). The session key is the HKDF output for that session, so a share gives
-that session only, nothing before or after outside it. The wrapped copy is a new share row the
+before the next share). The session key opens that session's title, line and every part key under it (the recipient
+derives each part key from the session key and the stored digest), so a share gives that session
+only, nothing before or after outside it. The recipient never gets HK or the digest key. The wrapped copy is a new share row the
 owner can delete; unsharing removes the copy, but a recipient who already decrypted keeps what
 they read, which the share dialog says. An admin is treated exactly like any member: no special
 path, no override (ADR 0079).
@@ -570,8 +582,10 @@ path, no override (ADR 0079).
 - Unshare and forget work as before and also delete the wrapped session keys.
 - Removing a device deletes its wrapped HK copy. That does not un-know HK on a stolen device
   that already unwrapped it, so removing a device that may be compromised triggers rotation.
-- Rotation makes HK2, re-wraps it to the remaining devices, and seals new parts under HK2. Old
-  parts are re-sealed in the background by a device (read, decrypt, seal, put, delete) or simply
+- Rotation makes HK2, re-wraps it to the remaining devices, and seals new parts under HK2. A new
+  HK gives new session keys, so a share of a session whose parts are re-sealed is re-wrapped
+  with the new session key (the owner's device does it with the re-seal); a share of a session
+  left under HK1 keeps working with its old session key. Old parts are re-sealed in the background by a device (read, decrypt, seal, put, delete) or simply
   left under HK1 until retention drops them; the person chooses. A removed person's wrapped
   copies are deleted with their history (question 13).
 
