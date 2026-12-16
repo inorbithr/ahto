@@ -154,7 +154,7 @@ cannot be renamed or removed while mounted), and Seatbelt by a `deny` placed aft
 The report names which providers enforce it (`agent-sandbox.hide`). This loosens section 11 item
 3 on the landlock provider only; the narrowest compensation is a check at run end (item 3) that
 rebuilds the config from an allow-list and restores the hooks folder, behind `safeGit` and a crash-safe check, and alerts the owner. `mode: require` on a
-gateway that serves other people refuses `hide: partial` and points to the namespace provider. A non-isolated run on the owner's own checkout under the landlock provider cannot keep its config read only: it reports `hide: partial` and the run page says the config may change during the run.
+gateway that serves other people refuses `hide: partial` and points to the namespace provider. A non-isolated run on the owner's own checkout under the landlock provider cannot keep its config read only: it reports `hide: partial` and the run page says the config may change during the run. The config snapshot, the allow-list rebuild and the `safeGit` lock (item 3) apply to any config file the provider cannot make read only, whatever the kind of run, not only to an isolated worktree's.
 
 Where it lives in settings (`src/agent/settings.go`, with a line each in `.env.example`, which the
 existing `TestEnvExampleMatchesCode` checks):
@@ -720,7 +720,8 @@ These are requirements on the design above; each has a test in the test plan.
      is refused. Each dropped key becomes an event. Repository attribute files that name a driver
      (`.gitattributes`) are worktree content like a Makefile: not rebuilt, listed in the residual.
    - *Hooks on the landlock provider* cannot be made read only (see "Who enforces Hide"). The run
-     start records the whole hooks folder in a snapshot kept in the run folder (listing, file
+     start records the whole hooks folder (`<gitdir>/hooks`, `<commondir>/hooks` for a linked
+     worktree and every `.git/modules/*/hooks`, the same set as the read-only list above) in a snapshot kept in the run folder (listing, file
      types, modes and digests); the run-end check removes extra files and restores modes and
      contents.
    - *Parsing, not running git.* The strip and the restore read and write the files themselves and
@@ -738,7 +739,9 @@ These are requirements on the design above; each has a test in the test plan.
      `GIT_CONFIG_NOSYSTEM=1`, and no `GIT_EXTERNAL_DIFF`; or through a library that never executes
      anything. `safeGit` refuses a worktree whose check is still pending (a worktree lock in the
      run folder). The run page tells the owner not to run git in this worktree until the run ends,
-     because a git the owner starts by hand is outside `safeGit`.
+     because a git the owner starts by hand is outside `safeGit`. The `-c` flags do not neutralise
+     `filter.*` drivers, so what protects is the pending-check refusal: it stays a refusal, never
+     a warning.
    - Residual, stated: build files (`Makefile`, package scripts), `.envrc`, `.gitattributes`
      drivers and editor task files in the worktree stay writable and run later with the owner's
      rights; the exec log is the record. Hook installers (`husky`, `pre-commit install`) fail on
@@ -895,12 +898,13 @@ Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
 
 These are proposals, not decisions:
 
-1. Keep `mode` at `off` by default until phases 1 to 3 are proven; then `auto` on single-owner
-   machines, per OS, once Phase 0 passes there, and refused (as `require`) on shared gateways
-   (proposed).
-2. Accept an advisory network (proxy variables only, reported as `advisory`) inside a default
-   Docker container on a kernel without Landlock ABI 4 only on single-owner gateways with sign-in
-   on, refused elsewhere, with `os_sandbox.net: none` as the strict option (proposed).
+1. Keep `mode` at `off` by default until phases 1 to 3 are proven. Recommendation: then `auto`
+   on a single-owner gateway, per OS, once Phase 0 passes there, and refused (as `require`) on
+   shared gateways.
+2. Advisory network (proxy variables only, reported as `advisory`) inside a default Docker
+   container on a kernel without Landlock ABI 4. Recommendation: the advisory gate only on
+   single-owner gateways with sign-in on, refused elsewhere, with `os_sandbox.net: none` as the
+   strict option.
 3. The seccomp allow table is a design draft; a reviewed table comes with phase 2.
 
 ## Not proven live
