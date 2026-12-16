@@ -13,7 +13,7 @@ pub struct CreateSignInChallengeResponse {
     pub nonce: ::prost::alloc::vec::Vec<u8>,
     /// When the nonce stops being valid, 5 minutes after it was made.
     #[prost(message, optional, tag="2")]
-    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The network's fingerprint, to show and to sign.
     #[prost(string, tag="3")]
     pub network_fingerprint: ::prost::alloc::string::String,
@@ -116,7 +116,7 @@ pub struct CreateOneTimeCodeResponse {
     pub code: ::prost::alloc::string::String,
     /// When the code stops working, 5 minutes after it was made.
     #[prost(message, optional, tag="2")]
-    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// A signed-in browser or client on one node. Never in the log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -133,17 +133,17 @@ pub struct Session {
     pub credential_id: ::prost::alloc::string::String,
     /// When the session started.
     #[prost(message, optional, tag="4")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the session last made a call.
     #[prost(message, optional, tag="5")]
-    pub last_used_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_used_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it ends without use (idle limit). Under the enterprise profile it does not end
     /// then: it needs a reauthentication (needs_reauth).
     #[prost(message, optional, tag="6")]
-    pub idle_expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub idle_expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it ends regardless of use. Empty under the personal profile.
     #[prost(message, optional, tag="7")]
-    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The idle limit passed under the enterprise profile: every call but GetSession and
     /// SignOut is refused until the key this session was signed in with signs in again on
     /// it, through VerifySignIn, which keeps this session.
@@ -227,19 +227,19 @@ pub struct GetAuthorityStatusResponse {
     pub lease_state: i32,
     /// When the lease ends unless it is renewed.
     #[prost(message, optional, tag="2")]
-    pub lease_expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub lease_expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When the last lease answer was verified.
     #[prost(message, optional, tag="3")]
-    pub last_verified_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_verified_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// With LEASE_STATE_SERVING_LAST_VERIFIED, when remote calls stop. Otherwise unset.
     #[prost(message, optional, tag="4")]
-    pub serve_last_verified_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub serve_last_verified_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The epoch of the authority's certificate in force; it counts up.
     #[prost(uint64, tag="5")]
     pub epoch: u64,
     /// When the epoch certificate ends; the guardians renew it.
     #[prost(message, optional, tag="6")]
-    pub certificate_not_after: ::core::option::Option<::prost_types::Timestamp>,
+    pub certificate_not_after: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The newest entry this node has applied.
     #[prost(uint64, tag="7")]
     pub head_seq: u64,
@@ -342,7 +342,7 @@ pub struct Person {
     pub state: i32,
     /// When the person was admitted.
     #[prost(message, optional, tag="6")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// A role held by a person or a workload.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -367,7 +367,7 @@ pub struct Grant {
     pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// When the grant stops giving its roles; unset for a grant that lasts.
     #[prost(message, optional, tag="6")]
-    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ListPersonsRequest is the input of ListPersons.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -444,10 +444,10 @@ pub struct Credential {
     pub state: i32,
     /// When it was added. Unset: the log keeps no time.
     #[prost(message, optional, tag="11")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it last signed in. Unset: the log keeps no time.
     #[prost(message, optional, tag="12")]
-    pub last_used_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_used_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// Nested message and enum types in `Credential`.
 pub mod credential {
@@ -602,7 +602,7 @@ pub struct Workload {
     pub grants: ::prost::alloc::vec::Vec<Grant>,
     /// When it was admitted.
     #[prost(message, optional, tag="8")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ListWorkloadsRequest is the input of ListWorkloads.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -661,10 +661,10 @@ pub struct Invite {
     pub created_by_person_id: ::prost::alloc::string::String,
     /// When it was made.
     #[prost(message, optional, tag="5")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it stops being valid.
     #[prost(message, optional, tag="6")]
-    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Whether it is still open, used, revoked or expired.
     #[prost(enumeration="State", tag="7")]
     pub state: i32,
@@ -685,7 +685,7 @@ pub struct CreateInviteRequest {
     pub role: i32,
     /// How long it is valid; 0 means 7 days.
     #[prost(message, optional, tag="3")]
-    pub ttl: ::core::option::Option<::prost_types::Duration>,
+    pub ttl: ::core::option::Option<::pbjson_types::Duration>,
     /// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
     /// who accepts it gets role and these together.
     #[prost(string, repeated, tag="4")]
@@ -771,7 +771,7 @@ pub struct GrantRoleRequest {
     /// stops nodes older than that from authorizing (atlas/rfc/0047, D9). The grant stops
     /// giving its roles at its end, on every node that has the entry; the entry stays in the log.
     #[prost(message, optional, tag="5")]
-    pub ttl: ::core::option::Option<::prost_types::Duration>,
+    pub ttl: ::core::option::Option<::pbjson_types::Duration>,
 }
 /// GrantRoleResponse is the output of GrantRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -844,10 +844,10 @@ pub struct NetworkPolicy {
     pub session_profile: i32,
     /// Output only: the limits the profile sets.
     #[prost(message, optional, tag="2")]
-    pub idle_timeout: ::core::option::Option<::prost_types::Duration>,
+    pub idle_timeout: ::core::option::Option<::pbjson_types::Duration>,
     /// Output only: the longest a session lasts, renewals included; 0 for no limit.
     #[prost(message, optional, tag="3")]
-    pub absolute_timeout: ::core::option::Option<::prost_types::Duration>,
+    pub absolute_timeout: ::core::option::Option<::pbjson_types::Duration>,
     /// What a node does while it holds no lease.
     #[prost(enumeration="OutagePolicy", tag="4")]
     pub outage: i32,
@@ -861,7 +861,7 @@ pub struct NetworkPolicy {
     /// How long an epoch certificate lasts. Not served yet: a non-zero value is refused with
     /// UNIMPLEMENTED.
     #[prost(message, optional, tag="7")]
-    pub epoch_lifetime: ::core::option::Option<::prost_types::Duration>,
+    pub epoch_lifetime: ::core::option::Option<::pbjson_types::Duration>,
     /// Which authenticators a passkey may come from.
     #[prost(message, optional, tag="8")]
     pub authenticators: ::core::option::Option<network_policy::Authenticators>,
@@ -995,7 +995,7 @@ pub struct Guardian {
     pub fingerprint: ::prost::alloc::string::String,
     /// Output only: the last time it signed a quorum request.
     #[prost(message, optional, tag="5")]
-    pub last_signed_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_signed_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// A change that needs the guardians' signatures: a new guardian set, a rehearsal or a
 /// replacement of the CA.
@@ -1022,7 +1022,7 @@ pub struct QuorumRequest {
     pub state: i32,
     /// When an open request stops accepting signatures.
     #[prost(message, optional, tag="7")]
-    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Why it failed.
     #[prost(string, tag="8")]
     pub error: ::prost::alloc::string::String,
@@ -1118,7 +1118,7 @@ pub struct ListGuardiansResponse {
     pub threshold: i32,
     /// When a rehearsal last passed. Empty: never.
     #[prost(message, optional, tag="3")]
-    pub last_rehearsal_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_rehearsal_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The quorum requests that still take signatures.
     #[prost(message, repeated, tag="4")]
     pub open_requests: ::prost::alloc::vec::Vec<QuorumRequest>,
@@ -1276,7 +1276,7 @@ pub struct AuditEvent {
     pub seq: u64,
     /// When it happened.
     #[prost(message, optional, tag="2")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// What happened, such as "signin", "invite.accept", "grant", "revoke".
     #[prost(string, tag="3")]
     pub action: ::prost::alloc::string::String,
@@ -1381,10 +1381,10 @@ pub struct ListAuditEventsRequest {
     pub person_id: ::prost::alloc::string::String,
     /// Only events at or after this time.
     #[prost(message, optional, tag="3")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Only events before this time.
     #[prost(message, optional, tag="4")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="5")]
     pub page_size: i32,
@@ -1410,10 +1410,10 @@ pub struct ListAuditEventsResponse {
 pub struct ExportAuditEventsRequest {
     /// Events at or after this time; empty from the first.
     #[prost(message, optional, tag="1")]
-    pub since: ::core::option::Option<::prost_types::Timestamp>,
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Empty: up to now.
     #[prost(message, optional, tag="2")]
-    pub until: ::core::option::Option<::prost_types::Timestamp>,
+    pub until: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// ExportAuditEventsResponse is one message of the ExportAuditEvents stream.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

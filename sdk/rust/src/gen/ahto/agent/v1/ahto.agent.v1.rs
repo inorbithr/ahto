@@ -288,7 +288,7 @@ pub struct Event {
     pub usage: ::core::option::Option<Usage>,
     /// When the event happened, on the server.
     #[prost(message, optional, tag="5")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The exit status of the agent's program, on the done event of a CLI agent whose
     /// program exited. Unset for a chat agent or a program a signal ended.
     #[prost(int32, optional, tag="6")]
@@ -405,7 +405,7 @@ pub struct DispatchRequest {
     pub run: ::core::option::Option<RunRequest>,
     /// Until when the caller holds the run; the peer refuses one that has passed.
     #[prost(message, optional, tag="2")]
-    pub lease_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub lease_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The run's id in the caller's run table, for the peer's log.
     #[prost(string, tag="3")]
     pub caller_run_id: ::prost::alloc::string::String,
@@ -502,22 +502,22 @@ pub struct Run {
     pub state: ::prost::alloc::string::String,
     /// When it was made.
     #[prost(message, optional, tag="5")]
-    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The last time it entered queued.
     #[prost(message, optional, tag="6")]
-    pub queued_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub queued_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When a peer took it; unset until then.
     #[prost(message, optional, tag="7")]
-    pub assigned_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub assigned_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it started running; unset until then.
     #[prost(message, optional, tag="8")]
-    pub started_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub started_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it finished, failed or was lost; unset until then.
     #[prost(message, optional, tag="9")]
-    pub ended_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub ended_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Until when the peer holds it; unset unless assigned or running.
     #[prost(message, optional, tag="10")]
-    pub lease_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub lease_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// The exit code it ended with: the program's exit status, 0 for a chat agent that
     /// ended well, -1 when there was none. Unset until it ends, and for a lost run.
     #[prost(int32, optional, tag="11")]
@@ -562,7 +562,7 @@ pub struct Run {
     /// it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
     /// up to an hour.
     #[prost(message, optional, tag="24")]
-    pub kept_until: ::core::option::Option<::prost_types::Timestamp>,
+    pub kept_until: ::core::option::Option<::pbjson_types::Timestamp>,
     /// GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
     /// of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
     /// runs.max_answer_kib is 0.
@@ -609,7 +609,7 @@ pub struct RunEvent {
     pub seq: i64,
     /// When it happened, on the server.
     #[prost(message, optional, tag="3")]
-    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    pub time: ::core::option::Option<::pbjson_types::Timestamp>,
     /// state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
     /// what the agent did; cancel for a CancelRun request; late_finish for how a run ended after it
     /// was marked lost or cancelled.
