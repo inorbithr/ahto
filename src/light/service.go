@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	pb "github.com/inorbithr/ahto/sdk/go"
@@ -50,7 +51,7 @@ func (s *Service) Local() (protocol.Local, error) {
 // Surfaces is the Arrow surface, which replaces none of the others.
 func (s *Service) Surfaces() []protocol.Surface {
 	if a, ok := s.sel.(ArrowSelector); ok {
-		return []protocol.Surface{protocol.NewSurface("arrow", arrowPath, func(*protocol.Gateway) http.Handler {
+		return []protocol.Surface{protocol.NewRoutedSurface("arrow", arrowPath, arrowRoute, func(*protocol.Gateway) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveArrow(a, w, r) })
 		})}
 	}
@@ -136,6 +137,12 @@ func (s *Service) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serv
 	}
 	msg.Truncated, msg.Done = truncated, true
 	return stream.Send(msg)
+}
+
+// arrowRoute is the rpc the Arrow surface of this build reads: RunQuery, which the gateway
+// authorizes before serveArrow answers.
+func arrowRoute(*http.Request) (string, proto.Message, error) {
+	return Name + ".RunQuery", &sourcev1.RunQueryRequest{}, nil
 }
 
 // serveArrow serves /arrow/v1/<repo>/query: the SQL from ?sql= or a POST body, as an

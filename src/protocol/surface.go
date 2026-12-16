@@ -1,8 +1,13 @@
 package protocol
 
 import (
+	"context"
 	"net/http"
 	"strings"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 )
@@ -23,19 +28,153 @@ type Surface interface {
 	Handler(g *Gateway) http.Handler
 }
 
-// surfaceFunc is a Surface from its three parts.
+// How a surface answers to Options.Authorize. With it set, a surface that has none of these
+// is not served (mount).
+type authKind uint8
+
+const (
+	// authNone is a surface that did not say: NewSurface.
+	authNone authKind = iota
+	// authInvokes: every call it makes goes through Gateway.Call or Invoke, which authorize.
+	authInvokes
+	// authPublic: it answers nothing a session guards, or proves the caller itself.
+	authPublic
+	// authRoutes: the gateway authorizes each request as the rpc its route names, before
+	// the handler runs.
+	authRoutes
+)
+
+// Route says which rpc an HTTP request stands for and the request of that rpc, as the
+// request would be made over REST: the repository the path names is in the repo field, so
+// the rules that follow it (a scoped grant, the share list) hold for the surface too. It
+// answers an error for a path that is no route of the surface.
+type Route func(r *http.Request) (rpc string, req proto.Message, err error)
+
+// surfaceFunc is a Surface from its parts.
 type surfaceFunc struct {
 	name, path string
 	handler    func(g *Gateway) http.Handler
+	auth       authKind
+	route      Route
 }
 
 func (s surfaceFunc) Name() string                    { return s.name }
 func (s surfaceFunc) Path() string                    { return s.path }
 func (s surfaceFunc) Handler(g *Gateway) http.Handler { return s.handler(g) }
+func (s surfaceFunc) how() (authKind, Route)          { return s.auth, s.route }
 
-// NewSurface makes a Surface from a name, a path and a handler.
+// authorizes is how a surface answers to Options.Authorize. Only the constructors below
+// make one, so a Surface of a program that has none of them is refused.
+type authorizes interface{ how() (authKind, Route) }
+
+// NewSurface makes a Surface from a name, a path and a handler. With Options.Authorize set it
+// is not served: one of the three below says how the surface answers to it.
 func NewSurface(name, path string, handler func(g *Gateway) http.Handler) Surface {
 	return surfaceFunc{name: name, path: path, handler: handler}
+}
+
+// NewInvokingSurface is NewSurface for a handler whose every call goes through Gateway.Call,
+// Gateway.Invoke or another surface's handler (the REST handler), so Options.Authorize
+// decides it there.
+func NewInvokingSurface(name, path string, handler func(g *Gateway) http.Handler) Surface {
+	return surfaceFunc{name: name, path: path, handler: handler, auth: authInvokes}
+}
+
+// NewPublicSurface is NewSurface for a handler that answers the same to everyone, or proves
+// its caller on its own (a signed delivery). It is the explicit list of what needs no session.
+func NewPublicSurface(name, path string, handler func(g *Gateway) http.Handler) Surface {
+	return surfaceFunc{name: name, path: path, handler: handler, auth: authPublic}
+}
+
+// NewRoutedSurface is NewSurface for a handler that reads without Invoke. With Options.Authorize
+// set the gateway runs route on each request and authorizes the rpc it names (AuthorizeHTTP)
+// before the handler: a refusal is answered as REST answers it, and the handler finds what
+// the decision pinned with Authorized.
+func NewRoutedSurface(name, path string, route Route, handler func(g *Gateway) http.Handler) Surface {
+	return surfaceFunc{name: name, path: path, handler: handler, auth: authRoutes, route: route}
+}
+
+// routedKey is the context key of the request a routed surface was authorized for.
+type routedKey struct{}
+
+// Authorized is the request of the rpc the gateway authorized a routed surface's request as,
+// with the fields Options.Authorize pinned (the repository, as its id): a handler serves the
+// repository this holds, never the text of the path. Nil when sign-in is off.
+func Authorized(ctx context.Context) proto.Message {
+	m, _ := ctx.Value(routedKey{}).(proto.Message)
+	return m
+}
+
+// Authorizing reports whether Options.Authorize decides each call: sign-in is on.
+func (g *Gateway) Authorizing() bool { return g.opts.Authorize != nil }
+
+// AuthorizeHTTP runs Options.Authorize for an HTTP request as the rpc it reads, with the
+// Caller the guard built for it, as Invoke does for a call on any other surface, and answers
+// whom the request runs as. The error is a gRPC status for FromError: Unauthenticated
+// without a session, PermissionDenied when a grant does not allow it. Authorize may rewrite
+// fields of req (a scoped grant pins repo to the repository's id); the handler serves req.
+// Without Options.Authorize every request passes.
+func (g *Gateway) AuthorizeHTTP(r *http.Request, rpc string, req proto.Message) (string, error) {
+	if g.opts.Authorize == nil {
+		return "", nil
+	}
+	rp, ok := g.Lookup(rpc)
+	if !ok {
+		return "", status.Errorf(codes.NotFound, "the rpc %s is not served", rpc)
+	}
+	return g.opts.Authorize(CallerOf(r.Context()), rp, req)
+}
+
+// ImmutableCache is the Cache-Control of an answer that never changes, with sign-in off.
+const ImmutableCache = "public, max-age=31536000, immutable"
+
+// SetImmutable sets the cache headers of an answer that never changes (it is named by object
+// or commit id). With sign-in on the answer is for the caller's grants alone, so a shared
+// cache must not keep it for another: private, and varied by what carries the session.
+func (g *Gateway) SetImmutable(h http.Header) {
+	if g.opts.Authorize == nil {
+		h.Set("Cache-Control", ImmutableCache)
+		return
+	}
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Add("Vary", "Cookie")
+	h.Add("Vary", "Authorization")
+	h.Add("Vary", SessionHeader)
+}
+
+// guardSurface is h as mount serves it: with sign-in off, h; with it on, h behind the
+// authorization its surface says it has, or a refusal for a surface that says none.
+func (g *Gateway) guardSurface(s Surface, h http.Handler) http.Handler {
+	if g.opts.Authorize == nil {
+		return h
+	}
+	var (
+		kind  authKind
+		route Route
+	)
+	if a, ok := s.(authorizes); ok {
+		kind, route = a.how()
+	}
+	switch kind {
+	case authInvokes, authPublic:
+		return h
+	case authRoutes:
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rpc, req, err := route(r)
+			if err == nil {
+				_, err = g.AuthorizeHTTP(r, rpc, req)
+			}
+			if err != nil {
+				writeProblem(w, FromError(err))
+				return
+			}
+			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routedKey{}, req)))
+		})
+	}
+	g.opts.Logger.Warn().Str("surface", s.Name()).Msg("protocol: a surface that does not authorize is not served while sign-in is on")
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeProblem(w, FromError(status.Error(codes.PermissionDenied, "this surface does not run the sign-in check, so it is not served while sign-in is on")))
+	})
 }
 
 // Names of the built-in surfaces.
@@ -65,17 +204,17 @@ type Mounted struct {
 // options, without the ones the config turns off, each at its path.
 func (g *Gateway) Surfaces() []Mounted {
 	all := []Surface{
-		NewSurface(SurfaceMCP, "/mcp", (*Gateway).mcpHandler),
-		NewSurface(SurfaceMCPSSE, "/sse", (*Gateway).sseHandler),
-		NewSurface(SurfaceJSONRPC, "/rpc", (*Gateway).jsonrpcHandler),
-		NewSurface(SurfaceOpenAPI, "/openapi.json", (*Gateway).openapiHandler),
-		NewSurface(SurfaceWS, "/ws", (*Gateway).wsHandler),
-		NewSurface(SurfaceGraphQL, "/graphql", (*Gateway).graphqlHandler),
-		NewSurface(SurfaceMQTT, "/mqtt", (*Gateway).mqttHandler),
-		NewSurface(SurfaceLLMs, "/llms.txt", func(g *Gateway) http.Handler { return g.llmsHandler(false) }),
-		NewSurface(SurfaceLLMsFull, "/llms-full.txt", func(g *Gateway) http.Handler { return g.llmsHandler(true) }),
-		NewSurface(SurfaceAgent, "/agent", (*Gateway).agentHandler),
-		NewSurface(SurfaceREST, "/", (*Gateway).restHandler),
+		NewInvokingSurface(SurfaceMCP, "/mcp", (*Gateway).mcpHandler),
+		NewInvokingSurface(SurfaceMCPSSE, "/sse", (*Gateway).sseHandler),
+		NewInvokingSurface(SurfaceJSONRPC, "/rpc", (*Gateway).jsonrpcHandler),
+		NewPublicSurface(SurfaceOpenAPI, "/openapi.json", (*Gateway).openapiHandler),
+		NewInvokingSurface(SurfaceWS, "/ws", (*Gateway).wsHandler),
+		NewInvokingSurface(SurfaceGraphQL, "/graphql", (*Gateway).graphqlHandler),
+		NewInvokingSurface(SurfaceMQTT, "/mqtt", (*Gateway).mqttHandler),
+		NewPublicSurface(SurfaceLLMs, "/llms.txt", func(g *Gateway) http.Handler { return g.llmsHandler(false) }),
+		NewPublicSurface(SurfaceLLMsFull, "/llms-full.txt", func(g *Gateway) http.Handler { return g.llmsHandler(true) }),
+		NewPublicSurface(SurfaceAgent, "/agent", (*Gateway).agentHandler),
+		NewInvokingSurface(SurfaceREST, "/", (*Gateway).restHandler),
 	}
 	for _, s := range g.opts.Surfaces {
 		replaced := false
@@ -123,7 +262,7 @@ func (g *Gateway) mounted(name string) (string, bool) {
 // the path without that prefix.
 func (g *Gateway) mount(mux *http.ServeMux) {
 	for _, m := range g.Surfaces() {
-		h := m.Handler(g)
+		h := g.guardSurface(m.Surface, m.Handler(g))
 		if prefix := strings.TrimSuffix(m.At, "/"); prefix != "" && prefix != m.At {
 			h = http.StripPrefix(prefix, h)
 		}

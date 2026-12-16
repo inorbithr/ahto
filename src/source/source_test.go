@@ -201,6 +201,9 @@ func startServer(t *testing.T, s lake.Settings) (*Server, protocol.Local) {
 	return srv, local
 }
 
+// immutable is the Cache-Control of an answer named by object or commit id, with sign-in off.
+const immutable = protocol.ImmutableCache
+
 // gatewayURL serves a gateway over the local services and surfaces and answers its URL.
 // It is the one place the source tests, and the MCP benchmark, build a gateway.
 func gatewayURL(t testing.TB, version string, locals []protocol.Local, surfaces []protocol.Surface) string {

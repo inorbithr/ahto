@@ -9,16 +9,19 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
@@ -249,5 +252,36 @@ func TestRaw304NeedsAuth(t *testing.T) {
 	}
 	if cc := ans.Header.Get("Cache-Control"); !strings.HasPrefix(cc, "private") || strings.Contains(cc, "public") {
 		t.Errorf("Cache-Control with sign-in on: %q, want private", cc)
+	}
+}
+
+// The Arrow surface of the built-in functions runs Call of the function as the rpc does, so a
+// gateway that refuses every call refuses it too.
+func TestFunctionArrowSurfaceAuthorizes(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	w := fixture(t)
+	crawlInto(t, s, w, true)
+	srv, local := startServer(t, s)
+	repo := repoOf(t, srv, w)
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: srv.FunctionResolve(), Builtins: srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(t.Context()) })
+	fnLocal, err := fns.Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny := func(*protocol.Caller, *transcode.Rpc, proto.Message) (string, error) {
+		return "", status.Error(codes.PermissionDenied, "no grant of yours allows this call")
+	}
+	f := &fixtureServer{srv: srv, url: gatewayWith(t, protocol.Settings{}, protocol.Options{
+		Version: "test", Local: []protocol.Local{local, fnLocal}, Surfaces: slices.Concat(srv.Surfaces(), fns.Surfaces()), Authorize: deny})}
+	for _, route := range []string{"/arrow/fn/v1/loc?repository=" + repo.id, "/arrow/fn/v1/loc"} {
+		if ans, body := f.get(t, route); ans.StatusCode != http.StatusForbidden {
+			t.Errorf("GET %s: %d %.80s", route, ans.StatusCode, body)
+		}
 	}
 }
