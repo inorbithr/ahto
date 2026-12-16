@@ -96,6 +96,20 @@ func DefaultMemberSession() string { return AgentSession("member") }
 // AgentGrants key: member, a preset or a list's hash), "" when there is no data dir.
 func AgentSession(key string) string { return datadir.Join("mcp-session-" + key) }
 
+// MCPProxyCache is the file where `ahto mcp-proxy` keeps the last tool list the gateway gave
+// it (no secret in it), so a proxy started while the gateway is down can still answer
+// tools/list. key names the gateway address and role; "" when there is no data dir.
+func MCPProxyCache(key string) string { return datadir.Join("mcp-proxy", "tools-"+key+".json") }
+
+// WriteAtomic replaces path with b (0600) so a reader never sees half of it; the folder is
+// made when it is missing.
+func WriteAtomic(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(path, b)
+}
+
 // DefaultAgentKey is the device key of the member credential coding agents sign in with
 // (0600). `ahto setup` does not make it: the first `ahto mcp-headers --member` or
 // `ahto mcp-proxy --member` call does. "" when there is no data dir.

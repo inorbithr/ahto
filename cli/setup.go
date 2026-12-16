@@ -672,10 +672,16 @@ const gatewayUser = "ahto"
 // user, and any other prefix, is left as written.
 func asGatewayUser(prefix string) string {
 	f := strings.Fields(prefix)
+	return strings.Join(asGatewayUserArgs(f), " ")
+}
+
+// asGatewayUserArgs is asGatewayUser for a command already split into words (the
+// mcp-proxy --headers-helper), which it returns unchanged unless it needs the user.
+func asGatewayUserArgs(f []string) []string {
 	if is, has := execFlag(f, 'u', "--user"); !is || has {
-		return prefix
+		return f
 	}
-	return strings.Join(append([]string{f[0], "exec", "-u", gatewayUser}, f[2:]...), " ")
+	return append([]string{f[0], "exec", "-u", gatewayUser}, f[2:]...)
 }
 
 // execFlag reads the words f of a `docker exec` or `podman exec` command: whether it is one,

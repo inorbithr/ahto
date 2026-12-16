@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	ucli "github.com/urfave/cli/v3"
 
@@ -32,12 +34,22 @@ func MCPProxyCommand() *ucli.Command {
 			"at --url with the headers ahto mcp-headers makes (the session with identity on, the write token\n" +
 			"otherwise), and prints the answers on stdout. ahto setup writes it as the MCP server of an agent\n" +
 			"that cannot run a command for headers. --member signs in with the agent credential (reads only);\n" +
-			"--grants picks its rights (a preset or a list of grant names, see ahto mcp-headers).",
+			"--grants picks its rights (a preset or a list of grant names, see ahto mcp-headers).\n" +
+			"It stays connected through a gateway restart: it signs in again and redials with backoff when the\n" +
+			"gateway refuses its session (401, 403, 404, an unauthenticated tool result) or does not answer, and\n" +
+			"a call waits up to 20 s for the gateway before it gets one JSON-RPC error. Started while the gateway\n" +
+			"is down it answers initialize itself and tools/list from the last list it saw (kept in the data\n" +
+			"folder, no secret in it), and sends notifications/tools/list_changed when the tools differ later.\n" +
+			"--headers-helper runs a command that prints the headers (JSON), at start and on every sign-in again,\n" +
+			"for a gateway in a container whose keys this machine does not hold; the headers stay in memory.",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint (default: http://<--listen or protocol.listen>/mcp)"},
+			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint, with ?tools= if it has one (default: http://<--listen or protocol.listen>/mcp)"},
 			listenFlag,
 			memberFlag,
 			grantsFlag,
+			&ucli.StringFlag{Name: "headers-helper", Usage: "a command that prints the headers as one JSON object (for example \"docker exec -u ahto ahto ahto mcp-headers --listen 127.0.0.1:8088\"), run at start and on every sign-in again, instead of signing in here. Split into words, quotes allowed, run without a shell"},
+			&ucli.StringFlag{Name: "client", Usage: "a label for this proxy (one per agent pane): shown in --status-file and sent as the User-Agent, which the gateway's call log shows"},
+			&ucli.StringFlag{Name: "status-file", Usage: "write {url, state (up, down, signing-in), since, why, last_ok, pid, client} here, rewritten on every change and removed at exit"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
@@ -60,9 +72,34 @@ func MCPProxyCommand() *ucli.Command {
 			p.headers = func(ctx context.Context) (map[string]string, error) {
 				return proxyHeaders(ctx, cfg, addr, agent)
 			}
+			helper := cmd.String("headers-helper")
+			if helper != "" {
+				argv, err := splitCommand(helper)
+				if err != nil {
+					return fmt.Errorf("--headers-helper: %w", err)
+				}
+				p.headers = helperHeaders(asGatewayUserArgs(argv))
+			}
+			role := ""
+			if agent != nil {
+				role = agent.Key
+			}
+			p.setup(cmd.String("client"), cmd.String("status-file"), helper, role)
+			defer p.removeStatus()
+			sig, done := make(chan os.Signal, 1), make(chan struct{})
+			signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+			defer func() { signal.Stop(sig); close(done) }()
+			go func() { // stdin may hold the read: on a signal leave no status file behind
+				select {
+				case <-sig:
+					p.removeStatus()
+					os.Exit(1)
+				case <-done:
+				}
+			}()
 			// Say at start, on stderr, when this proxy cannot sign in, with what to run, so a
 			// "sign in first" on every call has a reason beside it.
-			if _, err := p.headers(ctx); err != nil {
+			if err := p.signIn(ctx); err != nil {
 				w := cmd.Root().ErrWriter
 				if w == nil {
 					w = os.Stderr
@@ -81,8 +118,9 @@ type mcpProxy struct {
 	url     string
 	headers func(context.Context) (map[string]string, error)
 	client  *http.Client
-	session string // the gateway's Mcp-Session-Id, once it gave one
-	hdr     map[string]string
+	session string            // the gateway's Mcp-Session-Id, once it gave one
+	hdr     map[string]string // in memory only: never written to a file, an argument or a log
+	relayState
 }
 
 func newMCPProxy(mcpURL string, headers func(context.Context) (map[string]string, error)) (*mcpProxy, error) {
@@ -90,7 +128,9 @@ func newMCPProxy(mcpURL string, headers func(context.Context) (map[string]string
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("--url %q is not an http(s) address", mcpURL)
 	}
-	return &mcpProxy{url: mcpURL, headers: headers, client: &http.Client{}}, nil
+	p := &mcpProxy{url: mcpURL, headers: headers, client: &http.Client{}}
+	p.init(u.Host)
+	return p, nil
 }
 
 // maxProxyLine is the longest message the proxy reads from the agent.
@@ -100,6 +140,10 @@ var maxProxyLine = 64 << 20
 // ends. A line that is not JSON, is JSON but not an object or a batch of objects, or is longer than maxProxyLine, is
 // answered with a JSON-RPC error (id null) and the next line is read.
 func (p *mcpProxy) serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() { cancel(); p.wg.Wait() }() // the recovery goroutine ends before serve does
+	out = &lockedWriter{mu: &p.outMu, w: out}
+	p.out = out
 	r := bufio.NewReaderSize(in, 1<<20)
 	for {
 		line, tooLong, err := readLine(r, maxProxyLine)
@@ -176,7 +220,8 @@ func writeNullError(out io.Writer, code int, msg string) {
 	_, _ = out.Write(append(b, '\n'))
 }
 
-// forward posts one message. A refusal (401, 403) is tried once more with fresh headers,
+// exchange posts one message. A refusal (401, 403, 404, which is also what a session the
+// gateway does not know gets) is tried once more with fresh headers and a new session,
 // since the kept session may have ended.
 //
 // A gateway that no longer knows the session (it was ended, or the gateway was swapped)
@@ -184,16 +229,14 @@ func writeNullError(out io.Writer, code int, msg string) {
 // That is refused the same way, but the call is repeated only when fresh headers carry a
 // new session: the gateway refused it before it ran, and the same headers would be refused
 // again. At most one repeat per call.
-func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error {
+func (p *mcpProxy) exchange(ctx context.Context, msg []byte, out io.Writer) error {
 	var old map[string]string // the headers the refused answer was made under
 	var heldMsg []byte
 	for try := 0; ; try++ {
 		if p.hdr == nil {
-			h, err := p.headers(ctx)
-			if err != nil {
+			if err := p.signIn(ctx); err != nil {
 				return err
 			}
-			p.hdr = h
 		}
 		if heldMsg != nil && maps.Equal(old, p.hdr) {
 			// the same session again: nothing to repeat, the refusal is the answer
@@ -212,13 +255,19 @@ func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error
 		if p.session != "" {
 			req.Header.Set("Mcp-Session-Id", p.session)
 		}
+		req.Header["User-Agent"] = p.userAgent // one slice for every call: the transport only reads it
 		resp, err := p.client.Do(req)
 		if err != nil {
-			return dialFailed(req.URL.Host, err)
+			return httpDown(req.URL.Host, err)
 		}
-		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && try == 0 {
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable {
+			_ = resp.Body.Close() // a proxy in front of a gateway that is not there (yet): not delivered
+			return &gatewayDown{err: fmt.Errorf("the gateway at %s answered %s", req.URL.Host, resp.Status), why: resp.Status}
+		}
+		p.markUp()
+		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound) && try == 0 {
 			_ = resp.Body.Close()
-			p.hdr = nil
+			p.hdr, p.session = nil, ""
 			continue
 		}
 		refused, err := p.relay(resp, out, try == 0)
@@ -226,7 +275,7 @@ func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error
 		if refused == nil || err != nil {
 			return err
 		}
-		heldMsg, old, p.hdr = refused, p.hdr, nil
+		heldMsg, old, p.hdr, p.session = refused, p.hdr, nil, ""
 	}
 }
 
@@ -288,11 +337,14 @@ func (p *mcpProxy) relay(resp *http.Response, out io.Writer, hold bool) ([]byte,
 				}
 			}
 		}
+		if err := sc.Err(); err != nil && !wrote {
+			return nil, httpDown(resp.Request.URL.Host, err)
+		}
 		return nil, sc.Err()
 	}
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, httpDown(resp.Request.URL.Host, err)
 	}
 	var c bytes.Buffer
 	if json.Compact(&c, b) != nil {
