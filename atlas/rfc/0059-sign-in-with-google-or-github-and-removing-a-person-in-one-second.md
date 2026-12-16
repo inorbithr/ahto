@@ -5,7 +5,7 @@ title: Sign in with Google or GitHub, and removing a person in one second
 status: proposed
 date: 2026-12-16
 public: true
-summary: "A person proves who they are once with Google or GitHub, in a browser. The gateway on their own machine makes the PKCE verifier and serves the browser's return address; the network's authority checks the provider's answer itself, never hands a provider token to a client, and binds the person's device key (made in the Secure Enclave) to that person with one new log entry, KindLink. Network rules (allowed Google Workspace domains, a GitHub organisation or team to a role, admit by hand, re-sign-in every N days) are one signed log entry, KindSsoRules, and may never grant a gated role such as admin. Removing a person is the entry that already exists, KindRevokePerson, with one change: removing an ordinary member or one device needs one admin and takes about a second, while removing an admin or a holder first suspends the person at once and becomes final only after the co-signers approve or a waiting time passes with no objection. The rest of this RFC makes a removal end sessions and streams at once, gives the admin a receipt of which peers confirmed and which did not, and measures the one-second target for connected peers, naming every place it does not hold. Nothing is built by this document."
+summary: "A person proves who they are once with Google or GitHub, in a browser. The gateway on their own machine makes the PKCE verifier and serves the browser's return address; the network's authority checks the provider's answer itself, never hands a provider token to a client, and binds the person's device key (made in the Secure Enclave) to that person with one new log entry, KindLink. Network rules (allowed Google Workspace domains, a GitHub organisation or team to a role, admit by hand, re-sign-in every N days) are one signed log entry, KindSsoRules, and may never grant a gated role such as admin. Removing a person is the entry that already exists, KindRevokePerson, with one change: removing an ordinary member or one device needs one admin and takes about a second, while removing an admin or a holder, when the network has a holder set, first suspends the person at once and becomes final only after k holders approve (a suspension never turns into a removal by waiting). The rest of this RFC makes a removal end sessions and streams at once, gives the admin a receipt of which peers confirmed and which did not, and measures the one-second target for connected peers, naming every place it does not hold. Nothing is built by this document."
 ---
 
 # Sign in with Google or GitHub, and removing a person in one second
@@ -26,8 +26,9 @@ screen at a time. This RFC lets a person sign in once with Google or GitHub, tie
 to the device key, and gives the admin one button, "remove from the company", that ends the
 person, their keys, their grants and their sessions on every connected node within about one
 second and shows a receipt of who confirmed and when. For an ordinary member that is final. For
-an admin or a key holder the button first suspends (same speed) and the removal becomes final
-after the co-signers approve, so one stolen admin key cannot lock the others out. When Google
+an admin or a key holder on a network with a holder set, the button first suspends (same speed)
+and the removal becomes final only when k holders approve, so one stolen admin key cannot lock
+the others out. When Google
 or GitHub says an account is gone, the person is suspended the same way and a human or a second
 check finishes it.
 
@@ -139,17 +140,17 @@ sequenceDiagram
   participant A as Authority (IdentityService)
   participant P as Google or GitHub
   participant L as Membership log
-  D->>G: StartProviderSignIn(provider, device_label)
+  D->>G: StartProviderSignIn(provider, device_label, device_key_hash, callback_port if the app is not on the gateway's own loopback)
   G->>G: make code_verifier and challenge, redirect_uri = http://127.0.0.1:port/signin/callback
-  G->>A: StartProviderSignIn(provider, device_label, redirect_uri, code_challenge)
-  A->>A: check redirect_uri against the allow list, make state and nonce, keep them 10 min
+  G->>A: StartProviderSignIn(provider, device_label, device_key_hash, redirect_uri, code_challenge)
+  A->>A: check redirect_uri against the allow list, make state and nonce, remember device_key_hash, keep them 10 min
   A-->>G: authorization_url, state
-  G-->>D: sign_in_id, authorization_url
+  G-->>D: sign_in_id (never in any URL), authorization_url
   D->>G: WatchSignIn(sign_in_id)
   D->>B: open authorization_url
   B->>P: sign in, consent
   P-->>B: redirect to the gateway's /signin/callback with code and state
-  B->>G: GET /signin/callback?code&state (loopback only, state checked against the open sign-in)
+  B->>G: GET /signin/callback?code&state (loopback only; the same function as CompleteSignIn)
   G-->>B: a page: you can close this tab
   G->>A: FinishProviderSignIn(state, code, code_verifier)
   A->>P: code + client secret + code_verifier -> tokens (Google: ID token; GitHub: access token)
@@ -168,8 +169,8 @@ sequenceDiagram
   end
   G-->>D: SignInEvent(BIND_DEVICE, binding_token) or PENDING_APPROVAL or REFUSED on the watch
   D->>A: CreateSignInChallenge
-  A-->>D: nonce
-  D->>A: BindDeviceKey(binding_token, nonce, NewCredential(DeviceKey + proof of possession))
+  A-->>D: nonce (this, not the binding_token, is what the key signs)
+  D->>A: BindDeviceKey(binding_token, nonce, NewCredential(DeviceKey + proof of possession)); refused unless the key's hash is device_key_hash
   A->>L: new person: KindInvite, KindJoin, KindLink. Known person: KindCredential (+ KindAdmit for the peer), KindLink refresh
   A-->>D: Person + Session (cookie, as VerifySignIn)
 ```
@@ -181,6 +182,29 @@ Notes.
   gateway leaves both empty and the gateway fills them before it forwards the same request. A
   request from an app that carries its own challenge is `INVALID_ARGUMENT`. If the local
   gateway is also the authority, it does the same steps in one process.
+- **Three bindings that keep a stolen token useless.** (1) `sign_in_id` is 256 random bits made by
+  the gateway, different from `state`, returned only in the body of the response to the app and
+  never placed in the authorization URL, a redirect, a log line or a command line: the URL goes
+  through browser history and `open <url>` argv that other local processes can read, and it
+  carries `state` but nothing that `WatchSignIn` accepts. The watch is also tied to the
+  connection that made the start. (2) `StartProviderSignIn` carries `device_key_hash`
+  (SHA-256 of the public key the app will bind); the authority remembers it with the state and
+  with the `binding_token`'s record, and `BindDeviceKey` refuses any other key. A local process
+  or a prompt-injected agent that steals the `binding_token` cannot bind a key of its own.
+  (3) The nonce that the key signs comes from `CreateSignInChallenge`, never from the
+  `binding_token`.
+- **Docker, and never trusting the bridge.** A gateway in a container is reached on the host's
+  127.0.0.1:8088, but the browser's request then reaches the container from the bridge address,
+  so `guard` refuses it (the shape of #1719). The bridge address is not added to the allowed
+  list: every container on it, and every process that can reach it, would then count as "local".
+  Chosen instead: the `ahto` process on the host (the CLI or the terminal app) owns the host's
+  loopback. It opens a one-shot listener on `127.0.0.1:<callback_port>/signin/callback`, gives
+  the port in `StartProviderSignIn`, and forwards the `code` and `state` it receives to the
+  gateway with `CompleteSignIn{state, code}` over the authenticated channel it already uses for
+  every call. The verifier stays in the gateway. Safety rests on what always held: `state` is
+  unguessable, single use and good for 10 minutes, and the code is useless without the verifier
+  that only the gateway has. The gateway's own loopback route, `CompleteSignIn` and the phone's
+  relayed frame all run one function (`completeSignIn(state, code)`): one handler to read and to test.
 - **The callback is a route, not an rpc.** `GET /signin/callback` is one more `HandleFunc` on the
   gateway's existing mux (`Router`), behind `guard`: loopback only, `allow_remote` does not open
   it. It answers only for a `state` an open sign-in of this gateway made, once, in 10 minutes,
@@ -272,14 +296,14 @@ sequenceDiagram
       A->>A: end sessions, keep sealed tokens for the second look
       L-->>N: sync + OnChange kick
       N-->>A: removal ack with timings
-      Note over R: a second GONE at least gone_min_gap (default 6 h) after the first, for a person who is not an admin or holder, writes KindRevokePerson. An admin or holder is never removed by the checker: an admin is told and decides (D6)
+      Note over R: a second GONE at least gone_min_gap (default 6 h) after the first, for a person who is not an admin or holder, writes KindRevokePerson. An admin or holder is never removed by the checker and no timeout removes one: an admin is told, and only k approvals remove (D6)
     else LOST (the token no longer works, the account may still exist)
       R->>A: end this person's sessions now; keys stay
       Note over R: the person has resign_grace to sign in again, else suspended as GONE once
     else OK
       R->>R: set last_checked, reset gone_count, write nothing
     else UNKNOWN (provider unreachable, 5xx, timeout, 403, 429, a rate limit)
-      R->>R: change nothing, count it, show it (8)
+      R->>R: change nothing, count it, show it (8); UNKNOWN never counts toward GONE
     end
   end
 ```
@@ -296,8 +320,11 @@ The rpc is `Revoke`. What the log gets depends on who is being removed (D6, Q1):
 
 - a credential or a device, or a person who holds neither `network.admin` nor a holder key:
   `KindRevokeCredential` or `KindRevokePerson`, no approvals, one admin;
-- an admin or a holder: `KindSuspend` now (same speed, same receipt), and `KindRevokePerson` only
-  after k approvals or after the waiting time with no holder objecting (4.4a).
+- an admin or a holder, when a holder set exists: `KindSuspend` now (same speed, same receipt),
+  and `KindRevokePerson` only after k approvals (4.4a). With no holder set the admin's removal is
+  ungated as today, with `ErrLastAdmin`;
+- `RevokeRole` of `network.admin` is not a suspension. It stays a role-only ungrant: the person
+  stays, loses the role, is class D when a holder set exists, and `ErrLastAdmin` still applies.
 
 ```mermaid
 sequenceDiagram
@@ -335,12 +362,15 @@ a peer that returns applies it first. Section 7 says what is cut when and what i
 ```mermaid
 stateDiagram-v2
   [*] --> Active
-  Active --> Suspended: Revoke of an admin or holder (one admin, ungated, rate limited)
-  Suspended --> Active: LiftSuspension by any other holder, or SetNetworkPolicy by quorum
+  Active --> Suspended: Revoke of an admin or holder (one admin, ungated, limited in apply)
+  Suspended --> Active: KindLift by any other live, non-suspended holder, no admin needed
+  Active --> Suspended: the holders' quorum path (a holder asks, k approve), no admin needed
   Suspended --> Removed: k approvals of the removal (co-signed KindRevokePerson)
-  Suspended --> Removed: waiting time T (24 h) passed on log time and no holder lifted it
   Removed --> [*]
 ```
+
+There is no arrow from Suspended to Removed by time. A suspension nobody acts on stays, and shows
+its age to the admins.
 
 A suspended person's sessions end and every credential of theirs is refused on every node, in
 the time of any other removal. It is the same cut as a removal; only the way back differs. The
@@ -378,23 +408,28 @@ Four new kinds. Everything else is an existing kind. Field layout in the style o
 ```go
 KindLink     = 30 // F0 person id, F1 provider ("google", "github"; 1 to 16 bytes of a-z), F2 the 32-byte subject hash; arg the unix seconds of the provider check that made it; needs ssoReader; never non-critical
 KindSsoRules = 31 // F0 the rules, a deterministic proto of ahto.identity.v1.SignInRules, at most 4096 bytes; arg its schema version (1); needs ssoReader; never non-critical; class D (below)
-KindSuspend  = 32 // F0 person id, F1 hash of the admission it suspends; arg the unix seconds after which, with no lift, the removal is final; needs ssoReader; never non-critical
-KindLift     = 33 // F0 person id, F1 hash of the admission; ends a suspension; needs ssoReader; never non-critical
+KindSuspend  = 32 // F0 person id, F1 hash of the admission it suspends; needs ssoReader; never non-critical. No time in it: a suspension ends only by KindLift or by a final KindRevokePerson
+KindLift     = 33 // F0 person id, F1 hash of the admission; ends a suspension; signed by the lifting holder's own credential (as KindApprove is); needs ssoReader; never non-critical
 ```
 
 (`KindApprove` is 29, the newest kind. `fieldCount` gets `KindLink: 3, KindSsoRules: 1, KindSuspend: 2, KindLift: 2`. The
 actor and note fields after them are as for every kind.)
 
-**Subject hash.** `F2 = HMAC-SHA-256(subjectKey, "ahto/sso/subject/v1\n" || network id || "\n" || provider || "\n" || subject)`,
-where `subjectKey` is held only by the authority (D12). A plain hash would be enumerable: a
+**Subject hash.** `F2 = version byte || HMAC-SHA-256(subjectKey[version], "ahto/sso/subject/v1\n" || network id || "\n" || provider || "\n" || subject)`
+(33 bytes), where `subjectKey` is a random 32-byte key made once, versioned, kept sealed beside
+the token store, and held only by the authority (D12). A plain hash would be enumerable: a
 GitHub numeric id is public and small, so any member who can read the log could hash every id
 and learn which GitHub account a person is. With the key only the authority can compute or
 check the hash; uniqueness (one account, one live person) still holds because the authority is
 the only writer of the entry and every node only compares the stored values. The network id
 makes it useless for linking one person across networks; the provider's raw subject (a Google
 `sub`, a GitHub numeric id) is never written. The authority recomputes it from the provider's
-answer to find the person. Losing the key means people sign in again and are matched by an
-admin; nothing is removed (D7). The `provider` field is `F1`, so one person may hold one link per provider.
+answer to find the person. The key is random and stable, not derived from a key that
+can change: a derived one would change at `RekeyCA`, no old hash would match, and the same Google
+account would link to a second person. It is carried across a rekey unchanged (D12), and a new
+version is only made by a deliberate rotation that rewrites every link in the same step. If the key
+is missing while links exist in the log, new sign-ins are refused with `secret_missing` rather
+than creating duplicates, and nothing is removed (D7). The `provider` field is `F1`, so one person may hold one link per provider.
 
 **Apply rules** (in `snapshot.go`, with the rest of the kinds):
 
@@ -404,8 +439,13 @@ admin; nothing is removed (D7). The `provider` field is `F1`, so one person may 
    does not count, so a person removed and later admitted again, as a new person, can link the account.
 3. A link by the same person, provider and hash replaces the earlier one (the `arg` time moves
    forward only; an older time is refused), which is the re-sign-in.
-4. `KindLink`, `KindSuspend` and `KindLift` are admin or authority-delegate entries: the signer
-   must hold `network.admin` or be the CA's delegate, like `KindPolicy`. `KindSsoRules` is
+4. `KindLink` and `KindSuspend` are admin or authority-delegate entries: the signer must hold
+   `network.admin` or be the CA's delegate, like `KindPolicy`. **`KindLift` is signed by any live,
+   non-suspended holder** who is not the target; no admin role is needed (a holder quorum
+   outranks one admin, and the admin who suspended may be the rogue one). That is the one rule,
+   in the text and in the state diagram. Tests: `TestLiftByNonAdminHolder`,
+   `TestLiftRefusedNotHolder`, `TestLiftRefusedByTarget`, `TestSuspendedHolderCannotLift` (a
+   suspended holder lifts nothing). `KindSsoRules` is
    class D: when a holder set is in force it needs the same k approvals as any class D action
    (RFC 0050, one more row in its list), because the rules decide who the authority writes
    grants for.
@@ -418,17 +458,47 @@ admin; nothing is removed (D7). The `provider` field is `F1`, so one person may 
    authority signs those entries with its delegate key. A role that needs co-signing is
    granted by an admin by hand, through `GrantRole`, as today. `admit_by_hand` may not be set
    false while a holder set is in force unless every `default_grants` and `org_rules` role is
-   read-only.
-6. **`KindSuspend`** applies only to a person who is live and holds the admission named in `F1`.
-   The person stays in the table but counts as not live for every access check, every
-   credential, grant and device peer of theirs, exactly as `KindRevokePerson` does; the
-   difference is that a `KindLift` or a final `KindRevokePerson` follows. A person may not be
-   suspended when that would leave fewer than k live, non-suspended holders (`ErrHolderFloor`,
-   the `ErrLastAdmin` pattern, `snapshot.go:36-42,866`), nor leave no live, non-suspended admin
-   (`ErrLastAdmin` itself). A suspended person cannot lift their own suspension. A
-   `KindRevokePerson` for a person who is suspended is ungated when its log time is at or after
-   the suspend entry's `arg` and no `KindLift` followed; before that it needs the approvals.
-   The wait is judged on log time, as RFC 0050 decision 8 requires, never on a node's clock.
+   read-only. Grants an `org_rules` entry gives are never network-wide in scope: they are
+   scoped to what an invite's grant names allow (the repositories and areas the rule lists),
+   never the whole network.
+6. **`KindSuspend`** applies only to a person who is live and holds the admission named in `F1`,
+   and only when a holder set is in force (with none, no one could approve a removal, so an
+   admin's removal is ungated as today, with `ErrLastAdmin`). The person stays in the table but
+   counts as not live for every access check, every credential, grant and device peer of theirs,
+   exactly as `KindRevokePerson` does; the difference is that a `KindLift` or a final
+   `KindRevokePerson` follows. **A suspension never becomes a removal by waiting.** There is no
+   timeout path: only k approvals (the quorum path, below) make the final `KindRevokePerson`
+   for an admin or holder, and the checker of 4.3 can never remove one. An unlifted
+   suspension simply stays; the holders lift or remove it. (A suspension that no one acts on is
+   a visible state in the admin screen, with its age.) A person may not be suspended when that
+   would leave fewer than k live, non-suspended holders (`ErrHolderFloor`, the `ErrLastAdmin`
+   pattern, `snapshot.go:36-42,866`), nor leave no live, non-suspended admin (`ErrLastAdmin`
+   itself). A suspended person cannot lift their own suspension, **and a suspended holder can
+   neither co-sign nor lift**: a suspended holder's approvals do not count and its `KindLift`
+   is refused (`TestSuspendedHolderCannotApprove`, `TestSuspendedHolderCannotLift`), so a stolen
+   holder key that gets suspended stops counting at once. **After a `KindLift` the person
+   cannot be suspended again by a single admin**: a second suspension needs the holders' quorum
+   path, for as long as the admission stands. This stops a rogue admin from suspending every
+   other admin, being the last live admin (`ErrLastAdmin` protects them), and re-suspending each
+   after every lift. **The holders' quorum path:** k holders may suspend or remove an admin or
+   another holder through the RFC 0050 request, approve and used entries, with a *holder* as
+   the requester and no admin involved; the executor writes the `KindSuspend` or the final
+   `KindRevokePerson`. It is co-signed, so it does not count against the limits below.
+   **The limits are in `apply`:** ungated removals and suspends are counted over a sliding
+   hour of log time, per signer (the signing credential's person, or the delegate key) and
+   per network, at most `removals_per_admin_hour` (5) each and `removals_per_network_hour`
+   (10) in all, so two admins cannot make ten between them. The counters are small rings of
+   timestamps in the checkpoint state; the entry over a limit is refused (`ErrRateLimited`) on
+   every node alike, so an admin node that writes entries directly, or `ahto p2p revoke`, is
+   limited too. The rpc answers the refusal as `NEEDS_APPROVAL` when a holder set exists (go
+   through the quorum path) and as `WAIT` with `retry_after` when there is none (no one could
+   approve, so the answer is to wait). **Forward bound on log time:** nothing in a suspension or
+   its lift reads a node's clock. The one clock rule is the existing one: an entry whose log
+   time is more than `WallSkew` (5 minutes) past the reading node's clock is not stored and is
+   retried by the next sync, and a writer never stamps past its own clock plus `WallSkew`
+   (reader 8, `logv2.go:147`, `snapshot.go:1364`; RFC 0050 decision 8, "log time the log itself
+   enforces"). The limits' hour is judged on that log time, so a writer cannot stamp entries
+   ahead to reset them by more than `WallSkew`.
 7. **The reader fence.** All four kinds need `KindMinReader` at the new `ssoReader` (the next
    number after `cosignReader` = 9, so 10). `VerifyVersion` goes to 7 because stored-entry
    rules change. A node that does not know the rule is fenced by the minimum reader and
@@ -470,11 +540,10 @@ message SignInRules {
   google.protobuf.Duration unknown_cap = 10;
   // The least time between the two GONE answers that finish a removal. Default 6 hours.
   google.protobuf.Duration gone_min_gap = 11;
-  // How long a suspended admin or holder waits for approvals before the removal is final
-  // with no holder objecting. Default 24 hours; at least one hour.
-  google.protobuf.Duration suspend_wait = 12;
-  // Ungated removals one admin may make per hour (5 by default), then Revoke asks for approvals.
-  int32 removals_per_admin_hour = 13;
+  // Ungated removals and suspends one signer may make per hour of log time (5 by default),
+  // and all signers together (10 by default). Counted in apply (section 5, rule 6).
+  int32 removals_per_admin_hour = 12;
+  int32 removals_per_network_hour = 13;
   // The roles a newcomer gets when only a domain rule matched (an invite's grant names).
   repeated string default_grants = 8;
   // Suspend, and on the second look remove, a person when the provider says GONE. The default
@@ -554,6 +623,14 @@ message StartProviderSignInRequest {
   string code_challenge = 3;
   // True when the sign-in is for the phone app (selects mobile_client_id and its redirect).
   bool mobile = 5;
+  // SHA-256 of the public key the app will bind. The authority remembers it with the state and
+  // BindDeviceKey refuses any other key. Required.
+  bytes device_key_hash = 6;
+  // From an app whose loopback is not the gateway's (a gateway in Docker): the port of the
+  // one-shot listener the app opens on 127.0.0.1 for /signin/callback (1024 to 65535). The
+  // gateway builds the redirect_uri from it and the app forwards code and state with
+  // CompleteSignIn. 0: the gateway's own loopback route.
+  int32 callback_port = 7;
 }
 message StartProviderSignInResponse {
   // The provider's page for the browser to open. The authority made it: it carries its client
@@ -563,9 +640,19 @@ message StartProviderSignInResponse {
   // with its own sign_in_id instead of this (the app never needs the state).
   string state = 2;
   google.protobuf.Timestamp expires_at = 3;
-  // Set by the local gateway for the app: what to pass to WatchSignIn.
+  // Set by the local gateway for the app: what to pass to WatchSignIn. Random, not the state,
+  // and never in authorization_url.
   string sign_in_id = 4;
 }
+
+// From an app that listens on the loopback itself (a Docker gateway) and from the phone's
+// relayed frame. The same function as GET /signin/callback; state and the gateway's verifier decide.
+rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse) {
+  option (ahto.options.v1.needs) = NEED_PUBLIC;
+  option (google.api.http) = {post: "/v1/identity/provider/complete" body: "*"};
+}
+message CompleteSignInRequest { string state = 1; string code = 2; }
+message CompleteSignInResponse {}
 
 // The app watches the result; it never sees a code, a verifier or a provider token.
 rpc WatchSignIn(WatchSignInRequest) returns (stream SignInEvent) {
@@ -589,6 +676,11 @@ message SignInEvent {
   string request_id = 4;
   string reason = 5;                // same list as FinishProviderSignInResponse
   string account_label = 6;
+  // For the welcome screen, set with BIND_DEVICE (network_name also with PENDING_APPROVAL).
+  // Any may be empty; the app then falls back to account_label.
+  string person_name = 7;           // a known person's name, or the provider's display name for a newcomer
+  string role = 8;                  // the highest role the rules give, by name
+  string network_name = 9;
 }
 
 // Gateway to authority only. No app calls this.
@@ -622,11 +714,17 @@ message FinishProviderSignInResponse {
   // What the provider told the authority, as the admin sees it: "ana@acme.example", "github: ana-dev".
   // Shown to the person who signed in and to admins; never written to the log.
   string account_label = 6;
+  // As in SignInEvent; the gateway passes them on.
+  string person_name = 7;
+  string role = 8;
+  string network_name = 9;
 }
 
 message BindDeviceKeyRequest {
   string binding_token = 1;
-  // The nonce from CreateSignInChallenge that the new key signed (PossessionText).
+  // The nonce from CreateSignInChallenge (a separate call made just before), never derived from
+  // the binding_token, that the new key signed (PossessionText). The credential's key must hash
+  // to the device_key_hash given at StartProviderSignIn, or the call is refused.
   bytes nonce = 2;
   // The name the person shows, as the network's names policy allows (new persons only).
   string display_name = 3;
@@ -706,16 +804,17 @@ message RevokeResponse {
   enum Outcome {
     OUTCOME_UNSPECIFIED = 0;
     OUTCOME_REMOVED = 1;           // KindRevokePerson / KindRevokeCredential written
-    OUTCOME_SUSPENDED = 2;         // an admin or holder: KindSuspend written; final after approvals or final_after
-    OUTCOME_NEEDS_APPROVAL = 3;    // this admin used the removals_per_admin_hour allowance
+    OUTCOME_SUSPENDED = 2;         // an admin or holder: KindSuspend written; final only after k approvals
+    OUTCOME_NEEDS_APPROVAL = 3;    // over a limit, a holder set exists: use the quorum path
+    OUTCOME_WAIT = 4;              // over a limit, no holder set: wait retry_after
   }
   Outcome outcome = 4;
-  google.protobuf.Timestamp final_after = 5;       // SUSPENDED only: when it becomes final with no objection
+  google.protobuf.Duration retry_after = 5;        // WAIT only
 }
 
-// Any other holder (not the suspended person) lifts a suspension; written as KindLift.
+// Any other live, non-suspended holder (not the target; no admin role needed) lifts a suspension; written as KindLift, signed by the holder's own credential.
 rpc LiftSuspension(LiftSuspensionRequest) returns (LiftSuspensionResponse) {
-  option (ahto.options.v1.needs) = NEED_ADMIN;     // and the caller must be a live holder (checked)
+  option (ahto.options.v1.needs) = NEED_SESSION;   // the caller must be a live, non-suspended holder, not the target
   option (google.api.http) = {post: "/v1/identity/suspensions/lift" body: "*"};
 }
 message LiftSuspensionRequest { string person_id = 1; string reason = 2; }
@@ -750,8 +849,14 @@ message RemovalEvent {
     STEP_PROVIDER_REVOKED = 6;       // the provider grant revoked and sealed tokens deleted
     STEP_PEER_APPLIED = 7;           // a peer holds the entry (peer_id)
     STEP_PEER_CUT = 8;               // a peer closed the person's device connection
-    STEP_PEER_OFFLINE = 9;           // not connected; it refuses the person when it returns
-    STEP_SHARED_SESSIONS_CLOSED = 10;// reported by the client through ConfirmRemovalStep
+    // Not connected; it refuses the person when it returns. device_label set: the removed person's
+    // own device (peer_id is that device's peer). peer_id set and device_label empty: a silent
+    // network peer. Both are listed in offline_peers.
+    STEP_PEER_OFFLINE = 9;
+    // Reported by the client through ConfirmRemovalStep. n = 0 is valid (nothing was shared) and
+    // stays valid until the shares move into ahto (the terminal app's item A8); until then the
+    // authority cannot check the number.
+    STEP_SHARED_SESSIONS_CLOSED = 10;
     STEP_DONE = 11;                  // every live peer confirmed
     STEP_DONE_PARTIAL = 12;          // the 10 s cap passed; unconfirmed peers are listed in the receipt
     STEP_SUSPENDED = 13;             // an admin or holder: the suspension is in the log (final later)
@@ -785,7 +890,7 @@ message RemovalReceipt {
 message ConfirmRemovalStepRequest {
   string removal_id = 1;
   RemovalEvent.Step step = 2;        // only STEP_SHARED_SESSIONS_CLOSED is accepted
-  int32 n = 3;
+  int32 n = 3;                       // 0 is valid: no shared session, or shares not yet in ahto (A8)
   int64 took_ms = 4;
 }
 message ConfirmRemovalStepResponse {}
@@ -845,12 +950,12 @@ and receive the entry. Every cut has its own bound, and the receipt says which o
 | Credentials, grants, device peers on a connected node | about 1 s | the entry applies on arrival; `cutIfDenied` closes the connection |
 | Sessions on the authority | at the publish of the snapshot, ms | D5 |
 | Sessions and streams on every other node | about 1 s, after the entry reaches that node | D5 is `Kick(person)` on every node's `OnChange`, not only the authority's; a session that a member node holds for the person ends there |
-| The phone's stream and a phone paired as a device | up to the phone admit TTL after a log change that makes no new policy; at once when a new policy is made (RFC 0052: held until the TTL, a revoke makes a new policy and ends the stream at the next read or write); item frames may still arrive for at most one second | RFC 0052 status log, `TestPhoneAdmitRevokeWithinTTL` |
+| The phone's stream and a phone paired as a device | up to the phone admit TTL, `phoneAdmitTTL` = 1 second (`src/p2p/phonestream.go:72`), after a log change that makes no new policy; at once when a new policy is made (RFC 0052: held until the TTL, a revoke makes a new policy and ends the stream at the next read or write); item frames may still arrive for at most one second | RFC 0052 status log, `TestPhoneAdmitRevokeWithinTTL` |
 | A relay reservation | at the next `relayACL.revoked` pass, which closes the holder's connection (`relay.go:149`); a circuit whose source lost membership is cut by `Allowed`; the pass interval is read at PR 5 and printed | a reservation outlives the membership until the pass runs |
 | A peer that is offline or cut off from the log | unbounded: it serves the removed device on its old snapshot until it syncs. This is named, not hidden: no design closes it without a clock everyone trusts | the receipt lists it as offline; removal does not claw back copies already made (a clone, an exported file, a screenshot) |
-| A run in progress under the person's `run_as` and run grants stored for them | grants stored for the person stop counting at the snapshot like any grant; a run already executing is cancelled by the node that runs it when its `OnChange` kick fires (the same `Kick(person)` the streams use); a run whose node is offline finishes on that node | RFC 0030 dispatch; the receipt counts runs cancelled; PR 5 reads the exact run store and records its location |
+| A run in progress under the person's `run_as` and run grants stored for them | grants stored for the person stop counting at the snapshot like any grant; a run already executing is cancelled by the node that runs it when its `OnChange` kick fires (the same `Kick(person)` the streams use); a run whose node is offline finishes on that node | RFC 0030 dispatch and the run-as design of ADR 0080 (`atlas/adr/0080-agent-programs-run-as-their-own-user-and-the-claude-image-is-an-opt-in-target.md`, on the branch of PR #1411, not yet on main); the receipt counts runs cancelled; PR 5 reads the exact run store and records its location |
 | The demo bootstrap and any other automated peer | an acking peer like the others: it appears in the receipt, and one that does not ack is listed unconfirmed | it must not be a silent exception |
-| An admin's removal (suspension) | the same bounds as above; only the final removal waits for approvals or the waiting time | D6 |
+| An admin's removal (suspension) | the same bounds as above; only the final removal waits for the k approvals | D6 |
 
 **Where this does not hold today (found in code).** Open streams are rechecked every
 `DefaultRecheckEvery` (30 s) and a session ends only "at its next call" (`revoke.go`
@@ -872,7 +977,7 @@ comment). So with nothing built, a removed person's idle stream can live up to 3
 | The provider is down | Three cases. *New sign-in*: refused with `provider_unavailable` (fail closed: nothing can be proven). *The hourly check*: UNKNOWN changes nothing (fail open for the check). A person is not signed out because Google had an outage. *The re-sign-in date arrives while the provider is down*: the person gets up to 24 hours of grace, and only while the checker has seen UNKNOWN; after `unknown_cap` (24 hours) of UNKNOWN for one person their sessions end (keys stay) and they sign in again when the provider is back, so fail open is capped. *An admin's removal*: never touches the provider before the log entry, so it works with the provider down | Failing closed on a provider outage would lock the whole company out because of a third party, and the only person it protects against is one whose removal coincides with the outage, whom the admin button and the next successful check still catch. The cost is named: a person suspended at the provider during the outage keeps access until the next successful check, at most `check_every` after it ends (and the hand button works at once) |
 | The authority node's token store is lost | Tokens are local to the node. A missing token is not LOST and not GONE: the person is "unchecked", shown to the admin, and signs in again at the re-sign-in date. No one is removed because a disk was lost | Removal needs a positive signal from the provider or from an admin |
 | A compromised authority node | Out of scope: the node holds the delegated admin key and can write any entry already. The sealed tokens are one more thing it holds | |
-| One stolen or rogue admin key tries to lock the network | It could remove every other admin and holder, leave fewer than k holders, and make every class D action and every re-admission impossible. Now: removing an admin or holder is a suspend, not a removal; apply refuses a suspend that leaves fewer than k live non-suspended holders or no live admin (`ErrHolderFloor`, `ErrLastAdmin`); any other holder lifts a suspension; it becomes final only after k approvals or `suspend_wait` of log time with no lift; one admin may make `removals_per_admin_hour` (5) ungated removals an hour, each in the receipt and the journal | The guardians' delayed path (RFC 0050) is still the way back if every holder is lost |
+| One stolen or rogue admin key tries to lock the network | It could remove every other admin and holder, leave fewer than k holders, and make every class D action and every re-admission impossible. Now: with a holder set, removing an admin or holder is a suspend, not a removal; `apply` refuses a suspend that leaves fewer than k live non-suspended holders or no live admin (`ErrHolderFloor`, `ErrLastAdmin`); any other live holder lifts it, with no admin role; after a lift one admin cannot suspend the person again, only the holders' quorum can; the removal is final only after k approvals, never by waiting; the limits (5 per signer, 10 per network an hour of log time) are counted in `apply` | The guardians' delayed path (RFC 0050) is still the way back if every holder is lost |
 | An outsider reports a GitHub account to get it flagged | `GET /user/{id}` then answers 404 for an account that still exists. One 404 only suspends; a second look at least `gone_min_gap` later, or a negative organisation check, finishes a removal; an admin or holder is never removed by the checker; a sign-in or a lift ends the suspension | A 403 or 429 (the 60 an hour limit) is UNKNOWN |
 | A GitHub team maintainer, not an org owner, adds themselves to a team to become an ahto admin | The rules may not name a gated role, in `SetSignInRules`, in `apply` of `KindSsoRules`, and again where the authority writes a grant; `SetSignInRules` is class D | See section 5, rule 5 |
 | A person is mapped from a log reader to a public GitHub id | The subject hash is a keyed HMAC, computable only by the authority | A plain hash of a small public number is enumerable |
@@ -917,14 +1022,22 @@ Engineering decisions (made here, by the design, for the review to challenge):
   1. **Ungated and immediate** (one admin, about one second): `KindRevokeCredential` (a
      device or key), and `KindRevokePerson` for a person who holds neither `network.admin`
      nor a holder key nor a guardian role.
-  2. **Suspend, then final** for an admin, owner, holder or guardian, and for `RevokeRole` of
-     `network.admin`: an ungated `KindSuspend` ends their sessions and refuses their
-     credentials as fast as any removal; `KindRevokePerson` follows only after k approvals
-     (class D as RFC 0050 has it), or after `suspend_wait` (24 hours, log time) with no holder
-     lifting it. Any other live holder can lift it (`KindLift`). A suspend that would leave
-     fewer than k live non-suspended holders or no live admin is refused in `apply`.
-  3. **Rate limit**: one admin makes at most `removals_per_admin_hour` (5) ungated removals an
-     hour; past that `Revoke` answers `NEEDS_APPROVAL`. Each is in the receipt and the journal.
+  2. **Suspend, then final**, only when a holder set exists, for an admin, owner, holder or
+     guardian: an ungated `KindSuspend` ends their sessions and refuses their credentials as
+     fast as any removal; `KindRevokePerson` follows only after k approvals (class D as RFC
+     0050 has it). Nothing removes a suspended person by waiting. Any other live,
+     non-suspended holder can lift it (`KindLift`), with no admin role; after a lift one admin
+     cannot suspend the same person again, but k holders can, through the quorum path, with a
+     holder as requester and no admin. A suspend that would leave fewer than k live
+     non-suspended holders or no live admin is refused in `apply`. `RevokeRole` of
+     `network.admin` is not a suspension: it stays a role-only ungrant, class D when a holder
+     set exists, with `ErrLastAdmin` as today.
+  3. **Limits**, counted in `apply` over log time: one signer makes at most
+     `removals_per_admin_hour` (5) ungated removals and suspends an hour and the network at most
+     `removals_per_network_hour` (10), so two admins cannot make ten each. The entry over a
+     limit is refused on every node (`ErrRateLimited`); `Revoke` answers `NEEDS_APPROVAL` when a
+     holder set exists and `WAIT` with `retry_after` when there is none. Each removal is in the
+     receipt and the journal.
   4. **Where it is enforced.** Not only in the rpc gate: the class D predicate in `apply` (RFC
      0050, the rule that refuses a CA-signed revoke without an approval on every node)
      becomes a function of the target: ungated for items 1 and 3, a suspend for item 2. It is
@@ -957,26 +1070,36 @@ Engineering decisions (made here, by the design, for the review to challenge):
   authority; the terminal app, the CLI and the phone (through its paired Mac) are apps on that
   gateway and write none of it. The phone's first sign-in is not supported without a Mac (4.1).
 - **D12. Keys for sealing and for the subject hash.** There is no sealing code in the repository
-  (searched 2026-12-16 for AES, GCM, chacha20poly1305, secretbox, hkdf in `src` and `cli`).
-  The only secret the authority already holds on disk is its delegated Ed25519 key
-  (`p2p.LoadEd25519`, `src/p2p/key.go`, mode 0600). Two keys are derived from its seed with HKDF-SHA-256 and
-  separate labels, `ahto/sso/seal/v1` (AES-256-GCM for the token store) and
-  `ahto/sso/subject/v1` (the HMAC key of the subject hash), with the standard library
-  (`crypto/hkdf`, `crypto/aes`, `crypto/cipher`) and no new dependency. The limit is named:
-  whoever reads that key file reads the tokens, which is why a compromised authority is out of
-  scope (section 8). Rotating the node key (RFC 0050's `RekeyCA`) re-seals the store in the same step.
+  (searched 2026-12-16 for AES, GCM, chacha20poly1305, secretbox, hkdf in `src` and `cli`). The
+  only secret the authority already holds on disk is its delegated Ed25519 key
+  (`p2p.LoadEd25519`, `src/p2p/key.go`, mode 0600). Two different things are made from it:
+  (a) the **sealing key** of the token store, derived with HKDF-SHA-256 from the key's seed
+  under the label `ahto/sso/seal/v1` and used with AES-256-GCM (standard library only, no new
+  dependency); (b) the **subject key**, 32 random bytes made once, versioned, kept sealed
+  under (a) beside the token store, and never derived. It is random on purpose: an HMAC key
+  derived from the delegated key would change at `RekeyCA`, no old `KindLink` hash would
+  match, and the same Google account could link to a second person. At a rekey the authority
+  re-seals the store under the new sealing key in the same step and the subject key's value is
+  carried over unchanged, so every hash still matches. A copy of the sealed key belongs in the
+  authority's backup; with it missing and links in the log, sign-ins are refused
+  (`secret_missing`). The limit is named: whoever reads the key file reads the sealed store and the
+  subject key, which is why a compromised authority is out of scope (section 8).
+- **D13. A holder quorum outranks one admin.** Lifting a suspension needs any live holder;
+  suspending or removing an admin or holder through the quorum path needs a holder as requester
+  and k approvals and no admin. The one-admin path is limited in `apply`, suspends a person once
+  until a lift, and never removes by waiting (section 5, rule 6).
 
 **Open question for the owner**
 
 - **Q1.** May a removal skip the co-signing gate of RFC 0050 (D6)? Proposed: split. (i) A
   credential, a device, or a person with no admin role and no holder key: yes, ungated and
-  immediate. (ii) An admin, owner, holder or guardian, and `RevokeRole` of admin: an ungated
-  suspend that ends access at once, and the removal itself stays co-signed (k approvals, or
-  `suspend_wait` with no holder objecting; any holder can lift). (iii) A rate limit of five
-  ungated removals an hour per admin. Everything that adds access stays gated. The simpler
-  answers are worse: "all ungated" lets one stolen admin lock out the rest; "all gated" loses
-  the one second for the case that needs it most. If the owner picks "all gated", the receipt
-  shows the wait as its first step.
+  immediate. (ii) With a holder set, an admin, owner, holder or guardian: an ungated suspend that
+  ends access at once; the removal itself stays co-signed (k approvals; no timeout); any other
+  live holder can lift; `RevokeRole` of admin stays a role-only class D ungrant. (iii) Limits of
+  five per signer and ten per network an hour, counted in `apply`. Everything that adds access
+  stays gated. The simpler answers are worse: "all ungated" lets one stolen admin lock out the
+  rest; "all gated" loses the one second for the case that needs it most. If the owner picks
+  "all gated", the receipt shows the wait as its first step.
 - **Q2.** `SetSignInRules` is proposed as class D (it decides which grants the authority writes
   by itself). Owner call: the alternative is class W, which a single admin plus Touch ID passes.
 
@@ -988,7 +1111,7 @@ against main where it touches a hot path. No code PR is started before this RFC 
 | # | PR | What it holds | Hot paths | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | `feat(identity): the provider interface, Google and GitHub, against fake providers` | `src/identity/provider`: `Provider{Start, Exchange, Check}`, Google (ID token), GitHub (OAuth, REST), PKCE helpers, a fake provider server for tests; settings and `.env.example` lines. No wiring, no proto | none (sign-in is not a hot path) | |
-| 2 | `feat(p2p): KindLink, KindSsoRules, KindSuspend, KindLift, and the split of class D, behind the reader fence` | the four kinds, apply rules 1 to 8, `VerifyVersion` 7, checkpoint state, the class D predicate of RFC 0050 by target (`Revoke`, `RevokeRole`, `ahto p2p revoke`), `ErrHolderFloor`, the TLA+ membership and co-sign specs gain "one subject, one live person", "a suspend never leaves fewer than k holders" and "a revoke of an ordinary member is ungated, of an admin is not" | `apply` and load: the existing `logv2` benches before and after, ns/op, B/op, allocs/op | PR 1 not needed |
+| 2 | `feat(p2p): KindLink, KindSsoRules, KindSuspend, KindLift, and the split of class D, behind the reader fence` | the four kinds, apply rules 1 to 8, `VerifyVersion` 7, checkpoint state, the class D predicate of RFC 0050 by target (`Revoke`, `RevokeRole`, `ahto p2p revoke`), `ErrHolderFloor`, `ErrRateLimited`, no removal by waiting, the lift by any live holder, the quorum suspend, the TLA+ membership and co-sign specs gain "one subject, one live person", "a suspend never leaves fewer than k holders" and "a revoke of an ordinary member is ungated, of an admin is not" | `apply` and load: the existing `logv2` benches before and after, ns/op, B/op, allocs/op | PR 1 not needed |
 | 3 | `feat(identity): StartProviderSignIn, WatchSignIn, FinishProviderSignIn, BindDeviceKey, and the gateway callback` | the flow of 4.1: the gateway's verifier and `GET /signin/callback` on the existing mux, the phone relay frame, the pending list in memory; sealed token store and the derived keys (D12); rate limits; the redirect allow list | none | 1, 2 |
 | 4 | `feat(identity): sign-in rules, admit by hand, re-sign-in every N days` | `Get/SetSignInRules` (class D, no gated role), `ListSignInRequests`, `DecideSignInRequest`, the `provider_resign_required` refusal only for a person with a link, the grace from the day the rules apply, the session cap at creation, and the test of 4.2 | `VerifySignIn` (one more comparison, benched) | 2, 3 |
 | 5 | `feat(identity): a removal ends sessions and streams at once, with a receipt` | `OnChange` as a list, `Kick(person)` on every node, run cancellation, `Revoke` outcome fields and the rate limit, `LiftSuspension`, `WatchRemoval`, `GetRemoval`, `ConfirmRemovalStep`, the removal ack stream, `DONE_PARTIAL`, audit line, and the cut bounds of section 7 measured | the publish hook: bench of publish before and after, and the soak test (goroutines back to baseline, flat heap) | 2 |
@@ -1034,6 +1157,7 @@ the contract.
 ## 13. Status log
 
 - 2026-12-16: written from the code at `ad61fed3`; nothing built.
+- 2026-12-16 (round 2): a suspension never becomes a removal by waiting (only k approvals), and `RevokeRole` of admin stays a role-only ungrant; one suspend per person until a lift, and the holders' quorum path with no admin; limits per signer and per network counted in apply, WAIT with no holder set; any live non-suspended holder lifts and a suspended holder cannot co-sign or lift; the forward bound on log time; the Docker callback through the host process with `CompleteSignIn`, never trusting the bridge; `sign_in_id` kept out of URLs; the device key's hash committed at start; a stable random versioned subject key carried across a rekey; the bind nonce from `CreateSignInChallenge`; `PEER_OFFLINE` field meaning; `n = 0` for shared sessions; welcome-screen fields; phone admit TTL 1 s; ADR 0080 named for run_as; org_rules never network-wide.
 - 2026-12-16: revised after review: apply and `ahto p2p revoke` split behind the reader fence and RFC 0050's class D
   list edited (D6); Q1 answered as a proposal (suspend for admins and holders, rate limit); the cut bounds
   of section 7; provider checks (`hd`, two looks, UNKNOWN cap, 403 and 429); `provider_resign_required` only for a linked
