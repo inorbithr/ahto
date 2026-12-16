@@ -162,6 +162,14 @@ func (s *PhoneSession) SendAnswer(a *p2pv1.PhoneAnswer) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Answer{Answer: a}})
 }
 
+// SendRequest sends one signed request to start work on the Mac (RFC 0052). The result, or the two
+// of a queued line, comes from Recv as a PhoneRequestResult with the request's id; a retry after a cut
+// sends the same request again on the new session and gets the stored result. The Mac's own state is
+// the truth: the result is information for the phone.
+func (s *PhoneSession) SendRequest(r *p2pv1.PhoneRequest) error {
+	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Request{Request: r}})
+}
+
 // GetDetail asks for the detail of an item; the reply comes from Recv with the same request id.
 func (s *PhoneSession) GetDetail(requestID, itemID string) error {
 	return s.send(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_DetailGet{DetailGet: &p2pv1.PhoneDetailGet{RequestId: requestID, ItemId: itemID}}})

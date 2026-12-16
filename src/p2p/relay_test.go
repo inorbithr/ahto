@@ -867,7 +867,7 @@ func TestRelayPhoneProtocolCrossesCircuit(t *testing.T) {
 func TestSigningDomainsArePrefixFree(t *testing.T) {
 	re := regexp.MustCompile(`(?m)^\s*(?:const\s+)?\w*(?:[Dd]omain|Context)\w*\s*(?:string)?\s*=\s*"([^"]+)"`)
 	doms := map[string]string{
-		"ahto-phone-answer-v1": "RFC 0052 answer", "ahto-phone-pair-v1": "RFC 0052 pair",
+		"ahto-phone-answer-v1": "RFC 0052 answer", "ahto-phone-pair-v1": "RFC 0052 pair", "ahto-phone-request-v1": "RFC 0052 request",
 	}
 	err := filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
