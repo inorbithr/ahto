@@ -17,7 +17,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -356,19 +355,7 @@ func (t *pushTokens) saveLocked() {
 		return
 	}
 	b, _ := json.Marshal(t.m)
-	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err != nil {
-		log.Warn().Str("path", t.path).Msg("p2p: phone push: the token store could not be written")
-		return
-	}
-	tmp := t.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		log.Warn().Str("path", t.path).Msg("p2p: phone push: the token store could not be written")
-		return
-	}
-	if err := os.Rename(tmp, t.path); err != nil {
-		_ = os.Remove(tmp)
-		log.Warn().Str("path", t.path).Msg("p2p: phone push: the token store could not be written")
-	}
+	writeStoreFile(t.path, b, "push")
 }
 
 // wake queues one push for each phone that has a token and was not pushed in the last minute.

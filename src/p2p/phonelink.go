@@ -97,6 +97,9 @@ type PhoneConn struct {
 	lastSeen   time.Time    // under the hub's lock
 	language   string       // the phone's hello language, validated (see phoneLanguage); under the hub's lock
 	termQueued atomic.Int32 // terminal frames queued and not yet written (phoneterminals.go)
+
+	challenge    [32]byte // the stream's App Attest challenge, until the phone spends it; under the hub's lock
+	hasChallenge bool
 }
 
 // phoneLanguageMax is the longest BCP 47 tag kept (RFC 5646 advises 35 characters).
@@ -233,7 +236,8 @@ type PhoneHub struct {
 	reqs        map[string]*termReq // open terminal requests by request id, at most phoneMaxTermsPerNet
 	terminals   atomic.Bool         // p2p.phone.terminals
 	termDropped atomic.Uint64
-	push        atomic.Pointer[pushState] // nil when p2p.phone.push is off
+	push        atomic.Pointer[pushState]   // nil when p2p.phone.push is off
+	attest      atomic.Pointer[attestState] // nil when p2p.phone.attest is off
 }
 
 // ringSlot remembers when a key's result was stored, so evicting it never removes a newer
@@ -550,6 +554,9 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 		if ps := h.push.Load(); ps != nil {
 			ps.tokens.keep(h.paired) // an unpaired phone's token goes with it
 		}
+		if as := h.attest.Load(); as != nil {
+			as.keep(h.paired) // and its attested key
+		}
 	}
 	reached := uint32(len(h.conns))
 	if req.GetSnapshot() || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
@@ -773,7 +780,7 @@ func (h *PhoneHub) refuseInFlight(reason string) {
 // The only decoding of an answer is a scan for its item id and answer id: the bytes the
 // app gets are the bytes the phone sent.
 func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
-	var answer, push, request []byte
+	var answer, push, attest, request []byte
 	var detail, open, closing []byte
 	for b := frame; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -804,12 +811,18 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte) {
 			open = v
 		case 10:
 			closing = v
+		case 16:
+			attest = v
 		case 17:
 			request = v
 		}
 	}
 	if push != nil {
 		h.pushToken(c, push)
+		return
+	}
+	if attest != nil {
+		h.attestFrame(c, attest)
 		return
 	}
 	now := h.now()
@@ -839,6 +852,7 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	// frame that names an item or an id twice is refused rather than read one way here and
 	// another way by the app.
 	item, id, repeated := scanFields(ans, 1, 2)
+	signed, assertion, _ := scanFields(ans, 3, 7)
 	refuse := func(reason string) {
 		if len(id) > phoneMaxID { // the id is echoed, so it is capped
 			id = id[:phoneMaxID]
@@ -879,9 +893,28 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		refuse(phoneReasonBusy)
 		return
 	}
+	var as *attestState
+	var counter uint32
+	if as = h.attest.Load(); as != nil { // App Attest: a fresh answer only; a retry above was checked the first time
+		var reason string
+		if reason, counter = as.checkAnswer(c.Peer, assertion, signed); reason != "" {
+			if as.mode == AttestRequire {
+				if reason == "not_attested" || reason == "no_assertion" {
+					refuse(phoneReasonAttestRequired)
+				} else {
+					refuse(phoneReasonAttestInvalid)
+				}
+				return
+			}
+			as = nil // warn: the answer goes on, no counter moves
+		}
+	}
 	if !h.event(newAnswerEvent(c, key.id, ans, now, false)) {
 		refuse(phoneReasonBusy)
 		return
+	}
+	if as != nil {
+		as.commit(c.Peer, counter)
 	}
 	h.pending[key] = pendingAnswer{item: it.Id, conn: c, at: now}
 	h.perItem[it.Id]++
@@ -1231,6 +1264,8 @@ type PhoneLink struct {
 	// push is the sender of p2p.phone.push, nil when it is off; dir is where each hub keeps its tokens.
 	push *PushSender
 	dir  string
+	// attestMode, attestApp and attestDir are p2p.phone.attest, its app id and where each hub keeps its records.
+	attestMode, attestApp, attestDir string
 }
 
 // WithPush turns the push to away phones on (p2p.phone.push): tokens are kept in dir, one file per
@@ -1289,6 +1324,9 @@ func (s *PhoneLink) Follow(nodes []*Node) {
 			h = NewPhoneHub(nd.n.ID, nd.Self().ID.String())
 			if s.push != nil {
 				h.SetPush(s.push, filepath.Join(s.dir, nd.n.ID+pushStoreSuffix))
+			}
+			if s.attestMode != "" {
+				h.SetAttest(s.attestMode, s.attestApp, filepath.Join(s.attestDir, nd.n.ID+attestStoreSuffix), nil)
 			}
 		} else {
 			h.setGateway(nd.Self().ID.String()) // a node rebuilt with another key

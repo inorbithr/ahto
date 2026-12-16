@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -224,5 +225,56 @@ func TestBundleUploadAPT(t *testing.T) {
 	}
 	if out, err = runCLI(t, "", "bundle", "upload-apt", "--dir", repo); err != nil || !strings.Contains(out, "kept apt/pool/main/a/ahto/ahto_1_amd64.deb") {
 		t.Errorf("a rerun replaced the pool file: %v\n%s", err, out)
+	}
+}
+
+// A lake that holds a repository on never_share is not published, dry run or not, and the same
+// lake publishes once the entry is gone (RFC 0062).
+func TestBundlePublishRefusesNeverShare(t *testing.T) {
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "a.txt", "one\n", "one")
+	lakeDir := filepath.Join(t.TempDir(), "lake")
+	body := ""
+	ahto := func(args ...string) (string, error) {
+		return runCLI(t, body, append([]string{"--lake", lakeDir}, args...)...)
+	}
+	if _, err := ahto("crawl", work); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ahto("repo", "list", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docs []repoDoc
+	if err := json.Unmarshal([]byte(out), &docs); err != nil || len(docs) != 1 {
+		t.Fatalf("repo list: %v %q", err, out)
+	}
+	key := docs[0].IdentityKey
+	publish := []string{"bundle", "publish", "--name", "go", "--dry-run"}
+	if _, err := ahto(publish...); err != nil {
+		t.Fatalf("with no list: %v", err)
+	}
+	body = "never_share: [\"" + key + "\"]\n"
+	if _, err := ahto(publish...); err == nil || !strings.Contains(err.Error(), "never_share") {
+		t.Fatalf("a lake with a barred repository: %v, want a never_share refusal", err)
+	}
+	body = "never_share: [\"example.com/other/*\"]\n"
+	if _, err := ahto(publish...); err != nil {
+		t.Fatalf("a list that matches nothing here: %v", err)
+	}
+}
+
+// A config that shares a never_share repository by name does not load, so the node does not
+// start (RFC 0062); the same config with a wide share does, and Allows leaves the repository out.
+func TestConfigRefusesSharedNeverShare(t *testing.T) {
+	lakeDir := filepath.Join(t.TempDir(), "lake")
+	cfg := func(share string) string {
+		return "never_share: [\"example.com/acme/private\"]\np2p:\n  networks:\n    - id: acme\n      share: [{repo: \"" + share + "\", access: read}]\n"
+	}
+	if _, err := runCLI(t, cfg("example.com/acme/private"), "--lake", lakeDir, "repo", "list"); err == nil || !strings.Contains(err.Error(), "never_share") {
+		t.Fatalf("an explicit share of a barred repository: %v, want a never_share refusal", err)
+	}
+	if _, err := runCLI(t, cfg("example.com/acme/*"), "--lake", lakeDir, "repo", "list"); err != nil && strings.Contains(err.Error(), "never_share") {
+		t.Fatalf("a wide share was refused: %v", err)
 	}
 }

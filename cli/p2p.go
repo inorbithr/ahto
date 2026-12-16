@@ -60,6 +60,7 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 	})
 	var once sync.Once
 	var pushSender *p2p.PushSender
+	var phoneLink *p2p.PhoneLink
 	if cfg.P2P.Phone.Enabled { // the hubs follow the networks running at start (RFC 0052)
 		pl := p2p.NewPhoneLink(r.srv.Nodes()).WithAgents(cfg.P2P.Phone.Agents).WithTerminals(cfg.P2P.Phone.Terminals).WithRequests(cfg.P2P.Phone.Requests)
 		if cfg.P2P.Phone.Push.Enabled { // RFC 0052, step 10: a bad setting leaves the push off and the link on
@@ -70,7 +71,15 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 				pushSender = ps
 			}
 		}
+		switch m := cfg.P2P.Phone.AttestMode(); { // RFC 0052, App Attest
+		case m == p2p.AttestOff:
+		case cfg.P2P.Phone.AttestAppID == "":
+			log.Warn().Msg("p2p: phone App Attest stays off: set p2p.phone.attest_app_id to <team id>.<bundle id>")
+		default:
+			pl.WithAttest(m, cfg.P2P.Phone.AttestAppID, cfg.P2P.Dir)
+		}
 		r.srv.WithPhone(pl)
+		phoneLink = pl
 	}
 	return r.m, r.srv, func() {
 		once.Do(func() {
@@ -81,6 +90,9 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 			cancel()
 			<-done
 			r.close()
+			if phoneLink != nil {
+				phoneLink.FlushAttest() // the counters not yet on disk
+			}
 		})
 	}, nil
 }
@@ -299,6 +311,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 		r.run = append(r.run, sl.runningNode)
 	}
 	r.shares.Set(s.Networks)
+	if err := r.shares.SetNever(cfg.NeverShare); err != nil { // Validate refused it already: kept as a second guard
+		restartErr = errors.Join(restartErr, err)
+	}
 	r.srv.Swap(live())
 	return restartErr
 }

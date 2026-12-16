@@ -49,6 +49,7 @@ type Stream struct {
 	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
 	replay  proto.Message         // the kept answer of a keyed write sent again
 	holdKey string                // whose open-stream slot this call holds, "" for none
+	redact  func(proto.Message)   // edits each answer (Options.Redact), nil for none
 }
 
 // noCancel is the cancel of a unary call that has no context of its own yet.
@@ -201,6 +202,9 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if g.opts.Authorize != nil {
 		s.person, err = g.opts.Authorize(s.caller, rpc, req)
 	}
+	if err == nil && g.opts.Redact != nil {
+		s.redact = g.opts.Redact(s.caller, rpc)
+	}
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person, surface)
 	}
@@ -335,6 +339,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 		}
 		s.items = 1
 		s.session(s.header)
+		s.edit(s.answer)
 		s.claim.finish(s.answer)
 		return s.answer, nil
 	}
@@ -351,6 +356,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 	if err == nil {
 		s.items++
 		if s.rpc.Streaming() {
+			s.edit(out)
 			return out, nil
 		}
 		// A unary call: read the status that follows the one answer.
@@ -365,6 +371,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 				md = nil
 			}
 			s.session(md)
+			s.edit(out)
 			s.claim.finish(out)
 			return out, nil
 		}
@@ -377,6 +384,13 @@ func (s *Stream) Recv() (proto.Message, error) {
 	}
 	s.err = err
 	return nil, err
+}
+
+// edit gives one answer to Options.Redact's function for the call, when it has one.
+func (s *Stream) edit(m proto.Message) {
+	if s.redact != nil {
+		s.redact(m)
+	}
 }
 
 // session hands the caller the session a sign-in or sign-out of the identity service
