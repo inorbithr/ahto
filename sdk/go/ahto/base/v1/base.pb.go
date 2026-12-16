@@ -182,8 +182,8 @@ type GetInfoResponse struct {
 	// When the gateway process started, RFC 3339 in UTC.
 	StartedAt string `protobuf:"bytes,6,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	// The commit and the commit time the binary was built from, when the build stamped
-	// them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
-	// leave them out, and the version then carries the commit.
+	// them (go build in a git checkout, or scripts/build.sh). Empty otherwise: go run leaves
+	// them out, and the version then carries the commit.
 	Commit string `protobuf:"bytes,7,opt,name=commit,proto3" json:"commit,omitempty"`
 	// The time of the commit the binary was built from, as RFC 3339; empty when the build
 	// did not stamp it.
@@ -250,8 +250,26 @@ type GetInfoResponse struct {
 	// true: against a gateway that keeps the record in memory, or one from before the record,
 	// a restart between the tries could apply the write twice. False when the field is absent.
 	KeepsRequestRecord bool `protobuf:"varint,24,opt,name=keeps_request_record,json=keepsRequestRecord,proto3" json:"keeps_request_record,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The channel the build was made for: "stable", "edge", or "source" for a build from
+	// source (RFC 0054). Compile-time data; the same as the channel entry of `ahto version -o json`.
+	Channel string `protobuf:"bytes,25,opt,name=channel,proto3" json:"channel,omitempty"`
+	// How the binary was installed, best effort from its path and the build: "script",
+	// "homebrew", "apt", "container", "source" or "manual".
+	InstalledBy string `protobuf:"bytes,26,opt,name=installed_by,json=installedBy,proto3" json:"installed_by,omitempty"`
+	// Who built the binary: "ci" or "local".
+	BuildOrigin string `protobuf:"bytes,27,opt,name=build_origin,json=buildOrigin,proto3" json:"build_origin,omitempty"`
+	// The Developer ID Team ID the binary is signed with, or "none".
+	Signer string `protobuf:"bytes,28,opt,name=signer,proto3" json:"signer,omitempty"`
+	// One integer, raised when behavior a client such as Term can see changes. A client names the
+	// lowest and the highest level it was written for: below the lowest it asks the person to
+	// update ahto; above the highest it runs and uses only the capabilities it knows. 0 from a
+	// gateway that is older than the field.
+	ApiLevel int32 `protobuf:"varint,29,opt,name=api_level,json=apiLevel,proto3" json:"api_level,omitempty"`
+	// The optional things this build does, sorted ("upgrade", "version-fields"). A client
+	// enables only what it finds here and ignores a name it does not know.
+	Capabilities  []string `protobuf:"bytes,30,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -450,6 +468,48 @@ func (x *GetInfoResponse) GetKeepsRequestRecord() bool {
 		return x.KeepsRequestRecord
 	}
 	return false
+}
+
+func (x *GetInfoResponse) GetChannel() string {
+	if x != nil {
+		return x.Channel
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetInstalledBy() string {
+	if x != nil {
+		return x.InstalledBy
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetBuildOrigin() string {
+	if x != nil {
+		return x.BuildOrigin
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetSigner() string {
+	if x != nil {
+		return x.Signer
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetApiLevel() int32 {
+	if x != nil {
+		return x.ApiLevel
+	}
+	return 0
+}
+
+func (x *GetInfoResponse) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
 }
 
 // BuildHealth is what one kind of background build (a search index, a code index, a
@@ -1220,7 +1280,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xda\x06\n" +
+	"\x0eGetInfoRequest\"\x93\b\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1250,7 +1310,13 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x0espill_cap_hits\x18\x15 \x01(\x05R\fspillCapHits\x126\n" +
 	"\x18spill_cap_hits_last_hour\x18\x16 \x01(\x05R\x14spillCapHitsLastHour\x12*\n" +
 	"\x11writes_need_token\x18\x17 \x01(\bR\x0fwritesNeedToken\x120\n" +
-	"\x14keeps_request_record\x18\x18 \x01(\bR\x12keepsRequestRecord\"\xf9\x01\n" +
+	"\x14keeps_request_record\x18\x18 \x01(\bR\x12keepsRequestRecord\x12\x18\n" +
+	"\achannel\x18\x19 \x01(\tR\achannel\x12!\n" +
+	"\finstalled_by\x18\x1a \x01(\tR\vinstalledBy\x12!\n" +
+	"\fbuild_origin\x18\x1b \x01(\tR\vbuildOrigin\x12\x16\n" +
+	"\x06signer\x18\x1c \x01(\tR\x06signer\x12\x1b\n" +
+	"\tapi_level\x18\x1d \x01(\x05R\bapiLevel\x12\"\n" +
+	"\fcapabilities\x18\x1e \x03(\tR\fcapabilities\"\xf9\x01\n" +
 	"\vBuildHealth\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x120\n" +

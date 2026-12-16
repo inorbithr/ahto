@@ -29,14 +29,14 @@ import (
 func echo(t *testing.T, name string) Local { return echoCounting(t, name, new(atomic.Int32)) }
 
 // echoCounting is echo with a count of the calls that reach its handler.
-func echoCounting(t *testing.T, name string, runs *atomic.Int32) Local {
+func echoCounting(t testing.TB, name string, runs *atomic.Int32) Local {
 	t.Helper()
 	return echoGated(t, name, runs, nil, "")
 }
 
 // echoGated is echoCounting whose call with the text "hold" waits for gate to close. A
 // non-empty suffix gives the service its own package, so it can run beside another echo.
-func echoGated(t *testing.T, name string, runs *atomic.Int32, gate <-chan struct{}, suffix string) Local {
+func echoGated(t testing.TB, name string, runs *atomic.Int32, gate <-chan struct{}, suffix string) Local {
 	t.Helper()
 	pkg, path := "test.v1", "test/v1/echo.proto"
 	route := "/v1/echo/say"

@@ -11,7 +11,7 @@ import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
-import { lakeContext, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
+import { lakeContext, mergedAuthors, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar, KeyHint, Seg, useDebounced, useHashQuery, useMedia } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
@@ -20,7 +20,8 @@ import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
 import { AgentAsk, useAgentAvailability } from "./agent-picker.tsx";
 import { type AskMode, askUsed, modeOf, readMode, writeMode } from "../agents.ts";
-import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
+import { Finder, Hits, useFind, useHitKeys, type FinderItem } from "./workbench.tsx";
+import { shortName, type At, type RailItem } from "./shell.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
  *  pages at the lake, the lenses in a repository. */
@@ -119,7 +120,7 @@ export function useSearch(text: string, scope: SearchScope) {
   const repoPeople = useLoad(
     () =>
       here?.commit
-        ? listAuthors(here.repo, here.commit).then((r) => mergePeople(peopleFrom(r)), (e: unknown) => (unserved(e) ? null : Promise.reject(e)))
+        ? listAuthors(here.repo, here.commit).then(mergedAuthors, (e: unknown) => (unserved(e) ? null : Promise.reject(e)))
         : Promise.resolve(null),
     `${here?.repo}\u0000${here?.commit}\u0000people`,
   );

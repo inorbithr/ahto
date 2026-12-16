@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"os"
 	"path/filepath"
@@ -315,3 +316,89 @@ func benchRestoreV2(b *testing.B, n int) {
 
 func BenchmarkRestoreV2_10k(b *testing.B)  { benchRestoreV2(b, 10_000) }
 func BenchmarkRestoreV2_100k(b *testing.B) { benchRestoreV2(b, 100_000) }
+
+// BenchmarkApplyApproveV2 is the apply of one approval (atlas/rfc/0050 step 2) on a state
+// with a holder set and an open action: the accepted one, whose cost is the signature check,
+// and one refused before it, for a key that is no holder, which is what a flood of refused
+// entries costs. The state is reset each round, so only apply is measured.
+func BenchmarkApplyApproveV2(b *testing.B) {
+	f := newCosign(b)
+	if err := f.setHolders(); err != nil {
+		b.Fatal(err)
+	}
+	id, err := f.request("req", "op")
+	if err != nil {
+		b.Fatal(err)
+	}
+	pl := f.action(b, id).Payload()
+	entry := func(who string) EntryV2 {
+		sig, err := SignDomain(f.keys[who], domainApprove, pl)
+		if err != nil {
+			b.Fatal(err)
+		}
+		raw, err := f.log.dom.seal(f.admin, 0, [32]byte{}, Draft{Kind: KindApprove, Time: f.log.st.time, F: [][]byte{id[:], f.tagged[who], sig}})
+		if err != nil {
+			b.Fatal(err)
+		}
+		e, err := ParseV2(raw)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return e
+	}
+	for name, who := range map[string]string{"accepted_ed25519": "h1", "accepted_p256": "h2", "refused_nonholder": "out"} {
+		e := entry(who)
+		b.Run(name, func(b *testing.B) {
+			st, saved := f.log.st, f.log.st.actions
+			b.ReportAllocs()
+			for b.Loop() {
+				st.actions = saved
+				if err := st.approveAction(e); (err == nil) != (who != "out") {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkApplyActionV2 is the cost of apply for a KindAction entry (the hot path openAction):
+// an accepted request, whose cost is the requester's signature check, and a refused one with
+// a wrong signature. The state is reset each round, so only apply is measured.
+func BenchmarkApplyActionV2(b *testing.B) {
+	f := newCosign(b)
+	if err := f.setHolders(); err != nil {
+		b.Fatal(err)
+	}
+	entry := func(who string, bad bool) (EntryV2, [32]byte) {
+		d := f.requestDraft(b, who, "acme", "op", f.exp)
+		if bad {
+			d.F[3] = make([]byte, len(d.F[3]))
+		}
+		d.Time = f.log.st.time
+		raw, err := f.log.dom.seal(f.admin, 0, [32]byte{}, d)
+		if err != nil {
+			b.Fatal(err)
+		}
+		e, err := ParseV2(raw)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return e, sha256.Sum256(raw)
+	}
+	for name, c := range map[string]struct {
+		who string
+		bad bool
+	}{"accepted_ed25519": {"req", false}, "accepted_p256": {"h2", false}, "refused_signature": {"req", true}} {
+		e, h := entry(c.who, c.bad)
+		b.Run(name, func(b *testing.B) {
+			st, saved, used := f.log.st, f.log.st.actions, f.log.st.used
+			b.ReportAllocs()
+			for b.Loop() {
+				st.actions, st.used = saved, used
+				if err := st.openAction(e, h); (err == nil) == c.bad {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

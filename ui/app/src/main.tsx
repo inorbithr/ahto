@@ -9,6 +9,7 @@ import "./styles.css";
 // index.html set the first theme; theme.ts follows the system when it switches, unless a theme was picked.
 import "./theme.ts";
 import { reloadForNewBuild } from "./new-build.ts";
+import { WriteTokenPrompt } from "./write-token-ui.tsx";
 import { isDocsPath, useLocation } from "./nav.ts";
 
 // The docs (/docs, atlas/prd/0003) have their own code, loaded when first opened; they draw inside the app's
@@ -55,6 +56,7 @@ createRoot(document.getElementById("root")!).render(
     <IdentityGate>
       <NotificationsProvider>
         <Root />
+        <WriteTokenPrompt />
       </NotificationsProvider>
     </IdentityGate>
     <ContextMenuHost />

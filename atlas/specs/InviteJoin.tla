@@ -293,6 +293,7 @@ Live == \E i \in issued : i.content \notin revInv /\ time < i.content.exp
 \* names (admitted or revoked) is no stranger and gets no pairing connection. The cap refuses at
 \* MaxReqs and at MaxPerInvite requests of one invite (the per-peer and failed-check rates are
 \* time limits on how often an announce is tried, not modelled). A request admits nothing: no action here touches realLog, jlog or settings.
+\* The joiner's status query (join stream, kind 255; AnnounceJoin and GetJoinStatus, RFC 0051 2026-12-13) only reads: the admin answers pending, declined (the log revokes the node) or expired from `reqs` and the log, so it adds no action and changes no variable.
 Announce(n, inv) ==
     /\ Live
     /\ Verifies(inv, time)

@@ -12,6 +12,7 @@ import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
 import { cueName, cueSides } from "./scroll-cue.ts";
 import { unserved, userError } from "./api.ts";
+import { isInviteHash } from "./identity.ts";
 import { createPortal } from "react-dom";
 import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ElementType, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
@@ -759,7 +760,15 @@ export function CommitRow({
   metaClassName,
   meta,
   after,
+  "data-i": dataI,
+  "data-k": dataK,
+  "aria-setsize": setSize,
+  "aria-posinset": posInSet,
 }: {
+  "data-i"?: number;
+  "data-k"?: string;
+  "aria-setsize"?: number;
+  "aria-posinset"?: number;
   href: string;
   subject: ReactNode;
   author: string;
@@ -772,7 +781,7 @@ export function CommitRow({
   after?: ReactNode;
 }) {
   return (
-    <li className={cn("flex", className)}>
+    <li className={cn("flex", className)} data-i={dataI} data-k={dataK} aria-setsize={setSize} aria-posinset={posInSet}>
       <Avatar name={author} size={size} />
       <div className="min-w-0 flex-1">
         <a href={href} className={subjectClassName} title={title}>
@@ -900,7 +909,9 @@ const QUERY_EVENT = "ahto:query";
 export function useHashQuery() {
   const [hash, setHash] = useState(() => location.hash);
   useEffect(() => {
-    const on = () => setHash(location.hash);
+    const on = () => {
+    if (!isInviteHash(location.hash)) setHash(location.hash);
+  };
     addEventListener("hashchange", on);
     addEventListener(QUERY_EVENT, on);
     return () => {

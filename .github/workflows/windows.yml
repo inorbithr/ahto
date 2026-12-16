@@ -135,11 +135,10 @@ jobs:
           if (Test-Path (Join-Path $out 'ahto.exe')) { throw 'ahto.exe was written after a bad sum' }
       - name: smoke, ahto upgrade replaces ahto.exe from the zip
         run: |
-          cp dist/ahto-windows-amd64.exe "$RUNNER_TEMP/old.exe"
-          # --force: a build from source is replaced only with it. The running old.exe is
-          # renamed aside by `ahto upgrade`, and the new file moved in.
-          "$RUNNER_TEMP/old.exe" upgrade --from dist --force
-          "$RUNNER_TEMP/old.exe" --version
+          # The release statement is signed by the release workflow's key, which a pull request does
+          # not have: this step signs dist with a throwaway key made inside the test and runs the
+          # real Install on the real zip and exe (RFC 0054), including the rename aside on Windows.
+          AHTO_SMOKE_DIST="$PWD/dist" AHTO_SMOKE_WANT="$want" mise exec -- go test -tags duckdb_arrow -count=1 -run '^TestInstallRealDist$' -v ./src/upgrade
       # The MSI (scripts/msi.sh). WiX 5 is pinned: from 6 on, WiX asks for a paid maintenance
       # fee for some uses, and 5 is MS-RL. Version read 2026-12-03 from nuget.org.
       - name: msi, build

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
   sumGraded,
+  flawedDependencies,
   sevLabel,
   unreadNote,
   advisoryDots,
@@ -426,4 +427,16 @@ test("sevLabel: the word gives way on a phone only to a score", () => {
   // Without `short`: unchanged, scored or not.
   assert.deepEqual(sevLabel("high", 7.5), { text: "High", phoneHidden: false });
   assert.deepEqual(sevLabel("low", undefined), { text: "Low", phoneHidden: false });
+});
+
+test("flawedDependencies counts the dependencies the page counts, not those with only set-aside findings (#1288)", () => {
+  // golang/go: 42 packages, 5 match vulnerable_only, all 5 have only set-aside findings; the grade says no known
+  // vulnerable version, so the tile must say 0 (it said 5).
+  const fixture = { total: 5n, aside: 5n };
+  assert.equal(flawedDependencies(fixture), 0);
+  assert.equal(flawedDependencies({ total: 5n, aside: 2n }), 3);
+  assert.equal(flawedDependencies({ total: 5n }), 5, "an older gateway sends no aside");
+  assert.equal(flawedDependencies({ total: "7", aside: "9" }), 0, "never negative");
+  assert.equal(flawedDependencies(undefined), null, "null while it is read");
+  assert.equal(flawedDependencies({ total: 0n, aside: 0n }), 0);
 });

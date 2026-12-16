@@ -3,7 +3,7 @@
 // Reload button that lived here was removed on 2026-11-30: the lake reads itself again when it moves,
 // and the Debugger's lists are read again every 15 seconds.
 import { createContext, type ReactNode, useEffect, useState } from "react";
-import type { RailItem } from "./views/workbench.tsx";
+import type { RailItem } from "./views/shell.tsx";
 
 /** The app's top-right controls (the bell and the menu), for a page that draws its own
  *  top bar instead of the Frame's: the workbench at a repository (design artifact, project/*.dc.html). */

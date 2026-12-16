@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"sync"
 	"syscall"
@@ -72,12 +73,30 @@ func grown(rss, base uint64) uint64 {
 	return rss - base
 }
 
+// exitNote writes the one stderr line a worker leaves before it exits. The parent may be gone,
+// and Go ends a process on a write to a closed fd 2 with SIGPIPE, so the signal is ignored first
+// (the write then fails with EPIPE and the exit status stays code); a reader that stalls costs at
+// most 200 ms. The text is a constant or a size, never a query or a path.
+func exitNote(code int, why string) {
+	signal.Ignore(syscall.SIGPIPE)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fmt.Fprintf(os.Stderr, "ahto: query worker: exit %d: %s\n", code, why)
+	}()
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 // newCapWatch starts the watch. onCap is called once with the reason for a cap.
 func newCapWatch(parent int, onCap func(reason string)) *capWatch {
 	w := &capWatch{}
 	go func() {
 		for range time.Tick(100 * time.Millisecond) {
 			if parent > 0 && os.Getppid() != parent {
+				exitNote(1, "the gateway that started it is gone")
 				os.Exit(1)
 			}
 			w.mu.Lock()
@@ -85,6 +104,7 @@ func newCapWatch(parent int, onCap func(reason string)) *capWatch {
 			w.mu.Unlock()
 			if !run {
 				if idle > 0 && !since.IsZero() && time.Since(since) > idle {
+					exitNote(0, "idle too long, retiring")
 					os.Exit(0)
 				}
 				continue

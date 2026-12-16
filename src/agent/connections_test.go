@@ -291,7 +291,7 @@ func TestMCPHeaders(t *testing.T) {
 		t.Fatalf("claude mcp config %v", args)
 	}
 	closed := false
-	moved, done, err := privateMCPConfig(args, servers, func() { closed = true })
+	moved, done, err := privateMCPConfig(args, servers, func() { closed = true }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -91,7 +92,7 @@ func noFrame(t *testing.T, c *PhoneConn) {
 }
 
 func item(id string) *p2pv1.PhoneItem {
-	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true,
+	return &p2pv1.PhoneItem{Id: id, Kind: "permission_prompt", Title: "Run tests", Line: "go test ./...", HasDetail: true, Agent: "builder", AgentId: "agent-" + id,
 		Answers: []*p2pv1.PhoneAnswerOption{{Code: "allow_once", Label: "Allow"}, {Code: "deny", Label: "Deny"}}}
 }
 
@@ -141,7 +142,7 @@ func TestPhoneHubItemsAndSnapshot(t *testing.T) {
 	if f := phoneFrameOf(t, c); f.GetHello().GetNodePeerId() != "gw" || f.GetHello().GetNetwork() != "acme" {
 		t.Fatalf("hello = %v", f)
 	}
-	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Seq != 1 {
+	if f := phoneFrameOf(t, c).GetItems(); !f.Snapshot || len(f.Upserts) != 2 || f.Upserts[0].Id != "a" || f.Upserts[0].AgentId != "agent-a" || f.Seq != 1 { // agent_id reaches the phone unchanged
 		t.Fatalf("snapshot = %v", f)
 	}
 	if ev := app.next(t).GetPeerChanged(); ev.PeerId != "phone1" || ev.State != p2pv1.PhoneState_PHONE_STATE_CONNECTED || !ev.Relayed {
@@ -262,7 +263,7 @@ func TestPhoneHubAnswerForwardedAndVerified(t *testing.T) {
 	raw, frame := answerBytes(t, good)
 	h.HandleFrame(c, frame)
 	got := app.next(t).GetAnswerReceived()
-	if got.FromPeer != "p1" || !bytes.Equal(got.AnswerFrame, raw) || got.Received == nil {
+	if got.FromPeer != "p1" || !bytes.Equal(got.AnswerFrame, raw) || got.Received == nil || got.AnswerId != "op1" {
 		t.Fatalf("answer = %v", got)
 	}
 	var seen p2pv1.PhoneAnswer
@@ -560,7 +561,7 @@ func TestPhoneLinkService(t *testing.T) {
 	}
 }
 
-// Every method needs an admin, and so is a write (a loopback caller with the write token
+// Every method needs the grant phone.link (or an admin), and so is a write (a loopback caller with the write token
 // while identity is off) unless it is marked free of side effects: the rule of P2PService.
 func TestPhoneLinkIdentityRules(t *testing.T) {
 	sd := p2pv1.File_ahto_p2p_v1_phonelink_proto.Services().ByName("PhoneLinkService")
@@ -568,8 +569,8 @@ func TestPhoneLinkIdentityRules(t *testing.T) {
 	for i := 0; i < sd.Methods().Len(); i++ {
 		m := sd.Methods().Get(i)
 		o := m.Options().(*descriptorpb.MethodOptions)
-		if proto.GetExtension(o, optionsv1.E_Needs).(optionsv1.Need) != optionsv1.Need_NEED_ADMIN {
-			t.Errorf("%s does not need an admin", m.Name())
+		if proto.GetExtension(o, optionsv1.E_Needs).(optionsv1.Need) != optionsv1.Need_NEED_PHONE_LINK {
+			t.Errorf("%s does not need phone.link", m.Name())
 		}
 		if free := o.GetIdempotencyLevel() == descriptorpb.MethodOptions_NO_SIDE_EFFECTS; free != reads[string(m.Name())] {
 			t.Errorf("%s: no side effects = %v", m.Name(), free)
@@ -892,7 +893,7 @@ func TestPhoneLinkNonAdminRefused(t *testing.T) {
 	var asked atomic.Int32
 	auth := func(_ *protocol.Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
 		asked.Add(1)
-		if protocol.Needs(rpc) == optionsv1.Need_NEED_ADMIN {
+		if n := protocol.Needs(rpc); n == optionsv1.Need_NEED_ADMIN || n == optionsv1.Need_NEED_PHONE_LINK {
 			return "", status.Error(codes.PermissionDenied, "not an admin")
 		}
 		return "member", nil
@@ -1084,7 +1085,7 @@ func TestPhoneSnakeCase(t *testing.T) {
 func TestPhoneAnswerTermVector(t *testing.T) {
 	const (
 		frameB64  = "CiRpdG1fOWYyYzRlN2ExYjNkNWY2MDcxODI5M2E0YjVjNmQ3ZTgSQDQ5OGQxYTAwZTY1Njk1MzM5ZDFkYjU4MjcxZGE4NDU3MDNiMWM4MjZlZDYyOGRkZjdjNmUxNzk0MTVkODIzMjAavgN7ImF1ZCI6Imluc3RfdGVzdF9tYWMiLCJjb2RlIjoiZGVueSIsImV4cGlyZXNfYXQiOjE3OTcwNDAwNjAwMDAsImhhc2giOiJlMzI1NTk5NjI2ZWI2ZDhjZWZkNzA3MjQ4NWViZjYwMWU4ZjJmMzBkNWVkMTY1ZDYyMzA1YmU0ODk1MDc3M2ViIiwiaXRlbSI6Iml0bV85ZjJjNGU3YTFiM2Q1ZjYwNzE4MjkzYTRiNWM2ZDdlOCIsIm5ldCI6Im5ldF90ZXN0Iiwibm9kZSI6IjEyRDNLb29XVGVzdE5vZGUiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcCI6IjQ5OGQxYTAwZTY1Njk1MzM5ZDFkYjU4MjcxZGE4NDU3MDNiMWM4MjZlZDYyOGRkZjdjNmUxNzk0MTVkODIzMjAiLCJyZXF1ZXN0X2hhc2giOiI0MzRkNDNmNTZjNmRiODgzMTA4MTQ1MjkxMmY1YWFiOTM0ZTEzNGFkNTUxY2Y4MTI5MWRjODNjYjY1MjdjZDc2Iiwic2lnbmVkX2F0IjoxNzk3MDQwMDAwMDAwLCJ2IjoxfSJA5WjgbsbzoPwQll0waJQreRGUjb88X5MKtv2HTzd9g2cCj2bh8ZEjgo7vAadLdutj6GuSPe1tPGjNBELI+wGZuigB"
-		keyHex    = "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794"
+		keyHex    = "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794" // gitleaks:allow (public half of an invented test key)
 		digestHex = "1af2c533fd076baefab6b328057000c2076aeb31d382e476826740be372c6c65"
 		sigHex    = "e568e06ec6f3a0fc10965d3068942b7911948dbf3c5f930ab6fd874f377d8367028f66e1f19123828eef01a74b76eb63e86b923ded6d3c68cd0442c8fb0199ba"
 	)
@@ -1116,5 +1117,205 @@ func TestPhoneAnswerTermVector(t *testing.T) {
 	}
 	if a.GetItemId() == "" || a.GetAnswerId() == "" || a.GetSigner() != p2pv1.PhoneSigner_PHONE_SIGNER_P256_RAW {
 		t.Fatalf("envelope = %v", &a)
+	}
+}
+
+// watchAs is watchApp for an app that names its install id.
+func watchAs(t *testing.T, h *PhoneHub, install string) *fakeApp {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	a := &fakeApp{events: make(chan *p2pv1.WatchLinkResponse, 128), done: make(chan error, 1), cancel: cancel}
+	go func() {
+		a.done <- h.WatchAs(ctx, install, func(r *p2pv1.WatchLinkResponse) error { a.events <- r; return nil })
+	}()
+	t.Cleanup(cancel)
+	a.next(t)
+	return a
+}
+
+// A watch with an install id yields a phone hello that carries it (the phone's aud); the app's
+// check of an answer's aud against that id is the wrong_audience refusal (RFC 0052).
+func TestPhoneHubHelloCarriesInstallID(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	key, pub := phoneKey(t)
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a")}, PairedPeers: []string{"p1", "p2", "p3"}})
+	if got := phoneFrameOf(t, mustAttach(t, h, "p2")).GetHello().GetInstallId(); got != "" {
+		t.Fatalf("a hello before any watch carries %q", got)
+	}
+	app := watchAs(t, h, "inst_X")
+	c := mustAttach(t, h, "p1")
+	aud := phoneFrameOf(t, c).GetHello().GetInstallId()
+	if aud != "inst_X" {
+		t.Fatalf("hello install_id = %q", aud)
+	}
+	phoneFrameOf(t, c)
+	app.next(t)
+	signed := []byte(`{"aud":"` + aud + `","code":"deny","item":"a","v":1}`)
+	sig := mustSign(t, key, PhoneAnswerDomain, signed)
+	if !VerifyPhoneAnswer(pub, signed, sig) {
+		t.Fatal("an answer built with the hello's aud does not verify")
+	}
+	var claim struct{ Aud string }
+	if err := json.Unmarshal(signed, &claim); err != nil || claim.Aud != aud {
+		t.Fatalf("aud %q is not the hello's %q", claim.Aud, aud)
+	}
+	other := []byte(`{"aud":"inst_Y","code":"deny","item":"a","v":1}`)
+	if err := json.Unmarshal(other, &claim); err != nil || claim.Aud == aud {
+		t.Fatal("a foreign aud matches the hello: the app would not refuse wrong_audience")
+	}
+	// An app that names no id keeps the last.
+	app.cancel()
+	watchAs(t, h, "")
+	if got := phoneFrameOf(t, mustAttach(t, h, "p3")).GetHello().GetInstallId(); got != "inst_X" {
+		t.Fatalf("hello after an unnamed watch = %q", got)
+	}
+}
+
+// With the phone link off every method answers not_found with the reason phone_link_disabled;
+// a network the node is not in stays a plain not_found.
+func TestPhoneLinkOffReason(t *testing.T) {
+	ctx := t.Context()
+	off := OffPhoneLink()
+	_, err := off.ListPhones(ctx, &p2pv1.ListPhonesRequest{Network: "acme"})
+	if status.Code(err) != codes.NotFound || protocol.Reason(err) != protocol.ReasonPhoneLinkDisabled {
+		t.Fatalf("off: %v (%q)", err, protocol.Reason(err))
+	}
+	if _, err := off.PublishItems(ctx, &p2pv1.PublishItemsRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("no network: %v", err)
+	}
+	on := newPhoneLink(NewPhoneHub("acme", "gw"))
+	_, err = on.ListPhones(ctx, &p2pv1.ListPhonesRequest{Network: "other"})
+	if status.Code(err) != codes.NotFound || protocol.Reason(err) != "" {
+		t.Fatalf("not in network: %v (%q)", err, protocol.Reason(err))
+	}
+}
+
+// When the watch ends the table is cleared and every phone gets an empty snapshot; a takeover
+// by another app clears nothing.
+func TestPhoneHubWatchEndClearsTable(t *testing.T) {
+	h := NewPhoneHub("acme", "gw")
+	publish(t, h, &p2pv1.PublishItemsRequest{Snapshot: true, Upserts: []*p2pv1.PhoneItem{item("a"), item("b")}, PairedPeers: []string{"p1"}})
+	app := watchApp(t, h)
+	c := mustAttach(t, h, "p1")
+	phoneFrameOf(t, c)
+	phoneFrameOf(t, c)
+	app2 := watchApp(t, h) // takes over: the table stays
+	if err := <-app.done; status.Code(err) != codes.Aborted {
+		t.Fatalf("taken-over watch ended with %v, want Aborted", err)
+	}
+	noFrame(t, c)
+	if h.Items() != 2 {
+		t.Fatalf("a takeover cleared the table: %d", h.Items())
+	}
+	app2.cancel()
+	if err := <-app2.done; err != nil && status.Code(err) != codes.Canceled {
+		t.Fatalf("cancelled watch ended with %v", err)
+	}
+	it := phoneFrameOf(t, c).GetItems()
+	if !it.GetSnapshot() || len(it.GetUpserts()) != 0 || it.GetSeq() != 2 {
+		t.Fatalf("end frame = %v", it)
+	}
+	if h.Items() != 0 {
+		t.Fatalf("table = %d", h.Items())
+	}
+	// Nothing to clear, nothing sent.
+	watchApp(t, h).cancel()
+	noFrame(t, c)
+}
+
+// TestPhoneAnswerText is RFC 0052's text rule: the text sits inside the signed bytes, so the
+// device key covers it; the two codes take it, every other code refuses it.
+func TestPhoneAnswerText(t *testing.T) {
+	key, pub := phoneKey(t)
+	const none = "\x00none"
+	signedWith := func(code, text string) []byte {
+		if text == none {
+			return []byte(`{"code":"` + code + `","item":"a","v":1}`)
+		}
+		b, _ := json.Marshal(text)
+		return []byte(`{"code":"` + code + `","item":"a","text":` + string(b) + `,"v":1}`)
+	}
+	signed := signedWith("reply", "use the staging db, not prod")
+	sig := mustSign(t, key, PhoneAnswerDomain, signed)
+	if !VerifyPhoneAnswer(pub, signed, sig) {
+		t.Fatal("a signed answer with text does not verify")
+	}
+	if got, err := PhoneAnswerText(signed); err != nil || got != "use the staging db, not prod" {
+		t.Fatalf("text = %q, %v", got, err)
+	}
+	if VerifyPhoneAnswer(pub, signedWith("reply", "use the production db, not prod"), sig) {
+		t.Error("tampered text verified")
+	}
+	if got, err := PhoneAnswerText(signedWith("deny_with_reason", "Z\u00fcrich \u65e5\u672c\u8a9e \"quoted\" \\")); err != nil || got == "" {
+		t.Errorf("a deny_with_reason with unicode and escapes: %q, %v", got, err)
+	}
+	if _, err := PhoneAnswerText(signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText))); err != nil {
+		t.Errorf("500 characters (1000 bytes) refused: %v", err)
+	}
+	for name, s := range map[string][]byte{
+		"501 characters":     signedWith("reply", strings.Repeat("\u00e9", PhoneMaxText+1)),
+		"a newline":          signedWith("deny_with_reason", "a\nb"),
+		"a tab":              signedWith("reply", "a\tb"),
+		"a bidi override":    signedWith("reply", "a\u202eb"),
+		"a line separator":   signedWith("reply", "a\u2028b"),
+		"text on deny":       signedWith("deny", "why"),
+		"text on allow_once": signedWith("allow_once", "x"),
+		"reply without text": signedWith("reply", none),
+		"empty reason text":  signedWith("deny_with_reason", ""),
+		"not JSON":           []byte("nope"),
+		"invalid UTF-8":      []byte("{\"code\":\"reply\",\"text\":\"a\xffb\"}"),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// The strict rules on the raw bytes: what encoding/json would read, the answer refuses.
+	raw := func(body string) []byte { return []byte(`{"code":"reply","item":"a",` + body + `,"v":1}`) }
+	for name, s := range map[string][]byte{
+		"a repeated text key": raw(`"text":"a","text":"b"`),
+		"a Text key":          raw(`"Text":"a"`),
+		"a CODE key":          []byte(`{"CODE":"reply","text":"a","v":1}`),
+		"a repeated code key": []byte(`{"code":"deny","code":"reply","text":"a","v":1}`),
+		"an unknown key":      raw(`"text":"a","extra":1`),
+		"a \\u000a escape":    raw(`"text":"a\u000ab"`),
+		"a \\/ escape":        raw(`"text":"a\/b"`),
+		"a \\u0041 escape":    raw(`"text":"\u0041"`),
+		"a lone surrogate":    raw(`"text":"\ud800"`),
+		"a zero width space":  raw("\"text\":\"a\u200bb\""),
+		"a byte order mark":   raw("\"text\":\"a\ufeffb\""),
+		"a tag character":     raw("\"text\":\"a\U000e0041b\""),
+		"a soft hyphen":       raw("\"text\":\"a\u00adb\""),
+		"trailing bytes":      append(raw(`"text":"a"`), '{'),
+	} {
+		if _, err := PhoneAnswerText(s); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if got, err := PhoneAnswerText(raw(`"text":"say \"hi\" \\ ok"`)); err != nil || got != `say "hi" \ ok` {
+		t.Errorf("the two escapes: %q, %v", got, err)
+	}
+	if got, err := PhoneAnswerText(signedWith("deny", none)); err != nil || got != "" {
+		t.Errorf("a plain deny: %q, %v", got, err)
+	}
+}
+
+func TestPhoneLanguage(t *testing.T) {
+	for in, want := range map[string]string{
+		"en": "en", "pt-BR": "pt-BR", "": "", "en_US": "", "h r": "", "hr\n": "", "é": "",
+		strings.Repeat("a", 35): strings.Repeat("a", 35), strings.Repeat("a", 36): "",
+	} {
+		if got := phoneLanguage(in); got != want {
+			t.Errorf("phoneLanguage(%q) = %q, want %q", in, got, want)
+		}
+	}
+	h := NewPhoneHub("n", "g")
+	c := &PhoneConn{}
+	h.SetLanguage(c, "hr")
+	if h.Language(c) != "hr" {
+		t.Fatal("a valid tag is kept")
+	}
+	h.SetLanguage(c, "bad tag")
+	if h.Language(c) != "" {
+		t.Fatal("an invalid tag becomes empty")
 	}
 }

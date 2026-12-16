@@ -237,6 +237,15 @@ func (l *Log) live(now time.Time) int {
 	return n
 }
 
+// liveMember says whether id is a member the log admitted and neither revoked nor expired.
+func (l *Log) liveMember(id peer.ID, now time.Time) bool {
+	if l == nil {
+		return false
+	}
+	m, ok := l.Member(id)
+	return ok && m.Live(now)
+}
+
 func (l *Log) length() uint64 {
 	if l == nil {
 		return 0

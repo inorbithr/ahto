@@ -3,6 +3,7 @@
 // second try, how long to wait (once, for all the reads of a page), and whether the app is in an outage; `send` in api.ts uses it for every call,
 // and the shell shows the one state (ServerBanner, notifications.tsx). No other retry exists in the app.
 import { useSyncExternalStore } from "react";
+import { abortable } from "./abortable.ts";
 
 /** The statuses that mean "the gateway is not there right now": a proxy with nothing behind it, a server that
  *  is starting or stopping, a gateway that timed out. A 500 or a 4xx is an answer, so it is not retried. */
@@ -71,20 +72,6 @@ function endTick() {
   tick = null;
 }
 
-/** `p`, or an AbortError when `signal` aborts first; the abort of one waiter leaves the others waiting. */
-function abortable(p: Promise<void>, signal?: AbortSignal): Promise<void> {
-  if (!signal) return p;
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
-    if (signal.aborted) return abort();
-    signal.addEventListener("abort", abort, { once: true });
-    void p.then(() => {
-      signal.removeEventListener("abort", abort);
-      resolve();
-    });
-  });
-}
-
 /** A read that failed in an outage asks: wait here for the outage's next shared tick, then true (try again), or
  *  false when the outage's one budget is spent (give the caller its failure). Reads share the tick; the next
  *  tick is scheduled only when none is pending, so N reads cost one step, not N. `rand` is for a test. */
@@ -106,13 +93,13 @@ export async function holdForRetry(signal?: AbortSignal, rand: () => number = Ma
     }, ms);
     tick = { done, wake, timer };
   }
-  await abortable(tick.done, signal);
+  await (signal ? abortable(tick.done, signal) : tick.done);
   return true;
 }
 
 /** A read that is about to start while the outage has a tick pending waits for it instead of firing a call that
  *  is sure to fail. With no tick pending (or no outage, or a spent one) it goes at once. */
-export const waitOutTick = (signal?: AbortSignal): Promise<void> => (tick && !spent ? abortable(tick.done, signal) : Promise.resolve());
+export const waitOutTick = (signal?: AbortSignal): Promise<void> => (tick && !spent ? signal ? abortable(tick.done, signal) : tick.done : Promise.resolve());
 
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 

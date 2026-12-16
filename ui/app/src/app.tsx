@@ -11,6 +11,7 @@ import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import { AhtoLogo, HomeLink } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
+import { isInviteHash } from "./identity.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ShellEnd } from "./pages.tsx";
@@ -18,7 +19,7 @@ import { PageBoundary, Switch } from "./parts.tsx";
 import { lazyPage } from "./lazy-page.ts";
 import { DocsLink, TopMenu } from "./top-menu.tsx";
 import { LakeShell, LensAtLake } from "./views/lake.tsx";
-import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
+import { lensHint, type RailItem } from "./views/shell.tsx";
 import { useRepos } from "./views/code.tsx";
 
 // Each page's code loads when its route is first opened (study 0073, follow-up 2026-12-12), so the entry holds
@@ -26,6 +27,7 @@ import { useRepos } from "./views/code.tsx";
 // import() runs once, here: the current route's starts at module evaluation, so its chunk downloads while the
 // entry runs and React renders, and lazy() reuses that promise instead of asking again.
 const LOAD = {
+  code: () => import("./views/workbench.tsx").then((m) => ({ default: m.WorkbenchPage })),
   home: () => import("./views/home.tsx").then((m) => ({ default: m.HomePage })),
   functions: () => import("./views/functions.tsx").then((m) => ({ default: m.FunctionsPage })),
   debugger: () => import("./views/debugger.tsx").then((m) => ({ default: m.DebuggerPage })),
@@ -35,6 +37,7 @@ const LOAD = {
 };
 const started: Partial<Record<keyof typeof LOAD, ReturnType<(typeof LOAD)[keyof typeof LOAD]>>> = {};
 const load = <K extends keyof typeof LOAD>(id: K) => ((started[id] ??= LOAD[id]()) as ReturnType<(typeof LOAD)[K]>);
+const WorkbenchPage = lazyPage(() => load("code"), () => delete started.code);
 const HomePage = lazyPage(() => load("home"), () => delete started.home);
 const FunctionsPage = lazyPage(() => load("functions"), () => delete started.functions);
 const DebuggerPage = lazyPage(() => load("debugger"), () => delete started.debugger);
@@ -64,7 +67,9 @@ function useRoute() {
   };
   const [route, setRoute] = useState(read);
   useEffect(() => {
-    const on = () => setRoute(read());
+    const on = () => {
+      if (!isInviteHash(location.hash)) setRoute(read());
+    };
     // popstate too: going between the docs (/docs) and the app (/#/home) changes the path, not only the hash.
     addEventListener("hashchange", on);
     addEventListener("popstate", on);

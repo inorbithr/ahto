@@ -332,6 +332,14 @@ func audited(e p2p.EntryV2) (action, target string) {
 		return "ca.rekey", hex.EncodeToString(h[:])
 	case p2p.KindRekeyProof:
 		return "ca.rekey_proof", hex.EncodeToString(f0)
+	case p2p.KindHolders:
+		h := sha256.Sum256(e.Raw)
+		return "holders.set", hex.EncodeToString(h[:])
+	case p2p.KindAction:
+		h := sha256.Sum256(e.Raw)
+		return "cosign.request", hex.EncodeToString(h[:])
+	case p2p.KindApprove:
+		return "cosign.approve", hex.EncodeToString(f0)
 	}
 	return "unknown", ""
 }

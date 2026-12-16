@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -313,13 +314,16 @@ var roleTemplate = []string{
 	`{% if ahto_read_only %}`,
 	`{% set cfg = cfg | combine({'protocol': {'rpcs': {'deny': ahto_rpcs_deny}}}, recursive=True) %}`,
 	`{% endif %}`,
+	`{% if ahto_monitors %}`,
+	`{% set cfg = cfg | combine({'monitors': {'allow_private': ahto_monitors_allow_private, 'items': ahto_monitors}}, recursive=True) %}`,
+	`{% endif %}`,
 	`{% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}`,
 	`{{ cfg | to_nice_yaml(indent=2, sort_keys=False) }}`,
 }
 
 // roleConfig is the ahto.yaml the demo role writes from its defaults: ahto_config_base with
-// each "{{ var }}" replaced by that default, then the read-only deny list, then
-// ahto_config_overrides, both merged recursively (a list is replaced), as the template says.
+// each "{{ var }}" replaced by that default, then the read-only deny list, then the monitors, then
+// ahto_config_overrides, each merged recursively (a list is replaced), as the template says.
 func roleConfig(t *testing.T, defaults, template []byte) string {
 	t.Helper()
 	var lines []string
@@ -346,6 +350,7 @@ func roleConfig(t *testing.T, defaults, template []byte) string {
 		t.Fatal(err)
 	}
 	ref := regexp.MustCompile(`^\{\{\s*([a-z_]+)\s*\}\}$`)
+	inner := regexp.MustCompile(`\{\{\s*([a-z_]+)\s*\}\}`)
 	var expand func(v any) any
 	expand = func(v any) any {
 		switch x := v.(type) {
@@ -357,9 +362,20 @@ func roleConfig(t *testing.T, defaults, template []byte) string {
 				}
 				return expand(val)
 			}
+			// A reference inside a string (a monitor's "http://{{ ahto_listen }}/healthz") takes
+			// the default's text, as Jinja would print it.
+			x = inner.ReplaceAllStringFunc(x, func(r string) string {
+				name := inner.FindStringSubmatch(r)[1]
+				val, ok := vars[name]
+				if !ok {
+					t.Fatalf("%q names %s, which the defaults do not set", x, name)
+				}
+				return fmt.Sprint(val)
+			})
 			if strings.Contains(x, "{{") {
-				t.Fatalf("roleConfig substitutes whole-value references only: %q", x)
+				t.Fatalf("roleConfig substitutes plain references only: %q", x)
 			}
+			return x
 		case map[string]any:
 			for k, e := range x {
 				x[k] = expand(e)
@@ -395,7 +411,19 @@ func roleConfig(t *testing.T, defaults, template []byte) string {
 	if ro, _ := vars["ahto_read_only"].(bool); ro {
 		cfg = combine(cfg, map[string]any{"protocol": map[string]any{"rpcs": map[string]any{"deny": vars["ahto_rpcs_deny"]}}})
 	}
+	if items, _ := vars["ahto_monitors"].([]any); len(items) > 0 {
+		cfg = combine(cfg, map[string]any{"monitors": map[string]any{"allow_private": vars["ahto_monitors_allow_private"], "items": expand(items)}})
+	}
 	cfg = combine(cfg, asMap(expand(vars["ahto_config_overrides"])))
+	// The webhook's secret file is placed on the server by its owner, never by the role: a
+	// stand-in takes its path here, so the config loads as it does there.
+	if wh := asMap(asMap(cfg["lake"])["webhook"]); wh["secret_file"] != nil {
+		f := filepath.Join(t.TempDir(), "webhook.secret")
+		if err := os.WriteFile(f, []byte("test-only-webhook-secret-0123456789"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wh["secret_file"] = f
+	}
 	out, err := yaml.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)

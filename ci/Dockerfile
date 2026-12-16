@@ -10,7 +10,7 @@
 # tools (mise.toml and mise.lock), then the repository and the warm caches. A change to the
 # source rebuilds only the last layer.
 
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 # A failing command anywhere in a pipe fails the step.
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]

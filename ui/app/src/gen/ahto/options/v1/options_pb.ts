@@ -17,7 +17,7 @@ import type { UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/options/v1/options.proto.
  */
 export const file_ahto_options_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("Ch1haHRvL29wdGlvbnMvdjEvb3B0aW9ucy5wcm90bxIPYWh0by5vcHRpb25zLnYxKroBCgROZWVkEhQKEE5FRURfVU5TUEVDSUZJRUQQABIPCgtORUVEX1BVQkxJQxABEhAKDE5FRURfU0VTU0lPThACEg0KCU5FRURfUkVBRBADEhQKEE5FRURfVEFTS1NfV1JJVEUQBBIVChFORUVEX1NPVVJDRV9XUklURRAFEhYKEk5FRURfUlVOU19ESVNQQVRDSBAGEg4KCk5FRURfQURNSU4QBxIVChFORUVEX05FVFdPUktfUkVBRBAIOk0KBW5lZWRzEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuY4DIAEoDjIVLmFodG8ub3B0aW9ucy52MS5OZWVkUgVuZWVkczo/Cgpsb25nX2xpdmVkEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuo4DIAEoCFIJbG9uZ0xpdmVkQjxaOmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vb3B0aW9ucy92MTtvcHRpb25zdjFiBnByb3RvMw", [file_google_protobuf_descriptor]);
+  fileDesc("Ch1haHRvL29wdGlvbnMvdjEvb3B0aW9ucy5wcm90bxIPYWh0by5vcHRpb25zLnYxKs8BCgROZWVkEhQKEE5FRURfVU5TUEVDSUZJRUQQABIPCgtORUVEX1BVQkxJQxABEhAKDE5FRURfU0VTU0lPThACEg0KCU5FRURfUkVBRBADEhQKEE5FRURfVEFTS1NfV1JJVEUQBBIVChFORUVEX1NPVVJDRV9XUklURRAFEhYKEk5FRURfUlVOU19ESVNQQVRDSBAGEg4KCk5FRURfQURNSU4QBxIVChFORUVEX05FVFdPUktfUkVBRBAIEhMKD05FRURfUEhPTkVfTElOSxAJOk0KBW5lZWRzEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuY4DIAEoDjIVLmFodG8ub3B0aW9ucy52MS5OZWVkUgVuZWVkczo/Cgpsb25nX2xpdmVkEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuo4DIAEoCFIJbG9uZ0xpdmVkQjxaOmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vb3B0aW9ucy92MTtvcHRpb25zdjFiBnByb3RvMw", [file_google_protobuf_descriptor]);
 
 /**
  * Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
@@ -90,6 +90,17 @@ export const Need = {
    * @generated from enum value: NEED_NETWORK_READ = 8;
    */
   NETWORK_READ: 8,
+
+  /**
+   * The grant phone.link: the five calls of PhoneLinkService (publish items, watch the link,
+   * publish a detail, resolve an answer, list phones) and nothing in P2PService. Met by it or
+   * by network.admin; unlike network.admin an agent credential may hold it.
+   * Network-wide only: its calls name a network, not a repository, so a grant with a
+   * resource glob is refused (scoping is unsupported for phone.link).
+   *
+   * @generated from enum value: NEED_PHONE_LINK = 9;
+   */
+  PHONE_LINK: 9,
 } as const;
 
 /**

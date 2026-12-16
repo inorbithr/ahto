@@ -8,10 +8,10 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 131 rpcs (`/readyz`
+With no configuration there are twelve backends, all inside the process, and 141 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a thirteenth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
 in `denied_rpcs`. `source` reads the lake: see
@@ -45,7 +45,7 @@ repositories), `/healthz` answers 200, the agent card, OpenAPI, settings and the
 that are loaded answer as usual, `/readyz` answers 503 with the reason in the `source`
 backend's `error` (`loading: reading the heads of the repositories (3 of 7)`), and a call that names a
 repository still loading answers 503 Unavailable with `Retry-After` (gRPC: `Unavailable`,
-"still reading ... ask again in a minute"). `/readyz` answers 200 once every head is in, so a
+"still reading ... ask again in a minute"). With sign-in on (an authority member), `/readyz` also answers 503 in the `identity` backend until the network has its genesis entry, since owner sign-in fails before it. `/readyz` answers 200 once every head is in, so a
 proxy, a probe or `scripts/wait-ready.sh` (default wait 300 s) that waits on it never sends a
 first request to a cold repository. A call that reads every repository (a search or a path or symbol
 lookup with no `repo`, `SyncVersions`) answers Unavailable too until all are loaded, and the repository
@@ -321,6 +321,10 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
   `protocol.allow_remote`. No token sent keeps `write_token_required` (or `remote_write`). The
   message never repeats the token that was sent. A client that sends wrong tokens too often is
   refused with `resource_exhausted` and when to retry (see below); a correct token is never limited.
+
+`GetInfo` also says which build answers: `channel`, `installed_by`, `build_origin`, `signer`, `api_level` and `capabilities` (the same values as `ahto version -o json`, with the range rule a client applies: [commands](commands.md#ahto-version)).
+
+`api_level` is one integer, 1 today, raised by one only when behavior a client can see changes (a field removed or re-meant, a call changed); a new call, field or capability never raises it. `capabilities` is sorted and says what this gateway has on: the names the binary registers (`version-fields`, `upgrade`) and what its settings switch on, read when the gateway starts: `identity` (sign-in is served), `p2p.phone` (`p2p.phone.enabled` with `p2p.enabled`), `p2p.phone.agents` and `p2p.phone.terminals` (their own switches). A client uses a feature only when its name is in the list and ignores names it does not know. The rule is ADR 0082.
 
 `GetInfo.keeps_request_record` is true when the gateway keeps its idempotency record on disk (see "Idempotency keys"), so a client may send a keyed write again after a lost connection.
 
@@ -615,7 +619,14 @@ gRPC, MCP, WebSocket and MQTT. Reads, a signed-in gateway and a gateway without 
 as before. With no `protocol.write_token` set, `ahto serve` mints one at the first start and keeps
 it at 0600 under the data dir, as for a loopback gateway; `ahto write-token` prints it (in a
 container, `docker exec <name> ahto write-token`). The web app the gateway serves is not handed
-the token and has no field to enter it, so with sign-in off a browser reads only.
+the token, so it asks for it: a refused write opens a small prompt with a password field (the
+refusal's words, "Use token", Cancel), and Settings > Security has a row "Write token for this
+browser tab" with the same field, "Held for this tab" or "None held", and "Forget". The token is
+kept for that tab only (tab memory and `sessionStorage`), so a reload keeps it, a new tab does not
+have it and closing the tab forgets it. It is sent only in the `Ahto-Write` header (the `/ws` auth
+frame for the socket) and is never shown, put in an address, `localStorage`, a log or the bug-report
+text. A token the gateway refuses is forgotten at once. The page does not repeat a refused write: enter
+the token, then repeat the change. The field is not offered on a public gateway.
 `function.Test` is read-only (it keeps nothing) but runs the module the caller sends, so on
 such a gateway it needs the token too; a public gateway refuses it either way.
 

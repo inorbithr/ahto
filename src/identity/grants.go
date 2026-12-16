@@ -17,7 +17,7 @@ import (
 
 // The grants the gateway reads, one bit each of a grant's role set in the membership log
 // (RFC 0014, atlas/rfc/0047). The one table is src/internal/grants; these are its bits as
-// the log's type. 5 to 15 are kept for ahto's later grants, 16 to 31 for a network's own
+// the log's type. 7 to 15 are kept for ahto's later grants, 16 to 31 for a network's own
 // method table.
 const (
 	RoleAdmin                    = p2p.RoleAdmin                    // network.admin: may call everything; the log keeps one live admin
@@ -26,6 +26,7 @@ const (
 	RoleSourceWrite  p2p.RoleSet = p2p.RoleSet(grants.SourceWrite)  // source.write: adding and syncing repositories, functions, feeds
 	RoleRunsDispatch p2p.RoleSet = p2p.RoleSet(grants.RunsDispatch) // runs.dispatch: starting an agent run, and reading its own runs
 	RoleNetworkRead  p2p.RoleSet = p2p.RoleSet(grants.NetworkRead)  // network.read: the listing calls of P2PService
+	RolePhoneLink    p2p.RoleSet = p2p.RoleSet(grants.PhoneLink)    // phone.link: the calls of PhoneLinkService
 )
 
 // grantBits is the role set the grant names name, or an InvalidArgument that lists the
@@ -120,6 +121,7 @@ var presets = []preset{
 	{"tasks", []string{"read", "tasks.write"}},
 	{"source", []string{"read", "source.write"}},
 	{"network", []string{"read", "network.read"}},
+	{"phone", []string{"read", "phone.link"}},
 }
 
 // AgentPresets names the presets, for help text and an error that lists the valid values.

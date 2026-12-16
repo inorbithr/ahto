@@ -7,7 +7,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
-	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,6 +18,7 @@ import (
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/internal/hidden"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/tick"
@@ -62,6 +63,10 @@ type Service struct {
 	WritesNeedToken func() bool
 	// KeepsRecord says whether the request record is stored on disk (protocol.Gateway.KeepsRecord).
 	KeepsRecord func() bool
+	// Features names the optional things this gateway has switched on in its settings
+	// ("identity", "p2p.phone"); GetInfo merges them into capabilities with the ones the
+	// binary registers (buildinfo.Capabilities). Nil means none.
+	Features func() []string
 	// Builds is the record of background builds and warm-ups, and SpillHits the spill cap
 	// hits since start and in the last hour (buildhealth.Log), for GetInfo. Nil leaves them out.
 	Builds    func() []*basev1.BuildHealth
@@ -123,7 +128,14 @@ func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev
 	if !s.Started.IsZero() {
 		out.StartedAt = s.Started.UTC().Format(time.RFC3339)
 	}
-	out.Commit, out.BuildTime = VCS()
+	out.Commit, out.BuildTime = buildinfo.VCS()
+	out.Channel, out.InstalledBy, out.BuildOrigin = buildinfo.Channel(s.Version), buildinfo.InstalledBy(s.Version), buildinfo.Origin()
+	out.Signer, out.ApiLevel, out.Capabilities = buildinfo.Signer(), buildinfo.APILevel, buildinfo.Capabilities()
+	if s.Features != nil {
+		out.Capabilities = append(out.Capabilities, s.Features()...)
+		slices.Sort(out.Capabilities)
+		out.Capabilities = slices.Compact(out.Capabilities)
+	}
 	if s.Surfaces != nil {
 		out.Surfaces = s.Surfaces()
 	}
@@ -268,20 +280,4 @@ func (s *Service) WatchStatus(_ *basev1.WatchStatusRequest, stream grpc.ServerSt
 		case <-tick.C:
 		}
 	}
-}
-
-// VCS is the commit and the commit time the binary was built from, empty when the build
-// carries none.
-func VCS() (commit, builtAt string) {
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, kv := range bi.Settings {
-			switch kv.Key {
-			case "vcs.revision":
-				commit = kv.Value
-			case "vcs.time":
-				builtAt = kv.Value
-			}
-		}
-	}
-	return commit, builtAt
 }

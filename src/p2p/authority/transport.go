@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/raft"
@@ -25,7 +26,13 @@ type Layer struct {
 	network string
 	log     *p2p.LogV2
 	boot    []peer.ID
+	gate    atomic.Pointer[func(peer.ID) bool]
 }
+
+// Gate makes allowed a second condition of voter: a voter the node no longer allows (a peer the
+// membership log revoked, whose connection is still open for its notice, RFC 0051) is refused
+// on every handler of the group. Pass the node's Allowed. Call it once, before the group runs.
+func (l *Layer) Gate(allowed func(peer.ID) bool) { l.gate.Store(&allowed) }
 
 // Listen opens the layer on h for the group whose log is log. boot is the voter set until
 // the log holds an epoch certificate, the same list Raft is bootstrapped with.
@@ -41,7 +48,12 @@ func Listen(h host.Host, network string, log *p2p.LogV2, boot ...peer.ID) (*Laye
 // certificate, read through the log's snapshot pointer, or a bootstrap voter before the
 // first. It is the one place that decides who may speak for the group, here and on the
 // lease protocol, and it allocates nothing.
-func (l *Layer) voter(id peer.ID) bool { return l.holds(l.log.Snapshot().Cert(), id) }
+func (l *Layer) voter(id peer.ID) bool {
+	if g := l.gate.Load(); g != nil && !(*g)(id) {
+		return false
+	}
+	return l.holds(l.log.Snapshot().Cert(), id)
+}
 
 // holds reports whether id is a voter under c.
 func (l *Layer) holds(c p2p.Cert, id peer.ID) bool { return named(c, l.boot, id) }

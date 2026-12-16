@@ -45,7 +45,7 @@ func MCPHeadersCommand() *ucli.Command {
 			"With --member it signs in with the agent credential instead, a device key admitted as a member\n" +
 			"(reads only), made the first time (the owner's sign-in invites it) and kept 0600 in the data folder.\n" +
 			"--grants says which rights that credential holds: member (the default, same as --member), tasks\n" +
-			"(read and tasks.write), source (read and source.write), network (read and network.read, the P2P listing calls) or a list of grant names; each has a key and a session of its own.\n" +
+			"(read and tasks.write), source (read and source.write), network (read and network.read, the P2P listing calls), phone (read and phone.link, the phone link calls) or a list of grant names; each has a key and a session of its own.\n" +
 			"It runs where the node's key and config are. For a gateway in a container, run it there:\n" +
 			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).",
 		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag},
@@ -170,6 +170,7 @@ type cachedSession struct {
 // knows it, else a new sign-in (sign: localSession or memberSession), kept for the next
 // call. "" means identity is off.
 func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache string, sign func(context.Context) (string, error)) (string, error) {
+	var replaced string // the id of the idle session a new sign-in replaces
 	if cache != "" {
 		b, _ := readIfAny(cache)
 		var c cachedSession
@@ -183,6 +184,7 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 				if !sessionIdle(resp.GetSession(), time.Now()) {
 					return c.Session, nil
 				}
+				replaced = resp.GetSession().GetId()
 			case codes.FailedPrecondition, codes.Unimplemented:
 				return "", nil // identity went off
 			case codes.Unavailable:
@@ -199,7 +201,23 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 	if err := writePrivate(cache, b); err != nil {
 		return "", fmt.Errorf("could not keep the session: %w", err)
 	}
+	endReplaced(ctx, cc, s, replaced)
 	return s, nil
+}
+
+// endReplaced ends the session a new sign-in replaced (its id, from GetSession), as the new
+// session of the same key, so sessions do not pile up per key. Only that session is ended;
+// a failure is logged and never fails the sign-in.
+func endReplaced(ctx context.Context, cc grpc.ClientConnInterface, session, id string) {
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
+	if _, err := identityv1.NewIdentityServiceClient(cc).RevokeSession(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, session), &identityv1.RevokeSessionRequest{Id: id}); err != nil {
+		log.Warn().Err(err).Msg("the session this sign-in replaced was not ended; it expires by itself")
+	}
 }
 
 // sessionIdle says whether the gateway reports s as past its idle limit: it needs a
@@ -218,6 +236,44 @@ func sessionIdle(s *identityv1.Session, now time.Time) bool {
 // admitted again, since that would undo the removal: the error says so. "" means identity
 // is off, or the gateway is not on this machine.
 func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
+	s, err := memberSessionOf(ctx, cfg, cc, addr, keyPath, g)
+	if err != nil || s == "" {
+		return s, err
+	}
+	// The agent reaches a gateway in a container through its published port, so the gateway
+	// sees no caller on its own machine. This node's own list of agent credentials, which the
+	// gateway reads, says this one is the node's own agent (identity.LocalAgents, study 0115).
+	if err := listLocalAgent(ctx, cfg, cc, addr, keyPath); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+// listLocalAgent puts the agent credential at keyPath on this node's own list, under the
+// name of its key file, so a credential it replaced is dropped. It is done by the process
+// that holds the node's key and files, after the owner's sign-in here succeeded; the gateway
+// has no call that adds to the list.
+func listLocalAgent(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string) error {
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return fmt.Errorf("the node's own agent list cannot be placed: %w", err)
+	}
+	owner, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || owner == "" {
+		return plain(fmt.Errorf("the agent credential is not on this node's own agent list: the node owner could not sign in here (%w)", cmp.Or(err, errNoSignIn(addr))))
+	}
+	k, _, err := p2p.LoadEd25519(keyPath, false)
+	if err != nil {
+		return fmt.Errorf("the agent credential is not on this node's own agent list: its key cannot be read: %w", err)
+	}
+	cred, err := p2p.KeyV2(k)
+	if err != nil {
+		return err
+	}
+	return identity.SetLocalAgent(ctx, cfg.P2P.LocalAgentsPath(n), filepath.Base(keyPath), cred)
+}
+
+func memberSessionOf(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
 	if !protocol.LoopbackAddr(addr) || keyPath == "" {
 		return "", nil
 	}

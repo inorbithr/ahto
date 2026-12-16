@@ -756,3 +756,61 @@ func TestLiveSessionIdle(t *testing.T) {
 		t.Fatal("an unavailable gateway must be an error")
 	}
 }
+
+// recordConn answers GetSession with an idle session (id "old") and counts the RevokeSession
+// calls, with the session each was made under.
+type recordConn struct {
+	grpc.ClientConnInterface
+	revokeErr error
+	revoked   []string // "<ended id> by <session>"
+}
+
+func (c *recordConn) Invoke(ctx context.Context, method string, args, reply any, _ ...grpc.CallOption) error {
+	switch {
+	case strings.HasSuffix(method, "/GetSession"):
+		proto.Merge(reply.(proto.Message), &identityv1.GetSessionResponse{Session: &identityv1.Session{Id: "old", NeedsReauth: true}})
+	case strings.HasSuffix(method, "/RevokeSession"):
+		md, _ := metadata.FromOutgoingContext(ctx)
+		c.revoked = append(c.revoked, args.(*identityv1.RevokeSessionRequest).GetId()+" by "+strings.Join(md.Get(protocol.SessionHeader), ","))
+		return c.revokeErr
+	}
+	return nil
+}
+
+// A sign-in that replaces an idle kept session ends that session, so sessions do not pile up
+// per key; a failed end does not fail the sign-in; a live kept session is not touched.
+func TestLiveSessionEndsTheSessionItReplaces(t *testing.T) {
+	addr := "127.0.0.1:8080"
+	kept, fresh := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	sign := func(context.Context) (string, error) { return fresh, nil }
+	for name, tc := range map[string]struct {
+		revokeErr error
+		want      []string
+	}{
+		"ends the replaced session":  {nil, []string{"old by " + fresh}},
+		"a failed end is no failure": {status.Error(codes.PermissionDenied, "no"), []string{"old by " + fresh}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cache := filepath.Join(t.TempDir(), "mcp-session")
+			if err := os.WriteFile(cache, []byte(`{"addr":"`+addr+`","session":"`+kept+`"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			conn := &recordConn{revokeErr: tc.revokeErr}
+			got, err := liveSession(t.Context(), conn, addr, cache, sign)
+			if err != nil || got != fresh {
+				t.Fatalf("liveSession = %q, %v; want the new session", got, err)
+			}
+			if strings.Join(conn.revoked, ";") != strings.Join(tc.want, ";") {
+				t.Fatalf("ended %v, want %v", conn.revoked, tc.want)
+			}
+			if b, _ := os.ReadFile(cache); !strings.Contains(string(b), fresh) {
+				t.Fatalf("the new session was not kept: %s", b)
+			}
+		})
+	}
+	// No kept session: nothing is known to end.
+	conn := &recordConn{}
+	if _, err := liveSession(t.Context(), conn, addr, filepath.Join(t.TempDir(), "none"), sign); err != nil || len(conn.revoked) != 0 {
+		t.Fatalf("no kept session: %v, ended %v", err, conn.revoked)
+	}
+}

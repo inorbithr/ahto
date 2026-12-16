@@ -62,6 +62,9 @@ type Ops struct {
 	Admit   func(context.Context, *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error)
 	Publish func(context.Context, *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error)
 	Finish  func(context.Context, *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error)
+	// Revoke signs the revoke entry of peer id into the network's log: what DeclineJoinRequest
+	// does to a waiting request, and what `ahto p2p revoke` does. It answers the entry's index.
+	Revoke func(ctx context.Context, network string, id peer.ID) (index int64, err error)
 	// Saved reads the saved settings again, for ListNetworks to list a network that is
 	// saved and not running. Unset, only the running networks are listed.
 	Saved func(context.Context) (Settings, error)
@@ -241,6 +244,9 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonInviteRevoked, "the invite was revoked; no peer is admitted under it", nil)
 		}
 	}
+	if found && p2pv1.DeviceKind(pend.Kind) == p2pv1.DeviceKind_DEVICE_KIND_PHONE {
+		req = withClientRole(req) // the log keeps no device kind: the role tells the dial loop it is a phone
+	}
 	res, err := s.ops.Admit(ctx, req)
 	if err != nil {
 		return nil, opError(err)
@@ -256,6 +262,21 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 		}
 	}
 	return res, nil
+}
+
+// withClientRole is req with the client role added to its roles (member too when it named
+// none, so the entry still reads as a member). req itself is not changed.
+func withClientRole(req *p2pv1.AdmitMemberRequest) *p2pv1.AdmitMemberRequest {
+	roles := req.GetRoles()
+	if slices.Contains(roles, RoleClient) {
+		return req
+	}
+	if len(roles) == 0 {
+		roles = []string{RoleMember}
+	}
+	out := proto.Clone(req).(*p2pv1.AdmitMemberRequest)
+	out.Roles = append(slices.Clone(roles), RoleClient)
+	return out
 }
 
 // RevokeInvite makes AdmitMember refuse an admit under an invite id (RFC 0051 section 7).
@@ -400,6 +421,8 @@ func (s *Server) ListNetworks(ctx context.Context, _ *p2pv1.ListNetworksRequest)
 			Members:      uint32(st.Members), //nolint:gosec // a member count fits
 			Connected:    uint32(st.Peers),   //nolint:gosec // a peer count fits
 			Shares:       ps,
+			IsMember:     st.Member,
+			HoldsCaKey:   st.HoldsCA,
 		})
 	}
 	return &p2pv1.ListNetworksResponse{Networks: s.appendStopped(ctx, out)}, nil
@@ -430,6 +453,7 @@ func (s *Server) appendStopped(ctx context.Context, out []*p2pv1.Network) []*p2p
 			PeerId:          peerID,
 			Mode:            saved.Mode,
 			RestartRequired: true,
+			HoldsCaKey:      holdsCA(saved, n),
 		})
 	}
 	return out
@@ -486,6 +510,8 @@ func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.G
 		Bootstrap:    boot,
 		LogEntries:   st.LogLen,
 		PrivateOnly:  st.PrivateOnly,
+		IsMember:     st.Member,
+		HoldsCaKey:   st.HoldsCA,
 	}, nil
 }
 

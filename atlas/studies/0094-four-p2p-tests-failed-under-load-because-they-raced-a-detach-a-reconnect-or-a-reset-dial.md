@@ -1,0 +1,54 @@
+---
+kind: study
+number: 94
+title: Four p2p tests failed under load because they raced a detach, a reconnect, a reset dial or a close
+status: built
+date: 2026-12-12
+public: true
+summary: "Under the race detector with two CPUs and four test binaries at once, TestPhoneStreamNoLeak, TestStrangerSoak and TestDHTFindsMembers failed on test races, not product faults; TestServerWatchPeers failed once and could not be reproduced alone."
+---
+
+# What was asked
+
+Main CI was red twice from `src/p2p` tests under load (PRD 0013, RFC 0052, ADR 0008). Run the whole
+package under load, list every test that fails even once, and decide for each whether the product
+or the test is wrong.
+
+# What was found
+
+Method (2026-12-12, Mac): the package built with `-race`, four binaries at once, GOMAXPROCS=2,
+`-test.count=8` each: 32 runs of the whole suite. Before the change:
+
+| Test | Before (of 32) | After (of 32) | Cause | Wrong side |
+| --- | --- | --- | --- | --- |
+| TestStrangerSoak | 7 | 0 | `dial tcp ...: connection reset by peer` from the dial itself: a full accept queue refuses a stranger before the node sees it | test |
+| TestPhoneStreamNoLeak | 3 (alone: 4 of 150) | 0 (alone: 0 of 150) | the test closes a stream and dials the next at once; the hub drops the closed stream on its own goroutine, so a slow detach leaves a third stream of the peer against `phoneMaxPerPeer` (2) and `Attach` refuses it (`ResourceExhausted`, stream reset) | test |
+| TestDHTFindsMembers, step "c drops b" | 1 | 0 | after `ClosePeer(b)` the test polls once for "not connected"; B redials C in the gap and the state is never seen | test |
+| TestServerWatchPeers | 1 | 0 | "b leaves" not seen within 10 s; 0 of 90 runs of this test alone under the same load | not determined |
+| TestDHTFindsMembers, step "c reaches b through the dht after a stale address" | 0 (not reached in the failing run) | 2 | `connect` to B fails at once with only the stale address; the test fails on the first attempt by design | not determined |
+
+The last row was hidden by the earlier failing step; the 2 of 32 failures are not changed here (the
+test requires the first attempt to succeed, which is the property RFC 0052 relies on for a moved
+phone link, so a retry would weaken it without knowing whether the DHT lookup or the test is at
+fault).
+
+The phone stream refusal is the per-peer cap working as designed (RFC 0052, make before break:
+two streams at most). The hub releases a stream when its handler returns; nothing is held after.
+
+# Decision
+
+Fix the tests, leave the product. `TestPhoneStreamNoLeak` waits, with `testwait.Eventually` and the
+hub's `Phones()` list, for the closed stream to detach before the next dial. `openStranger` counts
+a reset or refused dial as a refusal (the outcome the test measures) instead of failing.
+`TestDHTFindsMembers` repeats the cut inside its `Eventually`, as the later step of the same test
+already does. `TestServerWatchPeers` is not changed: a guess would be a sleep.
+
+# What was built
+
+Test changes in `src/p2p/phonestream_test.go`, `keyed_test.go` and `dht_test.go`; failure counts
+after the change are in the pull request.
+
+# What stays unproven
+
+The `TestServerWatchPeers` failure. It needs the whole suite running beside it, so a leftover from
+another test is likely; no log line from the one failure says more.
