@@ -1362,6 +1362,22 @@ alike to an enrolled one).
 - Cost of the change on the success path: two integer compares (`p2p.KnownSigLen`), 0 added
   allocations; `BenchmarkVerifyKey` is 19 allocs/op and 1216 B/op on main and on the branch.
 
+### Timing gap closed (2026-12-16, issue #1624)
+
+Decided: close it. When the credential lookup misses (unknown or revoked key), `verify` runs the
+same signature check against a dummy public key of the claimed type (ed25519, P-256 or ML-DSA-65,
+chosen from the credential id's type tag and the signature length), made once on first use
+(`src/identity/dummykey.go`). Both failure paths now cost one `p2p.VerifyDomain`. The answer is
+unchanged; the dummy never signs anything and is never enrolled. The signature check that runs for
+a miss cannot succeed, and `!ok` is still part of the refusal condition.
+
+Success path: the dummy is touched only on a miss. `BenchmarkVerifyKey` on main and on the change:
+about 28 microseconds, 1216 B/op, 19 allocs/op, both (5 runs each, one machine).
+`TestSignInUnknownKeyStillVerifies` counts verify calls (one for an unknown key against a key that
+is not the caller's, one for a wrong signature against the enrolled key) instead of timing them.
+Not measured: the residual timing difference of the hash and key parse between key types, and the
+lookup itself (a map read). Neither depends on a signature.
+
 ## 2026-12-12: a device key is added by approval on the gateway's own page (C6, Proposed)
 
 Status: Proposed, 2026-12-12. Design only: no code, no proto change, no log change. Backend in

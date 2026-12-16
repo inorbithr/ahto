@@ -105,6 +105,24 @@ func (p Phone) AttestMode() string {
 	return p.Attest
 }
 
+// Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
+// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
+// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
+// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+func (s Settings) Capabilities() []string {
+	if !s.Enabled || !s.Phone.Enabled {
+		return nil
+	}
+	out := []string{"p2p.phone"}
+	if s.Phone.Agents {
+		out = append(out, "p2p.phone.agents")
+	}
+	if s.Phone.Terminals {
+		out = append(out, "p2p.phone.terminals")
+	}
+	return out
+}
+
 // NAT says how a node gets through NAT.
 type NAT struct {
 	// PortMap asks the router for a port with UPnP or NAT-PMP. Default on.
@@ -486,6 +504,12 @@ func (s Settings) AuthorityDir(n Network) string {
 		f = n.ID + ".authority"
 	}
 	return s.file(f)
+}
+
+// LocalAgentsPath is the file of this node's own agent credentials (identity.LocalAgents),
+// in AuthorityDir. It is a file of this node, not an entry of the membership log.
+func (s Settings) LocalAgentsPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "local-agents")
 }
 
 // GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the

@@ -6,9 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/identity"
 )
@@ -63,14 +65,16 @@ func TestMCPProxyForwards(t *testing.T) {
 		t.Errorf("header makes %d, session ids %v", calls.Load(), sessions)
 	}
 
-	// A gateway that is gone: a request gets an error reply, a notification none.
+	// A gateway that is gone: initialize is answered by the proxy, a request gets an error reply
+	// after its wait, a notification none.
 	srv.Close()
 	out.Reset()
 	dead, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	dead.wait = 300 * time.Millisecond
 	if err := dead.serve(t.Context(), strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out.String(), `"error"`); n != 2 || !strings.Contains(out.String(), `"id":1`) {
+	if n := strings.Count(out.String(), `"error"`); n != 1 || !strings.Contains(out.String(), `"id":2`) || !strings.Contains(out.String(), `"listChanged":true`) {
 		t.Errorf("error replies:\n%s", out.String())
 	}
 	if _, err := newMCPProxy("ftp://x", nil); err == nil {
@@ -209,5 +213,81 @@ func TestMCPProxyKeepsTheToolsQuery(t *testing.T) {
 	}
 	if raw != "tools=core+task" {
 		t.Errorf("the gateway got the query %q", raw)
+	}
+}
+
+// refusingGateway answers a call with the unauthenticated tool result (HTTP 200, isError)
+// for every session but those in ok, and counts the calls.
+func refusingGateway(t *testing.T, ok ...string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if !slices.Contains(ok, r.Header.Get("Ahto-Session")) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"isError":true,"content":[{"type":"text","text":"{\"status\":401,\"code\":\"unauthenticated\",\"message\":\"sign in first\"}"}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"ok":true}}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &calls
+}
+
+const proxyCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"source_list_repositories"}}` + "\n"
+
+// A session the gateway no longer knows is refused with a 200 tool result; the proxy fetches
+// fresh headers and repeats the call once, so a long-lived proxy signs in again.
+func TestMCPProxySignsInAgainOnUnauthenticatedResult(t *testing.T) {
+	srv, calls := refusingGateway(t, "new")
+	var makes atomic.Int32
+	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) {
+		if makes.Add(1) == 1 {
+			return map[string]string{"Ahto-Session": "old"}, nil
+		}
+		return map[string]string{"Ahto-Session": "new"}, nil
+	})
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(proxyCall), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"jsonrpc":"2.0","id":2,"result":{"ok":true}}` + "\n"; out.String() != want {
+		t.Errorf("output %q, want %q", out.String(), want)
+	}
+	if calls.Load() != 2 || makes.Load() != 2 {
+		t.Errorf("gateway calls %d, header makes %d; want 2 and 2", calls.Load(), makes.Load())
+	}
+}
+
+// A new session that is refused too, or fresh headers that carry the same session, end
+// after at most one repeat with the gateway's own answer: no loop.
+func TestMCPProxyUnauthenticatedResultRetriesOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		second    string
+		wantCalls int32
+	}{
+		"new session refused too": {"new", 2},
+		"same session":            {"old", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, calls := refusingGateway(t)
+			var makes atomic.Int32
+			p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) {
+				if makes.Add(1) == 1 {
+					return map[string]string{"Ahto-Session": "old"}, nil
+				}
+				return map[string]string{"Ahto-Session": tc.second}, nil
+			})
+			var out bytes.Buffer
+			if err := p.serve(t.Context(), strings.NewReader(proxyCall), &out); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "sign in first") || strings.Count(out.String(), "\n") != 1 {
+				t.Errorf("output %q, want the one refusal", out.String())
+			}
+			if calls.Load() != tc.wantCalls || makes.Load() != 2 {
+				t.Errorf("gateway calls %d (want %d), header makes %d (want 2)", calls.Load(), tc.wantCalls, makes.Load())
+			}
+		})
 	}
 }

@@ -83,6 +83,8 @@ type Node struct {
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 
+	skipped map[peer.ID]struct{} // client members the dial loop logged as skipped; same owner as tried
+
 	dialOK func(ma.Multiaddr) bool // an address this node may dial (dialableFor)
 
 	rstats  *relayStats

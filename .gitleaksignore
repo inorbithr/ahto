@@ -8,3 +8,5 @@ src/p2p/phonelink_test.go:generic-api-key:1087
 
 # An invented test token in the write-token tests (issue 1488), replaced by a plainly fake one in the next commit; not a secret.
 23acd93139491de9cb6ed1c1c32a7051a30363ea:ui/app/test/write-token.test.ts:generic-api-key:17
+# RFC 0059 text: the HMAC formula for the subject hash, F2 = HMAC-SHA-256(subjectKey, label || network id || ...); a domain label, not a secret.
+5f1e22d829e47dd7d8b702099eeb59e6fe0e7e88:atlas/rfc/0059-sign-in-with-google-or-github-and-removing-a-person-in-one-second.md:generic-api-key:388

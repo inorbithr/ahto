@@ -216,3 +216,17 @@ func BenchmarkGetInfo(b *testing.B) {
 		}
 	}
 }
+
+// Capabilities are the binary's plus what the settings switch on, sorted, with no duplicate.
+func TestGetInfoFeaturesJoinCapabilities(t *testing.T) {
+	s := &Service{Version: "dev", Features: func() []string { return []string{"p2p.phone", "identity", "version-fields"} }}
+	info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(buildinfo.Capabilities(), "identity", "p2p.phone")
+	slices.Sort(want)
+	if got := info.GetCapabilities(); !slices.Equal(got, slices.Compact(want)) || info.GetApiLevel() != buildinfo.APILevel {
+		t.Errorf("capabilities %v level %d, want %v", got, info.GetApiLevel(), want)
+	}
+}
