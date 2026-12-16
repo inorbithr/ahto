@@ -89,6 +89,10 @@ type Service struct {
 	// A nil Shares shares nothing, so a remote member reads no repository.
 	Shares  *p2p.Shares
 	Network string
+	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
+	// and never in the membership log, which every node of the network replays. A credential on
+	// it reads as a caller on this machine does (Authorize), on this node only. Nil: none.
+	LocalAgents *LocalAgents
 	// TaskRepo is the repository id of a task, "" for none, false when there is no such task
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).
@@ -395,10 +399,21 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.Unauthenticated, ReasonBadSignatureEncoding, "the signature is not in a form this node accepts", nil)
 	}
 	g, ok := s.log.Snapshot().Credential(key)
-	if !ok || !p2p.VerifyDomain(key, SignContext, signBody(fp, nonce, origin, s.Self), proof.GetSignature()) {
+	vk := key
+	if !ok { // verify against a dummy key so an unknown credential costs one verify too
+		vk = dummyKey(firstByte(key), len(proof.GetSignature()))
+	}
+	if !verifyDomain(vk, SignContext, signBody(fp, nonce, origin, s.Self), proof.GetSignature()) || !ok {
 		return p2p.Grant{}, nil, protocol.ReasonStatus(codes.Unauthenticated, ReasonCredentialOrSignature, "the signature does not sign this challenge with a live credential", nil)
 	}
 	return g, key, nil
+}
+
+func firstByte(b []byte) byte {
+	if len(b) == 0 {
+		return 0
+	}
+	return b[0]
 }
 
 // challenged checks that nonce is a live challenge of this node for the caller's origin and

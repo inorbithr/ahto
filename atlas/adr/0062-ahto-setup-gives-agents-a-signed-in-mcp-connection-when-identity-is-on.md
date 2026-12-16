@@ -358,3 +358,20 @@ on it takes the same stdio proxy entry as Cursor through `registerProxy`, `write
 Not verified live: the app has not been opened here, so the file path is from the docs, not from
 a first run; with identity off the plain entry (`serverUrl` and `headers`) is written from the
 docs' remote format and its `headers` key is unconfirmed.
+
+## 2026-12-16: the node's own agent list (issue 1719, study 0115)
+
+Since #1701 a member reads only what the share list shares unless the caller is on the
+node's own socket. The agent credential of this ADR reaches a containerized gateway through
+its published port, so it is no local caller and `source_list_repositories` was refused.
+`ahto mcp-headers` now records the credential it makes a session for in the node's own
+agent list (`local-agents` in the authority folder, `identity.LocalAgents`), after the
+owner's sign-in on this machine; a credential found in the log and on that list reads as a
+local caller does, reads only, on this node only. The list is not in the membership log,
+which every node replays; another node that does not list the credential keeps the share
+list rule. A credential the key file's name replaces is dropped from the list.
+`ahto setup --helper-prefix "docker exec <c>"` now writes `docker exec -u ahto <c> ahto
+mcp-headers ...` (and the same for the stdio proxy) when the prefix names no user, since an
+exec runs as the image's default user, which may not be the gateway's; ahto (uid 10001) owns
+the authority folder, and its mode stays owner-only. An entry written earlier without `-u` is
+kept as another command (checkHelper).

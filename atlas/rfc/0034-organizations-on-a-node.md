@@ -428,3 +428,8 @@ to the list. The network is the one with `authority.member`, as for dispatch.
 Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from the same
 `Shares` the P2PService reports), `sharedRead` and `nodeReads` in `src/identity/authorize.go`,
 and `TestMemberReadFollowsShares`.
+
+Amendment 2026-12-16 (issue 1719): a credential on the node's own agent list
+(`identity.LocalAgents`, a file of this node, not an entry of the membership log) is not held
+to the share list for reads, as a caller on this machine is not. Other members keep the rule,
+and so does the same credential on another node. See study 0115.
