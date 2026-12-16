@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -22,6 +24,9 @@ type Problem struct {
 	Message string `json:"message"`
 	// Details are the backend's error details, each as protobuf JSON with the field names of the .proto file.
 	Details []json.RawMessage `json:"details,omitempty"`
+	// RetryAfter is how long the backend asks the caller to wait (a google.rpc.RetryInfo
+	// detail), 0 when it asks nothing. Only an answer that says the work goes on carries it.
+	RetryAfter time.Duration `json:"-"`
 }
 
 // invalid marks an error as the caller's: bad JSON, an unknown field, a bad path value.
@@ -37,6 +42,10 @@ func FromError(err error) Problem {
 	}
 	p := Problem{Status: httpStatus(st.Code()), Code: transcode.Snake(st.Code().String()), Message: st.Message()}
 	for _, d := range st.Proto().GetDetails() {
+		var ri errdetails.RetryInfo
+		if d.MessageIs(&ri) && d.UnmarshalTo(&ri) == nil {
+			p.RetryAfter = ri.GetRetryDelay().AsDuration()
+		}
 		raw, err := transcode.MarshalOptions(true).Marshal(d)
 		if err != nil {
 			// The detail's type is not compiled in: say which type it was.

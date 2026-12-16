@@ -80,7 +80,7 @@ func warnTmpfs(dir string) {
 }
 
 // spillCap is the max_temp_directory_size of an engine that spills into dir: every engine
-// that gets a temp_directory gets its cap here (lake.limits.spill_max, else the lesser of 4GB
+// that gets a temp_directory gets its cap here (lake.limits.spill_max, else the lesser of 32GB
 // and a quarter of the disk's free space). A spill past it is an Out of Memory error, which
 // exportSorted answers by cutting the range in two (atlas/adr/0067).
 func spillCap(lim lake.Limits, dir string) string {

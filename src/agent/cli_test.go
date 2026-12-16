@@ -57,7 +57,7 @@ func TestClaudeParser(t *testing.T) {
 	if r := evs[3].Tool; r.Output != "denied" || !r.IsError {
 		t.Errorf("error result %+v", r)
 	}
-	if u := evs[4].Usage; *u != (Usage{InputTokens: 15, OutputTokens: 3, CachedTokens: 7, CostUSD: 0.01, Turns: 2}) {
+	if u := evs[4].Usage; *u != (Usage{InputTokens: 15, OutputTokens: 3, CachedTokens: 7, CostUSD: 0.01, Turns: 2, Final: true, CostKnown: true}) {
 		t.Errorf("usage %+v", u)
 	}
 	if text, err := p.result(); text != "Two files." || err != nil {
@@ -106,7 +106,7 @@ func TestCodexParser(t *testing.T) {
 	if !evs[4].Tool.IsError {
 		t.Error("a failed command is not an error")
 	}
-	if u := evs[6].Usage; *u != (Usage{InputTokens: 100, CachedTokens: 40, OutputTokens: 9, Turns: 1}) {
+	if u := evs[6].Usage; *u != (Usage{InputTokens: 100, CachedTokens: 40, OutputTokens: 9, Turns: 1, Final: true}) {
 		t.Errorf("usage %+v", u)
 	}
 	if text, err := p.result(); text != "One file." || err != nil {

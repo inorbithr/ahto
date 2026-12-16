@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct). Public rerun on main (2026-12-03, golang/go and tokio, three arms): files, git and ahto 48 of 48, files and git and ahto alone 47 of 48; ahto alone 14% cheaper a run (0.0185 USD against 0.0214) and 1.7 s slower (8.5 s against 6.7). Rerun with path reads (#643): all three arms 48 of 48; ahto alone 13% cheaper (0.0186 USD against 0.0214) and 1.36 s slower (7.21 s against 5.85), with 12 refused calls against 19 and no refused file read."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were ledgerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct). Public rerun on main (2026-12-03, golang/go and tokio, three arms): files, git and ahto 48 of 48, files and git and ahto alone 47 of 48; ahto alone 14% cheaper a run (0.0185 USD against 0.0214) and 1.7 s slower (8.5 s against 6.7). Rerun with path reads (#643): all three arms 48 of 48; ahto alone 13% cheaper (0.0186 USD against 0.0214) and 1.36 s slower (7.21 s against 5.85), with 12 refused calls against 19 and no refused file read."
 ---
 
 ## The question
@@ -26,7 +26,7 @@ questions, where Grep and Read are already good.
   holds the three task repositories. The MCP endpoint is `/mcp`; every rpc is a tool, 53
   tools before this study, 54 after (`source_get_schema`).
 - Eight tasks on three small public Go repositories (golang/example, unpackdev/solgo,
-  peerdns/peerd), each with regexes the answer must match:
+  examplecorp/ledgerd), each with regexes the answer must match:
   T1 a function's definition and callers, T2 the most changed file in the last 20 commits,
   T3 the top author of a directory, T4 the exported methods of a type, T5 the commit that
   first added a file, T6 file and line counts of a package, T7 call sites of a constructor,
@@ -194,7 +194,7 @@ and `go test -race -count=5 -run TestP2P ./cli/` passes.
   be faster and cheaper than one with files and git, and the measure must live in the repo.
 - The eight questions are now the `lookup` family of the History bench (RFC 0031),
   `src/bench/history/lookup.go` and `lookup.json`. Two tasks per kind, sixteen in all, on
-  peerdns/peerd, unpackdev/solgo and golang/example (eight, five and three). Each task is pinned
+  examplecorp/ledgerd, unpackdev/solgo and golang/example (eight, five and three). Each task is pinned
   to a commit, and its truth comes from plain git at that commit (`bench history check`).
   `TestLookupTruth` and `TestLookupGrade` check the truth and the grading on a small repo.
 - Run: `bench history run -only lookup -arms files_git,ahto_only -seeds 3 -model sonnet`,
@@ -274,7 +274,7 @@ Where ahto alone spent its turns, by kind:
   run than files and git, and right 48 of 48 times.
 - It still loses on time for call sites (7.4 s against 5.1 s), where one run of six first
   listed the repositories, and on time for definition (5.8 s against 5.3 s).
-- Files and git missed peerd's `NewLedger` call count twice (8 for 9).
+- Files and git missed ledgerd's `NewLedger` call count twice (8 for 9).
 - The wall times of the two runs differ by machine load, so compare arms within a table.
 
 ## Ahto alone after the write gate (2026-12-01)
@@ -354,7 +354,7 @@ Where ahto alone spent its turns, by kind:
 - Files and git was measured in the before run, about half an hour earlier. The after run's
   time to first token was 0.2 s higher (1.36 s against 1.14 s), so the 7% is a lower bound.
 - The misses: ahto alone read solgo's `go.mod` requires as 22 twice (lookup-solgo-05). Files
-  and git counted 8 for 9 on peerd's `NewLedger` twice.
+  and git counted 8 for 9 on ledgerd's `NewLedger` twice.
 - Model spend for this measurement, probes included: about 3.9 USD.
 
 ### The go.mod miss, and its fix (2026-12-01)
@@ -406,10 +406,10 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
 - `requires` is now ahto's fastest kind (5.0 s, two turns): the `manifest` field above holds.
   `call sites` is its slowest (8.1 s); one seed in three took a third turn.
 - The misses:
-  - ahto alone, lookup-peerd-08, 3 of 3: answered 47 direct requires for peerd's `go.mod`;
+  - ahto alone, lookup-ledgerd-08, 3 of 3: answered 47 direct requires for ledgerd's `go.mod`;
     the grader counts 49. Cause below.
-  - files and git, lookup-peerd-07, twice: answered 8 callers (the 2026-12-01 miss again);
-    lookup-peerd-03 once, a wrong name.
+  - files and git, lookup-ledgerd-07, twice: answered 8 callers (the 2026-12-01 miss again);
+    lookup-ledgerd-03 once, a wrong name.
 - The 4 refused calls, each in a run that still answered right:
   - lookup-example-03, all three seeds: `function_call` `language_breakdown` got a
     `commit_oid` without a `repository` and was refused ("needs the repository it is a
@@ -471,7 +471,7 @@ time 4 min 27 s, model spend 3.06 USD.
 
 ### Requires replaced by a local folder (2026-12-03)
 
-- Cause of the peerd-08 miss: peerd's `go.mod` replaces three of its requires with local
+- Cause of the ledgerd-08 miss: ledgerd's `go.mod` replaces three of its requires with local
   folders (`replace x => ../path`, no version): go-verkle, hypersync-client-go and solgo.
   `deps` dropped a require once a replace pointed it at a folder, because a folder has no
   version to match advisories against. So `manifest` said 47 direct, and the model reported
@@ -481,11 +481,11 @@ time 4 min 27 s, model spend 3.06 USD.
   `Local`, and counted. It is never matched against advisories (`query` skips it) and never
   watched for updates (`depwatch` skips it), as before. `deps` prints it with `~` for its
   version.
-- peerd's `go.mod`, before and after: direct 47 → 49, indirect 175 → 176, total 222 → 225.
+- ledgerd's `go.mod`, before and after: direct 47 → 49, indirect 175 → 176, total 222 → 225.
   Tests: `src/deps`, `src/depwatch` (`TestTargetOf`: a local folder is not a target),
   `src/query` and `src/source` (`TestSecurityRoutes`: a replaced folder counts but adds no
   finding).
-- Not measured live yet: peerd-08 reruns once the fix is merged and the gateway rebuilt.
+- Not measured live yet: ledgerd-08 reruns once the fix is merged and the gateway rebuilt.
 
 ### A vendored copy hid a file from the parser (2026-12-03)
 
@@ -3134,3 +3134,5 @@ is not decided; the plan costs both.
   and grades the patch with `gradeFix`; without it the with-ahto arm in the microVM cannot be
   scripted (filed as a new issue with this PR).
 - The leak guard of finding 3 as a bench setting, not a manual step.
+
+- 2026-12-11: the example repository's name was replaced by a neutral one; measured numbers unchanged.

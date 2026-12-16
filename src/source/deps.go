@@ -52,30 +52,38 @@ func (x *Deps) now() time.Time {
 type named struct{ key, name string }
 
 // repos are the repositories a request names, or every one with a snapshot when it names
-// none, by name.
-func (x *Deps) repos(ctx context.Context, names []string) ([]named, error) {
+// none, by name; with none named, cold is the names of those whose head is still loading
+// after a start (state.liveRepos), which are not read.
+func (x *Deps) repos(ctx context.Context, names []string) (out []named, cold []string, err error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer release()
-	var out []named
 	if len(names) == 0 {
-		for _, row := range st.live {
-			if _, ok := st.repos[row.RepoID]; ok {
-				out = append(out, named{row.RepoID, row.DisplayName})
+		live, isCold := st.liveRepos()
+		have := map[string]bool{}
+		for _, r := range live {
+			out = append(out, named{r.Row.RepoID, r.Row.DisplayName})
+			have[r.Row.RepoID] = true
+		}
+		if isCold {
+			for _, row := range st.live {
+				if _, ok := st.repos[row.RepoID]; ok && !have[row.RepoID] {
+					cold = append(cold, row.DisplayName)
+				}
 			}
 		}
-		return out, nil
+		return out, cold, nil
 	}
 	for _, n := range names {
 		r, err := st.repo(n)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, named{r.Row.RepoID, r.Row.DisplayName})
 	}
-	return out, nil
+	return out, nil, nil
 }
 
 // target is the target of the repository key at rev (the default branch head when
@@ -111,7 +119,7 @@ func (x *Deps) ListOutdated(ctx context.Context, req *depsv1.ListOutdatedRequest
 	if req.GetRepo() != "" {
 		names = []string{req.GetRepo()}
 	}
-	repos, err := x.repos(ctx, names)
+	repos, cold, err := x.repos(ctx, names)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +147,9 @@ func (x *Deps) ListOutdated(ctx context.Context, req *depsv1.ListOutdatedRequest
 		}
 		out.Repos = append(out.Repos, repoPlan(t, depwatch.Plan(t, ix, now), skipped, req.GetPending()))
 	}
+	for _, n := range cold { // still loading after a start: listed as skipped, not read
+		out.Repos = append(out.Repos, &depsv1.RepoPlan{Repo: n, Skipped: []string{status.Convert(stillReading("the head of " + n)).Message()}})
+	}
 	return out, nil
 }
 
@@ -148,16 +159,21 @@ func (x *Deps) SyncVersions(ctx context.Context, req *depsv1.SyncVersionsRequest
 	if x.s.public.Load() {
 		return nil, status.Error(codes.PermissionDenied, "a sync writes the lake, which public mode does not allow")
 	}
-	repos, err := x.repos(ctx, req.GetRepos())
+	repos, cold, err := x.repos(ctx, req.GetRepos())
 	if err != nil {
 		return nil, err
+	}
+	if len(cold) > 0 {
+		// A sync writes the lake from every repository's targets: with some still loading it
+		// would write from part of them, so it waits (nothing is read or written).
+		return nil, stillReading("the repositories")
 	}
 	o := depwatch.Options{Readers: x.Readers, Now: x.Now}
 	var skipped []string
 	for _, n := range repos {
 		t, _, err := x.target(ctx, n.key, "")
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || isStillReading(err) {
 				return nil, err
 			}
 			skipped = append(skipped, n.name+": "+status.Convert(err).Message())

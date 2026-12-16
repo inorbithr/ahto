@@ -206,6 +206,7 @@ service SourceService {
   // Streams the state of the lake: first the current one, then one message each time a
   // crawl publishes. A page that receives one resolves its refs again.
   rpc WatchSnapshots(WatchSnapshotsRequest) returns (stream WatchSnapshotsResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/snapshots/watch"};
   }
@@ -321,6 +322,7 @@ service SourceService {
   // step, at most about ten times a second. Over REST it is a server-sent event stream.
   // It is declared before GetSyncJob so that its route wins over sync-jobs/{id}.
   rpc WatchSyncJobs(WatchSyncJobsRequest) returns (stream WatchSyncJobsResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/sync-jobs/watch"};
   }

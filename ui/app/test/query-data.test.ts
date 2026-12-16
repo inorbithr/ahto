@@ -1,7 +1,7 @@
 // The SQL designer's model in src/query-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY, STARTERS, explain, fits, joinsFor, maskRows, outputNames, parseSql, schemaOf, settle, toSql, withFilter, withGroup, withPick, withSort, withTable, withoutTable, type Design } from "../src/query-data.ts";
+import { EMPTY, STARTERS, explain, fits, joinsFor, maskRows, outputNames, parseSql, readTyped, schemaOf, settle, toSql, withFilter, withGroup, withPick, withSort, withTable, withoutTable, type Design } from "../src/query-data.ts";
 
 // A few of the lake's tables as [table, column, type]; asJson gives them GetSchema's shape.
 const rows = [
@@ -301,4 +301,14 @@ test("settle: a grouped or DISTINCT answer sorts only by what it shows", () => {
   const shown = withPick(s, star, { table: "commits", column: "message" })!;
   assert.deepEqual(settle({ ...shown, distinct: true }).dropped, ["author_ts"]);
   assert.deepEqual(settle({ ...star, distinct: true }).dropped, []);
+});
+
+test("readTyped: a parsable text gives its design, an unparsable one keeps the old design and says by hand, an empty one says nothing", () => {
+  const prev = STARTERS[0].design;
+  const ok = readTyped("select author_name from commits limit 5", s, prev);
+  assert.equal(ok.hand, false);
+  assert.deepEqual(ok.design, parseSql("select author_name from commits limit 5", s));
+  const odd = readTyped("select author_name from commits group by 1 having count(*) > 1", s, prev);
+  assert.deepEqual(odd, { design: prev, hand: true });
+  assert.deepEqual(readTyped("  ", s, prev), { design: prev, hand: false });
 });

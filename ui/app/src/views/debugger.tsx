@@ -8,7 +8,7 @@
 // refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Lock, Search, ShieldCheck, X } from "lucide-react";
+import { Lock, Search, ShieldCheck, X } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
@@ -70,6 +70,9 @@ import {
   type RecordStep,
   probeOpen,
   probeOrder,
+  probesMatching,
+  hitText,
+  hitsMatching,
   probeStateText,
   probeVars,
   probePageAt,
@@ -94,11 +97,12 @@ import {
   runMs,
   runOpen,
   runStateText,
+  RUN_VIEWS,
   runSteps,
+  costText,
   runUsage,
   seqGaps,
   toolParts,
-  usdText,
   type AgentRun,
   type RunEvent,
   type Probe,
@@ -152,15 +156,17 @@ import { bytesText, num, plural, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
+import { ariaRowCount, ariaRowIndex, useRowList } from "../row-window.ts";
 import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
+import { Back, CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
+import { FilterBox, Gap, useTyped } from "../row-list.tsx";
 import { useRepos } from "./code.tsx";
 import { Code, COPY_SMALL, Preview, RunHere, Snippet } from "../off.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
 import { TapTab, TurnView } from "./agent-tap.tsx";
-import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
+import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./shell.tsx";
 
 /** The RPC whose refusal (GetInfo's denied_rpcs) means the whole debug service is off. */
 const PAGE = 50;
@@ -209,8 +215,8 @@ export function DebuggerPage({ rest }: { rest: string }) {
 }
 
 /** What a read gave: the failure card, "Loading…", or the data drawn by `children`. */
-function Loaded<T>({ r, children }: { r: { data: T | null; error: string | null; reload: () => void }; children: (d: T) => ReactNode }) {
-  if (r.error && !r.data) return <Failed error={r.error} retry={r.reload} />;
+function Loaded<T>({ r, children }: { r: { data: T | null; error: string | null; detail?: string; reload: () => void }; children: (d: T) => ReactNode }) {
+  if (r.error && !r.data) return <Failed error={r.error} detail={r.detail} retry={r.reload} />;
   if (!r.data) return <Note>Loading…</Note>;
   return <>{children(r.data)}</>;
 }
@@ -354,10 +360,21 @@ const PreviewLogs = () => (
 );
 
 /** A failed read, as a card that says what went wrong and what to do (readFailure), with the gateway's text
- *  under Details. A gateway with no debug service has nothing to try again. Runs read their failures with
+ *  under Details when the page may show it (a failure a person can act on); the text a hook hides arrives as `detail`
+ *  and only picks the title, never shown. A gateway with no debug service has nothing to try again. Runs read their failures with
  *  runFailure: they come from another service. */
-function Failed({ error, retry, read = readFailure }: { error: string; retry: () => void; read?: (error: string) => { title: string; text: string; detail: string } }) {
-  const f = read(error);
+function Failed({
+  error,
+  detail,
+  retry,
+  read = readFailure,
+}: {
+  error: string;
+  detail?: string;
+  retry: () => void;
+  read?: (error: string, detail?: string) => { title: string; text: string; detail: string };
+}) {
+  const f = read(error, detail);
   const none = unserved(error);
   return <ErrorCard title={f.title} text={f.text} detail={none ? undefined : f.detail} action={none ? undefined : "Try again"} onAction={retry} />;
 }
@@ -445,7 +462,7 @@ function Lists() {
         <>
           <DebugSide d={t.data} current={service} href={swap("service")} rows={targetRows(ts, Date.now())} all />
           {t.error && !t.data ? (
-            <Failed error={t.error} retry={t.reload} />
+            <Failed error={t.error} detail={t.detail} retry={t.reload} />
           ) : tab === "traces" ? (
             <Traces targets={ts} params={params} set={set} />
           ) : tab === "logs" ? (
@@ -767,6 +784,7 @@ function Recent({ now }: { now: number }) {
   const e = useLoad((s) => findTraces({ errors_only: true, page_size: 6 }, s), "debug:recent:errors", EVERY);
   const events = useMemo(() => recentOf(c.data?.crashes ?? [], e.data?.traces ?? []), [c.data, e.data]);
   const error = (!c.data && c.error) || (!e.data && e.error);
+  const detail = (!c.data && c.error ? c.detail : "") || (!e.data && e.error ? e.detail : "");
   return (
     <section className={cn(CARD, "min-w-0")} aria-label="Recent">
       <div className="px-4 pt-3.5 pb-2.5">
@@ -787,7 +805,7 @@ function Recent({ now }: { now: number }) {
       </div>
       {error ? (
         <div className="px-4 pb-4">
-          <Failed error={error} retry={() => (c.reload(), e.reload())} />
+          <Failed error={error} detail={detail} retry={() => (c.reload(), e.reload())} />
         </div>
       ) : !c.data || !e.data ? (
         <p className="text-muted-foreground border-t px-4 py-3 text-[13px]">Loading…</p>
@@ -1087,7 +1105,7 @@ function Traces(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -1159,7 +1177,7 @@ function Logs(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -1245,12 +1263,17 @@ function Probes(p: ListProps) {
     (x) => x.id,
   );
   const open = p.params.get("probe") ?? "";
-  const rows = probeOrder(m.rows);
+  const all = useMemo(() => probeOrder(m.rows), [m.rows]);
+  // The box filters all the probes the list holds, before they are windowed. The browser's find in page sees only the
+  // drawn rows; this is the way to search every one.
+  const { typed, applied, set: setTyped } = useTyped();
+  const rows = useMemo(() => probesMatching(all, applied), [all, applied]);
   const L = PROBE_LIMITS;
   return (
     <>
       <Filters {...p}>
         <Seg label="Which probes" value={state} options={PROBE_VIEWS} onChange={(v) => p.set({ state: v || null, probe: null })} />
+        <FilterBox value={typed} set={setTyped} label="Filter probes" placeholder="Filter probes by file, service, state or message" count={applied.trim() ? `${rows.length} of ${all.length}` : ""} />
       </Filters>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
         A probe records a line&apos;s values the first {L.hits} times it runs in a running build, without pausing it. It does nothing
@@ -1260,10 +1283,10 @@ function Probes(p: ListProps) {
       {/* relative: the table's sr-only header is placed in this card, not on the page */}
       <section className={cn(CARD, "relative overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
-        ) : !rows.length ? (
+        ) : !all.length ? (
           <Note>
             {f.service || f.state ? (
               "No probe matches."
@@ -1274,29 +1297,81 @@ function Probes(p: ListProps) {
               </>
             )}
           </Note>
+        ) : !rows.length ? (
+          <Note>No probe has &ldquo;{applied.trim()}&rdquo; in its row. Escape clears the box.</Note>
         ) : (
-          <table className={TABLE}>
-            <thead>
-              <tr className={HEAD}>
-                <th>State</th>
-                <th>Line</th>
-                <th>Service</th>
-                <th>Records</th>
-                <th className="text-right">Hits</th>
-                <th>Asked</th>
-                <th className="text-right">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((x) => {
+          <ProbeTable rows={rows} open={open} now={now} pick={(id) => p.set({ probe: id })} reload={r.reload} />
+        )}
+        <MoreFooter m={m} size={PAGE} />
+      </section>
+    </>
+  );
+}
+
+/** A hit row is one line of 12.5 px text and its padding, until a drawn row is measured. */
+const HIT_ROW_PX = 37;
+
+/** Rows measured as this tall (px) until a drawn row is measured: the probe row's two lines of 12.5 px text and its padding. */
+const PROBE_ROW_PX = 53;
+
+/** The probe rows. A list of more than FLAT rows is drawn as a window of them (row-window.ts): the rows on the screen,
+ *  OVER each side, the lit row and the open one, with spacers between. Up, Down, Page Up, Page Down, Home and End move
+ *  the lit row through all of them (one tab stop, the lit row's: a roving tabindex), Enter and Space open it. The
+ *  browser's find in page sees only the drawn rows; the list's filters narrow it. */
+export function ProbeTable({ rows, open, now, pick, reload }: { rows: Probe[]; open: string; now: number; pick: (id: string | null) => void; reload: () => void }) {
+  const L = PROBE_LIMITS;
+  const n = rows.length;
+  const shownAt = rows.findIndex((x) => x.id === open);
+  const { body, windowed, px, lit, setActive, runs, keys } = useRowList({
+    n,
+    row: PROBE_ROW_PX,
+    shownAt,
+    above: (first, tb) => (shownAt >= 0 && shownAt + 1 < first ? (tb?.querySelector<HTMLElement>("[data-detail]")?.offsetHeight ?? 0) : 0),
+  });
+  const spacer = (key: string, skipped: number) => <Gap key={key} rows={skipped} px={px} cols={7} />;
+  let end = 0;
+  return (
+    <table className={TABLE} aria-rowcount={ariaRowCount(n)}>
+      <thead>
+        <tr className={HEAD} aria-rowindex={windowed ? 1 : undefined}>
+          <th>State</th>
+          <th>Line</th>
+          <th>Service</th>
+          <th>Records</th>
+          <th className="text-right">Hits</th>
+          <th>Asked</th>
+          <th className="text-right">
+            <span className="sr-only">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody ref={body}>
+        {runs.flatMap(([a, z]) => {
+          const gap = spacer(`gap${a}`, a - 1 - end);
+          end = z;
+          // One flat list, keyed by probe: a row that stays drawn keeps its element (and the focus) as the band moves.
+          return [
+            gap,
+            ...rows.slice(a - 1, z).map((x, k) => {
+                const i = a - 1 + k;
                 const [label, tone] = probeStateText(x.state);
                 const left = minutesLeft(x, now);
                 const shown = open === x.id;
                 return (
                   <Fragment key={x.id}>
-                    <tr className={ROW} aria-selected={shown} aria-expanded={shown} onClick={() => p.set({ probe: shown ? null : x.id })}>
+                    <tr
+                      className={cn(ROW, "focus-visible:bg-accent/70 focus-visible:ring-ring outline-none focus-visible:ring-2 focus-visible:ring-inset")}
+                      data-i={i}
+                      tabIndex={i === lit ? 0 : -1}
+                      aria-selected={shown}
+                      aria-expanded={shown}
+                      aria-rowindex={ariaRowIndex(i, n)}
+                      onClick={() => {
+                        setActive(i);
+                        pick(shown ? null : x.id);
+                      }}
+                      onKeyDown={(e) => keys(e, i, () => pick(shown ? null : x.id))}
+                    >
                       <td>
                         <Pill tone={tone}>{label}</Pill>
                       </td>
@@ -1335,11 +1410,11 @@ function Probes(p: ListProps) {
                         </div>
                       </td>
                       <td className="text-right">
-                        <ProbeActions probe={x} done={r.reload} />
+                        <ProbeActions probe={x} done={reload} />
                       </td>
                     </tr>
                     {shown ? (
-                      <tr className="bg-muted/30 border-b last:border-b-0">
+                      <tr data-detail className="bg-muted/30 border-b last:border-b-0">
                         <td colSpan={7} className="px-4 py-3">
                           <ProbeHits probe={x} />
                         </td>
@@ -1347,13 +1422,12 @@ function Probes(p: ListProps) {
                     ) : null}
                   </Fragment>
                 );
-              })}
-            </tbody>
-          </table>
-        )}
-        <MoreFooter m={m} size={PAGE} />
-      </section>
-    </>
+            }),
+          ];
+        })}
+        {spacer("tail", n - end)}
+      </tbody>
+    </table>
   );
 }
 
@@ -1438,7 +1512,7 @@ function RecordButton({ p }: { p: Probe }) {
 function ProbeHits({ probe }: { probe: Probe }) {
   const now = useNow();
   const r = useLoad((s) => listLogs({ probe_id: probe.id, page_size: PAGE }, s), `debug:probe-hits:${probe.id}:${probe.hits}`);
-  if (r.error && !r.data) return <Failed error={r.error} retry={r.reload} />;
+  if (r.error && !r.data) return <Failed error={r.error} detail={r.detail} retry={r.reload} />;
   if (!r.data) return <div className="text-muted-foreground text-[12.5px]">Loading the hits…</div>;
   const hits = r.data.logs;
   if (!hits.length) {
@@ -1520,7 +1594,7 @@ function ProbeView({ id }: { id: string }) {
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("probes", p?.service ? { service: p.service } : {})} text={p?.service ? `Probes on ${p.service}` : "Probes"} />
       {r.error && !r.data ? (
-        <Failed error={r.error} retry={r.reload} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} />
       ) : !r.data ? (
         <Note>Loading…</Note>
       ) : !p ? (
@@ -1638,7 +1712,7 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
           </span>
         </div>
         {h.error && !h.data ? (
-          <Failed error={h.error} retry={h.reload} />
+          <Failed error={h.error} detail={h.detail} retry={h.reload} />
         ) : !h.data ? (
           <Note>Loading…</Note>
         ) : !hits.length ? (
@@ -1800,7 +1874,7 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
           </span>
         </div>
         {h.error && !h.data ? (
-          <Failed error={h.error} retry={h.reload} />
+          <Failed error={h.error} detail={h.detail} retry={h.reload} />
         ) : !h.data ? (
           <Note>Loading…</Note>
         ) : !rec ? (
@@ -2163,7 +2237,9 @@ function ProbeSide({ p, hit, n, of, vars, now }: { p: Probe; hit: LogRecord | un
 }
 
 /** Every hit, oldest first, with the first values and the first watches (a snapshot) or the log line (a logpoint);
- *  a row picks it. A watch's column shows it across the hits. */
+ *  a row picks it. A watch's column shows it across the hits. More than FLAT hits are drawn as a window of rows, like
+ *  the probe list (row-window.ts): Up, Down, Page Up, Page Down, Home and End move the lit row (one tab stop), Enter
+ *  and Space pick it, and the box over the table searches every hit. */
 function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; n: number; snapshot: boolean; watches: string[]; now: number; go: (n: number) => void }) {
   const cols = useMemo(() => {
     const seen: string[] = [];
@@ -2171,63 +2247,103 @@ function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; 
     return seen.slice(0, 3);
   }, [hits]);
   const shown = snapshot ? watches.slice(0, 3) : [];
+  // Each hit's watch answers, worked out once: the cells show them and the box matches them.
+  const answers = useMemo(() => hits.map((h) => shown.map((e) => watchValue(e, probeVars(h)))), [hits, shown.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { typed, applied, set: setTyped } = useTyped();
+  const rows = useMemo(
+    () => hitsMatching(hits, applied, (h, i) => hitText(h, i, snapshot, cols, shown.map((e, k) => [e, answers[i][k].text]))),
+    [hits, applied, snapshot, cols, answers], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const m = rows.length;
+  const { body, windowed, px, lit, setActive, runs, keys } = useRowList({ n: m, row: HIT_ROW_PX, shownAt: rows.findIndex((r) => r.i + 1 === n) });
+  const span = 3 + (snapshot ? cols.length : 1) + shown.length;
+  let end = 0;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-[12.5px]">
-        <thead>
-          <tr className={HEAD}>
-            <th>#</th>
-            <th>Time</th>
-            <th>Trace</th>
-            {snapshot ? cols.map((k) => <th key={k} className="normal-case tracking-normal">{k}</th>) : <th>Log line</th>}
-            {shown.map((e) => (
-              <th key={`w:${e}`} className="max-w-[200px] truncate font-mono normal-case tracking-normal" title={`Watch: ${e}`}>
-                {e}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {hits.map((h, i) => {
-            const vars = new Map(probeVars(h));
-            return (
-              <tr key={`${h.time}|${i}`} className={ROW} aria-selected={i + 1 === n} onClick={() => go(i + 1)}>
-                <td className="font-mono tabular-nums">{i + 1}</td>
-                <td className="font-mono whitespace-nowrap">
-                  <When ts={h.time} now={now} clock />
-                </td>
-                <td onClick={(e) => e.stopPropagation()}>
-                  {h.trace_id ? (
-                    <a href={traceAt(h.trace_id, h.span_id || undefined)} className={cn(LINK, "font-mono")}>
-                      {h.trace_id.slice(0, 8)}
-                    </a>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </td>
-                {snapshot ? (
-                  cols.map((k) => (
-                    <td key={k} className="max-w-[220px] truncate font-mono" title={vars.get(k)}>
-                      {vars.has(k) ? valueShort(vars.get(k) ?? "", 40) : <span className="text-muted-foreground">—</span>}
-                    </td>
-                  ))
-                ) : (
-                  <td className="font-mono break-words whitespace-pre-wrap">{h.body}</td>
-                )}
-                {shown.map((e) => {
-                  const r = watchValue(e, [...vars]);
-                  return (
-                    <td key={`w:${e}`} className="max-w-[200px] truncate font-mono" title={r.text}>
-                      <WatchAnswer r={r} />
-                    </td>
-                  );
-                })}
+    <>
+      {hits.length > 1 ? (
+        <div className="flex border-b px-4 py-2">
+          <FilterBox value={typed} set={setTyped} label="Filter hits" placeholder="Filter hits by number, time, trace or value" count={applied.trim() ? `${m} of ${hits.length}` : ""} />
+        </div>
+      ) : null}
+      {!m ? (
+        <Note>No hit has &ldquo;{applied.trim()}&rdquo; in its row. Escape clears the box.</Note>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[12.5px]" aria-rowcount={ariaRowCount(m)}>
+            <thead>
+              <tr className={HEAD} aria-rowindex={windowed ? 1 : undefined}>
+                <th>#</th>
+                <th>Time</th>
+                <th>Trace</th>
+                {snapshot ? cols.map((k) => <th key={k} className="normal-case tracking-normal">{k}</th>) : <th>Log line</th>}
+                {shown.map((e) => (
+                  <th key={`w:${e}`} className="max-w-[200px] truncate font-mono normal-case tracking-normal" title={`Watch: ${e}`}>
+                    {e}
+                  </th>
+                ))}
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+            </thead>
+            <tbody ref={body}>
+              {runs.flatMap(([a, z]) => {
+                const gap = <Gap key={`gap${a}`} rows={a - 1 - end} px={px} cols={span} />;
+                end = z;
+                return [
+                  gap,
+                  ...rows.slice(a - 1, z).map(({ h, i: at }, k) => {
+                    const i = a - 1 + k;
+                    const vars = new Map(probeVars(h));
+                    return (
+                      <tr
+                        key={`${h.time}|${at}`}
+                        className={cn(ROW, windowed && "focus-visible:bg-accent/70 focus-visible:ring-ring outline-none focus-visible:ring-2 focus-visible:ring-inset")}
+                        data-i={i}
+                        tabIndex={windowed ? (i === lit ? 0 : -1) : undefined}
+                        aria-selected={at + 1 === n}
+                        aria-rowindex={ariaRowIndex(i, m)}
+                        onClick={() => {
+                          setActive(i);
+                          go(at + 1);
+                        }}
+                        onKeyDown={windowed ? (e) => keys(e, i, () => go(at + 1)) : undefined}
+                      >
+                        <td className="font-mono tabular-nums">{at + 1}</td>
+                        <td className="font-mono whitespace-nowrap">
+                          <When ts={h.time} now={now} clock />
+                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {h.trace_id ? (
+                            <a href={traceAt(h.trace_id, h.span_id || undefined)} className={cn(LINK, "font-mono")}>
+                              {h.trace_id.slice(0, 8)}
+                            </a>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        {snapshot ? (
+                          cols.map((c) => (
+                            <td key={c} className="max-w-[220px] truncate font-mono" title={vars.get(c)}>
+                              {vars.has(c) ? valueShort(vars.get(c) ?? "", 40) : <span className="text-muted-foreground">—</span>}
+                            </td>
+                          ))
+                        ) : (
+                          <td className="font-mono break-words whitespace-pre-wrap">{h.body}</td>
+                        )}
+                        {shown.map((e, c) => (
+                          <td key={`w:${e}`} className="max-w-[200px] truncate font-mono" title={answers[at][c].text}>
+                            <WatchAnswer r={answers[at][c]} />
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  }),
+                ];
+              })}
+              <Gap rows={m - end} px={px} cols={span} />
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2499,7 +2615,7 @@ function Crashes(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -2547,14 +2663,6 @@ function Crashes(p: ListProps) {
 
 // ── Agent runs (chunk 4) ─────────────────────────────────────────────────────
 
-/** The run views in the address (`state`): every run, the ones that can still change, or one end. */
-const RUN_VIEWS: [string, string][] = [
-  ["", "All"],
-  ["open", "Open"],
-  ["finished", "Finished"],
-  ["failed", "Failed"],
-  ["lost", "Lost"],
-];
 /** The states a run view asks the gateway for. */
 const runStates = (view: string) => (view === "open" ? ["queued", "assigned", "running"] : view ? [view] : []);
 /** A run's short id: the end of its ULID. The start is the time it was made, so runs made together share it. */
@@ -2618,7 +2726,7 @@ function Runs({ params, set, peers }: Pick<ListProps, "params" | "set"> & { peer
       </p>
       <section className={cn(CARD, "relative overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} retry={r.reload} read={runFailure} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} read={runFailure} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -2737,7 +2845,7 @@ function RunView({ id }: { id: string }) {
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("runs")} text="Agent runs" />
       {r.error && !x ? (
-        <Failed error={r.error} retry={r.reload} read={runFailure} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} read={runFailure} />
       ) : !x ? (
         <Note>Loading…</Note>
       ) : (
@@ -3085,7 +3193,10 @@ function runUseRows(x: AgentRun, open: boolean): [string, ReactNode][] {
   if (u?.turns) rows.push(["Turns", <span key="n" className="tabular-nums">{num(u.turns)}</span>]);
   const tools = toolsText(u);
   if (tools) rows.push(["Tool calls", <span key="tc" className="tabular-nums">{tools.text}{tools.failed ? <span className="text-destructive"> · {tools.failed}</span> : null}</span>]);
-  if (u?.cost) rows.push(["Cost", <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{usdText(u.cost)}</span>]);
+  if (u) {
+    const c = costText(u);
+    rows.push(["Cost", c.known ? <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{c.text}</span> : <span key="u" className="text-muted-foreground">{c.text}</span>]);
+  }
   return rows;
 }
 
@@ -3138,12 +3249,12 @@ function useRunEvents(id: string, open: boolean) {
           const page = await listRunEvents(id, last, ctl.signal);
           if (page.length) {
             // Event text can carry this machine's paths and emails (a started state names its dir): mask them once, here.
-            all = [...all, ...page.map((e) => ({ ...e, text: hideLocal(e.text) }))];
+            for (const e of page) all.push({ ...e, text: hideLocal(e.text) });
             last = int(page[page.length - 1].seq);
           }
           if (page.length < RUN_EVENTS_MAX) break;
         }
-        setEvents(all);
+        setEvents(all.slice());
         setError(null);
       } catch (e) {
         if (ctl.signal.aborted) return;
@@ -3271,15 +3382,6 @@ function Folded({ text, mono, bad }: { text: string; mono: boolean; bad: boolean
   );
 }
 
-export function Back({ href, text }: { href: string; text: string }) {
-  return (
-    <a href={href} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
-      <ArrowLeft className="size-3.5" />
-      {text}
-    </a>
-  );
-}
-
 /** How a person names an MCP transport the call log records (src/protocol/calllog.go). */
 const transportText = (t: string) => (t === "http" ? "Streamable HTTP" : t === "sse" ? "SSE" : t === "stdio" ? "stdio" : t || "—");
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
@@ -3328,7 +3430,7 @@ function AgentSessions() {
       </p>
       <section className={cn(CARD, "relative overflow-x-auto")}>
         {r.error && !d ? (
-          <Failed error={r.error} retry={r.reload} read={agentFailure} />
+          <Failed error={r.error} detail={r.detail} retry={r.reload} read={agentFailure} />
         ) : !d ? (
           <Note>Loading…</Note>
         ) : !d.enabled ? (
@@ -3386,7 +3488,7 @@ function AgentView({ id }: { id: string }) {
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("agents")} text="Agent sessions" />
       {r.error && !r.data ? (
-        <Failed error={r.error} retry={r.reload} read={agentFailure} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} read={agentFailure} />
       ) : !r.data ? (
         <Note>Loading…</Note>
       ) : (
@@ -3735,7 +3837,7 @@ function TraceView({ id }: { id: string }) {
         />
       ) : null}
       {r.error && !r.data ? (
-        <Failed error={r.error} retry={r.reload} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} />
       ) : !r.data || !s ? (
         <Note>Loading…</Note>
       ) : (
@@ -4069,7 +4171,7 @@ function CrashView({ id }: { id: string }) {
       <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text={s?.service ? `Crashes from ${s.service}` : "Crashes"} />
       {s?.service ? <CrashList service={s.service} current={s} now={now} /> : null}
       {r.error && !c ? (
-        <Failed error={r.error} retry={r.reload} />
+        <Failed error={r.error} detail={r.detail} retry={r.reload} />
       ) : !c ? (
         <Note>Loading…</Note>
       ) : (
@@ -4112,7 +4214,7 @@ function CrashList({ service, current, now }: { service: string; current: CrashS
         <h3 className="text-[13px] font-semibold">Crashes</h3>
         <span className="text-muted-foreground font-mono text-[11px]">last 24 h</span>
       </div>
-      {r.error && !r.data ? <p className="text-muted-foreground px-3.5 text-[12px]">{readFailure(r.error).title}</p> : null}
+      {r.error && !r.data ? <p className="text-muted-foreground px-3.5 text-[12px]">{readFailure(r.error, r.detail).title}</p> : null}
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
         {rows.map((k) => (
           <li key={k.id}>
@@ -4262,7 +4364,7 @@ function Excerpt({
       </div>
       {r.error && !r.data ? (
         <p className="text-muted-foreground px-4 py-3 text-[12.5px]">
-          The lake could not read {placeText(code.path, 0)} at {shortRef(code.commit)}: {readFailure(r.error).title}
+          The lake could not read {placeText(code.path, 0)} at {shortRef(code.commit)}: {readFailure(r.error, r.detail).title}
         </p>
       ) : !r.data ? (
         <p className="text-muted-foreground px-4 py-3 text-[12.5px]">Reading the file…</p>

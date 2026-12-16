@@ -59,6 +59,19 @@ func TestLive(t *testing.T) {
 	t.Logf("boot (jailer start to agent hello) p50 %v, min %v, max %v over %d boots",
 		boots[len(boots)/2], boots[0], boots[len(boots)-1], len(boots))
 
+	// The jail check reads the VMM's ids right after the jailer exits; a race between the
+	// two shows only over many creates (study 0070), so repeat create and destroy.
+	const repeats = 20
+	for i := 0; i < repeats; i++ {
+		sb, err := p.Create(ctx, sandbox.Spec{})
+		if err != nil {
+			t.Fatalf("repeat create %d of %d: %v", i, repeats, err)
+		}
+		if err := sb.Destroy(ctx); err != nil {
+			t.Fatalf("repeat destroy %d of %d: %v", i, repeats, err)
+		}
+	}
+
 	sb, err := p.Create(ctx, sandbox.Spec{ID: "live-1", Egress: &sandbox.Egress{Hosts: []string{"github.com"}}})
 	if err != nil {
 		t.Fatal(err)

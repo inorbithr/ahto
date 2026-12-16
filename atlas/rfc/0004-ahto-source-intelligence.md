@@ -1583,7 +1583,7 @@ verified; the Phase 1 hostile-repository tests include a local target with such 
 | `lake.limits.max_path_bytes` | 4,096 | entry recorded, flagged `largePathname` |
 | `lake.limits.max_tree_entries` | 1,000,000 | crawl fails |
 | `lake.limits.query_memory` | 50% of RAM | DuckDB spills to disk where the step allows it, else the step fails; added 2026-11-24 after a derive of the Linux kernel ran a 16 GB server out of memory (study 0007) |
-| `lake.limits.spill_max` | lesser of 4GB and a quarter of free disk | a spill past it fails the step with Out of Memory (a compaction range is then cut in two, ADR 0067); added 2026-12-09, #1335 |
+| `lake.limits.spill_max` | lesser of 32GB and a quarter of free disk | a spill past it fails the step with Out of Memory (a compaction range is then cut in two, ADR 0067); added 2026-12-09, #1335 |
 | `lake.git.timeout` | 1 h per git command | command killed, crawl fails |
 
 Each git process runs in its own process group; on context cancellation ahto sends SIGTERM to
@@ -3220,9 +3220,9 @@ developers ways to do the login properly. This will be open sourced so please ge
   logins off, `StoreLogin` with and without a helper, a call that needs no login finds none;
   plus the token variables per host, `NeedsLogin` and `Login` printing. `go test
   ./src/git/... ./src/adapters/... ./src/crawl/... ./cli/...` and `mise run lint` pass.
-- On a Mac with Git 2.56.1: `ahto login https://github.com/peerdns/peerd` reported that the
+- On a Mac with Git 2.56.1: `ahto login https://github.com/examplecorp/ledgerd` reported that the
   private repository takes the login from the git credential helper, and `ahto crawl
-  --all-branches https://github.com/peerdns/peerd` reached the same snapshot
+  --all-branches https://github.com/examplecorp/ledgerd` reached the same snapshot
   (`ed1277af739e`, 7 refs) as the ssh crawl.
 
 ### Not built
@@ -3309,7 +3309,7 @@ a Dockerfile is not code.
   - `.github/workflows/ci.yml` ci;
   - `testdata/genesis.json` test;
   - `go.mod` config;
-  - `cmd/peerd/main.go` code.
+  - `cmd/ledgerd/main.go` code.
 - `TestChangesAndFileVersions`: a crawl stores build, docs, code and config for its paths.
 - `TestViewAddsMissingColumnsFileRole`: a parquet file without the column gives NULL, and
   `file_role()` gives build.
@@ -4985,6 +4985,6 @@ Decided and built:
   `TestCompactSmallFailureLogsOnceAndBacksOff`.
 - No memory limit was raised. A cap on the spill size (`max_temp_directory_size`) was first
   left out because a compaction of a demo-sized lake may need many GB of spill; #1335 (2026-12-09)
-  added it as `lake.limits.spill_max`, default the lesser of 4GB and a quarter of the free disk.
+  added it as `lake.limits.spill_max`, default the lesser of 4GB (32GB since #1410) and a quarter of the free disk.
 
 Not proven live: the exit 0 at 01:35:52Z. Follow-up in the issue.

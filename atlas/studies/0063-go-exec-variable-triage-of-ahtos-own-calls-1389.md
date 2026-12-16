@@ -49,7 +49,7 @@ The scanner (`secscan.Scan`) run on every non-test `.go` file of origin/main d3f
 | --- | --- | --- | --- | --- |
 | src/agent/mcp.go:80 | `agents.mcp.servers.<name>.command` | the rest of the list | Setting only, withheld the same way | Not reachable, no change |
 | src/agent/process.go:82 | the agent CLI found by `exec.LookPath(agents.<name>.binary)` | flags built by `claudeAgent.args` and `codexAgent.args`. A remote run request sets `model`, `system`, `max_turns` and `dir`. The model must be one of the agent's allowed models (`ResolveModel`, in service.go and dispatch.go). `system` is the one value after `--append-system-prompt`; the prompt goes on stdin | Reachable for `system`, but only as the value of one flag | No change; test `TestClaudeArgsHostileSystem` pins that hostile flag-like text stays one value and adds no flag |
-| src/agent/process.go:165 | the same resolved binary | fixed: `--version` | none | Not reachable, no change |
+| src/agent/process.go:165 | the same resolved binary | fixed: `--version` | none | Not reachable; `ahto-scan: reviewed` comment added on the line above (#1389 follow-up, scanner re-run shows it reviewed) |
 
 ### check
 
@@ -83,13 +83,13 @@ The scanner (`secscan.Scan`) run on every non-test `.go` file of origin/main d3f
 
 | Call | Program | Arguments | Remote influence | Verdict |
 | --- | --- | --- | --- | --- |
-| src/source/isolate_unix.go:25, isolate_other.go:18 | `os.Executable()` | the constant `WorkerArg` | none | Not reachable, no change |
+| src/source/isolate_unix.go:25, isolate_other.go:18 | `os.Executable()` | the constant `WorkerArg` | none | Not reachable; `ahto-scan: reviewed` comments added on the lines above both (workerCommand callers: `isolate.go:702` passes `os.Executable()` and `workerEnv()`) |
 
 ### upgrade
 
 | Call | Program | Arguments | Remote influence | Verdict |
 | --- | --- | --- | --- | --- |
-| src/upgrade/upgrade.go:378 | the downloaded release binary, run once for `--version` | fixed | It is the release the person asked `ahto upgrade` for, and it runs only after its SHA256 matched SHA256SUMS from the same release. The gateway only asks for the latest tag (src/base/update.go) and runs nothing | Not reachable from a gateway, no change |
+| src/upgrade/upgrade.go:378 | the downloaded release binary, run once for `--version` | fixed | It is the release the person asked `ahto upgrade` for, and it runs only after its SHA256 matched SHA256SUMS from the same release. The gateway only asks for the latest tag (src/base/update.go) and runs nothing | Not reachable from a gateway; `ahto-scan: reviewed` comment added on the line above |
 
 ### debug (src/debug/rewrite, 4 calls)
 

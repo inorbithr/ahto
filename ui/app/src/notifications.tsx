@@ -5,7 +5,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
-import { allowedBy, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";
+import { allowedBy, gatewayDownImpact, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";
 import { outageNote, useGatewayDown } from "./outage.ts";
 import { EYEBROW, useDismiss } from "./parts.tsx";
 
@@ -47,7 +47,7 @@ export function gatewayNeeds(g: { data: Gateway | null; error: string | null }):
         page: "home",
         level: "blocking",
         title: "The gateway is not answering",
-        impact: `${g.error}. It is tried again by itself; if it stays down, check that ahto is running.`,
+        impact: gatewayDownImpact(g.error),
         act: { label: "Open Home", href: "#/home" },
       },
     ];

@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol/clientidem"
 	"github.com/inorbithr/ahto/src/restartlog"
 )
 
@@ -72,5 +73,8 @@ func recordedListen(cfg Settings) string {
 // dialFailed is the one line for a gateway that did not answer: where it was dialed and how
 // to name another address.
 func dialFailed(addr string, err error) error {
+	if _, ok := clientidem.OutcomeKey(err); ok {
+		return plain(err) // the gateway answered some time ago and the write is unknown: plain adds the hint
+	}
 	return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`, or if it was started on another address name it with --listen <host:port> or AHTO_PROTOCOL_LISTEN: %w", addr, plain(err))
 }

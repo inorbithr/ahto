@@ -1,0 +1,663 @@
+{
+ "about": "One case table for the posture status rule: Go (src/query/posture_status_test.go, query.PostureOf) and the UI copy (ui/app/src/security-data.ts safety/underFeeds) must give these answers. Inputs per check: grade is the findings grade letter before the feed cap, code is the scan, upkeep is months_idle (-1 no history) and the commit counts of the people active in the last 12 months (null: could not be read), feeds is synced|stale|never, failed_feeds the number of failed feeds. status is looks_safe|needs_attention|not_checked; status_check is the first check at the worst level, in the order vulns, code, maintenance, ownership, feeds, when the status is needs_attention.",
+ "cases": [
+  {
+   "name": "healthy",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "grade B is good",
+   "grade": "B",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "grade C is watch",
+   "grade": "C",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "grade D is watch",
+   "grade": "D",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "grade E is risk",
+   "grade": "E",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "grade F is risk",
+   "grade": "F",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "secret in code",
+   "grade": "B",
+   "code": {
+    "files": 12,
+    "secrets": 1,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "code"
+  },
+  {
+   "name": "sensitive file",
+   "grade": "B",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 2,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "code"
+  },
+  {
+   "name": "code scan truncated",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": true
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "code"
+  },
+  {
+   "name": "code scan not run",
+   "grade": "A",
+   "code": {
+    "files": 0,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "bus factor 1 of 3",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     9,
+     2,
+     1
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "ownership"
+  },
+  {
+   "name": "exactly half is bus factor 1",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     3,
+     2
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "ownership"
+  },
+  {
+   "name": "one person",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 0,
+    "active_commits": [
+     7
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "ownership"
+  },
+  {
+   "name": "two people share",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     4,
+     3,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "slowing at 6 months",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 6,
+    "active_commits": [
+     4,
+     3,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "maintenance"
+  },
+  {
+   "name": "active at 5 months",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 5,
+    "active_commits": [
+     4,
+     3,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "unmaintained at 18 months",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 18,
+    "active_commits": []
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "maintenance"
+  },
+  {
+   "name": "slowing at 17 months",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 17,
+    "active_commits": [
+     4,
+     3,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "maintenance"
+  },
+  {
+   "name": "no history",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": -1,
+    "active_commits": []
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "idle 13 months, nobody active in the last year",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 13,
+    "active_commits": []
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "maintenance"
+  },
+  {
+   "name": "upkeep unreadable",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": null,
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "looks_safe",
+   "status_check": ""
+  },
+  {
+   "name": "feeds stale over A",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "stale",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "feeds"
+  },
+  {
+   "name": "feeds stale over B (findings check is watch first)",
+   "grade": "B",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "stale",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "feeds stale over C",
+   "grade": "C",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "stale",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "feeds never synced over A",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "never",
+   "failed_feeds": 0,
+   "status": "not_checked",
+   "status_check": ""
+  },
+  {
+   "name": "feeds never synced over B",
+   "grade": "B",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "never",
+   "failed_feeds": 0,
+   "status": "not_checked",
+   "status_check": ""
+  },
+  {
+   "name": "feeds never synced, bus factor 1",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     9,
+     1
+    ]
+   },
+   "feeds": "never",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "ownership"
+  },
+  {
+   "name": "feeds never synced, grade E",
+   "grade": "E",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "never",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  },
+  {
+   "name": "feed failed",
+   "grade": "A",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     5,
+     4,
+     3
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 1,
+   "status": "needs_attention",
+   "status_check": "feeds"
+  },
+  {
+   "name": "risk beats watch",
+   "grade": "C",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 20,
+    "active_commits": [
+     5,
+     5
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "maintenance"
+  },
+  {
+   "name": "first watch in check order",
+   "grade": "C",
+   "code": {
+    "files": 12,
+    "secrets": 0,
+    "sensitive": 0,
+    "truncated": false
+   },
+   "upkeep": {
+    "months_idle": 1,
+    "active_commits": [
+     9,
+     1
+    ]
+   },
+   "feeds": "synced",
+   "failed_feeds": 0,
+   "status": "needs_attention",
+   "status_check": "vulns"
+  }
+ ]
+}

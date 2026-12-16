@@ -32,6 +32,7 @@ import (
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
+	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -62,6 +63,14 @@ type Options struct {
 	// report (internal/restartlog).
 	RestartsRecent  int
 	LastUncleanStop string
+	// Builds and SpillHits are the build record GetInfo and /healthz?verbose report
+	// (buildhealth.Log.Builds and SpillCapHits). Nil reports none.
+	Builds    func() []*basev1.BuildHealth
+	SpillHits func() (total, lastHour int)
+	// NamesVisible says whether the caller of ctx may see repository names in the build record,
+	// as it may list repositories (identity.Service.MayListRepositories). Nil shows them (identity
+	// off); a caller it refuses sees kinds, counts, times and outcomes only.
+	NamesVisible func(ctx context.Context) bool
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -106,6 +115,21 @@ type Options struct {
 	// so it needs no write token (ChangesNothing); a call of any other function does. Nil
 	// treats every Call as a write.
 	Builtin func(name string) bool
+	// NotReady, when set, says why a backend that is connected still cannot answer every
+	// call: it names the backend and the reason, or returns "" when all is ready. /readyz
+	// answers 503 with the reason in that backend's error while it does. The source service
+	// uses it while the heads of the repositories load after a start (source.Server.Loading),
+	// so the port can open at once. Nil adds nothing.
+	NotReady func() (backend, reason string)
+	// Outcome tells the request record whether the change of a keyed call happened, when
+	// the process that ran it stopped before it was recorded (atlas/rfc/0049, the restart
+	// rule). A service with a natural identity for its change answers from it (for
+	// example "is there an issue for this task"). Nil, or OutcomeUnknown, answers the
+	// repeat operation_outcome_unknown and applies nothing.
+	Outcome func(ctx context.Context, rpc *transcode.Rpc, req proto.Message) (Outcome, proto.Message)
+	// Records is the table of the request record (atlas/rfc/0049). The gateway closes it.
+	// Nil keeps the record in memory: a restart loses it. `ahto serve` gives a stored one.
+	Records record.Table
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -126,9 +150,11 @@ type Local struct {
 
 // Gateway holds the backends and the table of what they offer.
 type Gateway struct {
+	streams    holds // the open streams of each person
 	settings   Settings
 	opts       Options
 	started    time.Time
+	claimLimit time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
 	trusted    []netip.Prefix // protocol.trusted_proxies, parsed
 	writeToken string         // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends   []*backend     // base first, then by name; the slice never changes
@@ -138,8 +164,8 @@ type Gateway struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 
-	requests, calls, global *limiter // nil when off (atlas/rfc/0032)
-	idem                    *idempotency
+	requests, calls, global, wrongTokens *limiter     // nil when off (atlas/rfc/0032)
+	rec                                  *recordStore // the stored request record (atlas/rfc/0049)
 
 	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
 	lastTry time.Time
@@ -193,13 +219,19 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
-		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
+	g := &Gateway{settings: settings, opts: opts, started: time.Now(), claimLimit: DefaultTimeout, writeToken: settings.WriteToken,
+		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
+		wrongTokens: newLimiter(settings.Limits.WrongToken)}
 	g.trusted, _ = ParseTrustedProxies(settings.TrustedProxies) // Validate ran above
-	for _, p := range WideTrustedProxies(g.trusted) {
-		opts.Logger.Warn().Str("entry", p.String()).Msg("protocol.trusted_proxies holds a wide public range: any machine in it may write to this gateway with sign-in off; list only the proxy or bridge address")
-	}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	var err error
+	if g.rec, err = openRecords(ctx, opts.Records, settings.Limits.Idempotency, opts.Logger); err != nil {
+		g.cancel()
+		return nil, err
+	}
+	// A plain goroutine, not safego: safego links the restart log, the redactor and the git
+	// package into the light build (+12 MB). pruneEvery recovers its own panic.
+	go g.rec.pruneEvery(g.ctx)
 	g.passthru = g.newPassthrough()
 
 	// The local services run in this process, on a listener that lives in memory. The
@@ -217,6 +249,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
+			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord,
+			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
 		},
 		Files: files,
 	}}, opts.Local...)
@@ -270,7 +304,51 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.load(ctx)
+	if open := g.openWrites(); len(open) > 0 {
+		g.Close()
+		return nil, openWritesError(open)
+	}
 	return g, nil
+}
+
+// openWrites lists the write rpcs a gateway would serve to anyone: with allow_remote,
+// identity off and no write token, the listed rpcs that are not read-only. FunctionService.Call
+// is left out when the gateway knows the built-ins: a built-in call reads, and allowWrite
+// refuses the rest. It is empty for every other gateway. allowWrite refuses each of these
+// at call time too; New refuses to start so the setting is fixed rather than every write
+// failing (atlas/adr/0071).
+func (g *Gateway) openWrites() []string {
+	if !g.settings.AllowRemote || g.opts.Authorize != nil || g.writeToken != "" {
+		return nil
+	}
+	var open []string
+	for _, rpc := range g.table.Load().rpcs {
+		if ReadOnly(rpc) || (g.opts.Builtin != nil && LowersToRead(rpc)) {
+			continue
+		}
+		name := rpc.Short
+		if name == "" {
+			name = rpc.Name
+		}
+		open = append(open, name)
+	}
+	return open
+}
+
+// openWritesError is the refusal to start a gateway whose writes would be open to anyone.
+func openWritesError(open []string) error {
+	shown := open
+	if len(shown) > 8 {
+		shown = shown[:8]
+	}
+	more := ""
+	if n := len(open) - len(shown); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Errorf("protocol: refusing to start: protocol.allow_remote is on, sign-in is off and protocol.write_token is not set, "+
+		"so anyone who reaches this gateway could call its %d write rpcs (%s%s). Fix one of: set protocol.write_token "+
+		"(every write then needs it in the Ahto-Write header), turn sign-in on, or deny every write rpc in protocol.rpcs.deny",
+		len(open), strings.Join(shown, ", "), more)
 }
 
 // Close stops the base service and closes every connection.
@@ -279,6 +357,7 @@ func (g *Gateway) Close() {
 	for _, b := range g.backends {
 		_ = b.conn.Close()
 	}
+	_ = g.rec.close()
 	g.broker.close()
 	if g.passthru != nil {
 		g.passthru.Stop()

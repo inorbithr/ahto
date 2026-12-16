@@ -11,31 +11,21 @@ import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
-import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar, KeyHint, Seg, useDebounced, useHashQuery } from "../parts.tsx";
-import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
+import { lakeContext, mergedAuthors, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
+import { Avatar, KeyHint, Seg, useDebounced, useHashQuery, useMedia } from "../parts.tsx";
+import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useRepos } from "./code.tsx";
 import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
 import { AgentAsk, useAgentAvailability } from "./agent-picker.tsx";
 import { type AskMode, askUsed, modeOf, readMode, writeMode } from "../agents.ts";
-import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
+import { Finder, Hits, useFind, useHitKeys, type FinderItem } from "./workbench.tsx";
+import { shortName, type At, type RailItem } from "./shell.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
  *  pages at the lake, the lenses in a repository. */
 export type SearchScope = { here?: At; pages: RailItem[] };
-
-/** The questions' context and the repository Query opens at, from the lake: the repository changed last, the
- *  year of its last change and its busiest file. */
-export function lakeContext(lake: RepoLake[]): { at: string; ctx: QuestionContext } {
-  const last = latestOf(lake, 1)[0];
-  const hot = hotSpotsOf(lake, 1)[0];
-  return {
-    at: last?.repo ?? lake[0]?.repo ?? "",
-    ctx: { year: new Date(last?.time || Date.now()).getUTCFullYear(), hot: hot ? { repo: hot.repo, path: hot.path } : undefined },
-  };
-}
 
 type Hit = FinderItem & { score: number };
 type Group = { name: string; hits: Hit[] };
@@ -130,7 +120,7 @@ export function useSearch(text: string, scope: SearchScope) {
   const repoPeople = useLoad(
     () =>
       here?.commit
-        ? listAuthors(here.repo, here.commit).then((r) => mergePeople(peopleFrom(r)), (e: unknown) => (unserved(e) ? null : Promise.reject(e)))
+        ? listAuthors(here.repo, here.commit).then(mergedAuthors, (e: unknown) => (unserved(e) ? null : Promise.reject(e)))
         : Promise.resolve(null),
     `${here?.repo}\u0000${here?.commit}\u0000people`,
   );
@@ -366,6 +356,7 @@ const FIELD = "bg-background focus-within:border-foreground/40 focus-within:ring
  *  the questions to try sit below it. */
 export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: string }) {
   const { canAsk } = useAgentAvailability();
+  const narrow = useMedia("(max-width: 39.99rem)");
   // Until a person focuses or types in the card, the sides follow what is known; after that the answer of that
   // moment is kept, so the card never swaps sides under their hands.
   const [frozen, setFrozen] = useState<boolean>();
@@ -430,14 +421,14 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
                   else (e.target as HTMLInputElement).blur();
                 } else onKey(e);
               }}
-              placeholder="Search files, people and repositories, or ask a question"
+              placeholder={searchPlaceholder(narrow)}
               aria-label="Search the lake"
               role="combobox"
               aria-expanded={shown}
               aria-controls={id}
               aria-activedescendant={shown && s.hits[at] ? `${id}-${at}` : undefined}
               autoComplete="off"
-              className="min-w-0 flex-1 bg-transparent text-[14.5px] outline-none"
+              className="min-w-0 flex-1 self-stretch bg-transparent text-[14.5px] outline-none"
             />
             {s.searching && shown ? <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">searching…</span> : null}
           </label>
@@ -463,7 +454,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
             aria-label="Ask the lake in SQL"
             autoComplete="off"
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent font-mono text-[13px] outline-none"
+            className="min-w-0 flex-1 self-stretch bg-transparent font-mono text-[13px] outline-none"
           />
           <KeyHint combo="↩" />
         </label>

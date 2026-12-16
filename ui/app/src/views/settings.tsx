@@ -9,10 +9,12 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bot, ChevronRight, CircleAlert, Cpu, FileCode, Globe, Info, Layers, ListChecks, Lock, Minus, Monitor, Plus, Search, Server as ServerIcon, Shield, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { Gateway } from "../api.ts";
+import type { Gateway, Info as ApiInfo } from "../api.ts";
 import { agentsOf, inCards, labelOf as agentName, listSettings, readOnlyReason, rowLock, saveSettings, serversOf, type Setting, unquote } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
-import { READ_ONLY, RPC, serverText, useLoad } from "../api.ts";
+import { READ_ONLY, refusalReason, RPC, serverText, useLoad, writesNeedToken } from "../api.ts";
+import { useWriteTokenHeld } from "../write-token.ts";
+import { WriteTokenField } from "../write-token-ui.tsx";
 import { bytesText, plural } from "../format.ts";
 import { type SettingsList } from "../agents-settings.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
@@ -21,7 +23,7 @@ import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
-import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
+import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, ScrollStrip, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, RESTART_HOW, savedText, waiting, waitingText, OLD_PANES, type Pane, type PaneId, type SettingRow, changed, changedRows, groupRows, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
@@ -34,7 +36,7 @@ import { AboutCard, AboutSystem } from "./about.tsx";
 import { AgentsPane } from "./agents-pane.tsx";
 import { type Edit, EditContext, ReadValue, ResetButton, SettingControl, useEdit } from "./setting-controls.tsx";
 import { IntervalSelect, openAdd, TOOK_KEY, useLake } from "./lake.tsx";
-import { shortName } from "./workbench.tsx";
+import { shortName } from "./shell.tsx";
 
 /** What Reset layout clears: the keys devmode.ts, theme.ts, code-prefs.ts, pins.ts, home-layout.ts, agents.ts, views/workbench.tsx and the lake's preloader write. */
 const KEYS = ["ahto.devmode", THEME_KEY, CODE_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY, PICK_KEY, ...HOME_KEYS];
@@ -119,7 +121,7 @@ export function SettingsPage({ pane }: { pane: string }) {
         setSaid({ ok: true, text: `${done ? `${done} ` : ""}${savedText(r.applied ?? [], r.restart ?? [])}` });
         return true;
       } catch (e) {
-        setSaid({ ok: false, text: serverText(e) });
+        setSaid({ ok: false, text: refusalReason(e) || serverText(e) });
         return false;
       } finally {
         setBusy(false);
@@ -186,7 +188,7 @@ export function SettingsPage({ pane }: { pane: string }) {
       <div className="mt-5">
         {/* Command bar: one search through every pane (Mac settings search, as a command bar), and the filter beside it. */}
         <div className="flex flex-col gap-2 sm:flex-row">
-          <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 min-w-0 flex-1 items-center gap-3 rounded-xl border px-4 shadow-sm focus-within:ring-[3px]")}>
+          <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 min-w-0 items-center gap-3 rounded-xl border px-4 sm:flex-1 shadow-sm focus-within:ring-[3px]")}>
             <Search className="text-muted-foreground size-4 shrink-0" />
             <input
               ref={search}
@@ -201,7 +203,7 @@ export function SettingsPage({ pane }: { pane: string }) {
               }}
               placeholder="Search settings and keys"
               aria-label="Search settings"
-              className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+              className="placeholder:text-muted-foreground min-w-0 flex-1 self-stretch bg-transparent text-[13.5px] outline-none"
             />
             {q ? (
               <>
@@ -266,7 +268,7 @@ export function SettingsPage({ pane }: { pane: string }) {
         {/* Side by side from md up; on a phone the panes become one row that scrolls. */}
         <div className="mt-4 flex flex-col gap-4 md:flex-row md:items-start md:gap-5">
           <nav aria-label="Settings panes" className={cn(GLASS, "shrink-0 rounded-xl border p-1.5 shadow-xs md:sticky md:top-2 md:w-60")}>
-            <ul className="flex gap-0.5 overflow-x-auto md:flex-col">
+            <ScrollStrip as="ul" keep='[aria-current="page"]' active={open} className="flex gap-0.5 md:flex-col">
               {ALL.map((p) => {
                 const Icon = ICONS[p.id];
                 const mine = paneRows(p);
@@ -303,7 +305,7 @@ export function SettingsPage({ pane }: { pane: string }) {
                   </li>
                 );
               })}
-            </ul>
+            </ScrollStrip>
           </nav>
 
           <div className="min-w-0 flex-1 space-y-5">
@@ -418,6 +420,20 @@ const liveCard = (rows: ReactNode) => (
   </Card>
 );
 
+/** Security: the write token this browser tab holds (write-token-ui.tsx), next to the gateway's own `protocol.write_token`
+ *  row, which shows only that key's fingerprint. Offered when the gateway says its writes need the token (`writesNeedToken`)
+ *  or the tab already holds one; where the gateway gave this page its token, a line says so and there is no field. */
+function WriteTokenRow({ info }: { info?: ApiInfo }) {
+  const held = useWriteTokenHeld();
+  if (!info || info.public || (!writesNeedToken(info) && !held)) return null;
+  const given = !!(globalThis as { ahtoWriteToken?: string }).ahtoWriteToken;
+  return liveCard(
+    <Row stack label="Write token for this browser tab" desc={given ? "The gateway gave this page its token." : undefined}>
+      {given ? null : <WriteTokenField />}
+    </Row>,
+  );
+}
+
 const Value = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground truncate font-mono text-[12.5px]">{children}</span>;
 
 /** Shown above a pane's rows: what the gateway says now. */
@@ -450,6 +466,7 @@ function PaneExtra({ id, dev, list, pub, g, error, before }: { id: PaneId; dev: 
     if (id === "lake") return <LakePane />;
     if (id === "agents") return <AgentsPane />;
     if (id === "about") return <DeveloperPane list={list} pub={pub} />;
+    if (id === "security") return <WriteTokenRow info={g?.info} />;
     return null;
   }
   if (id === "about")

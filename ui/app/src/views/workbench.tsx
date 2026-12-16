@@ -1,145 +1,35 @@
-// The Developer workbench (atlas/prd/0002-ahto-ui-code-browser.md, "Developer workbench", design canvas v19):
-// a lens rail, the folder tree, the lens in the middle, an inspector on the right, the time bar (commits per
-// month from GetActivity) and a status bar, around every page of a repository. Written for ahto on 2026-11-23.
-//
-// The code browser's own views (folder, file, history, commit: views/code.tsx) are the Code and History
-// lenses, unchanged; the Overview, City, Security, Query and Canvas lenses are in views/lenses.tsx. Every
-// number comes from the lake; what it does not hold yet says so ("not in the lake yet").
+import { CANVAS_ADD, Kv, LakeDot, NotYet, RepoMenu, RAIL, Sec, SearchDialog, Shell, shortName, StatusFooter, TopBar, useWorkbenchKeys, type At, type LensId, type RailItem } from "./shell.tsx";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
-import {
-  Building2,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Code,
-  Database,
-  FolderGit2,
-  GitCommitHorizontal,
-  History,
-  Info,
-  LayoutDashboard,
-  PanelLeft,
-  PanelLeftClose,
-  PanelRight,
-  Pause,
-  Play,
-  Plus,
-  Search,
-  Settings,
-  ShieldCheck,
-  Shapes,
-  X,
-  ZoomIn,
-} from "lucide-react";
-import {
-  createContext,
-  Fragment,
-  lazy,
-  Suspense,
-  useCallback,
-  useContext,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { createPortal } from "react-dom";
-import { readsSettled, useLoad } from "../api.ts";
+import { ChevronDown, ChevronLeft, ChevronRight, FolderGit2, GitCommitHorizontal, Info, Pause, Play, Search, Settings, X, ZoomIn } from "lucide-react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { readsSettled, useLoad, readError } from "../api.ts";
 import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
-import { AhtoMark, HomeLink } from "../brand.tsx";
-import {
-  formatCode,
-  isCommitId,
-  overviewOf,
-  switchRepoHref,
-  parentsOf,
-  monthHref,
-  monthOf,
-  withMonth,
-  parseCode,
-  shortRef,
-  type AtRoute,
-  type CodeRoute,
-  type Lines,
-} from "../code-route.ts";
+
+import { formatCode, isCommitId, switchRepoHref, parentsOf, monthHref, monthOf, withMonth, parseCode, shortRef, type AtRoute, type CodeRoute, type Lines } from "../code-route.ts";
 import { bytesText, dayText, plural } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
-import { ShellEnd, useNow } from "../pages.tsx";
+import { useNow } from "../pages.tsx";
+
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
-import {
-  commitOf,
-  findFiles,
-  getActivity,
-  getCommit,
-  getFile,
-  getTree,
-  historyBetween,
-  landedMs,
-  listHistory,
-  sortEntries,
-  streamTimeLapse,
-  unserved,
-} from "../source.ts";
-import {
-  add,
-  bucketText,
-  fillBuckets,
-  fillMonths,
-  monthsAsOf,
-  fitScale,
-  groupScale,
-  languageOf,
-  langTone,
-  nextStop,
-  outlineOf,
-  PLAY_SPEEDS,
-  playSpeedOf,
-  playStepMs,
-  type PlaySpeed,
-  rangeOf,
-  rangeText,
-  snap,
-  startOf,
-  stepsBetween,
-  startAfter,
-  startAt,
-  stopStarts,
-  stopsOf,
-  bucketStop,
-  baseFor,
-  windowOf,
-  clampFrom,
-  axisOf,
-  slotOf,
-  slotStart,
-  slotCount,
-  type Slot,
-  SCALES,
-  type Bucket,
-  type Range,
-  type Scale,
-  upkeep,
-  UPKEEP_MONTHS,
-  UPKEEP_TEXT,
-  type Month,
-  type Stop,
-  type UpkeepState,
-} from "../workbench-data.ts";
+import { timeButtonName, timeNote, timeTitle } from "../time-fold.ts";
+import { CommitDotRow, Dot, EYEBROW, HOVER_PANEL, IdText, Note, PICKED, Pill, ReadFailed, Seg, useHoverPanel, useSize } from "../parts.tsx";
+import { commitOf, findFiles, getActivity, getCommit, getFile, getTree, historyBetween, landedMs, listHistory, sortEntries, streamTimeLapse, unserved } from "../source.ts";
+import { add, bucketText, fillBuckets, fillMonths, monthsAsOf, fitScale, groupScale, languageOf, langTone, nextStop, outlineOf, PLAY_SPEEDS, playSpeedOf, playStepMs, type PlaySpeed, rangeOf, rangeText, snap, startOf, stepsBetween, startAfter, startAt, stopStarts, stopsOf, bucketStop, baseFor, windowOf, clampFrom, axisOf, slotOf, slotStart, slotCount, type Slot, SCALES, type Bucket, type Range, type Scale, upkeep, UPKEEP_MONTHS, UPKEEP_TEXT, type Month, type Stop, type UpkeepState } from "../workbench-data.ts";
 import { CodePage, linesText, useRepos, useSourceLoad } from "./code.tsx";
-import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
-import { debugOff, listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
+import { debugOff } from "../debug-lite.ts";
 import { useNotifications } from "../notifications.tsx";
+import { lazyPage } from "../lazy-page.ts";
 import { LineBlame } from "./selection-bar.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
-const LakeRepos = lazy(() => import("./lake.tsx").then((m) => ({ default: m.LakeRepos })));
+// The probe list reads the Debugger (debug.ts), so it loads when a gateway with the Debugger on shows a repository.
+const RepoProbeList = lazy(() => import("./repo-probes.tsx"));
+// lazyPage, not lazy(): after a failed chunk the boundary's "Try again" imports it again (src/lazy-page.ts).
+const LakeRepos = lazyPage<object>(() => import("./lake-repos.tsx").then((m) => ({ default: m.LakeRepos })));
 
 /** `#/code/...`: the lake's repositories (inside the lake shell, app.tsx); anything at a repository is the
  *  workbench, the whole window. */
@@ -155,9 +45,6 @@ export function WorkbenchPage({ rest, query = "" }: { rest: string; query?: stri
   return <Workbench route={route} rest={rest} query={query} />;
 }
 
-/** Where the workbench is: the repository, the ref as typed ("" is the default branch), and the path. */
-export type At = { repo: string; ref: string; path: string; commit: string };
-
 /** The ref and path of any route at a repository; a commit page is the root at that commit. */
 const placeOf = (r: Exclude<CodeRoute, { view: "repos" }>) =>
   r.view === "commit" ? { ref: r.id, path: "" } : { ref: r.ref, path: r.path };
@@ -169,56 +56,6 @@ export const folderOf = (r: CodeRoute) =>
     : r.view === "repos" || r.view === "commit"
       ? ""
       : r.path;
-
-type LensId =
-  "overview" | "code" | "history" | "query" | "city" | "security" | "canvas";
-const RAIL: { id: LensId; label: string; icon: ReactNode; hint: string }[] = [
-  {
-    id: "overview",
-    label: "Overview",
-    icon: <LayoutDashboard />,
-    hint: "Size, pulse, upkeep and people of this repository",
-  },
-  {
-    id: "code",
-    label: "Code",
-    icon: <Code />,
-    hint: "Folders and files at this ref",
-  },
-  {
-    id: "history",
-    label: "History",
-    icon: <History />,
-    hint: "The commits that changed this path",
-  },
-  {
-    id: "query",
-    label: "Query",
-    icon: <Database />,
-    hint: "Ask the lake in SQL and see the rows",
-  },
-  {
-    id: "city",
-    label: "City",
-    icon: <Building2 />,
-    hint: "The code as a city: a district per folder, a building per file",
-  },
-  {
-    id: "security",
-    label: "Security",
-    icon: <ShieldCheck />,
-    hint: "Upkeep, dependencies and known vulnerabilities",
-  },
-  {
-    id: "canvas",
-    label: "Canvas",
-    icon: <Shapes />,
-    hint: "Build a diagram: click files, dig into functions, see what calls what",
-  },
-];
-
-/** A lens's line for the rail's tip, so the lake's rail (app.tsx) says the same of History to Canvas. */
-export const lensHint = (id: string): string | undefined => RAIL.find((l) => l.id === id)?.hint;
 
 const lensOf = (view: CodeRoute["view"]): LensId =>
   view === "tree" || view === "blob"
@@ -255,37 +92,6 @@ function lensHref(
     path,
   });
 }
-
-// ── Panels a lens fills ─────────────────────────────────────────────────────
-
-type Side = "left" | "right";
-const Slots = createContext<{
-  el: Record<Side, HTMLElement | null>;
-  claim: (side: Side, by: number, open?: boolean) => void;
-} | null>(null);
-
-/** Puts a lens's own panel where the folder tree (left) or the inspector (right) is, as the design does:
- *  City's Layers and Building, Overview's Repositories and Lately. The default panel comes back when the
- *  lens goes. */
-function SidePanel({ side, open, children }: { side: Side; open?: boolean; children: ReactNode }) {
-  const slots = useContext(Slots);
-  const claim = slots?.claim;
-  useEffect(() => {
-    if (!claim) return;
-    claim(side, 1, open);
-    return () => claim(side, -1, open);
-  }, [claim, side, open]);
-  const el = slots?.el[side];
-  return el ? createPortal(children, el) : null;
-}
-export const LeftPanel = ({ children }: { children: ReactNode }) => (
-  <SidePanel side="left">{children}</SidePanel>
-);
-/** `open`: shown even when the person closed the inspector, without its Inspector head (the panel brings
- *  its own head and X), as a form the person just asked for (Add probe) must be seen. */
-export const RightPanel = ({ open, children }: { open?: boolean; children: ReactNode }) => (
-  <SidePanel side="right" open={open}>{children}</SidePanel>
-);
 
 /** The workbench at a repository, the whole window as on the design (artifact project/*.dc.html): the top
  *  bar, the 56px lens rail with Settings at its foot, the left panel (256px), the lens, the inspector
@@ -329,6 +135,14 @@ function Workbench({
   );
   const [inspector, toggleInspector] = usePanelOpen(INSPECTOR_KEY);
   const [explorer, toggleExplorer] = usePanelOpen(EXPLORER_KEY);
+  const [timeScale, setTimeScale] = useState<Scale>("month");
+  // On a phone the time panel is folded to a bar; the button that opens it and the one that closes it are
+  // different elements (the bar, then the panel's title row), so focus is put back on whichever is there.
+  const [timeOpen, flipTime] = usePanelOpen(TIME_KEY, false);
+  const toggleTime = useCallback(() => {
+    flipTime();
+    setTimeout(() => document.querySelector<HTMLElement>("[data-time-fold]")?.focus(), 60);
+  }, [flipTime]);
   // The frame the time bar's Play shows (chunk 40): the views under it draw that bucket's files in place, the
   // address and `here` stay where they were.
   const [play, setPlay] = useState<Playing | null>(null);
@@ -399,6 +213,7 @@ function Workbench({
         toggle: toggleInspector,
         content: commit ? <Inspector here={here} route={route} /> : null,
       }}
+      timeFold={{ title: timeTitle(lens, !!blob, timeScale), note: timeNote(monthOf(location.hash)), open: timeOpen, toggle: toggleTime }}
       time={
         commit || timeRepo.current === repo ? (
           <TimeBar
@@ -412,13 +227,19 @@ function Workbench({
             travel={travel}
             play={play}
             onFrame={setPlay}
+            onScale={setTimeScale}
+            fold={{ open: timeOpen, toggle: toggleTime, name: timeButtonName(timeOpen, timeTitle(lens, !!blob, timeScale), timeNote(monthOf(location.hash))) }}
           />
         ) : (
           <span />
         )
       }
       status={<StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />}
-      overlay={keys.finding && commit ? <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} /> : null}
+      overlay={keys.finding && commit ? (
+          <Suspense fallback={null}>
+            <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} />
+          </Suspense>
+        ) : null}
       mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
     >
       {blob ? (
@@ -439,424 +260,7 @@ function Workbench({
   );
 }
 
-// ── The shell: one layout for the lake and every repository ────────────────
-
-/** A link on the icon rail: a lens at a repository, a page of the app at the lake. */
-export type RailItem = {
-  href: string;
-  label: string;
-  /** One line on what the page or lens shows, in the rail's tip under the label. */
-  hint?: string;
-  /** A line about the badge ("2 things wait on you here"), in the tip under the hint. */
-  note?: string;
-  /** The shortcut, as KeyHint writes it. Shell gives the rail's first nine ⌥1…⌥9 (useWorkbenchKeys). */
-  keys?: string;
-  icon: ReactNode;
-  active?: boolean;
-  badge?: number;
-  /** A short line above the item, as the design's rail splits the lake's pages from the lenses. */
-  divider?: boolean;
-  /** Faded: the page has nothing to show yet (the lenses while the lake is empty). It still opens. */
-  dim?: boolean;
-};
-
 export const SETTINGS: RailItem = { href: "#/settings", label: "Settings", icon: <Settings /> };
-
-const RAIL_LINK =
-  "text-muted-foreground hover:bg-accent hover:text-foreground relative flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]";
-
-type TipAt = { item: RailItem; top: number; left: number };
-
-/** The rail's tip (owner, 2026-11-24: an icon alone "is not clear"; the browser's title came a second late and
- *  was easy to miss): the label, a line on what the page shows, the badge's line and the shortcut, to the
- *  right of the icon. A mouse opens it after 300 ms, and moving along the rail while one shows (or within
- *  400 ms of it closing) moves it at once, as macOS's and VS Code's tooltips do; keyboard focus (:focus-visible)
- *  opens it at once. Leaving, a press, Escape, a scroll or a resize closes it. It is fixed, so the rail's own
- *  scroll cannot clip it, and it never takes the pointer. */
-function useRailTip() {
-  const [at, setAt] = useState<TipAt | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const closedAt = useRef(0);
-  const id = useId();
-  const hide = useCallback(() => {
-    clearTimeout(timer.current);
-    setAt((a) => (a && (closedAt.current = Date.now()), null));
-  }, []);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => {
-    if (!at) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && hide();
-    addEventListener("scroll", hide, true);
-    addEventListener("resize", hide);
-    addEventListener("keydown", key);
-    return () => {
-      removeEventListener("scroll", hide, true);
-      removeEventListener("resize", hide);
-      removeEventListener("keydown", key);
-    };
-  }, [at, hide]);
-  const place = (el: Element, item: RailItem) => {
-    const r = el.getBoundingClientRect();
-    setAt({ item, left: r.right + 8, top: r.top + r.height / 2 });
-  };
-  /** The handlers for one anchor on the rail. */
-  const on = (item: RailItem) => ({
-    onPointerEnter: (e: React.PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
-      clearTimeout(timer.current);
-      const el = e.currentTarget;
-      if (at || Date.now() - closedAt.current < 400) place(el, item);
-      else timer.current = setTimeout(() => place(el, item), 300);
-    },
-    onPointerLeave: (e: React.PointerEvent) => e.pointerType === "mouse" && hide(),
-    onPointerDown: hide,
-    onFocus: (e: React.FocusEvent) => e.currentTarget.matches(":focus-visible") && place(e.currentTarget, item),
-    onBlur: hide,
-    "aria-describedby": at?.item === item ? id : undefined,
-  });
-  const tip = at
-    ? createPortal(
-        <div
-          id={id}
-          role="tooltip"
-          data-rail-tip
-          style={{ left: at.left, top: at.top }}
-          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 max-w-[260px] -translate-y-1/2 rounded-lg border px-3 py-2 text-left font-sans shadow-lg"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] font-semibold">{at.item.label}</span>
-            {at.item.keys ? <KeyHint combo={at.item.keys} /> : null}
-          </div>
-          {at.item.hint ? <p className="text-muted-foreground mt-0.5 text-[12px] leading-snug">{at.item.hint}</p> : null}
-          {at.item.note ? <p className="mt-1 text-[12px] leading-snug text-[var(--brand-amber)]">{at.item.note}</p> : null}
-        </div>,
-        document.body,
-      )
-    : null;
-  return { on, tip };
-}
-
-function RailLink({ item, className, tip }: { item: RailItem; className?: string; tip: ReturnType<typeof useRailTip> }) {
-  return (
-    <a
-      href={item.href}
-      {...tip.on(item)}
-      aria-label={item.badge ? `${item.label}, ${item.badge} waiting` : item.label}
-      aria-current={item.active ? "page" : undefined}
-      className={cn(RAIL_LINK, item.active && "bg-accent text-foreground", className)}
-    >
-      {item.icon}
-      {item.badge ? (
-        <span className="absolute top-1 right-1 min-w-3.5 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[9px] leading-3.5 font-semibold text-black">
-          {item.badge}
-        </span>
-      ) : null}
-    </a>
-  );
-}
-
-/** The window as on the design (artifact project/*.dc.html): the top bar, the 56px icon rail with its foot
- *  (Settings) at the bottom, the left panel (256px), the page, the inspector (332px), the time bar when
- *  there is one, and the status bar. The workbench and the lake (views/lake.tsx) both draw in it, so a
- *  page looks the same wherever it is. A page puts its own panels in with LeftPanel and RightPanel. */
-export function Shell({
-  top,
-  rail,
-  railLabel,
-  foot,
-  left,
-  explorer,
-  inspector,
-  time,
-  status,
-  overlay,
-  mainClass = "overflow-auto",
-  children,
-}: {
-  top: ReactNode;
-  rail: RailItem[];
-  railLabel: string;
-  foot: RailItem[];
-  /** The default left panel; a page's LeftPanel replaces it. None: the panel shows only when claimed. */
-  left?: ReactNode;
-  /** Whether the left panel is open, and its toggle (⌘B, or the button at the top of the rail, beside the
-   *  panel it shows; owner, 2026-11-24: in the top bar's far right it was "contra intuitive"). Closed, the panel
-   *  is hidden whatever fills it, the default panel or a lens's; a lens's panel stays mounted, so it comes back
-   *  as it was. None: always open, with no toggle. */
-  explorer?: { open: boolean; toggle: () => void };
-  /** The inspector, opened and closed by the person (⌘J). None: it shows only when a page claims it. */
-  inspector?: { open: boolean; toggle: () => void; content: ReactNode };
-  time?: ReactNode;
-  status: ReactNode;
-  overlay?: ReactNode;
-  mainClass?: string;
-  children: ReactNode;
-}) {
-  const [leftEl, setLeft] = useState<HTMLElement | null>(null);
-  const [rightEl, setRight] = useState<HTMLElement | null>(null);
-  const [claims, setClaims] = useState({ left: 0, right: 0, opened: 0 });
-  const claim = useCallback(
-    (side: Side, by: number, open?: boolean) =>
-      setClaims((c) => ({ ...c, [side]: c[side] + by, opened: c.opened + (open && side === "right" ? by : 0) })),
-    [],
-  );
-  const slots = useMemo(() => ({ el: { left: leftEl, right: rightEl }, claim }), [leftEl, rightEl, claim]);
-  const hasLeft = !!left || claims.left > 0;
-  const showLeft = (explorer?.open ?? true) && hasLeft;
-  const showRight = claims.opened > 0 || (inspector ? inspector.open : claims.right > 0);
-  const tip = useRailTip();
-  // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
-  const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
-  const explorerOpen = explorer?.open;
-  const explorerTip = useMemo<RailItem>(
-    () => ({
-      href: "",
-      label: `${explorerOpen ? "Hide" : "Show"} the explorer`,
-      hint: "The panel of folders and files beside the page",
-      keys: "⌘B",
-      icon: null,
-    }),
-    [explorerOpen],
-  );
-  return (
-    <Slots.Provider value={slots}>
-      <div
-        className={cn(
-          "grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)]",
-          time ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
-        )}
-      >
-        {top}
-        <nav
-          aria-label={railLabel}
-          className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none]", !!time && "row-span-2")}
-        >
-          {explorer && hasLeft ? (
-            // Where the panel can show (lg and up), as the panel toggle sits in Xcode's and VS Code's sidebar edge.
-            <div className="hidden flex-col items-center gap-1 lg:flex">
-              <button
-                type="button"
-                onClick={explorer.toggle}
-                {...tip.on(explorerTip)}
-                aria-label={`${explorer.open ? "Hide" : "Show"} the explorer`}
-                aria-pressed={explorer.open}
-                data-explorer-toggle
-                className={cn(RAIL_LINK, explorer.open && "text-foreground")}
-              >
-                {explorer.open ? <PanelLeftClose /> : <PanelLeft />}
-              </button>
-              <hr className="my-1.5 w-6 shrink-0 border-t" />
-            </div>
-          ) : null}
-          {keyed.map((item) => (
-            <Fragment key={item.href + item.label}>
-              {item.divider ? <hr className="my-1.5 w-6 shrink-0 border-t" /> : null}
-              <RailLink item={item} tip={tip} className={item.dim ? "opacity-35" : undefined} />
-            </Fragment>
-          ))}
-          {foot.map((item, i) => (
-            <RailLink key={item.href + item.label} item={item} tip={tip} className={i === 0 ? "mt-auto" : undefined} />
-          ))}
-        </nav>
-        {tip.tip}
-        <div className="flex min-h-0 min-w-0">
-          <aside
-            aria-label="Panel"
-            className={cn("bg-card hidden w-64 shrink-0 flex-col border-r", showLeft && "lg:flex")}
-          >
-            {claims.left ? null : left}
-            <div ref={setLeft} className={claims.left ? "flex min-h-0 flex-1 flex-col overflow-auto" : "hidden"} />
-          </aside>
-          <main className={cn("min-w-0 flex-1", mainClass)}>{children}</main>
-          <aside
-            aria-label="Inspector"
-            className={cn("bg-card hidden w-[332px] shrink-0 flex-col border-l", showRight && "xl:flex")}
-          >
-            {inspector && !claims.opened ? (
-              <div className="flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
-                <span className={EYEBROW}>Inspector</span>
-                <button
-                  type="button"
-                  onClick={inspector.toggle}
-                  title="Close (⌘J opens it again)"
-                  aria-label="Close the inspector"
-                  className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-            ) : null}
-            {claims.right || !inspector ? null : (
-              <div className="min-h-0 flex-1 overflow-auto">{inspector.content}</div>
-            )}
-            <div ref={setRight} className={claims.right ? "min-h-0 flex-1 overflow-auto" : "hidden"} />
-          </aside>
-        </div>
-        {time ? <div className="bg-card min-w-0 border-t">{time}</div> : null}
-        {status}
-        {overlay}
-      </div>
-    </Slots.Provider>
-  );
-}
-
-/** A repository's name without its host, as the design shows it. A repository synced from a folder on
- *  this machine (`file:/…` or an absolute path) shows only the folder's name: the path names a person's
- *  home folder, and a page never shows a local path. */
-export const shortName = (repo: string) => {
-  if (/^(file:|\/)/.test(repo)) return repo.replace(/^file:(\/\/)?/, "").replace(/\/+$/, "").split("/").pop() || repo;
-  return repo.replace(/^github\.com\//, "");
-};
-
-/** The design's top bar: the logo, the picker (the repository and where in it, or the lake), the command
- *  bar (⌘K: Search, views/search.tsx: files, symbols, commits, lines of code, people,
- *  repositories, pages and plain-language questions), the app's own controls, and the inspector's toggle. */
-export function TopBar({
-  picker,
-  find,
-  onFind,
-  inspector,
-}: {
-  picker: ReactNode;
-  find: string;
-  onFind: () => void;
-  inspector?: { open: boolean; toggle: () => void };
-}) {
-  const end = useContext(ShellEnd);
-  return (
-    <header className="bg-card col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
-      <HomeLink className="flex shrink-0 items-center gap-3 self-stretch">
-        <span className="flex w-14 items-center justify-center self-stretch border-r">
-          <AhtoMark className="size-[22px]" />
-        </span>
-        <span className="hidden shrink-0 flex-col leading-none sm:flex">
-          <span className="text-[14px] font-semibold tracking-[-0.01em]">ahto</span>
-          <span className="text-muted-foreground mt-0.5 font-mono text-[10px]">code lake</span>
-        </span>
-      </HomeLink>
-      {picker}
-      <div className="flex min-w-0 flex-1 justify-center">
-        <button
-          type="button"
-          onClick={onFind}
-          className="bg-background/60 text-muted-foreground hover:border-foreground/20 flex h-[30px] w-full max-w-[560px] min-w-[30px] items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-left text-[13px] transition-colors sm:justify-start sm:px-3"
-          aria-label={find}
-        >
-          <Search className="size-3.5 shrink-0" />
-          <span className="hidden min-w-0 flex-1 truncate sm:block">{find}</span>
-          <KeyHint combo="⌘K" wide />
-        </button>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {end}
-        {inspector ? (
-          <button
-            type="button"
-            onClick={inspector.toggle}
-            title={`${inspector.open ? "Hide" : "Show"} the inspector (⌘J)`}
-            aria-label={`${inspector.open ? "Hide" : "Show"} the inspector`}
-            aria-pressed={inspector.open}
-            className={cn(
-              "text-muted-foreground hover:bg-accent hover:text-foreground hidden size-8 items-center justify-center rounded-md transition-colors xl:flex",
-              inspector.open && "text-foreground",
-            )}
-          >
-            <PanelRight className="size-4" />
-          </button>
-        ) : null}
-      </div>
-    </header>
-  );
-}
-
-/** The picker's look: a bordered button-height control in the top bar. */
-const PICKER =
-  "hover:bg-accent aria-expanded:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors";
-
-/** The top bar's picker: `label` on a button that opens the lake's repositories (each to `hrefOf` it, its Overview by default,
- *  `current` ticked), then All repositories and, where the add dialog lives, Add repository. Both the
- *  lake pages ("Local lake") and a repository's pages (its name and ref) use it. */
-export function RepoMenu({
-  label,
-  current,
-  onAdd,
-  hrefOf = overviewOf,
-}: {
-  label: ReactNode;
-  current?: string;
-  onAdd?: () => void;
-  hrefOf?: (repo: string) => string;
-}) {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const box = useDismiss(open, close);
-  const repos = useRepos();
-  const ITEM = MENU_ITEM;
-  return (
-    <div ref={box} className="relative min-w-0 shrink">
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Repositories in this lake"
-        onClick={() => setOpen(!open)}
-        className={cn(PICKER, "max-w-full")}
-      >
-        {label}
-        <ChevronDown className={cn("text-muted-foreground size-3.5 shrink-0 transition-transform", open && "rotate-180")} />
-      </button>
-      {open ? (
-        <div
-          role="menu"
-          aria-label="Repositories in this lake"
-          className="bg-background absolute top-full left-0 z-50 mt-1.5 w-[min(20rem,calc(100vw-2rem))] rounded-xl border p-1 shadow-lg"
-        >
-          <p className={cn(EYEBROW, "px-2 pt-1.5 pb-1")}>Repositories in this lake</p>
-          {repos.error ? (
-            <p className="text-destructive px-2 py-1.5 text-[12.5px]">{repos.error}</p>
-          ) : !repos.data ? (
-            <p className="text-muted-foreground px-2 py-1.5 text-[12.5px]">Loading…</p>
-          ) : repos.data.length === 0 ? (
-            <p className="text-muted-foreground px-2 py-1.5 text-[12.5px]">No repositories yet.</p>
-          ) : (
-            <ul className="max-h-[50vh] overflow-y-auto">
-              {repos.data.map((r) => (
-                <li key={r.name}>
-                  <a role="menuitem" href={hrefOf(r.name)} aria-current={r.name === current || undefined} className={ITEM}>
-                    <Dot tone="ok" className="size-1.5" />
-                    <span className="min-w-0 flex-1 truncate font-medium">{shortName(r.name)}</span>
-                    {r.defaultBranch ? (
-                      <span className="text-muted-foreground font-mono text-[11px]">{shortRef(r.defaultBranch)}</span>
-                    ) : null}
-                    {r.name === current ? <Check /> : null}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="mt-1 border-t pt-1">
-            <a role="menuitem" href="#/code" className={ITEM}>
-              <FolderGit2 /> All repositories
-            </a>
-            {onAdd ? (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  close();
-                  onAdd();
-                }}
-                className={ITEM}
-              >
-                <Plus /> Add repository
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function RepoPicker({ here, branch }: { here: At; branch?: string }) {
   return (
@@ -963,41 +367,12 @@ function TreePanel({
 function RepoProbes({ repo }: { repo: readonly (string | undefined)[] }) {
   const info = useNotifications().gateway.data?.info;
   if (!info || debugOff(info) || info.denied_rpcs?.includes("ahto.debug.v1.DebugService.ListProbes")) return null;
-  return <RepoProbeList repo={repo} />;
-}
-
-function RepoProbeList({ repo }: { repo: readonly (string | undefined)[] }) {
-  const list = useLoad((s) => listProbes({ page_size: 500 }, s), "repo-probes", LIVE_EVERY);
-  const rows = list.data ? repoProbes(list.data.probes, repo) : [];
-  if (!rows.length) return null;
   return (
-    <section aria-label="Probes in this repository" className="border-border mt-3 border-t pt-3 pb-1">
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-3.5">
-        <span className={EYEBROW}>Probes in this repository</span>
-        <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{rows.length}</span>
-      </div>
-      {rows.map((r) => (
-        <a key={r.id} href={r.href} title={r.title} className="hover:bg-accent/60 flex items-center gap-2.5 px-3.5 py-1.5">
-          <span aria-hidden className="flex w-3.5 shrink-0 justify-center">
-            <span
-              className={cn(
-                "block bg-[var(--brand-amber)]",
-                r.kind === "logpoint" ? "size-[7px] rotate-45 rounded-[2px]" : r.kind === "record" ? "size-[8px] rounded-[1.5px]" : "size-[9px] rounded-full",
-              )}
-            />
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate font-mono text-[12.5px]">{r.where}</span>
-            <span className="text-muted-foreground truncate text-[11px]">{r.meta}</span>
-          </span>
-        </a>
-      ))}
-    </section>
+    <Suspense fallback={null}>
+      <RepoProbeList repo={repo} />
+    </Suspense>
   );
 }
-
-/** The event a file click in the explorer sends in the Canvas lens (views/canvas.tsx puts it on the board). */
-export const CANVAS_ADD = "ahto:canvas-add";
 
 function FolderNode(props: {
   here: At;
@@ -1019,9 +394,7 @@ function FolderNode(props: {
   const play = usePlay();
   const entries = play ? (entriesAt(play.files, dir) ?? []) : t.data?.entries;
   if (!entries)
-    return t.error ? (
-      <div className="text-destructive px-3 py-1 text-[12px]">{t.error}</div>
-    ) : null;
+    return t.error ? <ReadFailed title="Could not read this folder" error={t.error} retry={t.reload} className="m-2 p-3" /> : null;
   const pad = { paddingLeft: 8 + depth * 12 };
   return (
     <ul
@@ -1141,62 +514,6 @@ function Inspector({ here, route }: { here: At; route: CodeRoute }) {
   );
 }
 
-/** One inspector section, the design canvas's `.sec` (v19): 14px by 16px, a rule below, a small-caps head.
- *  `sentence` writes the head as the Debugger's canvas does: sentence case in the text colour. */
-export function Sec({
-  title,
-  aside,
-  sentence,
-  children,
-}: {
-  title: string;
-  aside?: ReactNode;
-  sentence?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <section className="border-b px-4 py-3.5">
-      <div className="mb-2.5 flex min-h-5 items-center justify-between gap-2">
-        <h3
-          className={
-            sentence
-              ? "min-w-0 truncate text-[12.5px] font-semibold"
-              : "text-muted-foreground text-[10.5px] font-semibold tracking-[0.09em] uppercase"
-          }
-        >
-          {title}
-        </h3>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-/** Labels and values on a 96px column, 7px apart: the design canvas's `.kv`. */
-export function Kv({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-[7px] text-[12.5px]">
-      {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-muted-foreground">{k}</dt>
-          <dd className="min-w-0 truncate font-mono text-[12px]">{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-/** Shown where the lake has no data for a section yet, with what will fill it. */
-export function NotYet({ what, by }: { what: string; by: string }) {
-  return (
-    <p className="text-muted-foreground rounded-lg border border-dashed px-3 py-2.5 text-[12px] text-pretty">
-      {what}: not in the lake yet.{" "}
-      <span className="text-muted-foreground/80">{by}</span>
-    </p>
-  );
-}
-
 /** The design's File inspector: the selected line's change (blame), the file's life (its commits), what
  *  changes with it, and its facts. Owners are on the file page's path row. */
 function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Lines }) {
@@ -1250,24 +567,19 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
         {commits.length ? (
           <ol className="flex flex-col gap-3">
             {commits.map((c, i) => (
-              <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
-                <span
-                  className="mt-[5px] size-2 rounded-full"
-                  style={{ background: i ? "var(--muted-foreground)" : "var(--tone-teal)" }}
-                />
-                <a
-                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
-                  className="min-w-0 hover:underline"
-                  title={c.subject}
-                >
-                  <span className="block truncate text-[13px] font-medium">{c.subject}</span>
-                  <span className="text-muted-foreground block truncate text-[11.5px]">
+              <CommitDotRow
+                key={c.commit}
+                href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                title={c.subject}
+                dot={i ? "var(--muted-foreground)" : "var(--tone-teal)"}
+                subject={c.subject}
+                meta={
+                  <>
                     {c.author}
-                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} ·{" "}
-                    <span className="font-mono">{c.commit.slice(0, 7)}</span>
-                  </span>
-                </a>
-              </li>
+                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} · <span className="font-mono">{c.commit.slice(0, 7)}</span>
+                  </>
+                }
+              />
             ))}
           </ol>
         ) : life.data || life.error ? (
@@ -1825,6 +1137,8 @@ function TimeBar({
   travel,
   play: shown,
   onFrame,
+  onScale,
+  fold,
 }: {
   here: At;
   lens: LensId;
@@ -1835,6 +1149,10 @@ function TimeBar({
   /** The frame Play shows in place (null: the views show `here`). */
   play: Playing | null;
   onFrame: (p: Playing | null) => void;
+  /** Told the scale the bars are at, so the page's folded bar names them. */
+  onScale?: (s: Scale) => void;
+  /** Below sm the panel can be folded away: its title row carries the button that closes it. */
+  fold?: { open: boolean; toggle: () => void; name: string };
 }) {
   const away = isCommitId(here.ref);
   // Where Play started from, to come back to and to read the bars and stops at; arriving at a commit by its
@@ -1847,6 +1165,7 @@ function TimeBar({
   // Off a commit, the tip is this ref once it has resolved (the bar stays mounted while it does).
   const tip = !away ? (here.commit ? { ref: here.ref, commit: here.commit } : null) : (home ?? (head.data ? { ref: "", commit: head.data } : null));
   const [scale, setScale] = useState<Scale>("month");
+  useEffect(() => onScale?.(scale), [onScale, scale]);
   const { buckets, error } = useActivity({ ...here, commit: tip?.commit ?? here.commit }, here.path, scale);
   const now = useNow();
   // When the commit you are at was made, to mark its bucket.
@@ -2166,7 +1485,7 @@ function TimeBar({
         );
       } catch (e) {
         if (!gone) {
-          setFailed(e instanceof Error ? e.message : String(e));
+          setFailed(readError(e));
           setPlaying(false);
         }
       }
@@ -2224,7 +1543,7 @@ function TimeBar({
         if (!away && tip) setHome(tip);
         land(s.commit, file ? baseFor(prev, s) : undefined);
       },
-      (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => setFailed(readError(e)),
     );
   };
   const clearRange = () => {
@@ -2310,8 +1629,22 @@ function TimeBar({
     // On a phone the bars take a line of their own under the controls, so they keep the full width.
     <div className="flex h-full flex-wrap content-center items-stretch gap-x-2.5 gap-y-2 px-3 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-4" aria-label="Time bar">
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 sm:w-[150px] sm:flex-none sm:shrink-0">
-        <span className="truncate text-[12.5px] font-semibold">
-          {lens === "city" ? "Rebuild the city at" : file ? "This file in time" : `Commits per ${scale}`}
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate text-[12.5px] font-semibold">{timeTitle(lens, file, scale)}</span>
+          {fold ? (
+            <button
+              type="button"
+              onClick={fold.toggle}
+              aria-expanded={fold.open}
+              aria-controls="time-panel"
+              aria-label={fold.name}
+              title="Hide the panel"
+              data-time-fold
+              className="text-muted-foreground hover:bg-muted ml-auto flex size-6 shrink-0 items-center justify-center rounded-md sm:hidden"
+            >
+              <ChevronDown className="size-4" aria-hidden />
+            </button>
+          ) : null}
         </span>
         <span
           className={cn("truncate font-mono text-[10.5px]", failed ? "text-destructive" : "text-muted-foreground")}
@@ -2423,8 +1756,8 @@ function TimeBar({
               ) : null}
             </>
           ) : (
-            <p className="text-muted-foreground self-start pb-2 text-[12px]">
-              {error ?? (buckets ? "No commits for this path in the lake." : "")}
+            <p className="text-muted-foreground min-w-0 self-start pb-2 text-[12px] [overflow-wrap:anywhere]">
+              <IdText text={error ?? (buckets ? "No commits for this path in the lake." : "")} />
             </p>
           )}
         </div>
@@ -2508,10 +1841,13 @@ function StatusBar({
   return (
     <StatusFooter>
       <LakeDot error={repos.error} ok={!!r} title={r?.lastSnapshot ? `Snapshot ${r.lastSnapshot}` : undefined}>
-        lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+        <span className="sm:hidden">lake</span>
+        <span className="hidden sm:inline">
+          lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+        </span>
       </LakeDot>
-      <span>{here.repo}</span>
-      <span>{shortRef(here.ref || branch || "HEAD")}</span>
+      <span className="hidden sm:inline">{here.repo}</span>
+      <span className="hidden sm:inline">{shortRef(here.ref || branch || "HEAD")}</span>
       {here.commit ? (
         <a
           href={formatCode({
@@ -2519,7 +1855,7 @@ function StatusBar({
             repo: here.repo,
             id: here.commit,
           })}
-          className="hover:text-foreground flex items-center gap-1"
+          className="hit hover:text-foreground flex items-center gap-1"
           title={here.commit}
         >
           <GitCommitHorizontal className="size-3" />
@@ -2536,42 +1872,10 @@ function StatusBar({
           {blob.lines.to > blob.lines.from ? `–${blob.lines.to}` : ""}
         </span>
       ) : null}
-      <span className="ml-auto">⌘K go to file · ⌥1–7 lenses</span>
+      <span className="ml-auto hidden sm:inline">⌘K go to file · ⌥1–7 lenses</span>
       {blob ? <span>{languageOf(blob.path)}</span> : null}
       <span>{RAIL.find((l) => l.id === lens)?.label}</span>
     </StatusFooter>
-  );
-}
-
-/** The status bar's frame: one mono line under the whole window. */
-export function StatusFooter({ children }: { children: ReactNode }) {
-  return (
-    <footer className="bg-card text-muted-foreground col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
-      {children}
-    </footer>
-  );
-}
-
-/** The lake's health at the start of the status bar: red when the API does not answer. */
-export function LakeDot({
-  error,
-  ok,
-  title,
-  children,
-}: {
-  error?: string | null;
-  ok: boolean;
-  title?: string;
-  children: ReactNode;
-}) {
-  return error ? (
-    <span className="text-destructive flex items-center gap-1.5" title={error}>
-      <Dot tone="bad" className="size-1.5" /> lake not answering
-    </span>
-  ) : (
-    <span className="flex items-center gap-1.5" title={title}>
-      <Dot tone={ok ? "ok" : "idle"} className="size-1.5" /> {children}
-    </span>
   );
 }
 
@@ -2755,15 +2059,17 @@ export function Finder({
 
 const INSPECTOR_KEY = "ahto.workbench.inspector";
 const EXPLORER_KEY = "ahto.workbench.explorer";
+const TIME_KEY = "ahto.workbench.time";
 
 /** Whether a side panel is open: the inspector (⌘J or its X) or the explorer (⌘B or its own button). Kept
- *  per viewer in this browser under `key`; open by default. */
-export function usePanelOpen(key: string) {
+ *  per viewer in this browser under `key`; open by default, or as `open0` says until the person has chosen. */
+export function usePanelOpen(key: string, open0 = true) {
   const [open, setOpen] = useState(() => {
     try {
-      return localStore()?.getItem(key) !== "0";
+      const v = localStore()?.getItem(key);
+      return v == null ? open0 : v !== "0";
     } catch {
-      return true;
+      return open0;
     }
   });
   const toggle = useCallback(
@@ -2779,58 +2085,6 @@ export function usePanelOpen(key: string) {
     [key],
   );
   return [open, toggle] as const;
-}
-
-/** The finder on ⌘K, ⌘P or `t`, the rail's n-th link on ⌥n (up to ⌥9), the inspector on ⌘J and the
- *  explorer on ⌘B when there are ones. */
-export function useWorkbenchKeys(
-  go: (i: number) => void,
-  count: number,
-  toggleInspector?: () => void,
-  toggleExplorer?: () => void,
-) {
-  const [finding, setFinding] = useState(false);
-  useEffect(() => {
-    const typing = (t: EventTarget | null) =>
-      t instanceof HTMLElement &&
-      (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-    const on = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (
-        (mod && !e.shiftKey && !e.altKey && /^[pk]$/.test(e.key.toLowerCase())) ||
-        (!mod && !e.altKey && e.key === "t" && !typing(e.target))
-      ) {
-        e.preventDefault();
-        setFinding(true);
-        return;
-      }
-      if (toggleInspector && mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        toggleInspector();
-        return;
-      }
-      // ⌘B is the editor's own sidebar key (VS Code, Zed); in a text field it stays the field's.
-      if (toggleExplorer && mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !typing(e.target)) {
-        e.preventDefault();
-        toggleExplorer();
-        return;
-      }
-      // ⌥ digits type characters on a Mac keyboard, so the physical key (code) is read.
-      const n = e.altKey && !mod ? /^Digit([1-9])$/.exec(e.code) : null;
-      if (n && Number(n[1]) <= count && !typing(e.target)) {
-        e.preventDefault();
-        go(Number(n[1]) - 1);
-      }
-    };
-    addEventListener("keydown", on);
-    return () => removeEventListener("keydown", on);
-  }, [go, count, toggleInspector, toggleExplorer]);
-  return {
-    finding,
-    open: useCallback(() => setFinding(true), []),
-    close: useCallback(() => setFinding(false), []),
-  };
 }
 
 export type { AtRoute };

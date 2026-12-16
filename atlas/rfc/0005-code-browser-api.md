@@ -1709,8 +1709,8 @@ Measured:
   |---|---|---|---|---|
   | solgo, month | 2,227 + 165,834 | 486,052 | 114 ms, 6 ms | 108 ms |
   | solgo, day | 14,761 + 261,923 | 1,010,792 | 181 ms (first frame 36 ms), 6 ms | 193 ms |
-  | peerd, month | 685 + 38,610 | 82,155 | 60 ms, 6 ms | 40 ms |
-  | peerd, day | 4,864 + 66,595 | 186,058 | 76 ms, 6 ms | 76 ms |
+  | ledgerd, month | 685 + 38,610 | 82,155 | 60 ms, 6 ms | 40 ms |
+  | ledgerd, day | 4,864 + 66,595 | 186,058 | 76 ms, 6 ms | 76 ms |
 
 Tests (2026-11-25, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/... ./cli/...`):
 

@@ -27,7 +27,7 @@ import (
 )
 
 // testMeshCA is a CA key in its own directory and a log that holds only its genesis.
-func testMeshCA(t *testing.T) (crypto.PrivKey, string, *Log) {
+func testMeshCA(t testing.TB) (crypto.PrivKey, string, *Log) {
 	t.Helper()
 	key, _, err := LoadKey(filepath.Join(t.TempDir(), "acme.ca.key"), true)
 	if err != nil {

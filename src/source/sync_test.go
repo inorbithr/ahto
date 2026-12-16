@@ -8,13 +8,40 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
 )
+
+// StatusOf gives the folder refusal its ErrorInfo reason on gRPC; another permission_denied
+// (query.ErrDenied) has none (issue 1387).
+func TestStatusOfFolderReason(t *testing.T) {
+	reason := func(err error) string {
+		for _, d := range status.Convert(StatusOf(err)).Details() {
+			if info, ok := d.(*errdetails.ErrorInfo); ok {
+				return info.GetReason()
+			}
+		}
+		return ""
+	}
+	if got := reason(syncer.ErrLocalRefused); got != protocol.ReasonFolderOnRemote {
+		t.Errorf("folder refusal reason %q, want %s", got, protocol.ReasonFolderOnRemote)
+	}
+	if st := status.Convert(StatusOf(syncer.ErrLocalRefused)); st.Code() != codes.PermissionDenied || st.Message() != syncer.ErrLocalRefused.Error() {
+		t.Errorf("code or message changed: %v", st)
+	}
+	if got := reason(query.ErrDenied); got != "" {
+		t.Errorf("an unrelated permission_denied has reason %q", got)
+	}
+}
 
 // send calls a REST route with a JSON body and decodes a 200 answer into out; it
 // returns the status either way.
@@ -102,8 +129,12 @@ func TestSyncRoutes(t *testing.T) {
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "a.txt", "a\n", "only")
 	body := `{"url": "` + src + `", "sync_interval_seconds": 0}`
-	if code := f.send(t, http.MethodPost, "/v1/source/repositories", body, nil); code != http.StatusForbidden {
+	code, raw := f.sendAs(t, http.MethodPost, "/v1/source/repositories", "application/json", []byte(body))
+	if code != http.StatusForbidden {
 		t.Fatalf("a folder while local folders are off: %d, want 403", code)
+	}
+	if _, info := problem(t, raw); info.Reason != protocol.ReasonFolderOnRemote {
+		t.Errorf("the folder refusal carries reason %q, want %s: %s", info.Reason, protocol.ReasonFolderOnRemote, raw)
 	}
 	f.srv.AllowLocalFolders(true)
 	var added sourcev1.AddRepositoryResponse

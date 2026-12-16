@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -206,7 +207,7 @@ func (mt *maintenance) exportSorted(ctx context.Context, t, dir string, src sort
 			// compress well, #1330): cut the range in two at its middle and sort each half,
 			// instead of failing the compaction for the rest of the run.
 			// Only the COPY is retried: after the check its files are in the run.
-			if !isOutOfMemory(err) || strings.Contains(err.Error(), ": checking ") || r.depth >= maxSplitDepth {
+			if !buildhealth.IsOutOfMemory(err) || strings.Contains(err.Error(), ": checking ") || r.depth >= maxSplitDepth {
 				return 0, err
 			}
 			mid, merr := mt.midCut(ctx, first, src, r)
@@ -234,11 +235,6 @@ type valueRange struct {
 
 // maxSplitDepth is the most times a range is cut in two after it ran out of memory.
 const maxSplitDepth = 10
-
-// isOutOfMemory is whether err is DuckDB's out of memory error.
-func isOutOfMemory(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "Out of Memory Error")
-}
 
 // whereOf is the WHERE clause of the rows of range r of the first sort column, which
 // keep (empty for all) also holds for.

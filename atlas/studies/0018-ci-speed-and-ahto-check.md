@@ -487,3 +487,23 @@ What failed: on PR #1371 (head bffc9168, run 48336572258, 2026-12-09 about 15:30
 Why: `ahto check` runs tasks in parallel. In the same run, `build`, `ingest-gate:probe` and `write-gate:probe` each ran `scripts/build.sh` into the shared `dist/` (the log shows their `building dist/ahto` lines around the failure). The race test ended with `ls dist/*.tmp.*` and saw a temporary file from one of those in-flight builds, so it failed on another task's work, not on a leak of its own.
 
 Fix (PR #1379): `scripts/build.sh` takes an optional `AHTO_DIST=<dir>` (default `dist`, unchanged for every other caller). `build:race:test` builds, runs its exec loops and checks for leftover `*.tmp.*` files only in its own scratch directory, so a parallel task cannot trip it. The script proves its own check on every run: quiet on an empty directory, failing on a planted `.tmp.` file. `mise.toml` and `ci/checks.json` are unchanged.
+
+### scratch-run.sh: exit 75 is tested and the kill cause comes from the kernel (2026-12-10, #1442)
+
+**Asked.** Two follow-ups from the reviews of #1440 and #1426. The exit 75 path of `scripts/scratch-run.sh` (no kernel memory limit holds and `--mem-watch-only` not given) had no test, and the summary named a memory kill from exit status 137 instead of from the kernel.
+
+**Found.** On a system that is not Linux the script never probes, so the decision could only be tested on a Linux host with every probe failing. A systemd scope loses its cgroup with its last process, so `memory.events` cannot be read after the command ends from outside the scope.
+
+**Decided.** `SCRATCH_RUN_NO_KERNEL_LIMIT=1` (a test hook, like `SCRATCH_RUN_NO_SYSTEMD`) makes every probe fail on any system; the test then proves exit 75, that the command did not start, and that `--mem-watch-only` lets the same run through. On the cgroup v2 path the script reads `memory.events` of its own cgroup after the command and its processes are stopped. On the systemd path a small wrapper inside the scope runs the command as its child and reads `memory.events` before the scope goes. `oom_kill` above 0 gives `cap=memory`; a stderr line says `kernel memory.events oom_kill=<n>`. Status 137 stands in only when the count cannot be read. The summary line format is unchanged.
+
+**Built.** `scripts/scratch-run.sh`, `scripts/scratch-run-test.sh` (the nolimit, watchonly and nooom cases, and an `oom_kill >= 1` assertion on the two kernel paths, which the CI cgroup and systemd jobs of `.github/workflows/scratch-run.yml` run through `SCRATCH_EXPECT_MEM`), `docs/development.md`. Also `scripts/gate-test.sh` (see ADR 0008). Not run on a Linux host: the two kernel paths are proven only by those CI jobs.
+
+### Main red on f520c50f: go test's 10-minute default and a 30-minute job with no margin (2026-12-11)
+
+**Asked.** Main run 48683139188 (#1477, Go 1.27.5 and x/net v0.65.0) was red: `check-full` was cancelled at its 30-minute limit (00:37:11 to 01:09:07Z) and `check` failed. The log shows `panic: test timed out after 10m0s` and `FAIL cli 600.713s`.
+
+**Found.** It was not a cache miss. Both runs used the same runner image (ubuntu-26.04 20261129.15.1), the same plan (36 tasks run), the same `go test -race ./...`, and both restored the `ahto-check` and `go-delta` caches. The same packages were 2 to 4 times slower on main than in #1477's own PR run 48672421440: cli 600.7s (killed) against 321.9s, debug/rewrite 456.8s against 142.3s, function 419.1s against 114.3s, p2p 100.8s against 56.8s, protocol 35.4s against 18.0s. On main the heavy race tasks (test, test:noir, test:plain, build:race:test, vuln, ui, vet, lint) all started within the first minutes; in the PR run ui, the gates and vet ran first and `go test -race ./...` started 12 minutes in. That is CPU contention from task order, not a slower test. The PR run itself took 28m34s of the 30m limit.
+
+**Decided.** Every `go test -race` task in `mise.toml` gets an explicit `-timeout 20m`: 3.7 times the 321.9s the cli package took in the PR run, and twice the default that killed it under contention. The `check-full` job limit goes from 30 to 40 minutes because the measured total (28m34s) leaves no margin and a contended run needs more. A real hang still fails, at 20 minutes.
+
+**Built.** `mise.toml` (test, test:full, test:plain, test:noir, the coverage task) and `.github/workflows/ci.yml` (`check-full` `timeout-minutes: 40`).

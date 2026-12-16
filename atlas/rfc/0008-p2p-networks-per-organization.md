@@ -1511,3 +1511,7 @@ separate flake, filed as a follow-up.
 Hand-rolled poll loops left as they are (none sits in a test touched here): `lease_test.go:377`
 and the `measureFailover` loop; `transport_test.go:215` (`converge`), `:299`, `:403`, `:506` and
 `:511`. Each is a candidate for `testwait.Eventually` when its test is next changed.
+
+## Continued in RFC 0049 (2026-12-11)
+
+Chunk 5 is split in RFC 0049: state people create moves as signed operations (phase 2), lake files move by SHA-256 under a signed manifest from publishers only (phase 3, its own RFC).

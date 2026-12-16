@@ -15,9 +15,11 @@ UMask=0027
 # serve, so the run writes through the gateway (--gateway).
 # NEEDS A NON-PUBLIC GATEWAY. The demo runs `public: true`, and a public gateway refuses the
 # whole task service, to a loopback caller with the write token as well (task.Server.store:
-# "tasks are the owner's own"; test TestTaskCommandGatewayPublic). With allow_remote there is
-# no write token either. So on this demo the run files nothing: keep the timer disabled
-# until it points at a private gateway (public: false, loopback only) that holds the tasks.
+# "tasks are the owner's own"; test TestTaskCommandGatewayPublic). With allow_remote the
+# gateway mints its write token under the ahto user's data dir and the run, as the same user,
+# reads and sends it, but public mode still refuses the tasks. So on this demo the run files
+# nothing: keep the timer disabled until it points at a private gateway (public: false,
+# loopback only) that holds the tasks.
 ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly --gateway 127.0.0.1:8080
 TimeoutStartSec=2h
 MemoryMax=3G

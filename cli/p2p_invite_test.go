@@ -12,13 +12,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -29,6 +32,7 @@ import (
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/invite"
 )
 
 // ahtoAt runs `ahto p2p <args>` with the config at cfgPath and returns what it printed.
@@ -284,54 +288,6 @@ func TestP2PJoinRefusesWhereItCannotSave(t *testing.T) {
 	}
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {
 		t.Errorf("a refused join wrote the saved file: %v", err)
-	}
-}
-
-// openInvite takes only an invite the CA signed, before it expires, for the fingerprint
-// given.
-func TestOpenInvite(t *testing.T) {
-	f := newInviteFixture(t)
-	now := time.Now()
-	inv, l, err := openInvite(f.invite, f.fingerprint, now)
-	if err != nil || inv.Network != "acme" || l.Len() != 1 || len(inv.Bootstrap) != 1 || inv.Bootstrap[0] != f.boot {
-		t.Fatalf("open: %+v %v", inv, err)
-	}
-
-	// edit decodes the invite, changes it and encodes it again, keeping the signature.
-	edit := func(change func(*nodeInvite)) string {
-		b, err := base64.RawURLEncoding.DecodeString(f.invite)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var v nodeInvite
-		if err := json.Unmarshal(b, &v); err != nil {
-			t.Fatal(err)
-		}
-		change(&v)
-		if b, err = json.Marshal(v); err != nil {
-			t.Fatal(err)
-		}
-		return base64.RawURLEncoding.EncodeToString(b)
-	}
-	for name, c := range map[string]struct {
-		text, fingerprint string
-		at                time.Time
-		want              string
-	}{
-		"wrong fingerprint": {f.invite, "sha256:0000", now, "fingerprint"},
-		"expired":           {f.invite, f.fingerprint, inv.Expires, "expired"},
-		"other bootstrap": {edit(func(v *nodeInvite) {
-			v.Bootstrap = []string{"/ip4/203.0.113.9/tcp/4001/p2p/" + strings.Split(f.boot, "/p2p/")[1]}
-		}), f.fingerprint, now, "signature"},
-		"later expiry":  {edit(func(v *nodeInvite) { v.Expires = v.Expires.Add(time.Hour) }), f.fingerprint, now, "signature"},
-		"other network": {edit(func(v *nodeInvite) { v.Network = "beta" }), f.fingerprint, now, "signature"},
-		"no signature":  {edit(func(v *nodeInvite) { v.Sig = nil }), f.fingerprint, now, "signature"},
-		"version":       {edit(func(v *nodeInvite) { v.V = 2 }), f.fingerprint, now, "version"},
-		"not base64":    {"%%%", f.fingerprint, now, "does not read"},
-	} {
-		if _, _, err := openInvite(c.text, c.fingerprint, c.at); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want %q", name, err, c.want)
-		}
 	}
 }
 
@@ -773,23 +729,6 @@ func TestP2PGrantAfterRevokeAndExpiry(t *testing.T) {
 }
 
 // An invite from the sealed-psk format is refused with the new flow named, before anything is saved.
-func TestP2PJoinRefusesTheOldPSKInvite(t *testing.T) {
-	f, _ := newPSKFixture(t)
-	invite, fp := inviteFrom(t, f.adminCfg)
-	b, _ := base64.RawURLEncoding.DecodeString(invite)
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	m["psk"] = map[string]any{"sealed": "AAAA"}
-	b, _ = json.Marshal(m)
-	old := base64.RawURLEncoding.EncodeToString(b)
-	_, _, err := openInvite(old, fp, time.Now())
-	if err == nil || !strings.Contains(err.Error(), "admit --grant") || !strings.Contains(err.Error(), "join --grant") {
-		t.Errorf("an old psk invite: %v", err)
-	}
-}
-
 // A psk network takes tcp bootstrap addresses only; a quic one is refused at invite time.
 func TestP2PPSKInviteRefusesQUICBootstrap(t *testing.T) {
 	f, _ := newPSKFixture(t)
@@ -811,7 +750,7 @@ func TestSignatureDomainsDistinct(t *testing.T) {
 		"sign-in":     identity.SignContext,
 		"possession":  identity.PossessionContext,
 		"node stats":  nodestats.Domain,
-		"invite":      inviteDomain,
+		"invite":      invite.Domain,
 		"grant":       grantDomain,
 		"grant seal":  grantSealDomain,
 		"members v1":  "ahto/members/v1\n",
@@ -1106,5 +1045,171 @@ func TestP2PServiceCreateNetworkCodesAndLock(t *testing.T) {
 	writeConfig(t, saved, "protocol: [not, a, map\n")
 	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "later"}); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("an unreadable saved file: %v", err)
+	}
+}
+
+// A second network made with no listen gets free ports of its own, and a psk network joined
+// next to it gets TCP-only addresses: both used to be refused by the settings check
+// ("each network sets its own listen", "a psk works over TCP only"; issue #1583).
+func TestP2PServiceSecondNetworkPicksListen(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	ctx := t.Context()
+
+	for _, id := range []string{"home", "work"} {
+		if _, err := node.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id}); err != nil {
+			t.Fatalf("CreateNetwork %s: %v", id, err)
+		}
+	}
+	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || !inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	if _, err := node.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
+		t.Fatalf("JoinNetwork of a psk network: %v", err)
+	}
+	b, _ := os.ReadFile(saved)
+	var doc struct {
+		P2P p2p.Settings `yaml:"p2p"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]string{}
+	for _, n := range doc.P2P.Networks {
+		switch n.ID {
+		case "home":
+			if len(n.Listen) != 0 {
+				t.Errorf("the first network keeps the default listen: %v", n.Listen)
+			}
+		case "work", "acme":
+			if len(n.Listen) == 0 {
+				t.Errorf("%s has no listen of its own:\n%s", n.ID, b)
+			}
+			for _, a := range n.Listen {
+				if n.ID == "acme" && strings.Contains(a, "quic") {
+					t.Errorf("a psk network listens on %s", a)
+				}
+				if other, ok := ports[a]; ok {
+					t.Errorf("%s and %s both listen on %s", n.ID, other, a)
+				}
+				ports[a] = n.ID
+			}
+		}
+	}
+	if len(doc.P2P.Networks) != 3 {
+		t.Errorf("networks: %+v", doc.P2P.Networks)
+	}
+}
+
+// A non-psk network joined next to another with no listen gets free ports of its own, the
+// same pick CreateNetwork makes: a TCP port and the same UDP port. An explicit listen that
+// collides is still refused, and the networks already saved are left as they were (issue #1651).
+func TestP2PServiceSecondJoinPicksListen(t *testing.T) {
+	f := newInviteFixture(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	ctx := t.Context()
+	read := func() map[string]p2p.Network {
+		b, _ := os.ReadFile(saved)
+		var doc struct {
+			P2P p2p.Settings `yaml:"p2p"`
+		}
+		if err := yaml.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]p2p.Network{}
+		for _, n := range doc.P2P.Networks {
+			m[n.ID] = n
+		}
+		return m
+	}
+
+	for _, id := range []string{"home", "work"} {
+		if _, err := node.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id}); err != nil {
+			t.Fatalf("CreateNetwork %s: %v", id, err)
+		}
+	}
+	before := read()
+	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	req := &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint(), Listen: before["work"].Listen}
+	if _, err := node.JoinNetwork(ctx, req); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a join on another network's listen: %v", err)
+	}
+	if _, ok := read()["acme"]; ok {
+		t.Fatal("the refused join was saved")
+	}
+
+	if _, err := node.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
+		t.Fatalf("JoinNetwork with no listen: %v", err)
+	}
+	after := read()
+	acme := after["acme"]
+	if len(acme.Listen) != 2 {
+		t.Fatalf("acme listen = %v, want a TCP and a UDP address", acme.Listen)
+	}
+	var tcp, udp string
+	for _, a := range acme.Listen {
+		parts := strings.Split(a, "/")
+		switch {
+		case strings.Contains(a, "/tcp/"):
+			tcp = parts[len(parts)-1]
+		case strings.Contains(a, "/udp/") && strings.Contains(a, "quic"):
+			udp = parts[len(parts)-2]
+		}
+	}
+	if tcp == "" || tcp != udp {
+		t.Errorf("acme listen = %v, want the same TCP and UDP port", acme.Listen)
+	}
+	for _, id := range []string{"home", "work"} {
+		if !reflect.DeepEqual(before[id], after[id]) {
+			t.Errorf("%s changed: %+v -> %+v", id, before[id], after[id])
+		}
+		for _, a := range after[id].Listen {
+			if slices.Contains(acme.Listen, a) {
+				t.Errorf("acme and %s both listen on %s", id, a)
+			}
+		}
+	}
+}
+
+// A psk network joined on a node whose p2p.listen holds the QUIC listener is saved with TCP-only
+// listen addresses, not refused with "a psk works over TCP only" (issue #1583).
+func TestP2PServicePSKJoinWithQUICListener(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n  listen: [/ip4/0.0.0.0/udp/4311/quic-v1, /ip4/0.0.0.0/tcp/4311]\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	inv, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || !inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err != nil {
+		t.Fatalf("JoinNetwork: %v", err)
+	}
+	b, _ := os.ReadFile(saved)
+	if !strings.Contains(string(b), "/ip4/0.0.0.0/tcp/4311") || strings.Contains(string(b), "quic") {
+		t.Errorf("the psk network is not saved with TCP-only listen:\n%s", b)
 	}
 }

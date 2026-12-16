@@ -31,7 +31,10 @@ type Registry struct {
 	order    []string // Names, then the custom agents by name
 	fallback string
 	dispatch Dispatch
-	mcp      map[string]MCPServer // every server of agents.mcp.servers, enabled or not
+	// detach are the caps on detached runs (agents.max_detached_per_person, agents.max_detached).
+	detachPerson, detachGateway int
+	taskRuns                    bool                 // agents.task_runs
+	mcp                         map[string]MCPServer // every server of agents.mcp.servers, enabled or not
 }
 
 // NewRegistry builds the agents of s.
@@ -79,6 +82,7 @@ func (r *Registry) Reload(s Settings) {
 	}
 	r.mu.Lock()
 	r.agents, r.order, r.fallback, r.dispatch, r.mcp = agents, order, s.Default, s.Dispatch, s.MCP.Servers
+	r.detachPerson, r.detachGateway, r.taskRuns = s.MaxDetachedPerPerson, s.MaxDetached, s.TaskRuns
 	r.mu.Unlock()
 }
 
@@ -95,11 +99,25 @@ func (r *Registry) api(name, kind string, cfg Config, claude string, mcp map[str
 	return a
 }
 
+// TaskRuns is agents.task_runs in use.
+func (r *Registry) TaskRuns() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.taskRuns
+}
+
 // Dispatch is the dispatch settings in use (RFC 0030).
 func (r *Registry) Dispatch() Dispatch {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.dispatch
+}
+
+// DetachLimits are the caps on detached runs in use: per person and for the gateway.
+func (r *Registry) DetachLimits() (person, gateway int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.detachPerson, r.detachGateway
 }
 
 // MCPServer is the server of that name under agents.mcp.servers, enabled or not: as the

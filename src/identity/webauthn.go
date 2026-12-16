@@ -221,7 +221,9 @@ func clientData(b []byte, typ string, nonce []byte, origin string) error {
 
 // relyingParty is the caller's origin and its relying party id, the origin's host, so a
 // passkey is for one host name and never its parent domain (§5.1.3 step 7, §7.1 step 9).
-// The origin must be loopback or one of Origins: the node chooses its relying party.
+// The origin must be loopback or one of Origins: the node chooses its relying party. The gateway
+// hands over a loopback origin only when it is the gateway's own (protocol.OwnOrigin, callerOf), so
+// a page on another port of this machine gets no origin and no ceremony.
 func (s *Service) relyingParty(ctx context.Context) (string, string, error) {
 	origin := protocol.FromGateway(ctx, protocol.MDOrigin)
 	u, err := url.Parse(origin)

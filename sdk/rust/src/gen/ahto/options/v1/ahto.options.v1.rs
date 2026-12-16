@@ -22,6 +22,15 @@ pub enum Need {
     RunsDispatch = 6,
     /// The grant network.admin.
     Admin = 7,
+    /// The grant network.read: the listing calls of P2PService (networks, self, peers, members),
+    /// which show peer and listen addresses, so read does not carry them. Met by it or by network.admin.
+    NetworkRead = 8,
+    /// The grant phone.link: the five calls of PhoneLinkService (publish items, watch the link,
+    /// publish a detail, resolve an answer, list phones) and nothing in P2PService. Met by it or
+    /// by network.admin; unlike network.admin an agent credential may hold it.
+    /// Network-wide only: its calls name a network, not a repository, so a grant with a
+    /// resource glob is refused (scoping is unsupported for phone.link).
+    PhoneLink = 9,
 }
 impl Need {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -38,6 +47,8 @@ impl Need {
             Self::SourceWrite => "NEED_SOURCE_WRITE",
             Self::RunsDispatch => "NEED_RUNS_DISPATCH",
             Self::Admin => "NEED_ADMIN",
+            Self::NetworkRead => "NEED_NETWORK_READ",
+            Self::PhoneLink => "NEED_PHONE_LINK",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -51,6 +62,8 @@ impl Need {
             "NEED_SOURCE_WRITE" => Some(Self::SourceWrite),
             "NEED_RUNS_DISPATCH" => Some(Self::RunsDispatch),
             "NEED_ADMIN" => Some(Self::Admin),
+            "NEED_NETWORK_READ" => Some(Self::NetworkRead),
+            "NEED_PHONE_LINK" => Some(Self::PhoneLink),
             _ => None,
         }
     }

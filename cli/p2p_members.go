@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -30,6 +29,8 @@ import (
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/p2p/invite"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // The membership commands (atlas/rfc/0008, chunk 2). The CA key stays on the admin's
@@ -419,7 +420,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
 			&ucli.StringFlag{Name: "invite", Usage: "the invite id `ahto p2p join` printed: it spends the invite, and the log refuses a second peer under it"},
-			&ucli.DurationFlag{Name: "grant-ttl", Value: inviteTTL, Usage: "how long the grant opens, at most 168h (with --grant)"},
+			&ucli.DurationFlag{Name: "grant-ttl", Value: invite.TTL, Usage: "how long the grant opens, at most 168h (with --grant)"},
 			&ucli.StringFlag{Name: "grant", Usage: "the grant key `ahto p2p join` printed on the node (psk networks): prints the pre-shared key sealed to that node"},
 			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
 		},
@@ -739,10 +740,14 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_, head := l.Head()
 	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tPEER\tROLES\tEXPIRES\tSTATE")
-	now := time.Now()
-	for _, m := range l.Members() {
+	return writeTable(w, membersTable(l.Members(), time.Now()))
+}
+
+// membersTable is the members of a log as the text table of `ahto p2p network`. A name is
+// shown without control characters, so a tab or a newline cannot add a column or a row.
+func membersTable(ms []p2p.Member, now time.Time) table {
+	t := newTable(len(ms), "NAME", "PEER", "ROLES", "EXPIRES", "STATE")
+	for _, m := range ms {
 		state := "live"
 		switch {
 		case m.Revoked:
@@ -750,9 +755,9 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 		case !m.Live(now):
 			state = "expired"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.Name, m.ID, strings.Join(m.Roles, ","), expiresText(m.Expires), state)
+		t.Add(ui.Clean(m.Name), m.ID.String(), strings.Join(m.Roles, ","), expiresText(m.Expires), state)
 	}
-	return tw.Flush()
+	return t
 }
 
 // p2pPublish is `ahto p2p publish`: publishLog, then its text.

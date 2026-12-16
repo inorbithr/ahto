@@ -3,7 +3,7 @@
 // never text unless it was started with bodies. Everything here is read from those four rpcs; nothing is made up.
 import type { DescMessage, JsonValue, MessageShape } from "@bufbuild/protobuf";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { call, parse, serverText } from "./api.ts";
+import { call, couldNot, parse, serverText } from "./api.ts";
 import { percentile } from "./format.ts";
 import { connectWatch, type Connect } from "./watch.ts";
 import type { Span as JsonSpan } from "./debug.ts";
@@ -320,6 +320,13 @@ const spanIdOf = (seq: bigint) => seq.toString(16).padStart(16, "0");
 
 /** The error text a read failed with, and whether the gateway refused the tap rather than failing to answer it. */
 export const tapError = (e: string | null) => (e && /permission|not allowed|denied|public/i.test(e) ? { refused: true, text: serverText(e) } : e ? { refused: false, text: serverText(e) } : null);
+
+/** The note for a tap read that failed: the refusal's own line for a permission error, else one sentence
+ *  ("ahto could not read agent traffic right now." or "ahto could not read agent traffic: <the server's line>."). */
+export const tapNote = (e: string | null, what: string, refusal: string): string | null => {
+  const err = tapError(e);
+  return err ? (err.refused ? refusal : couldNot(what, err.text)) : null;
+};
 
 /** "server · tool": the tool name without its mcp__<server>__ prefix when the server is known. */
 export const toolLabel = (server: string, name: string) => {

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OVERVIEW_TABS, overviewTabAt, overviewTabHref, formatCode, isCommitId, monthHref,
-  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, renamedHref, repoLinkOf, repoPathOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
+  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, renamedHref, repoLinkOf, repoPathOf, shortRef, splitCommitIds, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -200,4 +200,17 @@ test("security tabs: the same ?tab= scheme, a tab change drops the open advisory
   }
   assert.equal(withQuery(`${at}?tab=findings&fsev=high`, { tab: null, id: null }), `${at}?fsev=high`);
   assert.deepEqual(parseCode("github.com%2Fgolang%2Fgo/security/HEAD", "tab=sources"), { view: "security", repo: "github.com/golang/go", ref: "HEAD", path: "" });
+});
+
+test("splitCommitIds: a full commit id in an error shows as 12 characters, with the whole id kept", () => {
+  const id = "54a60f0fa1774d24244e19096c3f41b1d258f452";
+  assert.deepEqual(splitCommitIds(`path "src/main.go" is not in the tree of ${id}`), [
+    { text: 'path "src/main.go" is not in the tree of ' },
+    { text: "54a60f0fa177", id },
+  ]);
+  assert.deepEqual(splitCommitIds("no ids here"), [{ text: "no ids here" }]);
+  assert.deepEqual(splitCommitIds(`${id}.`), [{ text: "54a60f0fa177", id }, { text: "." }]);
+  // A 41-character run of hex is not an object id and is left alone.
+  assert.deepEqual(splitCommitIds(`${id}0`), [{ text: `${id}0` }]);
+  assert.deepEqual(splitCommitIds(""), []);
 });

@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 // oomHelper is the body of a test program started with LC_AHTO_TEST_OOM: it caps its address
@@ -108,5 +110,66 @@ func TestExitMessageCases(t *testing.T) {
 		if c.want != "" && got != c.want || c.not != "" && got == c.not || !strings.HasPrefix(got, "the query") && got != memoryCapMessage {
 			t.Errorf("%s: exitMessage = %q", c.name, got)
 		}
+	}
+}
+
+// The parent logs how a worker that ended without an answer ended: its exit code and its
+// state, with the tail of its stderr (issue 1334).
+func TestNoAnswerLogsTheWorkersExitCode(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "echo boom >&2; exit 3")
+	tail := &tailBuffer{}
+	cmd.Stderr = tail
+	waited := cmd.Run()
+	p := &workerProc{s: &Workers{logger: zerolog.New(&buf)}, cmd: cmd, waited: waited, tail: tail}
+	_ = p.noAnswer()
+	out := buf.String()
+	for _, want := range []string{`"exit_code":3`, `exit status 3`, "boom", "ended without an answer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %q", out, want)
+		}
+	}
+}
+
+// A worker whose parent is gone writes its exit line to a closed stderr pipe. Go would end it
+// with SIGPIPE there; the exit status must stay 1 (review of the exit-cause change).
+func TestExitNoteToClosedStderrKeepsTheStatus(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	cmd := exec.CommandContext(t.Context(), exe)
+	cmd.Env = append(os.Environ(), "LC_AHTO_TEST_EXITNOTE=1")
+	cmd.Stderr = w
+	err = cmd.Run()
+	_ = w.Close()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("helper ended %v (%v), want exit status 1 (not a SIGPIPE death)", cmd.ProcessState, err)
+	}
+}
+
+// The line a worker leaves on a cap exit is built from constants and the exit code only: no
+// query text, no path.
+func TestExitNoteLineHasOnlyConstants(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	exitNote(1, cpuCapMessage)
+	exitNote(1, memoryCapMessage)
+	os.Stderr = old
+	_ = w.Close()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+	want := "ahto: query worker: exit 1: " + cpuCapMessage + "\nahto: query worker: exit 1: " + memoryCapMessage + "\n"
+	if buf.String() != want {
+		t.Errorf("lines %q, want %q", buf.String(), want)
 	}
 }

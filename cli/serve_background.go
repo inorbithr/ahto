@@ -238,7 +238,7 @@ func serveBackground(ctx context.Context, cmd *ucli.Command) error {
 		removeIfPID(pidPath, pid)
 		return fmt.Errorf("serve: %s; the log %s ends:\n%s", why, logPath, logTail(logPath, logFrom))
 	}
-	// The port stays closed while the heads load (--warm-wait), so wait that long and more.
+	// The port opens at once unless --warm-wait keeps it closed while the heads load, so wait that long and more.
 	deadline := time.After(cmd.Duration("warm-wait") + 30*time.Second)
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()

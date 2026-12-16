@@ -64,7 +64,9 @@ test("LakeLoad follows each read: listed, started, ended, failed, finished", asy
   assert.equal(load.finish(lakeOf("go", 8_000)), 1_300, "finish gives what the repository took");
   assert.deepEqual(load.snapshot().repos[0].done, { changes: 4, people: 1, files: 8_000, error: undefined });
   assert.equal(load.end(), 1_800, "end gives what the whole lake took");
-  assert.ok(seen.length >= 6);
+  assert.equal(seen.length, 0, "told once per frame, not per read");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(seen.length, 1);
 });
 
 test("repoDone counts the reads done; a running read counts nothing yet", async () => {
@@ -110,4 +112,21 @@ test("timeLeft falls back to what the last load took in this browser, and stops 
 
 test("msText: short durations as people read them", () => {
   assert.deepEqual([0, 420, 7_830, 9_960, 42_400, 60_000, 72_000, -5].map(msText), ["0.0 s", "0.4 s", "7.8 s", "10 s", "42 s", "1 min", "1 min 12 s", "0.0 s"]);
+});
+
+test("LakeLoad tells subscribers once per frame, with the last change", async () => {
+  const load = new LakeLoad({}, () => 1);
+  let calls = 0;
+  let last: unknown;
+  load.subscribe(() => (calls++, (last = load.snapshot())));
+  load.listed(repos);
+  for (let i = 0; i < 20; i++) await load.step("go", "head", () => read("x"));
+  assert.equal(calls, 0, "nothing is told inside the frame");
+  assert.equal(load.snapshot().repos.length, 2, "the snapshot is current at once");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls, 1);
+  assert.equal(last, load.snapshot(), "the last change is the one delivered");
+  load.listed([repos[0]]);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls, 2);
 });

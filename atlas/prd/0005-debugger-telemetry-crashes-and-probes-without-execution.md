@@ -591,3 +591,13 @@ Chunk 1 is done when all of these hold:
   path only), so the agent session log keeps its loopback-only rule there too (Chunk 4).
   `TestDebugReadsUnderAllowRemoteNeedSignIn` no longer marks the server itself and checks `ListAgentSessions` in all
   three cases.
+- 2026-12-12: the probe list draws a window of its rows once it holds more than 60 (study 0073, "a windowed probe
+  list", issue #1603). Up, Down, Page Up, Page Down, Home and End move through all rows with one tab stop, and a
+  windowed table says its row count (`aria-rowcount`) and each row's place (`aria-rowindex`). The browser's find in
+  page sees only the drawn rows; a "Filter probes" box over the whole loaded list (file:line, service, state,
+  message, people; Escape clears it; it says "12 of 500") is the way to search all of them.
+- 2026-12-12: the hit list of a probe's page is drawn as a window too once it holds more than 60 hits (study 0073, "the
+  hit list windowed too", PR 9), with the same keys, row counts and one tab stop as the probe list. A "Filter hits" box
+  (number, time, trace, shown values or log line, watch answers; Escape clears it; it says "110 of 500") searches all
+  of them; the browser's find in page sees only the drawn rows. The probe and hit lists share one matcher, one box and
+  one window hook.

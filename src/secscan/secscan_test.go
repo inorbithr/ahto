@@ -489,3 +489,18 @@ func TestReasonText(t *testing.T) {
 		}
 	}
 }
+
+// A very long reason is cut to maxReasonRunes runes plus an ellipsis, on a rune boundary.
+func TestReasonTextCapped(t *testing.T) {
+	long := strings.Repeat("é", 500)
+	for _, src := range []string{
+		"package x\nfunc f() {\n\texec.Command(n) //nolint:gosec // " + long + "\n}\n",
+		"package x\nfunc f() {\n\texec.Command(n) // ahto-scan: reviewed " + long + "\n}\n",
+	} {
+		hits := Scan("x.go", []byte(src))
+		want := strings.Repeat("é", maxReasonRunes) + "…"
+		if len(hits) != 1 || hits[0].Reason != want {
+			t.Errorf("hits = %+v, want a reason of %d runes and an ellipsis", hits, maxReasonRunes)
+		}
+	}
+}

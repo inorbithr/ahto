@@ -14,7 +14,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-command -v jactionlint >/dev/null || { echo "jactionlint is not installed (mise run actionlint installs it)" >&2; exit 1; }
+found="$(command -v jactionlint)" || { echo "jactionlint is not installed (mise run actionlint installs it)" >&2; exit 1; }
+# A mise shim is the mise binary under another name: hashing it would check mise, not jactionlint
+# (and mise picks the tool at run time). Refuse it before hashing; `mise run actionlint` puts the
+# real binary first on PATH. The hash below is of the resolved file, never of a link to it.
+real="$(realpath "$found" 2>/dev/null || readlink -f "$found" 2>/dev/null || echo "$found")"
+case "$found" in */shims/*) shim=1 ;; *) shim= ;; esac
+[ "$(basename "$real")" = mise ] && shim=1
+if [ -n "$shim" ]; then
+  echo "jactionlint resolves to the mise shim: run it through mise (mise run actionlint)" >&2
+  exit 1
+fi
 
 # mise cannot lock the github backend (mise.lock has no entry, so mise checks no checksum), so the
 # binary is checked here. Each hash is the sha256 of the jactionlint binary inside the 2.7.0 release
@@ -27,8 +37,8 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) want=0f564f1cd0ef0234cdc816d288678a7f31fb4b64d81ef5efcfbd08468be4b51a ;;
   *) echo "no pinned jactionlint 2.7.0 hash for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
-if command -v sha256sum >/dev/null; then got=$(sha256sum "$(command -v jactionlint)" | cut -d' ' -f1)
-else got=$(shasum -a 256 "$(command -v jactionlint)" | cut -d' ' -f1); fi
+if command -v sha256sum >/dev/null; then got=$(sha256sum "$real" | cut -d' ' -f1)
+else got=$(shasum -a 256 "$real" | cut -d' ' -f1); fi
 [ "$got" = "$want" ] || { echo "jactionlint binary does not match the pinned 2.7.0 release (sha256 $got)" >&2; exit 1; }
 
-exec jactionlint --profile correctness --no-hints -i '^(shellcheck|pyflakes)$' .github/workflows/*.yml
+exec "$real" --profile correctness --no-hints -i '^(shellcheck|pyflakes)$' .github/workflows/*.yml

@@ -15,6 +15,8 @@ class Need(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     NEED_SOURCE_WRITE: _ClassVar[Need]
     NEED_RUNS_DISPATCH: _ClassVar[Need]
     NEED_ADMIN: _ClassVar[Need]
+    NEED_NETWORK_READ: _ClassVar[Need]
+    NEED_PHONE_LINK: _ClassVar[Need]
 NEED_UNSPECIFIED: Need
 NEED_PUBLIC: Need
 NEED_SESSION: Need
@@ -23,5 +25,9 @@ NEED_TASKS_WRITE: Need
 NEED_SOURCE_WRITE: Need
 NEED_RUNS_DISPATCH: Need
 NEED_ADMIN: Need
+NEED_NETWORK_READ: Need
+NEED_PHONE_LINK: Need
 NEEDS_FIELD_NUMBER: _ClassVar[int]
 needs: _descriptor.FieldDescriptor
+LONG_LIVED_FIELD_NUMBER: _ClassVar[int]
+long_lived: _descriptor.FieldDescriptor

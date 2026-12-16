@@ -32,7 +32,7 @@ import (
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
-func p2pEnv(t *testing.T) {
+func p2pEnv(t testing.TB) {
 	t.Helper()
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "LAKE_DIR"} {
 		t.Setenv(EnvPrefix+k, "")
@@ -41,7 +41,7 @@ func p2pEnv(t *testing.T) {
 	t.Cleanup(func() { log.Logger, zerolog.DefaultContextLogger = oldLog, oldCtx })
 }
 
-func writeConfig(t *testing.T, path, body string) {
+func writeConfig(t testing.TB, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -243,6 +243,23 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			if acme.GetPeerId() != aID.String() || beta.GetPeerId() != betaID.String() {
 				return fmt.Errorf("peer IDs: acme %s beta %s", acme.GetPeerId(), beta.GetPeerId())
 			}
+			if acme.GetRestartRequired() || beta.GetRestartRequired() {
+				return fmt.Errorf("a running network asks for a restart: acme %v beta %v", acme.GetRestartRequired(), beta.GetRestartRequired())
+			}
+			// A network the settings hold and no node runs is listed with restart_required,
+			// its peer ID from its key file and counts of 0 (RFC 0051 section 7).
+			_, gammaID, err := p2p.LoadKey(filepath.Join(keys, "gamma.key"), true)
+			if err != nil {
+				return err
+			}
+			writeConfig(t, cfgPath, config(true)+"    - {id: gamma, listen: [/ip4/127.0.0.1/tcp/0]}\n")
+			ns = networks()
+			gamma := ns["gamma"]
+			if len(ns) != 3 || gamma == nil || !gamma.GetRestartRequired() || gamma.GetPeerId() != gammaID.String() ||
+				gamma.GetMembers() != 0 || gamma.GetConnected() != 0 || ns["acme"].GetRestartRequired() || ns["beta"].GetRestartRequired() {
+				return fmt.Errorf("list networks with a saved one that is not running: %v", ns)
+			}
+			writeConfig(t, cfgPath, config(true))
 			if sh := acme.GetShares(); len(sh) != 1 || sh[0].GetRepo() != "github.com/acme/*" || sh[0].GetAccess() != "read" {
 				return fmt.Errorf("acme shares: %v", sh)
 			}
@@ -548,5 +565,56 @@ func TestP2PStatusUsesAdminListener(t *testing.T) {
 		if _, err := runCLI(t, body, "p2p", "status"); err == nil || !strings.Contains(err.Error(), "probably") {
 			t.Errorf("config %q used the admin listener: %v", body, err)
 		}
+	}
+}
+
+// BenchmarkListNetworksSaved is ListNetworks with Ops.Saved wired as `ahto serve` wires it: each
+// call goes through the real config reload (settings file on disk, layers merged) and reads
+// the key file of each stopped network. No node runs, so every saved network is a stopped one.
+func BenchmarkListNetworksSaved(b *testing.B) {
+	for _, n := range []int{0, 1, 4} {
+		b.Run(fmt.Sprintf("stopped=%d", n), func(b *testing.B) {
+			p2pEnv(b)
+			dir := b.TempDir()
+			keys := filepath.Join(dir, "keys")
+			var nets strings.Builder
+			for i := range n {
+				id := fmt.Sprintf("net%d", i)
+				if _, _, err := p2p.LoadKey(filepath.Join(keys, id+".key"), true); err != nil {
+					b.Fatal(err)
+				}
+				fmt.Fprintf(&nets, "    - {id: %s, listen: [/ip4/127.0.0.1/tcp/%d]}\n", id, 4100+i)
+			}
+			cfg := fmt.Sprintf("p2p:\n  enabled: %t\n  dir: %s\n  nat: {port_map: false, autonat: false, hole_punching: false}\n", n > 0, keys)
+			if n > 0 {
+				cfg += "  networks:\n" + nets.String()
+			}
+			cfgPath := filepath.Join(dir, "ahto.yaml")
+			writeConfig(b, cfgPath, cfg)
+			o := Options{EnvPrefix: EnvPrefix}
+			cmd := &ucli.Command{
+				Name: "ahto", Flags: Flags(o), Before: Before[Settings](o),
+				Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+				Action: func(ctx context.Context, _ *ucli.Command) error {
+					srv := p2p.NewServer(nil, nil).WithOps(p2pOps(ctx))
+					req := &p2pv1.ListNetworksRequest{}
+					res, err := srv.ListNetworks(ctx, req)
+					if err != nil || len(res.GetNetworks()) != n {
+						b.Fatalf("%d networks, want %d: %v", len(res.GetNetworks()), n, err)
+					}
+					b.ReportAllocs()
+					b.ResetTimer()
+					for b.Loop() {
+						if _, err := srv.ListNetworks(ctx, req); err != nil {
+							b.Fatal(err)
+						}
+					}
+					return nil
+				},
+			}
+			if err := cmd.Run(b.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error"}); err != nil {
+				b.Fatal(err)
+			}
+		})
 	}
 }

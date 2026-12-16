@@ -13,6 +13,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // maxFolders is the most folders ListFolders answers.
@@ -21,7 +22,7 @@ const maxFolders = 2000
 // ListFolders lists the folders in a folder on this machine, for picking one to add.
 func (s *Server) ListFolders(_ context.Context, req *sourcev1.ListFoldersRequest) (*sourcev1.ListFoldersResponse, error) {
 	if !s.sync.LocalAllowed() {
-		return nil, status.Error(codes.PermissionDenied, "listing folders on the server is off while the gateway accepts remote clients (protocol.allow_remote)")
+		return nil, protocol.ReasonStatus(codes.PermissionDenied, protocol.ReasonFolderOnRemote, "listing folders on the server is off while the gateway accepts remote clients (protocol.allow_remote)", nil)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

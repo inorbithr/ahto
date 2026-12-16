@@ -3,6 +3,7 @@
 // and `MoreFooter` (parts.tsx) is the button under the table. Used by repositories, history, findings,
 // dependencies and advisories.
 import { useMemo, useState } from "react";
+import { readError } from "./api.ts";
 
 /** One page of a list: its rows and the token for the next page ("" when this is the last). */
 export type Page<T> = { rows: T[]; next: string };
@@ -44,7 +45,7 @@ export function useMore<T>(
     setM({ ...base, busy: true });
     page(next).then(
       (r) => setM((x) => (x && x.key !== key ? x : { key, rows: [...base.rows, ...r.rows], next: r.next, busy: false, error: null })),
-      (e: unknown) => setM((x) => (x && x.key !== key ? x : { ...base, busy: false, error: e instanceof Error ? e.message : String(e) })),
+      (e: unknown) => setM((x) => (x && x.key !== key ? x : { ...base, busy: false, error: readError(e) })),
     );
   };
   return { rows, next, busy: !!extra?.busy, error: extra?.error ?? null, more };

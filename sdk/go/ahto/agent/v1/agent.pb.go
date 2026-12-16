@@ -406,7 +406,31 @@ type RunRequest struct {
 	// (RFC 0030, issue 1253). Off by default. It is on only when the run asks AND the
 	// peer's agents.claude.sandbox_mcp allows; asked of a peer that does not, the run is
 	// refused with FAILED_PRECONDITION naming the peer setting.
-	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	Mcp bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	// Keep the run going when this call ends (RFC 0030): the run is no longer bound to the
+	// call. Its row, text, usage, patch and answer are kept in the run table for as long
+	// as runs.keep, so a client reads them with GetRun and ListRunEvents. The agent's
+	// timeout still bounds it. Needs a run table (FAILED_PRECONDITION, reason
+	// keep_running_needs_run_table). At most agents.max_detached_per_person runs per person
+	// and agents.max_detached per gateway are live this way (RESOURCE_EXHAUSTED, reason
+	// too_many_detached_runs, with the cap, limit and count in the ErrorInfo metadata).
+	// Off, ending the call stops the run.
+	KeepRunning bool `protobuf:"varint,14,opt,name=keep_running,json=keepRunning,proto3" json:"keep_running,omitempty"`
+	// The task this run serves (RFC 0056). It must be a task of this server's task store:
+	// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+	// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+	// this field and parent_run_id are ignored and the run is not tied to a task.
+	TaskId string `protobuf:"bytes,15,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+	// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+	// task_id empty the child takes the parent's task, with another task it is refused
+	// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+	ParentRunId string `protobuf:"bytes,16,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
+	// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+	// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+	Harness string `protobuf:"bytes,17,opt,name=harness,proto3" json:"harness,omitempty"`
+	// Where the run executes (a machine or sandbox label), for display; same rules as harness.
+	Host          string `protobuf:"bytes,18,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -532,13 +556,52 @@ func (x *RunRequest) GetMcp() bool {
 	return false
 }
 
+func (x *RunRequest) GetKeepRunning() bool {
+	if x != nil {
+		return x.KeepRunning
+	}
+	return false
+}
+
+func (x *RunRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *RunRequest) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
+func (x *RunRequest) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *RunRequest) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
 // RunResponse is one message of the Run stream.
 type RunResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The thing the agent just did.
 	Event *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	// The run's id in the run table, on every message; GetRun and ListRunEvents take it.
-	RunId         string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The run table position of the event, when the table keeps it (a delta, and the state
+	// event that opens a run, are not kept: 0). Pass the last one to WatchRun as after_seq
+	// to read on from there; on REST it is the id: of the server-sent event.
+	Seq           int64 `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -587,6 +650,135 @@ func (x *RunResponse) GetRunId() string {
 	return ""
 }
 
+func (x *RunResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+// WatchRunResponse is one message of WatchRun: an event of the run table, as RunResponse
+// gives one of a live run.
+type WatchRunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The event, as the table kept it.
+	Event *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	// The run's id.
+	RunId string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The event's position in the run table; pass the last one as after_seq to read on, or on
+	// REST it is the id: of the server-sent event.
+	Seq           int64 `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRunResponse) Reset() {
+	*x = WatchRunResponse{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRunResponse) ProtoMessage() {}
+
+func (x *WatchRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRunResponse.ProtoReflect.Descriptor instead.
+func (*WatchRunResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *WatchRunResponse) GetEvent() *Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *WatchRunResponse) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *WatchRunResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+// WatchRunRequest is the input of WatchRun.
+type WatchRunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run's id.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Only the events with a seq above this one; 0 reads from the first. On REST the
+	// Last-Event-ID header gives it when the query has none.
+	AfterSeq      int64 `protobuf:"varint,2,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRunRequest) Reset() {
+	*x = WatchRunRequest{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRunRequest) ProtoMessage() {}
+
+func (x *WatchRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRunRequest.ProtoReflect.Descriptor instead.
+func (*WatchRunRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *WatchRunRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WatchRunRequest) GetAfterSeq() int64 {
+	if x != nil {
+		return x.AfterSeq
+	}
+	return 0
+}
+
 // AskRequest is the input of Ask, the same as RunRequest.
 type AskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -617,14 +809,29 @@ type AskRequest struct {
 	// With on set: the paths the run says it will change; see RunRequest.edit_paths.
 	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
 	// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
-	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	Mcp bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	// The task this run serves (RFC 0056). It must be a task of this server's task store:
+	// an unknown id is refused with NOT_FOUND (reason task_not_found), a run table that is
+	// down or no task store with FAILED_PRECONDITION. With agents.task_runs off (the default)
+	// this field and parent_run_id are ignored and the run is not tied to a task.
+	TaskId string `protobuf:"bytes,14,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The run that starts this one, so the task shows a tree of runs. It must be a run of this
+	// server's run table (NOT_FOUND, reason parent_run_not_found) on the same task: with
+	// task_id empty the child takes the parent's task, with another task it is refused
+	// (INVALID_ARGUMENT, reason parent_run_other_task). Ignored while agents.task_runs is off.
+	ParentRunId string `protobuf:"bytes,15,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
+	// Plain labels for the run record (RFC 0056): the tool family and where it runs, for
+	// display. ahto keeps them as opaque text and never branches on them. At most 128 bytes each.
+	Harness string `protobuf:"bytes,16,opt,name=harness,proto3" json:"harness,omitempty"`
+	// Where the run executes (a machine or sandbox label), for display; same rules as harness.
+	Host          string `protobuf:"bytes,17,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AskRequest) Reset() {
 	*x = AskRequest{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -636,7 +843,7 @@ func (x *AskRequest) String() string {
 func (*AskRequest) ProtoMessage() {}
 
 func (x *AskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -649,7 +856,7 @@ func (x *AskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskRequest.ProtoReflect.Descriptor instead.
 func (*AskRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{7}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AskRequest) GetName() string {
@@ -743,6 +950,34 @@ func (x *AskRequest) GetMcp() bool {
 	return false
 }
 
+func (x *AskRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *AskRequest) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
+func (x *AskRequest) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *AskRequest) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
 // AskResponse is the output of Ask.
 type AskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -760,7 +995,7 @@ type AskResponse struct {
 
 func (x *AskResponse) Reset() {
 	*x = AskResponse{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -772,7 +1007,7 @@ func (x *AskResponse) String() string {
 func (*AskResponse) ProtoMessage() {}
 
 func (x *AskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -785,7 +1020,7 @@ func (x *AskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskResponse.ProtoReflect.Descriptor instead.
 func (*AskResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AskResponse) GetText() string {
@@ -819,7 +1054,9 @@ func (x *AskResponse) GetRunId() string {
 // Event is one thing an agent did.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// text, delta, tool_call, tool_result, usage, error or done.
+	// state, text, delta, tool_call, tool_result, usage, patch, error, cancelled or done. A
+	// cancelled event (text: why) says the run was stopped by CancelRun; it follows the patch
+	// event and comes before done. A state event comes first on Run, before the agent has said anything; Ask leaves it out.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The text of a text, delta, error or done event.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
@@ -833,14 +1070,20 @@ type Event struct {
 	// program exited. Unset for a chat agent or a program a signal ended.
 	ExitCode *int32 `protobuf:"varint,6,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
 	// What a dispatched run changed, on its patch event.
-	Patch         *Patch `protobuf:"bytes,7,opt,name=patch,proto3" json:"patch,omitempty"`
+	Patch *Patch `protobuf:"bytes,7,opt,name=patch,proto3" json:"patch,omitempty"`
+	// Where the run is, on a state event.
+	State *State `protobuf:"bytes,8,opt,name=state,proto3" json:"state,omitempty"`
+	// On an event WatchRun read from the run table: whether text was cut at 8 KiB, and
+	// then its length in bytes before the cut. Unset on a live event.
+	Truncated     bool  `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	FullBytes     int64 `protobuf:"varint,10,opt,name=full_bytes,json=fullBytes,proto3" json:"full_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -852,7 +1095,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -865,7 +1108,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Event) GetKind() string {
@@ -917,6 +1160,112 @@ func (x *Event) GetPatch() *Patch {
 	return nil
 }
 
+func (x *Event) GetState() *State {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *Event) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *Event) GetFullBytes() int64 {
+	if x != nil {
+		return x.FullBytes
+	}
+	return 0
+}
+
+// State is what a state event says: where the run is before the agent has said anything.
+// Run sends one as its first message, with the run's id, and a run on a peer sends a
+// second when the peer takes it.
+type State struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run's state: queued, assigned, running. Empty when the server keeps no run table.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// Where in its start the run is: starting, then accepted once the peer took a run on
+	// another peer. Free text for a client to show; do not branch on anything else.
+	Phase string `protobuf:"bytes,2,opt,name=phase,proto3" json:"phase,omitempty"`
+	// The peer the run goes to; empty for a run on this machine.
+	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
+	// The model, when known.
+	Model string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	// The run's id in the peer's own run table, once the peer took it.
+	PeerRunId     string `protobuf:"bytes,5,opt,name=peer_run_id,json=peerRunId,proto3" json:"peer_run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *State) Reset() {
+	*x = State{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *State) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*State) ProtoMessage() {}
+
+func (x *State) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use State.ProtoReflect.Descriptor instead.
+func (*State) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *State) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *State) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *State) GetPeer() string {
+	if x != nil {
+		return x.Peer
+	}
+	return ""
+}
+
+func (x *State) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *State) GetPeerRunId() string {
+	if x != nil {
+		return x.PeerRunId
+	}
+	return ""
+}
+
 // Patch is what a run in a sandbox changed: the summary its patch event carries.
 type Patch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -938,14 +1287,17 @@ type Patch struct {
 	RefusedHosts []string `protobuf:"bytes,8,rep,name=refused_hosts,json=refusedHosts,proto3" json:"refused_hosts,omitempty"`
 	// Whether files, hosts or refused_hosts was cut at 1000 entries, or commands at 200;
 	// the diff still holds every change.
-	ListsCut      bool `protobuf:"varint,9,opt,name=lists_cut,json=listsCut,proto3" json:"lists_cut,omitempty"`
+	ListsCut bool `protobuf:"varint,9,opt,name=lists_cut,json=listsCut,proto3" json:"lists_cut,omitempty"`
+	// Whether the run was stopped by CancelRun: the diff is what the agent had written when
+	// it was stopped, and may hold a half-written file.
+	Partial       bool `protobuf:"varint,10,opt,name=partial,proto3" json:"partial,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Patch) Reset() {
 	*x = Patch{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -957,7 +1309,7 @@ func (x *Patch) String() string {
 func (*Patch) ProtoMessage() {}
 
 func (x *Patch) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -970,7 +1322,7 @@ func (x *Patch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Patch.ProtoReflect.Descriptor instead.
 func (*Patch) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Patch) GetFiles() []string {
@@ -1036,6 +1388,208 @@ func (x *Patch) GetListsCut() bool {
 	return false
 }
 
+func (x *Patch) GetPartial() bool {
+	if x != nil {
+		return x.Partial
+	}
+	return false
+}
+
+// CancelRunRequest is the input of CancelRun.
+type CancelRunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run's id.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelRunRequest) Reset() {
+	*x = CancelRunRequest{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelRunRequest) ProtoMessage() {}
+
+func (x *CancelRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelRunRequest.ProtoReflect.Descriptor instead.
+func (*CancelRunRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *CancelRunRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// CancelRunResponse is the output of CancelRun.
+type CancelRunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run as it is after the call: its state, running while the stop is under way.
+	Run *Run `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Whether the stop is under way: the run is still running and the partial collect has not
+	// ended. running with stopping true means wait; cancelled with stopping false means done.
+	// A run that was already final comes back unchanged with stopping false.
+	Stopping      bool `protobuf:"varint,2,opt,name=stopping,proto3" json:"stopping,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelRunResponse) Reset() {
+	*x = CancelRunResponse{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelRunResponse) ProtoMessage() {}
+
+func (x *CancelRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelRunResponse.ProtoReflect.Descriptor instead.
+func (*CancelRunResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CancelRunResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+func (x *CancelRunResponse) GetStopping() bool {
+	if x != nil {
+		return x.Stopping
+	}
+	return false
+}
+
+// CancelDispatchRequest is the input of CancelDispatch.
+type CancelDispatchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run's id in this peer's own run table, from the first message of Dispatch.
+	RunId string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The run's id in the caller's run table (DispatchRequest.caller_run_id).
+	CallerRunId   string `protobuf:"bytes,2,opt,name=caller_run_id,json=callerRunId,proto3" json:"caller_run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelDispatchRequest) Reset() {
+	*x = CancelDispatchRequest{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelDispatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelDispatchRequest) ProtoMessage() {}
+
+func (x *CancelDispatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelDispatchRequest.ProtoReflect.Descriptor instead.
+func (*CancelDispatchRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CancelDispatchRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *CancelDispatchRequest) GetCallerRunId() string {
+	if x != nil {
+		return x.CallerRunId
+	}
+	return ""
+}
+
+// CancelDispatchResponse is the output of CancelDispatch.
+type CancelDispatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelDispatchResponse) Reset() {
+	*x = CancelDispatchResponse{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelDispatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelDispatchResponse) ProtoMessage() {}
+
+func (x *CancelDispatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelDispatchResponse.ProtoReflect.Descriptor instead.
+func (*CancelDispatchResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+}
+
 // DispatchRequest is the input of Dispatch.
 type DispatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1055,7 +1609,7 @@ type DispatchRequest struct {
 
 func (x *DispatchRequest) Reset() {
 	*x = DispatchRequest{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1067,7 +1621,7 @@ func (x *DispatchRequest) String() string {
 func (*DispatchRequest) ProtoMessage() {}
 
 func (x *DispatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1080,7 +1634,7 @@ func (x *DispatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchRequest.ProtoReflect.Descriptor instead.
 func (*DispatchRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DispatchRequest) GetRun() *RunRequest {
@@ -1131,7 +1685,7 @@ type DispatchResponse struct {
 
 func (x *DispatchResponse) Reset() {
 	*x = DispatchResponse{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1143,7 +1697,7 @@ func (x *DispatchResponse) String() string {
 func (*DispatchResponse) ProtoMessage() {}
 
 func (x *DispatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1156,7 +1710,7 @@ func (x *DispatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchResponse.ProtoReflect.Descriptor instead.
 func (*DispatchResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DispatchResponse) GetAccepted() bool {
@@ -1213,7 +1767,7 @@ type ToolCall struct {
 
 func (x *ToolCall) Reset() {
 	*x = ToolCall{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1225,7 +1779,7 @@ func (x *ToolCall) String() string {
 func (*ToolCall) ProtoMessage() {}
 
 func (x *ToolCall) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1238,7 +1792,7 @@ func (x *ToolCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCall.ProtoReflect.Descriptor instead.
 func (*ToolCall) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ToolCall) GetId() string {
@@ -1288,14 +1842,21 @@ type Usage struct {
 	// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
 	CostUsd float64 `protobuf:"fixed64,4,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// How many rounds the agent took.
-	Turns         int32 `protobuf:"varint,5,opt,name=turns,proto3" json:"turns,omitempty"`
+	Turns int32 `protobuf:"varint,5,opt,name=turns,proto3" json:"turns,omitempty"`
+	// True on the end-of-run total, false on a running total sent while the run goes. A
+	// later usage event replaces an earlier one; a client does not add them up. A run that
+	// is cancelled or lost has none with final set: its last running total is what it had.
+	Final bool `protobuf:"varint,6,opt,name=final,proto3" json:"final,omitempty"`
+	// Whether cost_usd is a price: false when the CLI gave none or the tokens were not
+	// Anthropic's, so 0 with cost_known false is "unknown", not "free". ahto holds no price table.
+	CostKnown     bool `protobuf:"varint,7,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1307,7 +1868,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1320,7 +1881,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Usage) GetInputTokens() int64 {
@@ -1358,6 +1919,20 @@ func (x *Usage) GetTurns() int32 {
 	return 0
 }
 
+func (x *Usage) GetFinal() bool {
+	if x != nil {
+		return x.Final
+	}
+	return false
+}
+
+func (x *Usage) GetCostKnown() bool {
+	if x != nil {
+		return x.CostKnown
+	}
+	return false
+}
+
 // Run is one row of the run table: one agent run, from queued to its end.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1368,8 +1943,9 @@ type Run struct {
 	// The peer that holds or held it: this server's peer id, or the name of the peer a
 	// dispatched run went to.
 	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
-	// queued, assigned, running, finished, failed or lost. Lost means the server stopped
-	// or restarted while it ran, or its lease ran out.
+	// queued, assigned, running, finished, failed, lost or cancelled. Lost means the server
+	// stopped or restarted while it ran, or its lease ran out; cancelled means CancelRun
+	// stopped it, and it keeps what it had (the answer so far, the partial patch).
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	// When it was made.
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -1410,13 +1986,41 @@ type Run struct {
 	// run's tool_call and tool_result events; set when the run ends.
 	ToolCalls       int32 `protobuf:"varint,22,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
 	FailedToolCalls int32 `protobuf:"varint,23,opt,name=failed_tool_calls,json=failedToolCalls,proto3" json:"failed_tool_calls,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Until when the server keeps the run, its events, answer and patch: its end (or, while
+	// it lives, its start) plus runs.keep. Pruning runs hourly, so a row may outlive it by
+	// up to an hour.
+	KeptUntil *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=kept_until,json=keptUntil,proto3" json:"kept_until,omitempty"`
+	// GetRun only: the run's whole final answer, up to runs.max_answer_kib; the answer event
+	// of ListRunEvents is cut at 8 KiB. Empty for a run with no answer, and when
+	// runs.max_answer_kib is 0.
+	Answer string `protobuf:"bytes,25,opt,name=answer,proto3" json:"answer,omitempty"`
+	// Whether answer was cut at runs.max_answer_kib; answer_bytes is its length before.
+	AnswerTruncated bool  `protobuf:"varint,26,opt,name=answer_truncated,json=answerTruncated,proto3" json:"answer_truncated,omitempty"`
+	AnswerBytes     int64 `protobuf:"varint,27,opt,name=answer_bytes,json=answerBytes,proto3" json:"answer_bytes,omitempty"`
+	// GetRun only: the run's patch diff against its base commit, as git diff --binary
+	// writes it, when the server kept it (runs.max_diff_mib, runs.diff_budget_mib).
+	PatchDiff []byte `protobuf:"bytes,28,opt,name=patch_diff,json=patchDiff,proto3" json:"patch_diff,omitempty"`
+	// Whether the diff was kept once and dropped since to stay inside runs.diff_budget_mib;
+	// the run's patch event still names it by its hash.
+	PatchDiffDropped bool `protobuf:"varint,29,opt,name=patch_diff_dropped,json=patchDiffDropped,proto3" json:"patch_diff_dropped,omitempty"`
+	// Whether cost_usd is a price: false when the agent gave none, so 0 with cost_known false
+	// is "unknown", not "free". Set from the run's final usage; a run stored before this
+	// field reads true when its cost_usd is above 0 and false otherwise.
+	CostKnown bool `protobuf:"varint,30,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
+	// The run that started it (a subagent's parent), on the same task; empty for none.
+	ParentRunId string `protobuf:"bytes,31,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
+	// The run record's plain labels (RFC 0056), opaque to ahto: the tool family, a node or tab
+	// label for display, and the notification the run waits for a person on.
+	Harness       string `protobuf:"bytes,32,opt,name=harness,proto3" json:"harness,omitempty"`
+	Host          string `protobuf:"bytes,33,opt,name=host,proto3" json:"host,omitempty"`
+	WaitingOn     string `protobuf:"bytes,34,opt,name=waiting_on,json=waitingOn,proto3" json:"waiting_on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Run) Reset() {
 	*x = Run{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1428,7 +2032,7 @@ func (x *Run) String() string {
 func (*Run) ProtoMessage() {}
 
 func (x *Run) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1441,7 +2045,7 @@ func (x *Run) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Run.ProtoReflect.Descriptor instead.
 func (*Run) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Run) GetId() string {
@@ -1605,6 +2209,83 @@ func (x *Run) GetFailedToolCalls() int32 {
 	return 0
 }
 
+func (x *Run) GetKeptUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.KeptUntil
+	}
+	return nil
+}
+
+func (x *Run) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
+func (x *Run) GetAnswerTruncated() bool {
+	if x != nil {
+		return x.AnswerTruncated
+	}
+	return false
+}
+
+func (x *Run) GetAnswerBytes() int64 {
+	if x != nil {
+		return x.AnswerBytes
+	}
+	return 0
+}
+
+func (x *Run) GetPatchDiff() []byte {
+	if x != nil {
+		return x.PatchDiff
+	}
+	return nil
+}
+
+func (x *Run) GetPatchDiffDropped() bool {
+	if x != nil {
+		return x.PatchDiffDropped
+	}
+	return false
+}
+
+func (x *Run) GetCostKnown() bool {
+	if x != nil {
+		return x.CostKnown
+	}
+	return false
+}
+
+func (x *Run) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
+func (x *Run) GetHarness() string {
+	if x != nil {
+		return x.Harness
+	}
+	return ""
+}
+
+func (x *Run) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *Run) GetWaitingOn() string {
+	if x != nil {
+		return x.WaitingOn
+	}
+	return ""
+}
+
 // RunEvent is one entry of a run's log.
 type RunEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1614,8 +2295,9 @@ type RunEvent struct {
 	Seq int64 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
 	// When it happened, on the server.
 	Time *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
-	// state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
-	// what the agent did; late_finish for how a run ended after it was marked lost.
+	// state for a change of state; prompt, text, tool_call, tool_result, usage, error, answer or patch for
+	// what the agent did; cancel for a CancelRun request; late_finish for how a run ended after it
+	// was marked lost or cancelled.
 	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The states of a state event: from is empty for the first.
 	From string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
@@ -1624,14 +2306,18 @@ type RunEvent struct {
 	// The peer that held the run.
 	Peer string `protobuf:"bytes,7,opt,name=peer,proto3" json:"peer,omitempty"`
 	// What happened, cut to 8 KiB.
-	Text          string `protobuf:"bytes,8,opt,name=text,proto3" json:"text,omitempty"`
+	Text string `protobuf:"bytes,8,opt,name=text,proto3" json:"text,omitempty"`
+	// Whether text was cut: then full_bytes is its length in bytes before the cut. A row
+	// that was not cut has neither.
+	Truncated     bool  `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	FullBytes     int64 `protobuf:"varint,10,opt,name=full_bytes,json=fullBytes,proto3" json:"full_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunEvent) Reset() {
 	*x = RunEvent{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1643,7 +2329,7 @@ func (x *RunEvent) String() string {
 func (*RunEvent) ProtoMessage() {}
 
 func (x *RunEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1656,7 +2342,7 @@ func (x *RunEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEvent.ProtoReflect.Descriptor instead.
 func (*RunEvent) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RunEvent) GetRunId() string {
@@ -1715,12 +2401,26 @@ func (x *RunEvent) GetText() string {
 	return ""
 }
 
+func (x *RunEvent) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *RunEvent) GetFullBytes() int64 {
+	if x != nil {
+		return x.FullBytes
+	}
+	return 0
+}
+
 // ListRunsRequest is the input of ListRuns.
 type ListRunsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only the runs of this agent; empty for all.
 	Agent string `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
-	// Only the runs in these states; empty for all.
+	// Only the runs in these states, or live for every state that is not final; empty for all.
 	States []string `protobuf:"bytes,2,rep,name=states,proto3" json:"states,omitempty"`
 	// At most this many runs; 0 means 50, and more than 200 means 200.
 	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
@@ -1729,14 +2429,19 @@ type ListRunsRequest struct {
 	// Only the runs this peer holds or held: a dispatch peer's name from
 	// agents.dispatch.peers (the runs a sandbox VM there ran), or this server's peer id.
 	// Empty for all.
-	Peer          string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
+	Peer string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
+	// Only the runs of this task: its run summary, oldest first by id. Each run's
+	// parent_run_id places it in the task's tree of runs.
+	TaskId string `protobuf:"bytes,6,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// Only the runs started by this run.
+	ParentRunId   string `protobuf:"bytes,7,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListRunsRequest) Reset() {
 	*x = ListRunsRequest{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1748,7 +2453,7 @@ func (x *ListRunsRequest) String() string {
 func (*ListRunsRequest) ProtoMessage() {}
 
 func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1761,7 +2466,7 @@ func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListRunsRequest) GetAgent() string {
@@ -1799,6 +2504,20 @@ func (x *ListRunsRequest) GetPeer() string {
 	return ""
 }
 
+func (x *ListRunsRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ListRunsRequest) GetParentRunId() string {
+	if x != nil {
+		return x.ParentRunId
+	}
+	return ""
+}
+
 // ListRunsResponse is the output of ListRuns.
 type ListRunsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1806,13 +2525,15 @@ type ListRunsResponse struct {
 	Runs []*Run `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// The runs that were started with keep_running and still live, and the caps on them.
+	Detached      *Detached `protobuf:"bytes,3,opt,name=detached,proto3" json:"detached,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListRunsResponse) Reset() {
 	*x = ListRunsResponse{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1824,7 +2545,7 @@ func (x *ListRunsResponse) String() string {
 func (*ListRunsResponse) ProtoMessage() {}
 
 func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1837,7 +2558,7 @@ func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListRunsResponse) GetRuns() []*Run {
@@ -1854,6 +2575,86 @@ func (x *ListRunsResponse) GetNextPageToken() string {
 	return ""
 }
 
+func (x *ListRunsResponse) GetDetached() *Detached {
+	if x != nil {
+		return x.Detached
+	}
+	return nil
+}
+
+// Detached is how many runs live on after their call ended, and how many may.
+type Detached struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The caller's own detached runs that still live.
+	Mine int32 `protobuf:"varint,1,opt,name=mine,proto3" json:"mine,omitempty"`
+	// agents.max_detached_per_person; 0 means detaching is off.
+	PerPersonLimit int32 `protobuf:"varint,2,opt,name=per_person_limit,json=perPersonLimit,proto3" json:"per_person_limit,omitempty"`
+	// The gateway's detached runs, of everyone, as a bare number.
+	Gateway int32 `protobuf:"varint,3,opt,name=gateway,proto3" json:"gateway,omitempty"`
+	// agents.max_detached; 0 means detaching is off.
+	GatewayLimit  int32 `protobuf:"varint,4,opt,name=gateway_limit,json=gatewayLimit,proto3" json:"gateway_limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Detached) Reset() {
+	*x = Detached{}
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Detached) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Detached) ProtoMessage() {}
+
+func (x *Detached) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Detached.ProtoReflect.Descriptor instead.
+func (*Detached) Descriptor() ([]byte, []int) {
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *Detached) GetMine() int32 {
+	if x != nil {
+		return x.Mine
+	}
+	return 0
+}
+
+func (x *Detached) GetPerPersonLimit() int32 {
+	if x != nil {
+		return x.PerPersonLimit
+	}
+	return 0
+}
+
+func (x *Detached) GetGateway() int32 {
+	if x != nil {
+		return x.Gateway
+	}
+	return 0
+}
+
+func (x *Detached) GetGatewayLimit() int32 {
+	if x != nil {
+		return x.GatewayLimit
+	}
+	return 0
+}
+
 // GetRunRequest is the input of GetRun.
 type GetRunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1865,7 +2666,7 @@ type GetRunRequest struct {
 
 func (x *GetRunRequest) Reset() {
 	*x = GetRunRequest{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1877,7 +2678,7 @@ func (x *GetRunRequest) String() string {
 func (*GetRunRequest) ProtoMessage() {}
 
 func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1890,7 +2691,7 @@ func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunRequest.ProtoReflect.Descriptor instead.
 func (*GetRunRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetRunRequest) GetId() string {
@@ -1911,7 +2712,7 @@ type GetRunResponse struct {
 
 func (x *GetRunResponse) Reset() {
 	*x = GetRunResponse{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1923,7 +2724,7 @@ func (x *GetRunResponse) String() string {
 func (*GetRunResponse) ProtoMessage() {}
 
 func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1936,7 +2737,7 @@ func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunResponse.ProtoReflect.Descriptor instead.
 func (*GetRunResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{20}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetRunResponse) GetRun() *Run {
@@ -1961,7 +2762,7 @@ type ListRunEventsRequest struct {
 
 func (x *ListRunEventsRequest) Reset() {
 	*x = ListRunEventsRequest{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[21]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1973,7 +2774,7 @@ func (x *ListRunEventsRequest) String() string {
 func (*ListRunEventsRequest) ProtoMessage() {}
 
 func (x *ListRunEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[21]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1986,7 +2787,7 @@ func (x *ListRunEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunEventsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{21}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListRunEventsRequest) GetId() string {
@@ -2021,7 +2822,7 @@ type ListRunEventsResponse struct {
 
 func (x *ListRunEventsResponse) Reset() {
 	*x = ListRunEventsResponse{}
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[22]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2033,7 +2834,7 @@ func (x *ListRunEventsResponse) String() string {
 func (*ListRunEventsResponse) ProtoMessage() {}
 
 func (x *ListRunEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_agent_v1_agent_proto_msgTypes[22]
+	mi := &file_ahto_agent_v1_agent_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2046,7 +2847,7 @@ func (x *ListRunEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunEventsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{22}
+	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListRunEventsResponse) GetEvents() []*RunEvent {
@@ -2082,7 +2883,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +
-	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xcd\x02\n" +
+	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xdb\x03\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -2099,10 +2900,23 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
 	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
-	"\x03mcp\x18\r \x01(\bR\x03mcp\"P\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\x12!\n" +
+	"\fkeep_running\x18\x0e \x01(\bR\vkeepRunning\x12\x17\n" +
+	"\atask_id\x18\x0f \x01(\tR\x06taskId\x12\"\n" +
+	"\rparent_run_id\x18\x10 \x01(\tR\vparentRunId\x12\x18\n" +
+	"\aharness\x18\x11 \x01(\tR\aharness\x12\x12\n" +
+	"\x04host\x18\x12 \x01(\tR\x04host\"b\n" +
 	"\vRunResponse\x12*\n" +
 	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
-	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\xcd\x02\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x10\n" +
+	"\x03seq\x18\x03 \x01(\x03R\x03seq\"g\n" +
+	"\x10WatchRunResponse\x12*\n" +
+	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x10\n" +
+	"\x03seq\x18\x03 \x01(\x03R\x03seq\"C\n" +
+	"\x0fWatchRunRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12\x1b\n" +
+	"\tafter_seq\x18\x02 \x01(\x03R\bafterSeq\"\xb8\x03\n" +
 	"\n" +
 	"AskRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -2119,12 +2933,16 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
 	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
-	"\x03mcp\x18\r \x01(\bR\x03mcp\"\x92\x01\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\x12\x17\n" +
+	"\atask_id\x18\x0e \x01(\tR\x06taskId\x12\"\n" +
+	"\rparent_run_id\x18\x0f \x01(\tR\vparentRunId\x12\x18\n" +
+	"\aharness\x18\x10 \x01(\tR\aharness\x12\x12\n" +
+	"\x04host\x18\x11 \x01(\tR\x04host\"\x92\x01\n" +
 	"\vAskResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12*\n" +
 	"\x05usage\x18\x02 \x01(\v2\x14.ahto.agent.v1.UsageR\x05usage\x12,\n" +
 	"\x06events\x18\x03 \x03(\v2\x14.ahto.agent.v1.EventR\x06events\x12\x15\n" +
-	"\x06run_id\x18\x04 \x01(\tR\x05runId\"\x94\x02\n" +
+	"\x06run_id\x18\x04 \x01(\tR\x05runId\"\xfd\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12+\n" +
@@ -2132,9 +2950,20 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x05usage\x18\x04 \x01(\v2\x14.ahto.agent.v1.UsageR\x05usage\x12.\n" +
 	"\x04time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12 \n" +
 	"\texit_code\x18\x06 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12*\n" +
-	"\x05patch\x18\a \x01(\v2\x14.ahto.agent.v1.PatchR\x05patchB\f\n" +
+	"\x05patch\x18\a \x01(\v2\x14.ahto.agent.v1.PatchR\x05patch\x12*\n" +
+	"\x05state\x18\b \x01(\v2\x14.ahto.agent.v1.StateR\x05state\x12\x1c\n" +
+	"\ttruncated\x18\t \x01(\bR\ttruncated\x12\x1d\n" +
 	"\n" +
-	"_exit_code\"\x85\x02\n" +
+	"full_bytes\x18\n" +
+	" \x01(\x03R\tfullBytesB\f\n" +
+	"\n" +
+	"_exit_code\"}\n" +
+	"\x05State\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
+	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
+	"\x04peer\x18\x03 \x01(\tR\x04peer\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12\x1e\n" +
+	"\vpeer_run_id\x18\x05 \x01(\tR\tpeerRunId\"\x9f\x02\n" +
 	"\x05Patch\x12\x14\n" +
 	"\x05files\x18\x01 \x03(\tR\x05files\x12\x1a\n" +
 	"\bcommands\x18\x02 \x03(\tR\bcommands\x12\x14\n" +
@@ -2146,7 +2975,18 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x04diff\x18\x06 \x01(\fR\x04diff\x12\x1c\n" +
 	"\ttruncated\x18\a \x01(\bR\ttruncated\x12#\n" +
 	"\rrefused_hosts\x18\b \x03(\tR\frefusedHosts\x12\x1b\n" +
-	"\tlists_cut\x18\t \x01(\bR\blistsCut\"\xb1\x01\n" +
+	"\tlists_cut\x18\t \x01(\bR\blistsCut\x12\x18\n" +
+	"\apartial\x18\n" +
+	" \x01(\bR\apartial\"'\n" +
+	"\x10CancelRunRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"U\n" +
+	"\x11CancelRunResponse\x12$\n" +
+	"\x03run\x18\x01 \x01(\v2\x12.ahto.agent.v1.RunR\x03run\x12\x1a\n" +
+	"\bstopping\x18\x02 \x01(\bR\bstopping\"\\\n" +
+	"\x15CancelDispatchRequest\x12\x1a\n" +
+	"\x06run_id\x18\x01 \x01(\tB\x03\xe0A\x02R\x05runId\x12'\n" +
+	"\rcaller_run_id\x18\x02 \x01(\tB\x03\xe0A\x02R\vcallerRunId\"\x18\n" +
+	"\x16CancelDispatchResponse\"\xb1\x01\n" +
 	"\x0fDispatchRequest\x12+\n" +
 	"\x03run\x18\x01 \x01(\v2\x19.ahto.agent.v1.RunRequestR\x03run\x12;\n" +
 	"\vlease_until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
@@ -2165,13 +3005,16 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"input_json\x18\x03 \x01(\tR\tinputJson\x12\x16\n" +
 	"\x06output\x18\x04 \x01(\tR\x06output\x12\x19\n" +
-	"\bis_error\x18\x05 \x01(\bR\aisError\"\xa5\x01\n" +
+	"\bis_error\x18\x05 \x01(\bR\aisError\"\xda\x01\n" +
 	"\x05Usage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x03R\vinputTokens\x12#\n" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x04 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xc6\x06\n" +
+	"\x05turns\x18\x05 \x01(\x05R\x05turns\x12\x14\n" +
+	"\x05final\x18\x06 \x01(\bR\x05final\x12\x1d\n" +
+	"\n" +
+	"cost_known\x18\a \x01(\bR\tcostKnown\"\xc4\t\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +
@@ -2202,9 +3045,24 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x05turns\x18\x15 \x01(\x05R\x05turns\x12\x1d\n" +
 	"\n" +
 	"tool_calls\x18\x16 \x01(\x05R\ttoolCalls\x12*\n" +
-	"\x11failed_tool_calls\x18\x17 \x01(\x05R\x0ffailedToolCallsB\f\n" +
+	"\x11failed_tool_calls\x18\x17 \x01(\x05R\x0ffailedToolCalls\x129\n" +
 	"\n" +
-	"_exit_code\"\xc3\x01\n" +
+	"kept_until\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\tkeptUntil\x12\x16\n" +
+	"\x06answer\x18\x19 \x01(\tR\x06answer\x12)\n" +
+	"\x10answer_truncated\x18\x1a \x01(\bR\x0fanswerTruncated\x12!\n" +
+	"\fanswer_bytes\x18\x1b \x01(\x03R\vanswerBytes\x12\x1d\n" +
+	"\n" +
+	"patch_diff\x18\x1c \x01(\fR\tpatchDiff\x12,\n" +
+	"\x12patch_diff_dropped\x18\x1d \x01(\bR\x10patchDiffDropped\x12\x1d\n" +
+	"\n" +
+	"cost_known\x18\x1e \x01(\bR\tcostKnown\x12\"\n" +
+	"\rparent_run_id\x18\x1f \x01(\tR\vparentRunId\x12\x18\n" +
+	"\aharness\x18  \x01(\tR\aharness\x12\x12\n" +
+	"\x04host\x18! \x01(\tR\x04host\x12\x1d\n" +
+	"\n" +
+	"waiting_on\x18\" \x01(\tR\twaitingOnB\f\n" +
+	"\n" +
+	"_exit_code\"\x80\x02\n" +
 	"\bRunEvent\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12.\n" +
@@ -2213,17 +3071,29 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x06 \x01(\tR\x02to\x12\x12\n" +
 	"\x04peer\x18\a \x01(\tR\x04peer\x12\x12\n" +
-	"\x04text\x18\b \x01(\tR\x04text\"\x8f\x01\n" +
+	"\x04text\x18\b \x01(\tR\x04text\x12\x1c\n" +
+	"\ttruncated\x18\t \x01(\bR\ttruncated\x12\x1d\n" +
+	"\n" +
+	"full_bytes\x18\n" +
+	" \x01(\x03R\tfullBytes\"\xcc\x01\n" +
 	"\x0fListRunsRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x16\n" +
 	"\x06states\x18\x02 \x03(\tR\x06states\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x12\n" +
-	"\x04peer\x18\x05 \x01(\tR\x04peer\"b\n" +
+	"\x04peer\x18\x05 \x01(\tR\x04peer\x12\x17\n" +
+	"\atask_id\x18\x06 \x01(\tR\x06taskId\x12\"\n" +
+	"\rparent_run_id\x18\a \x01(\tR\vparentRunId\"\x97\x01\n" +
 	"\x10ListRunsResponse\x12&\n" +
 	"\x04runs\x18\x01 \x03(\v2\x12.ahto.agent.v1.RunR\x04runs\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"$\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x123\n" +
+	"\bdetached\x18\x03 \x01(\v2\x17.ahto.agent.v1.DetachedR\bdetached\"\x87\x01\n" +
+	"\bDetached\x12\x12\n" +
+	"\x04mine\x18\x01 \x01(\x05R\x04mine\x12(\n" +
+	"\x10per_person_limit\x18\x02 \x01(\x05R\x0eperPersonLimit\x12\x18\n" +
+	"\agateway\x18\x03 \x01(\x05R\agateway\x12#\n" +
+	"\rgateway_limit\x18\x04 \x01(\x05R\fgatewayLimit\"$\n" +
 	"\rGetRunRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"6\n" +
 	"\x0eGetRunResponse\x12$\n" +
@@ -2233,17 +3103,21 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\tafter_seq\x18\x02 \x01(\x03R\bafterSeq\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"H\n" +
 	"\x15ListRunEventsResponse\x12/\n" +
-	"\x06events\x18\x01 \x03(\v2\x17.ahto.agent.v1.RunEventR\x06events2\xac\a\n" +
+	"\x06events\x18\x01 \x03(\v2\x17.ahto.agent.v1.RunEventR\x06events2\xc2\n" +
+	"\n" +
 	"\fAgentService\x12l\n" +
 	"\n" +
 	"ListAgents\x12 .ahto.agent.v1.ListAgentsRequest\x1a!.ahto.agent.v1.ListAgentsResponse\"\x19\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\f\x12\n" +
-	"/v1/agents\x90\x02\x01\x12e\n" +
-	"\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\"%\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/agents/{name}/runs0\x01\x12b\n" +
+	"/v1/agents\x90\x02\x01\x12i\n" +
+	"\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\")\xc8\xf3\x18\x06\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/agents/{name}/runs0\x01\x12b\n" +
 	"\x03Ask\x12\x19.ahto.agent.v1.AskRequest\x1a\x1a.ahto.agent.v1.AskResponse\"$\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/agents/{name}/ask\x12k\n" +
 	"\bListRuns\x12\x1e.ahto.agent.v1.ListRunsRequest\x1a\x1f.ahto.agent.v1.ListRunsResponse\"\x1e\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agents/runs\x90\x02\x01\x12j\n" +
-	"\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x90\x02\x01\x12\x86\x01\n" +
-	"\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x90\x02\x01\x12q\n" +
-	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01\x12\x8d\x01\n" +
+	"\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x90\x02\x01\x12|\n" +
+	"\bWatchRun\x12\x1e.ahto.agent.v1.WatchRunRequest\x1a\x1f.ahto.agent.v1.WatchRunResponse\"-\xc8\xf3\x18\x06\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/agents/runs/{id}/watch\x90\x02\x010\x01\x12\x86\x01\n" +
+	"\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x90\x02\x01\x12z\n" +
+	"\tCancelRun\x12\x1f.ahto.agent.v1.CancelRunRequest\x1a .ahto.agent.v1.CancelRunResponse\"*\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/agents/runs/{id}/cancel\x12\x91\x01\n" +
+	"\x0eCancelDispatch\x12$.ahto.agent.v1.CancelDispatchRequest\x1a%.ahto.agent.v1.CancelDispatchResponse\"2\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/agents/dispatch/{run_id}/cancel\x12u\n" +
+	"\bDispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"&\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/agents/dispatch0\x01\x12\x8d\x01\n" +
 	"\rTestMCPServer\x12#.ahto.agent.v1.TestMCPServerRequest\x1a$.ahto.agent.v1.TestMCPServerResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/agents/mcp-servers/{name}/testB8Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3"
 
 var (
@@ -2258,76 +3132,95 @@ func file_ahto_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_ahto_agent_v1_agent_proto_rawDescData
 }
 
-var file_ahto_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_ahto_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_ahto_agent_v1_agent_proto_goTypes = []any{
-	(*Agent)(nil),                 // 0: ahto.agent.v1.Agent
-	(*TestMCPServerRequest)(nil),  // 1: ahto.agent.v1.TestMCPServerRequest
-	(*TestMCPServerResponse)(nil), // 2: ahto.agent.v1.TestMCPServerResponse
-	(*ListAgentsRequest)(nil),     // 3: ahto.agent.v1.ListAgentsRequest
-	(*ListAgentsResponse)(nil),    // 4: ahto.agent.v1.ListAgentsResponse
-	(*RunRequest)(nil),            // 5: ahto.agent.v1.RunRequest
-	(*RunResponse)(nil),           // 6: ahto.agent.v1.RunResponse
-	(*AskRequest)(nil),            // 7: ahto.agent.v1.AskRequest
-	(*AskResponse)(nil),           // 8: ahto.agent.v1.AskResponse
-	(*Event)(nil),                 // 9: ahto.agent.v1.Event
-	(*Patch)(nil),                 // 10: ahto.agent.v1.Patch
-	(*DispatchRequest)(nil),       // 11: ahto.agent.v1.DispatchRequest
-	(*DispatchResponse)(nil),      // 12: ahto.agent.v1.DispatchResponse
-	(*ToolCall)(nil),              // 13: ahto.agent.v1.ToolCall
-	(*Usage)(nil),                 // 14: ahto.agent.v1.Usage
-	(*Run)(nil),                   // 15: ahto.agent.v1.Run
-	(*RunEvent)(nil),              // 16: ahto.agent.v1.RunEvent
-	(*ListRunsRequest)(nil),       // 17: ahto.agent.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),      // 18: ahto.agent.v1.ListRunsResponse
-	(*GetRunRequest)(nil),         // 19: ahto.agent.v1.GetRunRequest
-	(*GetRunResponse)(nil),        // 20: ahto.agent.v1.GetRunResponse
-	(*ListRunEventsRequest)(nil),  // 21: ahto.agent.v1.ListRunEventsRequest
-	(*ListRunEventsResponse)(nil), // 22: ahto.agent.v1.ListRunEventsResponse
-	(*timestamppb.Timestamp)(nil), // 23: google.protobuf.Timestamp
+	(*Agent)(nil),                  // 0: ahto.agent.v1.Agent
+	(*TestMCPServerRequest)(nil),   // 1: ahto.agent.v1.TestMCPServerRequest
+	(*TestMCPServerResponse)(nil),  // 2: ahto.agent.v1.TestMCPServerResponse
+	(*ListAgentsRequest)(nil),      // 3: ahto.agent.v1.ListAgentsRequest
+	(*ListAgentsResponse)(nil),     // 4: ahto.agent.v1.ListAgentsResponse
+	(*RunRequest)(nil),             // 5: ahto.agent.v1.RunRequest
+	(*RunResponse)(nil),            // 6: ahto.agent.v1.RunResponse
+	(*WatchRunResponse)(nil),       // 7: ahto.agent.v1.WatchRunResponse
+	(*WatchRunRequest)(nil),        // 8: ahto.agent.v1.WatchRunRequest
+	(*AskRequest)(nil),             // 9: ahto.agent.v1.AskRequest
+	(*AskResponse)(nil),            // 10: ahto.agent.v1.AskResponse
+	(*Event)(nil),                  // 11: ahto.agent.v1.Event
+	(*State)(nil),                  // 12: ahto.agent.v1.State
+	(*Patch)(nil),                  // 13: ahto.agent.v1.Patch
+	(*CancelRunRequest)(nil),       // 14: ahto.agent.v1.CancelRunRequest
+	(*CancelRunResponse)(nil),      // 15: ahto.agent.v1.CancelRunResponse
+	(*CancelDispatchRequest)(nil),  // 16: ahto.agent.v1.CancelDispatchRequest
+	(*CancelDispatchResponse)(nil), // 17: ahto.agent.v1.CancelDispatchResponse
+	(*DispatchRequest)(nil),        // 18: ahto.agent.v1.DispatchRequest
+	(*DispatchResponse)(nil),       // 19: ahto.agent.v1.DispatchResponse
+	(*ToolCall)(nil),               // 20: ahto.agent.v1.ToolCall
+	(*Usage)(nil),                  // 21: ahto.agent.v1.Usage
+	(*Run)(nil),                    // 22: ahto.agent.v1.Run
+	(*RunEvent)(nil),               // 23: ahto.agent.v1.RunEvent
+	(*ListRunsRequest)(nil),        // 24: ahto.agent.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),       // 25: ahto.agent.v1.ListRunsResponse
+	(*Detached)(nil),               // 26: ahto.agent.v1.Detached
+	(*GetRunRequest)(nil),          // 27: ahto.agent.v1.GetRunRequest
+	(*GetRunResponse)(nil),         // 28: ahto.agent.v1.GetRunResponse
+	(*ListRunEventsRequest)(nil),   // 29: ahto.agent.v1.ListRunEventsRequest
+	(*ListRunEventsResponse)(nil),  // 30: ahto.agent.v1.ListRunEventsResponse
+	(*timestamppb.Timestamp)(nil),  // 31: google.protobuf.Timestamp
 }
 var file_ahto_agent_v1_agent_proto_depIdxs = []int32{
 	0,  // 0: ahto.agent.v1.ListAgentsResponse.agents:type_name -> ahto.agent.v1.Agent
-	9,  // 1: ahto.agent.v1.RunResponse.event:type_name -> ahto.agent.v1.Event
-	14, // 2: ahto.agent.v1.AskResponse.usage:type_name -> ahto.agent.v1.Usage
-	9,  // 3: ahto.agent.v1.AskResponse.events:type_name -> ahto.agent.v1.Event
-	13, // 4: ahto.agent.v1.Event.tool:type_name -> ahto.agent.v1.ToolCall
-	14, // 5: ahto.agent.v1.Event.usage:type_name -> ahto.agent.v1.Usage
-	23, // 6: ahto.agent.v1.Event.time:type_name -> google.protobuf.Timestamp
-	10, // 7: ahto.agent.v1.Event.patch:type_name -> ahto.agent.v1.Patch
-	5,  // 8: ahto.agent.v1.DispatchRequest.run:type_name -> ahto.agent.v1.RunRequest
-	23, // 9: ahto.agent.v1.DispatchRequest.lease_until:type_name -> google.protobuf.Timestamp
-	9,  // 10: ahto.agent.v1.DispatchResponse.event:type_name -> ahto.agent.v1.Event
-	23, // 11: ahto.agent.v1.Run.created_at:type_name -> google.protobuf.Timestamp
-	23, // 12: ahto.agent.v1.Run.queued_at:type_name -> google.protobuf.Timestamp
-	23, // 13: ahto.agent.v1.Run.assigned_at:type_name -> google.protobuf.Timestamp
-	23, // 14: ahto.agent.v1.Run.started_at:type_name -> google.protobuf.Timestamp
-	23, // 15: ahto.agent.v1.Run.ended_at:type_name -> google.protobuf.Timestamp
-	23, // 16: ahto.agent.v1.Run.lease_until:type_name -> google.protobuf.Timestamp
-	23, // 17: ahto.agent.v1.RunEvent.time:type_name -> google.protobuf.Timestamp
-	15, // 18: ahto.agent.v1.ListRunsResponse.runs:type_name -> ahto.agent.v1.Run
-	15, // 19: ahto.agent.v1.GetRunResponse.run:type_name -> ahto.agent.v1.Run
-	16, // 20: ahto.agent.v1.ListRunEventsResponse.events:type_name -> ahto.agent.v1.RunEvent
-	3,  // 21: ahto.agent.v1.AgentService.ListAgents:input_type -> ahto.agent.v1.ListAgentsRequest
-	5,  // 22: ahto.agent.v1.AgentService.Run:input_type -> ahto.agent.v1.RunRequest
-	7,  // 23: ahto.agent.v1.AgentService.Ask:input_type -> ahto.agent.v1.AskRequest
-	17, // 24: ahto.agent.v1.AgentService.ListRuns:input_type -> ahto.agent.v1.ListRunsRequest
-	19, // 25: ahto.agent.v1.AgentService.GetRun:input_type -> ahto.agent.v1.GetRunRequest
-	21, // 26: ahto.agent.v1.AgentService.ListRunEvents:input_type -> ahto.agent.v1.ListRunEventsRequest
-	11, // 27: ahto.agent.v1.AgentService.Dispatch:input_type -> ahto.agent.v1.DispatchRequest
-	1,  // 28: ahto.agent.v1.AgentService.TestMCPServer:input_type -> ahto.agent.v1.TestMCPServerRequest
-	4,  // 29: ahto.agent.v1.AgentService.ListAgents:output_type -> ahto.agent.v1.ListAgentsResponse
-	6,  // 30: ahto.agent.v1.AgentService.Run:output_type -> ahto.agent.v1.RunResponse
-	8,  // 31: ahto.agent.v1.AgentService.Ask:output_type -> ahto.agent.v1.AskResponse
-	18, // 32: ahto.agent.v1.AgentService.ListRuns:output_type -> ahto.agent.v1.ListRunsResponse
-	20, // 33: ahto.agent.v1.AgentService.GetRun:output_type -> ahto.agent.v1.GetRunResponse
-	22, // 34: ahto.agent.v1.AgentService.ListRunEvents:output_type -> ahto.agent.v1.ListRunEventsResponse
-	12, // 35: ahto.agent.v1.AgentService.Dispatch:output_type -> ahto.agent.v1.DispatchResponse
-	2,  // 36: ahto.agent.v1.AgentService.TestMCPServer:output_type -> ahto.agent.v1.TestMCPServerResponse
-	29, // [29:37] is the sub-list for method output_type
-	21, // [21:29] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	11, // 1: ahto.agent.v1.RunResponse.event:type_name -> ahto.agent.v1.Event
+	11, // 2: ahto.agent.v1.WatchRunResponse.event:type_name -> ahto.agent.v1.Event
+	21, // 3: ahto.agent.v1.AskResponse.usage:type_name -> ahto.agent.v1.Usage
+	11, // 4: ahto.agent.v1.AskResponse.events:type_name -> ahto.agent.v1.Event
+	20, // 5: ahto.agent.v1.Event.tool:type_name -> ahto.agent.v1.ToolCall
+	21, // 6: ahto.agent.v1.Event.usage:type_name -> ahto.agent.v1.Usage
+	31, // 7: ahto.agent.v1.Event.time:type_name -> google.protobuf.Timestamp
+	13, // 8: ahto.agent.v1.Event.patch:type_name -> ahto.agent.v1.Patch
+	12, // 9: ahto.agent.v1.Event.state:type_name -> ahto.agent.v1.State
+	22, // 10: ahto.agent.v1.CancelRunResponse.run:type_name -> ahto.agent.v1.Run
+	5,  // 11: ahto.agent.v1.DispatchRequest.run:type_name -> ahto.agent.v1.RunRequest
+	31, // 12: ahto.agent.v1.DispatchRequest.lease_until:type_name -> google.protobuf.Timestamp
+	11, // 13: ahto.agent.v1.DispatchResponse.event:type_name -> ahto.agent.v1.Event
+	31, // 14: ahto.agent.v1.Run.created_at:type_name -> google.protobuf.Timestamp
+	31, // 15: ahto.agent.v1.Run.queued_at:type_name -> google.protobuf.Timestamp
+	31, // 16: ahto.agent.v1.Run.assigned_at:type_name -> google.protobuf.Timestamp
+	31, // 17: ahto.agent.v1.Run.started_at:type_name -> google.protobuf.Timestamp
+	31, // 18: ahto.agent.v1.Run.ended_at:type_name -> google.protobuf.Timestamp
+	31, // 19: ahto.agent.v1.Run.lease_until:type_name -> google.protobuf.Timestamp
+	31, // 20: ahto.agent.v1.Run.kept_until:type_name -> google.protobuf.Timestamp
+	31, // 21: ahto.agent.v1.RunEvent.time:type_name -> google.protobuf.Timestamp
+	22, // 22: ahto.agent.v1.ListRunsResponse.runs:type_name -> ahto.agent.v1.Run
+	26, // 23: ahto.agent.v1.ListRunsResponse.detached:type_name -> ahto.agent.v1.Detached
+	22, // 24: ahto.agent.v1.GetRunResponse.run:type_name -> ahto.agent.v1.Run
+	23, // 25: ahto.agent.v1.ListRunEventsResponse.events:type_name -> ahto.agent.v1.RunEvent
+	3,  // 26: ahto.agent.v1.AgentService.ListAgents:input_type -> ahto.agent.v1.ListAgentsRequest
+	5,  // 27: ahto.agent.v1.AgentService.Run:input_type -> ahto.agent.v1.RunRequest
+	9,  // 28: ahto.agent.v1.AgentService.Ask:input_type -> ahto.agent.v1.AskRequest
+	24, // 29: ahto.agent.v1.AgentService.ListRuns:input_type -> ahto.agent.v1.ListRunsRequest
+	27, // 30: ahto.agent.v1.AgentService.GetRun:input_type -> ahto.agent.v1.GetRunRequest
+	8,  // 31: ahto.agent.v1.AgentService.WatchRun:input_type -> ahto.agent.v1.WatchRunRequest
+	29, // 32: ahto.agent.v1.AgentService.ListRunEvents:input_type -> ahto.agent.v1.ListRunEventsRequest
+	14, // 33: ahto.agent.v1.AgentService.CancelRun:input_type -> ahto.agent.v1.CancelRunRequest
+	16, // 34: ahto.agent.v1.AgentService.CancelDispatch:input_type -> ahto.agent.v1.CancelDispatchRequest
+	18, // 35: ahto.agent.v1.AgentService.Dispatch:input_type -> ahto.agent.v1.DispatchRequest
+	1,  // 36: ahto.agent.v1.AgentService.TestMCPServer:input_type -> ahto.agent.v1.TestMCPServerRequest
+	4,  // 37: ahto.agent.v1.AgentService.ListAgents:output_type -> ahto.agent.v1.ListAgentsResponse
+	6,  // 38: ahto.agent.v1.AgentService.Run:output_type -> ahto.agent.v1.RunResponse
+	10, // 39: ahto.agent.v1.AgentService.Ask:output_type -> ahto.agent.v1.AskResponse
+	25, // 40: ahto.agent.v1.AgentService.ListRuns:output_type -> ahto.agent.v1.ListRunsResponse
+	28, // 41: ahto.agent.v1.AgentService.GetRun:output_type -> ahto.agent.v1.GetRunResponse
+	7,  // 42: ahto.agent.v1.AgentService.WatchRun:output_type -> ahto.agent.v1.WatchRunResponse
+	30, // 43: ahto.agent.v1.AgentService.ListRunEvents:output_type -> ahto.agent.v1.ListRunEventsResponse
+	15, // 44: ahto.agent.v1.AgentService.CancelRun:output_type -> ahto.agent.v1.CancelRunResponse
+	17, // 45: ahto.agent.v1.AgentService.CancelDispatch:output_type -> ahto.agent.v1.CancelDispatchResponse
+	19, // 46: ahto.agent.v1.AgentService.Dispatch:output_type -> ahto.agent.v1.DispatchResponse
+	2,  // 47: ahto.agent.v1.AgentService.TestMCPServer:output_type -> ahto.agent.v1.TestMCPServerResponse
+	37, // [37:48] is the sub-list for method output_type
+	26, // [26:37] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_ahto_agent_v1_agent_proto_init() }
@@ -2335,15 +3228,15 @@ func file_ahto_agent_v1_agent_proto_init() {
 	if File_ahto_agent_v1_agent_proto != nil {
 		return
 	}
-	file_ahto_agent_v1_agent_proto_msgTypes[9].OneofWrappers = []any{}
-	file_ahto_agent_v1_agent_proto_msgTypes[15].OneofWrappers = []any{}
+	file_ahto_agent_v1_agent_proto_msgTypes[11].OneofWrappers = []any{}
+	file_ahto_agent_v1_agent_proto_msgTypes[22].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_agent_v1_agent_proto_rawDesc), len(file_ahto_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -8,8 +9,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // ListFolders lists the folders of a folder on this machine, sorted, with the git ones
@@ -54,6 +60,25 @@ func TestListFolders(t *testing.T) {
 	f.srv.AllowLocalFolders(false)
 	if _, code := list(url.Values{"path": {root}}); code != http.StatusForbidden {
 		t.Fatalf("with remote clients allowed: %d, want 403", code)
+	}
+	// The refusal carries folder_on_remote over gRPC and in the HTTP problem JSON.
+	_, gerr := f.srv.ListFolders(context.Background(), &sourcev1.ListFoldersRequest{Path: root})
+	gst := status.Convert(gerr)
+	if gst.Code() != codes.PermissionDenied {
+		t.Fatalf("gRPC code %v, want PermissionDenied", gst.Code())
+	}
+	var gotReason string
+	for _, d := range gst.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok {
+			gotReason = info.GetReason()
+		}
+	}
+	if gotReason != protocol.ReasonFolderOnRemote {
+		t.Errorf("gRPC reason %q, want %s", gotReason, protocol.ReasonFolderOnRemote)
+	}
+	code, raw := f.sendAs(t, http.MethodGet, "/v1/source/folders?"+url.Values{"path": {root}}.Encode(), "", nil)
+	if _, info := problem(t, raw); code != http.StatusForbidden || info.Reason != protocol.ReasonFolderOnRemote {
+		t.Errorf("HTTP %d reason %q, want 403 %s: %s", code, info.Reason, protocol.ReasonFolderOnRemote, raw)
 	}
 	f.srv.AllowLocalFolders(true)
 

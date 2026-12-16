@@ -218,6 +218,7 @@ func (p *codexParser) line(b []byte) []Event {
 		p.usage.OutputTokens += l.Usage.OutputTokens
 		p.usage.Turns++
 		u := p.usage
+		u.Final = true
 		return []Event{{Kind: EventUsage, Usage: &u}}
 	case "turn.failed":
 		p.ended = true

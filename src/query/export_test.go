@@ -1,8 +1,12 @@
 package query
 
 import (
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
+
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 )
 
 // Views are the names client SQL reads as tables, sorted.
@@ -25,4 +29,15 @@ func HeadTreeForTest(r *Repo) string {
 		return hf.tree
 	}
 	return ""
+}
+
+// RustHiddenSQLForTest is the Rust derive SQL of the root tree tree; unscoped is the same SQL
+// with the cut of imports and symbols to the tree's .rs blobs removed (the lake-wide read it
+// replaced).
+func RustHiddenSQLForTest(tree string, unscoped bool) string {
+	q := fmt.Sprintf(rustHiddenSQL, duckdb.QuoteText(tree))
+	if unscoped {
+		q = strings.ReplaceAll(q, "WHERE blob_oid IN (SELECT oid FROM rsb)", "WHERE true")
+	}
+	return q
 }

@@ -29,13 +29,11 @@ import (
 // liveGatewaySocket names, for the child test, the host socket the gateway uses.
 const liveGatewaySocket = "AHTO_SANDBOX_HOST_GATEWAY_SOCKET"
 
-// TestLiveHost runs the sandbox host as root (mise run sandbox:live builds the test
-// binary as you and runs it under sudo) and a gateway as the user who ran sudo: a copy of this test binary, started with that user's uid,
-// runs TestLiveHostGateway, which boots a sandbox through the host, uses it and asks the
-// host to stop. The test then checks the host refused root's own connection, and that no
-// process, cgroup or folder of the host is left.
-func TestLiveHost(t *testing.T) {
-	img := fctest.Stage(t)
+// liveHostOptions skips unless the test runs under sudo as an ordinary user, then returns
+// the options of a host for that user (the gateway's uid and gid) in img's folder, with
+// its parent cgroup named parent.
+func liveHostOptions(t *testing.T, img fctest.Image, parent string) (o HostOptions, uid, gid int) {
+	t.Helper()
 	uid, uerr := strconv.Atoi(os.Getenv("SUDO_UID"))
 	gid, gerr := strconv.Atoi(os.Getenv("SUDO_GID"))
 	if uerr != nil || gerr != nil || uid == 0 {
@@ -46,7 +44,6 @@ func TestLiveHost(t *testing.T) {
 	if err := os.Chmod(img.Dir, 0o755); err != nil { //nolint:gosec // the test's own folder
 		t.Fatal(err)
 	}
-	const parent = "ahto-sandbox-host-live"
 	sum := func(p string) string {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -55,13 +52,24 @@ func TestLiveHost(t *testing.T) {
 		s := sha256.Sum256(b)
 		return hex.EncodeToString(s[:])
 	}
-	o := HostOptions{
+	return HostOptions{
 		Socket: filepath.Join(img.Dir, "s", "h.sock"), Dir: filepath.Join(img.Dir, "h"), UID: uid, GID: gid,
 		Jailer:      Binary{Path: img.Jailer, SHA256: sum(img.Jailer)},
 		Firecracker: Binary{Path: img.Firecracker, SHA256: sum(img.Firecracker)},
 		Kernel:      Binary{Path: img.Kernel}, Rootfs: Binary{Path: img.Rootfs},
 		Provider: Config{ParentCgroup: parent},
-	}
+	}, uid, gid
+}
+
+// TestLiveHost runs the sandbox host as root (mise run sandbox:live builds the test
+// binary as you and runs it under sudo) and a gateway as the user who ran sudo: a copy of this test binary, started with that user's uid,
+// runs TestLiveHostGateway, which boots a sandbox through the host, uses it and asks the
+// host to stop. The test then checks the host refused root's own connection, and that no
+// process, cgroup or folder of the host is left.
+func TestLiveHost(t *testing.T) {
+	img := fctest.Stage(t)
+	const parent = "ahto-sandbox-host-live"
+	o, uid, gid := liveHostOptions(t, img, parent)
 	h, err := StartHost(o)
 	if err != nil {
 		t.Fatal(err)

@@ -31,7 +31,7 @@ ahto serve     # the gateway: http://127.0.0.1:8080
 ahto setup     # register it as "ahto" with every coding agent it finds, and install the skill
 ```
 
-`ahto setup` finds Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code, registers the server with each one, with its write token, and installs the `ahto-mcp` skill, which tells the agent which tool to call when. It leaves what is already there alone. `ahto setup --dry-run` says what it would do. Run it again after an upgrade.
+`ahto setup` finds Claude Code, Codex, Grok Build, Gemini CLI, Antigravity, Cursor and VS Code, registers the server with each one, with its write token, and installs the `ahto-mcp` skill, which tells the agent which tool to call when. It leaves what is already there alone. `ahto setup --dry-run` says what it would do. Run it again after an upgrade.
 
 The endpoint is `http://127.0.0.1:8080/mcp` (streamable HTTP). Check that the gateway is up with `curl -s 127.0.0.1:8080/healthz`.
 
@@ -67,6 +67,7 @@ A tool's name starts with its group.
 | `base` | The gateway itself: version, services, update check, status. | `base_get_info` with `{}` |
 | `p2p` | Networks of your own machines. See [networking](networking.md). | `p2p_list_networks` with `{}` |
 | `decide` | Answers a set of questions about a state in one call. | `decide_decide` with `{"questions": {...}}` |
+| `monitor` | HTTP and TCP checks the gateway runs on a timer, with their up and down history. | `monitor_list_monitors` with `{}` |
 
 Every call goes to the server as `tools/call` with the tool's `name` and its `arguments`. Pass the repository id that `source_list_repositories` gives. The `source_*` and `security_*` tools take it as `repo`; the built-ins take `repository`; either name works for any tool.
 
@@ -520,6 +521,8 @@ journal. With sign-in on, the tool list leaves out the task writes an agent may 
 | `member` (default; `read` is an alias) | `read` | `agent-key` | `mcp-session-member` |
 | `tasks` | `read`, `tasks.write` | `agent-key-tasks` | `mcp-session-tasks` |
 | `source` | `read`, `source.write` | `agent-key-source` | `mcp-session-source` |
+| `network` | `read`, `network.read` | `agent-key-network` | `mcp-session-network` |
+| `phone` | `read`, `phone.link` | `agent-key-phone` | `mcp-session-phone` |
 | a list, such as `read,tasks.write` | exactly those (a list equal to a preset is that preset) | `agent-key-` and a short hash of the list | `mcp-session-` and the same hash |
 | `owner` | `network.admin`, with the node's key | none | `mcp-session` |
 

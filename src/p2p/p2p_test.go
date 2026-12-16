@@ -2,9 +2,13 @@ package p2p
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +27,7 @@ func off() *bool { f := false; return &f }
 
 // testSettings is a node in its own directory that listens on loopback only, with NAT
 // help off so nothing leaves the machine.
-func testSettings(t *testing.T, mode string) Settings {
+func testSettings(t testing.TB, mode string) Settings {
 	t.Helper()
 	s := Settings{Enabled: true, Mode: mode, Dir: t.TempDir(), NAT: NAT{PortMap: off(), AutoNAT: off(), HolePunching: off()}}
 	if mode == ModeServer {
@@ -33,7 +37,7 @@ func testSettings(t *testing.T, mode string) Settings {
 	return s
 }
 
-func keyFor(t *testing.T, s Settings) peer.ID {
+func keyFor(t testing.TB, s Settings) peer.ID {
 	t.Helper()
 	_, id, err := LoadKey(s.KeyPath(Network{ID: "acme", KeyFile: "acme.key"}), true)
 	if err != nil {
@@ -42,7 +46,7 @@ func keyFor(t *testing.T, s Settings) peer.ID {
 	return id
 }
 
-func start(t *testing.T, s Settings, n Network) *Node {
+func start(t testing.TB, s Settings, n Network) *Node {
 	t.Helper()
 	s.Networks = []Network{n}
 	s.SetDefaults()
@@ -192,7 +196,7 @@ func TestSettings(t *testing.T) {
 	var s Settings
 	s.Networks = []Network{{ID: "acme"}}
 	s.SetDefaults()
-	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService ||
+	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService != RelayOff ||
 		s.Limits.MaxPeers != 200 || s.Limits.MaxConnsPerIP != 8 || s.Networks[0].Admission != AdmitList ||
 		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" || s.AuthorityDir(s.Networks[0]) != "/data/ahto/p2p/acme.authority" {
 		t.Errorf("defaults %+v", s)
@@ -213,13 +217,13 @@ func TestSettings(t *testing.T) {
 		field  string
 	}{
 		{func(s *Settings) { s.Mode = "peer" }, "p2p.mode"},
-		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = true }, "p2p.nat.relay_service"},
+		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = RelayOn }, "p2p.nat.relay_service"},
 		{func(s *Settings) { s.Listen = []string{"0.0.0.0:4100"} }, "p2p.listen[0]"},
 		{func(s *Settings) { s.Networks[0].ID = "Acme Corp" }, "p2p.networks[0].id"},
 		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks[1].id"},
 		// Several networks (RFC 0034): each listens on its own addresses, announces its own,
 		// and at most one runs the authority member.
-		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[0].listen"},
+		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[1].listen"}, // one network may use p2p.listen; the second sets its own (issue #1583)
 		{func(s *Settings) {
 			s.Networks[0].Listen = []string{"/ip4/0.0.0.0/tcp/4101"}
 			s.Networks = append(s.Networks, Network{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4101"}})
@@ -457,5 +461,149 @@ func TestLoadKeyCreatesOwnerOnly(t *testing.T) {
 	}
 	if _, _, err := LoadKey(path, false); err == nil {
 		t.Fatal("a key file others can read was loaded")
+	}
+}
+
+// A node made from an in-memory key has that key's peer id and never touches the key path:
+// the directory is missing, so a read or a write would fail or show.
+func TestNewWithKeyInMemory(t *testing.T) {
+	k, _, err := crypto.GenerateEd25519Key(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := peer.IDFromPrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := testSettings(t, ModeClient)
+	s.Dir = filepath.Join(t.TempDir(), "missing", "never-made")
+	n := Network{ID: "acme"}
+	s.Networks = []Network{n}
+	s.SetDefaults()
+	nd, err := NewWithKey(s, s.Networks[0], k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nd.Close() })
+	if nd.ID() != want {
+		t.Fatalf("id %s, want %s", nd.ID(), want)
+	}
+	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
+		t.Fatalf("the node dir was touched: %v", err)
+	}
+}
+
+func TestNewWithKeyRefusesOtherTypes(t *testing.T) {
+	s := testSettings(t, ModeClient)
+	n := Network{ID: "acme"}
+	k, _, err := crypto.GenerateECDSAKeyPair(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]crypto.PrivKey{"ecdsa": k, "nil": nil} {
+		if _, err := NewWithKey(s, n, key); err == nil || !strings.Contains(err.Error(), "not ed25519") {
+			t.Errorf("%s: err = %v, want not ed25519", name, err)
+		}
+	}
+}
+
+// FreeListen picks ports no network of the settings listens on, and one network may share
+// p2p.listen while a second must set its own (issue #1583).
+func TestFreeListenAndSharedListen(t *testing.T) {
+	s := Settings{Networks: []Network{{ID: "a"}, {ID: "b", Listen: []string{"/ip4/0.0.0.0/tcp/4301"}}}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Errorf("one network on p2p.listen and one on its own: %v", err)
+	}
+	s.Networks = append(s.Networks, Network{ID: "c"})
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "its own listen") {
+		t.Errorf("two networks on p2p.listen: %v", err)
+	}
+	both, err := s.FreeListen(false)
+	if err != nil || len(both) != 2 || !strings.Contains(both[0], "/udp/") || !strings.Contains(both[1], "/tcp/") {
+		t.Errorf("FreeListen: %v %v", both, err)
+	}
+	tcp, err := s.FreeListen(true)
+	if err != nil || len(tcp) != 1 || !strings.Contains(tcp[0], "/tcp/") || len(TCPOnly(both)) != 1 {
+		t.Errorf("FreeListen tcp only: %v %v", tcp, err)
+	}
+}
+
+// A network on p2p.listen and a second with an explicit listen on the same port is refused at
+// Validate, in either order, and the same port number on another protocol is not (issue #1583).
+func TestValidateSharedListenPortCollides(t *testing.T) {
+	const quic, tcp = "/ip4/0.0.0.0/udp/4301/quic-v1", "/ip4/0.0.0.0/tcp/4301"
+	for name, c := range map[string]struct {
+		nets    []Network
+		wantErr string
+	}{
+		"explicit after shared":  {[]Network{{ID: "a"}, {ID: "b", Listen: []string{tcp}}}, "networks[1].listen[0]"},
+		"explicit before shared": {[]Network{{ID: "b", Listen: []string{quic}}, {ID: "a"}}, "networks[1].listen"},
+		"other port":             {[]Network{{ID: "a"}, {ID: "b", Listen: []string{"/ip4/0.0.0.0/tcp/4399"}}}, ""},
+	} {
+		s := Settings{Listen: []string{quic, tcp}, Networks: c.nets}
+		s.SetDefaults()
+		err := s.Validate()
+		switch {
+		case c.wantErr == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr) || !strings.Contains(err.Error(), "is also")):
+			t.Errorf("%s: err = %v, want %q", name, err, c.wantErr)
+		}
+	}
+}
+
+// FreeListen gives a TCP port and the same UDP port, skips a port another network lists, p2p.listen
+// lists or another process holds on UDP, and changes no setting.
+func TestFreeListenSkipsTakenPorts(t *testing.T) {
+	hold := func() (net.Listener, int) {
+		l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return l, l.Addr().(*net.TCPAddr).Port
+	}
+	l1, otherNet := hold()
+	l2, viaListen := hold()
+	l3, udpBusy := hold()
+	l4, free := hold()
+	_ = l1.Close()
+	_ = l2.Close()
+	_ = l3.Close()
+	_ = l4.Close()
+	u, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp", "0.0.0.0:"+strconv.Itoa(udpBusy)) // another process holds this UDP port
+	if err != nil {
+		t.Skipf("udp port %d taken: %v", udpBusy, err)
+	}
+	t.Cleanup(func() { _ = u.Close() })
+
+	// The probe offers the taken ports first, then the free one, as the OS would by chance.
+	offer := []int{otherNet, viaListen, udpBusy, free}
+	old := probeTCP
+	t.Cleanup(func() { probeTCP = old })
+	probeTCP = func(ctx context.Context) (net.Listener, error) {
+		p := offer[0]
+		offer = offer[1:]
+		return new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(p))
+	}
+	s := Settings{
+		Listen: []string{"/ip4/0.0.0.0/tcp/" + strconv.Itoa(viaListen)},
+		Networks: []Network{
+			{ID: "a"},
+			{ID: "b", Listen: []string{"/ip4/0.0.0.0/udp/" + strconv.Itoa(otherNet) + "/quic-v1"}},
+		},
+	}
+	before := slices.Clone(s.Networks[1].Listen)
+	got, err := s.FreeListen(false)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("FreeListen = %v, %v", got, err)
+	}
+	fp := strconv.Itoa(free)
+	if got[0] != "/ip4/0.0.0.0/udp/"+fp+"/quic-v1" || got[1] != "/ip4/0.0.0.0/tcp/"+fp {
+		t.Errorf("FreeListen = %v, want the TCP and UDP port %s", got, fp)
+	}
+	if len(s.Networks) != 2 || len(s.Networks[0].Listen) != 0 || !slices.Equal(s.Networks[1].Listen, before) || len(s.Listen) != 1 {
+		t.Errorf("FreeListen changed the settings: %+v", s)
 	}
 }

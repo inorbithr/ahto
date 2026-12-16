@@ -11,7 +11,7 @@
 // test/functions.test.ts.
 import type { JsonValue } from "@bufbuild/protobuf";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { ApiError, call, parse } from "./api.ts";
+import { ApiError, call, parse, refusalReason } from "./api.ts";
 import { connectWatch, type Connect } from "./watch.ts";
 import { escapeRe } from "./format.ts";
 import {
@@ -288,6 +288,8 @@ export const failureText = (e: Pick<FnError, "code"> | null | undefined) =>
  *  server's own message is shown under it, so this says what it means and what to do. */
 export function refusalText(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  const said = refusalReason(e);
+  if (said) return said;
   switch (e.code) {
     case "already_exists":
       return "A function of that name is already here. Replace it, or rename it in function.yaml.";

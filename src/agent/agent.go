@@ -64,6 +64,8 @@ type Info struct {
 	// models the agent may use; empty allows Model alone.
 	AskModel string
 	Models   []string
+	// Timeout bounds one run of the agent (0 is DefaultTimeout).
+	Timeout time.Duration
 }
 
 // allowed are the models the agent may use.
@@ -129,9 +131,18 @@ const (
 	EventUsage      = "usage"       // tokens and cost so far
 	EventError      = "error"       // the run failed
 	EventDone       = "done"        // the run ended; Text holds the final answer
+	// EventCancelled says the run was stopped on request (CancelRun); Text is why. It comes
+	// after the patch event, if any, and before EventDone.
+	EventCancelled = "cancelled"
 	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
 	// EventDone, by a run dispatched to a peer (RFC 0030).
 	EventPatch = runs.KindPatch
+	// EventState says where the run is before the agent has said anything (State). Run
+	// sends it first, with the run's id; it is not an event of the run table, and Ask
+	// leaves it out. It shares its name with runs.KindState, the kind of the run table's
+	// event for a state transition; the two are different things (a stream message here, a
+	// stored row there) that happen to read "state".
+	EventState = runs.KindState
 )
 
 // Event is one thing that happened in a run.
@@ -146,6 +157,20 @@ type Event struct {
 	ExitCode *int
 	// Patch is set on an EventPatch.
 	Patch *Patch
+	// State is set on an EventState.
+	State *State
+	// Seq is the event's position in the run table, set on the events the table keeps.
+	Seq int64
+}
+
+// State is what an EventState says (RFC 0030): the run's state and how far its start has
+// got. The state is empty when the server keeps no run table.
+type State struct {
+	State     string
+	Phase     string // starting, then accepted once a peer took the run
+	Peer      string // the peer the run goes to; "" for a run here
+	Model     string
+	PeerRunID string // the run's id in the peer's own table, once it took the run
 }
 
 // Patch is what a run in a sandbox changed: the summary the run table keeps
@@ -155,6 +180,9 @@ type Patch struct {
 	runs.Patch
 	// Diff is the diff as git diff --binary writes it; nil when Truncated.
 	Diff []byte
+	// Partial is set when the run was stopped by CancelRun: the diff is what the agent had
+	// written then, and may hold a half-written file.
+	Partial bool
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.
@@ -173,6 +201,12 @@ type Usage struct {
 	CachedTokens int64
 	CostUSD      float64
 	Turns        int
+	// Final is true on the end-of-run total and false on a running total: a later usage
+	// event replaces an earlier one.
+	Final bool
+	// CostKnown is false when CostUSD is 0 because the CLI gave no price or the tokens were
+	// not Anthropic's.
+	CostKnown bool
 }
 
 // Errors of the package.

@@ -20,10 +20,12 @@ type FSM struct {
 	root *os.Root // the group's dir, where the signed checkpoint is kept; nil keeps none
 }
 
-// Apply appends the entry and answers the error of Append, nil for one already held. The
-// checks are deterministic, so every voter refuses the same entries.
+// Apply appends the entry and answers the error of AppendCommitted, nil for one already held.
+// The checks are deterministic, so every voter refuses the same entries: the one clock bound
+// is Group.commit's, before the entry is proposed, and none is read here, so a voter whose
+// clock is slow, or a replay after a restart, takes what the group committed.
 func (f FSM) Apply(l *raft.Log) any {
-	if _, err := f.Log.Append(l.Data); err != nil {
+	if _, err := f.Log.AppendCommitted(l.Data); err != nil {
 		return err
 	}
 	return nil

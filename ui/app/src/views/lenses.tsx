@@ -12,13 +12,19 @@ import {
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useLoad } from "../api.ts";
-import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
+import { rowsMatching } from "../debug.ts";
+import { FilterBox, useTyped } from "../row-list.tsx";
+import { FLAT } from "../row-window.ts";
+import { panelCache } from "../overview-panels.ts";
+import { mergedAuthors, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
 import City from "./city.tsx";
@@ -26,6 +32,7 @@ import { formatCode, monthOf, OVERVIEW_TABS, overviewTabAt, overviewTabHref, wit
 import { bytesText, dayText, num, plural } from "../format.ts";
 import {
   Avatar,
+  CommitRow,
   GRID,
   HOVER_PANEL,
   Note,
@@ -73,13 +80,8 @@ import {
   type Group,
   type Month,
 } from "../workbench-data.ts";
-import {
-  Sec,
-  NotYet,
-  UpkeepPill,
-  useMonths,
-  type At,
-} from "./workbench.tsx";
+import { UpkeepPill, useMonths } from "./workbench.tsx";
+import { Sec, NotYet, type At } from "./shell.tsx";
 
 export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
   switch (lens) {
@@ -141,7 +143,7 @@ export function usePeople(here: At, path: string, since?: number, until?: number
       off
         ? { key, people: null }
         : listAuthors(here.repo, here.commit, path, since, to).then(
-            (a) => ({ key, people: mergePeople(peopleFrom(a)) as Person[] | null }),
+            (a) => ({ key, people: mergedAuthors(a) as Person[] | null }),
             (e) => (unserved(e) ? { key, people: null } : Promise.reject(e)),
           ),
     key,
@@ -186,7 +188,7 @@ export function Frame({
       <div className="bg-background top-0 z-10 shrink-0 sm:sticky">
       <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
         <a
-          className="text-muted-foreground hover:text-foreground"
+          className="hit text-muted-foreground hover:text-foreground"
           data-crumb-root
           title={`The whole of ${here.repo}`}
           href={formatCode({ view: LENS_VIEW[lens] ?? "overview", repo: here.repo, ref: here.ref || "HEAD", path: "" })}
@@ -197,7 +199,7 @@ export function Frame({
           <span key={i} className="text-muted-foreground contents">
             <span>/</span>
             <a
-              className="hover:text-foreground"
+              className="hit hover:text-foreground"
               href={formatCode({
                 view: LENS_VIEW[lens] ?? "overview",
                 repo: here.repo,
@@ -213,7 +215,7 @@ export function Frame({
         <span>{lens}</span>
         {badge}
         {meta ? (
-          <span className="text-muted-foreground ml-auto min-w-0 truncate">
+          <span className="text-muted-foreground min-w-0 truncate max-sm:basis-full max-sm:text-[11.5px] sm:ml-auto">
             {meta}
           </span>
         ) : null}
@@ -393,16 +395,22 @@ function Overview({ here }: { here: At }) {
     [months],
   );
 
-  const lines = files?.reduce((n, f) => n + f.lines, 0) ?? 0;
-  const size = files?.reduce((n, f) => n + f.size, 0) ?? 0;
-  const inScope = (months ?? []).filter((m) => (month !== null ? m.start === month : year === null || yearOf(m.start) === year));
-  const total = inScope.reduce((n, m) => n + m.commits, 0);
-  const mine = changes?.filter((c) => touches(c, here.path)) ?? [];
+  // Worked out when the data changes, not on every render: a tab click renders the Overview again with the same data.
+  const [lines, size] = useMemo(() => (files ? [files.reduce((n, f) => n + f.lines, 0), files.reduce((n, f) => n + f.size, 0)] : [0, 0]), [files]);
+  const inScope = useMemo(
+    () => (months ?? []).filter((m) => (month !== null ? m.start === month : year === null || yearOf(m.start) === year)),
+    [months, month, year],
+  );
+  const total = useMemo(() => inScope.reduce((n, m) => n + m.commits, 0), [inScope]);
+  const mine = useMemo(() => changes?.filter((c) => touches(c, here.path)) ?? [], [changes, here.path]);
   const first = !cut && mine.length ? mine[mine.length - 1].time : inScope.find((m) => m.commits)?.start;
   // A month's commits come from the path's own history, so each touches it even before its files are read.
-  const mineIn = (cs: Change[] | null) => (month !== null ? cs : (cs?.filter((c) => touches(c, here.path)) ?? null));
-  const last = mineIn(scoped)?.[0];
-  const folders = groups.filter((g) => g.folder).length;
+  const mineScoped = useMemo(
+    () => (month !== null ? scoped : (scoped?.filter((c) => touches(c, here.path)) ?? null)),
+    [month, scoped, here.path],
+  );
+  const last = mineScoped?.[0];
+  const folders = useMemo(() => groups.filter((g) => g.folder).length, [groups]);
   const dash = "…";
   // GetCommit answers changes: [] until the lake has diffed the history; then no file has a change count.
   const undiffed = !!changes?.length && changes.every((c) => !c.paths.length);
@@ -434,7 +442,16 @@ function Overview({ here }: { here: At }) {
     plot && plot.months.length > 1 ? (
       <Trend bare height={36} what="" partial={plot.partial} points={plot.months.slice(-24).map((m) => ({ start: m.start, value: pick(m) }))} />
     ) : undefined;
-  const trends =
+  // The actions the tab panels call, stable across renders so a panel's element can be kept (see `panels` below).
+  const act = useRef({ pickMonth, pickYear, setTab });
+  useEffect(() => {
+    act.current = { pickMonth, pickYear, setTab };
+  });
+  const onMonth = useCallback((m: number) => act.current.pickMonth(m), []);
+  const onYear = useCallback((y: number | null) => act.current.pickYear(y), []);
+  const onAll = useCallback(() => act.current.setTab("Hot spots"), []);
+  const trends = useMemo(
+    () =>
     shown && plot && plot.months.length > 1 ? (
       <>
         <div className="grid gap-3.5 @3xl:grid-cols-2">
@@ -444,7 +461,7 @@ function Overview({ here }: { here: At }) {
               partial={plot.partial}
               points={plot.months.map((m) => ({ start: m.start, value: m.commits }))}
               picked={month}
-              onPick={pickMonth}
+              onPick={onMonth}
             />
           </Panel>
           <Panel title="People per month" description="merges left out" pad>
@@ -454,7 +471,7 @@ function Overview({ here }: { here: At }) {
               partial={plot.partial}
               points={plot.months.map((m) => ({ start: m.start, value: m.authors }))}
               picked={month}
-              onPick={pickMonth}
+              onPick={onMonth}
             />
           </Panel>
         </div>
@@ -466,8 +483,73 @@ function Overview({ here }: { here: At }) {
           </p>
         ) : null}
       </>
-    ) : null;
+    ) : null,
+    [shown, plot, month, year, live, onMonth],
+  );
 
+  // Each tab's subtree is an element built from its own data only (never from `tab`): a click re-renders the Overview
+  // and mounts the tab shown, and the elements kept for the others are not built again. Keeping the tabs mounted
+  // (React's Activity) was measured too: it made a revisit cheaper but drew five times the DOM and held 5 MB more
+  // heap, so a tab not shown is unmounted, as before (study 0073, PR 12).
+  const [panel] = useState(panelCache);
+  const panels = {
+    Overview: () =>
+      panel(
+        "Overview",
+        () => (
+          <>
+            <Areas here={here} groups={groups} files={hot} />
+            <HotSpots here={here} rows={hot} limit={6} all={files?.length} onAll={onAll} empty={undiffed ? UNDIFFED : undefined} />
+          </>
+        ),
+        [here.repo, here.ref, here.path, here.commit, groups, hot, files?.length, onAll, undiffed],
+      ),
+    Activity: () =>
+      panel(
+        "Activity",
+        () => (
+          <div className="grid gap-3.5">
+            <WorkHeat months={months} year={year} month={month} onMonth={onMonth} onYear={onYear} />
+            <CommitList here={here} rows={mineScoped} month={month} counted={month !== null ? inScope[0]?.commits : undefined} reading={picked.read} />
+          </div>
+        ),
+        [here.repo, here.ref, here.path, here.commit, months, year, month, onMonth, onYear, mineScoped, inScope, picked.read],
+      ),
+    "Hot spots": () =>
+      panel(
+        "Hot spots",
+        () => (
+          <>
+            <HotSpots here={here} rows={hot} limit={40} all={files?.length} empty={undiffed ? UNDIFFED : undefined} />
+            <div className={SPLIT}>
+              <Panel title="Where the code is" description={`folders and files here · by lines${cutText ? ` · ${cutText}` : ""}`}>
+                {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
+              </Panel>
+              <Panel title="Languages" description="by lines" pad>
+                {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
+              </Panel>
+            </div>
+          </>
+        ),
+        [here.repo, here.ref, here.path, here.commit, hot, files, undiffed, cutText, groups, lines, langs],
+      ),
+    People: () =>
+      panel(
+        "People",
+        () => <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />,
+        [here.repo, ppl.people, ppl.none, scopeText, ch],
+      ),
+    Security: () =>
+      panel(
+        "Security",
+        () => (
+          <Suspense fallback={<Note>Loading…</Note>}>
+            <SecuritySummary here={here} now={now} />
+          </Suspense>
+        ),
+        [here.repo, here.ref, here.path, here.commit, now],
+      ),
+  };
   return (
     <div className="flex h-full flex-col overflow-auto">
       <div className="bg-background top-0 z-10 flex shrink-0 flex-wrap items-end gap-1 border-b px-4 sm:sticky">
@@ -571,51 +653,13 @@ function Overview({ here }: { here: At }) {
         {cut && month === null && (tab === "Overview" || tab === "Hot spots") ? <Note>Hot spots and Lately count the newest 400 commits.</Note> : null}
 
         {tab === "Overview" || tab === "Activity" ? trends : null}
-        {tab === "Overview" ? <Areas here={here} groups={groups} files={hot} /> : null}
-        {tab === "Activity" ? (
-          <div className="grid gap-3.5">
-            <WorkHeat months={months} year={year} month={month} onMonth={pickMonth} onYear={pickYear} />
-            <CommitList
-              here={here}
-              rows={mineIn(scoped)}
-              month={month}
-              counted={month !== null ? inScope[0]?.commits : undefined}
-              reading={picked.read}
-            />
-          </div>
-        ) : null}
-        {tab === "Overview" || tab === "Hot spots" ? (
-          <HotSpots
-            here={here}
-            rows={hot}
-            limit={tab === "Overview" ? 6 : 40}
-            all={files?.length}
-            onAll={tab === "Overview" ? () => setTab("Hot spots") : undefined}
-            empty={undiffed ? "The lake has not diffed these commits yet, so no file has a change count. The crawl's diff step fills it." : undefined}
-          />
-        ) : null}
-        {tab === "Hot spots" ? (
-          <div className={SPLIT}>
-            <Panel title="Where the code is" description={`folders and files here · by lines${cutText ? ` · ${cutText}` : ""}`}>
-              {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
-            </Panel>
-            <Panel title="Languages" description="by lines" pad>
-              {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
-            </Panel>
-          </div>
-        ) : null}
-        {tab === "People" ? (
-          <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />
-        ) : null}
-        {tab === "Security" ? (
-          <Suspense fallback={<Note>Loading…</Note>}>
-            <SecuritySummary here={here} now={now} />
-          </Suspense>
-        ) : null}
+        {panels[tab]()}
       </div>
     </div>
   );
 }
+
+const UNDIFFED = "The lake has not diffed these commits yet, so no file has a change count. The crawl's diff step fills it.";
 
 const SecuritySummary = lazy(() => import("./security.tsx").then((m) => ({ default: m.SecuritySummary })));
 
@@ -870,7 +914,7 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
               return (
                 <tr key={f.path}>
                   <td className={cn(GRID.td, GRID.mono, "truncate")}>
-                    <a href={blobHref(here, f.path)} className="hover:underline" title={f.path}>
+                    <a href={blobHref(here, f.path)} className="hit-lg hover:underline" title={f.path}>
                       <span className="text-muted-foreground">{f.path.slice(0, cutAt)}</span>
                       {f.path.slice(cutAt)}
                     </a>
@@ -937,18 +981,22 @@ function CommitList({
           ) : (
             <ul className="max-h-[520px] overflow-auto">
               {rows.map((c) => (
-                <li key={c.commit} className="flex items-start gap-3 border-t px-3.5 py-2.5">
-                  <Avatar name={c.author} />
-                  <div className="min-w-0 flex-1">
-                    <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
-                      {c.subject}
-                    </a>
-                    <div className="text-muted-foreground flex min-w-0 items-baseline font-mono text-[11.5px] whitespace-pre">
+                <CommitRow
+                  key={c.commit}
+                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                  subject={c.subject}
+                  author={c.author}
+                  title={c.subject}
+                  className="items-start gap-3 border-t px-3.5 py-2.5"
+                  subjectClassName="line-clamp-1 text-[13px] hover:underline"
+                  metaClassName="items-baseline font-mono text-[11.5px] whitespace-pre"
+                  meta={
+                    <>
                       {c.commit.slice(0, 7)} · {dayText(c.time)} · <PersonName name={c.author} at={here.repo} className="min-w-0" />
                       {c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
-                    </div>
-                  </div>
-                </li>
+                    </>
+                  }
+                />
               ))}
             </ul>
           )}
@@ -965,8 +1013,6 @@ const PEOPLE_ROWS = 300;
  *  commit. Names only, never an email. On a lake without ListAuthors, the walk's people (`walk`). */
 function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Person[] | null; none: boolean; scope?: string; walk: AuthorChurn[] | null }) {
   if (none) return <WalkPeople at={at} authors={walk} />;
-  const rows = people?.slice(0, PEOPLE_ROWS) ?? [];
-  const max = Math.max(1, ...rows.map((p) => p.commits));
   return (
     <Panel
       title="People"
@@ -976,6 +1022,31 @@ function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Pe
         <div className="px-3.5 pb-3"><Note>Reading who committed…</Note></div>
       ) : !people.length ? (
         <div className="px-3.5 pb-3"><Note>Nobody committed here in this time.</Note></div>
+      ) : (
+        <PeopleRows at={at} people={people} />
+      )}
+    </Panel>
+  );
+}
+
+/** The people table. Past FLAT people it has a box that narrows the list by name or account, so a person far down is
+ *  reached by typing; the first PEOPLE_ROWS of the matches are listed, all drawn (a window was measured on this list
+ *  and lost on script time in a fling, atlas/studies/0073). */
+function PeopleRows({ at, people }: { at: string; people: Person[] }) {
+  const { typed, applied, set: setTyped } = useTyped();
+  const found = useMemo(() => rowsMatching(people, applied, (p) => `${p.name}\n${p.profile?.login ?? ""}`), [people, applied]);
+  const rows = found.length > PEOPLE_ROWS ? found.slice(0, PEOPLE_ROWS) : found;
+  const max = useMemo(() => Math.max(1, ...rows.map((p) => p.commits)), [rows]);
+  const n = rows.length;
+  return (
+    <>
+      {people.length > FLAT ? (
+        <div className="flex px-3.5 pb-3">
+          <FilterBox value={typed} set={setTyped} label="Filter people" placeholder="Filter people by name or account" count={applied.trim() ? `${found.length} of ${people.length}` : ""} />
+        </div>
+      ) : null}
+      {!n ? (
+        <div className="px-3.5 pb-3"><Note>Nobody here matches.</Note></div>
       ) : (
         <table className={cn(GRID.table, "table-fixed")}>
           <thead>
@@ -1012,10 +1083,10 @@ function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Pe
           </tbody>
         </table>
       )}
-      {people && people.length > PEOPLE_ROWS ? (
-        <p className="text-muted-foreground px-3.5 py-2.5 text-[12px]">and {plural(people.length - PEOPLE_ROWS, "more person", "more people")}</p>
+      {found.length > PEOPLE_ROWS ? (
+        <p className="text-muted-foreground px-3.5 py-2.5 text-[12px]">and {plural(found.length - PEOPLE_ROWS, "more person", "more people")}</p>
       ) : null}
-    </Panel>
+    </>
   );
 }
 
@@ -1089,18 +1160,22 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
         ) : (
           <ul className="space-y-3">
             {mine.slice(0, 5).map((c) => (
-              <li key={c.commit} className="flex items-start gap-2.5">
-                <Avatar name={c.author} size={20} />
-                <div className="min-w-0 flex-1">
-                  <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-2 text-[13px] leading-snug hover:underline">
-                    {c.subject}
-                  </a>
-                  <div className="text-muted-foreground mt-0.5 flex min-w-0 items-baseline text-[11.5px] whitespace-pre">
+              <CommitRow
+                key={c.commit}
+                href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                subject={c.subject}
+                author={c.author}
+                size={20}
+                className="items-start gap-2.5"
+                subjectClassName="line-clamp-2 text-[13px] leading-snug hover:underline"
+                metaClassName="items-baseline text-[11.5px] whitespace-pre"
+                meta={
+                  <>
                     <span className="font-mono">{c.commit.slice(0, 7)}</span> · <PersonName name={c.author} at={here.repo} className="min-w-0" /> · {dayText(c.time)}
                     {c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
-                  </div>
-                </div>
-              </li>
+                  </>
+                }
+              />
             ))}
           </ul>
         )}
@@ -1162,7 +1237,7 @@ export function People({
     );
   const top = authors[0].commits || 1;
   return (
-    <ul className="space-y-1.5 text-[12.5px]">
+    <ul className="space-y-2 text-[12.5px]">
       {authors.slice(0, max).map((o, i) => (
         <li key={`${o.name}\u0000${i}`} className="flex items-center gap-3">
           <PersonName {...o} at={here.repo} className="w-32 shrink-0" />

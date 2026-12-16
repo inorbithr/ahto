@@ -13,7 +13,10 @@ import (
 // The pages for agents come from the catalog: a denied rpc is on none of them, and the
 // paths follow the REST mount and the proxy's prefix (atlas/rfc/0012).
 func TestDiscoveryPages(t *testing.T) {
+	// The prefix comes in X-Forwarded-Prefix, so the gateway is behind a proxy and sets
+	// allow_remote (a forwarding header is refused without it, atlas/adr/0071).
 	_, url := serveWith(t, Settings{
+		AllowRemote: true, Listen: "127.0.0.1:8080",
 		Rpcs:     Policy{Deny: []string{"base.BaseService.GetInfo"}},
 		Surfaces: map[string]SurfaceSettings{SurfaceREST: {Path: "/v/"}},
 	}, Options{})

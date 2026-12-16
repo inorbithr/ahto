@@ -1,0 +1,47 @@
+# Builds linux/amd64 the way a release does (scripts/build-linux.sh, in the pinned Alpine Go
+# image) when a change touches the build image, the build script or the image recipe, so a
+# package that changed under the image fails here and not at the release rehearsal
+# (2026-12-11: mimalloc-dev became v3 under a bumped image, run 48696977750). Not a required
+# check: it runs only on those paths. Actions are pinned to commits (tags read 2026-12-04).
+name: build-check
+
+on:
+  pull_request:
+    paths:
+      - scripts/build.sh
+      - scripts/build-linux.sh
+      - scripts/musl-shim.c
+      - deploy/docker/Dockerfile
+      - .github/workflows/build-check.yml
+      - .github/workflows/release.yml
+      - mise.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image is the one release.yml pins; the Dockerfile must name the same one.
+      - id: image
+        run: |
+          image="$(sed -n 's/^  BUILD_IMAGE: //p' .github/workflows/release.yml)"
+          test -n "$image"
+          grep -q "^FROM $image AS build" deploy/docker/Dockerfile || {
+            echo "deploy/docker/Dockerfile does not build in $image" >&2
+            exit 1
+          }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - env:
+          BUILD_IMAGE: ${{ steps.image.outputs.image }}
+          AHTO_VERSION: v0.0.0-check
+        run: scripts/build-linux.sh linux/amd64

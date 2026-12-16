@@ -7,6 +7,7 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -78,7 +79,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if journal {
 		c.Note("", "")
 	}
-	if (c == nil || !c.Loopback) && (s.lease == nil || !s.lease.Serving()) {
+	// A caller on this machine's socket (Caller.LocalSocket, no forwarding header, not a
+	// listed proxy) is answered without the lease, as before allow_remote asked for the write
+	// token as proof of locality: the lease keeps a remote caller's view of the group current,
+	// and the session is still checked below (atlas/adr/0071).
+	if !c.LocalSocket() && (s.lease == nil || !s.lease.Serving()) {
 		if s.lease != nil && !s.lease.Voter() {
 			return "", errNotVoter
 		}
@@ -90,7 +95,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	// that declares none, or whose option cannot be read, is decided as admin only.
 	need := protocol.NeedFor(rpc, req, s.Builtin)
 	if own && need == optionsv1.Need_NEED_PUBLIC {
-		if (c == nil || !c.Loopback) && local(m.Name(), req) {
+		if !c.LocalSocket() && local(m.Name(), req) {
 			return "", deny(m, "", nil, errLocal)
 		}
 		return allow("", protocol.NeedName(need))
@@ -174,6 +179,8 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, relied(roles, need))
 	case roles&RoleAdmin != 0:
 		return allow(g.Person, "network.admin")
+	case need == optionsv1.Need_NEED_NETWORK_READ && roles&RoleNetworkRead != 0:
+		return allow(g.Person, protocol.NeedName(need))
 	case need == optionsv1.Need_NEED_READ && roles&RoleMember != 0, need == optionsv1.Need_NEED_SESSION && roles != 0:
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
@@ -260,6 +267,28 @@ func (s *Service) scopedForTask(scoped []p2p.Scope, req proto.Message) p2p.RoleS
 	return common
 }
 
+// MayWriteTask says whether the caller of ctx may write the task id, by the rule the task
+// service's writes meet: admin, a network-wide tasks.write, or a scoped one whose glob
+// matches the task's repository (scopedForTask). With identity off every caller may. The
+// agent service asks it before it ties a run to a task.
+func (s *Service) MayWriteTask(ctx context.Context, id string) bool {
+	if !s.on() {
+		return true
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil || stale {
+		return false
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok {
+		return false
+	}
+	if g.Roles&(RoleAdmin|RoleTasksWrite) != 0 {
+		return true
+	}
+	return s.scopedForTask(g.Scoped, &taskv1.GetTaskRequest{Id: id})&RoleTasksWrite != 0
+}
+
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
 // session is and ends it, nothing else.
 func idleOK(name protoreflect.Name) bool { return name == "GetSession" || name == "SignOut" }
@@ -278,6 +307,9 @@ func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
 	}
 	need := protocol.Needs(rpc)
 	bit, write := needBit(need)
+	if rb, ok := readBit(need); ok {
+		bit, write = rb, true
+	}
 	if !write && !adminNeed(need) {
 		return false
 	}
@@ -344,6 +376,24 @@ func (s *Service) Grants(ctx context.Context) []string {
 		held = ^p2p.RoleSet(0)
 	}
 	return grantNames(held)
+}
+
+// MayListRepositories says whether the caller of ctx may list repositories, as Authorize
+// decides ListRepositories (a read with no repository named): identity off, a public
+// gateway, or a live fresh session whose credential holds admin or member network-wide (a
+// scoped role alone does not, as no repository is named). It reads the log and journals
+// nothing: protocol.Options.NamesVisible uses it to leave repository names out of the build
+// record for an anonymous caller.
+func (s *Service) MayListRepositories(ctx context.Context) bool {
+	if !s.on() || s.Public {
+		return true
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil || stale {
+		return false
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	return ok && g.Roles&(RoleAdmin|RoleMember) != 0
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

@@ -197,6 +197,7 @@ service DebugService {
   // fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
   // see this rpc.
   rpc WatchAgentTraffic(WatchAgentTrafficRequest) returns (stream WatchAgentTrafficResponse) {
+    option (ahto.options.v1.long_lived) = true;
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/traffic/watch"};

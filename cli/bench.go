@@ -376,7 +376,10 @@ func serveLocal(ctx context.Context, cmd *ucli.Command) (url, token string, stop
 		closeAll()
 		return "", "", nil, err
 	}
-	start()
+	if !awaitWarm(ctx, start(), stdioWarmWait) { // the bench calls at once: wait for the heads
+		closeAll()
+		return "", "", nil, ctx.Err()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- protocol.ServeListener(ctx, g, lis) }()

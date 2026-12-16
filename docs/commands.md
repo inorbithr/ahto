@@ -3,15 +3,15 @@
 Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 `ahto <command> --help` shows the options of each.
 
-Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
+Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `identity add-key`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
 
 ## Start here
 
 | Command | What it does |
 |---|---|
-| `setup` | register ahto's MCP server and its write token with Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code, and copy the ahto-mcp skill to each; `--agent` picks one; run it again after an upgrade to bring the skill up to date; it then offers the signed crawl bundle: on a terminal it reads the manifest, shows the size and asks `[y/N]` (default no), with no terminal it downloads nothing, `--bundle` downloads without asking, `--bundle-url` and `--bundle-key` (repeat) or `AHTO_BUNDLE_TRUSTED_KEYS` pick the source and trust, and with no trusted key it skips the offer and says how to pass one; the download is the verified, atomic one of `bundle fetch` ([connect a coding agent](getting-started.md#connect-a-coding-agent)) |
+| `setup` | register ahto's MCP server and its write token with Claude Code, Codex, Grok Build, Gemini CLI, Antigravity, Cursor and VS Code, and copy the ahto-mcp skill to each; `--agent` picks one; run it again after an upgrade to bring the skill up to date; it then offers the signed crawl bundle: on a terminal it reads the manifest, shows the size and asks `[y/N]` (default no), with no terminal it downloads nothing, `--bundle` downloads without asking, `--bundle-url` and `--bundle-key` (repeat) or `AHTO_BUNDLE_TRUSTED_KEYS` pick the source and trust, and with no trusted key it skips the offer and says how to pass one; the download is the verified, atomic one of `bundle fetch` ([connect a coding agent](getting-started.md#connect-a-coding-agent)) |
 | `crawl` | fetch repositories and add them to the lake, then derive the read models and parse the new source files ([getting started](getting-started.md#choosing-what-to-crawl)) |
-| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](mcp.md) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. `serve -b` (`--background`) starts it detached, waits for `/healthz`, and prints the address and the PID; the log and the pid file are in `$XDG_STATE_HOME/ahto`, a second start on the same port or lake is refused, `serve --status` prints its PID, address and uptime (exit 1 when none), `serve --stop` ends it, a log over 10 MiB is rotated to `.log.1` at the next start ([getting started](getting-started.md#open-the-web-app)). It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off. It runs the [agent tap](debugger.md#agent-traffic) on `127.0.0.1:4319`; `--tap-listen off` turns it off. On a port it opens once the head of every repository is loaded (default branch chain and reach), for at most `--warm-wait` (`AHTO_WARM_WAIT`, default 2m; `0` opens it at once) |
+| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](mcp.md) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. `serve -b` (`--background`) starts it detached, waits for `/healthz`, and prints the address and the PID; the log and the pid file are in `$XDG_STATE_HOME/ahto`, a second start on the same port or lake is refused, `serve --status` prints its PID, address and uptime (exit 1 when none), `serve --stop` ends it, a log over 10 MiB is rotated to `.log.1` at the next start ([getting started](getting-started.md#open-the-web-app)). It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off. It runs the [agent tap](debugger.md#agent-traffic) on `127.0.0.1:4319`; `--tap-listen off` turns it off. On a port it opens at once; `/readyz` says 503 until the head of every repository is loaded (default branch chain and reach) and a call for a repository still loading answers 503 with `Retry-After` ([gateway](gateway.md)). `--warm-wait` (`AHTO_WARM_WAIT`, default `0`) keeps the port closed up to that long instead, for example `2m` |
 | `query-service` | serve the SQL of `ahto query` over Arrow Flight SQL, so a Flight SQL client (ADBC, JDBC, the Arrow clients) reads the lake over the network; loopback by default, a token and TLS for any other address ([query service](querying.md#the-query-service)) |
 
 ## Ask the lake
@@ -52,6 +52,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `mcp-headers` | print the headers an MCP client needs as JSON: with identity on, a session signed in with this node's key, or with `--member` the member-only agent credential, or with `--grants` one holding the preset or list of grants named (kept and reused); else the write token. Claude Code's `headersHelper` runs it ([gateway](mcp.md#when-the-gateway-has-sign-in-on)) |
 | `mcp-proxy` | an MCP server on stdio that forwards to the gateway's `/mcp` with those headers, for agents that cannot run a command for headers (Codex, Cursor, VS Code, Gemini CLI, Grok Build). `ahto setup` writes it |
 | `debug-token` | print a short-lived token, signed with this node's key, for the debug [remote intake](debugger.md#sending-telemetry-from-another-host-or-pod) (`--ttl`, at most 1h) |
+| `identity add-key` | add a device key made in another app as a credential of this node's owner, in two steps (`--begin`, then `--finish` with the key, its signature and the code the app shows) ([identity](identity.md#add-a-device-key-to-the-owner)) |
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
 | `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
@@ -80,9 +81,9 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 |---|---|
 | `doctor` | check Git, the lake, DuckDB and the Firecracker sandbox (KVM, CPU flag, cgroup v2, the files and ids a sandbox host uses; a warning unless `agents.dispatch` is set, and "not available" off Linux); with the `AHTO_PUBLISH_R2_API_TOKEN`, `_R2_ACCOUNT_ID` and `_S3_BUCKET` settings set, also that the publish bucket aborts incomplete multipart uploads ([development](development.md#expire-incomplete-multipart-uploads)) |
 | `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared; `--nightly` is the scheduled form, a no-op until `self_review.nightly` is true |
-| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
+| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema, then the channel, how it was installed, the build, the signer, the API level and the capabilities ([below](#ahto-version)) |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
-| `upgrade` (`update`) | replace this binary with the newest release archive, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given; per install method: [upgrading](getting-started.md#upgrading) |
+| `upgrade` (`update`) | replace this binary with the newest release archive. Before anything on disk changes it checks the release's signed statement (`RELEASE.txt` and `RELEASE.txt.sig`, RFC 0054: key, revoked list, tag, channel, issued-at, the hash of `SHA256SUMS`), then the archive, then the unpacked binary (twice: before it runs and just before the move), and a release with no signed statement (v0.2.4 and older) is not installed. The old binary is kept as `ahto.previous` with the statement it came under; `--rollback` checks that statement and puts it back. A release older than this ahto is refused unless `--allow-downgrade` is given. `--verify-only` checks the release files (with `--from <dir>`, every archive in it) and installs nothing; `--verify-with <ahto>` has another ahto you trust run that check first (a second opinion on one fetch: the install fetches again and checks its own files against the signed statement). `--rollback` stands alone: with `--verify-only`, `--check`, `--version`, `--from` or `--verify-with` it is refused. `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given; per install method: [upgrading](getting-started.md#upgrading) |
 
 ## Tools
 
@@ -107,4 +108,39 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `--profile <dir>` | write Go profiles (cpu, heap, mutex and more) to this directory; `report` prints a table of spans, `trace` adds an execution trace (large, and slow for cgo-heavy commands such as parse) |
 | `--log-level`, `--log-format` | how much to log, and as console text or JSON; the development default level is `debug`, and the "config loaded" debug line appears only when you pass `--log-level` or set `AHTO_LOG_LEVEL` (or a file sets another level than the default) |
 | `--progress` | `auto` (live spinner and bar on a terminal; plain lines when stderr is a pipe, `NO_COLOR` is set or `TERM=dumb`), `plain`, or `json` (one `{"event":"progress","v":1,...}` line per event, and a `phase_end` per phase, on stderr) |
+| `--idempotency-key <key>` | the `Idempotency-Key` every write to a gateway carries (`AHTO_IDEMPOTENCY_KEY`; 1 to 255 printable ASCII, refused before any call otherwise). Without it each write call makes its own random key, so a retry of that call is applied once. Set it from a script to send a command again after a restart and have it applied once; a command that makes several writes derives each write's key from yours and the write's position (the first sends it as given). See [idempotency keys](gateway.md#idempotency-keys) |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |
+
+## ahto version
+
+`ahto version -o json` is an array of `{"name", "version"}` entries. The first seven (`ahto`, `go`, `git`,
+`duckdb`, `lake schema`, `platform`, `cgo`) are unchanged; RFC 0054 appends these after them, so a reader that
+looks entries up by name, or reads a prefix, is not affected. None needs a network call, a config file or a
+command: they are stamped by `scripts/build.sh`, read from the version string, or read from the binary's own path
+(once per process, so a polled `GetInfo` does not touch the disk). The text output (`ahto version`, no `-o json`)
+has the same rows, but its first column is one character wider (`installed-by` is the longest name), so only the
+JSON is byte for byte what it was; read the JSON.
+
+| name | value |
+| --- | --- |
+| `channel` | read from the version string with the detector `ahto upgrade` uses (`upgrade.IsRelease`): `stable` for `vX.Y.Z`, `edge` for `vX.Y.Z-edge.N`, `source` for everything else (a `git describe` string, `-dirty`, `-rc.N`, `dev`). It is information: update logic reads the version, and the two cannot disagree |
+| `installed-by` | `homebrew` or `apt` (the path, as `ahto upgrade` decides it); else `source` (not a release, in a container or not); else `container` (a release, with `/.dockerenv`, `/run/.containerenv` or `KUBERNETES_SERVICE_HOST` present); else `script` (`~/.local/bin/ahto`, or `ahto.exe` on Windows, where `scripts/get.sh` puts it); else `manual` |
+| `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit; `<commit>-dirty` when a tracked file was changed at build time |
+| `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
+| `api-level` | one integer, `1` today; raised when behavior Term or another client can see changes, never for a new field or capability |
+| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); later changes append their own. A name never changes meaning once published |
+
+`GetInfo` carries the same values (`channel`, `installed_by`, `build_origin`, `signer`, `api_level`,
+`capabilities`; `commit` now also holds the stamped commit of a release build), so a running gateway answers
+the same question over its API. Both read `src/buildinfo`.
+
+**The range a client reads.** A client such as Ahto Term names the lowest and the highest `api-level` it was
+written for. Below the lowest it refuses the binary and says to update ahto. Above the highest it still runs and
+uses only the capabilities it knows: it ignores a name it does not know, and enables nothing a missing name would
+need. Within one level fields are only added, never removed or renamed. A gateway older than the fields answers
+`api_level` 0 and no capabilities, which is below any range.
+
+On the client side: `-o json` joins `capabilities` with commas, one string, while `GetInfo` carries a repeated
+string; split the first on `,`. If the version call itself fails (a binary so old it has no `-o json`, or none
+at all), treat the binary as `api-level` 0: below the range, so refuse it and say to update ahto. A binary that
+lists no `capabilities` entry is the same case.

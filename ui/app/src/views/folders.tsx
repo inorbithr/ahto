@@ -6,9 +6,9 @@
 import { ArrowUp, Folder, FolderGit2, Home } from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ApiError, trackRead } from "../api.ts";
+import { ApiError, trackRead, readError } from "../api.ts";
 import { listFolders, type ListFoldersResponse } from "../source.ts";
-import { folderCrumbs, isFolder, parentPath, shortPath } from "../sync.ts";
+import { folderCrumbs, foldersHidden, isFolder, parentPath, shortPath } from "../sync.ts";
 import { outlineButton, Pill, primaryButton, SwitchField } from "../parts.tsx";
 
 /** Opens and closes the panel; it sits after the folder field, with the panel below the field's row. */
@@ -67,9 +67,9 @@ export function FolderBrowser({
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
         const status = e instanceof ApiError ? e.status : 0;
-        if (status === 403) setRefused(true);
+        if (foldersHidden(e)) setRefused(true);
         else if (status === 400 && climbing && at.trim()) return setAt(parentPath(at));
-        setError(e instanceof Error ? e.message : String(e));
+        setError(readError(e));
         setLoading(false);
       });
     return () => ctl.abort();

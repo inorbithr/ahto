@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/internal/tick"
@@ -211,7 +211,7 @@ func (c *Collector) measure(ctx context.Context, window int) (*Document, error) 
 	if !c.Started.IsZero() {
 		b.Build.StartedAt = c.Started.UTC().Format(time.RFC3339)
 	}
-	b.Build.Commit, _ = base.VCS()
+	b.Build.Commit, _ = buildinfo.VCS()
 	if end != nil {
 		b.CPU.ProcessSeconds = end
 		if start != nil {

@@ -55,7 +55,14 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
 4. **Deploy builds through `scripts/build.sh`** with `AHTO_VERSION` (the server copy has no
    `.git`), installs `dist/ahto` and removes the old `ahto-engine`. This removes the
    duplicate `go build` lines RFC 0015 listed.
-5. **`mise install` installs ahto for the user.** `scripts/install.sh` runs
+5. **`mise install` builds ahto; installing it is a separate step.** (Amended 2026-12-13,
+   issue 1642, study 0103: the first version of this item installed on `mise install`, and a
+   build from any clone then replaced the release ahto on PATH.) The hook only builds
+   `dist/ahto`. `scripts/install.sh --global` (`mise run install:global`) or `AHTO_INSTALL=1`
+   installs it (`AHTO_BIN_DIR` only picks the directory: get.sh documents it, so an exported
+   one must not switch installing on), and never over a release or a package-managed ahto
+   unless `--force` / `AHTO_INSTALL_FORCE=1`. What follows is how the install step works.
+   The original text: `mise install` installs ahto for the user. `scripts/install.sh` runs
    `scripts/build.sh`, then copies `dist/ahto` to `$AHTO_BIN_DIR/ahto`, default
    `~/.local/bin/ahto` (the XDG user binary directory, no root needed). The copy is written
    under a temporary name and renamed over the old file, so a running ahto keeps its
@@ -114,7 +121,7 @@ artifact existed, so there was nothing to extend but that alert path. gpg is on 
 server, not on every Mac, so the test skips without it.
 
 Decided: one shell script and one timer, on that existing path, no new service.
-- `scripts/apt-probe.sh [--base URL] [--key FILE] [--max-age-days N]` fetches
+- `scripts/apt-probe.sh [--base URL|HOST] [--compare URL|HOST] [--key FILE] [--max-age-days N]` fetches
   `dists/stable/InRelease` (default `https://lake.ahto.dev/apt`), verifies it with `gpgv`
   against a key the owner pins at `/etc/ahto/apt/ahto.gpg`, and exits 1 with one line on a
   fetch error, a bad or tampered signature, a missing `Date`, a `Valid-Until` in the past, or
@@ -962,3 +969,42 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 ### The tap PR body carries the Docs and Monitors lines (2026-12-08)
 
 - **Found, decided, built.** The v0.2.1 tap PR (inorbithr/homebrew-tap#59) needed the `Docs in inorbithr/ahto` and `Monitors` lines by hand, as #55 had. `scripts/tap.sh` now writes both into the body (from a temp file) and `scripts/tap-test.sh` checks them (issue #1278).
+
+### A pre-release tag skips the apt job (2026-12-10, #1438)
+
+- **Asked.** A tag with a `-` must not change what `stable` serves.
+- **Found.** The apt job ran for every pushed tag and `scripts/apt.sh` writes `dists/stable` from only that tag's debs. After v0.2.1-rc.1 and v0.2.2-rc.1, `stable` served only the rc, so `apt upgrade` gave every apt user the candidate until the final tag replaced it. Nothing downstream of the job (no `needs: apt`, no probe or release-overview step) expects it to have run for a pre-release; `apt-probe.sh` only checks the age and signature of what is served.
+- **Decided.** Skip the apt job for a tag with a dash, exactly as winget does: one condition, no change to `apt.sh` or the bucket upload. A separate `testing` suite was not chosen: the script rebuilds the whole suite from one tag's debs, so a second suite would need both suites kept across releases first. Apt users do not see candidates; the tap and the bundle job still run for an rc.
+- **Built.** `!contains(github.ref_name, '-')` on the `apt` job in `.github/workflows/release.yml` (needs a workflow audit); `scripts/gate-test.sh` fails when the condition is gone; `docs/development.md` and `docs/getting-started.md` say pre-releases do not reach apt.
+
+### The apt skip check reads the job's own if: line (2026-12-10, #1442)
+
+- **Asked.** The #1440 check could be satisfied by a comment that names `!contains(github.ref_name, '-')`.
+- **Decided.** `scripts/gate-test.sh` finds the `apt` job, takes its one `    if:` line with a trailing comment cut off, and requires the dash check and `'push'` there. It also runs on three fixtures that must fail: a comment inside the job, a trailing comment, and the condition on the winget job instead.
+- **Built.** The check and the fixtures in `scripts/gate-test.sh`. No `.github` change.
+
+### The formula states its version (2026-12-10)
+
+- **Asked.** Issue #1436: the formula test failed for a pre-release.
+- **Found.** The formula had no `version` line. For v0.2.2-rc.1 (tap PR #60) Homebrew read the version from the URL `.../v0.2.2-rc.1/ahto-linux-arm64.tar.gz` as `64`, so `assert_match version.to_s` failed. v0.2.1-rc.1 (tap PR #58) did the same; final tags parsed correctly.
+- **Decided.** The template writes `version "<tag without v>"` itself, so Homebrew never guesses. No workflow change: the tap job already runs `scripts/formula.sh`.
+- **Built.** `version "@VERSION@"` in `scripts/ahto.rb.in`; `scripts/tap-test.sh` builds the formula for v0.2.2-rc.1 and v0.2.2 and checks one version line equal to the tag without the v, and `ruby -c`.
+
+### The version line only for a pre-release (2026-12-11)
+
+- **Asked.** The tap PR for v0.2.3 failed two brew checks, both from the `version` line added for #1436.
+- **Found.** `brew style`: `FormulaAudit/ComponentsOrder`, version must come before license. `brew audit`: "Stable: `version 0.2.3` is redundant with version scanned from URL". Tap PR #61 (v0.2.2) passed without the line; the tap PR for v0.2.3 was fixed by hand by dropping it.
+- **Decided.** `scripts/formula.sh` keeps the line only when the tag has a `-` suffix (a pre-release, where the URL parse is wrong) and places it after `homepage`, before `license`. A final tag gets none.
+- **Built.** The marker `@PRERELEASE_ONLY@` on the line in `scripts/ahto.rb.in`, the `case` in `scripts/formula.sh`, and both cases in `scripts/tap-test.sh`.
+
+## Update 2026-12-11: the mimalloc package is pinned by major and version
+
+Asked: the release rehearsal (run 48696977750, main a9542f9e) failed in "build linux/amd64" with "dist/ahto-linux-amd64.tmp.11 does not contain mimalloc: the allocator override did not link".
+
+Found, inside the pinned image `golang:1.27.5-alpine` (Alpine 3.25.0): `apk add mimalloc-dev` now installs `mimalloc3-dev` 3.6.1-r0 (mimalloc v3). It ships the same files at the same path (`/usr/lib/libmimalloc.a`, a link to the secure build), so the library did link, but its strings carry the option prefix as `mimalloc_` only, with zero `MIMALLOC_` strings, which is what the guard in `scripts/build.sh` greps for. `mimalloc2-dev` 2.5.2-r0 is still in that Alpine, installs the same file set, and its library has the `MIMALLOC_` name. The two packages conflict, so one is installed. The same unversioned line was in `deploy/docker/Dockerfile`, so the container image build had the same break.
+
+Decided: keep the allocator and the guard as they are and pin `mimalloc2-dev=2.5.2-r0` by name and version in both places, so a later image bump cannot switch the major silently (an image bump that drops that version fails the apk step, not the link check). Moving to mimalloc v3 is a separate change: it needs a guard for v3's names and a crawl benchmark against v2, since the allocator is there for DuckDB's memory behaviour under many threads. No test or benchmark in the repository compares the two majors; only the guard and the release check cover that mimalloc is linked.
+
+Built: `scripts/build-linux.sh` (the one recipe the release job and the new `build-check` workflow both run), the pin in the Dockerfile, and `.github/workflows/build-check.yml`, which builds linux/amd64 on a pull request that touches the build script, the image recipe, the release workflow or mise.toml.
+
+Built (2026-12-13, RFC 0055 step (b) prerequisite): `apt-probe.sh` fails on a redirect with a message that says the apt paths are never redirected, and `--compare` (or `AHTO_APT_COMPARE`) fetches `InRelease`, `Release` and `ahto.gpg` from two names and fails unless they are the same bytes; `public-safety.sh` takes its sites as arguments or `AHTO_PUBLIC_SAFETY_SITES`. Both share `scripts/probe-lib.sh` for bare host names; `scripts/apt-probe-test.sh` proves it against loopback fixtures only, never a real host.

@@ -81,7 +81,8 @@ git clone https://github.com/inorbithr/ahto && cd ahto
 <!-- private:end -->
 
 ```sh
-mise install    # the pinned tools, then builds ahto into ~/.local/bin (https://mise.jdx.dev)
+mise install    # the pinned tools, then builds dist/ahto in the clone (https://mise.jdx.dev)
+mise run install:global   # puts that build on PATH as ~/.local/bin/ahto, on purpose
 ahto doctor     # checks Git, the lake directory and DuckDB
 ```
 
@@ -91,7 +92,7 @@ missing or too old.
 
 The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside, and copies
 it to `~/.local/bin/ahto` so `ahto` runs from any directory. Set `AHTO_BIN_DIR` to install
-it somewhere else; it never uses sudo, and it says so when the directory is not on your
+it somewhere else (it only picks the directory; it never switches installing on); it never uses sudo, and it says so when the directory is not on your
 `PATH`. `mise run install:global` builds and installs it again after a change; `mise run
 build` only writes `dist/ahto`.
 
@@ -105,6 +106,7 @@ project's GitHub releases page and in [`docs/releases/`](releases/README.md); re
 "Upgrade" and "Known limits" lines first. The Homebrew formula, the apt repository and the
 container image are published by steps of the release workflow after the release itself, so a
 package manager reaches you only once those steps have finished.
+Pre-release tags (`v0.2.2-rc.1`) do not reach apt: `stable` only ever serves a final release.
 
 | Installed with | See installed and newest | Upgrade | Go back or pin |
 |---|---|---|---|
@@ -114,10 +116,17 @@ package manager reaches you only once those steps have finished.
 | Docker | `version` of the image you run (below) | pull, then recreate the container (below) | run a tagged image, such as `:0.2.0` |
 | From source | `ahto version` | `git pull && mise run build` | `git checkout <tag>`, then `mise run build` |
 
-**One-line install.** `ahto upgrade` downloads the newest release for your system, checks it
-against the release's `SHA256SUMS`, runs it once and moves it over the old binary; it never uses
-sudo. `ahto upgrade --check` only looks. `--version v0.2.0` installs that release, newer or older,
-so it is also the way back one version. The one-line install script takes `--version` too.
+**One-line install.** `ahto upgrade` downloads the newest release for your system and checks the
+release's signed statement (`RELEASE.txt`, signed with the publisher key that is built into your
+ahto), then `SHA256SUMS`, the archive and the binary inside it, runs it once and moves it over the
+old binary; it never uses sudo. Releases up to v0.2.4 carry no statement, so `ahto upgrade` does
+not install them (it says so); the one-line install script does. `ahto upgrade --check` only looks.
+It keeps the old binary as `ahto.previous`: `ahto upgrade --rollback` puts it back after checking
+the statement it was installed under. A release older than your ahto is refused;
+`--version v0.2.0 --allow-downgrade` installs it on purpose. `ahto upgrade --verify-only --from
+<folder>` checks a copy of the release files and installs nothing. The one-line install script
+takes `--version` too, and does not check the signature (the first install is TLS and GitHub; run
+`gh attestation verify` or `ahto upgrade --verify-only` to check it by hand).
 
 **Homebrew** (tap `inorbithr/tap`). Update Homebrew's list of formulae first, or `brew upgrade`
 does not know the new release exists:
@@ -251,7 +260,7 @@ ahto setup --dry-run    # say what it would do
 ahto setup              # register the gateway as "ahto" with every agent found, and install the skill
 ```
 
-This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code
+This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Grok Build, Gemini CLI, Antigravity, Cursor and VS Code
 and copies the skill where each agent reads it. Start `ahto serve` before the agent's session. Which
 agent is found how, what each tool does and how to register by hand are on the
 [MCP page](mcp.md); the agent then answers questions about the repository you crawled.

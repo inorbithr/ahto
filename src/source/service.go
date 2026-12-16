@@ -203,6 +203,8 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 // name: none, or an error finding them, keeps name; several are refused with their names.
 func oneHolder(st *state, name string, ids []string, err error, what string) (string, error) {
 	switch {
+	case isStillReading(err):
+		return "", err // some repositories are cold: no one is named from part of them
 	case err != nil || len(ids) == 0:
 		return name, nil //nolint:nilerr // a failed lookup keeps the name; the call then answers for it
 	case len(ids) == 1:
@@ -283,8 +285,10 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *cal
 				return v.(*sourcev1.GetFileResponse), nil
 			}
 		}
-		if err := s.buildHeadIndex(ctx, st, st.reposOf()); err != nil && ctx.Err() != nil {
-			return nil, err
+		if !st.cold.Load() { // while cold a read of one repository does not walk the others
+			if err := s.buildHeadIndex(ctx, st, st.reposOf()); err != nil && ctx.Err() != nil {
+				return nil, err
+			}
 		}
 		f, err := r.FileTimed(ctx, commit, req.GetPath(), tr.fileTimings(), gate, entryOnly)
 		if err != nil {

@@ -43,7 +43,7 @@ func TestOf(t *testing.T) {
 		{path: "ui/public/logo.svg", want: Asset},
 		{path: "assets/font.woff2", want: Asset},
 		{path: "data/blocks.csv", want: Data},
-		{path: "cmd/peerd/main.go", want: Code},
+		{path: "cmd/ledgerd/main.go", want: Code},
 		{path: "pkg/chain/sync.go", want: Code},
 		{path: "ui/app/src/views/city.tsx", want: Code},
 		{path: "migrations/0001_init.sql", want: Code},

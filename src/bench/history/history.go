@@ -42,6 +42,7 @@ run flags:
   -model NAME     the claude model, a full id (default claude-sonnet-5-5)
   -max-turns N    tool rounds per run (default 25)
   -timeout D      per run (default 10m)
+  -local-sandbox SOCKET  fix tasks: run files_git_ahto in a local sandbox (Linux, KVM), no peer
   -work DIR       where the plain git clones go (default a temporary folder)
   -out FILE       the JSON lines (default history-runs.jsonl); runs already in it are skipped
   -max-usd X      stop before the runs in -out could cost more than X dollars (default no cap)

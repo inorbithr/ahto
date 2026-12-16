@@ -46,12 +46,28 @@ type Server struct {
 	// live are the dispatched runs running here, by the caller's person and run id: one
 	// more than agents.dispatch.max_runs, or a second of the same run, is refused.
 	liveMu  sync.Mutex
-	live    map[string]bool
+	live    map[string]*dispatched
 	running int
+	// active is every run this gateway holds the row of, by run id: CancelRun stops them.
+	active activeRuns
+	// kept counts the runs that live on after their call (RunRequest.keep_running).
+	kept detached
+	// hasTask says whether a task of the task store exists and the caller may write it
+	// (SetTasks); nil knows no task.
+	hasTask func(ctx context.Context, id string) (bool, error)
+	// lifeOf, when not 0, is the life of a kept run in place of runLife's (a test seam).
+	lifeOf time.Duration
 }
 
 // NewServer serves the agents of reg.
 func NewServer(reg *Registry) *Server { return &Server{reg: reg} }
+
+// SetTasks gives the server the check that a task_id names a task of this node's task
+// store that the caller may write (task.Server.RepositoryOf for the task, and
+// identity.Service.MayWriteTask for the caller, as the task service authorizes a write),
+// for agents.task_runs (RFC 0056). A task that exists but is not the caller's to write
+// reads as missing. Without it a run that names a task is refused.
+func (s *Server) SetTasks(has func(ctx context.Context, id string) (bool, error)) { s.hasTask = has }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -134,13 +150,68 @@ type task interface {
 	GetEgressHosts() []string
 	GetEditPaths() []string
 	GetMcp() bool
+	GetTaskId() string
+	GetParentRunId() string
+	GetHarness() string
+	GetHost() string
+}
+
+// keepRunning says whether req asks for a run that outlives its call: only a RunRequest does.
+func keepRunning(req task) bool {
+	k, ok := req.(interface{ GetKeepRunning() bool })
+	return ok && k.GetKeepRunning()
+}
+
+// detach makes the run's context when req has keep_running: the run no longer ends with
+// the call, only with its own end, its timeout or the cancel that is returned. The run
+// takes a place under the caps of detached runs, given back by release (which also
+// cancels the context). A run that is not kept returns ctx, a no-op release and no
+// error.
+func (s *Server) detach(ctx context.Context, req task) (context.Context, func(), error) {
+	if !keepRunning(req) {
+		return ctx, func() {}, nil
+	}
+	if s.runs == nil || s.runs.Store == nil {
+		return nil, nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonKeepRunningNeedsRunTable,
+			"keep_running needs the run table, which this server does not keep or has not opened", nil)
+	}
+	person, gateway := s.reg.DetachLimits()
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	free, err := s.kept.admit(protocol.FromGateway(ctx, protocol.MDPerson), person, gateway, cancel)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return rctx, func() { cancel(); free() }, nil
+}
+
+// StopKept is the gateway's close path for the runs that outlived their call: it cancels
+// them all (their agent processes and sandboxes stop), refuses new ones, and waits up to
+// KeptStopWait for each to end and write its final state. It says how many were still going
+// when the wait ran out; their rows are then marked lost once their lease runs out. Call it
+// before the run table closes.
+func (s *Server) StopKept() int { return s.kept.stopAll(KeptStopWait) }
+
+// runLife is how long a kept run of the named agent may go on before its row is ended
+// whatever the backend does: the run's own time limit plus the steps around it
+// (RunCredentialTTL). An agent not known here, as a peer's, gets the default limit.
+func (s *Server) runLife(name string) time.Duration {
+	if s.lifeOf > 0 {
+		return s.lifeOf
+	}
+	var timeout time.Duration
+	if a, err := s.reg.Get(name); err == nil {
+		timeout = a.Info().Timeout
+	}
+	return RunCredentialTTL(timeout)
 }
 
 // start checks the request, makes the run's row and starts the agent, here or, with on
 // set, on that peer. The channel ends after the row does; the string is the run's id, ""
 // when the server keeps no table.
-func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event, string, error) {
-	if err := s.Refuse(ctx); err != nil {
+func (s *Server) start(ctx context.Context, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
+	var err error
+	if err = s.Refuse(ctx); err != nil {
 		return nil, "", err
 	}
 	// An agent here runs as this machine's user, outside any sandbox, so only a caller
@@ -151,8 +222,53 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 	if req.GetPrompt() == "" {
 		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
 	}
+	// The caller's context only decides who still gets the events once the run is
+	// detached; the table keeps them either way.
+	h := &hold{reader: ctx}
+	ctx, h.release, err = s.detach(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+	// Every run has its own context, so CancelRun can stop it whether or not it outlives
+	// its call; it is given back with the rest once the row ended.
+	ctx, h.cancel = context.WithCancel(ctx)
+	freed := h.release
+	h.release = func() {
+		freed()
+		h.cancel()
+		if h.live != nil {
+			s.active.remove(h.live.id)
+		}
+	}
+	if keepRunning(req) {
+		h.life = s.runLife(req.GetName())
+	}
+	ch, id, err := s.begun(ctx, h, req, job, onState)
+	if err != nil {
+		h.release()
+	}
+	return ch, id, err
+}
+
+// hold ties a run to its caller: reader is the caller's context, and release gives back
+// what a detached run holds (its place under the caps, its context) once its row ended.
+type hold struct {
+	reader  context.Context
+	release func()
+	// cancel ends the run's context; live is the run's entry in the registry of live runs,
+	// set once its row exists.
+	cancel context.CancelFunc
+	live   *liveRun
+	// life, when not 0, ends the run's row after that long even if its backend never closes
+	// its channel, so a kept run's place is always given back. Set for kept runs only.
+	life time.Duration
+}
+
+// begun is start after the checks: it makes the run's row and starts the agent on ctx,
+// here or on a peer.
+func (s *Server) begun(ctx context.Context, h *hold, req task, job string, onState func(id string, e Event)) (<-chan Event, string, error) {
 	if req.GetOn() != "" {
-		return s.dispatchTo(ctx, req, job)
+		return s.dispatchTo(ctx, h, req, job, onState)
 	}
 	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 || len(req.GetEditPaths()) > 0 || req.GetMcp() {
 		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit, egress_hosts, edit_paths and mcp are for a run on another peer: set on")
@@ -173,10 +289,16 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 	if !ok {
 		return nil, "", status.Errorf(codes.InvalidArgument, "model %s is not one of agent %s's models %v", req.GetModel(), name, info.allowed())
 	}
-	rec, err := s.begin(ctx, runs.New{Agent: name}, s.peer(), model)
+	tie, err := s.tie(ctx, req)
 	if err != nil {
 		return nil, "", err
 	}
+	tie.Agent = name
+	rec, err := s.begin(ctx, tie, s.peer(), model)
+	if err != nil {
+		return nil, "", err
+	}
+	rec.hold(h)
 	t := Task{
 		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(),
 		Dir: req.GetDir(), MaxTurns: int(req.GetMaxTurns()),
@@ -194,29 +316,63 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 		rec.refused(err)
 		return nil, "", err
 	}
+	// A local run announces itself only after the agent started, so a refused run keeps
+	// its plain error status (REST reads the first message before it writes headers).
+	if onState != nil {
+		onState(rec.ID(), stateEvent(rec, runs.Running, &State{Phase: PhaseStarting, Model: model}))
+	}
 	return rec.follow(ctx, t, name, ch), rec.ID(), nil
 }
 
 func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[agentv1.RunResponse]) error {
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	ch, id, err := s.start(ctx, req, JobRun)
+	// The first message is a state event with the run's id, sent as soon as the row
+	// exists, before the agent (or the peer) has done anything.
+	var sendErr error
+	onState := func(id string, e Event) {
+		if sendErr == nil {
+			sendErr = stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id, Seq: e.Seq})
+		}
+	}
+	ch, id, err := s.start(ctx, req, JobRun, onState)
 	if err != nil {
 		return err
 	}
-	for e := range ch {
-		if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id}); err != nil {
-			cancel()
+	// Ending a call stops its run; a kept run goes on without this call, so it is left
+	// at once: the table keeps what it does, and its own end closes ch.
+	leave := func(err error) error {
+		cancel()
+		if !req.GetKeepRunning() {
 			for range ch { // let the run stop and close its channel
 			}
-			return err
+		}
+		return err
+	}
+	if sendErr != nil {
+		return leave(sendErr)
+	}
+	done := ctx.Done()
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id, Seq: e.Seq}); err != nil {
+				return leave(err)
+			}
+		case <-done:
+			if req.GetKeepRunning() {
+				return leave(ctx.Err())
+			}
+			done = nil // the run ends with the call: read ch to its end, so the row is final
 		}
 	}
-	return nil
 }
 
 func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.AskResponse, error) {
-	ch, id, err := s.start(ctx, req, JobAsk)
+	ch, id, err := s.start(ctx, req, JobAsk, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +388,7 @@ func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.Ask
 	}
 	resp := &agentv1.AskResponse{Text: res.Text, Usage: usagePB(&res.Usage), RunId: id}
 	for _, e := range res.Events {
-		if e.Kind != EventDelta {
+		if e.Kind != EventDelta && e.Kind != EventState {
 			resp.Events = append(resp.Events, eventPB(e))
 		}
 	}
@@ -251,10 +407,13 @@ func eventPB(e Event) *agentv1.Event {
 	if t := e.Tool; t != nil {
 		out.Tool = &agentv1.ToolCall{Id: t.ID, Name: t.Name, InputJson: string(t.Input), Output: t.Output, IsError: t.IsError}
 	}
+	if st := e.State; st != nil {
+		out.State = &agentv1.State{State: st.State, Phase: st.Phase, Peer: st.Peer, Model: st.Model, PeerRunId: st.PeerRunID}
+	}
 	if p := e.Patch; p != nil {
 		out.Patch = &agentv1.Patch{
 			Files: p.Files, Commands: p.Commands, Hosts: p.Hosts, BaseCommit: p.BaseCommit,
-			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts, ListsCut: p.ListsCut,
+			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts, ListsCut: p.ListsCut, Partial: p.Partial,
 		}
 	}
 	return out
@@ -272,10 +431,7 @@ func EventFromPB(e *agentv1.Event) Event {
 		out.ExitCode = &c
 	}
 	if u := e.GetUsage(); u != nil {
-		out.Usage = &Usage{
-			InputTokens: u.GetInputTokens(), OutputTokens: u.GetOutputTokens(), CachedTokens: u.GetCachedTokens(),
-			CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()),
-		}
+		out.Usage = usageFromPB(u)
 	}
 	if t := e.GetTool(); t != nil {
 		out.Tool = &ToolCall{ID: t.GetId(), Name: t.GetName(), Output: t.GetOutput(), IsError: t.GetIsError()}
@@ -283,13 +439,24 @@ func EventFromPB(e *agentv1.Event) Event {
 			out.Tool.Input = json.RawMessage(t.GetInputJson())
 		}
 	}
+	if st := e.GetState(); st != nil {
+		out.State = &State{State: st.GetState(), Phase: st.GetPhase(), Peer: st.GetPeer(), Model: st.GetModel(), PeerRunID: st.GetPeerRunId()}
+	}
 	if p := e.GetPatch(); p != nil {
 		out.Patch = &Patch{Patch: runs.Patch{
 			Files: p.GetFiles(), Commands: p.GetCommands(), Hosts: p.GetHosts(), BaseCommit: p.GetBaseCommit(),
 			DiffSHA256: p.GetDiffSha256(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(), ListsCut: p.GetListsCut(),
-		}, Diff: p.GetDiff()}
+		}, Diff: p.GetDiff(), Partial: p.GetPartial()}
 	}
 	return out
+}
+
+// usageFromPB is the inverse of usagePB: the one conversion from the wire usage.
+func usageFromPB(u *agentv1.Usage) *Usage {
+	return &Usage{
+		InputTokens: u.GetInputTokens(), OutputTokens: u.GetOutputTokens(), CachedTokens: u.GetCachedTokens(),
+		CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()), Final: u.GetFinal(), CostKnown: u.GetCostKnown(),
+	}
 }
 
 func usagePB(u *Usage) *agentv1.Usage {
@@ -298,7 +465,7 @@ func usagePB(u *Usage) *agentv1.Usage {
 	}
 	return &agentv1.Usage{
 		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens,
-		CostUsd: u.CostUSD, Turns: int32(u.Turns),
+		CostUsd: u.CostUSD, Turns: int32(u.Turns), Final: u.Final, CostKnown: u.CostKnown,
 	}
 }
 

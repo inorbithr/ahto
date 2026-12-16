@@ -5,7 +5,7 @@
 // this browser.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowDown, ArrowUp, Check, EyeOff, GripVertical, MoveHorizontal, PanelRight, Plus, RotateCcw, Shuffle, Star, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RPC } from "../api.ts";
 import {
   moved,
@@ -31,10 +31,12 @@ import {
 import { lakeLine, totalsOf, type RepoLake } from "../lake-data.ts";
 import { localStore } from "../local.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
-import { EYEBROW, Switch } from "../parts.tsx";
-import { ListPopover } from "./agent-picker.tsx";
+import { EYEBROW, ScrollStrip, Switch } from "../parts.tsx";
 import { BOARDS, BOXES, DocsCallout, INTRO, type BoxKind } from "./home-panels.tsx";
 import { BTN, BTN_PRI, LakeLoading, openAdd } from "./lake.tsx";
+
+/** The width menu, behind the Organise button: its code (agent-picker.tsx) loads when it is first opened. */
+const ListPopover = lazy(() => import("./agent-picker.tsx").then((m) => ({ default: m.ListPopover })));
 
 const ITEM = "relative min-w-0 @container";
 const IB = "text-muted-foreground hover:text-foreground hover:bg-accent ring-ring grid size-6 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-2";
@@ -149,7 +151,7 @@ function Tabs({ view, home }: { view: View; home: View }) {
     requestAnimationFrame(() => document.getElementById(`home-tab-${next.id}`)?.focus());
   };
   return (
-    <div role="tablist" aria-label="Home layouts" onKeyDown={onKey} className="bg-muted/40 inline-flex max-w-full shrink-0 overflow-x-auto rounded-lg border p-0.5">
+    <ScrollStrip role="tablist" aria-label="Home layouts" onKeyDown={onKey} keep='[aria-selected="true"]' active={view} className="bg-muted/40 inline-flex max-w-full shrink-0 rounded-lg border p-0.5">
       {VIEWS.map((v) => {
         const on = v.id === view;
         return (
@@ -173,7 +175,7 @@ function Tabs({ view, home }: { view: View; home: View }) {
           </button>
         );
       })}
-    </div>
+    </ScrollStrip>
   );
 }
 
@@ -468,33 +470,37 @@ function Board({
         )}
       </div>
 
-      <ListPopover
-        open={widthOf !== null}
-        onClose={() => setWidthOf(null)}
-        anchor={widthAnchor}
-        label="Width on wide screens"
-        value={widthOf ? String(spanOf(layout, board, widthOf)) : ""}
-        options={SPANS.map((n) => ({
-          id: String(n),
-          label: SPAN_NAME[n],
-          node: (
-            <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
-              <span>
-                {SPAN_NAME[n]}
-                {widthOf && board.spans[widthOf] === n ? <span className="text-muted-foreground"> · default</span> : null}
-              </span>
-              <span className="text-muted-foreground text-[11.5px]">{n} of 12 columns</span>
-            </span>
-          ),
-        }))}
-        onPick={(v) => {
-          if (!widthOf) return;
-          const n = Number(v) as Span;
-          save(withSpan(now.current, widthOf, n));
-          say(`${titleOf(widthOf)} is ${SPAN_NAME[n].toLowerCase()} on wide screens.`);
-        }}
-        width={260}
-      />
+      {widthOf ? (
+        <Suspense fallback={null}>
+          <ListPopover
+            open
+            onClose={() => setWidthOf(null)}
+            anchor={widthAnchor}
+            label="Width on wide screens"
+            value={widthOf ? String(spanOf(layout, board, widthOf)) : ""}
+            options={SPANS.map((n) => ({
+              id: String(n),
+              label: SPAN_NAME[n],
+              node: (
+                <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
+                  <span>
+                    {SPAN_NAME[n]}
+                    {widthOf && board.spans[widthOf] === n ? <span className="text-muted-foreground"> · default</span> : null}
+                  </span>
+                  <span className="text-muted-foreground text-[11.5px]">{n} of 12 columns</span>
+                </span>
+              ),
+            }))}
+            onPick={(v) => {
+              if (!widthOf) return;
+              const n = Number(v) as Span;
+              save(withSpan(now.current, widthOf, n));
+              say(`${titleOf(widthOf)} is ${SPAN_NAME[n].toLowerCase()} on wide screens.`);
+            }}
+            width={260}
+          />
+        </Suspense>
+      ) : null}
 
       {organising && sheet ? (
         <Sheet

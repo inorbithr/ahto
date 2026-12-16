@@ -13,7 +13,11 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- The shell before any script runs: the top bar's wordmark, so the first paint is the page's frame and not a blank
+         window (study 0073, follow-up 2026-12-12). React replaces it when the app renders. -->
+    <div id="root">
+      <header style="display:flex;align-items:center;height:48px;padding:0 24px;border-bottom:1px solid var(--border);font:600 15px/1 system-ui,sans-serif;letter-spacing:-0.01em;color:var(--foreground)">ahto</header>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

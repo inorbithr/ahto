@@ -68,7 +68,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://github.com/golang/go/issues/51317, https://github.com/golang/go/issues/31908
 - Go tools for the dependency check (the steps are in the security role's supply-chain lines): proxy.golang.org lists a module's versions; `go list -m -u all` shows newer ones and `go get example.com/pkg@latest` takes the latest; vuln.go.dev holds the reviewed vulnerability reports; govulncheck reports only vulnerabilities that affect code you call (exit 0 when none, non-zero when found); run `go mod tidy` after.
   Source: https://proxy.golang.org/, https://go.dev/doc/security/vuln/, https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck, https://go.dev/doc/modules/managing-dependencies
-- Upgrade sequence: `go get go@1.27.4`, then `go mod tidy`, `go fix ./...`, `go vet ./...` and `go test ./...`. Set `GOTOOLCHAIN=local` in CI so the build does not download another toolchain (checked 2026-11-22).
+- Upgrade sequence: `go get go@1.27.5` (the patch release `mise.toml` pins under `go`, checked 2026-12-11; `go.mod` carries `go 1.27`), then `go mod tidy`, `go fix ./...`, `go vet ./...` and `go test ./...`. Set `GOTOOLCHAIN=local` in CI so the build does not download another toolchain (checked 2026-11-22).
   Source: https://go.dev/doc/toolchain
 
 ### Language and library (Go 1.25 to 1.27)

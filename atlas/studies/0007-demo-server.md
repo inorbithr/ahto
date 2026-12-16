@@ -2777,3 +2777,440 @@ since 10:27:43Z: healthy after 17 s of downtime, 0 restarts, PID 1 is `/sbin/tin
 serve` with the git children under it, and its log has no panic or error line. The demo
 deploy of the same commit is not a container, so tini does not apply there; its checks after
 the deploy were clean (readyz 200, both sites 200, 0 absolute paths in settings).
+
+## The 4 GB spill cap fails index builds and warm-ups (2026-12-09, #1410)
+
+Asked: since #1345 reached the demo, the log of 2026-12-09 holds 705 warnings `failed to offload
+data block ... (3.7 GiB/3.7 GiB used) ... max_temp_directory_size` (0 the day before): 155
+`search index build failed`, 39 `rust warm-up`, 15 `search indexes not warmed`, 3
+`head_reach warm-up`, and once a Security Overview that said "ahto could not check this commit".
+The demo has `query_memory: 3GB`, no `spill_max`, and about 165 GB of free disk.
+
+Found (code and DuckDB's documentation, 2026-12-09):
+
+- The cap is not per statement. `max_temp_directory_size` is a setting of the database
+  instance, and `openViews` (`src/query/query.go`) opens one instance per engine. Every
+  statement that runs on the gateway's engine at once draws on the same budget: the index
+  builds, the head_reach and Rust warm-ups, and the queries of visitors. The heavy slot
+  (`Server.heavy`, `withHeavy`) serialises the builds and warm-ups among themselves, but it
+  does not hold back a visitor's query, and the spill of one statement counts against the next
+  until DuckDB frees its blocks.
+- What spills most: the statements that join and sort the whole history of a large repository
+  under a 3 GB memory limit: the symbols join of `buildSymbols` and `buildHistory`
+  (`src/query/searchindex.go`) and the derive and head_reach warm-ups. The demo's repositories
+  are large, so one build at 3 GB of memory needs more than the 3.7 GiB the cap allowed.
+- Why 4 GB was wrong: #1345 chose a ceiling to stop a runaway spill and took 4 GB because
+  that was easy to defend, not because anyone had measured a build. The protection that
+  matters is the share of free disk, which scales with the machine; the fixed ceiling only has
+  to be above what ordinary work needs.
+
+Decided: keep both parts, move the number. The default is the lesser of 32 GB and a quarter
+of the free disk (a fixed ceiling and a share of the disk together). On the demo's 165 GB that
+is 32 GB, eight times before; on a small disk the quarter still wins (8 GB free gives 2 GB), so
+a runaway spill cannot fill the disk, and a gateway engine and a stage engine together never
+take more than half of it. Free space unknown keeps 4 GB. A separate engine for index builds
+was not added: it would be a second budget and a second engine to open for the same statements,
+and the heavy slot and the per-engine cap already exist. `lake.limits.spill_max` still wins
+when set, and `0` still means DuckDB's own cap.
+
+Built: `lake.DefaultSpillMax` 32 GB, `DefaultSpillUnknown` 4 GB (`src/lake/settings.go`), docs and
+RFC 0004 table updated. Tests: `TestSpillLimit` (the demo's 165 GB gives 32 GB, 100 GB gives a
+quarter, 8 GB gives 2 GB), `TestSpillPastCapFailsCleanly` (`src/query`: a sort past a 20 MB cap
+fails with an error naming `max_temp_directory_size`, the same statement fits under a roomy cap),
+`TestSearchIndexUnderTinySpillCapSurfacesTheError` (`src/source`: a search index build under a
+1 KB cap returns the error to the caller, never a nil index that reads as "none yet"; the same
+build under the default cap succeeds).
+
+Before and after, on a Mac (a scratch gateway, `query_memory` 24MB to 128MB, the ahto repository:
+1220 commits, 7294 source files): at `query_memory: 24MB` with `spill_max: 1MB` the warm-up logs
+`search index build failed` and `search indexes not warmed`; the build's peak spill folder was
+about 0.4 MB, so this size spills almost nothing and the failure there is the memory limit, not
+the cap (the default cap fails the same way). At 48MB and 64MB with a 1MB cap nothing spilled and
+the build passed. So the Mac repository cannot reproduce a 3.7 GiB spill; the unit tests above
+reproduce the failure at a 1 KB cap and show the clean error.
+
+Not proven: the demo's numbers after this change (the largest repositories were not crawled on
+the Mac), and how much a single index build needs there; that is for the demo log after the
+deploy. If 32 GB is still hit, the log line names the cap and `spill_max` raises it per host.
+
+## The restart no longer closes the API (2026-12-09, #1422)
+
+Found: on 2026-12-09 the demo's heads took 129 s to load, longer than the 120 s `--warm-wait`; the proxy answered 502 from the stop of the old process until the port opened two minutes later.
+
+Decided: the port opens at once (`--warm-wait` default 0, ADR 0060 update); `/readyz` is 503 with a reason until the heads are loaded and a repository still loading answers Unavailable with Retry-After. `scripts/wait-ready.sh` and `deploy.sh` still wait for `/readyz` 200 and keep the 150 s default, now spent on the load itself; `WARM_WAIT=120` in the script means the time the heads may take, not the gateway's flag. A lake whose heads need more than 150 s sets `READY_TIMEOUT`. Not deployed; not proven live.
+
+On the demo (2026-12-09, owner decision on the stopgap): before any fix the log held 705 warnings
+that day, about 150 failed index builds an hour in the evening. At 21:57Z `lake.limits.spill_max:
+40GB` went into the demo's config as a stopgap, marked to be removed once a build with #1413 ran.
+30 minutes later: 0 spill-cap warnings (2 warm-up lines at 22:15:25Z were the deploy stopping the
+old process). The deploy of 0b389525 (with #1413) listened at 22:17:26Z; with the stopgap still
+set, 0 warnings and 0 failures in 30 minutes and in the hour. At 23:18Z the stopgap line was
+deleted (config backed up first) and the deploy of 709e3265 restarted the gateway once, so the
+#1413 default (the lesser of 32 GB and a quarter of the free disk; 32 GB on this host) applies:
+0 spill-cap warnings and 0 failed index builds or warm-ups in the 30 minutes and in the hour after
+readyz (23:21Z to 00:21Z on 2026-12-10). The demo's config has no `spill_max` line again.
+
+## Failed index builds visible over HTTP, and a probe (2026-12-09, #1418)
+
+- **Asked.** #1410 (a spill cap too small, from #1345) failed 155 search-index builds in two
+  hours on 2026-12-09 and only a person who saw an error in the UI found it. Make a failed
+  build, a failed warm-up and a spill cap hit visible through `GetInfo` and `/healthz?verbose`
+  with nothing private in them, and add alert rules and a probe (#1418).
+- **Found.** The failure was only a Warn log (`src/source/searchindex.go`, `codeindex.go`,
+  `posture.go`, `source.go`); no counter or last-result state existed, and search falls back to
+  SQL so answers stayed correct. The failing step in the test of #1410 is the index stamp (a
+  query on the engine), not only the build, so both count. `/healthz?verbose` already carried the
+  restart record (`restarts_recent`, `last_unclean_stop`), `GetInfo` the same two fields; the
+  repository keeps its monitors as systemd timers with `ahto-failed@` (`apt-probe`,
+  `bench-fresh`), not as a monitoring service or a workflow.
+- **Decided.** One small package, `src/buildhealth`, records per kind and repository: failures
+  since start, in a row, last ok, last failure and the outcome (`ok`, `spill_cap`, `memory`,
+  `other`), plus the spill cap hit times for the last hour. It is bounded (512 entries, 256
+  hit times) and keeps no error text, so public mode shows exactly the same. The outcome is
+  classified from the error's own text (`max_temp_directory_size`, `Out of Memory`), the way
+  `query.isOutOfMemory` does. The probe is `scripts/health-probe.sh`, a stateless curl and jq
+  script (the start-time history is the one optional file), run by a new
+  `ahto-health-probe.timer` through the role's existing `ahto-failed@` alert, in step with
+  `apt-probe`; an outside monitor can run the same script. Not added: a scheduled GitHub
+  workflow (a `.github/` change needs a workflow audit, so it stays a proposal in the issue) and
+  the issue comment's `/healthz?index` 503 mode, which the script makes unnecessary.
+- **Built.** `src/buildhealth`; `GetInfo` fields `builds`, `spill_cap_hits`,
+  `spill_cap_hits_last_hour` (proto, SDKs regenerated); `/healthz?verbose` fields
+  `index_builds`, `spill_cap_hits_since_start`, `spill_cap_hits_last_hour`; record sites at the
+  search and code index builds, the search-index stamp, the search-index warm-up and the heads,
+  chain, head_reach, rust, head files, head uses and authors warm-ups. Tests:
+  `TestSearchIndexUnderTinySpillCapSurfacesTheError` (the count and `spill_cap` read back, then
+  `ok` after a success), `TestHealthzVerboseBuildRecord` (public and not: no error text, no
+  path), `src/buildhealth` unit tests, `scripts/health-probe-test.sh` (every rule).
+- **Not proven.** The probe on the live demo, and the warm-up kinds against a real failure (only
+  the search index is proven by a test); the per-kind warm-ups keep one entry for all repositories (changed by the review below).
+  Add the probe to the per-deploy list: after a deploy `scripts/health-probe.sh` against the
+  public URL must say `ok`.
+
+### Review of the probe and the record (2026-12-09, #1421)
+
+A review gate held the PR. What it found, what was decided, what was built:
+
+- **A shared warm-up entry hid a failing repository.** The chain and authors warm-ups run once
+  per repository but recorded under one entry, so an `ok` from repository B reset the
+  consecutive failures of repository A and the probe never saw A. `recordWarm` now takes the
+  repository's display name for those two kinds; the global steps (heads, head_reach, rust,
+  head files, head uses) keep `""`. Test: `TestRecordWarmKeepsRepositoriesApart`.
+- **One failed build counted two spill hits.** The search index build (or its stamp) recorded
+  the failure, and the search-index warm-up recorded the same error again, so rule 3 (3 hits an
+  hour) fired after about 1.5 real events. `Log.RecordRepeat` records the outcome on the
+  warm-up's entry without a hit. Test: `TestRecordRepeatDoesNotCountASecondHit`.
+- **One classifier.** `src/query` matched "Out of Memory Error" in its own `isOutOfMemory`,
+  `src/buildhealth` matched "Out of Memory". `buildhealth.IsOutOfMemory` and `IsSpillCap` are
+  now the only matches and the compaction in `src/query` calls them (buildhealth imports only
+  the SDK, so there is no cycle). The match is now the shorter text, which holds every DuckDB
+  out of memory error.
+- **Probe.** `curl` is in the role's package list (it only had `jq`). A listen address (`:8080`,
+  `0.0.0.0:8080`, `[::]:8080`, with or without `http://`) is probed on `127.0.0.1` or `[::1]`.
+  Boot: the finding that `/readyz` answers 503 while the heads load is not what the code does.
+  `ahto serve` keeps the port closed until the heads are loaded (`--warm-wait`, 2 minutes by
+  default), so the probe sees a refused connection, not a 503; `/readyz` 503 means a backend is
+  not ready, with its own error in the body. The probe therefore waits for a refused connection
+  for `AHTO_PROBE_STARTUP` seconds (default 150: the warm-wait plus 30 s), polling every 5 s,
+  and then fails; a 503 still alerts after the recheck. The unit's start timeout is 5 minutes.
+  Tests: `scripts/health-probe-test.sh` (listen forms, a gateway that starts late, one that
+  never listens, a real 503).
+- **Not changed.** The options structs (out of scope). The restart-loop case where a crash loop
+  keeps the port closed is still caught by `restarts_recent` once it answers, and by the
+  startup window ending.
+
+### Second review: names, bounds, cache, probe (2026-12-10, #1421)
+
+An independent read held the PR again. Found, decided, built:
+
+- **Repository names reached anonymous callers.** `/healthz?verbose` is mounted without
+  `Authorize`, so on a gateway with sign-in `index_builds[].name` gave repository names to
+  anyone. `GetInfo` is not open there (it needs read: an anonymous call is 401, a credential
+  without a network-wide read grant is 403), so the leak was the HTTP path; `GetInfo` is
+  filtered the same way as a second guard. Decision: names follow `ListRepositories`. A public
+  gateway lists repositories to everyone, so it shows them (unchanged); identity off shows them
+  (unchanged); with sign-in only a live session whose credential holds admin or member
+  network-wide sees them (`identity.Service.MayListRepositories`, wired as
+  `protocol.Options.NamesVisible`; `base.WithoutNames` drops the name and keeps kind, counts,
+  times and outcome). Test: `TestBuildRecordNamesFollowListRepositories` (anonymous, no grant,
+  scoped only: no names in either; member: names; public: names), `TestGetInfoBuildNames`.
+- **The 512-entry bound dropped hits.** `Log.record` returned before counting a spill cap hit
+  when a new pair did not fit. The hit is now counted first; only the new entry is dropped.
+  Test: `TestRecordPastTheBoundStillCountsHits`.
+- **A failed entry never cleared from the cache.** An index served from the cache runs no build,
+  so nothing recorded `ok`. `searchIndex` and `codeIndex` record `ok` when a non-nil index is
+  served without a build of their own. Test: `TestSearchIndexServedFromCacheClearsAFailure`.
+- **Probe time was counted in polls.** A blackholed host made each curl hang, so the loop ran
+  past the unit's 5 minutes. The startup grace is now elapsed wall time since the probe began
+  (`SECONDS`), every request has `--max-time` (`AHTO_PROBE_MAXTIME`, default 10). A unix socket
+  listen value (`unix:/p`, `unix:///p`, `/p`) is probed on the socket with `curl --unix-socket`
+  (not skipped: a dead socket still alerts); the Ansible unit passes such a value unchanged.
+- **Interplay with #1424** (not merged: `/readyz` 503 with a body starting `loading:` while the
+  heads load, port open at once). The probe treats that answer as starting within the same grace,
+  so it is right whichever of #1421 and #1424 merges first; any other 503 still alerts at once.
+  Tests in `scripts/health-probe-test.sh`: loading then ready, loading that never ends (fails
+  after the grace), a plain 503 (no wait), a hung host (ends near the grace), unix socket forms
+  and a dead socket.
+- **Not run.** The full `-race` suites; no live run.
+
+Third pass (2026-12-10, #1421): a cache hit now clears a failure only when the served index is
+the head's of the current state (`recordServed`), so a hit for an older commit or an older state
+leaves a failed head build failed (`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`). With names
+hidden, `base.WithoutNames` merges entries per kind (counts added, latest times, worst outcome),
+so the number of entries does not count repositories (`TestWithoutNamesMergesPerKind`); the
+probe, which has no session on a sign-in gateway, therefore sees per-kind sums. The Ansible
+unit leaves a listen value with a scheme (`http://`, `https://`) or a unix socket as it is and
+prefixes `http://` only to a bare host and port (checked in `scripts/health-probe-test.sh`).
+
+Correction (2026-12-10, #1421): the per-kind merge for callers without names took the longest
+streak (`consecutive_failures` is per repository), not the sum, because two repositories failing
+once each read as two in a row and tripped the probe's rule on every sign-in gateway. The failure
+count is still summed. Tests: `TestWithoutNamesStreakIsTheMaximum` and two merged-entry cases in
+`scripts/health-probe-test.sh`; a cache hit from an older state keeps the head failure
+(`TestCacheHitForAnOlderCommitKeepsTheHeadFailure`).
+
+## Scratch runs get limits the script enforces (2026-12-10)
+
+Asked (coordinator, 2026-12-10): four disk-limit breaches on 2026-12-09 on a shared Linux test
+host, each by a scratch run whose worker forgot or never started a watcher. Found: nothing in
+`scripts/` limits a run. `scripts/speed.sh` has a `du_bytes` helper for its own report,
+`scripts/lib/dev-limits.sh` caps a development gateway's memory through its settings, and
+`scripts/deploy-check.sh` uses a privileged container; none kills a run, none covers disk, and
+none is for a job that is not a gateway. Decided: one script, `scripts/scratch-run.sh`, that every
+scratch run uses, so a limit cannot be forgotten: caches inside the folder, a watcher for disk,
+free-space floor, memory and time that kills the process group, kernel memory limits on Linux
+when a user scope or a writable cgroup v2 exists, and a delete of the folder (after `chmod -R
+u+w`) on every way out. Built: the script, `scripts/scratch-run-test.sh` (disk, memory, time,
+floor, signal, cleanup, format; run on the Mac, 2026-12-10), the `scratch:run:test` task and
+check, and the section in docs/development.md. Not proven: the Linux paths (systemd user scope,
+cgroup v2, `ulimit -v`); the CI run shows which one the runner takes. The disk cap is a watcher
+bound: a writer can pass it by what it writes in half a second, hence the 1.8 GB default under
+the 2 GB rule.
+
+### Review of the scratch-run script, and what changed (2026-12-10)
+
+An independent review held the first version. Found, each fixed with a test in
+`scripts/scratch-run-test.sh`:
+
+1. Disk was not bounded: the watcher read `du` every 2 s below half the cap. Now it polls every
+   0.5 s from the start. The test runs a writer of about 100 MB/s against a 50 MB cap and prints
+   the overshoot (3 and 10 MB in two Mac runs, 2026-12-10); it fails past 150 MB. On Linux the
+   command also gets `RLIMIT_FSIZE` (`ulimit -f`) at the cap, a per-file bound only. A size-limited
+   tmpfs, a loop mount or a quota would bound the folder for real but need root, so they are not
+   used. `du` misses a file that is deleted but still open, a chmod 000 subfolder and writes
+   outside the folder; HOME and every cache now live inside the folder, the rest is stated in the
+   docs. The word is "best effort".
+2. A child that left the process group survived and lost its folder. Now each tick records every
+   descendant (pid and start time); the end stops the systemd scope, empties the cgroup, kills the
+   group, the recorded pids and, on Linux, every process whose environment carries the run id
+   (read from /proc), and waits until none is alive before the delete. The Mac cannot read other
+   processes' environments (checked 2026-12-10: `ps -E` shows none for a system `sleep`), so a
+   double fork that leaves the tree between two ticks may escape there; the tests cover a
+   setsid child and an orphan, and the double fork on Linux only (CI).
+3. Delete safety: it refuses a symlink, `.`/`..` endings, `/`, HOME and ancestors of HOME or the
+   current folder; `--reuse` needs the marker file the script wrote; chmod runs only on folders
+   (`find -xdev -type d`) and the delete is `rm -rf --one-file-system` or `find -xdev -delete`.
+4. Memory can be absent: on Linux each kernel limit is read back (MemoryMax, memory.max,
+   `ulimit -v`) and the run fails with 75 if none holds, unless `--mem-watch-only`. The summary
+   says which path ran (`mem=`).
+5. An EXIT trap runs the cleanup and the summary; traps are set before the probe; a failed `--keep`
+   copy fails the run (76); `--keep` refuses `..` and absolute paths.
+6. Every kill test asserts that every process it started is gone.
+
+Not proven: the Linux kernel paths (systemd scope, cgroup v2, `ulimit -v`, RLIMIT_FSIZE, the
+/proc scan); only what CI shows.
+
+### Second read (2026-12-10)
+
+A second independent read found six points, fixed here: the Linux fsize test ended in `sleep 5`,
+which hid dd's SIGXFSZ death (now `exec dd`, asserts status 153); the memory test raced on the
+`ulimit -v` path (now one tight allocation past the cap, then a marker and a sleep, so the result
+is cap=memory with no timing race, and under a kernel limit the marker must be absent); `die`
+after the traps exited 1 (now status 2, tested with a read-only parent); the test header named a
+size-capped folder that does not exist; the CI job printed `ulimit-v` and no kernel path had run.
+The cgroup v2 path could not work from a cgroup that holds processes (a cgroup with processes
+cannot hand out the memory controller), so it now also tries the parent cgroup, the layout of a
+delegated unit. New workflow `.github/workflows/scratch-run.yml` (a .github change, for the
+workflow audit): one job on the hosted runner with a lingering user manager for `systemd-scope`,
+one with a root-made delegated scope for `cgroup-v2`; the test fails unless that path ran and the
+kernel killed the memory test. Not proven until those jobs run: both Linux paths.
+
+## Head-load timing lines (2026-12-10)
+
+The head load after a restart now logs `source: head load step` for each repository and step (`resolve_heads`,
+`chain`, `head_reach`, `rust`) and a `source: head load steps` summary with the total and per-step sums. They are for
+measuring the demo restart before any cache is built (#1427, #1422); nothing else changed (ADR 0060 status log).
+
+## Why the Rust head-load step cost 38 to 48 s on three repositories (2026-12-10, #1427, #1429)
+
+What was asked: the demo restart of 2026-12-10 12:55 UTC (seven repositories, per-step lines from #1453) loaded the heads in
+145 s, 127 s of it in the `rust` step, and almost all of that in three repositories: torvalds/linux 48.6 s, ahto 39.2 s,
+nodejs/node 38.1 s, against 0.3 to 0.5 s for golang/go, php-src, rust-lang/rust and go-ethereum. The step's cost did not
+follow how much Rust a repository has.
+
+What the step does (`src/query/rustmod.go`, `WarmRust`, `rustAll`, `rustHiddenFor`): at that point `IndexHeads` has not run
+yet (it starts after `warmHeads`), so each repository gets its head, its root tree and then `rustHiddenFor`:
+1. one query over `tree_files` of the tree that counted all files, the `.rs` files, and the `.rs` files whose blob is `NOT IN
+   (SELECT blob_oid FROM parse_status)`. The mark join was computed for every file of the tree and read all of
+   `parse_status`, the table of every parsed blob of the whole lake, also for a tree with no `.rs` file;
+2. only for a tree with `.rs` files that are all parsed: `rustHiddenSQL`, which joins `tree_files` to `symbols` three times
+   and to `imports` once.
+There is no per-repository walk and no lock: the loop is serial (`WarmEach`), `rustMu` is per repository, and nothing waits
+on the heavy slot. A step has a lake-wide part (steps 1 and 2 read the lake's tables, whose size is the sum of all
+repositories) and a tree-wide part (the tree's files).
+
+What was found, on the Mac (a lake of the ahto repository; then the same lake plus a second repository of 35,279 Go files
+from the local module cache, about 4x the symbols): the whole step is 157 ms for ahto alone and 281 ms with the second
+repository; the derive is about 150 ms of it, the count query 5 to 90 ms, the lock wait 0.004 ms. The 38 to 48 s did not
+reproduce: a lake on the Mac is 1/100 of the demo's, and the page cache was warm. Repositories with `.rs` files that are all
+parsed pay step 2 (linux, node and ahto have Rust files; go, php-src and go-ethereum have none and pay only step 1), and
+rust-lang/rust most likely returned early because its Rust was not parsed yet (`unparsed > 0`), which fits 0.3 s. So the
+three slow repositories are the three that run the derive, and its two reads of `symbols`/`imports` (three joins of
+`symbols`, one of `imports`, by random blob oid) are what follows the lake's size, not the Rust in the tree. This is a reading
+of the code with the Mac numbers, not a measurement of the demo; the demo has not been touched.
+
+What was built:
+- Step 1 split in two reads: the tree's counts from `tree_files` alone (a tree with no `.rs` file stops there and never reads
+  `parse_status`), then, only for a tree with `.rs` files, the unparsed count by joining the tree's `.rs` blobs to
+  `parse_status` from the small side, so only their rows are read.
+- The `rust` step now logs three more lines per repository that goes through `rustAll`: `rust_lock_wait` (waiting for the
+  repository's Rust lock), `rust_count` (the two reads above) and `rust_derive`, and the summary line carries their sums, so
+  the next restart says whether a slow `rust` is waiting or working, and in which read.
+- Test: `TestRustHiddenForNoRustTreeDoesNotReadParseStatus` replaces the `parse_status` view with one that fails when read: a
+  tree with no `.rs` file must answer ready with no rows and no derive, and a tree with a `.rs` file must hit the failing view
+  (the control, so the first half proves something). It asserts the work done, not wall time.
+
+Mac numbers, same lake, same machine, warm cache, one start each: `rust` step ahto 281 ms before, 184 ms after (count 28 ms,
+derive 156 ms, lock wait 0.004 ms); the Go-only repository 20 ms before, 6.7 ms after (derive 0). Within noise for ahto; the
+gain is in what is no longer read, and shows on a lake whose `parse_status` is large.
+
+Not proven: that the 38 to 48 s on the demo are the derive's reads (or the old mark join). The `rust_count` and `rust_derive`
+lines of the next demo restart decide it; if `rust_derive` is the cost, the next step is to scope the derive's joins by the
+tree's `.rs` blob ids (a literal list) instead of joining the lake's tables, or to move `WarmRust` off the head-load path.
+
+### The Rust derive reads only the tree's own Rust files (2026-12-10, #1427)
+
+What was asked: the demo restart on main eba14560 (2026-12-10) logged a head load of 128.8 s, of which the Rust step was
+112.6 s: `rust_lock_wait` 0.005 ms, `rust_count` 1.1 s, `rust_derive` 111.4 s. Per repository: linux 42.4 s, ahto 38.1 s,
+node 31.6 s; trees with no `.rs` file 50 to 280 ms. ahto and node hold little Rust yet cost 38 and 32 s, so the derive's cost
+follows the whole lake, not the tree. That settles the open question above: the cost is `rust_derive`, not the count.
+
+What was found: `rustHiddenSQL` (`src/query/rustmod.go`) joined `tree_files` (cut to the tree) to the lake-wide `imports`
+and `symbols` tables, and read `symbols` again in three more places (`mitok`, `rty`, `cand`). The tree cut only came after
+the scan, so the planner was free to scan and hash the lake's tables first.
+
+What was built: three CTEs at the top of the SQL. `rsb` is the blob ids of the tree's `.rs` files (the same set
+`rustHiddenFor` already uses for the count); `rimp` and `rsym` are the rows of `imports` and `symbols` with
+`blob_oid IN (SELECT oid FROM rsb)`, materialized before any join. Every later read uses `rimp` and `rsym`. The derived
+rows are unchanged.
+
+Tests (Mac, `-run`): `TestRustDeriveReadsOnlyTheTreesOwnBlobs` runs the SQL for two trees of one lake (a small Rust
+repository and a larger one) both scoped and with the cut removed (the old lake-wide read): (1) the rows are identical, and
+not empty; (2) the plan (`EXPLAIN ANALYZE`, JSON) shows a `blob_oid` filter on the `imports` and `symbols` scans only in the
+scoped SQL, and no more rows leave those scans than before; (3) `TestRustHiddenForNoRustTreeDoesNotReadParseStatus` still
+holds: a tree with no `.rs` file stops before the derive.
+
+Mac bench (same lake copied for every start, memory limits as in the serve rules, three starts each, summary lines;
+milliseconds summed over six repositories; lake of 474 MB: one 4,400-file Rust repository made from crates in the local
+cargo cache, ahto with full history, a core clone at depth 400, and three small repositories; no clone of rust-lang/rust
+exists on this Mac and none was fetched):
+
+| start | rust | rust_count | rust_derive | took |
+| --- | --- | --- | --- | --- |
+| main, 1 | 1266 | 352 | 914 | 2314 |
+| main, 2 | 686 | 111 | 575 | 1055 |
+| main, 3 | 785 | 194 | 590 | 1103 |
+| this change, 1 | 674 | 159 | 512 | 1182 |
+| this change, 2 | 526 | 131 | 393 | 936 |
+| this change, 3 | 551 | 136 | 410 | 925 |
+
+Per repository, start 2 (rust_derive, main then this change): ahto 128.4 then 55.9 ms; the three small repositories 90.9 then
+52.1, 84.7 then 71.4, 91.5 then 51.6 ms; the Rust-heavy crate repository 179.0 then 162.2 ms. The derive fell about 30
+percent in total and by about half on the small-Rust trees; the Rust-heavy tree is dominated by its own work, as expected.
+
+Not proven: the demo's 111 s. The Mac lake is 474 MB, not the demo's, so a 30 percent gain here says the scoping reads less,
+not how much of 111 s it removes; the next demo restart's `rust_derive` lines decide it. Nothing else in `rustmod.go` reads a
+lake-wide table (`tree_files` is cut by tree). If the demo's derive is still slow, the next step is to move `WarmRust` off
+the head-load path (#1427).
+
+### The first demo restart with #1424 and #1460 (2026-12-10, 16:26 UTC, main d8271963)
+
+Measured from outside every second (public `/api/readyz` and `/api/openapi.json`) and on the host every 2 s (the unit's
+memory), with the head-load lines from the journal.
+
+| | before (eba14560, 14:11) | after (d8271963, 16:26) |
+| --- | --- | --- |
+| public API errors during the restart | about 126 s of 502 | 1 s of 502 (the stop itself) |
+| head load (`heads ready`) | 128.8 s | 36.5 s |
+| Rust step | 112.6 s | 18.2 s |
+| `rust_derive` | 111.4 s | 16.8 s |
+| `rust_count` | 1.1 s | 1.4 s |
+| linux / ahto / node Rust step | 42.4 / 38.1 / 31.6 s | 5.0 / 2.0 / 10.8 s |
+
+- `/api/readyz` answered 503 from 16:26:24 to 16:26:59 while the heads loaded and 200 after; `/api/openapi.json` answered
+  200 throughout once the new process was up (#1424).
+- "Still reading" went only to the gateway's own security warm-up at 16:26:25 (all seven repositories, a warning; it retries).
+  No visitor-facing "still reading" line and no error-level line in the journal from the start to 16:28.
+- Memory: the unit's `memory.peak` reached its `MemoryMax` of 10240 MiB, but after the load the cgroup held 4452 MiB of
+  process memory (anon) and 5725 MiB of page cache (file); `oom` and `oom_kill` stayed 0. The cap was filled by page cache,
+  which the kernel reclaims, not by the process.
+- So the derive's cost did follow the lake (#1460), and the restart outage is gone (#1424). The remaining Rust cost is
+  node at 10.8 s; whether a kept-rows cache (#1441) is still worth it waits for a second restart's lines.
+
+### The second demo restart (2026-12-10, 17:23:55 UTC, main ca692edb)
+
+Measured the same way as the first one above (16:26, d8271963).
+
+- Public `/api/openapi.json` answered 502 for 1 s (the stop). `/api/readyz` answered 503 from 17:23:56 to 17:24:30.
+- Head load 35.7 s (first restart 36.5 s, the morning before #1424 and #1460 128.8 s): `resolve_heads` 647 ms, chain 6805 ms,
+  `head_reach` 10120 ms, Rust 17750 ms = `lock_wait` 0.001 + `count` 938 + `derive` 16809 ms.
+- Rust step per repository (first restart in brackets): node 12819 ms (10842), linux 4647 (5047), rust-lang/rust 243 (267),
+  php-src 40, ahto 0.1 (2001), go and go-ethereum about 0.1 ms.
+- Memory two minutes after: anon 3929 MiB, file 5759 MiB, `oom_kill` 0.
+- Conclusion: two restarts in a row agree, so the morning's two minutes were the lake-wide derive, not only a cold page cache.
+  What is left (low priority, #1427): node's derive at about 11 to 13 s and `head_reach` at about 10 s. #1441 is closed as
+  superseded.
+
+### A flaky spill cap test and a case-sensitive classifier (2026-12-11, #1514's check-full)
+
+- What broke: `TestSearchIndexUnderTinySpillCapSurfacesTheError` (src/source/searchindex_test.go) failed once in CI (run
+  48878363265) with `out of memory error: could not allocate block of size 256.0 KiB (3.6 MiB/3.8 MiB used)`, an error
+  that does not name `max_temp_directory_size`. #1446 had removed the warm-ups from the test's server; the flake stayed.
+- Cause 1 (test): with a 1KB spill cap DuckDB cannot make room for a block and reports it in one of two ways that depend
+  on timing: `failed to offload data block ... max_temp_directory_size` (the normal outcome), or, when nothing was
+  evictable yet, `could not allocate block` (an Out of Memory error that does not name the setting). Reproduced with 16
+  parallel copies of the test binary: 1 in 160 runs at 4MB; 4 in 128 at 4MB, 4 in 128 at 8MB and 6 in 128 at 16MB on a
+  busier run, so the memory limit is not the lever (32MB and up never spill on this data); 0 in 50 runs alone. The test
+  now asserts what is deterministic: an error and no index, and the record outcome is `spill_cap` or `memory`, never
+  `other`.
+- Cause 2 (real bug): `src/adapters/duckdb` SQLError prints its kind in lower case (`out of memory error: ...`), while
+  `buildhealth.IsOutOfMemory` matched `Out of Memory`. Any memory error that passed through `dbError` was recorded as
+  outcome `other` instead of `memory`, and the compaction's split-in-two on out of memory (ADR 0067, src/query/storage.go)
+  did not see it. `IsOutOfMemory` now ignores case; `IsSpillCap` was already right (it matches the setting's name, which
+  DuckDB's cap message carries).
+- Unproven: whether the compaction split triggered wrongly in production before; no live data was read.
+
+### The demo role drifted from the live demo (2026-12-14, check-mode run on main 512b5bd9)
+
+- Asked: make `deploy/ansible/roles/ahto` describe the live demo again, so a dry run shows only intended changes (the
+  `monitors:` section of #1695).
+- Found (a `scripts/demo-server.sh <host> --check --diff` run, 2026-12-14): the live host was last set up before the role
+  grew most of its units, and its `ahto.yaml` carries hand changes the role lacked.
+- (A) moved into `defaults/main.yml`, with the live comments: `lake.parse.syntax_nodes: false` and `lake.parse.workers: 4`
+  (2026-12-07, #1118), `lake.webhook.secret_file: /etc/ahto/webhook.secret` (the file is the owner's), `query_memory: 3GB`
+  (2026-12-08, #1176, #1174), and the comments on the loopback listener and the denied rpcs.
+- (B) the role is newer than the host (applying it updates the host to main): `UMask=0027` on ahto.service and
+  ahto-advisories.service and the `ahto-failed@` alert (e92eceb5, 2026-12-04, from #587 and #725); `OnFailure=` on the
+  advisories and speed units (d1a1e2bb, e92eceb5); ahto-bench units (f723aa63, 2026-12-07); ahto-bundle units and the
+  `ahto-publish` user with its 0700 home (07582c4b, e92eceb5); ahto-health-probe units (df037403, 2026-12-10); ahto-apt-probe
+  (e16d1f03, 2026-12-03); ahto-self-review (ee400c12, c83f46b1); bench directories owned by `ahto` (f723aa63); `chmod -R g+rX`
+  on the lake (e92eceb5); the `monitors:` section (512b5bd9, #1695).
+- (C) harmless: the rendered YAML has no comments, writes lists without the extra indent and starts with a
+  "Managed by Ansible" line; the data is identical (both parsed and compared).
+- Missing timers: `ahto-bundle.timer` and `ahto-health-probe.timer` failed with "Could not find the requested service" in
+  check mode only. Their unit files are new on the host (the diff shows `before` empty); check mode writes nothing, so
+  systemd has no such unit when the enable task asks. A real run writes the file, reloads systemd (handler), then enables
+  it. No role change is needed.
+- Caddy: the diff removed the domain block because the run had no `DOMAIN=` (`ahto_domain` defaults to empty). Run the demo
+  with `DOMAIN=<the demo domain>`; applying without it would drop the host's certificate site.
+- Unproven: a fresh dry run on the host after this change.

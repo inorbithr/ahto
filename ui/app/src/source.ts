@@ -11,23 +11,9 @@
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { create, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callBytes, callText, parse, streamBytes, streamOf, unserved } from "./api.ts";
+import { API, call, callBytes, callText, parse, sharedRead, streamBytes, streamOf, unserved } from "./api.ts";
 import { ArrowStreamReader, type ArrowBatch } from "./arrow-ipc.ts";
 import { ArrowLapse, type LapseBuffer } from "./playback.ts";
-import {
-  GetAdvisoryResponseSchema,
-  GetPostureResponseSchema,
-  GetSourcesResponseSchema,
-  ListDependenciesResponseSchema,
-  ListFindingsResponseSchema,
-  SearchAdvisoriesResponseSchema,
-  type GetAdvisoryResponse,
-  type GetPostureResponse,
-  type GetSourcesResponse,
-  type ListDependenciesResponse,
-  type ListFindingsResponse,
-  type SearchAdvisoriesResponse,
-} from "./gen/ahto/security/v1/security_pb.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
 import { isCommitId } from "./code-route.ts";
 import type { Change, FileStat } from "./workbench-data.ts";
@@ -48,7 +34,6 @@ import {
   type GetActivityResponse,
   StreamActivityResponseSchema,
   GetUpkeepResponseSchema,
-  ListAuthorsResponseSchema,
   ListFileStatsResponseSchema,
   type ListFileStatsResponse,
   StreamFileStatsResponseSchema,
@@ -59,7 +44,6 @@ import {
   SearchResponseSchema,
   type SearchResponse,
   type GetUpkeepResponse,
-  type ListAuthorsResponse,
   type RunQueryResponse,
   type ActivityBucket,
   type FindFilesResponse,
@@ -98,7 +82,7 @@ export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/sou
 export { SearchKind };
 export type { BlameCommit, BlameHunk } from "./gen/ahto/source/v1/source_pb.ts";
 export type { GetBlameResponse, GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
-export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
+export type { GetUpkeepResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 export type { Review, ReviewComment, ReviewMessage, Reviewer } from "./gen/ahto/source/v1/source_pb.ts";
 
@@ -120,31 +104,35 @@ const refs = new Map<string, Promise<ResolveResponse>>();
 /** The repositories, shared by the sidebar, Home and the code pages; see `forgetRefs`. */
 let repositories: Promise<Repository[]> | null = null;
 
-/** One read per key in `cache`, shared by every caller. A read that fails, or whose answer `keep` refuses (one
- *  that failed in part), is dropped once it settles so the next caller reads again; it drops only its own entry,
- *  never a newer one made after the cache was cleared. With `max`, the oldest entry makes room for a new one. */
-export function sharedRead<T>(
-  cache: Map<string, Promise<T>>,
-  key: string,
-  load: () => Promise<T>,
-  { keep, max }: { keep?: (v: T) => boolean; max?: number } = {},
-): Promise<T> {
-  const had = cache.get(key);
-  if (had) return had;
-  if (max && cache.size >= max) cache.delete(cache.keys().next().value as string);
-  const p = load();
-  const drop = () => {
-    if (cache.get(key) === p) cache.delete(key);
-  };
-  p.then((v) => (keep && !keep(v) ? drop() : undefined), drop);
-  cache.set(key, p);
-  return p;
-}
+export { sharedRead };
 
-const once = <T,>(key: string, load: () => Promise<T>): Promise<T> => sharedRead(kept as Map<string, Promise<T>>, key, load);
+/** The most answers `kept` holds (study 0073, PR 6): past it the oldest makes room, and a page that asks for an
+ *  evicted answer reads it again. A long session otherwise keeps every file text and tree it ever opened. */
+export const KEPT_MAX = 1000;
+const once = <T,>(key: string, load: () => Promise<T>): Promise<T> =>
+  sharedRead(kept as Map<string, Promise<T>>, key, load, { max: KEPT_MAX });
 
 const immutable = <D extends DescMessage>(schema: D, path: string): Promise<MessageShape<D>> =>
   once(path, async () => parse(schema, await call<JsonValue>(path)));
+
+/** An answer kept as the gateway sent it, read from the JSON with no schema copy (study 0073, PR 7). For a long list
+ *  that the page only reads to build its own rows (ListAuthors: up to 7 MB for the Linux kernel): `parse` walks the
+ *  whole tree again and allocates a message per row, about four times what `JSON.parse` cost. The reader of such an
+ *  answer takes the protobuf JSON as it is: int64 as a string, a timestamp as RFC 3339 (`jsonTimestampMs`), an unset
+ *  field absent or at its default. */
+const plain = <T,>(path: string): Promise<T> => once(path, () => call<T>(path));
+
+/** ListAuthors' answer as the gateway sends it; see `plain`. */
+export type AuthorsAnswer = { authors?: OwnerJson[]; total?: string | number };
+/** An Owner (source.proto) in protobuf JSON, the fields `peopleFrom` reads. */
+export type OwnerJson = {
+  name?: string;
+  email?: string;
+  commits?: string | number;
+  firstTime?: string;
+  lastTime?: string;
+  profile?: { forge?: string; login?: string; url?: string; bot?: boolean };
+};
 
 /** How many answers are kept; for tests and the developer's curiosity. */
 export const keptCount = () => kept.size + refs.size + (repositories ? 1 : 0);
@@ -431,16 +419,17 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
 }
 
 /** Everyone whose commits change `path` along the history of `commit`, the most commits first; with `since`
- *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out. */
-export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number): Promise<ListAuthorsResponse> =>
-  immutable(
-    ListAuthorsResponseSchema,
+ *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out.
+ *  With `limit` only that many come back, and `total` still counts them all (0 or none: every author). */
+export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number, limit?: number): Promise<AuthorsAnswer> =>
+  plain<AuthorsAnswer>(
     address("authors", {
       repo,
       commit,
       path,
       since: since === undefined ? undefined : new Date(since).toISOString(),
       until: until === undefined ? undefined : new Date(until).toISOString(),
+      limit: limit || undefined,
     }),
   );
 
@@ -602,6 +591,9 @@ async function historyStream(
   if (got) onRead?.(got.commits.length);
   return got;
 }
+
+/** A protobuf timestamp in epoch ms, undefined when unset. */
+export const ms = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : undefined);
 
 /** When a history row landed on the line the history follows (its commit time), in ms: a history is in this order,
  *  newest first, while the author time can be months older (a reviewed change that waited). The author time on a
@@ -911,129 +903,3 @@ export async function listSyncJobs(repo = "", signal?: AbortSignal): Promise<Syn
  *  changed jobs and the removed ids as they happen. It never ends by itself (`keepOpen` it). */
 export const connectSyncJobs = (repo: string): WatchConnect<WatchSyncJobsResponse> =>
   connectWatch({ rpc: "source_watch_sync_jobs", path: address("sync-jobs/watch", { repo }), body: { repo } }, WatchSyncJobsResponseSchema);
-
-// ahto's SecurityService (proto/ahto/security/v1, RFC 0009): the advisory feeds kept in the lake (OSV, CISA KEV,
-// EPSS) and the search over them. Never kept: every sync moves them. Read-only; the page never syncs.
-export type { Advisory, Facet, GetAdvisoryResponse, GetSourcesResponse, SearchAdvisoriesResponse, Source as AdvisorySource } from "./gen/ahto/security/v1/security_pb.ts";
-
-/** A SearchAdvisories question; empty fields are left out. `severityMin` and `order` are the enum names'
- *  tails ("high", "epss"). */
-export type AdvisoryQuery = {
-  query?: string;
-  ecosystem?: string;
-  package?: string;
-  severityMin?: string;
-  kevOnly?: boolean;
-  epssMin?: number;
-  order?: string;
-  pageSize?: number;
-  pageToken?: string;
-};
-
-export const getSources = async (signal?: AbortSignal): Promise<GetSourcesResponse> =>
-  parse(GetSourcesResponseSchema, await call<JsonValue>(address("sources", {}, "security"), { signal }));
-
-export const advisoriesAddress = (q: AdvisoryQuery) =>
-  address(
-    "advisories",
-    {
-      query: q.query?.trim(),
-      ecosystem: q.ecosystem,
-      package: q.package,
-      severity_min: q.severityMin ? `SEVERITY_${q.severityMin.toUpperCase()}` : undefined,
-      kev_only: q.kevOnly ? "true" : undefined,
-      epss_min: q.epssMin ? q.epssMin : undefined,
-      order: q.order ? `ORDER_${q.order.toUpperCase()}` : undefined,
-      page_size: q.pageSize,
-      page_token: q.pageToken,
-    },
-    "security",
-  );
-
-export const searchAdvisories = async (q: AdvisoryQuery, signal?: AbortSignal): Promise<SearchAdvisoriesResponse> =>
-  parse(SearchAdvisoriesResponseSchema, await call<JsonValue>(advisoriesAddress(q), { signal }));
-
-export const getAdvisory = async (id: string, signal?: AbortSignal): Promise<GetAdvisoryResponse> =>
-  parse(GetAdvisoryResponseSchema, await call<JsonValue>(`/v1/security/advisories/${encodeURIComponent(id)}`, { signal }));
-
-// A repository's own security (chunk 50): its grade, the findings (a flaw in a package version its manifests
-// pin) and the dependencies, all read by ahto at one commit; an empty commit is the default branch head.
-export type { Dependency, Exposure, Finding, GetPostureResponse, ListDependenciesResponse, ListFindingsResponse, Manifest } from "./gen/ahto/security/v1/security_pb.ts";
-
-/** The repository and commit a posture question is about. */
-export type RepoAt = { repo: string; commit?: string };
-
-export const postureAddress = (q: RepoAt) => address("posture", { repo: q.repo, commit: q.commit }, "security");
-
-export const getPosture = async (q: RepoAt, signal?: AbortSignal): Promise<GetPostureResponse> =>
-  parse(GetPostureResponseSchema, await call<JsonValue>(postureAddress(q), { signal }));
-
-/** A ListFindings question; empty fields are left out; `severityMin` and `order` are the enum names' tails. */
-export type FindingQuery = RepoAt & {
-  severityMin?: string;
-  kevOnly?: boolean;
-  fixableOnly?: boolean;
-  directOnly?: boolean;
-  /** List the findings the server set aside (in tests, examples, generator folders) instead of the product's. */
-  aside?: boolean;
-  ecosystem?: string;
-  query?: string;
-  /** Finding kinds to keep (vulnerable_dependency, secret, …); none keeps every kind. */
-  kinds?: readonly string[];
-  order?: string;
-  pageSize?: number;
-  pageToken?: string;
-};
-
-export const findingsAddress = (q: FindingQuery) =>
-  address(
-    "findings",
-    {
-      repo: q.repo,
-      commit: q.commit,
-      severity_min: q.severityMin ? `SEVERITY_${q.severityMin.toUpperCase()}` : undefined,
-      kev_only: q.kevOnly ? "true" : undefined,
-      fixable_only: q.fixableOnly ? "true" : undefined,
-      direct_only: q.directOnly ? "true" : undefined,
-      aside: q.aside ? "true" : undefined,
-      ecosystem: q.ecosystem,
-      query: q.query?.trim(),
-      kinds: q.kinds?.length ? [...q.kinds] : undefined,
-      order: q.order ? `FINDING_ORDER_${q.order.toUpperCase()}` : undefined,
-      page_size: q.pageSize,
-      page_token: q.pageToken,
-    },
-    "security",
-  );
-
-export const listFindings = async (q: FindingQuery, signal?: AbortSignal): Promise<ListFindingsResponse> =>
-  parse(ListFindingsResponseSchema, await call<JsonValue>(findingsAddress(q), { signal }));
-
-/** A ListDependencies question; empty fields are left out. */
-export type DependencyQuery = RepoAt & {
-  ecosystem?: string;
-  query?: string;
-  directOnly?: boolean;
-  vulnerableOnly?: boolean;
-  pageSize?: number;
-  pageToken?: string;
-};
-
-export const dependenciesAddress = (q: DependencyQuery) =>
-  address(
-    "dependencies",
-    {
-      repo: q.repo,
-      commit: q.commit,
-      ecosystem: q.ecosystem,
-      query: q.query?.trim(),
-      direct_only: q.directOnly ? "true" : undefined,
-      vulnerable_only: q.vulnerableOnly ? "true" : undefined,
-      page_size: q.pageSize,
-      page_token: q.pageToken,
-    },
-    "security",
-  );
-
-export const listDependencies = async (q: DependencyQuery, signal?: AbortSignal): Promise<ListDependenciesResponse> =>
-  parse(ListDependenciesResponseSchema, await call<JsonValue>(dependenciesAddress(q), { signal }));

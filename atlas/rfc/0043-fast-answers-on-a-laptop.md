@@ -293,6 +293,9 @@ tens of thousands of them.
     took. `ahto serve` on a port waits for it before it listens, capped by `--warm-wait`
     (`AHTO_WARM_WAIT`, default 2m; 0 listens at once). `--stdio` does not wait. Security
     scans and the code and search indexes keep warming after the port opens.
+  - Changed 2026-12-09 (#1422, ADR 0060 update): `--warm-wait` now defaults to 0. The port opens
+    at once, `/readyz` is 503 until the heads are in, and a repository still loading answers
+    Unavailable with Retry-After.
   - Considered: waiting for the whole warm-up. Measured first (one run): the port stayed
     closed 23.4 s, then the five calls below took 3,195 / 433 / 344 / 729 / 3,010 ms, so the
     last answer came 31 s after start.
@@ -475,3 +478,26 @@ ready 3.6-4.0 s against main's 3.2-6.0 s; peak RSS 2,618-2,706 MB against 2,670-
 code index build of loki 1,523 ms against 2,238 ms, consul 466 against 545 ms, cli 154 against
 199 ms. The code index output is byte-identical to main's on five repositories.
 
+
+## Flaky spill-cap test (#1444, 2026-12-10)
+
+Asked: `TestSearchIndexUnderTinySpillCapSurfacesTheError` (added by #1413) sometimes got a
+DuckDB out-of-memory error instead of the one naming `max_temp_directory_size`. Seen in CI on
+#1441 (run 48524345673, check and check-full) and once in a grouped Mac run; it passed alone.
+
+Found: the test built its server with `serveSettings`, which calls `Start`. `Start` opens the
+engine and runs the warm-ups (graph, chain, head_reach, rust, security, search index) in the
+background, on the same engine with `query_memory` 4MB. Setting `warming` to false after `Start`
+does not stop warm-ups already begun. When a warm-up held memory at the same time as the
+timed build, the 4MB limit was reached by the warm-up's allocation and the error was a memory
+error, not the spill cap. A tight memory limit is needed (a build only spills when memory is
+short), so a larger limit would remove what the test proves.
+
+Decided: the test builds its server with `New` and no `Start`; `acquire` opens the lake on
+demand and nothing else runs on the engine. The assertion is unchanged: the build returns no
+index and an error naming `max_temp_directory_size`. The same build under the default limits
+still succeeds. No product change: a memory error under warm-up load is the engine doing what
+the limit says.
+
+Built: `src/source/searchindex_test.go` only. Run 20 times on the Mac and once with the
+package's tests.

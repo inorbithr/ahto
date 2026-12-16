@@ -2,9 +2,9 @@
 # check and release it. https://mise.jdx.dev
 #
 #   mise install     install the tools below (versions and checksums come from mise.lock),
-#                    then build dist/ahto and install it as ~/.local/bin/ahto (the
-#                    postinstall hook; AHTO_BIN_DIR picks another directory; skipped
-#                    when CI is set)
+#                    then build dist/ahto in this clone (the postinstall hook; skipped when
+#                    CI is set). It installs nothing on PATH: `mise run install:global` does,
+#                    and never over a release or a package-managed ahto without --force
 #   mise tasks       list the tasks
 #   mise run check   everything a change must pass before it is merged
 #
@@ -16,13 +16,14 @@ min_version = "2026.9.0"
 lockfile = true
 
 # `mise install` is all a fresh clone needs: after the tools it builds dist/ahto, the one
-# binary, and installs it as ~/.local/bin/ahto (scripts/install.sh, atlas/adr/0008).
+# binary, and stops there (scripts/install.sh, atlas/adr/0008). Putting a build on PATH is
+# `mise run install:global`; a clone must not replace the ahto a person runs (#1642).
 # CI and the CI image set CI and build through their checks.
 [hooks]
 postinstall = "[ -n \"${CI:-}\" ] || scripts/install.sh"
 
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2.15.0"
 gitleaks = "8.30.1"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
@@ -67,12 +68,16 @@ if go version -m "$out/ahto-light" | grep -i duckdb; then
 	echo "the ahto_light binary embeds a DuckDB module (see above)" >&2
 	exit 1
 fi
+if CGO_ENABLED=0 go list -deps -tags ahto_light ./entrypoint | grep 'inorbithr/ahto/cli$'; then
+	echo "the ahto_light build links package cli, which declares the upgrade capability the light build lacks" >&2
+	exit 1
+fi
 echo "ahto_light: static build ok, no duckdb module"
 """
 
 [tasks."install:global"]
-description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); mise install does this too"
-run = "scripts/install.sh"
+description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR only picks another directory); leaves a release or package-managed ahto alone unless --force"
+run = "scripts/install.sh --global"
 
 [tasks.run]
 description = "Run ahto from source: mise run run -- --env staging config"
@@ -162,19 +167,24 @@ run = "scripts/grammars.sh"
 # ---- protos ----
 
 [tasks.proto]
-description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc)"
+description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc) and sdk/ts/client/keyed.gen.ts (the writes that take an idempotency key)"
 dir = "proto"
 run = [
   "buf generate",
   "buf build --path ahto -o ../sdk/go/descriptor.binpb",
   # The API explorer's page for crawlers lists every method (atlas/rfc/0026); its file is rewritten from the new descriptors.
-  "cd .. && go test ./src/protocol -run 'TestAPICatalog|TestGrantsDoc' -update -count=1",
+  "cd .. && go test ./src/protocol -run 'TestAPICatalog|TestGrantsDoc|TestKeyedTable' -update -count=1",
 ]
 
 [tasks."proto:sdk"]
 description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry)"
 dir = "proto"
 run = "buf generate --template buf.gen.sdk.yaml"
+
+[tasks."sdk:ts:test"]
+description = "Type-check sdk/ts and run the TypeScript client's idempotency tests (retry, key, keeps_request_record, RetryInfo) against an in-memory gateway stub"
+dir = "sdk/ts"
+run = "pnpm install --frozen-lockfile && pnpm typecheck && pnpm test"
 
 [tasks."proto:lint"]
 description = "buf lint on proto/"
@@ -203,7 +213,7 @@ if ! diff -r ui/app/src/gen "$out/src/gen"; then echo "ui/app/src/gen is stale; 
 
 [tasks.test]
 description = "All tests with the race detector. Results are cached by Go, so a package whose code and test files did not change is not run again (`ahto check mtime` keeps that true on a fresh clone). One test: mise run test -- -run TestName"
-run = "go test -race ./..."
+run = "go test -race -timeout 20m ./..."
 
 [tasks."test:slowest"]
 description = "The slowest tests of one package, top-level and subtests ranked by Elapsed from `go test -json`, with the package wall time and the load average. mise run test:slowest -- ./src/source (N=10 for the top 10, OUT=file keeps the JSON, RANK_ONLY=file ranks a saved run)"
@@ -211,7 +221,7 @@ run = "scripts/test-slowest.sh"
 
 [tasks."test:fresh"]
 description = "All tests, race detector, random order, nothing taken from the test cache"
-run = "go test -race -count=1 -shuffle=on ./..."
+run = "go test -race -timeout 20m -count=1 -shuffle=on ./..."
 
 [tasks."test:plain"]
 description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
@@ -219,8 +229,8 @@ description = "The tests whose answers depend on the duckdb_arrow tag, without i
 # checkArrowEncodings; the rest of it gives the same answer with or without the tag and
 # already runs under `test`. A new src/source test that depends on the tag goes in this list.
 run = [
-  "go test -race -tags= ./src/adapters/...",
-  "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
+  "go test -race -timeout 20m -tags= ./src/adapters/...",
+  "go test -race -timeout 20m -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
 
 [tasks."test:caps"]
@@ -231,17 +241,24 @@ run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemor
 description = "TestLeaseFailoverDefaults once, with every skip of its runs printed with the measured gap; fails when more than one run skips (scripts/lease-skips.sh, ADR 0070)"
 run = "scripts/lease-skips.sh"
 
+[tasks."test:threshold"]
+description = "The RFC 0050 phase 1 spike, src/p2p/threshold, behind the build tag threshold_spike (off in every other build): vet, then the tests with the race detector. About 6 minutes in CI"
+run = [
+  "go vet -tags=threshold_spike ./src/p2p/threshold/...",
+  "go test -race -timeout 20m -tags=threshold_spike ./src/p2p/threshold/...",
+]
+
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
   "go vet -tags=duckdb_arrow,noir ./src/parse/...",
-  "go test -race -tags=duckdb_arrow,noir ./src/parse/...",
+  "go test -race -timeout 20m -tags=duckdb_arrow,noir ./src/parse/...",
 ]
 
 [tasks."test:cover"]
 description = "All tests with coverage; writes coverage.out and prints the total"
 run = [
-  "go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
+  "go test -race -timeout 20m -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
   "go tool cover -func=coverage.out | tail -n 1",
 ]
 
@@ -351,7 +368,7 @@ run = "scripts/deploy-check.sh ansible-docker"
 [tasks.actionlint]
 description = "Run the pinned jactionlint (the maintained actionlint fork) over .github/workflows: correctness findings fail"
 tools = { "github:jdx/jactionlint" = "2.7.0" }
-run = "scripts/actionlint.sh"
+run = ["scripts/actionlint-test.sh", "scripts/actionlint.sh"]
 
 # Two parallel builds and an exec loop on dist/: no "text file busy" (ETXTBSY, CI 2026-12-07).
 # Run by the build:race:test entry of ci/checks.json.
@@ -359,18 +376,37 @@ run = "scripts/actionlint.sh"
 description = "Prove scripts/build.sh renames its output into place: two parallel builds and an exec loop never hit text file busy"
 run = "scripts/build-race-test.sh"
 
-# Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
+# Proves scripts/apt-probe.sh (#602, and its --compare of two names, RFC 0055), the URL checks and the host input of
+# scripts/public-safety.sh against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
 [tasks."apt:probe:test"]
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves scripts/health-probe.sh (#1418), the alert rules over /healthz?verbose, against a fake
+# gateway on loopback (python3, curl, jq). Run by the health:probe:test entry of ci/checks.json.
+[tasks."health:probe:test"]
+description = "Prove the health probe: each alert rule of #1418 against a fake gateway"
+run = "scripts/health-probe-test.sh"
+
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
 [tasks."dev:limits:test"]
 description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
 run = "scripts/dev-limits-test.sh"
+
+[tasks."install:test"]
+description = "Prove scripts/install.sh: the hook installs nothing (AHTO_BIN_DIR alone neither), leaves a release or a package-managed ahto alone, replaces an earlier dev build, and --force replaces a release"
+run = "scripts/install-test.sh"
+
+[tasks."scratch:run:test"]
+description = "Prove scripts/scratch-run.sh with small limits: disk, memory and time caps, the free-disk floor, a signal, processes that leave the group, delete safety and refusals, --keep, the summary line"
+run = "scripts/scratch-run-test.sh"
+
+[tasks."sandbox:live-check:test"]
+description = "Prove the sandbox workflow's live-test check: each live host test must pass, a skipped or missing one fails"
+run = "scripts/sandbox-live-check-test.sh"
 
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
@@ -380,8 +416,8 @@ run = "scripts/wait-ready-test.sh"
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.
 [tasks."release:test"]
-description = "Prove the release scripts: verify-sums.sh, gate.sh, winget.sh, release-sums.sh, tap.sh and release-notes.sh"
-run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh", "scripts/release-notes-test.sh"]
+description = "Prove the release scripts: verify-sums.sh, verify-statement.sh, gate.sh, winget.sh, release-sums.sh, tap.sh and release-notes.sh"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh", "scripts/release-notes-test.sh", "scripts/verify-statement-test.sh"]
 
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is
@@ -481,7 +517,7 @@ run = 'if [ -n "${CI:-}" ] || [ -n "${MISE_JOBS:-}" ]; then exec mise run check:
 
 [tasks."check:all"]
 description = "The tasks of `check`, started at once with mise's jobs setting (use `check`, which caps the jobs off CI)"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "test:threshold", "vuln", "docs:public", "merge-markers", "ui:ci", "sdk:ts:test", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, the light build guard, then the build"

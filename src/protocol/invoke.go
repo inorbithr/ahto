@@ -7,11 +7,13 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -19,7 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/protocol/record"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -39,12 +41,18 @@ type Stream struct {
 	items   int
 	done    bool
 	err     error
+	ownErr  bool // err came from the recheck, not from the backend's answer
+	unsent  bool // the call failed before anything reached the backend
 	once    sync.Once
 	req     proto.Message         // what Authorize let through, for Options.Recheck
 	revoked atomic.Pointer[error] // why the recheck ended an open stream
 	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
 	replay  proto.Message         // the kept answer of a keyed write sent again
+	holdKey string                // whose open-stream slot this call holds, "" for none
 }
+
+// noCancel is the cancel of a unary call that has no context of its own yet.
+func noCancel() {}
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
 // The caller reads the answers with Recv and must call Close. A unary call is bounded by
@@ -59,34 +67,33 @@ type Stream struct {
 // or a DNS-rebinding attacker can neither set nor read. A call with no Caller is the
 // program's own (a self-call) and passes. The comparison is constant time.
 //
-// A gateway that is open to the network (protocol.allow_remote with a bind that is not
-// loopback) mints no write token. With sign-in off it refuses a write unless the caller
-// is on this machine (Caller.Loopback) or its socket peer is in protocol.trusted_proxies
-// (atlas/adr/0071). A configured write token still decides alone, as before.
-func (g *Gateway) allowWrite(c *Caller) error {
+// A gateway that accepts remote callers (protocol.allow_remote) with sign-in off needs the
+// configured protocol.write_token on every write, whatever its listen address and whoever
+// its socket peer is (atlas/adr/0071). A loopback listen address does not make its callers
+// local: a proxy on the same machine forwards every caller from a loopback socket. Neither
+// a loopback peer nor a peer in protocol.trusted_proxies opens a write: the gateway cannot
+// see whether a proxy authenticated the caller. With no write token such a gateway refuses
+// every write (New refuses to start it while a write rpc is listed). On such a gateway a
+// read-only rpc that runs code the caller sends (RunsCallerCode) passes this gate too; it is
+// not in openWrites, so a gateway without a token still starts and refuses it per call.
+//
+// A write token that was sent and is not the gateway's is refused as write_token_invalid
+// and counts against the client's wrong-token limit (Limits.WrongToken); none sent keeps
+// remote_write or write_token_required.
+func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) error {
 	if g.opts.Authorize != nil || c == nil {
 		return nil
 	}
-	if g.writeToken == "" {
-		if g.remoteBind() && !c.Loopback && !c.Trusted {
-			return errRemoteWrite
-		}
-		return nil
+	if g.writeToken != "" && c.WriteToken != "" {
+		return g.checkWriteToken(ctx, surface, c.WriteToken)
 	}
-	if g.writeTokenOK(c.WriteToken) {
+	switch {
+	case g.settings.AllowRemote:
+		return errRemoteWrite
+	case g.writeToken == "":
 		return nil
 	}
 	return errWriteToken
-}
-
-// remoteBind reports whether the gateway is open to the network: allow_remote, and a
-// listen address that is not loopback (an empty host listens on every address).
-func (g *Gateway) remoteBind() bool {
-	if !g.settings.AllowRemote {
-		return false
-	}
-	host, _, err := net.SplitHostPort(g.settings.Listen)
-	return err != nil || !loopback.Host(host)
 }
 
 // trustedPeer reports whether the socket address addr is in protocol.trusted_proxies.
@@ -111,13 +118,51 @@ func (g *Gateway) trustedPeer(addr string) bool {
 	return false
 }
 
-// errRemoteWrite is the refusal of a write on a gateway open to the network with sign-in
-// off, from a caller that is not on this machine and carries no write token.
-var errRemoteWrite = status.Error(codes.PermissionDenied, "this gateway is open to the network and sign-in is off, so it refuses writes from other machines. Fix one of: turn sign-in on, set protocol.write_token and send it in the Ahto-Write header, or make the call from the machine that runs the gateway (a proxy on that machine can be named in protocol.trusted_proxies)")
+// errRemoteWrite is the refusal of a write on a gateway that accepts remote callers with
+// sign-in off, from a caller without the gateway's write token.
+var errRemoteWrite = ReasonStatus(codes.PermissionDenied, ReasonRemoteWrite, "this gateway is open to the network (protocol.allow_remote) and sign-in is off, so every write needs the gateway's write token. Fix one of: turn sign-in on, or set protocol.write_token and send it in the Ahto-Write header", nil)
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.
-var errWriteToken = status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"")
+var errWriteToken = ReasonStatus(codes.PermissionDenied, ReasonWriteToken, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"", nil)
+
+// errWriteTokenInvalid is the refusal of a write that sent a token that is not the
+// gateway's. It says nothing of the token.
+var errWriteTokenInvalid = ReasonStatus(codes.PermissionDenied, ReasonWriteTokenInvalid, "the write token sent is not this gateway's: check the Ahto-Write header (on /ws, the auth frame). `ahto write-token` prints the right one on the machine that runs the gateway", nil)
+
+// WritesNeedToken reports whether every write needs the write token: the gateway accepts
+// remote callers (protocol.allow_remote), sign-in is off and a write token is set. It is the
+// condition allowWrite enforces, and GetInfo.writes_need_token says it to the page.
+func (g *Gateway) WritesNeedToken() bool {
+	return g.opts.Authorize == nil && g.settings.AllowRemote && g.writeToken != ""
+}
+
+// KeepsRecord reports whether the request record is stored on disk (record.Stored), so a key
+// survives a restart. GetInfo.keeps_request_record says it to a client, which sends a keyed
+// write again after a lost connection only when it is true.
+func (g *Gateway) KeepsRecord() bool {
+	_, stored := g.opts.Records.(record.Stored)
+	return stored
+}
+
+// checkWriteToken checks a token that was sent. The constant-time compare runs first: a
+// correct token always passes, takes nothing from the wrong-token limit and is not delayed,
+// so clients behind one address cannot lock each other (or an operator) out. Only a wrong
+// token takes from the client's budget (Limits.WrongToken); when it is empty the answer is
+// ResourceExhausted with when to retry, else write_token_invalid. A request from this
+// machine that names no client is not limited (clientOf).
+func (g *Gateway) checkWriteToken(ctx context.Context, surface, tok string) error {
+	if g.writeTokenOK(tok) {
+		return nil
+	}
+	if v := visitOf(ctx); v != nil && v.client != "" {
+		if wait := g.wrongTokens.take(v.client, time.Now()); wait > 0 {
+			v.setHeader(surface, "Retry-After", strconv.Itoa(retryAfter(wait)))
+			return tooMany("wrong write tokens", wait)
+		}
+	}
+	return errWriteTokenInvalid
+}
 
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
@@ -138,8 +183,8 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
 	}
-	if !ChangesNothing(rpc, req, g.opts.Builtin) {
-		if err := g.allowWrite(CallerOf(ctx)); err != nil {
+	if !ChangesNothing(rpc, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rpc)) {
+		if err := g.allowWrite(ctx, surface, CallerOf(ctx)); err != nil {
 			return nil, err
 		}
 	}
@@ -147,7 +192,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if rpc.Streaming() {
 		ctx, s.cancel = context.WithCancel(ctx)
 	} else {
-		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
+		s.cancel = noCancel // the call's limit is derived once, after the claim
 	}
 	var err error
 	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil && s.caller != nil {
@@ -159,11 +204,43 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person, surface)
 	}
+	if err == nil && rpc.Streaming() && LongLived(rpc) {
+		// A stream that stays open (a watch of a run) polls its source for as long as it
+		// lasts, so one person holds a few at most. A stream that ends by itself is bounded
+		// by the call limiter and does not count.
+		key := s.person
+		if key == "" && v != nil {
+			key = v.client
+		}
+		if key != "" {
+			if !g.streams.acquire(key, g.settings.Limits.Streams) {
+				err = errTooManyStreams(g.settings.Limits.Streams)
+			} else {
+				s.holdKey = key
+			}
+		}
+	}
 	if err == nil {
-		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)
+		// The claim, and the Outcome call of a stale row, have a bound of their own
+		// (claimLimit), apart from the call's limit: a stuck record store ends the call and
+		// never holds a goroutine, and a slow one does not spend the call's time.
+		cctx, stop := ctx, context.CancelFunc(nil)
+		if v != nil && v.key != "" {
+			cctx, stop = context.WithTimeout(ctx, g.claimLimit)
+		}
+		s.claim, s.replay, err = g.claim(cctx, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
+		if stop != nil {
+			stop()
+		}
 		if s.replay != nil {
 			return s, nil
 		}
+	}
+	if err == nil && !rpc.Streaming() {
+		// The call's limit starts here, after the record of the key is written: a slow
+		// store spends the caller's time, never the backend's, and a call that never ran
+		// does not end as a deadline.
+		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
 	}
 	if err == nil && b.unary != nil && !rpc.Streaming() {
 		// A local service answers in this goroutine (atlas/rfc/0043, D4). Its error is
@@ -177,12 +254,14 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	var call grpc.ClientStream
 	if err == nil {
 		call, err = b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
+		s.unsent = err != nil
 	}
 	if err == nil {
 		// io.EOF from SendMsg means the call already ended: Recv has the reason.
 		if err = call.SendMsg(req); errors.Is(err, io.EOF) {
 			err = nil
 		}
+		s.unsent = err != nil
 	}
 	if err == nil {
 		err = call.CloseSend()
@@ -263,9 +342,10 @@ func (s *Stream) Recv() (proto.Message, error) {
 	err := s.call.RecvMsg(out)
 	if r := s.revoked.Load(); r != nil {
 		err = *r // the recheck ended the stream: that is its status, not the cancel's
+		s.ownErr = true
 	} else if err == nil && s.req != nil {
 		if rerr := s.recheck(); rerr != nil {
-			err = rerr
+			err, s.ownErr = rerr, true
 		}
 	}
 	if err == nil {
@@ -320,12 +400,45 @@ func callEvent(l zerolog.Logger, code codes.Code) *zerolog.Event {
 	return l.Warn()
 }
 
+// refusedBeforeEffect says whether err proves the backend changed nothing, so the key of a
+// keyed write may be used again: the codes a service answers before it acts, and any answer
+// that carries a RetryInfo (the backend's "ask again"). A deadline, a cancel, Unavailable,
+// Internal, Unknown, a call that was never read to the end (nil) and any other code leave
+// the outcome unknown (atlas/rfc/0049, A2).
+func refusedBeforeEffect(err error) bool {
+	if err == nil {
+		return false
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	switch st.Code() {
+	case codes.InvalidArgument, codes.NotFound, codes.PermissionDenied, codes.FailedPrecondition,
+		codes.Unauthenticated, codes.ResourceExhausted:
+		return true
+	}
+	for _, d := range st.Details() {
+		if _, ok := d.(*errdetails.RetryInfo); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // Close ends the call and writes its log line: what was called and how it went, never
 // the arguments or the answers.
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
-		s.claim.drop()
+		if !s.unsent && (s.ownErr || !refusedBeforeEffect(s.err)) { // unsent: nothing reached the backend, so the key is free
+			s.claim.lose() // the backend may have applied the write: the key stays used
+		} else {
+			s.claim.drop()
+		}
+		if s.holdKey != "" {
+			s.gateway.streams.release(s.holdKey)
+		}
 		code := status.Code(s.err)
 		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).

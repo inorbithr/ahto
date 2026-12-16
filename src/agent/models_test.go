@@ -49,11 +49,11 @@ func TestModelsLocalRefusal(t *testing.T) {
 	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "peer-a"})
-	_, _, err := srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", Model: "claude-opus-9-9"}, JobRun)
+	_, _, err := srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", Model: "claude-opus-9-9"}, JobRun, nil)
 	if code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "claude-opus-9-9") {
 		t.Fatalf("run: %v", err)
 	}
-	_, _, err = srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", Model: "sonnet"}, JobAsk)
+	_, _, err = srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", Model: "sonnet"}, JobAsk, nil)
 	if code(err) != codes.InvalidArgument {
 		t.Fatalf("alias: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestModelsLocalRefusal(t *testing.T) {
 	}
 	// No model named: the row records the default of the kind, never "".
 	for _, job := range []string{JobRun, JobAsk} {
-		_, _, _ = srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x"}, job)
+		_, _, _ = srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x"}, job, nil)
 	}
 	var got []string
 	rs, _ := st.List(ctx, runs.Filter{})
@@ -125,7 +125,7 @@ func TestDispatchModelRefused(t *testing.T) {
 	peer, peerSt := newPeer(t, peerSettings(), box)
 	caller, _ := newCaller(t, peer, 0)
 	_, _, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit,
-		Model: "claude-opus-9-9"}, JobRun)
+		Model: "claude-opus-9-9"}, JobRun, nil)
 	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "claude-opus-9-9") {
 		t.Fatalf("%v", err)
 	}
@@ -147,7 +147,7 @@ func TestDispatchRecordsPeerModel(t *testing.T) {
 	caller, callerSt := newCaller(t, peer, 0)
 	for _, tc := range []struct{ asked, want string }{{"", ClaudeSonnet}, {ClaudeHaiku, ClaudeHaiku}} {
 		ch, id, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit,
-			Model: tc.asked}, JobRun)
+			Model: tc.asked}, JobRun, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

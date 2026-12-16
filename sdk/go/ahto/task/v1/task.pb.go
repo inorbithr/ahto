@@ -264,6 +264,9 @@ type Task struct {
 	Labels []string `protobuf:"bytes,11,rep,name=labels,proto3" json:"labels,omitempty"`
 	// Who does it, in any form the team uses.
 	Assignee string `protobuf:"bytes,12,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	// What assignee names, read from it (RFC 0056): "agent" when it starts with agent: (such
+	// as agent:reviewer), else "person"; empty when there is no assignee. Not stored.
+	AssigneeKind string `protobuf:"bytes,23,opt,name=assignee_kind,json=assigneeKind,proto3" json:"assignee_kind,omitempty"`
 	// The repository it is about, as ListRepositories gives its id. Empty is none.
 	RepositoryId string `protobuf:"bytes,13,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
 	// What must be true for it to be done, one line each.
@@ -399,6 +402,13 @@ func (x *Task) GetLabels() []string {
 func (x *Task) GetAssignee() string {
 	if x != nil {
 		return x.Assignee
+	}
+	return ""
+}
+
+func (x *Task) GetAssigneeKind() string {
+	if x != nil {
+		return x.AssigneeKind
 	}
 	return ""
 }
@@ -4257,7 +4267,7 @@ var File_ahto_task_v1_task_proto protoreflect.FileDescriptor
 
 const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x94\x05\n" +
+	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb9\x05\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tparent_id\x18\x02 \x01(\tR\bparentId\x12\x12\n" +
@@ -4272,6 +4282,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	" \x01(\tR\x05dueOn\x12\x16\n" +
 	"\x06labels\x18\v \x03(\tR\x06labels\x12\x1a\n" +
 	"\bassignee\x18\f \x01(\tR\bassignee\x12#\n" +
+	"\rassignee_kind\x18\x17 \x01(\tR\fassigneeKind\x12#\n" +
 	"\rrepository_id\x18\r \x01(\tR\frepositoryId\x12\x1e\n" +
 	"\n" +
 	"acceptance\x18\x0e \x03(\tR\n" +
@@ -4577,7 +4588,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\fOP_KIND_LINK\x10\x05\x12\x12\n" +
 	"\x0eOP_KIND_UNLINK\x10\x06\x12\x13\n" +
 	"\x0fOP_KIND_COMMENT\x10\a\x12\x12\n" +
-	"\x0eOP_KIND_DELETE\x10\b2\xee\x12\n" +
+	"\x0eOP_KIND_DELETE\x10\b2\xf2\x12\n" +
 	"\vTaskService\x12f\n" +
 	"\tListTasks\x12\x1e.ahto.task.v1.ListTasksRequest\x1a\x1f.ahto.task.v1.ListTasksResponse\"\x18\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\v\x12\t/v1/tasks\x90\x02\x01\x12e\n" +
 	"\aGetTask\x12\x1c.ahto.task.v1.GetTaskRequest\x1a\x1d.ahto.task.v1.GetTaskResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/{id}\x90\x02\x01\x12e\n" +
@@ -4598,9 +4609,9 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\bListNext\x12\x1d.ahto.task.v1.ListNextRequest\x1a\x1e.ahto.task.v1.ListNextResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/next\x90\x02\x01\x12k\n" +
 	"\tPlanTasks\x12\x1e.ahto.task.v1.PlanTasksRequest\x1a\x1f.ahto.task.v1.PlanTasksResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/plan\x90\x02\x01\x12i\n" +
 	"\bGetChain\x12\x1d.ahto.task.v1.GetChainRequest\x1a\x1e.ahto.task.v1.GetChainResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/tasks/chain\x90\x02\x01\x12h\n" +
-	"\bListLate\x12\x1d.ahto.task.v1.ListLateRequest\x1a\x1e.ahto.task.v1.ListLateResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/late\x90\x02\x01\x12q\n" +
+	"\bListLate\x12\x1d.ahto.task.v1.ListLateRequest\x1a\x1e.ahto.task.v1.ListLateResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/late\x90\x02\x01\x12u\n" +
 	"\n" +
-	"WatchTasks\x12\x1f.ahto.task.v1.WatchTasksRequest\x1a .ahto.task.v1.WatchTasksResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/tasks/watch\x90\x02\x010\x01\x12}\n" +
+	"WatchTasks\x12\x1f.ahto.task.v1.WatchTasksRequest\x1a .ahto.task.v1.WatchTasksResponse\"\"\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/tasks/watch\x90\x02\x010\x01\x12}\n" +
 	"\n" +
 	"SyncIssues\x12\x1f.ahto.task.v1.SyncIssuesRequest\x1a .ahto.task.v1.SyncIssuesResponse\",\xc2\xf3\x18\x04\x10\x00\x18\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/tasks/sync-issues\x12\x8b\x01\n" +
 	"\x0fCreateTaskIssue\x12$.ahto.task.v1.CreateTaskIssueRequest\x1a%.ahto.task.v1.CreateTaskIssueResponse\"+\xc2\xf3\x18\x04\x10\x00\x18\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/tasks/{id}/issue\x12d\n" +

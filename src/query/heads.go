@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
@@ -332,7 +333,10 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	err := WarmEach(ctx, ids, func(id string) error { return e.headReach(ctx, []string{id}) })
+	err := WarmEach(ctx, ids, func(id string) error {
+		defer e.observe("head_reach", e.nameOf(id), time.Now())
+		return e.headReach(ctx, []string{id})
+	})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

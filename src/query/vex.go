@@ -219,5 +219,5 @@ func (v *VEXFile) Apply(findings []Finding) (warnings []string) {
 // Graded says whether the finding counts toward the grade: a dangerous call is listed but
 // not graded, nor one set aside (in tests or examples), and neither is a finding a valid record says is not affected or accepted.
 func (f *Finding) Graded() bool {
-	return f.Kind != KindDangerous && f.Aside == "" && (f.VEX == nil || f.VEX.Lapsed)
+	return IsGradedKind(f.Kind) && f.Aside == "" && (f.VEX == nil || f.VEX.Lapsed)
 }

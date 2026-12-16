@@ -85,6 +85,10 @@ type FixDispatch struct {
 	Clone     string       // a clean clone at Base: each grading works in a copy of it
 	Work      string       // where the copies go ("" the temp folder)
 	Git       git.Settings // how the patch is applied
+	// Local is a run in this machine's sandbox (LocalRunner, RunFixLocal) instead of a peer's:
+	// no ahto MCP and no lake reach the guest, which holds the base tree and nothing else, so
+	// there is no lake to check for the fix and the run asks for no MCP.
+	Local bool
 }
 
 // FixResult is one dispatched run, graded.
@@ -189,18 +193,20 @@ func CutLake(ctx context.Context, l *lake.Lake, ft FixTask) (string, error) {
 // grades it on a clean copy of d.Clone. It refuses first when the lake leaks the fix.
 func DispatchFix(ctx context.Context, d FixDispatch, ft FixTask, grade FixGrader) (FixResult, error) {
 	var res FixResult
-	if err := NoLeak(ctx, d.Mirror, ft.Fix); err != nil {
-		return res, err
-	}
-	if d.Lake == nil {
-		return res, errors.New("no lake to check for the fix commit")
-	}
-	if err := NoLeakLake(ctx, d.Lake, ft.Fix); err != nil {
-		return res, err
+	if !d.Local {
+		if err := NoLeak(ctx, d.Mirror, ft.Fix); err != nil {
+			return res, err
+		}
+		if d.Lake == nil {
+			return res, errors.New("no lake to check for the fix commit")
+		}
+		if err := NoLeakLake(ctx, d.Lake, ft.Fix); err != nil {
+			return res, err
+		}
 	}
 	stream, err := d.Client.Run(ctx, &agentv1.RunRequest{
 		Name: agent.Claude, Prompt: ft.Prompt, Model: d.Model, MaxTurns: int32(d.MaxTurns), //nolint:gosec // a small flag value
-		On: d.Peer, RepoUrl: ft.RepoURL, Commit: ft.Base, EditPaths: d.EditPaths, Mcp: true,
+		On: d.Peer, RepoUrl: ft.RepoURL, Commit: ft.Base, EditPaths: d.EditPaths, Mcp: !d.Local,
 	})
 	if err != nil {
 		return res, peerErr(d.Peer, err)

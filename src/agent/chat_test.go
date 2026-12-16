@@ -150,7 +150,7 @@ func TestChatToolLoop(t *testing.T) {
 	if res := r.Events[7].Tool; !res.IsError || !strings.Contains(res.Output, "no negative numbers") {
 		t.Errorf("failing tool %+v", res)
 	}
-	if r.Usage != (Usage{InputTokens: 30, OutputTokens: 9, CachedTokens: 2, Turns: 2}) {
+	if r.Usage != (Usage{InputTokens: 30, OutputTokens: 9, CachedTokens: 2, Turns: 2, Final: true}) {
 		t.Errorf("usage %+v", r.Usage)
 	}
 
@@ -336,7 +336,7 @@ func TestChatStreamShapes(t *testing.T) {
 	if err != nil || r.Text != "hello" {
 		t.Fatalf("run %q %v", r.Text, err)
 	}
-	if r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1}) {
+	if r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1, Final: true}) {
 		t.Errorf("usage %+v", r.Usage)
 	}
 	if got := kinds(r.Events); got != "delta,delta,usage,text,done" {
@@ -359,7 +359,7 @@ func TestChatStreamShapes(t *testing.T) {
 	}}
 	base = f.start(t)
 	r, err = Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, "")))
-	if err == nil || r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1}) {
+	if err == nil || r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1, Final: true}) {
 		t.Errorf("failed stream: usage %+v err %v", r.Usage, err)
 	}
 

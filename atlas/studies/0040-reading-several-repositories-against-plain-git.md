@@ -18,7 +18,7 @@ PRs 221 and 225 let one ahto read several lakes (RFC 0004, "Reading several lake
 
 - The speed script held exactly one repository; a second lake needs a second crawl and a settings file with `locations:`.
 - The bench task named one repository and one commit. Truth, clones and the prompt all assumed that.
-- Questions only make sense when the repositories share people. In the demo lake, golang/go and golang/example share 20 author emails; solgo and peerd share 2; the other pairs share 0 or 1. One shared person makes the question trivial, so the picker needs at least 2 and a clear top.
+- Questions only make sense when the repositories share people. In the demo lake, golang/go and golang/example share 20 author emails; solgo and ledgerd share 2; the other pairs share 0 or 1. One shared person makes the question trivial, so the picker needs at least 2 and a clear top.
 
 ## Findings
 
@@ -36,9 +36,9 @@ Bench: the `cross_repo` family, 4 embedded tasks. True answers, from plain git o
 | Task | Question | Answer |
 | --- | --- | --- |
 | cross_repo-go-example-02 | how many people wrote in both | 20 |
-| cross_repo-solgo-peerd-02 | how many people wrote in both | 2 |
+| cross_repo-solgo-ledgerd-02 | how many people wrote in both | 2 |
 | cross_repo-go-example-01 | who has most commits in both together | an author with 7535 commits in go and 2882 in example |
-| cross_repo-solgo-peerd-01 | the same | an author with 164 total commits; the next has 141 |
+| cross_repo-solgo-ledgerd-01 | the same | an author with 164 total commits; the next has 141 |
 
 A full run would be 60 runs, about $2.30 and 640 agent seconds (`EstimateRuns`).
 
@@ -64,8 +64,8 @@ Per question, recorded spend:
 | --- | --- | --- | --- | --- |
 | go-example-01 | 12 | 1.05 | 0.087 | 4/4, 4/4, 4/4 |
 | go-example-02 | 11 | 1.15 | 0.104 | 3/4, 1/3, 2/3 |
-| solgo-peerd-01 | 11 | 0.92 | 0.084 | 2/4, 4/4, 1/3 |
-| solgo-peerd-02 | 10 | 0.84 | 0.084 | 0/3, 2/3, 0/3 |
+| solgo-ledgerd-01 | 11 | 0.92 | 0.084 | 2/4, 4/4, 1/3 |
+| solgo-ledgerd-02 | 10 | 0.84 | 0.084 | 0/3, 2/3, 0/3 |
 
 Tokens per run:
 
@@ -94,7 +94,7 @@ Tokens per run:
 
 ### Do the linked clone folders work?
 
-Partly. Naming a link works: `cd go`, `git -C example` and `cd ../go-<commit>` all read the clone. A plain `ls` in the task folder came back empty every time it was run, so an agent that looks before it names sees nothing. Every wrong files-and-git answer was "unknown". In each of those runs the first loop over the repositories was refused, `ls` showed nothing, and the agent tried `git clone` and gave up. Most of that arm's misses on the solgo and peerd tasks come from the harness, not from git or the model.
+Partly. Naming a link works: `cd go`, `git -C example` and `cd ../go-<commit>` all read the clone. A plain `ls` in the task folder came back empty every time it was run, so an agent that looks before it names sees nothing. Every wrong files-and-git answer was "unknown". In each of those runs the first loop over the repositories was refused, `ls` showed nothing, and the agent tried `git clone` and gave up. Most of that arm's misses on the solgo and ledgerd tasks come from the harness, not from git or the model.
 
 ### The fixes before the rerun (2026-12-01)
 
@@ -126,8 +126,8 @@ Per question, 15 runs each:
 | --- | --- | --- | --- |
 | go-example-01 | 0.53 | 0.035 | 5/5, 5/5, 5/5 |
 | go-example-02 | 0.71 | 0.047 | 5/5, 3/5, 3/5 |
-| solgo-peerd-01 | 0.58 | 0.039 | 5/5, 2/5, 5/5 |
-| solgo-peerd-02 | 0.61 | 0.041 | 4/5, 2/5, 0/5 |
+| solgo-ledgerd-01 | 0.58 | 0.039 | 5/5, 2/5, 5/5 |
+| solgo-ledgerd-02 | 0.61 | 0.041 | 4/5, 2/5, 0/5 |
 
 Tokens per run:
 
@@ -141,7 +141,7 @@ What changed against the first run:
 
 - **Cost.** A run cost $0.040 instead of $0.094. The ahto-only arm fell from $0.115 to $0.034, and its fresh input from 19,000 to 3,950 tokens; the arm with files, git and ahto fell from $0.124 to $0.055. Calls per ahto run fell from about 9 to 5.2. The ahto-only arm is now about half its old estimate; the arm with files, git and ahto is still 1.7 times its estimate.
 - **The files-and-git arm was graded on the harness before.** With `ls` working and loops allowed it answered 19 of 20 (9 of 15 before). No Bash command was refused. Its remaining errors are its own: `head -n 0`, which macOS refuses (8 calls), two shell syntax errors, two paths outside the task folder and a commit asked for in the wrong repository.
-- **The ahto arms now miss the counting questions.** On "how many people appear in both" (go-example-02 and solgo-peerd-02) the ahto arms were right in 8 of 20 runs. The wrong answers were 2,999 or 3,019, the authors of either repository, and 4 or 6 on the smaller pair. The final queries counted distinct emails over both repositories' rows (a union) or over one repository, instead of the emails found in both (an intersection). Six queries failed with a parser error because they used `both` as a name. In the arm with files, git and ahto, 3 runs on solgo-peerd-01 answered a commit id instead of a person. These are answers, not harness faults: no tool call was refused, and no query hit a limit in the new first sentence.
+- **The ahto arms now miss the counting questions.** On "how many people appear in both" (go-example-02 and solgo-ledgerd-02) the ahto arms were right in 8 of 20 runs. The wrong answers were 2,999 or 3,019, the authors of either repository, and 4 or 6 on the smaller pair. The final queries counted distinct emails over both repositories' rows (a union) or over one repository, instead of the emails found in both (an intersection). Six queries failed with a parser error because they used `both` as a name. In the arm with files, git and ahto, 3 runs on solgo-ledgerd-01 answered a commit id instead of a person. These are answers, not harness faults: no tool call was refused, and no query hit a limit in the new first sentence.
 
 So the fixes removed the harness faults and cut cost by more than half. The right counts now say plain git is the better tool for these four questions with this prompt; ahto's arms lose on "in both", which one SQL `INTERSECT` or a `HAVING count(distinct repo_id) = 2` would answer.
 

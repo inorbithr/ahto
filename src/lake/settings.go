@@ -194,7 +194,7 @@ type Limits struct {
 	// the machine's memory, so the Go limit keeps a quarter and a quarter stays free.
 	StageMemory string `yaml:"stage_memory"`
 	// SpillMax is the most disk one DuckDB engine may spill to its temp directory
-	// (max_temp_directory_size), as a size such as "4GB". Empty is the lesser of 4GB and a
+	// (max_temp_directory_size), as a size such as "4GB". Empty is the lesser of 32GB and a
 	// quarter of the disk's free space when the engine opens (SpillLimit). A spill past it
 	// fails the step with Out of Memory, which cuts a compaction range in two and tries again
 	// (atlas/adr/0067). "0" leaves DuckDB's own default, 90% of the free space.
@@ -347,17 +347,24 @@ func (l Limits) StageLimit(total uint64) string {
 
 // DefaultSpillMax is the most a spill may take when spill_max is empty, and SpillFreeShare
 // the share of the disk's free space it may take: a quarter, because a gateway engine and a
-// stage engine can spill at once and the lake and its logs need room too.
+// stage engine can spill at once and the lake and its logs need room too. The cap is one
+// budget for the whole engine (DuckDB's max_temp_directory_size is per database instance), so
+// every statement that runs on it at once draws on it: a search index build, a warm-up and
+// visitors' queries on a large repository. 4GB was too small for them (#1410); the free-disk
+// share is what keeps a runaway spill from filling the disk, so the ceiling above it is
+// high. DefaultSpillUnknown is the cap when the system does not say how much disk is free.
 const (
-	DefaultSpillMax = 4_000_000_000
-	SpillFreeShare  = 4
+	DefaultSpillMax     = 32_000_000_000
+	DefaultSpillUnknown = 4_000_000_000
+	SpillFreeShare      = 4
 )
 
 // SpillLimit is the max_temp_directory_size of an engine that spills to a disk with free
 // bytes free (known is false when the system does not say): spill_max, else the lesser of
-// DefaultSpillMax and free divided by SpillFreeShare. "" leaves DuckDB's default (spill_max "0").
+// DefaultSpillMax and free divided by SpillFreeShare (DefaultSpillUnknown when free is not
+// known). "" leaves DuckDB's default (spill_max "0").
 func (l Limits) SpillLimit(free uint64, known bool) string {
-	n := int64(DefaultSpillMax)
+	n := int64(DefaultSpillUnknown)
 	if l.SpillMax != "" {
 		v, err := MemoryBytes(l.SpillMax, 0)
 		if err != nil || v <= 0 {
@@ -365,7 +372,7 @@ func (l Limits) SpillLimit(free uint64, known bool) string {
 		}
 		n = v
 	} else if known {
-		n = min(n, int64(free/SpillFreeShare)) //nolint:gosec // a quarter of a disk fits int64
+		n = min(DefaultSpillMax, int64(free/SpillFreeShare)) //nolint:gosec // a quarter of a disk fits int64
 	}
 	return fmt.Sprintf("%dKiB", max(n/1024, 1))
 }

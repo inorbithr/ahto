@@ -4,6 +4,7 @@ package source
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 const workerSupported = false
 
 func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
+	// ahto-scan: reviewed exe is os.Executable() (the gateway itself), the one argument is the constant WorkerArg (study 0063)
 	cmd := exec.CommandContext(ctx, exe, WorkerArg)
 	cmd.Env = env
 	return cmd
@@ -35,4 +37,9 @@ func applyCaps(caps) error { return nil }
 
 func exitMessage(*os.ProcessState, error, caps, bool) string {
 	return "the query's process ended with no answer"
+}
+
+// exitNote writes the one stderr line a worker leaves before it exits (isolate_unix.go).
+func exitNote(code int, why string) {
+	fmt.Fprintf(os.Stderr, "ahto: query worker: exit %d: %s\n", code, why)
 }

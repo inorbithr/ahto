@@ -987,7 +987,7 @@ function Chips({ list }: { list: DocPage[] }) {
           <a
             key={p.slug}
             href={docUrl(p.slug)}
-            className="bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[13px] transition-colors"
+            className="bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted inline-flex min-h-6 items-center gap-1 rounded-md px-2 py-0.5 text-[13px] transition-colors"
           >
             <Icon aria-hidden className="size-3" />
             {p.title}

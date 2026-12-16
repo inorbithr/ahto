@@ -27,10 +27,10 @@ COPY docs /src/docs
 RUN pnpm build && test -f dist/index.html
 
 # The binary: the same Go image, packages and build script as the Linux release.
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
-# mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh
-# fails when it is not linked. git is for scripts/version.sh, which AHTO_VERSION replaces.
-RUN apk add --no-cache build-base git mimalloc-dev
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
+# mimalloc2-dev is pinned by name and version: plain mimalloc-dev follows the Alpine release and
+# became mimalloc v3 in Alpine 3.25 (see scripts/build-linux.sh). build.sh fails when it is not linked. git is for scripts/version.sh, which AHTO_VERSION replaces.
+RUN apk add --no-cache build-base git mimalloc2-dev=2.5.2-r0
 ARG AHTO_VERSION=dev
 ENV AHTO_VERSION=${AHTO_VERSION} AHTO_STATIC=1 AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a
 WORKDIR /src
@@ -81,7 +81,8 @@ USER ahto
 WORKDIR /data
 VOLUME /data
 EXPOSE 8080
-# /healthz answers when the process is up (src/protocol/http.go); busybox wget is in Alpine.
+# /healthz answers when the process is up (src/protocol/http.go), at once after a start: the port opens
+# before the heads are loaded and /readyz says 503 until they are. busybox wget is in Alpine.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=150s --retries=3 \
 	CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["/sbin/tini", "--", "ahto"]

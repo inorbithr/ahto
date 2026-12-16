@@ -123,10 +123,12 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		repos = []*query.Repo{r}
 		tr.repo = r.Row.RepoID
 	} else {
-		for _, row := range st.live {
-			if r, ok := st.repos[row.RepoID]; ok {
-				repos = append(repos, r)
-			}
+		var cold bool
+		if repos, cold = st.liveRepos(); cold && len(words) > 0 {
+			// Search of every repository while some are cold answers stillReading rather than
+			// a complete-looking answer from the loaded ones (PartialRepos means a budget cut
+			// one short, not that it was never read), and nothing is kept (#1422).
+			return nil, stillReading("the repositories")
 		}
 	}
 	if len(words) == 0 {

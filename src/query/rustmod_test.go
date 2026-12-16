@@ -80,3 +80,57 @@ func TestRustRowsTreeNotInTreeFilesIsNotReady(t *testing.T) {
 		t.Fatalf("a tree without tree_files rows was cached (%d entries)", n)
 	}
 }
+
+// A tree with no .rs file is answered from tree_files alone: parse_status (a table of every
+// parsed blob of the lake, so its size is the lake's) is never read for it, and a tree with
+// Rust reads it only for the blobs of its .rs files. The view is replaced by one that fails
+// when read, so a read of it shows as an error (2026-12-10: the Rust head-load step cost
+// 38 to 48 s on three repositories of the demo and 0.3 s on the others).
+func TestRustHiddenForNoRustTreeDoesNotReadParseStatus(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	trees := map[string]string{}
+	for name, file := range map[string]string{"nors": "main.go", "rs": "src/lib.rs"} {
+		src := gittest.Init(t)
+		gittest.Commit(t, src, file, "package p\n", "first")
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.CommandContext(t.Context(), "git", "-C", src, "rev-parse", "HEAD^{tree}").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		trees[name] = strings.TrimSpace(string(out))
+	}
+	if _, err := Derive(t.Context(), l); err != nil {
+		t.Fatal(err)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	if _, err := e.db.ExecContext(t.Context(), `CREATE OR REPLACE VIEW parse_status AS SELECT error('parse_status was read') AS blob_oid`); err != nil {
+		t.Fatal(err)
+	}
+	r := &Repo{e: e}
+	var tm rustTimes
+	rows, ready, err := r.rustHiddenFor(t.Context(), trees["nors"], &tm)
+	if err != nil || !ready || len(rows) != 0 {
+		t.Fatalf("a tree with no .rs file: rows=%v ready=%v err=%v; want no rows, ready, no error (parse_status was read?)", rows, ready, err)
+	}
+	if tm.derive != 0 {
+		t.Errorf("a tree with no .rs file derived for %v", tm.derive)
+	}
+	// Control: a tree with a .rs file does read it (only the rows of its .rs blobs), so the
+	// failing view is what the first half proves nothing reads.
+	if _, _, err := r.rustHiddenFor(t.Context(), trees["rs"], nil); err == nil || !strings.Contains(err.Error(), "parse_status was read") {
+		t.Fatalf("a tree with a .rs file did not read parse_status: err=%v", err)
+	}
+}

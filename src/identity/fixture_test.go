@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"net"
 	"testing"
 	"time"
@@ -33,7 +34,8 @@ type fixture struct {
 	svc    *Service
 	client identityv1.IdentityServiceClient
 	clock  time.Time
-	logger zerolog.Logger // the gateway's; the zero value writes nothing
+	logger zerolog.Logger  // the gateway's; the zero value writes nothing
+	builds buildhealth.Log // the build record the gateway answers
 }
 
 func newFixture(t testing.TB) *fixture { return newFixtureAt(t, time.Unix(1_800_000_000, 0)) }
