@@ -617,6 +617,14 @@ func p2pOps(ctx context.Context) p2p.Ops {
 		Admit: func(_ context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
 			return admitMember(ctx, r)
 		},
+		Revoke: func(_ context.Context, network string, id peer.ID) (int64, error) {
+			s, n, err := networkByID(ctx, network)
+			if err != nil {
+				return 0, err
+			}
+			res, err := signEntry(s, n, caKeyOr("", s, n), id, p2p.Entry{Action: p2p.ActRevoke}, nil)
+			return int64(res.Added.Index), err //nolint:gosec // a log index
+		},
 		Publish: func(c context.Context, r *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error) {
 			s, n, err := networkByID(ctx, r.GetNetwork())
 			if err != nil {

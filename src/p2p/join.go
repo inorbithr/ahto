@@ -163,7 +163,11 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 		}
 		return nd.answerJoinQuery(w, from)
 	}
-	if !nd.pair.lim.announceAllowed(from, nd.pair.lim.now()) { // one announce per peer per 10 s
+	// One announce per peer per 10 s. A peer that has a waiting request under this name is let
+	// through again (a joiner that restarted lost its record): the new request replaces the old,
+	// and the invite is compared once it is opened, below. Any other announce is refused here.
+	limited := !nd.pair.lim.announceAllowed(from, nd.pair.lim.now())
+	if limited && !nd.pair.waiting(from, "", string(name)) {
 		return joinRefusal(ReasonJoinRateLimited)
 	}
 	if err != nil || len(kind) != 1 || int(kind[0]) >= len(DeviceKinds) {
@@ -194,6 +198,9 @@ func (nd *Node) joinExchange(w network.Stream, r io.Reader, from peer.ID, ip []b
 			nd.pair.lim.checkFailed(ip, nd.pair.lim.now())
 		}
 		return err
+	}
+	if limited && !nd.pair.waiting(from, info.ID, string(name)) {
+		return joinRefusal(ReasonJoinRateLimited)
 	}
 	// The proof is an ECDSA verify: only a holder of a valid invite reaches it.
 	if err := checkSigningProof(skey, proof, nd.n.ID, []byte(from), info.ID); err != nil {
