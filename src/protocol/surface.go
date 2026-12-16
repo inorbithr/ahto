@@ -168,6 +168,8 @@ func (g *Gateway) guardSurface(s Surface, h http.Handler) http.Handler {
 				writeProblem(w, FromError(err))
 				return
 			}
+			// The one place a routed surface's answer passes after the decision: a filter of
+			// the answer (as Invoke's stream has) wraps w here, for every routed surface.
 			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routedKey{}, req)))
 		})
 	}
