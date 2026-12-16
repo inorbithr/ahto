@@ -26,3 +26,8 @@ The binary that holds the capabilities is `root:ahto 0750` and the agent user is
 - bubblewrap around the program: needs user namespaces, refused by the default container profile.
 - A setuid-root helper in the image: a bigger target, fails under `no-new-privileges` the same way file capabilities do.
 - A long-lived OAuth token in the container environment: a secret in the container's configuration.
+
+## Update 2026-12-16
+
+- run_as may not be the data folder's owner: `checkRunUser` takes the uid that owns the gateway's data folder (`dataOwner`, from `datadir.Join`, -1 when unknown) and refuses a run user with that uid, as it does the gateway's own uid.
+- Chown through the open file: the MCP config is handed over with `f.Chown` on the open file, and the run folder is opened with `O_DIRECTORY|O_NOFOLLOW` and handed over with `Fchown` on that descriptor (`chownDir`, in `runas_unix.go` with a stub in `runas_other.go`), so a link in place of the path is refused, not followed.

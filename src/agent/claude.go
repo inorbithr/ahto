@@ -89,7 +89,7 @@ func privateMCPConfig(args []string, servers map[string]MCPServer, done func(), 
 	if err == nil {
 		_, err = f.WriteString(args[i+1])
 		if err == nil && u != nil {
-			err = u.chown(f.Name())
+			err = u.chownFile(f)
 		}
 		if cerr := f.Close(); err == nil {
 			err = cerr

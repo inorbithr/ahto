@@ -40,12 +40,13 @@ func lookupRunUser(spec string) (*runUser, error) {
 			return nil, fmt.Errorf("agent: run_as %q: %w", spec, err)
 		}
 	}
-	return checkRunUser(spec, u, os.Geteuid(), os.Getegid())
+	return checkRunUser(spec, u, os.Geteuid(), os.Getegid(), dataOwner())
 }
 
-// checkRunUser refuses root (uid or gid 0), the gateway's own user or group, and a home
-// that is not a clean absolute path.
-func checkRunUser(spec string, u *user.User, euid, egid int) (*runUser, error) {
+// checkRunUser refuses root (uid or gid 0), the gateway's own user or group, the owner of
+// the gateway's data folder (dataUID, -1 when unknown), and a home that is not a clean
+// absolute path.
+func checkRunUser(spec string, u *user.User, euid, egid, dataUID int) (*runUser, error) {
 	uid, uerr := strconv.ParseUint(u.Uid, 10, 32)
 	gid, gerr := strconv.ParseUint(u.Gid, 10, 32)
 	switch {
@@ -55,6 +56,8 @@ func checkRunUser(spec string, u *user.User, euid, egid int) (*runUser, error) {
 		return nil, fmt.Errorf("agent: run_as %q is root (uid %d, gid %d)", spec, uid, gid)
 	case int(uid) == euid || int(gid) == egid:
 		return nil, fmt.Errorf("agent: run_as %q shares the uid or gid the gateway runs as; use another user and group", spec)
+	case int(uid) == dataUID:
+		return nil, fmt.Errorf("agent: run_as %q may not be the data folder's owner (uid %d); use another user", spec, uid)
 	case !filepath.IsAbs(u.HomeDir) || filepath.Clean(u.HomeDir) != u.HomeDir:
 		return nil, fmt.Errorf("agent: run_as %q has no clean absolute home folder", spec)
 	}
@@ -76,7 +79,8 @@ func (u *runUser) env(env []string) []string {
 	return append(out, "HOME="+u.home, "USER="+name, "LOGNAME="+name, "CLAUDE_CONFIG_DIR="+filepath.Join(u.home, ".claude"))
 }
 
-// chown hands path to this user.
-func (u *runUser) chown(path string) error {
-	return os.Chown(path, int(u.uid), int(u.gid))
+// chownFile hands the open file f to this user: through the descriptor, so a path swapped
+// for a link after it was made is not followed.
+func (u *runUser) chownFile(f *os.File) error {
+	return f.Chown(int(u.uid), int(u.gid))
 }

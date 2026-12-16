@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,14 +33,14 @@ func TestCheckRunUser(t *testing.T) {
 	}
 	for name, c := range map[string]*user.User{
 		"uid 0": u("0", "10002", "/data/agent"), "gid 0": u("10002", "0", "/data/agent"),
-		"gateway uid": u("10001", "10002", "/data/agent"), "gateway gid": u("10002", "10001", "/data/agent"),
+		"gateway uid": u("10001", "10002", "/data/agent"), "gateway gid": u("10002", "10001", "/data/agent"), "data folder owner": u("10003", "10002", "/data/agent"),
 		"relative": u("10002", "10002", "agent"), "not clean": u("10002", "10002", "/data/../data/agent"),
 	} {
-		if _, err := checkRunUser(name, c, 10001, 10001); err == nil {
+		if _, err := checkRunUser(name, c, 10001, 10001, 10003); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	if _, err := checkRunUser("agent", u("10002", "10002", "/data/agent"), 10001, 10001); err != nil {
+	if _, err := checkRunUser("agent", u("10002", "10002", "/data/agent"), 10001, 10001, 10003); err != nil {
 		t.Error(err)
 	}
 }
@@ -157,5 +158,54 @@ printf '{"type":"result","result":"%s uid=%s home=%s","is_error":false,"num_turn
 	}
 	if fi, err := os.Stat(u.home); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("home %v %v, want 0700", fi, err)
+	}
+}
+
+// TestCheckRunUserDataOwner proves run_as may not be the data folder's owner, and that a
+// different user, or an owner that is not known (-1), passes.
+func TestCheckRunUserDataOwner(t *testing.T) {
+	a := &user.User{Username: "agent", Uid: "10002", Gid: "10002", HomeDir: "/data/agent"}
+	for dataUID, wantErr := range map[int]bool{10002: true, 10003: false, -1: false} {
+		_, err := checkRunUser("agent", a, 10001, 10001, dataUID)
+		if (err != nil) != wantErr {
+			t.Errorf("data folder owner %d: err = %v, want error %v", dataUID, err, wantErr)
+		}
+	}
+}
+
+// TestChownDirNeverFollows proves the run folder is handed over through an open descriptor:
+// a link in its place is refused and its target left alone, a real folder is handed over.
+func TestChownDirNeverFollows(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "real"), filepath.Join(dir, "link")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	u := &runUser{uid: uint32(os.Geteuid()), gid: uint32(os.Getegid())} // no privilege needed
+	if err := u.chownDir(link); err == nil || !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("chownDir through a link: err = %v, want it refused", err)
+	}
+	if err := u.chownDir(filepath.Join(dir, "file-not-dir")); err == nil {
+		t.Error("chownDir of a missing path was accepted")
+	}
+	if err := u.chownDir(real); err != nil {
+		t.Errorf("chownDir of a real folder: %v", err)
+	}
+}
+
+// TestChownFileThroughDescriptor proves a made file is handed over through its open
+// descriptor, not its path.
+func TestChownFileThroughDescriptor(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "mcp-*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	u := &runUser{uid: uint32(os.Geteuid()), gid: uint32(os.Getegid())}
+	if err := u.chownFile(f); err != nil {
+		t.Error(err)
 	}
 }

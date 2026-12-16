@@ -76,7 +76,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		}
 		dir, cleanup = d, func() { _ = os.RemoveAll(d); done() }
 		if p.runAs != nil { // the empty folder is the CLI's working folder, so it is the CLI's
-			if err := p.runAs.chown(d); err != nil {
+			if err := p.runAs.chownDir(d); err != nil {
 				cleanup()
 				return nil, fmt.Errorf("agent: run_as: %w", err)
 			}
