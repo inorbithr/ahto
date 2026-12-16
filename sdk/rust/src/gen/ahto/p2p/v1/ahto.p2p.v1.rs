@@ -638,6 +638,26 @@ pub struct WatchJoinRequestsRequest {
     #[prost(string, tag="1")]
     pub network: ::prost::alloc::string::String,
 }
+/// DeclineJoinRequestRequest is the input of DeclineJoinRequest.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeclineJoinRequestRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The peer ID of the waiting request (JoinRequest.peer_id).
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+}
+/// DeclineJoinRequestResponse is the output of DeclineJoinRequest.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeclineJoinRequestResponse {
+    /// The declined peer.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The revoke entry's index in the log.
+    #[prost(int64, tag="2")]
+    pub entry_index: i64,
+}
 /// WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WatchJoinRequestsResponse {

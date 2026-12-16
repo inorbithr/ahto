@@ -84,6 +84,15 @@ type Service struct {
 	// Authorize matches a scoped role's glob on the key and then sets the field to the id. Nil, or a repo it cannot resolve to exactly one
 	// repository, leaves every scoped role out: it fails closed.
 	Resolve func(repo string) (id, key string, ok bool)
+	// Shares and Network are what this node shares with the network this log serves: a
+	// member's read of a repository needs Shares.Allows(Network, repo, AccessRead) (RFC 0034).
+	// A nil Shares shares nothing, so a remote member reads no repository.
+	Shares  *p2p.Shares
+	Network string
+	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
+	// and never in the membership log, which every node of the network replays. A credential on
+	// it reads as a caller on this machine does (Authorize), on this node only. Nil: none.
+	LocalAgents *LocalAgents
 	// TaskRepo is the repository id of a task, "" for none, false when there is no such task
 	// (task.Server.RepositoryOf). A scoped tasks.write grant holds for the tasks of the
 	// repositories its glob matches; without it no scoped task grant holds (closed).

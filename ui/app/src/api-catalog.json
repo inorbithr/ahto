@@ -680,6 +680,13 @@
   },
   {
     "tag": "p2p",
+    "name": "DeclineJoinRequest",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/join-requests/{peer_id}:decline",
+    "description": "Declines a waiting join request, from the admin that holds the network's CA key: it signs\nthe revoke entry for peer_id into the log (the same entry `ahto p2p revoke` signs), drops\nthe request from the list and wakes WatchJoinRequests. The joiner's next GetJoinStatus\nthen reads DECLINED. The running node reads the entry at once; PublishLog sends it out.\nErrors: INVALID_ARGUMENT for an empty network or a bad peer_id; NOT_FOUND for a network\nthis node does not run, or, reason join_request_unknown, for a peer with no waiting\nrequest; FAILED_PRECONDITION, reason already_member, for a peer the log admitted already;\nFAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log\ncannot be written."
+  },
+  {
+    "tag": "p2p",
     "name": "FinishJoin",
     "method": "POST",
     "path": "/v1/p2p/networks:finish-join",

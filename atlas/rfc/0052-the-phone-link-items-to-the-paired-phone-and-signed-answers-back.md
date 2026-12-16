@@ -340,7 +340,7 @@ same nonce.
 | An answer moved to another item, Mac or network | `item`, `hash`, `request_hash`, `aud`, `net`, `node` are signed | nothing |
 | A man in the middle (relay, gateway) changing the text | the phone shows what it hashed and signs the hash; the app compares to its own item | a compromised gateway can drop or delay an answer; it cannot make the app act (the app verifies against a key only the person pinned) |
 | Phone stolen, locked | the answer key needs the person's biometry; it stops working when the enrolled faces change (a flag the phone sets at key creation; the app cannot verify it) | the thief holds the member key: can connect, and read the item list lines until revoked (question 9) |
-| Phone stolen, unlocked or biometry forced | an attacker can answer anything on the allowed list for the item's life, as the owner could | the cost of the feature; limited by the allowed list (never "always allow", no typing into an agent), by per-answer expiry and by revoke |
+| Phone stolen, unlocked or biometry forced | an attacker can answer anything on the allowed list for the item's life, as the owner could | the cost of the feature; limited by the allowed list (never "always allow"), by per-answer expiry and by revoke; what it may also start is limited by the two switches and the offers list (section "The phone may start work on the Mac") |
 | Revoke | the Mac's Revoke button removes the pin at once (the next answer is `unknown_device`); no network is needed; `ahto p2p revoke` removes the member in the log, the gater closes its connections and the relay drops its circuits (RFC 0008); the gateway then sends `PhonePeerChanged{REVOKED}` and the app unpins as well | an answer already verified cannot be undone; the log revoke reaches other nodes as the log is published |
 | A leaked invite or a swapped key at pairing | the compare code covers peer, name, device kind and the key; the Admit click is a person looking at a key id; the gateway's `signing_key_changed` | an admin who clicks without comparing is not defended (RFC 0051) |
 | Text injection into an agent: a typed `reply` or `deny_with_reason` steering an agent to run something | the text is data: delivered to the agent marked as the owner's reply, never as an instruction to run a tool; at most 500 characters, one paragraph, no control or bidirectional characters (refused, not stripped); the device key signs it, so only the person's own words arrive; secrets masked on the Mac | a person (or a thief with an unlocked phone and the biometry) can still say anything within 500 characters; the agent decides what to do with it, under its own permission prompts |
@@ -919,11 +919,10 @@ it does not know as `CLOSED` (the view is over; it may open again).
   the person revokes it on the Mac or the share expires; that is why shares are off by default, per
   tab, expire after an hour, and show the watching phone's name on the Mac. The mobile app's own
   idle lock (Face ID or app PIN after idle) covers the phone side.
-- **Typing stays out, and when it comes it is signed.** No input frame exists in this section. A
-  later section that adds typing must require a Secure Enclave signature over (`terminal_id`,
-  `request_id`, the hash of the input, a nonce, an expiry), checked by the gateway and by Term, so
-  it cannot be added in a weaker form. The phone never starts a run that types into a Mac's shell
-  (Term's rule today).
+- **Typing stays out of the stream, and when it comes it is signed.** No input frame exists in this section. Decided 2026-12-16: typing now exists as a separate signed `PhoneRequest` (section "The phone may start work on the Mac"), behind two switches, off by default. That section keeps the rule below: it must require a Secure Enclave signature over (`terminal_id`,
+  `request_id`, the hash of the input, a nonce, an expiry), verified by Term (the gateway only
+  forwards and filters, as for answers), so it cannot be added in a weaker form. Until the 2026-12-16 section is built, the phone never starts a run that types into a Mac's shell
+  (Term's rule today); after it, only through a signed request with both switches on.
 
 ### Who reads the bytes, and what the path shows
 
@@ -1033,6 +1032,348 @@ wait for Term.
    (caller, `install_id`), each publisher with its own tables, and a test that one never
    overwrites the other.
 
+## The phone may start work on the Mac (decided 2026-12-16, issue #1711, not built)
+
+**What changed.** Until now the phone answered what waited for it and could open and close a
+view of a shared terminal; it never started anything and never sent input. On 2026-12-16 the
+owner decided the paired phone may start work on the Mac, with four buttons: **Start a
+workflow**, **New agent tab**, **Ask to type** (text into a shared terminal) and **Tell the
+agent to run it** (from the Inspector, for example a test the agent did not run). Each send needs
+Face ID on the phone. Two switches, both off by default, must be on for any of it to reach a
+terminal. The sentences "never send input" (docs/p2p.md, `phone.terminals`), "no typing into an
+agent" (the threats table) and "no input frame exists in this section" (shared terminals) are
+replaced by this section: the terminal stream itself stays output only; a typed line travels as a
+separate, signed request, never as a frame of that stream.
+
+### The two switches
+
+| Switch | Where | Default | Effect when off |
+| --- | --- | --- | --- |
+| `p2p.phone.requests` | the gateway (needs `p2p.phone.enabled`; startup refuses it otherwise, like `phone.agents`) | off | a `PhoneRequest` is answered `refused: gateway_off` and never forwarded; `PhoneOffers` is empty |
+| the terminal app's own "phone may start work" switch (with a per-kind choice: workflow, new agent, text to an agent, text typed into a terminal; typing into a terminal is remote command running, so it has its own switch and can stay off while text to agents is on) | the terminal app | off | the app answers `refused: switched_off`; its `PhoneOffers` lists no kind as on |
+
+The Mac's switch is the one that counts: the gateway's is a second lock, and it cannot turn a
+Mac's off switch on. Turning either off ends the offers at once (an empty `PhoneOffers`); a request
+already in the app's queue is refused `switched_off`. No default changes the behaviour of a
+phone that is paired today.
+
+### Messages (`proto/ahto/p2p/v1/phonelink.proto`)
+
+Numbers checked 2026-12-16 on origin/main (head 06d29de5) and the open PRs: `PhoneFrame.body`
+uses 1 to 14 on main; #1707 (App Attest) takes 15 and 16; #1708 adds `PhoneItem.agent_id = 16`
+(a different message, no clash). So: `PhoneRequest request = 17`, `PhoneRequestResult
+request_result = 18`, `PhoneOffers offers = 19`. Whichever of #1707 and this change is built
+second re-checks the numbers before it takes them; a number is never reused.
+
+```proto
+// The phone asks the Mac to start something. Phone to gateway.
+message PhoneRequest {
+  string id = 1;              // equal to the signed nonce (16 random bytes, base64url, 22 characters); echoed in the result
+  PhoneRequestKind kind = 2;  // START_WORKFLOW, NEW_AGENT or SEND_TEXT
+  string target = 3;          // SEND_TEXT: a terminal id or a PhoneAgent.id; empty otherwise
+  string name = 4;            // an id from PhoneOffers: a workflow, or an agent tool for NEW_AGENT
+  string project = 5;         // an id from PhoneOffers; empty for SEND_TEXT
+  string text = 6;            // SEND_TEXT: one line, at most 1 KiB (1024 bytes); empty otherwise
+  bool submit = 7;            // SEND_TEXT to a terminal only: press Enter after the text
+  bytes signed = 8;           // the canonical JSON the phone signed, exactly as signed
+  bytes signature = 9;        // 64 bytes r || s, low s
+  PhoneSigner signer = 10;    // as PhoneAnswer
+  string target_kind = 11;    // SEND_TEXT only: "agent" or "terminal"; a copy of the signed target_kind
+}
+// The outcome, gateway to phone (the app's answer is carried back like an answer's result).
+message PhoneRequestResult {
+  string id = 1;
+  PhoneRequestStatus status = 2;  // QUEUED, DONE, REFUSED or EXPIRED
+  string reason = 3;              // a code from the table below; empty for DONE
+}
+// What the Mac allows, gateway to phone: on connect and on every change (last value, like
+// StatusUpdate). Empty lists and no kind on while a switch is off.
+message PhoneOffers {
+  repeated PhoneOffer workflows = 1;   // id and a short label
+  repeated PhoneOffer tools = 2;       // agent tools for NEW_AGENT
+  repeated PhoneOffer projects = 3;
+  bool start_workflow = 4;             // which kinds the terminal app has switched on
+  bool new_agent = 5;
+  bool send_text_agent = 6;            // SEND_TEXT to an agent (a line delivered at its idle wait)
+  bool send_text_terminal = 7;         // SEND_TEXT typed into a terminal: remote command running, its own switch
+}
+```
+
+`kind`, `target`, `target_kind`, `name`, `project` and `submit` are copies of what `signed` holds.
+`id` is the signed `nonce`, said once and checked: the app refuses (`bad_request`) a request whose
+`id` differs from the signed `nonce`, so the gateway's result table (keyed by peer and `id`) and the
+app's nonce table name the same thing and there is no second id to keep apart. The gateway
+and the app compare them with the signed bytes (the app must; the gateway need not). The phone
+shows and offers only what `PhoneOffers` lists; `name` and `project` are ids from it, never a
+path, a command line or free text. `text` is the one free string and is data: it is typed or
+delivered as the owner's words, never run. `PhoneAgent.id` is the existing agent id of
+`AgentsUpdate`.
+
+### What is signed, byte for byte
+
+Same style as the answer: UTF-8 JSON, keys sorted bytewise, no space or newline outside strings,
+the parser rules of "Canonical form, exactly" above (no duplicate or unknown key, plain base-10
+integers, ASCII only, no escape, no control character). There is no `text` string in the signed
+bytes: only its hash, so the signed bytes are pure ASCII and the app reads none of the free text
+until the signature has passed.
+
+`{aud, device_id, expires_at, kind, name?, net, node, nonce, project?, submit?, target?, target_kind?, text_sha256, v}`
+
+| Field | Meaning |
+| --- | --- |
+| `v` | 1 |
+| `kind` | `start_workflow`, `new_agent` or `send_text`. It is inside the signed bytes, so a request can never be read as an answer, and an answer has no `kind` key, so it can never be read as a request; the two domains differ as well |
+| `target` | `send_text` only: the terminal id or agent id; the key is absent for the other kinds |
+| `target_kind` | `send_text` only, present exactly when `target` is: `agent` or `terminal`. An agent id and a terminal id share the one `target` field and could collide or be confused, so the phone says which it means and signs it; the app looks the target up in that table only (an `agent` target is never resolved as a terminal, nor the reverse), and a missing or other value is `bad_request`. `submit` is also bound to it (next row) |
+| `name`, `project` | the offered ids, present only for the kinds that use them (`start_workflow` and `new_agent`: both) |
+| `submit` | `true` only for `send_text` with `target_kind` `terminal` that should press Enter; absent means false. `submit` true with `target_kind` `agent` is refused `bad_request` (an agent line is delivered at its idle wait; there is no Enter to press) |
+| `text_sha256` | lower-case hex SHA-256 of the UTF-8 bytes of `text`; always present (the SHA-256 of the empty string for kinds with no text) |
+| `device_id` | the answer key's id: the first 32 hex characters of SHA-256 of the 65 byte X9.63 key (`AnswerKeyID`), the id the app pinned at Admit; the app computes it from the key it holds and compares |
+| `aud`, `net`, `node` | as in the answer: the app's install id, the network id and the Mac gateway's peer id from the hello, so a request cannot be moved to another Mac or network |
+| `nonce` | 16 random bytes, base64url, no padding (22 characters), single use; also the request `id` (the same string) |
+| `expires_at` | Unix milliseconds, below 2^53; at most 60000 ms after the moment of sending |
+
+The signature is `r || s` (64 bytes, low `s`) over `DomainDigest("ahto-phone-request-v1",
+message)`: SHA-256 over the domain bytes followed at once by the message bytes, no separator, the
+same helpers as the answer. `ahto-phone-request-v1` is not a prefix of `ahto-phone-answer-v1`,
+of `ahto-phone-pair-v1` or of any other domain, and none is a prefix of it (the step-1 test over
+the domain list gets this one). Go needs `PhoneRequestDomain` and `VerifyPhoneRequest`, a copy of
+`VerifyPhoneAnswer` with the domain changed (one helper over the domain, not two copies of the
+body; report the duplicate found when the code is written). The terminal app calls it; the gateway
+does not.
+
+Two added keys beyond the minimum the phone and terminal-app sides agreed on, for the red-team read to
+confirm: `aud`/`net`/`node` (same reason as in the answer) and signing `name`, `project` and
+`submit`. Without them a gateway could change which workflow runs, in which project, or whether
+Enter is pressed, under a valid signature.
+
+**Fixtures (mobile copies these byte for byte; Term and Go test against them).** Fixture 1
+carries `"target_kind":"terminal"` (between `target` and `text_sha256`); fixture 2
+(`start_workflow`) has no `target`, so it has no `target_kind`. Test key, never
+a real key: the private scalar is `0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20`;
+its public key (X9.63) is
+`04515c3d6eb9e396b904d3feca7f54fdcd0cc1e997bf375dca515ad0a6c3b4035f4536be3a50f318fbf9a5475902a221502bef0d57e08c53b2cc0a56f17d9f9354`;
+`device_id` is `4269889431e3131966fcaf6a45714194`. ECDSA signatures are randomized and differ
+on every run: a fixture checks by verifying, not by byte comparison. The digest below is fixed and
+the signature shown is one valid sample (a verifier must accept it; a signer need not reproduce it).
+
+| | 1: `send_text` | 2: `start_workflow` |
+| --- | --- | --- |
+| `text` | `go test ./src/p2p -run TestPhone` | (none) |
+| `text_sha256` | `6774e97fa8c2c3eee932c3344d291b9e48a2c131cf911619aa3bf658f0961751` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| signed bytes (the whole line, 372 and 361 bytes) | see below | see below |
+| digest, SHA-256 of `ahto-phone-request-v1` then the bytes | `a56ded60dc8fd6bf79c80538bec60c445199eb80bc5b80b5a05789b9276d2640` | `e405da3303fca79d0c1ef2612c66e73aaa10624b1b7c3986c64bd71b89fa2959` |
+| sample signature, `r \|\| s` | `32ee1546d4127d3aa0e4d72f63fafeb07eebe6b92c999186b8a515ce3fc74887703b112885711813b0172f4537047404758e96c2e8699f0598d156f54d7f81b1` | `314534c57d9f5dd06309ad0ca5fd111a4e877d0bb686a76b0050a14e236659f03adfff32a36e5e50dac7c886c39039103ea5c6b5222698f197d1a256527510a0` |
+
+Signed bytes of fixture 1 (`send_text`, to terminal `t-7f3a91c2`, with Enter):
+
+```
+{"aud":"4f8c1a7e9b2d4c63a5e0b1d2c3f40516","device_id":"4269889431e3131966fcaf6a45714194","expires_at":1797422460000,"kind":"send_text","net":"net-example","node":"12D3KooWExampleGatewayPeer","nonce":"AAECAwQFBgcICQoLDA0ODw","submit":true,"target":"t-7f3a91c2","target_kind":"terminal","text_sha256":"6774e97fa8c2c3eee932c3344d291b9e48a2c131cf911619aa3bf658f0961751","v":1}
+```
+
+Signed bytes of fixture 2 (`start_workflow` `wf-release-check` in project `p-ahto`):
+
+```
+{"aud":"4f8c1a7e9b2d4c63a5e0b1d2c3f40516","device_id":"4269889431e3131966fcaf6a45714194","expires_at":1797422460000,"kind":"start_workflow","name":"wf-release-check","net":"net-example","node":"12D3KooWExampleGatewayPeer","nonce":"EBESExQVFhcYGRobHB0eHw","project":"p-ahto","text_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","v":1}
+```
+
+(Made 2026-12-16 with a throwaway Go test over the repo's `DomainDigest`, `SignDomain` and
+`VerifyDomain`; each signature was verified against the public key over the digest, fixture 2's
+unchanged and fixture 1's new. The step that builds `VerifyPhoneRequest` adds these as
+its golden test.)
+
+### Who checks what
+
+The path is the answer's path (`PhoneHub.answer` in `src/p2p/phonelink.go`, which relays the frame
+to the app on `WatchLink` and sends the app's verdict back through `ResolveAnswer`): the gateway
+relays and the app decides, because only the app holds the pinned key.
+
+| Check | Gateway | Terminal app |
+| --- | --- | --- |
+| `p2p.phone.requests` on | yes: else `gateway_off` | n/a |
+| the sender is a paired phone (the peer is on the app's `paired_peers` list, stream authenticated) | yes | yes (the key is pinned to that peer id) |
+| frame size (`text` at most 1 KiB, the whole request at most 4 KiB), one line | size only: `too_large` | line and rules below |
+| `expires_at` not past and at most 60 s ahead of the gateway's clock | yes: `expired` or `bad_request` | yes, against the Mac's clock (2 minutes of skew, as for answers) |
+| a coarse flood limit per peer (the answer bucket: 10 per second, burst 20) | yes: `rate_limited` | n/a |
+| signature, low `s`, domain, `aud`/`net`/`node`, `device_id`, copies equal the signed bytes, `text_sha256` equals the hash of `text` | no | yes: `bad_signature`, `unknown_device` |
+| nonce single use (kept in the pin file, see "Nonce retention" below); once the signature has verified, the nonce is recorded as used here, before every check below | no | yes: `replay` |
+| the kind is switched on, the id is in the offers | no | yes: `switched_off`, `not_offered` |
+| the target exists in the table `target_kind` names, is shared, and belongs to a tab with "the phone may type here" on (terminal target); `submit` with an agent target | no | yes: `no_such_target`, `switched_off`, `bad_request` |
+| for an agent target: the agent runs in a mode that still asks the person before acting | no | yes: `agent_mode` |
+| for a terminal target: the idle rules below (an empty input line known from prompt marks) | no | yes: `not_idle` |
+| rate and caps (see "Caps") | no | yes: `rate_limited` |
+| the Mac is locked or asleep | no | yes: `mac_locked` |
+| the text rules | no | yes: `bad_text` |
+
+**Order of the checks (Term).** The signature check comes first. As soon as the signature
+verifies, Term records the nonce as used, before any other check (`mac_locked`, `not_idle`,
+`switched_off`, `rate_limited`, `not_offered`, `agent_mode`, `no_such_target`, `bad_text` and the
+rest). A request refused for any reason after the signature passed therefore can never be
+accepted later with the same nonce; the phone signs a new request with a new nonce to try again.
+A request whose signature fails records nothing.
+
+**At delivery the Mac checks again (revocation and switches).** A request can be `QUEUED` for up
+to 5 minutes (a line to a busy agent), but only a switch-off used to cancel it, so a revoked phone
+or a changed Mac state could still get its line typed. The checks above run once at acceptance
+and run again, all of them, at the moment the line would be delivered (the agent's idle wait):
+the device pin (a Revoke since acceptance removes it: `unknown_device`), the gateway's and the
+Mac's switch and that kind's switch (`switched_off`), the offers (`not_offered`), the target
+(still there, still shared, still the same `target_kind` table: `no_such_target`), the agent's
+permission mode (still one that asks the person before acting: `agent_mode`) and `mac_locked`
+(`mac_locked`). On a failure the app drops the queued line and sends `REFUSED` with the matching
+reason as the second result; nothing is typed. Revoke and a switch-off also drop every queued line
+of that device or kind at once, without waiting for the idle wait.
+
+**Late second results (the gateway keeps the record).** The gateway keeps a result only to
+`expires_at` plus 60 s, but the second result (`DONE` or `REFUSED`) can come up to 5 minutes after
+the `QUEUED`. So the gateway keeps the request record (peer, `id`, last result) from the first
+result until the second result arrives or the queue limit drops it, whichever is first (the
+"queued per device" cap below), and only then starts the 60 s. A second result for an `id` with
+a live record is relayed to the phone; one for an `id` with no record is dropped and counted (the
+gateway never invents a result). A repeat of a request whose record is live gets the stored last
+result and the app is not told twice. The app holds the nonce until the second result is sent
+(and the retention below after it), so a request that is `QUEUED` cannot be replayed while it
+waits.
+
+**Nonce retention.** The nonce is kept at least `expires_at` plus the 2 minutes of clock skew plus
+a margin of 1 minute (retention is at least the maximum expiry, 60 s, plus skew plus margin, never
+exactly the skew); for a queued request it is kept until the second result plus the same margin.
+It is held in the pin file, so a restart does not forget it. It is recorded as used as soon as
+the signature verifies, before any other check, so a refused request keeps its nonce used for the
+whole retention (see "Order of the checks").
+
+**Caps.** Per device, in the app: at most 10 requests per minute in total, at most 4 per minute
+of each kind (workflow, new agent, text to an agent, text into a terminal), and at most 8 `QUEUED`
+lines per device at once (and the existing one queued line per agent). `rate_limited` covers
+`QUEUED` too: a request over a cap is refused `rate_limited` at acceptance and is never queued;
+a queued line counts against the per-minute caps when it is accepted, not again when it is
+delivered. The gateway's flood limit counts frames, the app's caps count requests.
+
+**Audit and notice (Mac).** Every request and every result is one audit row on the Mac: one row
+when a request is accepted or refused at acceptance, and one for each result sent (so a queued
+line has up to three). A row holds the request id, the device (`device_id`), the kind, the code
+(the status), and the reason, and never the text. For a request that types into a terminal the
+row also keeps `text_sha256` (the hash the phone signed, so the row can be matched to the
+request), still never the text. The app also
+shows a visible notice on the Mac of what arrived: which phone (its pinned name), which kind and
+which target (the terminal or agent by its title), and, for a line typed into a terminal, a
+plain statement that a phone typed into this terminal, because typing into a terminal is code
+execution. The notice is shown when the thing is done (or refused), not only in a log.
+
+Why the gateway forwards without verifying: the same reason as for answers (question 3). The key
+is pinned only on the Mac, so a gateway verifying would add nothing a compromised gateway could
+not fake, and it would have to hold keys it must never hold. Its job is to keep junk off the app:
+size, expiry, who sent it, and its own switch. It does not touch the admit or admin paths: the
+request is one more frame on the existing phone stream, from a peer already on the paired list,
+and no call a request makes opens, admits, revokes or changes a member. Gateway state for a request
+is the same bounded result table as for answers (the (peer, `id`) result kept to `expires_at` plus
+60 s, longer for a `QUEUED` request: see "Late second results"), so a repeat gets the stored result and the app is not told twice; `PhoneRequest` frames count
+toward the 64-frame app-bound queue, and a full queue answers `busy`.
+
+**Text rules (Term).** `text` is valid UTF-8, one line, at most 1024 bytes; a line break is
+refused as `bad_text`; a control character, a bidirectional control or a Unicode format character is refused
+`bad_text`, never stripped (stripping would change what was signed and hashed: the Mac would type
+something the phone did not sign, and a hash check after stripping could not tell); the
+hash is checked on the text as received, then the rules, then nothing is changed. Secrets are
+masked as in an answer's text (masking is shown to the person in the notice; a masked line is
+`bad_text` rather than typed with a hole); an empty text is `bad_text`. For an agent target the text is
+delivered as the owner's words in the wrapper that marks it so, never as an instruction to run a
+tool. For a terminal it is typed as characters (bracketed paste when the terminal has turned it on, so
+the shell does not run it as keystrokes with an Enter inside). When the terminal has no bracketed
+paste, the app types nothing and refuses `bad_text` (a line with no paste guard could be read as
+keystrokes by a program that is not a shell); it never falls back to raw typing. Enter is pressed
+only when `submit` is true, `target_kind` is `terminal`, the app's own switch for typing
+allows submit and the terminal is idle (below).
+
+**Per-tab setting, "the phone may type here".** A setting on each tab, separate from the view
+share (a tab can be shared for viewing with it off), off by default. Typing into a terminal is
+offered and accepted only for a tab with it on and with the global terminal-typing switch on;
+otherwise the target is not offered, and a request for it is refused `switched_off`. The setting
+is read at acceptance and again at delivery.
+
+**Agent permission modes.** Text to an agent (`send_text_agent`) is accepted only when the
+target agent runs in a mode that still asks the person before acting; the modes that act without
+asking (an auto mode, a bypass-permissions mode) are not accepted. Term checks the mode at
+acceptance and again at delivery, and refuses otherwise with `agent_mode`. `PhoneOffers` lists
+only agents in a prompting mode, and an agent whose mode changes to a non-prompting one drops
+out of the offers at once. A `NEW_AGENT` tab started from the phone always starts in a
+prompting mode, whatever the tool's default.
+
+**Idle.** An agent is idle when it is at its own wait for input (the prompt for the next
+message, the state `AgentsUpdate` reports as waiting for the owner) and has no tool call or
+permission prompt open. A terminal is idle only when its input line is empty, known from the
+shell-integration prompt marks (OSC 133) or from Term's own shell integration (the foreground
+process being the shell is not enough). With no prompt marks, `submit` is refused `not_idle`,
+and plain typing without `submit` is allowed only into an empty line known from the marks.
+`not_idle` is the refusal when that does not hold: for an agent after 5 minutes of waiting, for
+a terminal at once.
+
+### Refusals
+
+| `reason` | From | Meaning |
+| --- | --- | --- |
+| `gateway_off` | gateway | `p2p.phone.requests` is off |
+| `not_paired` | gateway | the sender is not on the paired list |
+| `too_large` | gateway | the frame or `text` is over the limit |
+| `bad_request` | gateway or app | malformed, an unknown kind, an `expires_at` more than 60 s ahead, copies (or `id` and `nonce`) that disagree with `signed`, a missing or unknown `target_kind`, or `submit` true on an agent target |
+| `expired` | gateway or app (status `EXPIRED`) | `expires_at` is past |
+| `rate_limited` | gateway (flood) or app (the per-device, per-kind and queued caps; also covers `QUEUED`) | too many |
+| `not_idle` | app | `send_text` to an agent that stayed busy for 5 minutes after `QUEUED` (the line is dropped), or to a terminal whose input line is not known to be empty (no prompt marks, or text already on the line; terminals never queue) |
+| `agent_mode` | app | `send_text` to an agent whose permission mode does not ask the person before acting (an auto or bypass mode), at acceptance or at delivery |
+| `replaced` | app | a newer line to the same agent replaced this queued one (one queued line per agent) |
+| `busy` | gateway | the app-bound queue is full |
+| `bad_signature`, `unknown_device` | app | the signature fails, or the key is not pinned or was revoked |
+| `replay` | app | the nonce was used |
+| `switched_off` | app | the Mac's switch, or that kind's switch, is off (for `send_text`, the agent or the terminal switch, by the target, and for a terminal also the tab's "the phone may type here" setting) |
+| `not_offered` | app | the workflow, tool or project id is not in the current offers |
+| `no_such_target` | app | the terminal or agent is gone or is not shared |
+| `mac_locked` | app | the Mac is locked or asleep: nothing is typed into a locked Mac |
+| `bad_text` | app | the text rules above (a control character, a line break, an empty text, or a terminal with no bracketed paste) |
+| `no_app` | gateway | no terminal app is watching the link |
+
+The status is `DONE` only when the app has done the thing (the workflow started, the tab opened,
+the text typed). A line to a busy agent is not refused: the app answers `QUEUED` at once, after the signature,
+expiry and replay checks, and a second result for the same `id` follows: `DONE` at the agent's
+next idle wait, or `REFUSED` with `not_idle` (busy for 5 minutes) or `replaced`. So a request gets
+one result, or two (`QUEUED`, then `DONE` or `REFUSED`). The 60 s `expires_at` bounds acceptance,
+not delivery; the delivery checks are run again (see "At delivery") and a second result can
+arrive up to 5 minutes later (see "Late second results"). The gateway's bounded result table keeps the last result per (peer, `id`). The phone treats the gateway's word as information only: the Mac's own state is
+the truth, as for answers.
+
+### Threats
+
+| Attack | What stops it | What is left |
+| --- | --- | --- |
+| A stolen phone, unlocked, with Face ID forced or the passcode known | each send needs the Secure Enclave key; biometry per use is a flag the phone sets on that key and the Mac cannot verify it (a modified phone app could drop it), so it is a phone-side control, not a Mac guarantee; with App Attest (#1707) each request can also carry a fresh assertion that the key lives in the genuine app on a real device, which a copied key or a modified app cannot make; Term's switch is off by default and per kind; only offered ids start; 10 per minute per device; the Mac's Revoke removes the pin at once and is checked again at delivery, so a queued line of a revoked phone is refused; offers are an allowlist enforced at execution too, not only when they were offered (an id taken out of the offers after the phone saw them is refused `not_offered`); every request and result is audited and noticed on the Mac; nothing runs on a locked Mac | an attacker with the owner's face can start any offered workflow and type up to 1 KiB per request into a shared terminal until revoked: the cost of the feature. The offers list is the control: do not offer a workflow you would not want a thief to start |
+| Replay of a captured request | the nonce is single use per key and kept past `expires_at`; `expires_at` is at most 60 s ahead; `aud`, `net`, `node` and `device_id` are signed | nothing inside the nonce window |
+| A compromised gateway injecting requests | it holds no key; a request it makes fails the signature at the app; a request it replays fails the nonce; it cannot change `name`, `project`, `target`, `submit` or the text (signed or hashed) | it can drop, delay or refuse; it can flood the app's queue (the 64-frame bound and the per-peer limit contain it) |
+| A compromised or hostile relay or member | same as above; a non-paired member is refused before the app sees it | a decode per frame, bounded by the rate |
+| Text injection into a terminal (a pasted escape sequence, a newline that runs a second command, a bidirectional trick) | one line; line breaks, control, format and bidirectional characters refused `bad_text`; bracketed paste required (no paste guard: refused); a typed line is noticed on the Mac and audited; Enter only with `submit` and only when Term's setting allows it; secrets masked | the person can still type any one command into a terminal they chose, and with `submit` it runs. The terminal runs it as that terminal's user: this is the same power as typing on the Mac |
+| Text injection into an agent (a prompt that steers it) | the text goes to the agent marked as the owner's words, never as a tool call; the agent's own permission prompts still apply (and are answered by signed answers as before) | the agent decides what to do with it |
+| Starting a workflow with attacker-chosen arguments | the request carries ids only, from the offers list; the app maps an id to a fixed workflow and project; there is no path, no command line, no argument string | what the workflow itself does |
+| A request moved to another Mac, network or phone | `aud`, `net`, `node` and `device_id` are signed and compared | nothing |
+| An agent id taken for a terminal id (one `target` field), or Enter pressed for an agent line | `target_kind` is signed and picks the table; `submit` with an agent target is `bad_request` | nothing |
+| Text to an agent that acts without asking, or into a line the person was typing | `agent_mode` at acceptance and at delivery; offers list only prompting agents; a new agent tab from the phone starts prompting; a terminal needs an empty input line known from prompt marks, and the tab's own "may type here" setting | nothing |
+| A refused request tried again with the same nonce | the nonce is recorded used as soon as the signature verifies, before any other check | nothing |
+| A queued line delivered after revoke or switch-off | the delivery checks run again; Revoke and switch-off drop queued lines at once | nothing |
+| A request read as an answer, or an answer as a request | `kind` is in the signed bytes (an answer has none), and the domains differ | nothing |
+| Many requests (cost, an unattended phone) | gateway flood limit; Term's caps (10 per minute per device, per kind, and queued per device); the bounded result table | a person at the phone can use the allowance |
+| A clock that is wrong | the app compares against the Mac's clock with 2 minutes of skew, as for answers, and keeps the nonce longer than expiry plus skew by a margin; the gateway checks only "at most 60 s ahead" and "not past" | a request refused, never wrongly accepted |
+
+A red-team read of this section is a step before any code (see the steps below).
+
+### Steps, one PR each, all off by default
+
+1. This RFC section, and the red-team read of it (no code).
+2. Gateway: `PhoneRequest` (17), `PhoneRequestResult` (18), `PhoneOffers` (19), `PublishOffers` on
+   the link, forwarding and the stored result, `p2p.phone.requests` (with its `.env.example` line
+   and docs/p2p.md row), `PhoneRequestDomain` and `VerifyPhoneRequest` with the two fixtures as a
+   golden test. Benches: the answer path's existing benches before and after (the request is a
+   second kind of frame on the same path; it adds no allocation to an answer).
+3. Terminal app: the switches, the offers, every check in the table above, the text rules, the
+   typing and the start of the thing.
+4. Phone: the four buttons, Face ID before each send, the fixtures byte for byte.
+
 ## Decision
 
 Pending the owner's answers at the top. Nothing is built.
@@ -1126,6 +1467,47 @@ Pending the owner's answers at the top. Nothing is built.
   `src/p2p/phonelink.go`. Read on origin/main head 324eadb6: the gateway never parsed the signed JSON (it relays
   it and the terminal app verifies), so Term must call the text check; no Go signer or verifier
   changed.
+- 2026-12-16: the owner decided the paired phone may start work on the Mac (four buttons: start a
+  workflow, new agent tab, ask to type, tell the agent to run it), behind Face ID and two switches
+  off by default. New section "The phone may start work on the Mac": `PhoneRequest` (17),
+  `PhoneRequestResult` (18), `PhoneOffers` (19), the signed bytes with fixtures, who checks what,
+  refusals, threats, steps. Amends "never send input" here and in docs/p2p.md. Issue #1711.
+  Design only; nothing built. No ADR is reversed (grep of atlas/adr for send-input and phone rules
+  found none; the rule lived in this RFC and docs/p2p.md).
+- 2026-12-16: phone requests: `PhoneOffers` splits the text switch into `send_text_agent` and
+  `send_text_terminal` (the terminal app's lead and the mobile lead agreed): typing into a shell is
+  remote command running and stays off on its own. One `SEND_TEXT` kind; the target picks the switch.
+- 2026-12-16: phone requests: `QUEUED` status and the `not_idle` and `replaced` reasons (the
+  terminal app's lead): a line to a busy agent is queued (one per agent), answered `QUEUED`, then
+  `DONE` at its idle wait or refused after 5 minutes; terminals never queue. Expiry bounds acceptance.
+- 2026-12-16: phone requests, design clarifications, all in the same section: (1) nonce first:
+  once the signature verifies Term records the nonce as used before any other check, so a
+  request refused for any reason can never be accepted later with the same nonce (check-order
+  paragraph, table and nonce retention); (2) agent permission modes: text to an agent only in a
+  mode that asks the person before acting, checked at acceptance and at delivery, reason
+  `agent_mode`, offers list only such agents, a `NEW_AGENT` tab from the phone starts prompting;
+  (3) idle terminal: an empty input line known from prompt marks (OSC 133) or Term's shell
+  integration; no marks means `submit` is refused `not_idle`, and plain typing only into a line
+  known to be empty (the definition of idle from the previous commit is replaced); (4) a per-tab
+  setting "the phone may type here", separate from the view share, off by default; (5) the audit
+  row of a terminal-typing request keeps `text_sha256`, never the text; (6) the earlier line in
+  "Agents and shared terminals" that had the gateway check the signature now says Term verifies
+  and the gateway only forwards.
+- 2026-12-16: phone requests, review fixes (the reviewer's hold on #1712), all in the section "The
+  phone may start work on the Mac", no new section: (1) a `QUEUED` line is checked again at
+  delivery (device pin and revocation, both switches, offers, target, `mac_locked`) and refused
+  with the matching reason; (2) the gateway keeps the request record until the second result or the
+  queued cap, and the nonce stays held until then (late `DONE`/`REFUSED`); (3) one audit row per
+  request and result (never the text) and a visible notice on the Mac of what arrived, from which
+  phone, to which target; (4) signed `target_kind` (`agent` or `terminal`) added to the signed key
+  list and to `PhoneRequest` as `target_kind = 11` (field numbers 17, 18 and 19 unchanged), and
+  `submit` on an agent target is `bad_request`; fixture 1 regenerated with `target_kind` (fixture 2
+  unchanged); (5) the request `id` equals the nonce; (6) control characters are refused `bad_text`,
+  not stripped, and a terminal with no bracketed paste is refused `bad_text`; (7) "idle" defined;
+  (8) per-kind and queued-per-device caps, and `rate_limited` covers `QUEUED`; (9) what App Attest
+  adds per request, and that biometry per use is a phone flag the Mac cannot verify; (10) nonce
+  retention is expiry plus skew plus a 1 minute margin; (11) offers are an allowlist enforced at
+  execution.
 
 ## Term review, 2026-12-12
 

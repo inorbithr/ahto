@@ -410,3 +410,26 @@ nodes then showed the same log length.
 UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
 join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,
 and checks each form's request through a fake fetch.
+
+## Update 2026-12-14: a member's reads ask the share list
+
+Decided: the same `Shares.Allows(network, repo, AccessRead)` is asked in the authorizer, once,
+for a read that rests on the network-wide member role alone. Such a member reads the
+repositories the node shares for reading, and a short table of node-level reads that carry no
+repository data (`nodeReads` in `src/identity/authorize.go`: `Ping`, `GetInfo`,
+`ListServices`, `WatchStatus`, `GetAuthorityStatus`). A call is allowed when every repository
+it names (the `repo`, `repository` and `repository_id` fields and each entry of `repositories`)
+resolves, through the `Resolve` hook the scoped roles already use, to one repository the node
+shares; the fields are then pinned to the ids. Every other read is refused for such a member
+with `PERMISSION_DENIED` until each service filters its answers to the shared set. Admins, a
+caller on this machine's socket and a scoped member grant covering the repository are not held
+to the list. The network is the one with `authority.member`, as for dispatch.
+
+Built: `Service.Shares` and `Service.Network` (wired in `cli/settings.go` from the same
+`Shares` the P2PService reports), `sharedRead` and `nodeReads` in `src/identity/authorize.go`,
+and `TestMemberReadFollowsShares`.
+
+Amendment 2026-12-16 (issue 1719): a credential on the node's own agent list
+(`identity.LocalAgents`, a file of this node, not an entry of the membership log) is not held
+to the share list for reads, as a caller on this machine is not. Other members keep the rule,
+and so does the same credential on another node. See study 0115.

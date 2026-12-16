@@ -474,6 +474,12 @@ func (s Settings) AuthorityDir(n Network) string {
 	return s.file(f)
 }
 
+// LocalAgentsPath is the file of this node's own agent credentials (identity.LocalAgents),
+// in AuthorityDir. It is a file of this node, not an entry of the membership log.
+func (s Settings) LocalAgentsPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "local-agents")
+}
+
 // GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the
 // entries its group starts with (RFC 0014): genesis in AuthorityDir.
 func (s Settings) GenesisPath(n Network) string {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -177,7 +178,15 @@ func writeNullError(out io.Writer, code int, msg string) {
 
 // forward posts one message. A refusal (401, 403) is tried once more with fresh headers,
 // since the kept session may have ended.
+//
+// A gateway that no longer knows the session (it was ended, or the gateway was swapped)
+// answers a call with an unauthenticated tool result, HTTP 200, which no status check sees.
+// That is refused the same way, but the call is repeated only when fresh headers carry a
+// new session: the gateway refused it before it ran, and the same headers would be refused
+// again. At most one repeat per call.
 func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error {
+	var old map[string]string // the headers the refused answer was made under
+	var heldMsg []byte
 	for try := 0; ; try++ {
 		if p.hdr == nil {
 			h, err := p.headers(ctx)
@@ -185,6 +194,11 @@ func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error
 				return err
 			}
 			p.hdr = h
+		}
+		if heldMsg != nil && maps.Equal(old, p.hdr) {
+			// the same session again: nothing to repeat, the refusal is the answer
+			_, err := out.Write(append(heldMsg, '\n'))
+			return err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(msg))
 		if err != nil {
@@ -207,47 +221,88 @@ func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error
 			p.hdr = nil
 			continue
 		}
-		err = p.relay(resp, out)
+		refused, err := p.relay(resp, out, try == 0)
 		_ = resp.Body.Close()
-		return err
+		if refused == nil || err != nil {
+			return err
+		}
+		heldMsg, old, p.hdr = refused, p.hdr, nil
 	}
 }
 
-func (p *mcpProxy) relay(resp *http.Response, out io.Writer) error {
+// unauthenticatedResult says whether msg is a tool result the gateway refused as
+// unauthenticated (protocol.toolError: isError, with the problem as text).
+func unauthenticatedResult(msg []byte) bool {
+	if !bytes.Contains(msg, []byte(`"isError":true`)) || !bytes.Contains(msg, []byte(`unauthenticated`)) {
+		return false
+	}
+	var m struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(msg, &m) != nil || !m.Result.IsError {
+		return false
+	}
+	for _, c := range m.Result.Content {
+		var pr struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal([]byte(c.Text), &pr) == nil && pr.Code == "unauthenticated" {
+			return true
+		}
+	}
+	return false
+}
+
+// relay writes the gateway's answer to out. With hold set, a first answer that is an
+// unauthenticated tool result is not written but returned, for forward to decide.
+func (p *mcpProxy) relay(resp *http.Response, out io.Writer, hold bool) ([]byte, error) {
 	if s := resp.Header.Get("Mcp-Session-Id"); s != "" {
 		p.session = s
 	}
 	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent {
-		return nil
+		return nil, nil
 	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("the gateway answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("the gateway answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+		wrote := false
 		for sc.Scan() {
 			if d, ok := strings.CutPrefix(sc.Text(), "data:"); ok {
 				if d = strings.TrimSpace(d); d != "" {
+					if hold && !wrote && unauthenticatedResult([]byte(d)) {
+						return []byte(d), nil
+					}
+					wrote = true
 					if _, err := io.WriteString(out, d+"\n"); err != nil {
-						return err
+						return nil, err
 					}
 				}
 			}
 		}
-		return sc.Err()
+		return nil, sc.Err()
 	}
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var c bytes.Buffer
 	if json.Compact(&c, b) != nil {
-		return fmt.Errorf("the gateway answered something that is not JSON")
+		return nil, fmt.Errorf("the gateway answered something that is not JSON")
+	}
+	if hold && unauthenticatedResult(c.Bytes()) {
+		return c.Bytes(), nil
 	}
 	_, err = out.Write(append(c.Bytes(), '\n'))
-	return err
+	return nil, err
 }
 
 // rpcError is the JSON-RPC error that answers msg with err, or nil for a notification.
