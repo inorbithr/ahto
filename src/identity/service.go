@@ -92,6 +92,10 @@ type Service struct {
 	// A nil Shares shares nothing, so a remote member reads no repository.
 	Shares  *p2p.Shares
 	Network string
+	// AnyRepoKey says whether some repository of the lake, removed ones included, has an identity
+	// key that match accepts (source.Server.AnyRepoKey). With a never_share list it lets a free SQL
+	// query through while the lake holds nothing barred. Nil: assume it does (closed).
+	AnyRepoKey func(match func(key string) bool) bool
 	// LocalAgents is this node's own list of agent credentials, kept beside the node's files
 	// and never in the membership log, which every node of the network replays. A credential on
 	// it reads as a caller on this machine does (Authorize), on this node only. Nil: none.

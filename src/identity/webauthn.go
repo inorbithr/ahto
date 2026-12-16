@@ -43,23 +43,9 @@ const (
 	flagED = 0x80 // extensions follow
 )
 
-// cborDec reads the attestation object and the COSE key only: no duplicate keys, no
-// indefinite lengths, no tags, shallow and small.
-var cborDec = func() cbor.DecMode {
-	dm, err := cbor.DecOptions{
-		DupMapKey:         cbor.DupMapKeyEnforcedAPF,
-		IndefLength:       cbor.IndefLengthForbidden,
-		TagsMd:            cbor.TagsForbidden,
-		MaxNestedLevels:   4,
-		MaxArrayElements:  16,
-		MaxMapPairs:       16,
-		FieldNameMatching: cbor.FieldNameMatchingCaseSensitive,
-	}.DecMode()
-	if err != nil {
-		panic(err) // constant options
-	}
-	return dm
-}()
+// cborDec reads the attestation object and the COSE key only (the phone link's App Attest reads
+// with the same rules).
+var cborDec = p2p.StrictCBOR
 
 // authData is the authenticator data a ceremony signs; id and key only on registration.
 type authData struct {

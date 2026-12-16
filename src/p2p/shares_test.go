@@ -75,3 +75,90 @@ func TestSharesNilAllowsNothing(t *testing.T) {
 		t.Fatal("a nil Shares allowed a repository")
 	}
 }
+
+// A never_share entry beats every share glob, however wide (RFC 0062), and a share or dispatch
+// entry that names a barred repository outright refuses the config.
+func TestSharesNeverBarsWideGlob(t *testing.T) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{{Repo: "*/*/*", Access: "run"}}}})
+	const private = "example.com/acme/private"
+	if !s.Allows("acme", private, AccessRead) {
+		t.Fatal("setup: the wide glob shares nothing")
+	}
+	if err := s.SetNever([]string{"example.com/acme/private", "example.com/closed/*"}); err != nil {
+		t.Fatal(err)
+	}
+	for repo, want := range map[string]bool{
+		private:                      false,
+		"example.com/closed/app":     false,
+		"example.com/closed/x":       false,
+		"example.com/acme/public":    true,
+		"example.com/acme/private-2": true,
+	} {
+		if got := s.Allows("acme", repo, AccessRun); got != want {
+			t.Errorf("Allows(%q) = %v, want %v", repo, got, want)
+		}
+		if got := s.Barred(repo); got == want {
+			t.Errorf("Barred(%q) = %v", repo, got)
+		}
+	}
+	if !s.Barring() {
+		t.Error("Barring is false with a list")
+	}
+	// A bad entry fails closed: the list in force stays, nothing is dropped (RFC 0062).
+	if err := s.SetNever([]string{"example.com/acme/private", "bad[glob"}); err == nil {
+		t.Error("a list with a bad glob was taken")
+	}
+	if !s.Barred(private) || !s.Barred("example.com/closed/app") {
+		t.Error("a refused list changed the list in force")
+	}
+	_ = s.SetNever(nil)
+	if s.Barring() || !s.Allows("acme", private, AccessRead) {
+		t.Error("an emptied list still bars")
+	}
+	var none *Shares
+	if none.Barred(private) || none.Barring() {
+		t.Error("a nil Shares bars")
+	}
+}
+
+func TestCheckNeverShare(t *testing.T) {
+	never := []string{"example.com/acme/private", "example.com/closed/*"}
+	nets := func(repo string) []Network {
+		return []Network{{ID: "acme", Share: []Share{{Repo: repo, Access: "read"}}}}
+	}
+	for _, c := range []struct {
+		name     string
+		never    []string
+		nets     []Network
+		dispatch []string
+		bad      bool
+	}{
+		{"nothing barred", nil, nets("example.com/acme/private"), []string{"example.com/acme/private"}, false},
+		{"wide share is filtered at check time", never, nets("*/*/*"), []string{"example.com/*/*"}, false},
+		{"explicit share", never, nets("example.com/acme/private"), nil, true},
+		{"explicit share under a never glob", never, nets("example.com/closed/app"), nil, true},
+		{"explicit dispatch repo", never, nil, []string{"example.com/closed/app"}, true},
+		{"unrelated explicit entry", never, nets("example.com/acme/public"), []string{"example.com/acme/public"}, false},
+		{"bad never glob", []string{"bad[glob"}, nil, nil, true},
+	} {
+		if err := CheckNeverShare(c.never, c.nets, c.dispatch); (err != nil) != c.bad {
+			t.Errorf("%s: %v, want refusal %v", c.name, err, c.bad)
+		}
+	}
+}
+
+// BenchmarkSharesAllowsNever is BenchmarkSharesAllows with a never_share list that does not
+// match: the cost of the rule on the path a shared repository takes.
+func BenchmarkSharesAllowsNever(b *testing.B) {
+	s := NewShares([]Network{{ID: "acme", Share: []Share{
+		{Repo: "example.com/acme/*", Access: "read"},
+		{Repo: "example.com/team/*", Access: "run"},
+	}}})
+	_ = s.SetNever([]string{"example.com/closed/*", "example.com/private/app"})
+	b.ReportAllocs()
+	for b.Loop() {
+		if !s.Allows("acme", "example.com/team/app", AccessRun) {
+			b.Fatal("refused")
+		}
+	}
+}

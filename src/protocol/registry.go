@@ -98,6 +98,11 @@ type Options struct {
 	// the stream with that status (atlas/rfc/0047, P4). It decides as Authorize does and
 	// journals nothing. Nil leaves a stream as Authorize found it when it opened.
 	Recheck func(c *Caller, rpc *transcode.Rpc, req proto.Message) error
+	// Redact, when set, is asked once for each call Authorize let through and may return a
+	// function that edits each answer of the call before any surface sends it, for the rows the
+	// caller may not see (identity.Service.Redact, the never_share list). Nil, or a nil return,
+	// leaves the answers as the backend sent them.
+	Redact func(c *Caller, rpc *transcode.Rpc) func(proto.Message)
 	// RecheckEvery is the longest an idle stream goes between rechecks. 0 is
 	// DefaultRecheckEvery.
 	RecheckEvery time.Duration
