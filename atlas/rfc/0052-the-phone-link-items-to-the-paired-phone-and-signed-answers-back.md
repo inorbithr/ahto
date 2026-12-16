@@ -1147,31 +1147,28 @@ confirm: `aud`/`net`/`node` (same reason as in the answer) and signing `name`, `
 `submit`. Without them a gateway could change which workflow runs, in which project, or whether
 Enter is pressed, under a valid signature.
 
-**Fixtures (mobile copies these byte for byte; Term and Go test against them).** Review change
-2026-12-16: the signed `send_text` bytes now carry `target_kind`, so fixture 1 below (made before
-that key) no longer matches the layout: its signed bytes, digest and sample signature must be
-regenerated with the key `"target_kind":"terminal"` (between `target` and `text_sha256`) before
-any code uses it, and no signature is to be written by hand. Fixture 2 (`start_workflow`) has no
-`target`, so it has no `target_kind` and stays valid as it is. Test key, never
+**Fixtures (mobile copies these byte for byte; Term and Go test against them).** Fixture 1
+carries `"target_kind":"terminal"` (between `target` and `text_sha256`); fixture 2
+(`start_workflow`) has no `target`, so it has no `target_kind`. Test key, never
 a real key: the private scalar is `0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20`;
 its public key (X9.63) is
 `04515c3d6eb9e396b904d3feca7f54fdcd0cc1e997bf375dca515ad0a6c3b4035f4536be3a50f318fbf9a5475902a221502bef0d57e08c53b2cc0a56f17d9f9354`;
-`device_id` is `4269889431e3131966fcaf6a45714194`. ECDSA signatures differ on every run; the
-digest below is fixed and the signature shown is one valid sample (a verifier must accept it; a
-signer need not reproduce it).
+`device_id` is `4269889431e3131966fcaf6a45714194`. ECDSA signatures are randomized and differ
+on every run: a fixture checks by verifying, not by byte comparison. The digest below is fixed and
+the signature shown is one valid sample (a verifier must accept it; a signer need not reproduce it).
 
 | | 1: `send_text` | 2: `start_workflow` |
 | --- | --- | --- |
 | `text` | `go test ./src/p2p -run TestPhone` | (none) |
 | `text_sha256` | `6774e97fa8c2c3eee932c3344d291b9e48a2c131cf911619aa3bf658f0961751` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| signed bytes (the whole line, 347 and 361 bytes) | see below | see below |
-| digest, SHA-256 of `ahto-phone-request-v1` then the bytes | `88ee521a4ce0de92c36af53176da1b6f664516ada11d4e3d2d50b5b7e2d42a29` | `e405da3303fca79d0c1ef2612c66e73aaa10624b1b7c3986c64bd71b89fa2959` |
-| sample signature, `r \|\| s` | `ec4a0583676b9ad91b20f5710e0374489f292877ed7a68c0d6fedd063187b2a17cb4494497dfe77e7210738aa2839e7e7bc9cec939cd701b0f018952ad1f183a` | `314534c57d9f5dd06309ad0ca5fd111a4e877d0bb686a76b0050a14e236659f03adfff32a36e5e50dac7c886c39039103ea5c6b5222698f197d1a256527510a0` |
+| signed bytes (the whole line, 372 and 361 bytes) | see below | see below |
+| digest, SHA-256 of `ahto-phone-request-v1` then the bytes | `a56ded60dc8fd6bf79c80538bec60c445199eb80bc5b80b5a05789b9276d2640` | `e405da3303fca79d0c1ef2612c66e73aaa10624b1b7c3986c64bd71b89fa2959` |
+| sample signature, `r \|\| s` | `32ee1546d4127d3aa0e4d72f63fafeb07eebe6b92c999186b8a515ce3fc74887703b112885711813b0172f4537047404758e96c2e8699f0598d156f54d7f81b1` | `314534c57d9f5dd06309ad0ca5fd111a4e877d0bb686a76b0050a14e236659f03adfff32a36e5e50dac7c886c39039103ea5c6b5222698f197d1a256527510a0` |
 
 Signed bytes of fixture 1 (`send_text`, to terminal `t-7f3a91c2`, with Enter):
 
 ```
-{"aud":"4f8c1a7e9b2d4c63a5e0b1d2c3f40516","device_id":"4269889431e3131966fcaf6a45714194","expires_at":1797422460000,"kind":"send_text","net":"net-example","node":"12D3KooWExampleGatewayPeer","nonce":"AAECAwQFBgcICQoLDA0ODw","submit":true,"target":"t-7f3a91c2","text_sha256":"6774e97fa8c2c3eee932c3344d291b9e48a2c131cf911619aa3bf658f0961751","v":1}
+{"aud":"4f8c1a7e9b2d4c63a5e0b1d2c3f40516","device_id":"4269889431e3131966fcaf6a45714194","expires_at":1797422460000,"kind":"send_text","net":"net-example","node":"12D3KooWExampleGatewayPeer","nonce":"AAECAwQFBgcICQoLDA0ODw","submit":true,"target":"t-7f3a91c2","target_kind":"terminal","text_sha256":"6774e97fa8c2c3eee932c3344d291b9e48a2c131cf911619aa3bf658f0961751","v":1}
 ```
 
 Signed bytes of fixture 2 (`start_workflow` `wf-release-check` in project `p-ahto`):
@@ -1180,8 +1177,9 @@ Signed bytes of fixture 2 (`start_workflow` `wf-release-check` in project `p-aht
 {"aud":"4f8c1a7e9b2d4c63a5e0b1d2c3f40516","device_id":"4269889431e3131966fcaf6a45714194","expires_at":1797422460000,"kind":"start_workflow","name":"wf-release-check","net":"net-example","node":"12D3KooWExampleGatewayPeer","nonce":"EBESExQVFhcYGRobHB0eHw","project":"p-ahto","text_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","v":1}
 ```
 
-(Made 2026-12-16 with a throwaway Go program over `crypto/ecdsa`; each signature was verified
-against the public key over the digest. The step that builds `VerifyPhoneRequest` adds these as
+(Made 2026-12-16 with a throwaway Go test over the repo's `DomainDigest`, `SignDomain` and
+`VerifyDomain`; each signature was verified against the public key over the digest, fixture 2's
+unchanged and fixture 1's new. The step that builds `VerifyPhoneRequest` adds these as
 its golden test.)
 
 ### Who checks what
@@ -1479,7 +1477,7 @@ Pending the owner's answers at the top. Nothing is built.
 - 2026-12-16: phone requests: `PhoneOffers` splits the text switch into `send_text_agent` and
   `send_text_terminal` (the terminal app's lead and the mobile lead agreed): typing into a shell is
   remote command running and stays off on its own. One `SEND_TEXT` kind; the target picks the switch.
-  - 2026-12-16: phone requests: `QUEUED` status and the `not_idle` and `replaced` reasons (the
+- 2026-12-16: phone requests: `QUEUED` status and the `not_idle` and `replaced` reasons (the
   terminal app's lead): a line to a busy agent is queued (one per agent), answered `QUEUED`, then
   `DONE` at its idle wait or refused after 5 minutes; terminals never queue. Expiry bounds acceptance.
 - 2026-12-16: phone requests, design clarifications, all in the same section: (1) nonce first:
@@ -1503,7 +1501,7 @@ Pending the owner's answers at the top. Nothing is built.
   request and result (never the text) and a visible notice on the Mac of what arrived, from which
   phone, to which target; (4) signed `target_kind` (`agent` or `terminal`) added to the signed key
   list and to `PhoneRequest` as `target_kind = 11` (field numbers 17, 18 and 19 unchanged), and
-  `submit` on an agent target is `bad_request`; fixture 1 must be regenerated (fixture 2 is
+  `submit` on an agent target is `bad_request`; fixture 1 regenerated with `target_kind` (fixture 2
   unchanged); (5) the request `id` equals the nonce; (6) control characters are refused `bad_text`,
   not stripped, and a terminal with no bracketed paste is refused `bad_text`; (7) "idle" defined;
   (8) per-kind and queued-per-device caps, and `rate_limited` covers `QUEUED`; (9) what App Attest
