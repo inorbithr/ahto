@@ -270,6 +270,7 @@ func (s *state) setHolders(e EntryV2) error {
 		return QuorumError("a holder is not a credential of the log")
 	}
 	s.holders, s.holderK, s.holderDigest = bytes.Clone(hashes), int(e.Arg), holdersDigest(hashes, e.Arg)
+	s.holderWho = slices.Sorted(slices.Values(persons)) // the credentials come in no fixed order
 	s.actions = nil
 	return nil
 }

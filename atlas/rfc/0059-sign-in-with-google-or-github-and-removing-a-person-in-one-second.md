@@ -445,10 +445,10 @@ Four new kinds. Everything else is an existing kind. Field layout in the style o
 KindLink     = 30 // F0 person id, F1 provider ("google", "github"; 1 to 16 bytes of a-z), F2 the 32-byte subject hash; arg the unix seconds of the provider check that made it; needs ssoReader; never non-critical
 KindSsoRules = 31 // F0 the rules, a deterministic proto of ahto.identity.v1.SignInRules, at most 4096 bytes; arg its schema version (1); needs ssoReader; never non-critical; class D (below)
 KindSuspend  = 32 // F0 person id, F1 hash of the admission it suspends; needs ssoReader; never non-critical. No time in it: a suspension ends only by KindLift or by a final KindRevokePerson
-KindLift     = 33 // F0 person id, F1 hash of the admission; ends a suspension; signed by the lifting holder's own credential (as KindApprove is); needs ssoReader; never non-critical
+KindLift     = 33 // F0 person id, F1 hash of the admission, F2 the lifting holder's tagged credential key, F3 its signature (domain ahto-lift-v1) of the network, person, admission and the hash of the suspend entry; ends a suspension; needs ssoReader; never non-critical
 ```
 
-(`KindApprove` is 29, the newest kind. `fieldCount` gets `KindLink: 3, KindSsoRules: 1, KindSuspend: 2, KindLift: 2`. The
+(`KindApprove` is 29, the newest kind. `fieldCount` gets `KindLink: 3, KindSsoRules: 1, KindSuspend: 2, KindLift: 4` (changed in PR 2: the lift carries the holder's key and signature, as an approval does, because the entry is written by an admin node and nothing else in it proves which holder asked). The
 actor and note fields after them are as for every kind.)
 
 **Subject hash.** `F2 = version byte || HMAC-SHA-256(subjectKey[version], "ahto/sso/subject/v1\n" || network id || "\n" || provider || "\n" || subject)`
@@ -1216,7 +1216,7 @@ the contract.
 3. **A second reader of the membership log.** `netIndex` in `src/identity/persons.go:72` replays
    entries a second time beside `p2p.Snapshot`, and has its own `KindRevokePerson` case. A new
    kind must be added in both until the identity side reads the snapshot. PR 2 adds the two
-   cases and a test that fails when the two disagree; folding them is a separate change.
+   cases and a test that fails when the two disagree (`TestNetIndexAgreesWithSnapshot`); folding them is a separate change.
 4. **Revoke has two shapes** (`Revoke` and `RevokeRole`) and `RevokeSession` for sessions; the
    removal adds no fourth.
 5. **A `secret` type in `src/forge` that prints `***`**, and `src/internal/redact`. The provider
@@ -1238,6 +1238,7 @@ the contract.
 ## 13. Status log
 
 - 2026-12-16: written from the code at `ad61fed3`; nothing built.
+- 2026-12-16 (PR 2 built, `feat(p2p): KindLink, KindSsoRules, KindSuspend, KindLift ...`, from `a3683ab5`): the four kinds, apply rules 1 to 8, `VerifyVersion` 7, checkpoint version 5 (a flag byte for the co-sign and sign-in trailers), `ErrHolderFloor`, `ErrRateLimited`, `ErrNeedsApproval`. Found while building, and decided: (1) RFC 0050's gate (`KindApprovalUsed`, step 3) is not built, so `apply` had no class D check at all; the split is one predicate (`removalOf`, read by `apply` and by `Snapshot.PersonRemoval`, which `identity.Revoke` calls to write `KindSuspend`) and class D means an open, log-applied action that k holders approved for `OpDigest(kind, fields)`, complete at least `ActWindowD` ago, spent by the entry that uses it; step 3 will read the same digest. (2) `ahto p2p revoke` signs a peer out of the v1 log (`p2p.Log`, `ActRevoke`) and writes none of the v2 revoke kinds, so the CLI needed no change; the claim in D6 item 4 that it is covered "because the rule is in apply" is true only of the v2 log. (3) A holder's credential is class D too: one admin revoking holder keys would otherwise leave fewer than k holders. (4) `KindLift` carries the holder's signature (above). (5) "Owner" and "guardian" have no notion in the snapshot: they are class D when they hold `network.admin` or a holder key. (6) The rules message is in `identity.proto` (`SignInRules`, messages only, no rpc); `admit_by_hand` is a plain proto3 bool, so an entry that omits it reads as off, and the apply rule refuses off while a holder set stands and a rule grants a write role. PR 4 decides whether the field needs presence. Specs: `CoSign.sso` (suspend floor, ungated or gated removal by target), `SsoLink` (one subject, one live person), each with a window cfg.
 - 2026-12-16 (round 2): a suspension never becomes a removal by waiting (only k approvals), and `RevokeRole` of admin stays a role-only ungrant; one suspend per person until a lift, and the holders' quorum path with no admin; limits per signer and per network counted in apply, WAIT with no holder set; any live non-suspended holder lifts and a suspended holder cannot co-sign or lift; the forward bound on log time; the Docker callback through the host process with `CompleteSignIn`, never trusting the bridge; `sign_in_id` kept out of URLs; the device key's hash committed at start; a stable random versioned subject key carried across a rekey; the bind nonce from `CreateSignInChallenge`; `PEER_OFFLINE` field meaning; `n = 0` for shared sessions; welcome-screen fields; phone admit TTL 1 s; ADR 0080 named for run_as; org_rules never network-wide.
 - 2026-12-16: revised after review: apply and `ahto p2p revoke` split behind the reader fence and RFC 0050's class D
   list edited (D6); Q1 answered as a proposal (suspend for admins and holders, rate limit); the cut bounds
