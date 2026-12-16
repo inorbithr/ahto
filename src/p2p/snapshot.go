@@ -76,6 +76,10 @@ type Snapshot struct {
 	inv       layered[[32]byte, int] // index into invites, by token hash
 	rec       Recovery
 	cos       *Cosign                  // the co-sign state, nil until a holder set is written (cosign.go)
+	holderWho []string                 // the persons that hold a holder key (sso.go)
+	links     layered[string, linkRow] // a person's link to a provider (sso.go)
+	susp      layered[string, suspRow] // the suspension of a person's admission (sso.go)
+	rules     []byte                   // the KindSsoRules message in force
 	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
 	auth      PasskeyPolicy
 	roots     [][]byte // the attestation roots' DER public keys, as auth.Roots tags them
@@ -620,16 +624,25 @@ type state struct {
 	holderDigest [32]byte      // of the set and k, which every payload names
 	actions      []*Action     // the open co-sign actions, oldest first
 	used         []usedRequest // the signed requests that opened an action, until their expiry
-	opened       []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
-	reader       uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
-	maxKind      byte          // test hook: the highest kind this node knows, 0 for all
+	holderWho    []string      // the persons that hold a holder key, from the set's write (sso.go)
+	links        layered[string, linkRow]
+	subs         layered[string, subOwner] // by subject hash, who it is linked to
+	susp         layered[string, suspRow]  // by person key
+	rules        []byte                    // the KindSsoRules message in force
+	limAdmin     int                       // its removals_per_admin_hour, 0 for the default
+	limNet       int                       // its removals_per_network_hour
+	rate         rateState                 // the hour's ungated removals, by log time
+	opened       []byte                    // the guardian keys that opened a rekey since the last completed one, 32 bytes each
+	reader       uint64                    // test hook: the reader version this node claims, 0 for ReaderVersion
+	maxKind      byte                      // test hook: the highest kind this node knows, 0 for all
 }
 
 // newState is an empty state: the maps by string sorted, the rest hashed.
 func newState() state {
 	return state{admins: map[string]flips{}, idle: map[string]uint64{},
 		people: people{who: sorted[string, uint32](), gens: dense[principal]()}, peers: sorted[peer.ID, binding](),
-		creds: sorted[string, binding](), pass: sorted[string, Passkey]()}
+		creds: sorted[string, binding](), pass: sorted[string, Passkey](),
+		links: sorted[string, linkRow](), subs: sorted[string, subOwner](), susp: sorted[string, suspRow]()}
 }
 
 // newGen is the gen of a new principal.
@@ -678,6 +691,8 @@ func (s *state) snapshot() *Snapshot {
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
 	}
+	n.holderWho, n.rules = s.holderWho, s.rules
+	n.links, n.susp = s.links.share(), s.susp.share()
 	n.people = s.people.share() //nolint:staticcheck // QF1008: s.share() would read as the whole state's
 	n.peers, n.creds, n.pass = s.peers.share(), s.creds.share(), s.pass.share()
 	n.inv, n.invites = s.inv.share(), s.invites.share()
@@ -716,6 +731,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	}
 	if (e.Kind == KindHolders || e.Kind == KindAction || e.Kind == KindApprove) && (e.Flags&FlagNonCritical != 0 || s.minReader < cosignReader) {
 		return errors.New("a co-sign entry is never non-critical, and needs KindMinReader 9 first")
+	}
+	if ssoKind(e.Kind) && (e.Flags&FlagNonCritical != 0 || s.minReader < ssoReader) {
+		return errors.New("a sign-in or suspension entry is never non-critical, and needs KindMinReader 10 first")
 	}
 	if n := fieldCount[e.Kind]; e.N < n || e.N > n+2 {
 		return fmt.Errorf("kind %d has %d fields, want %d and an optional actor and note", e.Kind, e.N, n)
@@ -805,6 +823,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no person id")
 		}
 		p, ok := s.person(f0)
+		if ok && s.minReader >= ssoReader && s.susp.len() > 0 {
+			if r, held := s.susp.get(p.who); held && r.state == suspended && r.adm == p.adm {
+				return errors.New("the person is suspended: a holder lifts it, or k approvals remove them")
+			}
+		}
 		if !ok || !p.live {
 			p = principal{gen: s.newGen(), who: p.who}
 		}
@@ -862,8 +885,24 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return fmt.Errorf("an ungrant of a join needs KindMinReader %d first", ungrantJoinReader)
 		}
 		r := p.union(g.glob, g.h)
-		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
-			return ErrLastAdmin
+		var spent [32]byte
+		var gated bool
+		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 {
+			// Taking network.admin away is class D while a holder set stands: a role-only
+			// ungrant, not a suspension (RFC 0059, D6).
+			if s.minReader >= ssoReader && len(s.holders) > 0 {
+				var ok bool
+				if spent, ok = s.approved(OpDigest(KindUngrant, f0, f1), e.Time); !ok {
+					return ErrNeedsApproval
+				}
+				gated = true
+			}
+			if s.lastAdmin(string(f0), "", e.Time) {
+				return ErrLastAdmin
+			}
+		}
+		if gated {
+			s.use(spent)
 		}
 		p.grants = slices.Delete(slices.Clone(p.grants), i, i+1)
 		p.timed = slices.ContainsFunc(p.grants, func(g roleGrant) bool { return g.exp != 0 })
@@ -877,8 +916,32 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		switch e.Kind {
 		case KindRevokePerson:
 			if p, ok := s.person(f0); ok && bytes.Equal(p.adm[:], f1) {
+				var spent [32]byte
+				var gated bool
+				if s.minReader >= ssoReader {
+					// The class D split by target (RFC 0059, D6): an admin or a holder needs k
+					// approvals once a holder set stands, anyone else is counted and limited.
+					var err error
+					if spent, gated, err = s.classDRevoke(e, p); err != nil {
+						return err
+					}
+					if !gated && p.live {
+						if err := s.rateCheck(e); err != nil {
+							return err
+						}
+					}
+				}
 				if s.lastAdmin(string(f0), "", e.Time) {
 					return ErrLastAdmin
+				}
+				if gated {
+					s.use(spent)
+				} else if s.minReader >= ssoReader && p.live {
+					s.rateCount(e)
+				}
+				if r, ok := s.susp.get(p.who); ok && r.adm == p.adm {
+					r.state = removed
+					s.susp.set(p.who, r)
 				}
 				p.live = false
 				s.put(p)
@@ -886,8 +949,28 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			}
 		case KindRevokeCredential:
 			if b, ok := getString(s.creds, f0); ok && bytes.Equal(b.adm[:], f1) {
+				var spent [32]byte
+				var gated bool
+				if s.minReader >= ssoReader && b.live {
+					// A device or a key is ungated and limited; the key of a holder is not: with
+					// it one admin could leave fewer than k holders (RFC 0059, D6).
+					if hash := sha256.Sum256(f0); len(s.holders) > 0 && keyIndex(s.holders, string(hash[:])) >= 0 {
+						var ok bool
+						if spent, ok = s.approved(OpDigest(KindRevokeCredential, f0, f1), e.Time); !ok {
+							return ErrNeedsApproval
+						}
+						gated = true
+					} else if err := s.rateCheck(e); err != nil {
+						return err
+					}
+				}
 				if s.lastAdmin("", string(f0), e.Time) {
 					return ErrLastAdmin
+				}
+				if gated {
+					s.use(spent)
+				} else if s.minReader >= ssoReader && b.live {
+					s.rateCount(e)
 				}
 				b.live = false
 				s.creds.set(s.keys.of(f0), b)
@@ -997,6 +1080,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		return s.openAction(e, h)
 	case KindApprove:
 		return s.approveAction(e)
+	case KindLink, KindSsoRules, KindSuspend, KindLift:
+		return s.applySSO(e, h)
 	}
 	return nil
 }

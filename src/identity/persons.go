@@ -23,6 +23,7 @@ type personRow struct {
 	created  int64
 	exp      uint64 // unix seconds, 0 never
 	live     bool
+	suspend  bool       // not live because a KindSuspend ended access; a lift brings it back
 	grants   []grantRow // in log order
 }
 
@@ -71,7 +72,16 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 		}
 	case p2p.KindRevokePerson:
 		if p := x.persons[string(f0)]; p != nil && bytes.Equal(p.adm[:], f1) {
-			p.live = false
+			p.live, p.suspend = false, false
+		}
+	case p2p.KindSuspend:
+		// As p2p's apply: the person stays in the table but counts as not live, until a lift.
+		if p := x.persons[string(f0)]; p != nil && p.live && bytes.Equal(p.adm[:], f1) {
+			p.live, p.suspend = false, true
+		}
+	case p2p.KindLift:
+		if p := x.persons[string(f0)]; p != nil && p.suspend && bytes.Equal(p.adm[:], f1) {
+			p.live, p.suspend = true, false
 		}
 	}
 }
