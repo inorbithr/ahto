@@ -285,3 +285,28 @@ func TestFunctionArrowSurfaceAuthorizes(t *testing.T) {
 		}
 	}
 }
+
+// The rpc policy (protocol.rpcs) holds for a routed surface in either mode: an rpc the policy
+// leaves out is not served on the route that reads it, with sign-in off and with it on.
+func TestRoutedSurfaceFollowsRpcPolicy(t *testing.T) {
+	s, dirs := twoRepos(t)
+	srv, local := startServer(t, s)
+	a := repoOf(t, srv, dirs[0])
+	allow := func(*protocol.Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+	for name, authz := range map[string]protocol.Authorize{"signin off": nil, "signin on": allow} {
+		for _, rpc := range []string{"GetFile", "FindFiles", "GetActivity", "ListFileStats", "RunQuery"} {
+			f := &fixtureServer{srv: srv, url: gatewayWith(t,
+				protocol.Settings{Rpcs: protocol.Policy{Deny: []string{"source." + rpc}}},
+				protocol.Options{Version: "test", Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Authorize: authz})}
+			for route, path := range surfaceRoutes(a) {
+				want := map[string]string{"raw": "GetFile", "arrow files": "FindFiles", "arrow activity": "GetActivity", "arrow stats": "ListFileStats", "arrow query": "RunQuery"}[route]
+				if want != rpc {
+					continue
+				}
+				if ans, body := f.get(t, path); ans.StatusCode != http.StatusNotFound {
+					t.Errorf("%s, %s with %s denied: %d %.80s", name, route, rpc, ans.StatusCode, body)
+				}
+			}
+		}
+	}
+}

@@ -97,9 +97,9 @@ func NewRoutedSurface(name, path string, route Route, handler func(g *Gateway) h
 // routedKey is the context key of the request a routed surface was authorized for.
 type routedKey struct{}
 
-// Authorized is the request of the rpc the gateway authorized a routed surface's request as,
+// Authorized is the request of the rpc the gateway admitted a routed surface's request as,
 // with the fields Options.Authorize pinned (the repository, as its id): a handler serves the
-// repository this holds, never the text of the path. Nil when sign-in is off.
+// repository this holds, never the text of the path.
 func Authorized(ctx context.Context) proto.Message {
 	m, _ := ctx.Value(routedKey{}).(proto.Message)
 	return m
@@ -108,21 +108,29 @@ func Authorized(ctx context.Context) proto.Message {
 // Authorizing reports whether Options.Authorize decides each call: sign-in is on.
 func (g *Gateway) Authorizing() bool { return g.opts.Authorize != nil }
 
-// AuthorizeHTTP runs Options.Authorize for an HTTP request as the rpc it reads, with the
-// Caller the guard built for it, as Invoke does for a call on any other surface, and answers
-// whom the request runs as. The error is a gRPC status for FromError: Unauthenticated
-// without a session, PermissionDenied when a grant does not allow it. Authorize may rewrite
-// fields of req (a scoped grant pins repo to the repository's id); the handler serves req.
-// Without Options.Authorize every request passes.
+// AuthorizeHTTP admits an HTTP request as the rpc it reads, as Invoke admits a call on any
+// other surface: the rpc must be one the gateway serves (protocol.rpcs), a call that changes
+// state or runs the caller's code passes the write gate, and with Options.Authorize set that
+// runs with the Caller the guard built for the request (the one REST hands Invoke). It
+// answers whom the request runs as. The error is a gRPC status for FromError: NotFound for an
+// rpc the policy leaves out, Unauthenticated without a session, PermissionDenied when a
+// grant does not allow it. Authorize may rewrite fields of req (a scoped grant pins repo to
+// the repository's id); the handler serves req.
 func (g *Gateway) AuthorizeHTTP(r *http.Request, rpc string, req proto.Message) (string, error) {
-	if g.opts.Authorize == nil {
-		return "", nil
-	}
 	rp, ok := g.Lookup(rpc)
 	if !ok {
 		return "", status.Errorf(codes.NotFound, "the rpc %s is not served", rpc)
 	}
-	return g.opts.Authorize(CallerOf(r.Context()), rp, req)
+	c := CallerOf(r.Context())
+	if !ChangesNothing(rp, req, g.opts.Builtin) || (g.settings.AllowRemote && RunsCallerCode(rp)) {
+		if err := g.allowWrite(r.Context(), "http", c); err != nil {
+			return "", err
+		}
+	}
+	if g.opts.Authorize == nil {
+		return "", nil
+	}
+	return g.opts.Authorize(c, rp, req)
 }
 
 // ImmutableCache is the Cache-Control of an answer that never changes, with sign-in off.
@@ -142,18 +150,19 @@ func (g *Gateway) SetImmutable(h http.Header) {
 	h.Add("Vary", SessionHeader)
 }
 
-// guardSurface is h as mount serves it: with sign-in off, h; with it on, h behind the
-// authorization its surface says it has, or a refusal for a surface that says none.
+// guardSurface is h as mount serves it: a routed surface behind its rpc policy and, with sign-in
+// on, its authorization; with sign-in on, another surface as it says it authorizes, or a
+// refusal for one that says none.
 func (g *Gateway) guardSurface(s Surface, h http.Handler) http.Handler {
-	if g.opts.Authorize == nil {
-		return h
-	}
 	var (
 		kind  authKind
 		route Route
 	)
 	if a, ok := s.(authorizes); ok {
 		kind, route = a.how()
+	}
+	if g.opts.Authorize == nil && kind != authRoutes {
+		return h
 	}
 	switch kind {
 	case authInvokes, authPublic:
