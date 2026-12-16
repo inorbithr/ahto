@@ -46,7 +46,7 @@ func readHookSecret(path string) ([]byte, error) {
 }
 
 func (s *Server) hookSurface() protocol.Surface {
-	return protocol.NewSurface("github_hook", hookPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.hook) })
+	return protocol.NewPublicSurface("github_hook", hookPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.hook) })
 }
 
 // hookAnswer is what a delivery gets back; GitHub shows it on the webhook's page.

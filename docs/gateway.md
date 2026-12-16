@@ -763,7 +763,7 @@ g, err := protocol.New(ctx, settings, protocol.Options{
     // A gRPC service served from inside the process, with no port.
     Local: []protocol.Local{{Name: "orders", Desc: &ordersv1.OrderService_ServiceDesc, Impl: &orders.Service{}}},
     // A surface of your own. A built-in name replaces that surface.
-    Surfaces: []protocol.Surface{protocol.NewSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
+    Surfaces: []protocol.Surface{protocol.NewInvokingSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
         return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
             rpc, _ := g.Lookup("orders.ListOrders")
             req, _ := protocol.Decode(rpc, nil)
@@ -773,6 +773,14 @@ g, err := protocol.New(ctx, settings, protocol.Options{
     })},
 })
 ```
+
+A surface that does not call an rpc through `Gateway.Call` or `Invoke` says which rpc each of
+its routes reads, with `protocol.NewRoutedSurface(name, path, route, handler)`: with sign-in on
+the gateway authorizes that rpc for the request before the handler runs, as it does for REST,
+and the handler serves the request it was authorized for (`protocol.Authorized`).
+`NewInvokingSurface` marks a handler whose every call goes through `Call` or `Invoke`, and
+`NewPublicSurface` one that answers the same to everyone. A surface made with `NewSurface`
+declares nothing, so it is not served (403) while sign-in is on.
 
 A service with its own settings embeds the base `config.Config` in its struct and loads it
 with `config.Load`, so it gets the same layers.
