@@ -1076,6 +1076,10 @@ pub struct PhoneItem {
     /// The agent it belongs to.
     #[prost(string, tag="15")]
     pub agent: ::prost::alloc::string::String,
+    /// The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+    /// bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+    #[prost(string, tag="16")]
+    pub agent_id: ::prost::alloc::string::String,
 }
 /// PhoneAnswerOption is an answer a row allows.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
