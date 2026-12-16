@@ -185,6 +185,11 @@ message GetInfoResponse {
   // The optional things this build does, sorted ("upgrade", "version-fields"). A client
   // enables only what it finds here and ignores a name it does not know.
   repeated string capabilities = 30;
+  // The serving gateway's own node key as a credential id: hex, the type byte (01 for
+  // Ed25519) then the public key, the form ListCredentials and Revoke use. A client marks
+  // that credential "this gateway's key" and does not offer to remove it: Revoke refuses it
+  // (reason own_node_key). Empty when the gateway serves no identity.
+  string node_credential_id = 31;
 }
 
 // BuildHealth is what one kind of background build (a search index, a code index, a

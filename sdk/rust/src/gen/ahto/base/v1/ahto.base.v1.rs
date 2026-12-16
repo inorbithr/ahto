@@ -154,6 +154,12 @@ pub struct GetInfoResponse {
     /// enables only what it finds here and ignores a name it does not know.
     #[prost(string, repeated, tag="30")]
     pub capabilities: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The serving gateway's own node key as a credential id: hex, the type byte (01 for
+    /// Ed25519) then the public key, the form ListCredentials and Revoke use. A client marks
+    /// that credential "this gateway's key" and does not offer to remove it: Revoke refuses it
+    /// (reason own_node_key). Empty when the gateway serves no identity.
+    #[prost(string, tag="31")]
+    pub node_credential_id: ::prost::alloc::string::String,
 }
 /// BuildHealth is what one kind of background build (a search index, a code index, a
 /// warm-up) has done since the process started. It carries no error text, path or size.
