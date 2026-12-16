@@ -135,14 +135,14 @@ func TestFindIssueSurvivesSearchLag(t *testing.T) {
 // TestSecretHidesItself: a token that reaches a format verb, a Go-syntax print or a JSON
 // document by mistake prints as ***.
 func TestSecretHidesItself(t *testing.T) {
-	s := secret("ghp_CANARY")
-	b, _ := json.Marshal(struct{ T secret }{s})
+	s := Secret("ghp_CANARY")
+	b, _ := json.Marshal(struct{ T Secret }{s})
 	for _, got := range []string{fmt.Sprint(s), fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s), string(b), fmt.Sprint(&s)} {
 		if strings.Contains(got, "CANARY") || !strings.Contains(got, "***") {
 			t.Errorf("a secret printed as %q", got)
 		}
 	}
-	if s.reveal() != "ghp_CANARY" {
+	if s.Reveal() != "ghp_CANARY" {
 		t.Error("reveal lost the text")
 	}
 }
