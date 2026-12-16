@@ -103,7 +103,8 @@ public gateway's anonymous reads; (8) peer fetch, once built (RFC 0013, RFC 0049
 A client of ahto already keeps its own never-send list and secret detectors that refuse, mask or hold
 a model request (a scan budget, "new value" only if the session has not sent it before). That guard is
 planned to move into ahto's gateway. So this list is the one store and `Shares.Barred` the one
-matcher, and the model-request guard becomes one more caller: it asks whether content in a request
+matcher, and the model-request guard (RFC 0063, the model route, open) becomes one more caller of
+`Shares.Barred` for its secret guard: it asks whether content in a request
 comes from a barred repository, and keeps its own detectors, budget and refuse, mask or hold verdicts.
 Nothing else is added to this list for it now, and the guard is not built here; its entries (values
 and repositories) must not grow a second store.
