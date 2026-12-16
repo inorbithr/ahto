@@ -141,11 +141,12 @@ sequenceDiagram
   participant P as Google or GitHub
   participant L as Membership log
   D->>G: StartProviderSignIn(provider, device_label, device_key_hash, callback_port if the app is not on the gateway's own loopback)
+  G-->>D: completion_key (256 bits, to this caller only)
   G->>G: make code_verifier and challenge, redirect_uri = http://127.0.0.1:port/signin/callback
   G->>A: StartProviderSignIn(provider, device_label, device_key_hash, redirect_uri, code_challenge)
   A->>A: check redirect_uri against the allow list, make state and nonce, remember device_key_hash, keep them 10 min
   A-->>G: authorization_url, state
-  G-->>D: sign_in_id (never in any URL), authorization_url
+  G-->>D: sign_in_id and completion_key (never in any URL), authorization_url
   D->>G: WatchSignIn(sign_in_id)
   D->>B: open authorization_url
   B->>P: sign in, consent
@@ -168,6 +169,7 @@ sequenceDiagram
     A-->>G: BIND_DEVICE + binding_token
   end
   G-->>D: SignInEvent(BIND_DEVICE, binding_token) or PENDING_APPROVAL or REFUSED on the watch
+  D->>D: show account_label and the person; the user confirms with Touch ID
   D->>A: CreateSignInChallenge
   A-->>D: nonce (this, not the binding_token, is what the key signs)
   D->>A: BindDeviceKey(binding_token, nonce, NewCredential(DeviceKey + proof of possession)); refused unless the key's hash is device_key_hash
@@ -193,6 +195,23 @@ Notes.
   or a prompt-injected agent that steals the `binding_token` cannot bind a key of its own.
   (3) The nonce that the key signs comes from `CreateSignInChallenge`, never from the
   `binding_token`.
+- **Login CSRF through `CompleteSignIn`, and the completion key.** `state` is in the
+  authorization URL, so anyone who sees that URL (browser history, a process list, a shared
+  screen) could sign in with their own provider account and call `CompleteSignIn` with their own
+  code and the victim's `state` first; the victim's committed device key would then be bound
+  to the attacker's account. So `StartProviderSignIn` returns a 256-bit `completion_key` to the
+  starting caller only (in the response body, never in a URL, a redirect, a log line or argv),
+  and `CompleteSignIn` and the phone's relayed frame must carry it; a call with none or a wrong one is
+  `state_unknown` and does not spend the state. Only the gateway's own loopback
+  `GET /signin/callback` is exempt, because the browser that holds the redirect is on the
+  machine and the route is behind `guard`. Belt and braces: before `BindDeviceKey` the app shows
+  the `account_label` (the provider account) and the person, and the user confirms with the
+  Touch ID they already use for the key; a bind to an account the user does not recognise is
+  stopped there. Tests (PR 3): `TestCompleteSignInNeedsCompletionKey` (none, wrong, right, and a
+  wrong one leaves the state usable), `TestCompleteSignInPhoneFrameNeedsKey`,
+  `TestLoopbackCallbackExemptFromKey`, `TestCompletionKeyNotInAuthorizationURL`,
+  `TestBindRefusesOtherKeyHash`, and an app test that the confirmation sheet shows
+  `account_label` before binding.
 - **Docker, and never trusting the bridge.** A gateway in a container is reached on the host's
   127.0.0.1:8088, but the browser's request then reaches the container from the bridge address,
   so `guard` refuses it (the shape of #1719). The bridge address is not added to the allowed
@@ -643,6 +662,9 @@ message StartProviderSignInResponse {
   // Set by the local gateway for the app: what to pass to WatchSignIn. Random, not the state,
   // and never in authorization_url.
   string sign_in_id = 4;
+  // 256 random bits, returned to the starting caller only; never in a URL or argv. CompleteSignIn
+  // must carry it (the gateway's own loopback route does not need it).
+  bytes completion_key = 5;
 }
 
 // From an app that listens on the loopback itself (a Docker gateway) and from the phone's
@@ -651,7 +673,13 @@ rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse) {
   option (ahto.options.v1.needs) = NEED_PUBLIC;
   option (google.api.http) = {post: "/v1/identity/provider/complete" body: "*"};
 }
-message CompleteSignInRequest { string state = 1; string code = 2; }
+message CompleteSignInRequest {
+  string state = 1;
+  string code = 2;
+  // The completion_key from StartProviderSignIn. Required here and in the phone's relayed frame;
+  // wrong or missing is state_unknown and leaves the state usable.
+  bytes completion_key = 3;
+}
 message CompleteSignInResponse {}
 
 // The app watches the result; it never sees a code, a verifier or a provider token.
@@ -966,6 +994,7 @@ comment). So with nothing built, a removed person's idle stream can live up to 3
 | Threat | What happens | Why it holds |
 | --- | --- | --- |
 | The provider's token leaks to a client | It never reaches one: the exchange runs on the authority, the sealed token is kept on the authority's disk (mode 0600, sealed with AES-256-GCM under a key derived from the authority's delegated Ed25519 key, D12), and no message, event, audit line, log entry or error carries it. Errors pass through `redact` and a `secret` type that prints `***` | The only token a client holds is the `binding_token`, which proves nothing to a provider |
+| Login CSRF: an attacker who sees the authorization URL signs in with their own account and calls `CompleteSignIn` with the victim's `state` | The victim's committed key would bind to the attacker's account. `CompleteSignIn` and the phone's frame need the `completion_key`, which only the starting caller holds and which is never in a URL; only the loopback route is exempt; and before `BindDeviceKey` the app shows `account_label` and the person for a Touch ID confirmation | A bound key is a credential of the person the account belongs to, so the confirm step is the last check |
 | A code or state is replayed | `state` is single use, 10 minutes, bound to the provider, the redirect URI, the nonce and the PKCE challenge; the provider's code is single use at the provider; the verifier must match the challenge; a second `FinishProviderSignIn` on a spent state is `state_unknown` | An attacker who steals the code from the loopback (another local process) still lacks the verifier: it lives in the gateway's memory and never in the app, the browser or the phone |
 | Login CSRF, an attacker's code finishing in the victim's browser | `state` ties the finish to the start that made it, and `redirect_uri` must match the allow list | The gateway's `/signin/callback` answers only for a `state` an open sign-in of its own made, once, and only on loopback (`guard`) |
 | Mix-up (a code from one provider presented as the other) | The state records the provider; the token endpoint called is the state's | |
@@ -977,6 +1006,7 @@ comment). So with nothing built, a removed person's idle stream can live up to 3
 | The provider is down | Three cases. *New sign-in*: refused with `provider_unavailable` (fail closed: nothing can be proven). *The hourly check*: UNKNOWN changes nothing (fail open for the check). A person is not signed out because Google had an outage. *The re-sign-in date arrives while the provider is down*: the person gets up to 24 hours of grace, and only while the checker has seen UNKNOWN; after `unknown_cap` (24 hours) of UNKNOWN for one person their sessions end (keys stay) and they sign in again when the provider is back, so fail open is capped. *An admin's removal*: never touches the provider before the log entry, so it works with the provider down | Failing closed on a provider outage would lock the whole company out because of a third party, and the only person it protects against is one whose removal coincides with the outage, whom the admin button and the next successful check still catch. The cost is named: a person suspended at the provider during the outage keeps access until the next successful check, at most `check_every` after it ends (and the hand button works at once) |
 | The authority node's token store is lost | Tokens are local to the node. A missing token is not LOST and not GONE: the person is "unchecked", shown to the admin, and signs in again at the re-sign-in date. No one is removed because a disk was lost | Removal needs a positive signal from the provider or from an admin |
 | A compromised authority node | Out of scope: the node holds the delegated admin key and can write any entry already. The sealed tokens are one more thing it holds | |
+| No holder set, and one rogue admin removes the others | With no holder set an admin's removal is a plain ungated revoke (only `ErrLastAdmin` stops the last), so a rogue admin can remove the other admins. That is today's behaviour and is stated, not hidden. The setup sheet suggests a holder set to any network with two or more admins, and the limits (5 per signer, 10 per network an hour) still apply, with `WAIT` as the answer | Nothing else can protect a network that has no one to approve |
 | One stolen or rogue admin key tries to lock the network | It could remove every other admin and holder, leave fewer than k holders, and make every class D action and every re-admission impossible. Now: with a holder set, removing an admin or holder is a suspend, not a removal; `apply` refuses a suspend that leaves fewer than k live non-suspended holders or no live admin (`ErrHolderFloor`, `ErrLastAdmin`); any other live holder lifts it, with no admin role; after a lift one admin cannot suspend the person again, only the holders' quorum can; the removal is final only after k approvals, never by waiting; the limits (5 per signer, 10 per network an hour of log time) are counted in `apply` | The guardians' delayed path (RFC 0050) is still the way back if every holder is lost |
 | An outsider reports a GitHub account to get it flagged | `GET /user/{id}` then answers 404 for an account that still exists. One 404 only suspends; a second look at least `gone_min_gap` later, or a negative organisation check, finishes a removal; an admin or holder is never removed by the checker; a sign-in or a lift ends the suspension | A 403 or 429 (the 60 an hour limit) is UNKNOWN |
 | A GitHub team maintainer, not an org owner, adds themselves to a team to become an ahto admin | The rules may not name a gated role, in `SetSignInRules`, in `apply` of `KindSsoRules`, and again where the authority writes a grant; `SetSignInRules` is class D | See section 5, rule 5 |
@@ -1079,7 +1109,7 @@ Engineering decisions (made here, by the design, for the review to challenge):
   under (a) beside the token store, and never derived. It is random on purpose: an HMAC key
   derived from the delegated key would change at `RekeyCA`, no old `KindLink` hash would
   match, and the same Google account could link to a second person. At a rekey the authority
-  re-seals the store under the new sealing key in the same step and the subject key's value is
+  re-seals the store under the new sealing key in the same step, keeps the old signing key until the re-seal has succeeded and been read back (no key is ever dropped before that, and none after: the old key is retired, not deleted, until an admin removes it), and the subject key's value is
   carried over unchanged, so every hash still matches. A copy of the sealed key belongs in the
   authority's backup; with it missing and links in the log, sign-ins are refused
   (`secret_missing`). The limit is named: whoever reads the key file reads the sealed store and the
@@ -1112,7 +1142,7 @@ against main where it touches a hot path. No code PR is started before this RFC 
 | --- | --- | --- | --- | --- |
 | 1 | `feat(identity): the provider interface, Google and GitHub, against fake providers` | `src/identity/provider`: `Provider{Start, Exchange, Check}`, Google (ID token), GitHub (OAuth, REST), PKCE helpers, a fake provider server for tests; settings and `.env.example` lines. No wiring, no proto | none (sign-in is not a hot path) | |
 | 2 | `feat(p2p): KindLink, KindSsoRules, KindSuspend, KindLift, and the split of class D, behind the reader fence` | the four kinds, apply rules 1 to 8, `VerifyVersion` 7, checkpoint state, the class D predicate of RFC 0050 by target (`Revoke`, `RevokeRole`, `ahto p2p revoke`), `ErrHolderFloor`, `ErrRateLimited`, no removal by waiting, the lift by any live holder, the quorum suspend, the TLA+ membership and co-sign specs gain "one subject, one live person", "a suspend never leaves fewer than k holders" and "a revoke of an ordinary member is ungated, of an admin is not" | `apply` and load: the existing `logv2` benches before and after, ns/op, B/op, allocs/op | PR 1 not needed |
-| 3 | `feat(identity): StartProviderSignIn, WatchSignIn, FinishProviderSignIn, BindDeviceKey, and the gateway callback` | the flow of 4.1: the gateway's verifier and `GET /signin/callback` on the existing mux, the phone relay frame, the pending list in memory; sealed token store and the derived keys (D12); rate limits; the redirect allow list | none | 1, 2 |
+| 3 | `feat(identity): StartProviderSignIn (completion key, device key hash), WatchSignIn, FinishProviderSignIn, BindDeviceKey, and the gateway callback` | the flow of 4.1: the gateway's verifier and `GET /signin/callback` on the existing mux, the phone relay frame, the pending list in memory; sealed token store and the derived keys (D12); rate limits; the redirect allow list | none | 1, 2 |
 | 4 | `feat(identity): sign-in rules, admit by hand, re-sign-in every N days` | `Get/SetSignInRules` (class D, no gated role), `ListSignInRequests`, `DecideSignInRequest`, the `provider_resign_required` refusal only for a person with a link, the grace from the day the rules apply, the session cap at creation, and the test of 4.2 | `VerifySignIn` (one more comparison, benched) | 2, 3 |
 | 5 | `feat(identity): a removal ends sessions and streams at once, with a receipt` | `OnChange` as a list, `Kick(person)` on every node, run cancellation, `Revoke` outcome fields and the rate limit, `LiftSuspension`, `WatchRemoval`, `GetRemoval`, `ConfirmRemovalStep`, the removal ack stream, `DONE_PARTIAL`, audit line, and the cut bounds of section 7 measured | the publish hook: bench of publish before and after, and the soak test (goroutines back to baseline, flat heap) | 2 |
 | 6 | `feat(identity): the hourly provider check, suspend and removal when the provider says gone` | the checker, OK, LOST, GONE (suspend, then a second look), UNKNOWN (403, 429, the cap), `resign_grace`, role sync from teams without gated roles, revoke at the provider | none (a ticker on the authority only) | 3, 4, 5 |
