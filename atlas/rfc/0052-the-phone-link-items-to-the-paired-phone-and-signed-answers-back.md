@@ -1082,7 +1082,7 @@ message PhoneRequest {
 // The outcome, gateway to phone (the app's answer is carried back like an answer's result).
 message PhoneRequestResult {
   string id = 1;
-  PhoneRequestStatus status = 2;  // DONE, REFUSED or EXPIRED
+  PhoneRequestStatus status = 2;  // QUEUED, DONE, REFUSED or EXPIRED
   string reason = 3;              // a code from the table below; empty for DONE
 }
 // What the Mac allows, gateway to phone: on connect and on every change (last value, like
@@ -1225,6 +1225,8 @@ the shell does not run it as keystrokes with an Enter inside), and Enter is pres
 | `bad_request` | gateway or app | malformed, an unknown kind, an `expires_at` more than 60 s ahead, or copies that disagree with `signed` |
 | `expired` | gateway or app (status `EXPIRED`) | `expires_at` is past |
 | `rate_limited` | gateway (flood) or app (10 per minute per device) | too many |
+| `not_idle` | app | `send_text` to an agent that stayed busy for 5 minutes after `QUEUED` (the line is dropped), or to a terminal whose program is busy (terminals never queue) |
+| `replaced` | app | a newer line to the same agent replaced this queued one (one queued line per agent) |
 | `busy` | gateway | the app-bound queue is full |
 | `bad_signature`, `unknown_device` | app | the signature fails, or the key is not pinned or was revoked |
 | `replay` | app | the nonce was used |
@@ -1236,7 +1238,11 @@ the shell does not run it as keystrokes with an Enter inside), and Enter is pres
 | `no_app` | gateway | no terminal app is watching the link |
 
 The status is `DONE` only when the app has done the thing (the workflow started, the tab opened,
-the text typed). The phone treats the gateway's word as information only: the Mac's own state is
+the text typed). A line to a busy agent is not refused: the app answers `QUEUED` at once, after the signature,
+expiry and replay checks, and a second result for the same `id` follows: `DONE` at the agent's
+next idle wait, or `REFUSED` with `not_idle` (busy for 5 minutes) or `replaced`. So a request gets
+one result, or two (`QUEUED`, then `DONE` or `REFUSED`). The 60 s `expires_at` bounds acceptance,
+not delivery. The gateway's bounded result table keeps the last result per (peer, `id`). The phone treats the gateway's word as information only: the Mac's own state is
 the truth, as for answers.
 
 ### Threats
@@ -1372,7 +1378,9 @@ Pending the owner's answers at the top. Nothing is built.
 - 2026-12-16: phone requests: `PhoneOffers` splits the text switch into `send_text_agent` and
   `send_text_terminal` (the terminal app's lead and the mobile lead agreed): typing into a shell is
   remote command running and stays off on its own. One `SEND_TEXT` kind; the target picks the switch.
-  A line to a busy agent waits for its idle wait, so there is no `not_idle` refusal.
+  - 2026-12-16: phone requests: `QUEUED` status and the `not_idle` and `replaced` reasons (the
+  terminal app's lead): a line to a busy agent is queued (one per agent), answered `QUEUED`, then
+  `DONE` at its idle wait or refused after 5 minutes; terminals never queue. Expiry bounds acceptance.
 
 ## Term review, 2026-12-12
 
