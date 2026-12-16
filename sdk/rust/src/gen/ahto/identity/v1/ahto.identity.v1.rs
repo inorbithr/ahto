@@ -343,6 +343,11 @@ pub struct Person {
     /// When the person was admitted.
     #[prost(message, optional, tag="6")]
     pub created_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// Set while the person is suspended (KindSuspend applied, no lift or final removal yet).
+    /// state stays what it is; a suspended person reads as not in force for access, and this
+    /// says why. Absent for everyone else.
+    #[prost(message, optional, tag="7")]
+    pub suspended: ::core::option::Option<Suspension>,
 }
 /// A role held by a person or a workload.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -830,11 +835,291 @@ pub mod revoke_request {
     }
 }
 /// RevokeResponse is the output of Revoke.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RevokeResponse {
-    /// The log position of the revoke entry.
+    /// The log position of the revoke entry; 0 when none was written (OUTCOME_NEEDS_APPROVAL, OUTCOME_WAIT).
     #[prost(uint64, tag="1")]
     pub seq: u64,
+    /// The receipt of a person's removal or suspension: the hex SHA-256 of the entry. GetRemoval
+    /// and WatchRemoval take it.
+    #[prost(string, tag="2")]
+    pub removal_id: ::prost::alloc::string::String,
+    /// The authority's clock when the entry was committed.
+    #[prost(message, optional, tag="3")]
+    pub committed_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(enumeration="revoke_response::Outcome", tag="4")]
+    pub outcome: i32,
+    /// For OUTCOME_WAIT: when the hour's count falls enough for this removal.
+    #[prost(message, optional, tag="5")]
+    pub retry_after: ::core::option::Option<::pbjson_types::Duration>,
+    /// For a suspension, or a removal that needs approvals: how many holder approvals the final
+    /// removal needs (k) and how many the log holds now.
+    #[prost(int32, tag="6")]
+    pub approvals_needed: i32,
+    #[prost(int32, tag="7")]
+    pub approvals_have: i32,
+}
+/// Nested message and enum types in `RevokeResponse`.
+pub mod revoke_response {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum Outcome {
+        Unspecified = 0,
+        /// KindRevokePerson, KindRevokeCredential, KindRevokeNode or KindRevokeInvite was written.
+        Removed = 1,
+        /// An admin or a holder, while a holder set stands: KindSuspend was written. The final
+        /// removal needs k holder approvals.
+        Suspended = 2,
+        /// Over the hour's limit with a holder set: nothing was written, use the quorum path.
+        NeedsApproval = 3,
+        /// Over the hour's limit with no holder set: nothing was written, wait retry_after.
+        Wait = 4,
+    }
+    impl Outcome {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "OUTCOME_UNSPECIFIED",
+                Self::Removed => "OUTCOME_REMOVED",
+                Self::Suspended => "OUTCOME_SUSPENDED",
+                Self::NeedsApproval => "OUTCOME_NEEDS_APPROVAL",
+                Self::Wait => "OUTCOME_WAIT",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "OUTCOME_UNSPECIFIED" => Some(Self::Unspecified),
+                "OUTCOME_REMOVED" => Some(Self::Removed),
+                "OUTCOME_SUSPENDED" => Some(Self::Suspended),
+                "OUTCOME_NEEDS_APPROVAL" => Some(Self::NeedsApproval),
+                "OUTCOME_WAIT" => Some(Self::Wait),
+                _ => None,
+            }
+        }
+    }
+}
+/// LiftSuspensionRequest is the input of LiftSuspension.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LiftSuspensionRequest {
+    /// The suspended person.
+    #[prost(string, tag="1")]
+    pub person_id: ::prost::alloc::string::String,
+    /// Why, in a few words, as for Revoke: no names or personal data.
+    #[prost(string, tag="2")]
+    pub reason: ::prost::alloc::string::String,
+    /// The lifting holder's signature over the payload a draft returned. Empty asks for the draft.
+    #[prost(bytes="vec", tag="3")]
+    pub signature: ::prost::alloc::vec::Vec<u8>,
+}
+/// LiftSuspensionResponse is the output of LiftSuspension.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LiftSuspensionResponse {
+    /// The log position of the lift entry; 0 for a draft.
+    #[prost(uint64, tag="1")]
+    pub seq: u64,
+    /// For a draft: what the holder signs (p2p.LiftPayload), and the signing domain.
+    #[prost(bytes="vec", tag="2")]
+    pub payload: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag="3")]
+    pub domain: ::prost::alloc::string::String,
+}
+/// A person's suspension: access ended at once by KindSuspend, until a lift or a final removal.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Suspension {
+    /// The log time of the suspension.
+    #[prost(message, optional, tag="1")]
+    pub since: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// The suspending admin's person id, or "sso" for the checker.
+    #[prost(string, tag="2")]
+    pub by: ::prost::alloc::string::String,
+    /// The receipt of that suspension (GetRemoval).
+    #[prost(string, tag="3")]
+    pub removal_id: ::prost::alloc::string::String,
+    /// k, for the final removal, and the approvals the log holds now.
+    #[prost(int32, tag="4")]
+    pub approvals_needed: i32,
+    #[prost(int32, tag="5")]
+    pub approvals_have: i32,
+    /// Set in a receipt after a lift; never set on Person.
+    #[prost(message, optional, tag="6")]
+    pub lifted_at: ::core::option::Option<::pbjson_types::Timestamp>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchRemovalRequest {
+    #[prost(string, tag="1")]
+    pub removal_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetRemovalRequest {
+    #[prost(string, tag="1")]
+    pub removal_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetRemovalResponse {
+    #[prost(message, optional, tag="1")]
+    pub receipt: ::core::option::Option<RemovalReceipt>,
+}
+/// One step of a removal as it happened (RFC 0059, section 6).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemovalEvent {
+    #[prost(string, tag="1")]
+    pub removal_id: ::prost::alloc::string::String,
+    #[prost(enumeration="removal_event::Step", tag="2")]
+    pub step: i32,
+    /// For the peer steps.
+    #[prost(string, tag="3")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The removed person's device, when the log names it.
+    #[prost(string, tag="4")]
+    pub device_label: ::prost::alloc::string::String,
+    #[prost(int32, tag="5")]
+    pub n: i32,
+    /// From the authority's own clock: milliseconds from committed_at to this event.
+    #[prost(int64, tag="6")]
+    pub since_commit_ms: i64,
+    /// From the peer's own clock: milliseconds from its receiving the entry to the step. No
+    /// clock skew in it, which is why both are shown.
+    #[prost(int64, tag="7")]
+    pub peer_local_ms: i64,
+    #[prost(bool, tag="8")]
+    pub ok: bool,
+    /// Redacted.
+    #[prost(string, tag="9")]
+    pub error: ::prost::alloc::string::String,
+}
+/// Nested message and enum types in `RemovalEvent`.
+pub mod removal_event {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum Step {
+        Unspecified = 0,
+        /// The entry is in the log.
+        Committed = 1,
+        /// On the authority: the sessions of the person ended; n counts them.
+        SessionsEnded = 2,
+        /// The open streams and runs of the person that the recheck ended; n counts them.
+        StreamsCut = 3,
+        /// Credentials that stopped counting; n counts them.
+        KeysRevoked = 4,
+        /// Grants that stopped counting; n counts them.
+        GrantsDropped = 5,
+        /// The provider grant revoked and the sealed tokens deleted.
+        ProviderRevoked = 6,
+        /// A peer holds the entry (peer_id).
+        PeerApplied = 7,
+        /// A peer closed the person's device connections.
+        PeerCut = 8,
+        /// Not connected; it refuses the person when it returns. device_label set: the removed
+        /// person's own device. peer_id set alone: a silent network peer. Both are listed in
+        /// offline_peers.
+        PeerOffline = 9,
+        /// Reported by the client through ConfirmRemovalStep. n = 0 is valid.
+        SharedSessionsClosed = 10,
+        /// Every connected peer confirmed.
+        Done = 11,
+        /// The 10 second cap passed; the receipt lists the peers that did not confirm.
+        DonePartial = 12,
+        /// An admin or holder: the suspension is in the log, the final removal is later.
+        Suspended = 13,
+    }
+    impl Step {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "STEP_UNSPECIFIED",
+                Self::Committed => "STEP_COMMITTED",
+                Self::SessionsEnded => "STEP_SESSIONS_ENDED",
+                Self::StreamsCut => "STEP_STREAMS_CUT",
+                Self::KeysRevoked => "STEP_KEYS_REVOKED",
+                Self::GrantsDropped => "STEP_GRANTS_DROPPED",
+                Self::ProviderRevoked => "STEP_PROVIDER_REVOKED",
+                Self::PeerApplied => "STEP_PEER_APPLIED",
+                Self::PeerCut => "STEP_PEER_CUT",
+                Self::PeerOffline => "STEP_PEER_OFFLINE",
+                Self::SharedSessionsClosed => "STEP_SHARED_SESSIONS_CLOSED",
+                Self::Done => "STEP_DONE",
+                Self::DonePartial => "STEP_DONE_PARTIAL",
+                Self::Suspended => "STEP_SUSPENDED",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "STEP_UNSPECIFIED" => Some(Self::Unspecified),
+                "STEP_COMMITTED" => Some(Self::Committed),
+                "STEP_SESSIONS_ENDED" => Some(Self::SessionsEnded),
+                "STEP_STREAMS_CUT" => Some(Self::StreamsCut),
+                "STEP_KEYS_REVOKED" => Some(Self::KeysRevoked),
+                "STEP_GRANTS_DROPPED" => Some(Self::GrantsDropped),
+                "STEP_PROVIDER_REVOKED" => Some(Self::ProviderRevoked),
+                "STEP_PEER_APPLIED" => Some(Self::PeerApplied),
+                "STEP_PEER_CUT" => Some(Self::PeerCut),
+                "STEP_PEER_OFFLINE" => Some(Self::PeerOffline),
+                "STEP_SHARED_SESSIONS_CLOSED" => Some(Self::SharedSessionsClosed),
+                "STEP_DONE" => Some(Self::Done),
+                "STEP_DONE_PARTIAL" => Some(Self::DonePartial),
+                "STEP_SUSPENDED" => Some(Self::Suspended),
+                _ => None,
+            }
+        }
+    }
+}
+/// The whole receipt of a removal or a suspension.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RemovalReceipt {
+    #[prost(string, tag="1")]
+    pub removal_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub person_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub reason: ::prost::alloc::string::String,
+    /// The admin's person id, or "sso" for the checker.
+    #[prost(string, tag="4")]
+    pub removed_by: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="5")]
+    pub requested_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(message, optional, tag="6")]
+    pub committed_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(message, repeated, tag="7")]
+    pub events: ::prost::alloc::vec::Vec<RemovalEvent>,
+    /// The number the one-second target is read from: the slowest connected peer's
+    /// since_commit_ms.
+    #[prost(int64, tag="8")]
+    pub slowest_connected_ms: i64,
+    #[prost(string, repeated, tag="9")]
+    pub offline_peers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Connected at commit, no ack by the cap; shown red.
+    #[prost(string, repeated, tag="10")]
+    pub unconfirmed_peers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// True when the last event is STEP_DONE_PARTIAL.
+    #[prost(bool, tag="11")]
+    pub partial: bool,
+    /// Set while the person is suspended, and kept after a lift with lifted_at; unset for a removal.
+    #[prost(message, optional, tag="12")]
+    pub suspension: ::core::option::Option<Suspension>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfirmRemovalStepRequest {
+    #[prost(string, tag="1")]
+    pub removal_id: ::prost::alloc::string::String,
+    /// Only STEP_SHARED_SESSIONS_CLOSED is accepted.
+    #[prost(enumeration="removal_event::Step", tag="2")]
+    pub step: i32,
+    /// 0 is valid: no shared session, or shares not yet in ahto.
+    #[prost(int32, tag="3")]
+    pub n: i32,
+    #[prost(int64, tag="4")]
+    pub took_ms: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfirmRemovalStepResponse {
 }
 /// The network-wide rules, signed into the log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

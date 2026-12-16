@@ -50,6 +50,7 @@ type Stream struct {
 	replay  proto.Message         // the kept answer of a keyed write sent again
 	holdKey string                // whose open-stream slot this call holds, "" for none
 	redact  func(proto.Message)   // edits each answer (Options.Redact), nil for none
+	kicked  bool                  // the stream is in Gateway.open, until Close
 }
 
 // noCancel is the cancel of a unary call that has no context of its own yet.
@@ -278,6 +279,10 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	s.call = call
 	if rpc.Streaming() && g.opts.Recheck != nil && s.caller != nil {
 		s.req = req
+		if s.person != "" {
+			g.open.add(s.person, s)
+			s.kicked = true
+		}
 		go s.watch(ctx)
 	}
 	return s, nil
@@ -445,6 +450,9 @@ func refusedBeforeEffect(err error) bool {
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
+		if s.kicked {
+			s.gateway.open.del(s.person, s)
+		}
 		if !s.unsent && (s.ownErr || !refusedBeforeEffect(s.err)) { // unsent: nothing reached the backend, so the key is free
 			s.claim.lose() // the backend may have applied the write: the key stays used
 		} else {

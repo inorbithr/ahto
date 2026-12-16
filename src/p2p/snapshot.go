@@ -1177,7 +1177,9 @@ type LogV2 struct {
 	head    [32]byte
 	st      state
 	snap    atomic.Pointer[Snapshot]
-	changed atomic.Pointer[func()]
+	hooksMu sync.Mutex // serializes OnChange and its removers
+	hookSeq uint64
+	changed atomic.Pointer[[]hook] // the OnChange hooks, copied on every change so publish reads them without a lock
 	trust   atomic.Pointer[Trust]
 	skipped int // the entries the last load took on trust
 	cp      atomic.Pointer[Checkpoint]
@@ -1343,22 +1345,51 @@ func (l *LogV2) pretend(reader uint64, maxKind byte) {
 // Snapshot is the current authorization snapshot, nil while the log is empty.
 func (l *LogV2) Snapshot() *Snapshot { return l.snap.Load() }
 
-// OnChange makes f run after every new snapshot is published, replacing the f before; nil
-// removes it. f runs with the log locked, so it must not block or call the log.
-func (l *LogV2) OnChange(f func()) {
-	if f == nil {
-		l.changed.Store(nil)
-		return
-	}
-	l.changed.Store(&f)
+// hook is one OnChange function and the id its remover finds it by.
+type hook struct {
+	id uint64
+	f  func()
 }
 
-// publish makes s the current snapshot and tells the OnChange hook.
+// OnChange adds f to the functions that run, in the order they were added, after every new
+// snapshot is published (RFC 0059, D5: the node's enforcement and the identity service's cut
+// of a removed person's sessions and streams both ride it). It returns the func that takes f
+// away again. f runs with the log locked, so it must not block or call the log; a nil f is
+// ignored.
+func (l *LogV2) OnChange(f func()) (remove func()) {
+	if f == nil {
+		return func() {}
+	}
+	l.hooksMu.Lock()
+	defer l.hooksMu.Unlock()
+	l.hookSeq++
+	id := l.hookSeq
+	var cur []hook
+	if p := l.changed.Load(); p != nil {
+		cur = *p
+	}
+	next := append(slices.Clone(cur), hook{id: id, f: f})
+	l.changed.Store(&next)
+	return func() {
+		l.hooksMu.Lock()
+		defer l.hooksMu.Unlock()
+		var cur []hook
+		if p := l.changed.Load(); p != nil {
+			cur = *p
+		}
+		next := slices.DeleteFunc(slices.Clone(cur), func(h hook) bool { return h.id == id })
+		l.changed.Store(&next)
+	}
+}
+
+// publish makes s the current snapshot and tells the OnChange hooks.
 func (l *LogV2) publish(s *Snapshot) {
 	warnWeakSet(l.network, l.snap.Load(), s)
 	l.snap.Store(s)
-	if f := l.changed.Load(); f != nil {
-		(*f)()
+	if p := l.changed.Load(); p != nil {
+		for _, h := range *p {
+			h.f()
+		}
 	}
 }
 

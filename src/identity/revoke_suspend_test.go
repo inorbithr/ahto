@@ -2,12 +2,13 @@ package identity
 
 import (
 	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
 	"testing"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
-	"google.golang.org/grpc/codes"
 )
 
 // holderNet is the fixture at the sign-in reader with four holders h1 to h4 (k 3), and the
@@ -19,8 +20,15 @@ type holderNet struct {
 
 func newHolderNet(t *testing.T) *holderNet {
 	t.Helper()
+	return newHolderNetAt(t, time.Now().Truncate(time.Second))
+}
+
+// newHolderNetAt is newHolderNet with the log's clock at start, which a test of many removals
+// sets far in the past so it can move the clock on by an hour without passing the real one.
+func newHolderNetAt(t *testing.T, start time.Time) *holderNet {
+	t.Helper()
 	t.Cleanup(p2p.AllowReaderForTest())
-	f := newFixtureAt(t, time.Now().Truncate(time.Second))
+	f := newFixtureAt(t, start)
 	f.writes()
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.SsoReader})
 	h := &holderNet{fixture: f, keys: map[string]crypto.Signer{}}
@@ -61,8 +69,10 @@ func TestRevokeOfSuspendedAdminWritesFinalRemoval(t *testing.T) {
 		t.Fatal("the admin is not suspended")
 	}
 	n := h.log.Len()
-	_, err := h.client.Revoke(as, revokePerson("p2"))
-	code(t, err, codes.FailedPrecondition)
+	resp, err := h.client.Revoke(as, revokePerson("p2"))
+	if err != nil || resp.GetOutcome() != identityv1.RevokeResponse_OUTCOME_NEEDS_APPROVAL || resp.GetApprovalsNeeded() != 3 || resp.GetApprovalsHave() != 0 {
+		t.Fatalf("the second revoke answers %v, %v; want NEEDS_APPROVAL with 0 of 3", resp, err)
+	}
 	if h.log.Len() != n {
 		t.Fatal("the second revoke wrote an entry without k approvals")
 	}
@@ -76,4 +86,27 @@ func TestRevokeOfSuspendedAdminWritesFinalRemoval(t *testing.T) {
 	if err != nil || d.Kind != p2p.KindRevokePerson {
 		t.Fatalf("revoke of a suspended admin builds kind %d, %v; want the final KindRevokePerson", d.Kind, err)
 	}
+}
+
+// hourOn moves the service's clock, which stamps every entry it writes, an hour on, so the log's
+// hourly limit of removals starts again.
+func (h *holderNet) hourOn() {
+	h.clock = h.clock.Add(time.Hour)
+	h.svc.now = func() time.Time { return h.clock }
+}
+
+// personNow adds a person with one device at the service's clock, so a test that moves the
+// clock keeps the log's entry times in order.
+func (h *holderNet) personNow(t *testing.T, id string) crypto.Signer {
+	t.Helper()
+	_, dev, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := p2p.KeyV2(dev)
+	at := uint64(h.clock.Unix()) //nolint:gosec // a test time
+	h.add(t, h.admin, p2p.Draft{Kind: p2p.KindPerson, Time: at, F: [][]byte{[]byte(id), []byte(id)}})
+	h.add(t, h.admin, p2p.Draft{Kind: p2p.KindCredential, Time: at, F: [][]byte{[]byte(id), key, nil, nil}})
+	h.add(t, h.admin, p2p.Draft{Kind: p2p.KindGrant, Time: at, Arg: uint64(RoleMember), F: [][]byte{[]byte(id), nil}})
+	return dev
 }

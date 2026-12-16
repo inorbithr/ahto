@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"fmt"
 	"io"
@@ -119,6 +120,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		svc.CA = caKey                                    // and for `ahto p2p ca checkpoint`
 	}
 	svc.Checkpoints = g // an offline-signed checkpoint needs no CA key here
+	wireRemoval(svc, nd, g, boot)
 	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
 }
 
@@ -200,4 +202,37 @@ func groupKeys(ids []peer.ID) ([]byte, error) {
 		keys = append(keys, k...)
 	}
 	return keys, nil
+}
+
+// wireRemoval connects a removal's receipt to the node (RFC 0059): the device cut, the peers
+// that confirm, and the ack this node sends to the authority's leader when it is not the
+// leader itself. The peers a receipt waits for are the authority voters, since each runs an
+// identity service that acks; the leader takes the others' acks over the removal stream.
+func wireRemoval(svc *identity.Service, nd *p2p.Node, g *authority.Group, voters []peer.ID) {
+	svc.CutDevices = nd.Enforce
+	svc.Peers = func() (connected, offline []string) {
+		up := map[peer.ID]bool{}
+		for _, p := range nd.Peers() {
+			up[p.ID] = true
+		}
+		for _, v := range voters {
+			switch {
+			case v == nd.ID():
+			case up[v]:
+				connected = append(connected, v.String())
+			default:
+				offline = append(offline, v.String())
+			}
+		}
+		return connected, offline
+	}
+	svc.SendAck = func(a p2p.RemovalAck) {
+		_, lead := g.LeaderWithID()
+		to, err := peer.Decode(string(lead))
+		if err != nil || to == nd.ID() {
+			return // no leader known, or this node is the one that keeps the receipt
+		}
+		go func() { _ = nd.SendRemovalAck(context.Background(), to, a) }()
+	}
+	nd.OnRemovalAck(svc.Acked)
 }

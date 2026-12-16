@@ -24,6 +24,9 @@ type personRow struct {
 	exp      uint64 // unix seconds, 0 never
 	live     bool
 	suspend  bool       // not live because a KindSuspend ended access; a lift brings it back
+	suspAt   int64      // the log time of that KindSuspend, unix seconds
+	suspBy   string     // the person who wrote it, "" for the authority's own key
+	suspH    [32]byte   // its hash: the removal id of the suspension
 	grants   []grantRow // in log order
 }
 
@@ -78,6 +81,7 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 		// As p2p's apply: the person stays in the table but counts as not live, until a lift.
 		if p := x.persons[string(f0)]; p != nil && p.live && bytes.Equal(p.adm[:], f1) {
 			p.live, p.suspend = false, true
+			p.suspAt, p.suspH, p.suspBy = int64(e.Time), h, x.people[string(actor(e))] //nolint:gosec // unix seconds of a verified entry
 		}
 	case p2p.KindLift:
 		if p := x.persons[string(f0)]; p != nil && p.suspend && bytes.Equal(p.adm[:], f1) {
@@ -144,13 +148,20 @@ func stateOf(live bool, exp uint64, now int64) identityv1.State {
 }
 
 // pb is the API's person for p at unix time now.
-func (x *netIndex) pb(p *personRow, now int64) *identityv1.Person {
+func (x *netIndex) pb(log *p2p.LogV2, p *personRow, now int64) *identityv1.Person {
 	out := &identityv1.Person{
 		Id: p.id, Owner: p.id == x.owner && p.live, State: stateOf(p.live, p.exp, now),
 		CreatedAt: stamp(time.Unix(p.created, 0)), Grants: grantsPB(p.grants, p.id),
 	}
 	if p.name != p.id {
 		out.DisplayName = p.name // the founding person's name is its id; a join has none
+	}
+	if p.suspend {
+		needed, have := approvalsOf(log.Snapshot(), p.id, p.adm)
+		out.Suspended = &identityv1.Suspension{
+			Since: stamp(time.Unix(p.suspAt, 0)), By: p.suspBy, RemovalId: hex.EncodeToString(p.suspH[:]),
+			ApprovalsNeeded: int32(needed), ApprovalsHave: int32(have), //nolint:gosec // k is at most 32
+		}
 	}
 	return out
 }
@@ -161,7 +172,7 @@ func (x *netIndex) person(log *p2p.LogV2, id string, now int64) *identityv1.Pers
 	defer x.mu.Unlock()
 	x.read(log)
 	if p := x.persons[id]; p != nil {
-		return x.pb(p, now)
+		return x.pb(log, p, now)
 	}
 	return nil
 }
@@ -180,7 +191,7 @@ func (x *netIndex) list(log *p2p.LogV2, revoked bool, now int64) []*identityv1.P
 	slices.SortFunc(rows, func(a, b *personRow) int { return cmp.Compare(a.seq, b.seq) })
 	out := make([]*identityv1.Person, len(rows))
 	for i, p := range rows {
-		out[i] = x.pb(p, now)
+		out[i] = x.pb(log, p, now)
 	}
 	return out
 }
@@ -241,4 +252,29 @@ func (s *Service) GetPerson(ctx context.Context, req *identityv1.GetPersonReques
 		return nil, status.Error(codes.NotFound, "no such person")
 	}
 	return &identityv1.GetPersonResponse{Person: p}, nil
+}
+
+// personOf is the person the credential key belongs to, "" when the log names none.
+func (x *netIndex) personOf(log *p2p.LogV2, key []byte) string {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.read(log)
+	return x.people[string(key)]
+}
+
+// holds is how many credentials and grants the person has in the log, which a removal stops
+// counting at once.
+func (x *netIndex) holds(log *p2p.LogV2, person string) (creds, grants int) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.read(log)
+	for _, who := range x.people {
+		if who == person {
+			creds++
+		}
+	}
+	if p := x.persons[person]; p != nil {
+		grants = len(p.grants)
+	}
+	return creds, grants
 }
