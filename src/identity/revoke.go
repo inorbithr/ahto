@@ -53,7 +53,9 @@ func (s *Service) revoke(req *identityv1.RevokeRequest) (p2p.Draft, error) {
 		// An admin or a holder, while the network has a holder set, is suspended at once; the
 		// final removal needs k approvals (RFC 0059, D6). The log decides it by the same
 		// predicate on every node, so the entry written here is the one apply takes.
-		if snap.PersonRemoval(t.PersonId) == p2p.RemovalSuspend {
+		// A person already suspended is past that step: the final entry follows, which the
+		// log answers with ErrNeedsApproval, or takes once k approvals stand.
+		if _, held := snap.Suspension(t.PersonId); !held && snap.PersonRemoval(t.PersonId) == p2p.RemovalSuspend {
 			kind = p2p.KindSuspend
 		}
 		match = func(e p2p.EntryV2) bool {

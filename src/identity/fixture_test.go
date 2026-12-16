@@ -34,8 +34,9 @@ type fixture struct {
 	svc    *Service
 	client identityv1.IdentityServiceClient
 	clock  time.Time
-	logger zerolog.Logger  // the gateway's; the zero value writes nothing
-	builds buildhealth.Log // the build record the gateway answers
+	logger zerolog.Logger     // the gateway's; the zero value writes nothing
+	builds buildhealth.Log    // the build record the gateway answers
+	ca     ed25519.PrivateKey // the network CA key, for the entries only it signs
 }
 
 func newFixture(t testing.TB) *fixture { return newFixtureAt(t, time.Unix(1_800_000_000, 0)) }
@@ -51,7 +52,7 @@ func newFixtureAt(t testing.TB, clock time.Time) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{log: p2p.NewLogV2("acme", nil), admin: admin, clock: clock}
+	f := &fixture{log: p2p.NewLogV2("acme", nil), admin: admin, clock: clock, ca: ca}
 	_, gpub := p2ptest.Guardians(4)
 	if err := authority.Found(f.log, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: f.clock}); err != nil {
 		t.Fatal(err)
