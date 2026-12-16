@@ -54,3 +54,12 @@ apart by design. The timing difference between an unknown key (no verify) and a 
 - Remaining timing gap: an unknown key returns at the lookup miss, before any signature verify, so
   it is faster than a wrong signature for an enrolled key by about one verify. Not closed here;
   issue #1624.
+
+# Timing gap closed (2026-12-16, issue #1624)
+
+An unknown key now runs the verify against a dummy key of the claimed type, so it costs one verify
+like a wrong signature for an enrolled key (`src/identity/dummykey.go`, `verify` in
+`src/identity/service.go`). The success path is unchanged: `BenchmarkVerifyKey` is 19 allocs/op and
+1216 B/op before and after, about 28 microseconds. `TestSignInUnknownKeyStillVerifies` counts the
+verify calls. Not proven live; no timing measurement over a network was made. Decision in RFC 0047,
+section 2026-12-16.

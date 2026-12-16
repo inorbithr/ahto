@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ type admitRig struct {
 	*pairRig
 	srv    *Server
 	called int
+	roles  []string // the roles of the last request that reached Admit
 	id     string
 	key    string // the text form of the joiner's signing key
 }
@@ -33,8 +35,9 @@ func newAdmitRig(t *testing.T) *admitRig {
 	a.srv = NewServer([]*Node{r.admin}, nil).WithOps(Ops{
 		OpenInvite:  fakeOpen,
 		RevokedPath: func(id string) string { return r.admin.n.ID + "-" + id + ".revoked" },
-		Admit: func(context.Context, *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
+		Admit: func(_ context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
 			a.called++
+			a.roles = r.GetRoles()
 			return &p2pv1.AdmitMemberResponse{}, nil
 		},
 	})
@@ -207,5 +210,24 @@ func TestReadAnswerCleansTheReason(t *testing.T) {
 	got := err.Error()
 	if len(got) > maxReasonLen+len("p2p join: refused: ") || strings.ContainsAny(got, "\x1b\n") || !strings.Contains(got, "bad?[2Jreason??") {
 		t.Fatalf("reason %q", got)
+	}
+}
+
+// The rig's joiner announced as a phone (device kind 1): its admit reaches the log with the
+// client role, so the dial loop leaves it alone; an admit with no request is not a phone.
+func TestAdmitMemberGivesAPhoneTheClientRole(t *testing.T) {
+	a := newAdmitRig(t)
+	if err := a.admit(a.id, a.key); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(a.roles, []string{RoleMember, RoleClient}) {
+		t.Errorf("phone roles = %v, want member and client", a.roles)
+	}
+	a.roles = nil
+	if _, err := a.srv.AdmitMember(context.Background(), &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: randomID(t).String()}); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.roles) != 0 {
+		t.Errorf("an admit with no request got roles %v", a.roles)
 	}
 }
