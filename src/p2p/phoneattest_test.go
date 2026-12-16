@@ -9,6 +9,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -63,6 +66,7 @@ func newFakeApple(t testing.TB) *fakeApple {
 // attestOpts break one step of an attestation.
 type attestOpts struct {
 	badNonce, badKeyID, noChain bool
+	trailing, twoNonces         bool   // garbage after the extension; a second element inside it
 	rp                          string // app id; testAppID when empty
 	counter                     uint32
 	aaguid                      [16]byte // aaguidProd when zero
@@ -116,6 +120,15 @@ func (f *fakeApple) attest(t testing.TB, d *device, challenge, signing []byte, o
 	ext, _ := asn1.Marshal(struct {
 		N []byte `asn1:"tag:1,explicit"`
 	}{n})
+	if o.trailing {
+		ext = append(ext, 0x05, 0x00)
+	}
+	if o.twoNonces {
+		ext, _ = asn1.Marshal(struct {
+			N  []byte `asn1:"tag:1,explicit"`
+			N2 []byte
+		}{n, n})
+	}
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "leaf"},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
 		ExtraExtensions: []pkix.Extension{{Id: oidAppAttestNonce, Value: ext}}}
@@ -280,6 +293,8 @@ func TestAttestVerifyEachStep(t *testing.T) {
 		{"chain: another root", attestOpts{other: newFakeApple(t)}, "chain"},
 		{"chain: no intermediate", attestOpts{noChain: true}, "chain"},
 		{"nonce", attestOpts{badNonce: true}, "nonce"},
+		{"nonce extension with trailing garbage", attestOpts{trailing: true}, "nonce"},
+		{"nonce extension with a second element", attestOpts{twoNonces: true}, "nonce"},
 		{"key id", attestOpts{badKeyID: true}, "key_id"},
 		{"rp id hash", attestOpts{rp: "TEAM123456.hr.example.other"}, "rp_id"},
 		{"counter not zero", attestOpts{counter: 1}, "counter"},
@@ -461,6 +476,7 @@ func TestAttestStoreSurvivesRestartAndFollowsPairing(t *testing.T) {
 	if fwd, _ := a.send(t, "s1", signed, a.d.assert(t, signed, 5, testAppID)); !fwd {
 		t.Fatal("assertion refused")
 	}
+	a.h.attest.Load().flush()
 	if st, err := osStat(path); err != nil || st&0o077 != 0 {
 		t.Fatalf("store mode %v err %v", st, err)
 	}
@@ -488,6 +504,87 @@ func TestAttestStoreSurvivesRestartAndFollowsPairing(t *testing.T) {
 	}
 	// A new signing key (a re-pair) starts the record over.
 	b.h.NoteSigningKey("fresh", signingKey(t))
+}
+
+// A busy refusal does not spend the counter: the phone's retry carries the same one.
+func TestAttestBusyRetryKeepsTheCounter(t *testing.T) {
+	a := newAttestHub(t, AttestRequire, "")
+	a.attested(t)
+	for len(a.w.ch) < cap(a.w.ch) { // the app's side is full
+		a.w.ch <- &p2pv1.WatchLinkResponse{}
+	}
+	signed := []byte(`{"op":"b1"}`)
+	as := a.d.assert(t, signed, 4, testAppID)
+	if _, why := a.send(t, "b1", signed, as); why != phoneReasonBusy { // send's forwarded flag reads the full queue, so it is not used
+		t.Fatalf("full: why=%q", why)
+	}
+	a.drain()
+	if fwd, why := a.send(t, "b1", signed, as); !fwd || why != "" {
+		t.Fatalf("retry with the same counter: fwd=%v why=%q", fwd, why)
+	}
+}
+
+// The counter is written off the hub's lock by a coalescing writer: many answers, one file, and it
+// never holds a counter lower than one already written.
+func TestAttestCounterIsPersistedCoalesced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme"+attestStoreSuffix)
+	a := newAttestHub(t, AttestRequire, path)
+	a.attested(t)
+	as := a.h.attest.Load()
+	for i := uint32(1); i <= 20; i++ {
+		signed := []byte(fmt.Sprintf(`{"op":"c%d"}`, i))
+		if fwd, _ := a.send(t, fmt.Sprintf("c%d", i), signed, a.d.assert(t, signed, i, testAppID)); !fwd {
+			t.Fatalf("answer %d refused", i)
+		}
+	}
+	as.flush()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs map[string]attestRec
+	if err := json.Unmarshal(b, &recs); err != nil || recs["phone"].Counter != 20 {
+		t.Fatalf("stored counter = %d, %v", recs["phone"].Counter, err)
+	}
+	as.mu.Lock()
+	dirty, pending := as.dirty, as.timer != nil
+	as.mu.Unlock()
+	if dirty || pending {
+		t.Fatalf("after a flush: dirty=%v timer=%v", dirty, pending)
+	}
+}
+
+// Without an Apple root built in, an app id (and a mode that is not off) is a startup error.
+func TestAttestNeedsARootToStart(t *testing.T) {
+	f := newFakeApple(t)
+	rootPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.rder}))
+	if err := attestRootsError(testAppID, AttestWarn, ""); err == nil {
+		t.Fatal("an app id with an empty root pool started")
+	}
+	if err := attestRootsError(testAppID, AttestRequire, "not pem"); err == nil {
+		t.Fatal("an app id with an unreadable root started")
+	}
+	if err := attestRootsError("", AttestWarn, ""); err != nil {
+		t.Fatalf("no app id is App Attest off: %v", err)
+	}
+	if err := attestRootsError(testAppID, AttestOff, ""); err != nil {
+		t.Fatalf("mode off: %v", err)
+	}
+	if err := attestRootsError(testAppID, AttestWarn, rootPEM); err != nil { // f.rder is the intermediate; any certificate fills the pool
+		t.Fatalf("a root is set: %v", err)
+	}
+	s := Settings{Enabled: true, Phone: Phone{Enabled: true, AttestAppID: testAppID}}
+	s.SetDefaults()
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "phone.attest_app_id") {
+		t.Fatalf("the settings with an app id and no root: %v", err)
+	}
+}
+
+// Apple's root must be pasted into appleAppAttestRootPEM before a release; this fails until it is.
+func TestAppleAttestRootIsBuiltIn(t *testing.T) {
+	if len(appleAttestRoots().Subjects()) == 0 { //nolint:staticcheck // only counts the pool
+		t.Fatal("appleAppAttestRootPEM is empty: no attestation can be trusted (RFC 0052, App Attest)")
+	}
 }
 
 func TestAttestOverAStream(t *testing.T) {

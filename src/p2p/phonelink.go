@@ -887,19 +887,28 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 		refuse(phoneReasonBusy)
 		return
 	}
-	if as := h.attest.Load(); as != nil { // App Attest: a fresh answer only; a retry above was checked the first time
-		if reason := as.checkAnswer(c.Peer, assertion, signed); reason != "" && as.mode == AttestRequire {
-			if reason == "not_attested" || reason == "no_assertion" {
-				refuse(phoneReasonAttestRequired)
-			} else {
-				refuse(phoneReasonAttestInvalid)
+	var as *attestState
+	var counter uint32
+	if as = h.attest.Load(); as != nil { // App Attest: a fresh answer only; a retry above was checked the first time
+		var reason string
+		if reason, counter = as.checkAnswer(c.Peer, assertion, signed); reason != "" {
+			if as.mode == AttestRequire {
+				if reason == "not_attested" || reason == "no_assertion" {
+					refuse(phoneReasonAttestRequired)
+				} else {
+					refuse(phoneReasonAttestInvalid)
+				}
+				return
 			}
-			return
+			as = nil // warn: the answer goes on, no counter moves
 		}
 	}
 	if !h.event(newAnswerEvent(c, key.id, ans, now)) {
 		refuse(phoneReasonBusy)
 		return
+	}
+	if as != nil {
+		as.commit(c.Peer, counter)
 	}
 	h.pending[key] = pendingAnswer{item: it.Id, conn: c, at: now}
 	h.perItem[it.Id]++

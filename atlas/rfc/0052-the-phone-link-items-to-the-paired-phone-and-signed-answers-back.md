@@ -46,8 +46,15 @@ SHA-256 of the leaf's public key point and to the credential id; `rpIdHash = SHA
 pairing: `AdmitMember` hands the pending request's key to the hub, because the paired list carries peer ids only.
 Each later answer carries an assertion over `SHA-256(PhoneAnswer.signed)`; the gateway checks the signature over
 `SHA-256(authenticatorData || clientDataHash)` with the stored key, the rpIdHash and a counter that strictly
-rises, then stores it. A retry of an answer already pending or answered is not asserted again (the same bytes
+rises, then stores it (the counter moves only after the app's queue took the answer; a refusal as busy leaves it, so the
+phone's retry with the same assertion still holds). A retry of an answer already pending or answered is not asserted again (the same bytes
 cannot carry a higher counter). The answer's own signature check stays in the terminal app and is unchanged.
+
+**Lifetime of the challenge and the retry.** A challenge lives as long as its stream and is spent by the first
+attestation frame on it, good or not; there is no timer. After a failed attestation the stream stays up and the
+phone is not attested; it attests again on its next stream (a reconnect, or the app's relaunch), which gets a fresh
+challenge. A phone that never attests runs as `warn` or `require` says. The nonce extension must be exactly one
+SEQUENCE holding one `[1]` holding one 32-byte OCTET STRING, with nothing after any of them.
 
 **Modes (`p2p.phone.attest`, default warn).** `off`: no challenge, nothing checked. `warn`: all checked, a failure
 is logged (peer id and a reason word only) and counted, the answer goes on. `require`: an answer without a
@@ -59,6 +66,19 @@ gateway logs one line. No challenge, key, attestation or assertion byte is ever 
 bare map of tokens; this one holds keys and a counter that moves per answer, so the two do not share a
 rewrite). Per phone: the admitted signing key, the attested key, key id, environment and counter. A phone that
 leaves the paired list loses its record (an admitted key is spared for 10 minutes so the app's next list can arrive).
+
+**Writing the counter.** The records are written off the hub's lock by a coalescing writer: a change marks them
+dirty and arms one timer (1 s); the write copies the records under the records' own lock, then marshals and writes
+outside it, one write at a time, and the gateway flushes on shutdown. The answer path does no disk I/O. A crash loses
+at most the last second of changes: a counter not yet written reloads lower, so one assertion from that window could
+be taken a second time (it needs the phone's hardware key, and the answer id is single use), but the file never
+holds a lower counter than one it held before, because snapshots are taken in order under the writer's lock and a
+counter only rises in memory. The warn line for a failed assertion is limited to one per 10 seconds; every failure is
+still counted.
+
+**Startup.** With `p2p.phone.attest_app_id` set (and the mode not `off`) the settings are refused when no Apple root is
+built in (`p2p.phone.attest_app_id: is set but this gateway has no Apple App Attestation root certificate ...`),
+so a gateway never runs App Attest with a pool that trusts nothing. A test fails until the root is pasted.
 
 **What it does not prove.** A jailbroken or debugged device with a genuine key, a person who is not the owner,
 or that the answer's content is what the person saw (that is the answer signature and the item hash). A phone

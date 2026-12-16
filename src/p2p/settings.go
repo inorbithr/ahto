@@ -637,6 +637,11 @@ func (s Settings) Validate() error {
 	if s.Phone.AttestAppID != "" && !s.Phone.Enabled {
 		bad("phone.attest_app_id", "needs p2p.phone.enabled: true")
 	}
+	if s.Phone.Enabled {
+		if err := attestRootsError(s.Phone.AttestAppID, s.Phone.AttestMode(), appleAppAttestRootPEM); err != nil {
+			bad("phone.attest_app_id", "%s", err)
+		}
+	}
 	if s.Phone.Push.Enabled && !s.Phone.Enabled {
 		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
 	}

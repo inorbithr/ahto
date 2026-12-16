@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -44,6 +45,8 @@ const (
 	attestStoreSuffix = ".phone-attest.json"
 	phoneMaxAttest    = 16 << 10 // one PhoneAttest frame: Apple's object is about 5 KiB
 	attestSigningKeep = 10 * 60  // seconds an admitted key is kept before its phone is on the paired list
+	attestSaveDelay   = time.Second
+	attestWarnEvery   = 10 // seconds between two warn lines for failed assertions
 
 	phoneReasonAttestRequired = "attest_required"
 	phoneReasonAttestInvalid  = "attest_invalid"
@@ -60,14 +63,26 @@ const (
 const appleAppAttestRootPEM = ``
 
 // appleAttestRoots is the trust anchor pool: Apple's root, or an empty pool when it is not set.
-func appleAttestRoots() *x509.CertPool {
-	p := x509.NewCertPool()
-	if blk, _ := pem.Decode([]byte(appleAppAttestRootPEM)); blk != nil {
+func appleAttestRoots() *x509.CertPool { return rootsFromPEM(appleAppAttestRootPEM) }
+
+func rootsFromPEM(p string) *x509.CertPool {
+	pool := x509.NewCertPool()
+	if blk, _ := pem.Decode([]byte(p)); blk != nil {
 		if c, err := x509.ParseCertificate(blk.Bytes); err == nil {
-			p.AddCert(c)
+			pool.AddCert(c)
 		}
 	}
-	return p
+	return pool
+}
+
+// attestRootsError is why the gateway cannot start with App Attest on: p2p.phone.attest_app_id is
+// set (and the mode is not off) but no root certificate is built in, so no attestation could
+// ever be trusted. Nil when App Attest is off or the pool has a root.
+func attestRootsError(appID, mode, rootPEM string) error {
+	if appID == "" || mode == AttestOff || len(rootsFromPEM(rootPEM).Subjects()) > 0 { //nolint:staticcheck // Subjects only counts the pool here
+		return nil
+	}
+	return errors.New("is set but this gateway has no Apple App Attestation root certificate built in, so no attestation could be trusted; unset p2p.phone.attest_app_id or set p2p.phone.attest to off")
 }
 
 // oidAppAttestNonce is the leaf certificate extension that holds the attestation's nonce.
@@ -78,8 +93,9 @@ var (
 	aaguidDev  = [16]byte{'a', 'p', 'p', 'a', 't', 't', 'e', 's', 't', 'd', 'e', 'v', 'e', 'l', 'o', 'p'}
 )
 
-// attestCBOR reads Apple's objects only: no duplicate keys, indefinite lengths or tags; shallow and small.
-var attestCBOR = func() cbor.DecMode {
+// StrictCBOR reads Apple's and the passkey ceremony's objects only: no duplicate keys, indefinite
+// lengths or tags; shallow and small. The identity package's WebAuthn reader uses it too.
+var StrictCBOR = func() cbor.DecMode {
 	dm, err := cbor.DecOptions{
 		DupMapKey:         cbor.DupMapKeyEnforcedAPF,
 		IndefLength:       cbor.IndefLengthForbidden,
@@ -131,15 +147,20 @@ type attestState struct {
 	now   func() time.Time
 	path  string // "" keeps the records in memory only
 
-	mu sync.Mutex
-	m  map[string]*attestEntry
+	mu    sync.Mutex
+	m     map[string]*attestEntry
+	dirty bool        // records changed since the last write; under mu
+	timer *time.Timer // the pending write, nil when none; under mu
+	wmu   sync.Mutex  // one write at a time, so an older snapshot never lands over a newer one
+	delay time.Duration
 
 	attested atomic.Uint64
 	failed   atomic.Uint64
+	lastWarn atomic.Int64 // unix seconds of the last warn line, so a flood of bad answers logs once per attestWarnEvery
 }
 
 func newAttestState(mode, appID, path string, roots *x509.CertPool, now func() time.Time) *attestState {
-	a := &attestState{mode: mode, rpID: sha256.Sum256([]byte(appID)), roots: roots, now: now, path: path, m: map[string]*attestEntry{}}
+	a := &attestState{mode: mode, rpID: sha256.Sum256([]byte(appID)), roots: roots, now: now, path: path, m: map[string]*attestEntry{}, delay: attestSaveDelay}
 	if b, err := os.ReadFile(path); err == nil && path != "" {
 		var recs map[string]attestRec
 		if json.Unmarshal(b, &recs) == nil {
@@ -153,17 +174,60 @@ func newAttestState(mode, appID, path string, roots *x509.CertPool, now func() t
 	return a
 }
 
-// saveLocked writes the records like the push tokens: atomically, mode 0600.
-func (a *attestState) saveLocked() {
+// Persistence. The records are written off the hub's lock, by a coalescing writer: a change marks
+// them dirty and, when no write is pending, arms one timer; the timer's write copies the records
+// under mu, then marshals and writes outside it. So the answer path does no disk I/O, and a burst
+// of answers is one write. A crash loses at most the changes of the last attestSaveDelay: a counter
+// that was not yet written reloads lower, so one assertion in that window could be replayed once
+// (a replay needs the phone's hardware key, and the answer's own signature and one-shot answer id
+// still hold). The file itself never goes back: snapshots are taken and written one at a time under
+// wmu, and a counter only rises in memory, so each snapshot has every counter at least as high as the
+// one before.
+
+// markDirtyLocked schedules a write; the caller holds mu.
+func (a *attestState) markDirtyLocked() {
 	if a.path == "" {
 		return
 	}
+	a.dirty = true
+	if a.timer == nil {
+		a.timer = time.AfterFunc(a.delay, a.flush)
+	}
+}
+
+// flush writes the records now if they changed (the timer, a test and the gateway's shutdown call it).
+func (a *attestState) flush() {
+	if a.path == "" {
+		return
+	}
+	a.wmu.Lock()
+	defer a.wmu.Unlock()
+	a.mu.Lock()
+	if a.timer != nil {
+		a.timer.Stop()
+		a.timer = nil
+	}
+	if !a.dirty {
+		a.mu.Unlock()
+		return
+	}
+	a.dirty = false
 	recs := make(map[string]attestRec, len(a.m))
 	for p, e := range a.m {
 		recs[p] = e.attestRec
 	}
+	a.mu.Unlock()
 	b, _ := json.Marshal(recs)
 	writeStoreFile(a.path, b, "attest")
+}
+
+// warn logs one line per attestWarnEvery seconds at most; every failure is still counted.
+func (a *attestState) warn(peer, reason, msg string) {
+	now := a.now().Unix()
+	if last := a.lastWarn.Load(); now-last < attestWarnEvery || !a.lastWarn.CompareAndSwap(last, now) {
+		return
+	}
+	log.Warn().Str("peer", peer).Str("reason", reason).Msg(msg)
 }
 
 // writeStoreFile writes a phone store atomically with mode 0600 (the push tokens use it too).
@@ -200,7 +264,7 @@ func (a *attestState) noteSigningKey(peer string, key []byte) {
 	e := &attestEntry{attestRec: attestRec{SigningKey: hex.EncodeToString(key), SigningAt: a.now().Unix()}}
 	e.parse()
 	a.m[peer] = e
-	a.saveLocked()
+	a.markDirtyLocked()
 }
 
 // keep drops the record of every phone that is no longer paired (one admitted a moment ago may
@@ -215,7 +279,7 @@ func (a *attestState) keep(paired map[string]struct{}) {
 		}
 	}
 	if len(a.m) != n {
-		a.saveLocked()
+		a.markDirtyLocked()
 	}
 }
 
@@ -233,7 +297,7 @@ func (a *attestState) verifyAttestation(m *p2pv1.PhoneAttest, challenge [32]byte
 		} `cbor:"attStmt"`
 		AuthData []byte `cbor:"authData"`
 	}
-	if attestCBOR.Unmarshal(m.GetAttestation(), &o) != nil || o.Fmt != "apple-appattest" || len(o.AttStmt.X5C) == 0 {
+	if StrictCBOR.Unmarshal(m.GetAttestation(), &o) != nil || o.Fmt != "apple-appattest" || len(o.AttStmt.X5C) == 0 {
 		return nil, "", "bad_object"
 	}
 	// 1. The chain, to Apple's root.
@@ -259,18 +323,13 @@ func (a *attestState) verifyAttestation(m *p2pv1.PhoneAttest, challenge [32]byte
 	nonce := sha256.New()
 	nonce.Write(o.AuthData)
 	nonce.Write(cdh.Sum(nil))
-	var ext struct {
-		Nonce []byte `asn1:"tag:1,explicit"`
-	}
-	var got []byte
+	var got []byte // exactly one extension: SEQUENCE { [1] EXPLICIT OCTET STRING of 32 bytes }, nothing after or inside it
 	for _, e := range leaf.Extensions {
 		if e.Id.Equal(oidAppAttestNonce) {
-			if rest, err := asn1.Unmarshal(e.Value, &ext); err == nil && len(rest) == 0 {
-				got = ext.Nonce
-			}
+			got = attestNonceOf(e.Value)
 		}
 	}
-	if subtle.ConstantTimeCompare(got, nonce.Sum(nil)) != 1 {
+	if len(got) != sha256.Size || subtle.ConstantTimeCompare(got, nonce.Sum(nil)) != 1 {
 		return nil, "", "nonce"
 	}
 	// 4-5. The key: the hash of the certificate's public key is the key id.
@@ -307,11 +366,28 @@ func (a *attestState) verifyAttestation(m *p2pv1.PhoneAttest, challenge [32]byte
 	return pk, env, ""
 }
 
+// attestNonceOf reads the nonce extension's value strictly: one SEQUENCE holding one [1] holding one
+// OCTET STRING, with nothing after any of them. It returns nil for anything else.
+func attestNonceOf(v []byte) []byte {
+	var seq, tagged asn1.RawValue
+	if rest, err := asn1.Unmarshal(v, &seq); err != nil || len(rest) != 0 || seq.Class != asn1.ClassUniversal || seq.Tag != asn1.TagSequence {
+		return nil
+	}
+	if rest, err := asn1.Unmarshal(seq.Bytes, &tagged); err != nil || len(rest) != 0 || tagged.Class != asn1.ClassContextSpecific || tagged.Tag != 1 || !tagged.IsCompound {
+		return nil
+	}
+	var n []byte
+	if rest, err := asn1.Unmarshal(tagged.Bytes, &n); err != nil || len(rest) != 0 || len(n) != sha256.Size {
+		return nil
+	}
+	return n
+}
+
 // attest checks one phone's attestation against the challenge of its stream and keeps the key.
 func (a *attestState) attest(peer string, challenge [32]byte, m *p2pv1.PhoneAttest) {
 	fail := func(reason string) {
 		a.failed.Add(1)
-		log.Warn().Str("peer", peer).Str("reason", reason).Msg("p2p: phone attest: the attestation was refused")
+		a.warn(peer, reason, "p2p: phone attest: the attestation was refused")
 	}
 	a.mu.Lock()
 	var signing []byte
@@ -338,38 +414,46 @@ func (a *attestState) attest(peer string, challenge [32]byte, m *p2pv1.PhoneAtte
 	e.KeyID, e.Key, e.Env, e.Counter, e.At = hex.EncodeToString(m.GetKeyId()), hex.EncodeToString(point), env, 0, a.now().Unix()
 	e.pub = pub
 	a.attested.Add(1)
-	a.saveLocked()
+	a.markDirtyLocked()
 	log.Info().Str("peer", peer).Str("env", env).Msg("p2p: phone attest: the phone's key is attested")
 }
 
-// checkAnswer verifies the assertion of one answer (signed is PhoneAnswer.signed) and moves the
-// counter on success. It returns the reason it failed, "" when it holds. A failure is counted and logged.
-func (a *attestState) checkAnswer(peer string, assertion, signed []byte) (reason string) {
+// checkAnswer verifies the assertion of one answer (signed is PhoneAnswer.signed). It returns the
+// reason it failed, "" when it holds, and then the assertion's counter, which the caller passes to
+// commit once the answer is really accepted (a busy refusal must not spend the counter, or the
+// phone's retry, with the same counter, would fail). A failure is counted and logged. The lock
+// covers the lookup only; the CBOR, the hashes and the verify run outside it.
+func (a *attestState) checkAnswer(peer string, assertion, signed []byte) (reason string, counter uint32) {
 	defer func() {
 		if reason != "" {
 			a.failed.Add(1)
-			log.Warn().Str("peer", peer).Str("reason", reason).Msg("p2p: phone attest: the answer has no valid assertion")
+			a.warn(peer, reason, "p2p: phone attest: the answer has no valid assertion")
 		}
 	}()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	e := a.m[peer]
-	if e == nil || e.pub == nil {
-		return "not_attested"
+	var pub *ecdsa.PublicKey
+	var last uint32
+	if e != nil {
+		pub, last = e.pub, e.Counter
+	}
+	a.mu.Unlock()
+	if pub == nil {
+		return "not_attested", 0
 	}
 	if len(assertion) == 0 {
-		return "no_assertion"
+		return "no_assertion", 0
 	}
 	var as struct {
 		Signature         []byte `cbor:"signature"`
 		AuthenticatorData []byte `cbor:"authenticatorData"`
 	}
-	if attestCBOR.Unmarshal(assertion, &as) != nil || len(as.AuthenticatorData) < 37 {
-		return "bad_assertion"
+	if StrictCBOR.Unmarshal(assertion, &as) != nil || len(as.AuthenticatorData) < 37 {
+		return "bad_assertion", 0
 	}
 	ad := as.AuthenticatorData
 	if !bytes.Equal(ad[:32], a.rpID[:]) {
-		return "rp_id"
+		return "rp_id", 0
 	}
 	cdh := sha256.Sum256(signed)
 	h := sha256.New()
@@ -377,16 +461,32 @@ func (a *attestState) checkAnswer(peer string, assertion, signed []byte) (reason
 	h.Write(cdh[:])
 	nonce := h.Sum(nil)
 	digest := sha256.Sum256(nonce)
-	if !ecdsa.VerifyASN1(e.pub, digest[:], as.Signature) {
-		return "signature"
+	if !ecdsa.VerifyASN1(pub, digest[:], as.Signature) {
+		return "signature", 0
 	}
-	if c := binary.BigEndian.Uint32(ad[33:37]); c <= e.Counter {
-		return "counter"
-	} else {
+	if c := binary.BigEndian.Uint32(ad[33:37]); c > last {
+		return "", c
+	}
+	return "counter", 0
+}
+
+// commit moves the peer's counter up to c, after the answer it came with was accepted.
+func (a *attestState) commit(peer string, c uint32) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if e := a.m[peer]; e != nil && c > e.Counter {
 		e.Counter = c
+		a.markDirtyLocked()
 	}
-	a.saveLocked()
-	return ""
+}
+
+// FlushAttest writes any records not yet on disk (the gateway's shutdown calls it).
+func (s *PhoneLink) FlushAttest() {
+	for _, h := range *s.hubs.Load() {
+		if a := h.attest.Load(); a != nil {
+			a.flush()
+		}
+	}
 }
 
 // SetAttest turns App Attest on for the hub: records are kept in path. roots nil means Apple's.
