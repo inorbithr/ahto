@@ -7890,7 +7890,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROVIDER_GOOGLE\x10\x01\x12\x13\n" +
-	"\x0fPROVIDER_GITHUB\x10\x022\xd9&\n" +
+	"\x0fPROVIDER_GITHUB\x10\x022\xdd&\n" +
 	"\x0fIdentityService\x12\xa6\x01\n" +
 	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
 	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
@@ -7914,8 +7914,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"RevokeRole\x12#.ahto.identity.v1.RevokeRoleRequest\x1a$.ahto.identity.v1.RevokeRoleResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/identity/roles/revoke\x12o\n" +
 	"\x06Revoke\x12\x1f.ahto.identity.v1.RevokeRequest\x1a .ahto.identity.v1.RevokeResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/revoke\x12\x91\x01\n" +
-	"\x0eLiftSuspension\x12'.ahto.identity.v1.LiftSuspensionRequest\x1a(.ahto.identity.v1.LiftSuspensionResponse\",\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/suspensions/lift\x12\x8d\x01\n" +
-	"\fWatchRemoval\x12%.ahto.identity.v1.WatchRemovalRequest\x1a\x1e.ahto.identity.v1.RemovalEvent\"4\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02*\x12(/v1/identity/removals/{removal_id}/watch0\x01\x12\x8a\x01\n" +
+	"\x0eLiftSuspension\x12'.ahto.identity.v1.LiftSuspensionRequest\x1a(.ahto.identity.v1.LiftSuspensionResponse\",\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/suspensions/lift\x12\x91\x01\n" +
+	"\fWatchRemoval\x12%.ahto.identity.v1.WatchRemovalRequest\x1a\x1e.ahto.identity.v1.RemovalEvent\"8\xc8\xf3\x18\a\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02*\x12(/v1/identity/removals/{removal_id}/watch0\x01\x12\x8a\x01\n" +
 	"\n" +
 	"GetRemoval\x12#.ahto.identity.v1.GetRemovalRequest\x1a$.ahto.identity.v1.GetRemovalResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$\x12\"/v1/identity/removals/{removal_id}\x90\x02\x01\x12\xaa\x01\n" +
 	"\x12ConfirmRemovalStep\x12+.ahto.identity.v1.ConfirmRemovalStepRequest\x1a,.ahto.identity.v1.ConfirmRemovalStepResponse\"9\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/identity/removals/{removal_id}/confirm\x12\x8d\x01\n" +

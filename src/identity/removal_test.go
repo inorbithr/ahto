@@ -2,6 +2,7 @@ package identity
 
 import (
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"runtime"
 	"slices"
@@ -76,8 +77,7 @@ func removalRig(t *testing.T, kick bool) (*holderNet, *protocol.Gateway) {
 func removalRigAt(t *testing.T, kick bool, start time.Time) (*holderNet, *protocol.Gateway) {
 	t.Helper()
 	h := newHolderNetAt(t, start)
-	// The log reads its wall clock from the service's, so a test may move an hour on.
-	t.Cleanup(p2p.SetClockForTest(func() time.Time { return h.clock.Add(time.Second) }))
+	h.clockOn(t) // the log and the service read one clock, which a test may move an hour on
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: h.logger, Local: []protocol.Local{h.svc.Local()},
 		Authorize: h.svc.Authorize, Recheck: h.svc.Reauthorize, RecheckEvery: time.Hour,
@@ -98,6 +98,12 @@ func removalRigAt(t *testing.T, kick bool, start time.Time) (*holderNet, *protoc
 // receipt names each step and ends DONE.
 func TestRemovalEndsSessionsAndStreamsAtOnce(t *testing.T) {
 	for _, kick := range []bool{true, false} {
+		t.Run(fmt.Sprintf("kick=%v", kick), func(t *testing.T) { removalAtOnce(t, kick) })
+	}
+}
+
+func removalAtOnce(t *testing.T, kick bool) {
+	{
 		h, g := removalRig(t, kick)
 		sec := h.session(t, h.keys["m1"])
 		c := caller(t, sec)
@@ -120,7 +126,7 @@ func TestRemovalEndsSessionsAndStreamsAtOnce(t *testing.T) {
 				t.Fatalf("with no Kick the stream ended before its recheck: %v", err)
 			case <-time.After(300 * time.Millisecond):
 			}
-			continue
+			return
 		}
 		select {
 		case err := <-end:
@@ -397,7 +403,7 @@ func TestRemovalCutBound(t *testing.T) {
 		if _, err := h.client.Revoke(as, revokePerson(id)); err != nil {
 			t.Fatal(err)
 		}
-		<-end
+		_ = <-end
 		lat = append(lat, time.Since(t0))
 		s.Close()
 	}

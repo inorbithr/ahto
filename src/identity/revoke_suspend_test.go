@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 type holderNet struct {
 	*fixture
 	keys map[string]crypto.Signer
+	off  atomic.Int64 // nanoseconds the log's and the service's clocks are ahead of the real one
 }
 
 func newHolderNet(t *testing.T) *holderNet {
@@ -88,11 +90,17 @@ func TestRevokeOfSuspendedAdminWritesFinalRemoval(t *testing.T) {
 	}
 }
 
-// hourOn moves the service's clock, which stamps every entry it writes, an hour on, so the log's
-// hourly limit of removals starts again.
-func (h *holderNet) hourOn() {
-	h.clock = h.clock.Add(time.Hour)
-	h.svc.now = func() time.Time { return h.clock }
+// hourOn moves the clocks the log and the service stamp entries with an hour on, so the log's
+// hourly limit of removals starts again (see clockOn).
+func (h *holderNet) hourOn() { h.off.Add(int64(time.Hour)) }
+
+// clockOn makes the log's wall clock and the service's follow h.off. Call it before anything
+// is written at a time the real clock would not give.
+func (h *holderNet) clockOn(t *testing.T) {
+	t.Helper()
+	now := func() time.Time { return time.Now().Add(time.Duration(h.off.Load())) }
+	t.Cleanup(p2p.SetClockForTest(now))
+	h.svc.now = now
 }
 
 // personNow adds a person with one device at the service's clock, so a test that moves the
@@ -104,7 +112,7 @@ func (h *holderNet) personNow(t *testing.T, id string) crypto.Signer {
 		t.Fatal(err)
 	}
 	key, _ := p2p.KeyV2(dev)
-	at := uint64(h.clock.Unix()) //nolint:gosec // a test time
+	at := uint64(h.svc.now().Unix()) //nolint:gosec // a test time
 	h.add(t, h.admin, p2p.Draft{Kind: p2p.KindPerson, Time: at, F: [][]byte{[]byte(id), []byte(id)}})
 	h.add(t, h.admin, p2p.Draft{Kind: p2p.KindCredential, Time: at, F: [][]byte{[]byte(id), key, nil, nil}})
 	h.add(t, h.admin, p2p.Draft{Kind: p2p.KindGrant, Time: at, Arg: uint64(RoleMember), F: [][]byte{[]byte(id), nil}})

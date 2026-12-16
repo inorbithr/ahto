@@ -250,6 +250,7 @@ service IdentityService {
   // the 10 second cap, which lists the peers that did not. Admins only.
   rpc WatchRemoval(WatchRemovalRequest) returns (stream RemovalEvent) {
     option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.long_lived) = true;
     option (google.api.http) = {get: "/v1/identity/removals/{removal_id}/watch"};
   }
   // The receipt of a removal or a suspension as this node holds it, for later. A node that was
