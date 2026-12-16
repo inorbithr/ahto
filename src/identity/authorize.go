@@ -31,6 +31,9 @@ var (
 	errYours    = status.Error(codes.PermissionDenied, "this call names another person: you may make it for yourself only")
 	errLocal    = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
 	errReauth   = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
+	// errNotShared is a member's read of a repository the node does not share with the network
+	// (RFC 0034), or of a call that spans repositories the node may not share.
+	errNotShared = status.Error(codes.PermissionDenied, "this repository is not shared with your network (p2p.networks share)")
 )
 
 // Local is the service as the gateway serves it in-process (protocol.Options.Local), under
@@ -133,6 +136,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return allow(g.Person, "session")
 	}
 	roles := g.Roles
+	scopedMember := false // a scoped grant of member covers the repository the call reaches
 	if len(g.Scoped) > 0 {
 		// A scoped role holds for the repository the call will reach, so the glob is matched on
 		// that repository's identity key, not on the text the caller wrote. A repo that does
@@ -143,6 +147,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 				for _, sc := range g.Scoped {
 					if repoglob.Match(sc.Glob, key) {
 						roles |= sc.Roles
+						scopedMember = scopedMember || sc.Roles&RoleMember != 0
 						held = true
 					}
 				}
@@ -185,9 +190,93 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
 		}
+		// A member's read of a repository goes only as far as the node's share list (RFC 0034):
+		// a caller on this machine (with the write token
+		// when allow_remote is on), an admin (above) and a scoped member grant that covers the repository are not held to it.
+		if need == optionsv1.Need_NEED_READ && !own && !scopedMember && !c.IsLoopback() && !s.sharedRead(m, req) {
+			return "", deny(m, g.Person, cur.cred, errNotShared)
+		}
 		return allow(g.Person, protocol.NeedName(need))
 	}
 	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
+}
+
+// spansRepos names the reads that answer across repositories whatever their request says: the
+// list, the free query and the folder and snapshot feeds. A member reaches them only if the
+// node shares everything, which a glob cannot say here, so a member is refused them (RFC 0034).
+var spansRepos = map[protoreflect.FullName]bool{
+	"ahto.source.v1.SourceService.ListRepositories": true,
+	"ahto.source.v1.SourceService.RunQuery":         true,
+	"ahto.source.v1.SourceService.StreamQuery":      true,
+	"ahto.source.v1.SourceService.ListFolders":      true,
+	"ahto.source.v1.SourceService.WatchSnapshots":   true,
+}
+
+// nodeReads names the reads a remote member may make without naming a repository: they answer
+// about the node itself and carry no repository data (RFC 0034). Every other read needs a
+// repository the node shares.
+var nodeReads = map[protoreflect.FullName]bool{
+	"ahto.base.v1.BaseService.Ping":                       true,
+	"ahto.base.v1.BaseService.GetInfo":                    true,
+	"ahto.base.v1.BaseService.ListServices":               true,
+	"ahto.base.v1.BaseService.WatchStatus":                true,
+	"ahto.identity.v1.IdentityService.GetAuthorityStatus": true,
+}
+
+// sharedRead says whether a member whose read rests on the network-wide member role alone may
+// make this call: it is one of nodeReads, or it names repositories (the repo, repository and
+// repository_id fields, and every entry of repositories) that each resolve to one repository
+// the node shares with the network for read (Shares.Allows). An empty naming field spans
+// repositories and a call that names none is refused. The fields are then set to the
+// repositories' ids, as for a scoped role, so the call is served for the repositories that
+// were checked.
+func (s *Service) sharedRead(m protoreflect.MethodDescriptor, req proto.Message) bool {
+	if nodeReads[m.FullName()] {
+		return true
+	}
+	if spansRepos[m.FullName()] || req == nil {
+		return false
+	}
+	r := req.ProtoReflect()
+	named := false
+	for _, name := range [...]protoreflect.Name{"repo", "repository", "repository_id", "repositories"} {
+		fd := r.Descriptor().Fields().ByName(name)
+		if fd == nil || fd.Kind() != protoreflect.StringKind {
+			continue
+		}
+		if fd.IsList() {
+			l := r.Get(fd).List()
+			for i := 0; i < l.Len(); i++ {
+				id, ok := s.shared(l.Get(i).String())
+				if !ok {
+					return false
+				}
+				l.Set(i, protoreflect.ValueOfString(id))
+				named = true
+			}
+			continue
+		}
+		id, ok := s.shared(r.Get(fd).String())
+		if !ok {
+			return false
+		}
+		pin(req, name, id)
+		named = true
+	}
+	return named
+}
+
+// shared resolves a repository name to its id when it resolves to one repository that the
+// node shares with the network for read.
+func (s *Service) shared(name string) (id string, ok bool) {
+	if name == "" || s.Resolve == nil {
+		return "", false
+	}
+	id, key, ok := s.Resolve(name)
+	if !ok || !s.Shares.Allows(s.Network, key, p2p.AccessRead) {
+		return "", false
+	}
+	return id, true
 }
 
 // relied is the grant an allowed write relied on: network.admin when the caller holds it,
@@ -380,8 +469,10 @@ func (s *Service) Grants(ctx context.Context) []string {
 
 // MayListRepositories says whether the caller of ctx may list repositories, as Authorize
 // decides ListRepositories (a read with no repository named): identity off, a public
-// gateway, or a live fresh session whose credential holds admin or member network-wide (a
-// scoped role alone does not, as no repository is named). It reads the log and journals
+// gateway, or a live fresh session whose credential holds admin network-wide, or holds
+// member network-wide on this machine with the write token (a member elsewhere reads only the
+// repositories the node shares, and a scoped role alone does not, as no repository is
+// named). It reads the log and journals
 // nothing: protocol.Options.NamesVisible uses it to leave repository names out of the build
 // record for an anonymous caller.
 func (s *Service) MayListRepositories(ctx context.Context) bool {
@@ -393,7 +484,10 @@ func (s *Service) MayListRepositories(ctx context.Context) bool {
 		return false
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
-	return ok && g.Roles&(RoleAdmin|RoleMember) != 0
+	if !ok {
+		return false
+	}
+	return g.Roles&RoleAdmin != 0 || g.Roles&RoleMember != 0 && (protocol.CallerOf(ctx).IsLoopback() || protocol.FromGateway(ctx, protocol.MDLoopback) == "1")
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

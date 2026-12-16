@@ -60,8 +60,8 @@ shared with acme is not shared with beta. Edit the list and send SIGHUP, or rest
 it.
 
 What `share` does today: the node loads it, validates it (each error names the field, such
-as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in one
-place: a run another peer dispatches here. The node takes that run only when the repository is
+as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in two
+places: a run another peer dispatches here and a member's reads. The node takes that run only when the repository is
 in `agents.dispatch.repos` and the share list of the network that signed the caller in gives it
 `run` access. The network is the one with `authority.member` set, since its membership log is
 what signs callers in. Otherwise the call fails with `PERMISSION_DENIED`, naming the repository
@@ -71,6 +71,25 @@ next call.
 
 The gate fails closed. A node with no `authority.member` has no network to ask, so every
 dispatched run is denied, and an empty share list denies every one too.
+
+The second place is a member's reads. A person who is a member of the network (the member role,
+network-wide) reads the repositories the share list of that network gives `read` (or `run`), plus
+a short list of node-level reads that carry no repository data (`Ping`, `GetInfo`,
+`ListServices`, `WatchStatus` and `GetAuthorityStatus`). The check runs on every call, for a
+signed-in caller that reaches the gateway from another machine:
+
+- a call that names repositories (`repo`, `repository`, `repository_id`, or every entry of
+  `repositories`) is allowed when each name resolves to one repository and each is shared;
+  otherwise it is refused with `PERMISSION_DENIED`, "this repository is not shared with your
+  network";
+- every other read is refused for a member until each service filters its answers to the shared
+  set; a member reads a shared repository by name;
+- not held to the list: an admin, a caller on this machine's own socket (loopback, the node's
+  owner at `ahto ui`), and a member role scoped to a repository glob, which is an explicit grant
+  for those repositories.
+
+A node with no `authority.member`
+has no sign-in, so there is no member to hold to the list.
 
 Nothing else leaves the node through a network yet except membership, so nothing else asks the
 share list. The sending side does not check it: a node that dispatches a run learns from the
