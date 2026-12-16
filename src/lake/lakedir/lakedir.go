@@ -96,6 +96,37 @@ func DefaultMemberSession() string { return AgentSession("member") }
 // AgentGrants key: member, a preset or a list's hash), "" when there is no data dir.
 func AgentSession(key string) string { return datadir.Join("mcp-session-" + key) }
 
+// MCPProxyCache is the file where `ahto mcp-proxy` keeps the last tool list the gateway gave
+// it (no secret in it), so a proxy started while the gateway is down can still answer
+// tools/list. key names the gateway address and role; "" when there is no data dir.
+func MCPProxyCache(key string) string { return datadir.Join("mcp-proxy", "tools-"+key+".json") }
+
+// WriteAtomic replaces path with b (0600) so a reader never sees half of it; the folder is
+// made when it is missing.
+func WriteAtomic(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder needs the execute bit; // MkdirAll leaves an existing folder's mode as it was
+		return err
+	}
+	return atomicfile.Write(path, b)
+}
+
+// ReadRegular reads path unless it is a symlink or another file that is not a regular one, so
+// a link planted in a folder cannot make a cache read another file.
+func ReadRegular(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.ReadFile(path)
+}
+
 // DefaultAgentKey is the device key of the member credential coding agents sign in with
 // (0600). `ahto setup` does not make it: the first `ahto mcp-headers --member` or
 // `ahto mcp-proxy --member` call does. "" when there is no data dir.
