@@ -48,6 +48,11 @@ image> -d -o agent -g agent -m 0700 /data/agent`. Start the container with the d
 capabilities (not `--cap-drop ALL`, which must keep SETUID, SETGID and CHOWN, and not
 `--security-opt no-new-privileges`, which switches the file capabilities off).
 
+A data volume made before `run_as` was on keeps its old mode, 0755. When you turn `run_as` on for
+such a volume, run `chmod 0711 /data` once (for example `docker run --rm --user root --entrypoint
+chmod -v <volume>:/data <claude image> 0711 /data`): the `agent` user can then pass through
+`/data` to its home, `/data/agent`, but cannot list or read the rest.
+
 **Known limit: the loopback.** The agent's program shares the container's network with the
 gateway, which needs no sign-in on loopback, so the program can call the gateway's API there,
 writes included (the gateway's own page even hands out the write token). Use this image only for
