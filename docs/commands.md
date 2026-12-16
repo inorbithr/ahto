@@ -50,7 +50,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `mcp-tools` | print the MCP tools the gateway would offer |
 | `write-token` | print the token a client sends in the `Ahto-Write` header to write to a loopback gateway without sign-in ([MCP](mcp.md)) |
 | `mcp-headers` | print the headers an MCP client needs as JSON: with identity on, a session signed in with this node's key, or with `--member` the member-only agent credential, or with `--grants` one holding the preset or list of grants named (kept and reused); else the write token. Claude Code's `headersHelper` runs it ([gateway](mcp.md#when-the-gateway-has-sign-in-on)) |
-| `mcp-proxy` | an MCP server on stdio that forwards to the gateway's `/mcp` with those headers, for agents that cannot run a command for headers (Codex, Cursor, VS Code, Gemini CLI, Grok Build). `ahto setup` writes it |
+| `mcp-proxy` | an MCP server on stdio that forwards to the gateway's `/mcp` with those headers, for agents that cannot run a command for headers (Codex, Cursor, VS Code, Gemini CLI, Grok Build). It signs in again and redials through a gateway restart (`--headers-helper`, `--client`, `--status-file`, see [mcp.md](mcp.md)). `ahto setup` writes it |
 | `debug-token` | print a short-lived token, signed with this node's key, for the debug [remote intake](debugger.md#sending-telemetry-from-another-host-or-pod) (`--ttl`, at most 1h) |
 | `identity add-key` | add a device key made in another app as a credential of this node's owner, in two steps (`--begin`, then `--finish` with the key, its signature and the code the app shows) ([identity](identity.md#add-a-device-key-to-the-owner)) |
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
@@ -128,7 +128,7 @@ JSON is byte for byte what it was; read the JSON.
 | `build` | `<commit, 12 characters> <ci or local>`; `unknown local` when nothing stamped a commit; `<commit>-dirty` when a tracked file was changed at build time |
 | `signer` | the Developer ID Team ID the binary is signed with; `none` (no build is signed with one yet) |
 | `api-level` | one integer, `1` today; raised when behavior Term or another client can see changes, never for a new field or capability |
-| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); later changes append their own. A name never changes meaning once published |
+| `capabilities` | what this binary registers, sorted: `version-fields` in every build, `upgrade` where the `upgrade` command is (the full build, not the light one); `GetInfo` adds what the running settings switch on (see [gateway](gateway.md)); later changes append their own. A name never changes meaning once published |
 
 `GetInfo` carries the same values (`channel`, `installed_by`, `build_origin`, `signer`, `api_level`,
 `capabilities`; `commit` now also holds the stamped commit of a release build), so a running gateway answers

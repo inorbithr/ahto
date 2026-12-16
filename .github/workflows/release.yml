@@ -532,6 +532,14 @@ jobs:
           docker buildx build -f deploy/docker/Dockerfile --target release --load \
             --build-arg "AHTO_VERSION=$TAG" -t ahto:smoke .
           test "$(docker run --rm ahto:smoke --version)" = "ahto version $TAG"
+      # The claude image target: the binary's file capabilities, mode and owner, and that the
+      # agent user cannot start it (scripts/deploy-check.sh claude-image).
+      - env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          docker buildx build -f deploy/docker/Dockerfile --target claude-release --load \
+            --build-arg "AHTO_VERSION=$TAG" -t ahto:smoke-claude .
+          AHTO_IMAGE=ahto:smoke-claude scripts/deploy-check.sh claude-image
       # A new agent's path against the image about to be pushed (#1147): nothing is pushed
       # when it fails. go runs the MCP half of the check; docker is the runner's.
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0

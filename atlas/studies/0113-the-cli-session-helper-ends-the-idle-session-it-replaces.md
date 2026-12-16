@@ -40,3 +40,20 @@ A gateway container updated to a build with this change, and an MCP session then
 - The gap found: `mcpProxy.forward` fetched fresh headers only on HTTP 401 or 403. A call refused for an unknown session is a tool result (`isError`, HTTP 200; `protocol.toolError`), so a long-lived proxy kept the dead session id for every later call, after a container swap or a CA rekey, while a fresh `ahto mcp-headers` signed in again.
 - Decided: when a forwarded call's answer is an unauthenticated tool result, drop the kept headers, fetch fresh ones by the same path as the 401/403 retry, and repeat the call once, only when the fresh headers differ from the refused ones (the gateway refused the call before it ran, and the same session would be refused again). The refusal is otherwise returned as it came. Tests: `TestMCPProxySignsInAgainOnUnauthenticatedResult`, `TestMCPProxyUnauthenticatedResultRetriesOnce`.
 - Not proven live: against a real gateway after a container swap. A batch answer (JSON array) is not inspected.
+
+## 2026-12-16: the proxy as a pane's relay (issue 1726)
+
+Ahto Term will run `ahto mcp-proxy` for each pane. The same gap as above, wider: the proxy
+fetched headers again on 401 and 403 and on the 200 unauthenticated result, but not on 404,
+had no wait for a gateway that is down (a refused connection was one error reply per call,
+and an agent that starts while the gateway is down got no `initialize` answer at all), no
+status for a host that wants to show it, and no way to sign in for a gateway whose keys are in
+a container. Checked in `cli/mcpproxy.go` at `e5c28c14` (2026-12-16). Decision, build and the
+limits are in ADR 0062, section "the proxy keeps a pane connected through a gateway restart".
+Evidence: `TestMCPProxyReSignsOncePerTrigger` (each of 401, 403, 404, 200 unauthenticated:
+two gateway calls, two sign-ins), `TestMCPProxyWaitsForARestartedGateway`,
+`TestMCPProxyRestartMidCall`, `TestMCPProxyCallWaitEndsWithOneError`,
+`TestMCPProxyStartsWhileTheGatewayIsDown`, `TestMCPProxyStatusFileLifecycle`,
+`TestMCPProxyKeepsHeadersOutOfFilesAndLogs`. Not proven: a real container swap with Ahto
+Term; a gateway that keeps MCP sessions (the gateway is stateless today, so the proxy does
+not replay `initialize` after a restart).

@@ -37,6 +37,16 @@ departments; add neither a second project type nor a second group model.
 4. No existing network changes behaviour until an admin writes a root scope or a group.
 5. The check per rpc stays within 2% of main with zero added allocations for a caller with no scope.
 
+## Also asked (2026-12-16): sign in with a provider, and remove a person in one second
+
+A person signs in with Google or GitHub, the account is tied to their device key, the network says
+who may join (domains, a GitHub organisation or team, admit by hand, re-sign-in every N days), and an
+admin removes a person, their devices, grants and sessions in one click and about one second (an admin or
+key holder is first suspended at that speed and removed after co-signing), with a
+receipt of which peers confirmed and which did not. Design: RFC 0059, on the same grants and the same removal entry
+(`KindRevokePerson`). Solved when a removal's slowest connected peer confirms within one second in the
+test rig and the receipt of a live run says the same.
+
 ## Not in this PRD
 
 Deny rules, access requests with approvers, model spend limits, and the terminal app's own resources.

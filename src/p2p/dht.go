@@ -189,6 +189,10 @@ func (nd *Node) dialMembers(ctx context.Context) {
 	var cands []Member
 	for _, m := range nd.log.Members() {
 		if m.ID != nd.h.ID() && m.Live(now) && nd.h.Network().Connectedness(m.ID) != network.Connected {
+			if m.Has(RoleClient) { // a phone: it never announces an address, it dials out
+				nd.skipClient(m)
+				continue
+			}
 			cands = append(cands, m)
 		}
 	}
@@ -241,6 +245,20 @@ func (nd *Node) dialMembers(ctx context.Context) {
 		nd.lg.Info().Str("network", nd.n.ID).Str("peer", m.ID.String()).Str("name", m.Name).
 			Int("routing", nd.RoutingTableSize()).Msg(reachedMsg(known))
 	}
+}
+
+// skipClient says once, at debug level, that the dial loop leaves a client member (a phone,
+// which dials out and announces no address) alone; a warning every round was only noise.
+func (nd *Node) skipClient(m Member) {
+	if _, seen := nd.skipped[m.ID]; seen {
+		return
+	}
+	if nd.skipped == nil {
+		nd.skipped = make(map[peer.ID]struct{})
+	}
+	nd.skipped[m.ID] = struct{}{}
+	nd.lg.Debug().Str("network", nd.n.ID).Str("peer", m.ID.String()).Str("name", m.Name).
+		Msg("p2p: member not dialed: a client member dials out")
 }
 
 // errNoDialable is the reason a member is not reached when the only addresses known for
