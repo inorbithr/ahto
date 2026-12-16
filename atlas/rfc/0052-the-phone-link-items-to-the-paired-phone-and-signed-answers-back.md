@@ -1193,7 +1193,7 @@ relays and the app decides, because only the app holds the pinned key.
 | `p2p.phone.requests` on | yes: else `gateway_off` | n/a |
 | the sender is a paired phone (the peer is on the app's `paired_peers` list, stream authenticated) | yes | yes (the key is pinned to that peer id) |
 | frame size (`text` at most 1 KiB, the whole request at most 4 KiB), one line | size only: `too_large` | line and rules below |
-| `expires_at` not past and at most 60 s ahead of the gateway's clock | yes: `expired` or `bad_request` | yes, against the Mac's clock (2 minutes of skew, as for answers) |
+| `expires_at` not more than 2 minutes past and at most 60 s plus 2 minutes ahead of the gateway's clock (the same 2 minutes of skew the app accepts) | yes: `expired` or `bad_request` | yes, against the Mac's clock (2 minutes of skew, as for answers) |
 | a coarse flood limit per peer, over all its streams (the answer bucket: 10 per second, burst 20), and at most 8 requests open at the app per phone (`busy`) | yes: `rate_limited`, `busy` | n/a |
 | a repeat of a request id | yes, on the unsigned `id` only: the stored result is returned and the app is not told twice. The gateway cannot tell a replay from a retry, and an `id` is only as good as the phone's word | yes: the replay defence rests here (`id` equal to the signed `nonce`, `expires_at` against the Mac's own clock, and a nonce store kept at least the lookahead plus skew) |
 | signature, low `s`, domain, `aud`/`net`/`node`, `device_id`, copies equal the signed bytes, `text_sha256` equals the hash of `text` | no | yes: `bad_signature`, `unknown_device` |
@@ -1316,7 +1316,7 @@ a terminal at once.
 | `gateway_off` | gateway | `p2p.phone.requests` is off |
 | `not_paired` | gateway | the sender is not on the paired list |
 | `too_large` | gateway | the frame or `text` is over the limit |
-| `bad_request` | gateway or app | malformed, an unknown kind, an `expires_at` more than 60 s ahead, copies (or `id` and `nonce`) that disagree with `signed`, a missing or unknown `target_kind`, or `submit` true on an agent target |
+| `bad_request` | gateway or app | malformed, an unknown kind, an `expires_at` more than 60 s (plus the 2 minutes of skew, at the gateway) ahead, copies (or `id` and `nonce`) that disagree with `signed`, a missing or unknown `target_kind`, or `submit` true on an agent target |
 | `expired` | gateway or app (status `EXPIRED`) | `expires_at` is past |
 | `rate_limited` | gateway (flood) or app (the per-device, per-kind and queued caps; also covers `QUEUED`) | too many |
 | `not_idle` | app | `send_text` to an agent that stayed busy for 5 minutes after `QUEUED` (the line is dropped), or to a terminal whose input line is not known to be empty (no prompt marks, or text already on the line; terminals never queue) |
@@ -1585,3 +1585,8 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   tests), so `PhoneRequestSigned.Bytes` is the first one. Both fixtures verify byte for byte
   (`TestPhoneRequestFixtures`). Not built: the terminal app's checks, the offers it publishes and the
   phone's buttons (steps 3 and 4).
+- 2026-12-16, review folds on the gateway step: the expiry pre-filter allows the same 2 minutes of
+  clock skew as the app on both bounds (`phoneClockSkew`; past by more than 2 minutes is `expired`,
+  ahead by more than 60 s plus 2 minutes is `bad_request`), so a phone with a clock 90 s off is no
+  longer refused for what the app accepts. A request the sweep drops after the result's life (11
+  minutes) is answered with `EXPIRED` and the reason `timeout` instead of silence.
