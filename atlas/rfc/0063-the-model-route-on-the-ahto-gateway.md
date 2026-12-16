@@ -331,6 +331,10 @@ per-request cost of a filter, separately.
 
 ## Security
 
+Threat table note: the approval, limit and target controls bind confined agents (sandboxed or
+`run_as`); against an unsandboxed agent running as the owner's user they are advisory (see the hardening
+requirements).
+
 - The route is not an open proxy: fixed upstream per provider, a path allow-list, no absolute targets.
 - A pane's own login passes to the fixed upstream only and is shown masked, never stored (RFC 0045).
 - Captured traffic is customer data: in memory, on the machine, in no log or metric label.
@@ -427,6 +431,15 @@ Settings files are editable by any program running as the owner's user, includin
     pinned key. A missing or changed pin means tighten-only for every record, plus an alert to the owner.
     The first pinning happens only in the terminal app, with the person present, never by RPC with the
     write token.
+  - Cross-check. The terminal app keeps its own copy of the pinned public key, in its app container or
+    keychain, and compares it with the gateway's pin on every connect. A mismatch, or a pin that
+    reappears as a new first run, raises an owner alert and marks loosened records untrusted.
+  - Who this binds. An unsandboxed pane agent running as the owner's user can rewrite the whole state,
+    so the person-present rule binds only confined agents: sandboxed runs under RFC 0061 (whose Write
+    never includes the data folder) and `run_as` users. For anyone else it is advisory; such an agent
+    already holds the owner's rights, so the route grants it nothing new. To make the controls bind pane
+    agents, run those panes sandboxed or `run_as`. `docs/security.md` says the same when the route is
+    built.
   - Test: an agent process holding the write token cannot approve a filter, raise a limit or add a
     target, either by RPC or by editing the state file; the same edits signed by the pinned key work;
     a record signed by another key, or with a changed byte, is ignored and reported. Two more cases: a
