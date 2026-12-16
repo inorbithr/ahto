@@ -739,9 +739,12 @@ func (nd *Node) Publish(ctx context.Context, targets []peer.AddrInfo) []error {
 // bootstrap peers and none answered.
 func (nd *Node) Start(ctx context.Context) error {
 	nd.loadAddrs()
+	nd.mu.Lock()
+	bootstrap := slices.Clone(nd.n.Bootstrap) // SetPeers swaps the list under nd.mu
+	nd.mu.Unlock()
 	var wg sync.WaitGroup
-	errs := make([]error, len(nd.n.Bootstrap))
-	for i, b := range nd.n.Bootstrap {
+	errs := make([]error, len(bootstrap))
+	for i, b := range bootstrap {
 		ai, err := peer.AddrInfoFromString(b)
 		if err != nil {
 			errs[i] = err
