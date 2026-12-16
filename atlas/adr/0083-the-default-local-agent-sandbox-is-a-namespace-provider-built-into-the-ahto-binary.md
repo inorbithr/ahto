@@ -35,7 +35,10 @@ and writes everything its user can and reaches the whole network (Study 0065). T
    does not have.
 8. Every program an agent runs is a run-table event with the interpreter, the script path, its
    sha256 and its text.
-9. Widening the policy is owner-only and logged in the run's first event and an audit row; `auto`
+9. Decided 2026-12-16: Firecracker stays as the opt-in provider for running other people's work
+   (peer dispatch under RFC 0030, shared team servers); no new Firecracker work; the namespace
+   provider is the default.
+10. Widening the policy is owner-only and logged in the run's first event and an audit row; `auto`
    with no usable provider is loud (an `agent-sandbox: none` event and a monitor) and never
    applies on a gateway that serves other people; Landlock cannot hide a path, so `Hide` is
    enforced by mounts and Seatbelt, and by entry-by-entry grants on the Landlock provider.

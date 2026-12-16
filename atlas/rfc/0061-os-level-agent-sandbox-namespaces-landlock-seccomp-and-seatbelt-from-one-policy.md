@@ -70,7 +70,10 @@ Overlap found while writing this (to be resolved, not duplicated):
    its tools, not against a kernel exploit; this RFC says so wherever it matters.
 3. One `sandbox.Policy`, one place in settings, one report in GetInfo.
 4. Everything an agent executes is logged with the script's hash and content.
-5. No new dependency: syscalls through `golang.org/x/sys/unix` and BPF assembled with
+5. Decided 2026-12-16: Firecracker stays as the opt-in provider for running other people's work
+   (dispatch from a peer under RFC 0030, shared team servers). There is no new Firecracker work in
+   this RFC; the namespace provider is the default for a run on the owner's own machine.
+6. No new dependency: syscalls through `golang.org/x/sys/unix` and BPF assembled with
    `golang.org/x/net/bpf`, both already in `go.mod`; no bubblewrap, no libseccomp, no cgo.
 
 ## Design
