@@ -148,10 +148,12 @@ sequenceDiagram
   A-->>G: authorization_url, state
   G-->>D: sign_in_id and completion_key (never in any URL), authorization_url
   D->>G: WatchSignIn(sign_in_id)
-  D->>B: open authorization_url
+  D->>B: open http://127.0.0.1:port/signin/begin/begin_nonce (not the provider URL)
+  B->>G: GET /signin/begin/begin_nonce
+  G-->>B: spend the nonce, Set-Cookie HttpOnly SameSite=Lax bound to this sign-in, 302 to authorization_url
   B->>P: sign in, consent
   P-->>B: redirect to the gateway's /signin/callback with code and state
-  B->>G: GET /signin/callback?code&state (loopback only; the same function as CompleteSignIn)
+  B->>G: GET /signin/callback?code&state with the cookie (loopback only; the same function as CompleteSignIn)
   G-->>B: a page: you can close this tab
   G->>A: FinishProviderSignIn(state, code, code_verifier)
   A->>P: code + client secret + code_verifier -> tokens (Google: ID token; GitHub: access token)
@@ -210,8 +212,23 @@ Notes.
   stopped there. Tests (PR 3): `TestCompleteSignInNeedsCompletionKey` (none, wrong, right, and a
   wrong one leaves the state usable), `TestCompleteSignInPhoneFrameNeedsKey`,
   `TestLoopbackCallbackExemptFromKey`, `TestCompletionKeyNotInAuthorizationURL`,
-  `TestBindRefusesOtherKeyHash`, and an app test that the confirmation sheet shows
+  `TestBindRefusesOtherKeyHash`, `TestLoopbackCallbackNeedsBeginCookie` (gateway route and host listener, with and without the cookie), `TestBeginNonceSingleUse` (a second visit and a replay after expiry get nothing and set no cookie), and an app test that the confirmation sheet shows
   `account_label` before binding.
+- **The browser is tied to the callback: the begin route and its cookie.** The app does not
+  open the provider URL. It opens `http://127.0.0.1:<port>/signin/begin/<begin_nonce>`, a route
+  on the same loopback listener as the callback (the gateway's, or the host's one-shot
+  listener in the Docker case). `begin_nonce` is 128 random bits made with the sign-in, single
+  use. The route spends it, sets an `HttpOnly`, `SameSite=Lax` cookie bound to this sign-in
+  (path `/signin/`, no domain, 10 minutes), and answers 302 to the provider's
+  `authorization_url`. Both loopback callbacks, the gateway's `GET /signin/callback` and the
+  host's one-shot listener, then require that cookie, and refuse a request without it with the same page as
+  an unknown state. A person or process that has only the provider URL has no cookie, and the
+  begin nonce is already spent by the time the URL reaches the browser, so it cannot make its
+  own browser the one that completes the callback. This also covers a local process and a
+  container that reaches the host's loopback (for example through `host.docker.internal`): it
+  can send a request but holds no cookie. The cookie is the browser's, never the app's, so
+  the loopback callback stays exempt from the `completion_key` and the two checks hold
+  independently.
 - **Docker, and never trusting the bridge.** A gateway in a container is reached on the host's
   127.0.0.1:8088, but the browser's request then reaches the container from the bridge address,
   so `guard` refuses it (the shape of #1719). The bridge address is not added to the allowed
@@ -996,7 +1013,7 @@ comment). So with nothing built, a removed person's idle stream can live up to 3
 | The provider's token leaks to a client | It never reaches one: the exchange runs on the authority, the sealed token is kept on the authority's disk (mode 0600, sealed with AES-256-GCM under a key derived from the authority's delegated Ed25519 key, D12), and no message, event, audit line, log entry or error carries it. Errors pass through `redact` and a `secret` type that prints `***` | The only token a client holds is the `binding_token`, which proves nothing to a provider |
 | Login CSRF: an attacker who sees the authorization URL signs in with their own account and calls `CompleteSignIn` with the victim's `state` | The victim's committed key would bind to the attacker's account. `CompleteSignIn` and the phone's frame need the `completion_key`, which only the starting caller holds and which is never in a URL; only the loopback route is exempt; and before `BindDeviceKey` the app shows `account_label` and the person for a Touch ID confirmation | A bound key is a credential of the person the account belongs to, so the confirm step is the last check |
 | A code or state is replayed | `state` is single use, 10 minutes, bound to the provider, the redirect URI, the nonce and the PKCE challenge; the provider's code is single use at the provider; the verifier must match the challenge; a second `FinishProviderSignIn` on a spent state is `state_unknown` | An attacker who steals the code from the loopback (another local process) still lacks the verifier: it lives in the gateway's memory and never in the app, the browser or the phone |
-| Login CSRF, an attacker's code finishing in the victim's browser | `state` ties the finish to the start that made it, and `redirect_uri` must match the allow list | The gateway's `/signin/callback` answers only for a `state` an open sign-in of its own made, once, and only on loopback (`guard`) |
+| Login CSRF, an attacker's code finishing in the victim's browser | The browser is opened on `/signin/begin/<nonce>`, which sets an HttpOnly SameSite=Lax cookie bound to the sign-in before it redirects to the provider; both loopback callbacks need that cookie, so a process, or a container reaching the host's loopback, that only has the provider URL cannot complete it. `state` ties the finish to the start that made it, and `redirect_uri` must match the allow list | The gateway's `/signin/callback` answers only for a `state` an open sign-in of its own made, once, and only on loopback (`guard`) |
 | Mix-up (a code from one provider presented as the other) | The state records the provider; the token endpoint called is the state's | |
 | Open redirect | `redirect_uri` is matched against the allow list, not echoed; the provider also enforces its own registered list | |
 | Anyone with a Google account joins | `allowed_domains` reads the verified `hd` and `email_verified`, never an email suffix; a Google account without `hd` never matches; no rule at all means nobody is auto-admitted; `admit_by_hand` is on by default, so an admin sees every newcomer once | An unverified GitHub email never counts |
