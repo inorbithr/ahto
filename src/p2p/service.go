@@ -241,6 +241,9 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 			return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonInviteRevoked, "the invite was revoked; no peer is admitted under it", nil)
 		}
 	}
+	if found && p2pv1.DeviceKind(pend.Kind) == p2pv1.DeviceKind_DEVICE_KIND_PHONE {
+		req = withClientRole(req) // the log keeps no device kind: the role tells the dial loop it is a phone
+	}
 	res, err := s.ops.Admit(ctx, req)
 	if err != nil {
 		return nil, opError(err)
@@ -256,6 +259,21 @@ func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest)
 		}
 	}
 	return res, nil
+}
+
+// withClientRole is req with the client role added to its roles (member too when it named
+// none, so the entry still reads as a member). req itself is not changed.
+func withClientRole(req *p2pv1.AdmitMemberRequest) *p2pv1.AdmitMemberRequest {
+	roles := req.GetRoles()
+	if slices.Contains(roles, RoleClient) {
+		return req
+	}
+	if len(roles) == 0 {
+		roles = []string{RoleMember}
+	}
+	out := proto.Clone(req).(*p2pv1.AdmitMemberRequest)
+	out.Roles = append(slices.Clone(roles), RoleClient)
+	return out
 }
 
 // RevokeInvite makes AdmitMember refuse an admit under an invite id (RFC 0051 section 7).
