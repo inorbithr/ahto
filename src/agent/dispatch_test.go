@@ -1782,7 +1782,9 @@ func TestDispatchRefusesNeverShare(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatalf("setup: the wide share refused: %v", err)
 	}
-	srv.dispatch.Shares.SetNever([]string{"example.com/acme/*"})
+	if err := srv.dispatch.Shares.SetNever([]string{"example.com/acme/*"}); err != nil {
+		t.Fatalf("SetNever: %v", err)
+	}
 	err := run()
 	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "never_share") {
 		t.Fatalf("%v, want a never_share refusal", err)
