@@ -824,3 +824,15 @@ Asked: four loose ends after #1475. Found and decided, each with its test:
   mise.toml (go.mod says `go 1.27`).
 
 The root-cause study is atlas/studies/0068.
+
+## Update 2026-12-16: a local run as its own user (agents.run_as)
+
+A local CLI run (not a microVM) can start its program as another user, `agents.run_as`
+(`AHTO_AGENTS_RUN_AS`), so the program has its own home and cannot read the gateway's keys,
+write token or sessions. It refuses root, the gateway's own uid or gid and a home that is not a
+clean absolute path, and a failed switch refuses the run instead of falling back (ADR 0080,
+`src/agent/runas.go`). This is the weaker, same-container sibling of the sandbox provider: it
+protects files, not the network. In the claude image the ahto binary carries file
+capabilities for the switch, so it is `root:ahto 0750` and the agent user is outside group
+ahto and cannot start it; `/data` is 0711 (passable to reach the agent's home, not listable).
+The agent still reaches the gateway API on loopback (Study 0065).

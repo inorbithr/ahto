@@ -46,10 +46,10 @@ pub struct Monitor {
     pub health: i32,
     /// When it was last checked. Set by the gateway; ignored on add.
     #[prost(message, optional, tag="14")]
-    pub last_run_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_run_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// When it is next due. Set by the gateway; ignored on add.
     #[prost(message, optional, tag="15")]
-    pub next_run_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub next_run_at: ::core::option::Option<::pbjson_types::Timestamp>,
     /// Whether RemoveMonitor can remove it: false for one a config file defines.
     #[prost(bool, tag="16")]
     pub removable: bool,
@@ -58,7 +58,7 @@ pub struct Monitor {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Run {
     #[prost(message, optional, tag="1")]
-    pub at: ::core::option::Option<::prost_types::Timestamp>,
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
     #[prost(bool, tag="2")]
     pub ok: bool,
     /// Saturates at 65535.
@@ -74,7 +74,7 @@ pub struct Run {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Bucket {
     #[prost(message, optional, tag="1")]
-    pub start: ::core::option::Option<::prost_types::Timestamp>,
+    pub start: ::core::option::Option<::pbjson_types::Timestamp>,
     #[prost(uint32, tag="2")]
     pub runs: u32,
     #[prost(uint32, tag="3")]
@@ -209,7 +209,7 @@ pub struct GetSummaryResponse {
     pub windows: ::prost::alloc::vec::Vec<Window>,
     /// The time of the last failed run; unset when none is kept.
     #[prost(message, optional, tag="3")]
-    pub last_failure_at: ::core::option::Option<::prost_types::Timestamp>,
+    pub last_failure_at: ::core::option::Option<::pbjson_types::Timestamp>,
 }
 /// The kind of check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

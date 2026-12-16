@@ -76,5 +76,17 @@ func dialFailed(addr string, err error) error {
 	if _, ok := clientidem.OutcomeKey(err); ok {
 		return plain(err) // the gateway answered some time ago and the write is unknown: plain adds the hint
 	}
-	return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`, or if it was started on another address name it with --listen <host:port> or AHTO_PROTOCOL_LISTEN: %w", addr, plain(err))
+	return &gatewayDown{err: fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`, or if it was started on another address name it with --listen <host:port> or AHTO_PROTOCOL_LISTEN: %w", addr, plain(err)), why: plain(err).Error()}
 }
+
+// gatewayDown is a gateway that did not answer (dialFailed), so a caller that can wait for it
+// (ahto mcp-proxy) tells it from one that answered with a refusal. Its text is the one line
+// dialFailed always gave.
+type gatewayDown struct {
+	err  error
+	why  string // the short reason, for a status line
+	sent bool   // the request may have reached the gateway before it went away
+}
+
+func (d *gatewayDown) Error() string { return d.err.Error() }
+func (d *gatewayDown) Unwrap() error { return d.err }

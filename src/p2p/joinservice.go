@@ -228,3 +228,43 @@ func (s *Server) GetJoinStatus(ctx context.Context, req *p2pv1.GetJoinStatusRequ
 	}
 	return out, nil
 }
+
+// DeclineJoinRequest declines the waiting join request of a peer: the revoke entry is signed
+// into the log (Ops.Revoke, the code `ahto p2p revoke` runs), so the joiner's next status reads
+// declined, and the request leaves the list.
+func (s *Server) DeclineJoinRequest(ctx context.Context, req *p2pv1.DeclineJoinRequestRequest) (*p2pv1.DeclineJoinRequestResponse, error) {
+	if s.ops.Revoke == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot decline join requests")
+	}
+	if req.GetNetwork() == "" || req.GetPeerId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network and peer_id are required")
+	}
+	id, err := peer.Decode(req.GetPeerId())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
+	}
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	defer nd.leave()
+	if !nd.admin {
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonNotAdmin, "this node does not hold the network's CA key", nil)
+	}
+	if live, named := nd.g.policy.Load().standing(id); named && live {
+		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonAlreadyMember, "the peer is admitted already: revoke it instead", nil)
+	}
+	pend, ok := nd.pair.pending(req.GetPeerId(), "")
+	if !ok {
+		return nil, protocol.ReasonStatus(codes.NotFound, ReasonJoinRequestUnknown, "no join request of this peer is waiting", nil)
+	}
+	idx, err := s.ops.Revoke(ctx, req.GetNetwork(), id)
+	if err != nil {
+		return nil, opError(err)
+	}
+	nd.pair.drop(req.GetPeerId(), pend.InviteID)
+	if _, err := nd.ReloadLog(); err != nil {
+		return nil, status.Errorf(codes.Internal, "declined, but the node could not read its log: %v", err)
+	}
+	return &p2pv1.DeclineJoinRequestResponse{PeerId: req.GetPeerId(), EntryIndex: idx}, nil
+}

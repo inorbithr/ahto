@@ -1696,7 +1696,10 @@ type PhoneItem struct {
 	// The machine it waits on.
 	Machine string `protobuf:"bytes,14,opt,name=machine,proto3" json:"machine,omitempty"`
 	// The agent it belongs to.
-	Agent         string `protobuf:"bytes,15,opt,name=agent,proto3" json:"agent,omitempty"`
+	Agent string `protobuf:"bytes,15,opt,name=agent,proto3" json:"agent,omitempty"`
+	// The agent it belongs to, as PhoneAgent.id; may be empty. Not part of the signed detail or answer
+	// bytes; the row's 1 KiB cap bounds it, as it bounds the other text fields.
+	AgentId       string `protobuf:"bytes,16,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1832,6 +1835,13 @@ func (x *PhoneItem) GetMachine() string {
 func (x *PhoneItem) GetAgent() string {
 	if x != nil {
 		return x.Agent
+	}
+	return ""
+}
+
+func (x *PhoneItem) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
 	}
 	return ""
 }
@@ -3918,7 +3928,7 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\tconnected\x18\x04 \x01(\bR\tconnected\x12\x18\n" +
 	"\arelayed\x18\x05 \x01(\bR\arelayed\x12\x15\n" +
 	"\x06rtt_ms\x18\x06 \x01(\rR\x05rttMs\x127\n" +
-	"\tlast_seen\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\"\xcd\x03\n" +
+	"\tlast_seen\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\"\xe8\x03\n" +
 	"\tPhoneItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -3936,7 +3946,8 @@ const file_ahto_p2p_v1_phonelink_proto_rawDesc = "" +
 	"\n" +
 	"has_detail\x18\r \x01(\bR\thasDetail\x12\x18\n" +
 	"\amachine\x18\x0e \x01(\tR\amachine\x12\x14\n" +
-	"\x05agent\x18\x0f \x01(\tR\x05agent\"=\n" +
+	"\x05agent\x18\x0f \x01(\tR\x05agent\x12\x19\n" +
+	"\bagent_id\x18\x10 \x01(\tR\aagentId\"=\n" +
 	"\x11PhoneAnswerOption\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\"w\n" +

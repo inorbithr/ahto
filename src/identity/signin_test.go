@@ -512,3 +512,50 @@ func BenchmarkVerifyKey(b *testing.B) {
 		}
 	}
 }
+
+// TestSignInUnknownKeyStillVerifies: a credential that is not enrolled runs the same one signature
+// verify as an enrolled key with a wrong signature, against a dummy key, so the two refusals cost
+// alike (issue #1624). Counted by calls, not by time.
+func TestSignInUnknownKeyStillVerifies(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys [][]byte
+	old := verifyDomain
+	verifyDomain = func(key []byte, domain string, msg, sig []byte) bool {
+		keys = append(keys, key)
+		return old(key, domain, msg, sig)
+	}
+	t.Cleanup(func() { verifyDomain = old })
+
+	devKey, _ := p2p.KeyV2(dev)
+	strangerKey, _ := p2p.KeyV2(stranger)
+	if _, _, err := f.answer(c, stranger, ch.GetNonce(), ch.GetNetworkFingerprint(), origin); protocol.Reason(err) != ReasonCredentialOrSignature {
+		t.Fatalf("unknown key: %v", err)
+	}
+	if len(keys) != 1 || bytes.Equal(keys[0], strangerKey) {
+		t.Fatalf("unknown key: %d verifies, want one against a dummy key", len(keys))
+	}
+	keys = nil
+	_, err = f.client.VerifySignIn(c, &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{
+		Key: &identityv1.KeySignature{CredentialId: hexKey(devKey), Signature: make([]byte, 64)}}})
+	if protocol.Reason(err) != ReasonCredentialOrSignature {
+		t.Fatalf("wrong signature: %v", err)
+	}
+	if len(keys) != 1 || !bytes.Equal(keys[0], devKey) {
+		t.Fatalf("wrong signature: %d verifies, want one against the enrolled key", len(keys))
+	}
+	for _, tag := range []byte{p2p.KeyEd25519, p2p.KeyP256} {
+		if k := dummyKey(tag, 64); len(k) == 0 || k[0] != tag {
+			t.Errorf("dummy key for type %d: %x", tag, k)
+		}
+	}
+	if k := dummyKey(p2p.KeyMLDSA65, 3309); len(k) == 0 || k[0] != p2p.KeyMLDSA65 {
+		t.Errorf("dummy ML-DSA key: %d bytes", len(k))
+	}
+}

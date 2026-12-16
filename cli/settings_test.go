@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/buildinfo"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/testwait"
@@ -690,5 +691,58 @@ func TestSettingsAdminIsNetworkWideOnly(t *testing.T) {
 	}
 	if adminOf(nil) != nil {
 		t.Error("without sign-in the check must be nil")
+	}
+}
+
+// GetInfo says the API level and, in capabilities, what the settings switch on: the phone
+// link and its two sub-switches follow p2p.phone.*, and nothing p2p leaves them out.
+func TestGetInfoCapabilitiesFollowSettings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", file)
+	t.Setenv(EnvPrefix+"ENV", "development")
+	for _, tc := range []struct {
+		name string
+		set  string
+		want []string
+		not  []string
+	}{
+		{name: "off", not: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals"}},
+		{name: "phone", set: "    enabled: true\n",
+			want: []string{"p2p.phone"}, not: []string{"p2p.phone.agents", "p2p.phone.terminals"}},
+		{name: "phone agents terminals", set: "    enabled: true\n    agents: true\n    terminals: true\n",
+			want: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.set != "" {
+				if err := os.WriteFile(file, []byte("p2p:\n  enabled: true\n  dir: "+t.TempDir()+"\n  networks:\n    - id: acme\n  phone:\n"+tc.set), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			serveSettings(t, nil, func(h http.Handler) {
+				var info struct {
+					APILevel     int      `json:"api_level"`
+					Capabilities []string `json:"capabilities"`
+				}
+				if code := callPath(t, h, http.MethodGet, "/v1/base/info", "", &info); code != http.StatusOK {
+					t.Fatalf("info: %d", code)
+				}
+				if info.APILevel != buildinfo.APILevel {
+					t.Errorf("api_level %d, want %d", info.APILevel, buildinfo.APILevel)
+				}
+				for _, w := range tc.want {
+					if !slices.Contains(info.Capabilities, w) {
+						t.Errorf("capabilities %v lack %s", info.Capabilities, w)
+					}
+				}
+				for _, n := range tc.not {
+					if slices.Contains(info.Capabilities, n) {
+						t.Errorf("capabilities %v hold %s", info.Capabilities, n)
+					}
+				}
+				if !slices.IsSorted(info.Capabilities) {
+					t.Errorf("capabilities not sorted: %v", info.Capabilities)
+				}
+			})
+		})
 	}
 }
