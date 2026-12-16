@@ -736,3 +736,21 @@ func TestPhoneRequestPerPeerCap(t *testing.T) {
 		t.Fatal("a freed slot was not usable")
 	}
 }
+
+// Switching p2p.phone.requests off at runtime tells the phones at once, without a new publish.
+func TestPhoneOffersSwitchOffTellsPhones(t *testing.T) {
+	h, c, _ := requestHub(t, true)
+	s := newPhoneLink(h)
+	if err := h.PublishOffers(&p2pv1.PhoneOffers{Workflows: []*p2pv1.PhoneOffer{{Id: "wf"}}, StartWorkflow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := phoneFrameOf(t, c).GetOffers(); !got.GetRequestsOn() {
+		t.Fatalf("on: %v", got)
+	}
+	s.WithRequests(false)
+	if got := phoneFrameOf(t, c).GetOffers(); got == nil || got.GetRequestsOn() || got.GetStartWorkflow() || len(got.GetWorkflows()) != 0 {
+		t.Fatalf("after switching off = %v", got)
+	}
+	s.WithRequests(false) // no change, no frame
+	noFrame(t, c)
+}

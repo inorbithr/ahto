@@ -278,6 +278,16 @@ func (h *PhoneHub) ResolveRequest(req *p2pv1.ResolvePhoneRequestRequest) error {
 // RequestsDropped is how many results the app sent for a request that was not open.
 func (h *PhoneHub) RequestsDropped() uint64 { return h.reqDropped.Load() }
 
+// setRequests switches p2p.phone.requests. Going off takes back what was offered: if offers are
+// held, the phones are sent the empty PhoneOffers (requests_on false) now, not at the next publish.
+func (h *PhoneHub) setRequests(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.requests.Swap(on) && !on && h.offers.frame != nil {
+		h.set(&h.offers, emptyOffersFrame, true)
+	}
+}
+
 // emptyOffersFrame is the PhoneOffers of nothing: what the phones are told while a switch is off
 // and when the publisher is gone. Built once.
 var emptyOffersFrame = phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Offers{Offers: &p2pv1.PhoneOffers{}}})

@@ -1684,7 +1684,8 @@ app's hop, not the phone's; a reader that does not know a field skips it. Study 
   and replaces whatever the app sent; with the switch off the phones still get the empty
   `PhoneOffers`, now with `requests_on` false, and with it on they always get the offers frame
   (also when nothing is offered) with `requests_on` true. The value is that of the moment offers
-  are sent: a runtime change of `p2p.phone.requests` shows on the next `PublishOffers`; the stored
-  last value is not re-sent by the toggle itself. Tests: `TestPhoneOffersRequestsOn` and the
+  are sent: switching `p2p.phone.requests` off at runtime sends the phones the empty `PhoneOffers`
+  (`requests_on` false) at once when offers are held (`setRequests`); switching it on shows on the
+  next `PublishOffers`. Tests: `TestPhoneOffersRequestsOn` and the
   relay and off tests. Bench `PhoneItemsFanout` main vs branch unchanged (the offers path has no
   bench of its own and is not a hot path).
