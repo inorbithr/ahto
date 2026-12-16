@@ -21,8 +21,8 @@ and writes everything its user can and reaches the whole network (Study 0065). T
 1. Layer 2 is an OS sandbox that the ahto binary builds itself. It is a provider of the existing
    `sandbox.Provider` interface; the interface and the Firecracker provider do not change.
 2. Linux native: user, mount, pid, net, ipc and uts namespaces, Landlock for files, seccomp, and
-   `no_new_privs`, set up by a hidden re-exec of the same binary. Network only through the existing
-   `egress` gate.
+   `no_new_privs`, set up by a hidden re-exec of the same binary. Network only through ahto's gateway: the model route (the model route RFC, to follow), the MCP
+   route, and the CONNECT gate of `src/egress` for other allowed hosts; never local trust.
 3. Linux in a default Docker container: no extra privileges asked. Landlock, seccomp,
    `no_new_privs` and the run user. Namespaces are an opt-in with `CAP_SYS_ADMIN`, never the default.
    What is not contained on an old kernel (the network) is reported as `advisory`, not hidden.
@@ -44,8 +44,9 @@ and writes everything its user can and reaches the whole network (Study 0065). T
    enforced by mounts and Seatbelt, and by entry-by-entry grants on the Landlock provider.
 
 Proposed, open for the owner (RFC 0061, "Open questions for the owner"): default `mode` `off`
-until phases 1 to 3 are proven; an advisory network as the default in a default Docker container,
-with `os_sandbox.net: none` as the strict option.
+until phases 1 to 3 are proven, then `auto` on single-owner machines per OS once Phase 0 passes
+there and refused on shared gateways; an advisory network in a default Docker container only on
+single-owner gateways with sign-in on, with `os_sandbox.net: none` as the strict option.
 
 ## Alternatives rejected
 

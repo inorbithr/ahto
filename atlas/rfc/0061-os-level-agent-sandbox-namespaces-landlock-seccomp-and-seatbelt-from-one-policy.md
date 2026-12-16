@@ -5,7 +5,7 @@ title: An OS-level agent sandbox, namespaces with Landlock and seccomp on Linux 
 status: draft
 date: 2026-12-16
 public: false
-summary: "Extends RFC 0028. A local agent run (the claude and codex programs started on the machine that serves the request) gets two layers: layer 1 is the separate Unix user of ADR 0080 (agents.run_as, PR 1411); layer 2 is an OS sandbox the ahto binary sets up itself. On Linux that is user, mount, pid, net, ipc and uts namespaces, Landlock for the file system (the worktree read and write, the toolchain read only, nothing else), a seccomp filter and no_new_privs, with the network namespace reaching the world only through the egress gate in src/egress. Inside Docker without extra privileges the namespaces are not available, so the default there is Landlock, seccomp, no_new_privs and the run user; what it cannot do is listed. On macOS a per-run Seatbelt profile (sandbox-exec) is generated from the same policy. Windows has no native sandbox and runs agents on a Linux peer. One sandbox.Policy type feeds every provider (namespace, seatbelt, the existing Firecracker), is set under agents.os_sandbox, and GetInfo names the active sandbox as a capability. Every program an agent runs is written to the run table as an exec event with the interpreter, the script path, its sha256 and its content. Decided 2026-12-16: the namespace provider is the default local provider, Firecracker stays the choice for code that must be treated as hostile."
+summary: "Extends RFC 0028. A local agent run (the claude and codex programs started on the machine that serves the request) gets two layers: layer 1 is the separate Unix user of ADR 0080 (agents.run_as, PR 1411); layer 2 is an OS sandbox the ahto binary sets up itself. On Linux that is user, mount, pid, net, ipc and uts namespaces, Landlock for the file system (the worktree read and write, the toolchain read only, nothing else), a seccomp filter and no_new_privs, with the network namespace reaching the world only through the egress gate in src/egress. Inside Docker without extra privileges the namespaces are not available, so the default there is Landlock, seccomp, no_new_privs and the run user; what it cannot do is listed. On macOS a per-run Seatbelt profile (sandbox-exec) is generated from the same policy. Windows has no native sandbox and runs agents on a Linux peer. One sandbox.Policy type feeds every provider (namespace, seatbelt, the existing Firecracker), is set under agents.os_sandbox, and GetInfo names the active sandbox as a capability. Every program an agent runs is written to the run table as an exec event with the interpreter, the script path, its sha256 and its content. The sandbox's only way out is ahto's own gateway: model API calls go to the gateway's model route (egress.Passthrough with the caller's own login, filtered by WASM functions on the wazero runtime of RFC 0007; designed in the model route RFC, to follow), the run's MCP calls go to the gateway's MCP route with the run's own credential, and every other allowed host goes through the CONNECT gate (egress.Gate) with its host allow list and public-address check; the run never gets local or loopback trust on the gateway. Decided 2026-12-16: the namespace provider is the default local provider, Firecracker stays the opt-in provider for other people's work."
 ---
 
 ## Problem
@@ -37,8 +37,8 @@ log of everything the agent ran.
 |---|---|---|
 | `sandbox.Provider`, `Sandbox`, `Capabilities`, `Spec`, `ExecRequest`, `Event`, `Env`, `CleanPath` | `src/sandbox/sandbox.go`, `src/sandbox/env.go` | the interface the new providers implement; nothing is renamed |
 | Firecracker provider, guest agent, jailer launcher, uid range, cgroup tracking | `src/sandbox/firecracker`, `src/sandbox/guest` | stays the provider for hostile code; its `Spec.Egress` becomes part of the policy |
-| `egress.Gate` (CONNECT proxy, per-run token, host and port allow list, public addresses only), `egress.Route` and `NewHandler` (credential proxy), `egress.Mux`, `egress.Passthrough` | `src/egress/gate.go`, `egress.go`, `public.go`, `passthrough.go` | the only way out of the sandbox, unchanged |
-| `src/vsock` forwarder | `src/vsock` | the microVM's route to the gate; the namespace provider uses a unix socket instead (below) |
+| `egress.Gate` (CONNECT proxy, per-run token, host and port allow list, public addresses only), `egress.Mux`, `egress.Passthrough` | `src/egress/gate.go`, `egress.go`, `public.go`, `passthrough.go` | the sandbox's way out is the gateway: the Gate carries every allowed host except the model API, `Mux` serves the MCP route beside it, and `Passthrough` is the base of the model route (the model route RFC, to follow, designs it: the caller's own login, WASM filters on the RFC 0007 runtime). `egress.Route` and `NewHandler` (a per-run credential proxy) are not the model path of this design |
+| `src/vsock` forwarder | `src/vsock` | the microVM's route to the gateway's sandbox listener; the namespace provider uses a unix socket instead (below) |
 | Run user (`agents.run_as`) | PR 1411: `src/agent/runas*.go`, `src/internal/procgroup/runas_unix.go` | layer 1; the sandbox starts the program as this user |
 | Run table and events, `runs.Patch.Commands` | `src/runs`, `src/agent/sandboxed.go` (the `Bash` command list, `maxCommands`) | the activity log below extends them |
 | `childenv` allow-list environment | `src/internal/childenv` | the sandboxed program's whole environment |
@@ -84,7 +84,7 @@ Overlap found while writing this (to be resolved, not duplicated):
 flowchart TB
   subgraph Host["the machine or container that serves the request"]
     G["gateway: node key, write token, sessions, API"]
-    GT["egress gate: per-run token, host allow list, public addresses only"]
+    GT["gateway sandbox listener: model route (RFC to follow), MCP route with the run credential, CONNECT gate with per-run token, host allow list, public addresses only"]
     subgraph L1["layer 1: its own Unix user (ADR 0080, agents.run_as)"]
       subgraph L2["layer 2: OS sandbox (this RFC)"]
         A["agent program and everything it starts"]
@@ -92,7 +92,7 @@ flowchart TB
     end
   end
   A -- "only socket it can reach" --> GT
-  GT -- "allowed hosts" --> Net[("internet")]
+  GT -- "model API via the model route; other allowed hosts via CONNECT" --> Net[("internet")]
   G -. "no path from the sandbox" .-x A
 ```
 
@@ -116,7 +116,7 @@ type Policy struct {
 	Read     []string // absolute paths, read only: the toolchain, system libraries, the CA bundle
 	Write    []string // absolute paths, read and write: the worktree, the run's own TMPDIR and HOME
 	Hide     []string // paths inside Read or Write that stay unreadable; see "Who enforces Hide"
-	Egress   []string // hosts the gate allows besides the model API, as in Spec.Egress (RFC 0028)
+	Egress   []string // hosts the CONNECT gate allows, as in Spec.Egress (RFC 0028); the model API is not here, it goes through the model route
 	Ports    []uint16 // gate ports; empty is 443
 	Gateway  bool     // the run may reach the gateway's MCP route (the run's own credential); never the API
 	Procs    int      // most processes and threads, 0 is the provider's default
@@ -143,16 +143,18 @@ func (p Policy) Validate() error // absolute, clean (CleanPath), no overlap Hide
   owner's later git commands run its code outside any sandbox.
 
 **Who enforces Hide.** Landlock only allows: a rule can grant a subtree but cannot carve a
-hole out of one it granted. So on the `landlock` provider (Docker default) `Hide` is not a deny
-rule. The provider builds the worktree grant from the worktree's children one by one: each
-child of the worktree root other than `.git` gets a read and write rule; `.git` is granted
-entry by entry, with the read-only set of section 11 item 3 read only and `objects` and `refs` writable; and the worktree
-root itself gets a rule for creating new entries only. An existing child is never re-granted.
-Where `Hide` cannot be expressed this way (a hidden path in the middle of a granted tree), the
-provider refuses the policy under `require` and reports `hide: partial` otherwise. The
-`namespace` provider enforces `Hide` by mounts (an empty read-only bind over the path), and
-Seatbelt by a `deny` placed after the allows. The report names which providers enforce it
-(`agent-sandbox.hide`).
+hole out of one it granted, and granting a directory's children one by one gives no create,
+remove or rename in that directory, which breaks `rm`, `mv`, atomic saves, `git checkout` and
+`git commit` (`index.lock`, `ORIG_HEAD`, `packed-refs`) and npm lockfile rewrites; granting create
+and remove on `.git` would let a hook be renamed. So on the `landlock` provider (Docker default)
+the worktree, `.git` included, gets full rights and `Hide` is not enforced: the provider reports
+`hide: partial`, and hook protection is claimed only by the providers that can enforce it. The
+`namespace` provider enforces `Hide` by mounts (a read-only or empty bind over the path, which
+cannot be renamed or removed while mounted), and Seatbelt by a `deny` placed after the allows.
+The report names which providers enforce it (`agent-sandbox.hide`). This loosens section 11 item
+3 on the landlock provider only; the narrowest compensation is a check at run end (item 3) that
+reports a changed hook or a denied config key as an event and restores it. `mode: require` on a
+gateway that serves other people refuses `hide: partial` and points to the namespace provider.
 
 Where it lives in settings (`src/agent/settings.go`, with a line each in `.env.example`, which the
 existing `TestEnvExampleMatchesCode` checks):
@@ -164,8 +166,9 @@ agents:
     provider: auto      # auto | namespace | seatbelt | firecracker
     read: []            # extra read-only paths, besides the defaults
     write: []           # extra writable paths
-    egress_hosts: []    # extra hosts through the gate; empty is the model API only
-    net: gate           # gate | none (none: no network at all; a claude run on the model API cannot work)
+    egress_hosts: []    # extra hosts through the CONNECT gate, besides toolchain_hosts
+    toolchain_hosts: [default]  # the default list below; [] turns it off
+    net: gate           # gate | none (none: no network at all; a claude run cannot reach the model route)
     extra_write: []     # owner-only, see "Owner override"
     extra_read: []
     # AHTO_AGENTS_OS_SANDBOX_MODE, AHTO_AGENTS_OS_SANDBOX_PROVIDER, ...
@@ -179,8 +182,9 @@ hosts), never more, the same rule `agents.dispatch.egress_hosts` already applies
 run (`egressAllowed`).
 
 **Owner override.** The policy defaults are not widened by a task, a peer or a caller of the
-API. Only the owner of this machine (a caller on this machine, the rule `src/agent/service.go`
-already applies to a local run) may widen it, in two ways: the settings keys `extra_read` and
+API. Only the owner of this machine may widen it: a verified owner identity (the local-run rule of
+`src/agent/service.go`, which a sign-in-off gateway meets only through the machine's own owner
+credential), never a caller that is merely on loopback or a local socket, in two ways: the settings keys `extra_read` and
 `extra_write`, or per run with `ahto agent run --allow-write <path>` and `--allow-read <path>`.
 Each is checked by `Validate` like any path (so it can never name the gateway's folders or `/`).
 Every widening is logged twice: in the run's first event (the full policy after widening, each
@@ -193,6 +197,17 @@ start-up and at each run, and the `agent_sandbox_active` monitor (section 9) goe
 never applies on a gateway that serves other people (identity on, or more than one member):
 there an unusable provider means the run is refused, exactly as `require`. So `auto` can run
 unsandboxed only on a single-owner machine, and only with the loud event.
+
+**Default toolchain hosts.** A policy that reaches the model route only breaks `npm install`,
+`go mod download`, `pip install`, `git fetch` and WebFetch. `toolchain_hosts: [default]` names
+a list, on port 443, that the CONNECT gate allows: `registry.npmjs.org`, `proxy.golang.org`,
+`sum.golang.org`, `pypi.org`, `files.pythonhosted.org`, `index.crates.io`, `static.crates.io`,
+`github.com`, `codeload.github.com`, `objects.githubusercontent.com` and
+`raw.githubusercontent.com`. The owner may empty or extend it, and `egress_hosts` adds to it.
+Any other host (a WebFetch to a site not named) is refused by the gate, and the run's event says
+which host. Phase 0 must pass its toolchain fetch steps (below) with this list before `auto`
+becomes the default. Git over ssh needs port 22, which the gate does not carry; remotes are
+https in v1, and a push needs a credential the sandbox does not hold (Follow-ups).
 
 ### 3. Linux, native: namespaces, Landlock, seccomp
 
@@ -222,14 +237,19 @@ any step fails (never runs the program half-confined):
    shim starts the egress bridge here: a goroutine that listens on `127.0.0.1:3128` inside the
    namespace and copies each connection to the gate through a unix socket the parent passed as an
    inherited descriptor (the descriptor is the path; there is no file name in the sandbox to
-   connect to). The parent runs the per-run `egress.Gate` exactly as `src/agent/sandboxed.go`
-   does today, with a `Listen` on a unix socket instead of a vsock forwarder, and the run's
-   `HTTPS_PROXY`/`HTTP_PROXY` is `http://ahto:<token>@127.0.0.1:3128` as in RFC 0028. The model
-   API credential never enters: the claude and codex base URLs point at the `egress.Route`
-   handler behind the same bridge (`egress.Mux`), as the microVM path already does. This is a
-   unix-socket sibling of the vsock design, not a second egress implementation: the bridge is the
-   guest agent's 3128 listener moved into the shim (the two share one function in
-   `src/sandbox/guest`, moved to `src/sandbox` so both use it).
+   connect to). What is on the other end is the gateway's sandbox listener, with three routes
+   behind the one bridge port: the model route (the claude and codex base URLs point at it; the
+   gateway calls the model API with the caller's own login and WASM functions filter the traffic;
+   the model route RFC, to follow, designs it, and this RFC assumes only that it is a path on the
+   gateway); the MCP route (below); and the CONNECT gate, the per-run `egress.Gate` with its host
+   allow list, per-run token and public-address check, for every other allowed host, with a
+   `Listen` on a unix socket instead of a vsock forwarder. The run's `HTTPS_PROXY`/`HTTP_PROXY` is
+   `http://ahto:<token>@127.0.0.1:3128` as in RFC 0028 and opens the CONNECT gate only. The program
+   holds no model credential: the gateway adds the caller's own login on its side. None of the
+   routes gives the run local or loopback trust (section 11, item 1). This is a unix-socket sibling
+   of the vsock design, not a second egress implementation: the bridge is the guest agent's 3128
+   listener moved into the shim (the two share one function in `src/sandbox/guest`, moved to
+   `src/sandbox` so both use it).
 3. **Process limits.** `prctl(PR_SET_NO_NEW_PRIVS, 1)`, `prctl(PR_SET_DUMPABLE, 0)`,
    `RLIMIT_NPROC`, `RLIMIT_CORE=0`, `RLIMIT_FSIZE` from the policy, and when cgroup v2 delegation
    exists for the user (`src/internal/cgroup2` already finds the writable subtree), a cgroup with
@@ -278,9 +298,10 @@ not a `SysProcAttr` hook.
 not in group `ahto`. Each of the following is a test in phase 2. The binary's path is not in
 `Read` or `Write`, so the sandboxed program cannot execute it (it cannot start the shim again or
 any `ahto` command). The parent, which holds the file capabilities, starts the shim as the run
-user: it forks with `Credential{Uid, Gid}` set to the run user and runs the same binary image
-through a descriptor opened before the switch (`fexecve`), because the run user cannot open the
-file by path. A user namespace `uid_map` for a uid other than the writer's own needs
+user: it forks with `Credential{Uid, Gid}` set to the run user and runs a copy of its own binary held
+in a `memfd` (`fexecve`), because the run user cannot open the file by path and, more
+importantly, because an exec of the setcap file would hand the shim the file capabilities: the
+memfd copy has none. The shim also drops any inherited capability before anything else. A user namespace `uid_map` for a uid other than the writer's own needs
 `CAP_SETUID` in the parent namespace: the parent has it as a file capability, the shim does not,
 and the parent writes `/proc/<pid>/uid_map` for the run user to itself only after the child is
 cloned. Where the parent lacks that capability the namespace provider is `unavailable` and the
@@ -305,8 +326,10 @@ ttl and a revoke func; `src/agent/sandboxed.go` (`mcpRoute`, `egress.Mux`) alrea
 a host-side route for a microVM run, so the credential never enters the guest. The sandbox does
 the same and invents nothing new:
 
-- The MCP route is the `egress.Mux(route, mcpPrefix, mcp)` handler the parent already builds,
-  served through the same bridge: the agent's MCP config points at
+- The MCP route is the MCP half of the `egress.Mux` handler the parent already builds for a
+  microVM run, served through the same bridge beside the model route. `Mux` matches a prefix and
+  does no path cleaning today (`src/egress/egress.go`), so the route cleans the path first and
+  refuses `..`, `%2e%2e` and other encodings, other routes and other hosts (test below); the agent's MCP config points at
   `http://127.0.0.1:3128/<mcpPrefix>` and the host-side handler adds the run's credential. The
   token is not in the sandbox's environment, an argument, a file or an inherited descriptor;
   nothing inside needs it. The shim's environment holds only the gate token for `HTTPS_PROXY`,
@@ -315,7 +338,9 @@ the same and invents nothing new:
   the route is on the gate's loopback port (the one port Landlock ABI 4 allows).
 - A local run that uses the owner's saved MCP servers (today `privateMCPConfig` in
   `src/agent/claude.go`) loses them under the sandbox: only ahto's own MCP, read on the run's
-  repository, is configured, unless the owner widens the policy and names the servers.
+  repository, is configured, unless the owner lists servers by name in `os_sandbox.mcp_servers`:
+  a remote server needs its host in the policy's hosts, and a local (stdio) one runs inside the
+  sandbox with the policy's paths. Each listed server is logged in the run's first event.
 - Tests (`_linux_test.go`, inside the sandbox as the run user): the environment, `/proc/self/environ`,
   argv and every readable file contain no run credential, no `--member` value, no node key bytes,
   no write token and no owner session; a connection to the gateway's API port fails; a call on a
@@ -347,8 +372,8 @@ of other users, denied by the kernel), `no_new_privs`, and the seccomp deny list
 the part that is weaker, and the RFC says exactly how:
 
 - With Landlock ABI 4 or newer, TCP `connect` is allowed only to the bridge port on loopback.
-  Because the sandbox has no network namespace the bridge is the gateway-side egress gate itself,
-  listening on a loopback port that is not the gateway's API port. The sandbox cannot reach the
+  Because the sandbox has no network namespace the bridge is the gateway's sandbox listener itself
+  (model route, MCP route and CONNECT gate on one port), listening on a loopback port that is not the gateway's API port. The sandbox cannot reach the
   gateway's API port or any other port: this closes the loopback hole of Study 0065 for the run
   (a gateway with sign-in off still treats a loopback socket as the machine, the sandbox just
   cannot open one to that port). Residual: another process in the container that listens on the
@@ -362,8 +387,8 @@ the part that is weaker, and the RFC says exactly how:
   it either. In that case the provider offers two choices through `os_sandbox.net`: `gate`
   (default; the run gets the proxy variables and the filesystem limits, and GetInfo says
   `net: advisory`, so a program that ignores the proxy still reaches the network and the gateway's
-  loopback), or `none` (seccomp denies `socket(AF_INET*)`; the program cannot call a model API, so
-  only the egress-route-backed claude run fails, which is why it is not the default). Honest
+  loopback), or `none` (seccomp denies `socket(AF_INET*)`; the program cannot reach the model route, so
+  a claude run fails, which is why it is not the default). Honest
   consequence: on an old kernel in a default container the network is not contained, and the
   report says so.
 - Pathname unix sockets are open to `connect` under every Landlock ABI released at the time of
@@ -394,9 +419,8 @@ line, not a file, so nothing is left on disk and nothing can be swapped between 
 ```
 
 - Deny by default; worktree read and write; the system read only; network only to the gate, which
-  is the one place the gateway's own address and the model API host are reachable (the gate's
-  allow list holds the model API host; the gateway is reached through the run's MCP route, not by
-  address). Hosts come from the policy, as on Linux; Seatbelt filters IP and port, not names, so
+  is the one place the gateway's own address and the model API are reachable (the model API
+  through the model route, the gateway's MCP through the run's MCP route, and no host by address). Hosts come from the policy, as on Linux; Seatbelt filters IP and port, not names, so
   names are enforced by the gate and Seatbelt only by "the gate's port".
 - Paths are resolved with `EvalSymlinks` and given to the profile as parameters (`-D`), never
   pasted into the profile text, so a path with a quote or a paren cannot change the profile. Each
@@ -485,9 +509,9 @@ started by a program is not seen at all. The log is extended, not replaced:
   notifications. A notification's pid is in the listener's pid namespace, which is the parent's
   own, so the parent sees the program's host pid and reads the target's `argv` from the notification and `/proc/<pid>/mem` on the host `/proc`, and opens the script as the run user (section 11 item 5); no translation is needed (the `NSpid` line is read only
   to log the in-sandbox pid). Reading another process's memory needs `PTRACE_MODE_ATTACH`
-  access: allowed because the target runs as the run user and the parent holds the capabilities
-  that created its namespace; `no_new_privs` on the target limits the target, not who may read
-  it. Under Yama `ptrace_scope` 3, or where the parent is not the target's ancestor with scope 1,
+  access, which the parent gets only through the same fsuid switch as section 11 item 5 (a read
+  the run user itself could make); `no_new_privs` on the target limits the target, not who may
+  read it. Under Yama `ptrace_scope` 3, or where the parent is not the target's ancestor with scope 1,
   the read fails and the event is logged with `source: agent` and `content: unavailable`, not
   dropped. The parent checks the notification id before and after
   (`SECCOMP_IOCTL_NOTIF_ID_VALID`) and answers `CONTINUE`. A multi-threaded program can change its
@@ -524,24 +548,26 @@ A policy that is too tight breaks the agent and teaches people to turn it off, s
 
 | Need | Linux | macOS (Seatbelt) |
 |---|---|---|
-| Process info | `/proc/self` (a new `/proc` on the namespace provider; Landlock cannot hide other pids, so the Docker provider relies on the kernel denying other users') | `sysctl-read` on a named list |
-| Devices | `/dev/null`, `zero`, `full`, `random`, `urandom`, `tty`, `/dev/pts` for a pty | `/dev/null`, `/dev/urandom`, `/dev/tty*` |
+| Process info | `/proc/self`, `/proc/meminfo`, `/proc/cpuinfo` and `/proc/stat` (read only; no other `/proc` entry on the Docker provider) (a new `/proc` on the namespace provider; Landlock cannot hide other pids, so the Docker provider relies on the kernel denying other users') | `sysctl-read` on a named list |
+| Devices | `/dev/null`, `zero`, `full`, `random`, `urandom`, `/dev/pts` for the run's pty, and on the namespace provider a private tmpfs `/dev/shm` of the run's own (browser tests need it); the Docker provider and Seatbelt do not provide one, since `/dev/shm` is shared there, and report `shm: none` | `/dev/null`, `/dev/urandom`, `/dev/tty*` |
 | Identity and name files | `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/ssl/certs`, `/etc/gitconfig` read only; not `/etc/shadow`, not `/etc/resolv.conf` (names resolve at the gate) | `/etc` read, `/private/etc/ssl` |
 | The claude and node install | the CLI's install dir and the node runtime read and execute; the CLI's config dir (`CLAUDE_CONFIG_DIR`, in the run user's home) write | the same; `/usr/local` and `/opt/homebrew` read for a Homebrew toolchain |
 | Caches | `~/.cache`, `~/.npm`, `GOCACHE`, `GOMODCACHE` in the run's own home or a policy path; a shared cache read only | the same, plus the run user's `~/Library/Caches` |
 | Git | worktree, the git binary and its exec path, `/etc/gitconfig`, the user's `.gitconfig` read; `.git` as in "Who enforces Hide" | the same |
 | Toolchains | `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/opt` entries named by the owner | `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew` |
-| Sign-in store | none; sign-in is in the run user's home | Keychain not allowed: the token is a file in the run folder. If TLS verification needs it, `com.apple.trustd` alone is listed (it does not read keychain items); never `securityd` or `SecurityServer` |
+| Sign-in store | none; the program holds no model credential (the gateway adds the caller's own login on the model route) | Keychain not allowed. The claude program signs in through the Keychain today, so the sandboxed run does not sign in at all: it starts with a placeholder key and the model route as its base URL, the same as on Linux. Phase 0 checks that the program starts and answers that way under the Seatbelt profile; if it does not, the macOS provider reports `broken` and `securityd` stays out of the profile. If TLS verification needs it, `com.apple.trustd` alone is listed (it does not read keychain items) |
 | Temp | the run's own `TMPDIR` | the same |
 
 **Phase 0 acceptance run, per OS.** For Linux (the namespace and landlock providers, in and out
 of Docker) and macOS, the phase 0 PR runs the real programs inside the candidate policy: the
-claude program doing a read and an edit in a throwaway repository, `git status` and `git
-commit`, `go build ./...` on this repository, and `npm test` on a small project. It fails
+claude program doing a read and an edit in a throwaway repository, `git status`, `git checkout`
+and `git commit`, `rm` and `mv` of worktree files, `go build ./...` on this repository,
+`npm install` and `npm test` on a small project, `go mod download` and a `git fetch` over https
+through the default toolchain hosts. It fails
 loudly: a step that fails prints the path or syscall that was denied (the probe runs the step
 with a debug flag that logs the `EPERM` and `EACCES` the shim and the notification path can
 see), the probe result says `fails: <step>`, and the provider reports `broken` instead of running
-with a policy that does not work. The phase does not close until all four steps pass on every
+with a policy that does not work. The phase does not close until all steps pass on every
 row of the matrix. `io_uring` is denied, so the phase also checks that node (libuv) falls back
 to its thread pool when `io_uring_setup` returns `EPERM` (to be confirmed against the node
 versions the CLI ships; libuv is believed to use io_uring only when asked).
@@ -556,7 +582,7 @@ What each layer is meant to stop, and what stays open. "Run user" is layer 1; "L
 | Read the node key, write token, sessions, other users' files | stops, by file mode | stops: not mounted | stops | | | a mode mistake on a path in `Read` or `Write`; `Validate` refuses the gateway's folders |
 | Write outside the worktree | | stops | stops | | | the worktree itself and the run's TMPDIR are writable by design |
 | Symlink in the worktree to `/etc`, `~/.ssh`, `/data` | | the link resolves inside the new root, where the target is absent or read-only | Landlock checks the resolved file, not the link, so it is denied | | | a link to something in `Read` is readable (it already was) |
-| `.git/hooks` or `.git/config` written by the agent, run later by the owner's git outside the sandbox | | | | | | the hook, config and info paths are read only in every mode (section 11 item 3); the Makefile, package scripts, `.envrc` and editor task files stay writable and are the residual, recorded by the exec log. The log shows the write |
+| `.git/hooks` or `.git/config` written by the agent, run later by the owner's git outside the sandbox | | | | | | hooks and `info` are read only on the namespace provider and Seatbelt, config keys that run code are removed at run end, and the landlock provider reports `hide: partial` (section 11 item 3); the Makefile, package scripts, `.envrc` and editor task files stay writable and are the residual, recorded by the exec log. The log shows the write |
 | `/proc/<pid>/mem`, `/proc/self/root`, `/proc/<pid>/environ` of the gateway | stops (other uid) | stops: new pid namespace, new `/proc` | `/proc` not in `Read` for the Docker provider | | | in the Docker (no pid ns) provider the process list is visible; environ of other uids is denied by the kernel, of the same uid is not (so layer 1 matters) |
 | `ptrace` another process of the same user | | stops: pid ns | | stops (denied) | | the macOS provider has no pid namespace: a process can signal the user's other processes. Run user helps there |
 | Mount tricks: bind a path back, `mount` a new fs, `open_by_handle_at` to reach a file outside | | stops (private mount propagation; mounting needs a capability the shim dropped) | | stops (`mount`, `open_by_handle_at`, `fsopen` denied) | | a kernel bug in a syscall the filter allows |
@@ -564,8 +590,8 @@ What each layer is meant to stop, and what stays open. "Run user" is layer 1; "L
 | Unix socket to the gateway or a sibling (a pathname socket, the Docker socket) | file mode | stops: not mounted | pathname connect is not covered by Landlock before newer ABIs; the mount is what stops it on the netns provider | | Seatbelt denies unlisted `network*` | on the Docker provider, a socket the user may open and that is reachable at a path in `Read` or `Write` stays reachable; do not put one there. Abstract sockets: ABI 6 scope, else open |
 | Gateway API on loopback | | stops: its own net ns | ABI 4 stops by port | | stops by deny | no ABI 4 and no netns (Docker on an old kernel): open, reported `advisory` |
 | Direct internet, a reverse shell, a raw socket | | stops: no route, only the bridge | ABI 4 stops by port | raw and netlink sockets denied | stops | residual noted for the Docker provider above |
-| DNS | | stops: no resolver in the namespace; names are resolved by the gate on the host, which refuses private and own addresses (`src/egress/public.go`) | | without a net namespace seccomp refuses `AF_INET` and `AF_INET6` `SOCK_DGRAM` and `SOCK_RAW`, so no UDP resolver (section 11 item 4) | Seatbelt denies | in the advisory case a program that ignores the proxy can still resolve names over TCP to a resolver it can reach |
-| Data out through an allowed host | | | | | | the model API and `egress_hosts` carry whatever the agent sends; the sandbox does not read content. The gate's per-run token and host list are the control |
+| DNS | | stops: no resolver in the namespace; names are resolved by the gate on the host (or, for the model API, by the model route), which refuses private and own addresses (`src/egress/public.go`) | | without a net namespace seccomp refuses `AF_INET` and `AF_INET6` `SOCK_DGRAM` and `SOCK_RAW`, so no UDP resolver (section 11 item 4) | Seatbelt denies | in the advisory case a program that ignores the proxy can still resolve names over TCP to a resolver it can reach |
+| Data out through an allowed host | | | | | | the model route and the allowed hosts carry whatever the agent sends; the sandbox does not read content (the model route's WASM filters, designed in its own RFC, may). The gate's per-run token and host list control the CONNECT path |
 | Fork bomb, memory or disk exhaustion | | | | `RLIMIT_NPROC`, `RLIMIT_FSIZE` | cgroup where delegated | memory is unbounded without cgroup delegation; tmpfs size is bounded |
 | Side channels, speculative execution, a kernel exploit | | | | | | not in scope: same kernel; Firecracker (RFC 0028) is the answer for hostile code |
 | The agent edits the shim or the binary | stops: not writable, not in `Write` | stops | stops | | | |
@@ -648,7 +674,7 @@ If a number misses its target the decision here is revisited before the default 
 These are requirements on the design above; each has a test in the test plan.
 
 1. **The gate's path to the gateway never carries local trust.** The agent reaches ahto's MCP
-   through the gate, which forwards to the gateway. A forward that arrives over loopback or a
+   and the model route through the gateway's sandbox listener, which forwards to the gateway. A forward that arrives over loopback or a
    local unix socket would be taken by the gateway as "this machine" (the local-caller rules in
    `src/protocol/http.go`: the share-list exemption, listing repositories, the write path Study
    0065 describes with sign-in off). So the forward uses a dedicated listener, or a field on the
@@ -660,10 +686,19 @@ These are requirements on the design above; each has a test in the test plan.
    `/dev/tty` is never bound; seccomp denies `ioctl` with `TIOCSTI` and `TIOCLINUX` by argument (the
    request number is in a register, so this is filterable). macOS: a fresh pty and `setsid`, and
    the profile denies `file-ioctl` on terminal devices other than the run's own.
-3. **Git hook and config paths are read only, in every mode and on every provider.** Not only for
-   an isolated task, and not "hidden" (hiding the config breaks git). Bind or grant read only
-   `<gitdir>/hooks`, `<commondir>/hooks`, `<commondir>/config`, `<gitdir>/config.worktree` and
-   `<commondir>/info`; `objects` and `refs` (and the worktree's own index and HEAD) stay writable.
+3. **Git hooks are read only wherever the provider can enforce it, and git config is checked.** Not
+   only for an isolated task, and not "hidden". On the namespace provider and Seatbelt, bind
+   or deny-write `<gitdir>/hooks`, `<commondir>/hooks` and `<commondir>/info`; `objects`, `refs`,
+   the index and HEAD stay writable. The config files (`<commondir>/config`,
+   `<gitdir>/config.worktree`) stay writable, because `git branch -u`, `git push -u` and `git remote
+   add` write them (by a lock file and a rename, which a bind-mounted file does not allow); instead
+   the parent snapshots them at run start and at run end removes the keys that run code
+   (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `core.pager`, `core.editor`, `alias.*`,
+   `include.path` and `includeIf.*`, `credential.helper`, `gpg.program`, diff, merge and filter
+   driver commands) and records each as an event. This loosens the first form of this item
+   (config read only) to the narrowest form that keeps git working; the hooks stay read only. On
+   the landlock provider the hooks cannot be protected (see "Who enforces Hide"); the same run-end
+   check also compares the hook files to their start digests and restores them.
    A linked worktree's common directory sits outside the worktree and gets the same treatment, so
    the policy resolves `git rev-parse --git-dir` and `--git-common-dir` once at policy time.
    Residual, stated: build files (`Makefile`, package scripts), `.envrc` and editor task files in the
@@ -770,8 +805,9 @@ Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
   Seatbelt profile.
 - Linux, each as a `_linux_test.go` run as the run user: write outside the worktree fails; read of
   `/data`, the node key and another user's file fails; a symlink to `/etc/shadow` and to the
-  gateway folder fails; `ptrace` of a sibling fails; `mount`, `unshare`, `open_by_handle_at`,
-  `io_uring_setup` return `EPERM`; a new user namespace fails; `/proc/1/environ` of the gateway is
+  gateway folder fails; `ptrace` of a sibling fails; `mount`, `unshare` and `open_by_handle_at`
+  kill the process with `SIGSYS` (the escape list of section 3 step 5) and `io_uring_setup`
+  returns `EPERM`; a new user namespace fails; `/proc/1/environ` of the gateway is
   not readable; connect to the gateway's API port fails (ABI 4 and netns variants); a connect to
   the bridge works and a connect through it to a host outside the list is refused by the gate; DNS
   from inside fails; a fork bomb stops at `RLIMIT_NPROC`; a setup step that fails (policy names a
@@ -788,15 +824,20 @@ Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
 - Hardening (section 11), each a test: a sandboxed run is refused `ListRepositories` and an
   unshared repository through the gate's path; a run's pty cannot inject into the owner's
   terminal (`ioctl TIOCSTI` and `TIOCLINUX` return `EPERM` by argument, no `/dev/tty` of the
-  host is reachable, the run is in its own session); a write to `.git/hooks/*`, the config files and
-  `info/` fails in a plain checkout and in a linked worktree, while `git commit` and `git
-  checkout` still work; a datagram, raw and ICMP socket fail without a net namespace; the exec
+  host is reachable, the run is in its own session); a write to `.git/hooks/*` and `info/` fails on the namespace
+  provider in a plain checkout and in a linked worktree, while `git commit`, `git checkout`, `git
+  branch -u`, `git push -u` and `git remote add` still work; a denied config key written during a
+  run is removed and recorded at run end, and a hook changed on the landlock provider is restored
+  and recorded; a datagram, raw and ICMP socket fail without a net namespace; the exec
   log gives `content: not_readable_by_run` and no hash for a script the run user cannot read, for a
   symlink out of the policy and for `/proc/<pid>/root` tricks; two concurrent runs cannot read
   each other's `environ` or signal each other; the Seatbelt self-test cases in section 11 item 7;
   `clone3` returns `ENOSYS` and `clone` still works; swapping a policy path for a symlink between
   policy time and mount time fails the run; every downgrade appears in the first event and
   GetInfo; a connection to the gateway's unix socket from a run uid is refused by `SO_PEERCRED`.
+- MCP route: a request through the bridge whose path is `..`-prefixed, percent-encoded
+  (`%2e%2e`, `%2f`), doubly encoded, on another route (the model route or the gate's own paths), or
+  with another `Host`, reaches nothing but the MCP handler or is refused.
 - Capabilities: `GetInfo` names for each provider and for `off`, and a settings test that a
   capability is absent when the sandbox cannot run (the check PR 1730 adds).
 - Performance and memory: the benchmarks above, with pprof heap (inuse and alloc) and CPU
@@ -806,11 +847,12 @@ Grouped, targeted, as the repository's rules ask; heavy ones on a Linux host.
 
 These are proposals, not decisions:
 
-1. Keep `mode` at `off` by default until phases 1 to 3 are proven, then move to `auto`
+1. Keep `mode` at `off` by default until phases 1 to 3 are proven; then `auto` on single-owner
+   machines, per OS, once Phase 0 passes there, and refused (as `require`) on shared gateways
    (proposed).
-2. Accept an advisory network (proxy variables only, reported as `advisory`) as the default
-   inside a default Docker container on a kernel without Landlock ABI 4, with
-   `os_sandbox.net: none` as the strict option (proposed).
+2. Accept an advisory network (proxy variables only, reported as `advisory`) inside a default
+   Docker container on a kernel without Landlock ABI 4 only on single-owner gateways with sign-in
+   on, refused elsewhere, with `os_sandbox.net: none` as the strict option (proposed).
 3. The seccomp allow table is a design draft; a reviewed table comes with phase 2.
 
 ## Not proven live
@@ -827,6 +869,8 @@ list: phase 2's PR carries the reviewed table.
 
 ## Follow-ups
 
+- A way for a sandboxed `git push` to authenticate (and ssh remotes through port 443) without putting a credential in the sandbox.
+- Write the model route RFC and link it here (this RFC assumes only that the route is a path on the gateway).
 - Resolve the residual of the Docker provider's port-only TCP rule (a per-run gate on a unix
   socket needs a Landlock ABI that covers pathname socket connects, or a netns).
 - A container provider (an agent container beside the gateway, Study 0065 option 2) behind the same
