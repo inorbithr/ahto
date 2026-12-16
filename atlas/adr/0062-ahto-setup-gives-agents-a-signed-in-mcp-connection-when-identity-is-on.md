@@ -370,3 +370,8 @@ owner's sign-in on this machine; a credential found in the log and on that list 
 local caller does, reads only, on this node only. The list is not in the membership log,
 which every node replays; another node that does not list the credential keeps the share
 list rule. A credential the key file's name replaces is dropped from the list.
+`ahto setup --helper-prefix "docker exec <c>"` now writes `docker exec -u ahto <c> ahto
+mcp-headers ...` (and the same for the stdio proxy) when the prefix names no user, since an
+exec runs as the image's default user, which may not be the gateway's; ahto (uid 10001) owns
+the authority folder, and its mode stays owner-only. An entry written earlier without `-u` is
+kept as another command (checkHelper).

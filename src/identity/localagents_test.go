@@ -216,3 +216,60 @@ func TestLocalAgentReplacedCredentialDropped(t *testing.T) {
 		t.Error("a dropped agent is still trusted, or another was dropped")
 	}
 }
+
+// A credential of the same length written right after the first, with the file's modification
+// time put back to what it was (a coarse clock), is still seen: the list is read again when its
+// inode or change time differs.
+func TestLocalAgentSameLengthReplacementSeen(t *testing.T) {
+	mk := func() []byte {
+		_, dev, _ := ed25519.GenerateKey(rand.Reader)
+		k, _ := p2p.KeyV2(dev)
+		return k
+	}
+	oldK, newK := mk(), mk()
+	path := filepath.Join(t.TempDir(), "local-agents")
+	if err := SetLocalAgent(t.Context(), path, "agent-key", oldK); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := OpenLocalAgents(path)
+	if !l.Has(oldK) {
+		t.Fatal("a listed credential is not trusted")
+	}
+	if err := SetLocalAgent(t.Context(), path, "agent-key", newK); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.Stat(path); now.Size() != fi.Size() {
+		t.Fatalf("size %d, want the same %d", now.Size(), fi.Size())
+	}
+	if l.Has(oldK) || !l.Has(newK) {
+		t.Errorf("same-length replacement: old %v, new %v", l.Has(oldK), l.Has(newK))
+	}
+	if left, _ := filepath.Glob(path + ".*"); len(left) != 1 { // the .lock file only
+		t.Errorf("files left beside the list: %v", left)
+	}
+}
+
+// BenchmarkLocalAgentsHas is the cost of the one lstat a member's read pays when it would be
+// refused and the credential is listed.
+func BenchmarkLocalAgentsHas(b *testing.B) {
+	_, dev, _ := ed25519.GenerateKey(rand.Reader)
+	cred, _ := p2p.KeyV2(dev)
+	path := filepath.Join(b.TempDir(), "local-agents")
+	if err := SetLocalAgent(b.Context(), path, "agent-key", cred); err != nil {
+		b.Fatal(err)
+	}
+	l := OpenLocalAgents(path)
+	b.ReportAllocs()
+	for b.Loop() {
+		if !l.Has(cred) {
+			b.Fatal("not listed")
+		}
+	}
+}

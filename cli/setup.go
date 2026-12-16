@@ -635,6 +635,7 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	s.listen = addr
 	listen := " --listen " + shellQuote(s.listen) + role
 	if prefix != "" {
+		prefix = asGatewayUser(prefix)
 		s.helper = prefix + " ahto mcp-headers" + listen
 		s.proxy = append(append(interactivePrefix(strings.Fields(prefix)), "ahto"), proxy...)
 		s.prefixed = true
@@ -655,25 +656,50 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 // prefix as written. Any other prefix is left alone: setup's check of the written command
 // (proveProxy) fails for one that drops stdin.
 func interactivePrefix(f []string) []string {
-	if len(f) < 2 || f[1] != "exec" || (filepath.Base(f[0]) != "docker" && filepath.Base(f[0]) != "podman") {
+	if is, has := execFlag(f, 'i', "--interactive"); !is || has {
 		return f
+	}
+	return append([]string{f[0], "exec", "-i"}, f[2:]...)
+}
+
+// gatewayUser is the user the gateway image runs as (deploy/docker/Dockerfile, uid 10001).
+const gatewayUser = "ahto"
+
+// asGatewayUser adds -u ahto to a prefix that is `docker exec` or `podman exec` with no user
+// of its own. An exec runs as the image's default user unless told otherwise, and the
+// helper must run as the user that owns the gateway's files: it writes the node's own agent
+// list there (identity.LocalAgents), which no other user may write. A prefix that names a
+// user, and any other prefix, is left as written.
+func asGatewayUser(prefix string) string {
+	f := strings.Fields(prefix)
+	if is, has := execFlag(f, 'u', "--user"); !is || has {
+		return prefix
+	}
+	return strings.Join(append([]string{f[0], "exec", "-u", gatewayUser}, f[2:]...), " ")
+}
+
+// execFlag reads the words f of a `docker exec` or `podman exec` command: whether it is one,
+// and whether it carries the short flag (alone or in a cluster of them) or the long flag.
+func execFlag(f []string, short byte, long string) (isExec, has bool) {
+	if len(f) < 2 || f[1] != "exec" || (filepath.Base(f[0]) != "docker" && filepath.Base(f[0]) != "podman") {
+		return false, false
 	}
 	valued := map[string]bool{"--user": true, "--env": true, "--workdir": true, "--env-file": true, "--detach-keys": true}
 	for i := 2; i < len(f); i++ {
 		a := f[i]
 		switch {
-		case a == "--interactive":
-			return f
+		case a == long || strings.HasPrefix(a, long+"="):
+			return true, true
 		case strings.HasPrefix(a, "--"):
 			if valued[a] {
 				i++ // its value is the next word
 			}
 		case strings.HasPrefix(a, "-") && len(a) > 1:
-			// A cluster of short flags: -i anywhere before a flag that takes a value (-u, -e, -w,
-			// whose value is the rest of the word or the next one) is interactive.
+			// A cluster of short flags: the flag anywhere before one that takes a value (-u, -e,
+			// -w, whose value is the rest of the word or the next one) is present.
 			for j := 1; j < len(a); j++ {
-				if a[j] == 'i' {
-					return f
+				if a[j] == short {
+					return true, true
 				}
 				if strings.IndexByte("euw", a[j]) >= 0 {
 					if j == len(a)-1 {
@@ -683,10 +709,10 @@ func interactivePrefix(f []string) []string {
 				}
 			}
 		default:
-			i = len(f) // the container name: flags end here
+			return true, false // the container name: flags end here
 		}
 	}
-	return append([]string{f[0], "exec", "-i"}, f[2:]...)
+	return true, false
 }
 
 // shellQuote leaves a plain word as it is and single-quotes anything else.

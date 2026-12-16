@@ -58,6 +58,16 @@ is a member credential), filtering `ListRepositories` (the other cross-repositor
 skill examples call would still be refused), and the loopback flag (the gateway grants it
 only to a socket on its own machine).
 
+Where it runs: `ahto setup --helper-prefix "docker exec <c>"` writes `docker exec -u ahto <c>
+ahto mcp-headers ...` (`asGatewayUser`, `cli/setup.go`; user ahto, uid 10001, as
+`deploy/docker/Dockerfile` sets), so the helper runs inside the container as the user that owns
+the gateway's files and writes the container's authority folder. `scripts/deploy-check.sh
+agent-path` passes the same prefix. The folder stays owner-only: a user other than the
+gateway's cannot write the list. On Windows `ownedByUs` is a no-op, and the protection rests on
+the authority folder having an owner-only ACL. The list's reload key is size, modification
+time, inode, device and change time, so a replacement of the same length is read; it is
+written through a temporary file in the same folder, synced and renamed.
+
 ## What was built
 
 `LocalAgents`, `SetLocalAgent`, `DropLocalAgent`, `Service.LocalAgents` wired in

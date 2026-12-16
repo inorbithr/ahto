@@ -31,9 +31,23 @@ type LocalAgents struct {
 	cur  atomic.Pointer[agentList]
 }
 
+// fileKey is what says the list changed: size, modification time, inode and device (a rename
+// gives a new inode), and the inode change time, so a credential of the same length written
+// within one tick of a coarse clock is still seen.
+type fileKey struct {
+	size     int64
+	mod      time.Time
+	ino, dev uint64
+	ctime    int64
+}
+
+func stampOf(fi fs.FileInfo) fileKey {
+	ino, dev := fileID(fi)
+	return fileKey{fi.Size(), fi.ModTime(), ino, dev, changed(fi)}
+}
+
 type agentList struct {
-	mod   time.Time
-	size  int64
+	key   fileKey
 	creds map[string]struct{} // the raw credential bytes as keys
 }
 
@@ -53,7 +67,7 @@ func (l *LocalAgents) Has(cred []byte) bool {
 		return false
 	}
 	c := l.cur.Load()
-	if c == nil || c.size != fi.Size() || !c.mod.Equal(fi.ModTime()) {
+	if c == nil || c.key != stampOf(fi) {
 		if c = l.load(fi); c == nil {
 			return false
 		}
@@ -68,7 +82,7 @@ func (l *LocalAgents) load(fi fs.FileInfo) *agentList {
 		l.cur.Store(nil)
 		return nil
 	}
-	c := &agentList{mod: fi.ModTime(), size: fi.Size(), creds: map[string]struct{}{}}
+	c := &agentList{key: stampOf(fi), creds: map[string]struct{}{}}
 	for _, ln := range lines {
 		if b, err := hex.DecodeString(ln[1]); err == nil && len(b) > 0 {
 			c.creds[string(b)] = struct{}{}
@@ -146,17 +160,27 @@ func editLocalAgents(ctx context.Context, path string, edit func([][2]string) []
 	for _, ln := range edit(lines) {
 		buf.WriteString(ln[0] + " " + ln[1] + "\n")
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
 		return fmt.Errorf("the node's own agent list cannot be written: %w", err)
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
+	tmp := f.Name()
+	werr := f.Chmod(0o600)
+	if werr == nil {
+		_, werr = f.Write(buf.Bytes())
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp, path)
+	}
+	if werr != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("the node's own agent list cannot be written: %w", err)
+		return fmt.Errorf("the node's own agent list cannot be written: %w", werr)
 	}
 	return nil
 }
